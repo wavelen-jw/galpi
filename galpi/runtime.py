@@ -15,7 +15,7 @@ from .models import features
 from . import search_web
 from . import personal as memory
 from .continuity import fit
-from .skills import registered
+from .skills import active, registered
 from .packing import refill, select_passages
 from .reading import Reading
 from .sources import Library
@@ -77,11 +77,19 @@ class Access(tools.Access):
         self.changes = []
         self.known_reads = {}
         self.pending_read = None
+        self.live_connection = None
+        self.live_reads = set()
+        self.private_input = False
+        self.local_lookup = False
 
     def accept_result(self, item):
         # Called after both tool and aggregate wire limits. Never claim that
         # rejected output, a preview, or a result from another turn was seen.
         result = json.loads(item["output"])
+        if self.live_connection and isinstance(result, list):
+            prefix = f"G.{self.live_connection}."
+            self.live_reads.update(r["source"] for r in result
+                                   if isinstance(r, dict) and r.get("source", "").startswith(prefix))
         if reading := getattr(self.evidence, "reading", None):
             reading.record(result)
         if self.pending_read and isinstance(result, dict) and result.get("passages"):
@@ -109,8 +117,47 @@ class Access(tools.Access):
             return value
         return None
 
+    def _check_source_flow(self, name, args):
+        if not any(getattr(s, "on_demand", False) for s in self.evidence.skills):
+            return None
+        source = None
+        if name == "search_in":
+            kind = args.get("collection")
+        elif name in ("read", "related"):
+            try:
+                source = self.evidence._address(args.get("source"))
+            except (ValueError, PermissionError):
+                # Keep the existing invalid-reference errors on the local path.
+                source = ""
+            kind = source.split(".", 2)[1] if source.startswith("G.") else None
+        else:
+            kind = None
+        skill = active(self.evidence.skills, self.evidence.scope).get(kind)
+        if not getattr(skill, "on_demand", False):
+            if self.live_connection:
+                return {"error": "live_source_isolated", "hint": "Only this live collection can be used in this turn."}
+            if name in ("search", "search_in", "read", "related", "personal_memory"):
+                self.local_lookup = True
+            return None
+        if self.local_lookup or (self.live_connection and self.live_connection != kind):
+            return {"error": "live_source_isolated", "hint": "Use a separate turn to consult this live collection."}
+        if source is not None:
+            if source not in self.live_reads:
+                return {"error": "live_reference_required", "hint": "Search this collection and copy a reference returned in this turn."}
+        elif self.private_input or self.live_connection:
+            # A literal passage of this user's current question cannot contain
+            # private history, an attachment or text supplied by a source.
+            query = args.get("query")
+            if not isinstance(query, str) or not query.strip() or query not in self.row["question"]:
+                return {"error": "live_query_requires_user_text", "hint": "Copy a search phrase from the current user message."}
+        self.live_connection = kind
+        return None
+
     async def _use(self, name, args):
         self.pending_read = None
+        if not self.public_only and not self.params.web:
+            if error := self._check_source_flow(name, args):
+                return error
         if name == "search_web" and self.gateway:
             with self.evidence.store.db() as db:
                 self.guard(db)
@@ -334,6 +381,8 @@ class Run(engine.Run):
         if self.access.public_only:
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
+        if self.access.live_connection:
+            menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
         reading = getattr(self.evidence, "reading", None)
         if reading and reading.docs and not reading.summary():
             menu = [dict(tool, description=tool["description"].replace(_UNREAD, _COMPLETE))
@@ -365,6 +414,9 @@ class Run(engine.Run):
         return result[0] + self.overhead
 
     async def attempt(self, items, final, cap, count, **options):
+        if not self.access.private_input:
+            self.access.private_input = len(items) != 1 or items[0] != dict(
+                role="user", content=[dict(type="input_text", text=self.row["question"])])
         # Only a delivered, single planning method can start a draft. A string
         # from a file, a previous turn or a discarded tool result cannot.
         if self.writing and self.writing.returned:

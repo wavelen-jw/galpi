@@ -694,7 +694,7 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
           <Icon name="compose" />
           <span>
             <b>대화로 문서 작성</b>
-            <small>갈피가 작성한 답변을 검토하고 새 문서로 엽니다.</small>
+            <small>채팅 답변을 한글 문서로 열어 편집합니다.</small>
           </span>
         </button>
         {__ONEDIT_REPORT__ && <button className="doc-line new-report" onClick={()=>d.compose("report")}>
@@ -871,7 +871,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
           <span role={e.invalid || e.draftIssue ? "alert" : "status"}>
             {e.invalid || <>
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel} </small>}
-              {!e.draftIssue && (notice || (!selected && !e.pin && "글을 선택하면 갈피에서 수정하거나 질문할 수 있습니다."))}
+              {!e.draftIssue && (notice || (!selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
           </span>
           {e.operation && !e.working && (

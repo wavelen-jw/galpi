@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle
 from .store import Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
-from .extraction import MAX_UPLOAD
+from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
 from .preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, Preview
 
@@ -110,9 +110,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             archive = preview.archive
 
             @app.post("/api/demo/archive/unlock")
-            def unlock(p: ArchiveCode, response: Response):
+            def unlock(p: ArchiveCode, request: Request, response: Response):
                 response.set_cookie(
-                    ARCHIVE_COOKIE, archive.grant(p.code.strip()), max_age=ARCHIVE_AGE,
+                    ARCHIVE_COOKIE, archive.unlock(p.code.strip(), store.db,
+                                                   request.client.host if request.client else "local"),
+                    max_age=ARCHIVE_AGE,
                     secure=True, httponly=True, samesite="strict",
                 )
                 return {"ok": True}
@@ -548,6 +550,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             )
         except EmbeddingError as exc:
             raise HTTPException(503, str(exc)) from None
+        except ExtractionBusy:
+            raise HTTPException(503, "office_extraction_busy", headers={"Retry-After": "1"}) from None
         except ValueError:
             raise HTTPException(422, "invalid_file") from None
         return {"id": sid}

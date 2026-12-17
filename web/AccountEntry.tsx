@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Brand, Icon } from "./ui";
+import { SERVICE_NAME } from "./serviceName";
 
 type Props = {
   previous?:boolean;
@@ -14,6 +15,7 @@ const errors: Record<string,string> = {
   name:"이름을 1~80자로 입력해 주세요. 공백만 사용할 수 없습니다.",
   email:"올바른 이메일 주소를 입력해 주세요.",
   code:"가입용 접속 코드를 확인해 주세요.",
+  invite_unavailable:"현재 회원가입 코드를 사용할 수 없습니다. 운영자에게 문의해 주세요.",
   registered:"이미 가입한 이메일입니다. 발급받은 비밀번호로 로그인해 주세요.",
   original_browser:"기존 작업을 확인할 수 없습니다. 가입할 때 사용한 브라우저에서 다시 시도해 주세요.",
   link_pending:"이 브라우저의 기존 작업을 연결하는 가입 절차가 진행 중입니다. 기존 신청 메일을 확인해 주세요.",
@@ -45,7 +47,7 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
   const password=useRef<HTMLInputElement>(null);
 
   const emailMode=delivery==="email";
-  const title=issued?(recovery?"계정을 복구했습니다":"가입이 완료됐습니다"):recovery?"계정 복구":signup?"회원가입":"갈피 로그인";
+  const title=issued?(recovery?"계정을 복구했습니다":"가입이 완료됐습니다"):recovery?"계정 복구":signup?"회원가입":"로그인";
   const hint=issued && recovery ? "기존 비밀번호와 다른 기기의 로그인이 해제됐습니다. 이 브라우저에 자동 로그인됩니다. 새 비밀번호를 보관하고 개인화에서 복구 코드를 다시 발급하세요." :
     recovery ? "개인화에서 발급한 일회용 복구 코드를 입력하세요. 이 브라우저가 새 자동 로그인 기기가 되며 다른 기기에서는 로그아웃됩니다." :
     issued?(issued.persistent?"이 브라우저에서는 자동 로그인됩니다. 다른 기기나 브라우저에서 사용할 비밀번호를 보관해 주세요.":
@@ -118,7 +120,7 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
   }
   return <main className="entry account-entry">
     <div className="entry-art" aria-hidden="true" />
-    <div className="wordmark"><Brand size={33}/>갈피</div>
+    <div className="wordmark"><Brand size={33}/>{SERVICE_NAME}</div>
     <div className="entry-body"><div className="entry-content">
       <h1>{title}</h1>
       <p>{hint}</p>
@@ -165,7 +167,7 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
             <label htmlFor="signup-code">가입용 접속 코드</label>
             <div className="entry-field"><Icon name="lock" size={18}/>
               <input id="signup-code" type="password" name="code" required autoComplete="one-time-code"
-                placeholder="기존 갈피 접속 코드" maxLength={128} readOnly={busy}/>
+                placeholder="발급된 가입 코드" maxLength={128} readOnly={busy}/>
             </div>
             {previous && <label className="account-link">
               <input type="checkbox" name="link" disabled={busy}/>
@@ -195,7 +197,7 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
         {!signup && !recovery && <div className="account-row"><button className="account-switch" disabled={busy}
           onClick={()=>changeMode(false,true)}>비밀번호를 잊으셨나요?</button></div>}
       </>}
-      <a className="intro-link" href="/about/" target="_blank" rel="noopener noreferrer">갈피 소개<Icon name="external" size={15}/></a>
+      <a className="intro-link" href="/about/" target="_blank" rel="noopener noreferrer">서비스 소개<Icon name="external" size={15}/></a>
     </div></div>
   </main>;
 }

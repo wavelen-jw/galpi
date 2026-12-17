@@ -106,10 +106,17 @@ def resolve(skills, scope, source):
     skill = skills.get(name)
     if not skill or skill.enabled(scope) is not True:
         raise PermissionError("skill_inactive")
+    if (connection := getattr(skill, "connection_id", None)) and not fingerprint.startswith(connection + ":"):
+        raise PermissionError("changed_or_unavailable_record")
     entry = allowed_record(skill, scope, key)
-    if entry is None or entry.fingerprint != fingerprint:
+    if entry is None or record_fingerprint(skill, entry) != fingerprint:
         raise PermissionError("changed_or_unavailable_record")
     return skill, entry
+
+
+def record_fingerprint(skill, entry):
+    connection = getattr(skill, "connection_id", None)
+    return f"{connection}:{entry.fingerprint}" if connection else entry.fingerprint
 
 
 def allowed_record(skill, scope, key):

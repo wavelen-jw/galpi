@@ -171,7 +171,8 @@ class Accounts:
             buckets = self._reserve(action, email, peer)
             device = device if _TOKEN.fullmatch(device) else secrets.token_urlsafe(32)
             if action == "register":
-                return self._register(email, display_name, code, device, data.get("link", False), current, buckets)
+                return self._register(email, display_name, code, device, data.get("link", False), current,
+                                      buckets, peer)
             if action == "recovery-code":
                 return self._provision(email,data["workspace"],device,current,buckets), None
             if action == "recover":
@@ -187,10 +188,14 @@ class Accounts:
         db.execute("DELETE FROM galpi_auth_limits WHERE bucket=?", (buckets[0],))
         db.execute("UPDATE galpi_auth_limits SET count=max(0,count-1) WHERE bucket=?", (buckets[1],))
 
-    def _register(self, email, display_name, code, device, link, current, buckets):
+    def _register(self, email, display_name, code, device, link, current, buckets, peer):
         try:
-            self.archive.grant(code.strip())  # Invitation only. No archive grant issued to the browser.
-        except HTTPException:
+            self.archive.invite(code.strip(), self.db, peer)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                raise AccountError(429, "too_many") from None
+            if exc.status_code == 503:
+                raise AccountError(503, "invite_unavailable") from None
             raise AccountError(403, "code") from None
         password = generate_password()
         verifier = _verifier(password)

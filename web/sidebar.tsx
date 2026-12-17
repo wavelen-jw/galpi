@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
+import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
 import { Brand, Icon, Modal, Popover, useAction } from "./ui";
 import type { Chat, Demo, Example, Me } from "./chatTypes";
 
@@ -241,7 +242,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <hr/>
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
-      {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>갈피 소개</a>}
+      {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>서비스 소개</a>}
       {!p.demo.enabled&&<><hr/><button disabled={p.blocked} onClick={p.logout}><Icon name="logout"/>로그아웃</button></>}
     </>;
     if(m.type==="project"){
@@ -278,7 +279,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0]?.focus();}
   }}>
     <header className="side-head">
-      <div className="wordmark"><Brand size={27}/>갈피</div>
+      <div className="wordmark" title={SERVICE_NAME}><Brand size={27}/>{SERVICE_SHORT_NAME}</div>
       <button className="icon-btn" aria-label="대화 목록 닫기" title="대화 목록 닫기" onClick={p.close}>
         <Icon name={p.mobile?"cross":"panel"}/></button>
     </header>

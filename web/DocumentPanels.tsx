@@ -57,7 +57,7 @@ export function DocumentActions({ turn, docs: d, disabled }: {
     return paper;
   }
   const usage = (missing || !!methods.length) && <details className="writing-use">
-    <summary>{methods.length ? "작성법 참고 · "+methods.map(m=>m.delivery==="revision"?"부분 수정":m.title).join(" · ") : "작성법 확인 불가"}</summary>
+    <summary>{methods.length ? "작성 스킬 세부 정보" : "작성법 확인 불가"}</summary>
     {methods.map(m=><p key={m.key}>{m.delivery==="revision" ? "자동 조회 · 부분 수정 공통 원칙만" :
       <>{m.selection==="auto"?"자동 조회":"직접 지정"} · {m.title} v{m.version} · {m.styleTitle}</>}</p>)}
     {missing && <p>일부 작성법을 확인할 수 없어 적용하지 못했습니다.</p>}
@@ -73,6 +73,8 @@ export function DocumentActions({ turn, docs: d, disabled }: {
   const copies = templates.map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
     onClick={()=>d.openTemplate(f,turn)}>사본 열기 · {f.name} v{f.version}</button>);
   const format = !active && <>
+    {report && !saved && !pending && <button className="to-document" disabled={disabled}
+      onClick={()=>void d.open({...turn,report:reportPreview(turn)})}>공공보고서 미리보기</button>}
     {press && <button className="to-document press-open" disabled={disabled} onClick={()=>void d.open({...turn,press:draft()})}>
       <Icon name="file" size={16}/>보도자료 서식</button>}
     {copies.length>1 ? <details className="template-picker">
@@ -86,8 +88,8 @@ export function DocumentActions({ turn, docs: d, disabled }: {
       <button
         className="to-document"
         disabled={disabled}
-        title="이 답변으로 한글 문서 미리보기"
-        onClick={() => void d.open(turn)}
+        title="이 답변을 새 한글 문서로 열기"
+        onClick={() => void d.open({...turn,openDirect:true})}
       >
         <Icon name="file" size={16} />
         한글 문서로 열기
@@ -99,7 +101,8 @@ export function DocumentActions({ turn, docs: d, disabled }: {
     <button
       className="doc-card"
       disabled={disabled}
-      onClick={() => (active ? d.show(true) : pending ? void d.resume(pending) : void d.open(saved || (report ? {...turn,report:reportPreview(turn)} : turn)))}
+      onClick={() => (active ? d.show(true) : pending ? void d.resume(pending) :
+        void d.open(saved || {...turn,report:report ? reportPreview(turn) : undefined,openDirect:true}))}
     >
       <span className="doc-icon">
         <Icon name="file" size={21} />
@@ -108,7 +111,7 @@ export function DocumentActions({ turn, docs: d, disabled }: {
         <b>{pending?.name || saved?.name || title(turn)}</b>
         <small>
           {active ? "편집 중인 문서" : pending ? "임시본 이어서 편집" : saved ? "한글 문서 · v" + saved.version :
-            [writing?.title || (writing ? "작성 스킬" : ""), report ? "공공보고서 미리보기" : "한글 문서 미리보기"].filter(Boolean).join(" · ")}
+            [writing?.title || (writing ? "작성 스킬" : ""), report ? "공공보고서 열기" : "한글 문서로 열기"].filter(Boolean).join(" · ")}
         </small>
       </span>
       <Icon name="external" size={17} />

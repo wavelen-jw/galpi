@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,19 +18,57 @@ from starlette.responses import JSONResponse
 COOKIE = "__Host-chatnext-preview"
 ARCHIVE_COOKIE = "__Host-chatnext-archive"
 ARCHIVE_AGE = 8 * 3600
+_ACCESS_SLOTS = threading.BoundedSemaphore(2)
+_WINDOW = 300
 
 
 def archive_key(code, salt):
     return hashlib.scrypt(code.encode(), salt=salt, n=16384, r=8, p=1)
 
 
+def new_access_codes():
+    """Create independent credentials with 256 bits of randomness each."""
+    codes = {kind: f"galpi-{kind}-{secrets.token_urlsafe(32)}" for kind in ("archive", "invite")}
+    config = {"signing_key": secrets.token_hex(32)}
+    for kind, code in codes.items():
+        salt = secrets.token_bytes(16)
+        config[kind] = {"salt": salt.hex(), "verifier": archive_key(code, salt).hex()}
+    # Pinned preview distributions still load these keys to serve signed reads.
+    config.update(config["archive"])
+    return config, codes
+
+
+def _reserve_access(db, kind, peer):
+    # Atomically bound attempts across workers, including different IPs/email addresses.
+    peer_key = hashlib.sha256(peer.encode()).hexdigest()
+    now = int(time.time())
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""CREATE TABLE IF NOT EXISTS access_attempts(
+            bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)""")
+        conn.execute("DELETE FROM access_attempts WHERE expires<=?", (now,))
+        for bucket, limit in ((f"{kind}:{peer_key}", 12), (kind, 80)):
+            changed = conn.execute("""INSERT INTO access_attempts VALUES (?,1,?)
+                ON CONFLICT(bucket) DO UPDATE SET count=count+1 WHERE count<?""", (bucket, now + _WINDOW, limit))
+            if not changed.rowcount:
+                raise HTTPException(429, "access_attempt_limit")
+
+
 class ConversationArchive:
     def __init__(self, data, access):
         self.path = Path(data)
         config = json.loads(Path(access).read_text(encoding="utf-8"))
-        self.salt = bytes.fromhex(config["salt"])
-        self.verifier = bytes.fromhex(config["verifier"])
         self.signing_key = bytes.fromhex(config["signing_key"])
+        self.credentials = {}
+        entries = {kind: config[kind] for kind in ("archive", "invite") if kind in config}
+        if not entries and {"salt", "verifier"} <= config.keys():
+            # Already provisioned installations keep their original grants.
+            entries["legacy"] = config
+        for kind, entry in entries.items():
+            salt, verifier = bytes.fromhex(entry["salt"]), bytes.fromhex(entry["verifier"])
+            if not salt or (kind != "legacy" and len(salt) != 16) or len(verifier) != 64:
+                raise ValueError("invalid_access_credentials")
+            self.credentials[kind] = salt, verifier
 
     def read(self):
         return json.loads(self.path.read_text(encoding="utf-8"))
@@ -51,13 +90,39 @@ class ConversationArchive:
     def sign(self, claims):
         return hmac.new(self.signing_key, claims.encode(), hashlib.sha256).hexdigest()
 
-    def grant(self, code):
-        if not hmac.compare_digest(archive_key(code, self.salt), self.verifier):
-            raise HTTPException(401, "archive_code_invalid")
+    def _verify(self, kind, code, db, peer):
+        if "legacy" in self.credentials:
+            # Both endpoints use the same attempt bucket while a shared
+            # verifier is installed. They cannot double the guessing budget.
+            kind = "legacy"
+            valid = 1 <= len(code) <= 128 and not re.search(r"[\ud800-\udfff]", code)
+        else:
+            valid = re.fullmatch(rf"galpi-{kind}-[A-Za-z0-9_-]{{43}}", code)
+        if kind not in self.credentials:
+            raise HTTPException(503, "access_code_not_configured")
+        if not valid:
+            raise HTTPException(401, "access_code_invalid")
+        if not _ACCESS_SLOTS.acquire(blocking=False):
+            raise HTTPException(429, "access_attempt_limit")
+        try:
+            _reserve_access(db, kind, peer)
+            salt, verifier = self.credentials[kind]
+            if not hmac.compare_digest(archive_key(code, salt), verifier):
+                raise HTTPException(401, "access_code_invalid")
+        finally:
+            _ACCESS_SLOTS.release()
+
+    def invite(self, code, db, peer):
+        self._verify("invite", code, db, peer)
+
+    def unlock(self, code, db, peer):
+        self._verify("archive", code, db, peer)
         claims = f"{int(time.time())}.{secrets.token_hex(16)}"
         return claims + "." + self.sign(claims)
 
     def check(self, cookie):
+        if not self.credentials.keys() & {"archive", "legacy"}:
+            raise HTTPException(401, "archive_locked")
         claims, _, signature = cookie.rpartition(".")
         if not claims or not signature.isascii() or not hmac.compare_digest(signature, self.sign(claims)):
             raise HTTPException(401, "archive_locked")

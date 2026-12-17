@@ -37,16 +37,13 @@ def test_public_examples_and_login_free_browser_sessions(tmp_path, monkeypatch):
 
 
 def test_provided_archive_requires_an_independent_read_cookie(tmp_path, monkeypatch):
-    from galpi.backend.preview import ARCHIVE_COOKIE, archive_key
+    from galpi.backend.preview import ARCHIVE_COOKIE, new_access_codes
 
     source = tmp_path / "archive.json"
     source.write_text(json.dumps([{"id": "reference-case", "turns": [{"answer": "private fixture"}]}]))
     access = tmp_path / "access.json"
-    salt = b"fixed test salt"
-    access.write_text(json.dumps({
-        "salt": salt.hex(), "verifier": archive_key("fictional code", salt).hex(),
-        "signing_key": (b"fixture signing key " * 2).hex(),
-    }))
+    config, codes = new_access_codes()
+    access.write_text(json.dumps(config))
     monkeypatch.setenv("CHATNEXT_PREVIEW_EXAMPLES", str(tmp_path / "unused.json"))
     monkeypatch.setenv("CHATNEXT_PREVIEW_ARCHIVE", str(source))
     monkeypatch.setenv("CHATNEXT_ARCHIVE_ACCESS_FILE", str(access))
@@ -56,7 +53,7 @@ def test_provided_archive_requires_an_independent_read_cookie(tmp_path, monkeypa
         assert browser.post("/api/demo/session").status_code == 200
         assert browser.get("/api/demo/archive").status_code == 401
         assert browser.post("/api/demo/archive/unlock", json={"code": "wrong"}).status_code == 401
-        result = browser.post("/api/demo/archive/unlock", json={"code": "fictional code"})
+        result = browser.post("/api/demo/archive/unlock", json={"code": codes["archive"]})
         assert result.status_code == 200
         assert all(x in result.headers["set-cookie"] for x in ("HttpOnly", "Secure", "SameSite=strict"))
         granted = browser.cookies[ARCHIVE_COOKIE]
@@ -72,7 +69,7 @@ def test_provided_archive_requires_an_independent_read_cookie(tmp_path, monkeypa
 def test_archive_attachment_checks_cookie_and_reference_listing(tmp_path, monkeypatch):
     from hashlib import sha256
 
-    from galpi.backend.preview import archive_key
+    from galpi.backend.preview import new_access_codes
 
     data = b"test attachment bytes"
     file_id = sha256(data).hexdigest()
@@ -86,19 +83,16 @@ def test_archive_attachment_checks_cookie_and_reference_listing(tmp_path, monkey
         {"kind": "reference", "turns": [{"archive_files": [{"id": file_id, "name": "붙임.hwpx"}]}]},
         {"kind": "luna", "turns": [{"archive_files": [{"id": unlisted_id, "name": "미공개.hwpx"}]}]},
     ]))
-    salt = b"archive fixture salt"
     access = tmp_path / "access.json"
-    access.write_text(json.dumps({
-        "salt": salt.hex(), "verifier": archive_key("test code", salt).hex(),
-        "signing_key": (b"fixture signing key " * 2).hex(),
-    }))
+    config, codes = new_access_codes()
+    access.write_text(json.dumps(config))
     monkeypatch.setenv("CHATNEXT_PREVIEW_EXAMPLES", str(tmp_path / "unused.json"))
     monkeypatch.setenv("CHATNEXT_PREVIEW_ARCHIVE", str(archive))
     monkeypatch.setenv("CHATNEXT_ARCHIVE_ACCESS_FILE", str(access))
     with TestClient(create_app(tmp_path / "isolated", Wire()), base_url="https://testserver") as browser:
         url = "/api/demo/archive/files/" + file_id
         assert browser.get(url).status_code == 401
-        assert browser.post("/api/demo/archive/unlock", json={"code": "test code"}).status_code == 200
+        assert browser.post("/api/demo/archive/unlock", json={"code": codes["archive"]}).status_code == 200
         file = browser.get(url)
         assert file.status_code == 200 and file.content == data
         assert file.headers["cache-control"] == "no-store"

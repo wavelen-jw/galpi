@@ -13,7 +13,7 @@ from galpi.core.tools import Sources
 from galpi.backend.materials import _number_table_cell, document_format, model_passage
 from galpi.backend.runtime import limits
 from .reading import Reading
-from .skills import BUILTINS, Scope, active, collect, resolve
+from .skills import BUILTINS, Scope, active, collect, record_fingerprint, resolve
 
 
 # The existing 125 kB tool ceiling includes the wrapper and index status.
@@ -278,7 +278,8 @@ class Library(Sources):
         raise PermissionError("unavailable_memory")
 
     def _card(self, name, rec, *, full=False):
-        source = f"G.{name}.{rec.key}.{rec.fingerprint}"
+        skill = next(s for s in self.skills if s.name == name)
+        source = f"G.{name}.{rec.key}.{record_fingerprint(skill, rec)}"
         item: dict = dict(rec.metadata(), source=source,
                     ref=self.cite(source, "passage", rec.title))
         if full or len(rec.body) <= 900:

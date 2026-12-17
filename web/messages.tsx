@@ -4,8 +4,8 @@ import { citedNumbers } from "./citations";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
 import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
-import type { ModelInfo } from "./site";
 import { DocumentActions, type useDocumentActions } from "./documents";
+import { SERVICE_SHORT_NAME } from "./serviceName";
 
 function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
@@ -48,7 +48,6 @@ type Props = {
 
 type TranscriptProps = Pick<Props,"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
-  models?: ModelInfo[];
   label: string;
   documents?: ReturnType<typeof useDocumentActions>;
   copied: string | null;
@@ -71,7 +70,7 @@ export function Transcript(p: TranscriptProps) {
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
   return p.turns.map((t,index)=><Message key={t.id} turn={t} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
-    author={p.models ? p.models.find(m=>m.id===t.model)?.name ?? "이전 모델" : p.label}
+    author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
     copied={p.copied===t.id} blocked={p.blocked}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
@@ -98,6 +97,10 @@ function Message(p: Props) {
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
+  const usedSkills = t.status === "completed" ? [...new Set(t.receipts?.flatMap(r =>
+    (r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : [])).flatMap(method =>
+      method.kind === "draft" ? [] : method.delivery === "revision" ? ["부분 수정 공통 원칙"] :
+      method.title ? [method.title] : [])))] : [];
   const {answer, preview, cited} = useMemo(() => {
     const answer = referenceMarkdown(t.answer);
     const report = t.receipts?.some(r => r.reportMethodSha256 ||
@@ -137,6 +140,9 @@ function Message(p: Props) {
       <div className="author"><Brand size={22}/>{p.author}</div>
       {full ? <Body text={preview ?? answer}/> : <PlainBody text={preview ?? answer}/>}
       {t.status !== "completed" && <span className="notice">{statusText[t.status] ?? t.status}</span>}
+      {!!usedSkills.length && <p className="applied-writing">
+        <Icon name="file" size={14}/><span>사용한 스킬 · {usedSkills.join(" · ")}</span>
+      </p>}
       <div className="references">
         {p.memories && t.status === "completed" && !!changes?.length &&
           <button className="ref" type="button" onClick={p.memories}>

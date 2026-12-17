@@ -41,7 +41,7 @@ type Grant = { operationId: string; reviewId: string; digest: string; expiresAt:
 export type Link = { id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type Source = { resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string} };
-export type Choice = { answer: string; id: string; report?: Report; press?:Press } | Source;
+export type Choice = { answer: string; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
 export type Pin = { snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
@@ -554,6 +554,13 @@ export class Editor {
         press,
         hasTitle: /^#{1,6}\s/.test(markdown.trimStart()),
       };
+      // The user chose to open this answer as a new document. Keep a review
+      // when layout needs attention or a fallback changes the representation.
+      if (choice.openDirect && !press && !basic && !literalRules &&
+          prepared.layout.overflow === false && !this.creationProblem(this.review)) {
+        await this.commit(this.review);
+        return;
+      }
     } else {
       const template=choice.template, from=template && choice.from;
       const resume=choice.resume;
@@ -880,18 +887,22 @@ export class Editor {
   async approve() {
     return this.commit(this.review);
   }
+  private creationProblem(item: Extract<Check,{kind:"create"}>) {
+    if (item.press && item.prepared.layout.overflow !== false) return "press_layout";
+    if (!item.report) return;
+    if (onePageReview(item.report,item.prepared.layout,this.canFitPage)?.ok===false) return "report_one_page";
+    const fit=reportFit(item.prepared,item.report.markdown);
+    if (!fit.valid || item.prepared.layout.overflow !== false) return "report_fit";
+  }
   private async commit(item:Review|undefined) {
     if (!item?.grant || this.operation) throw Error("PREVIEW_EXPIRED");
-    if (item.kind==="create" && item.press && item.prepared.layout.overflow !== false) throw Error("press_layout");
-    if (item.kind==="create" && item.report) {
-      if (onePageReview(item.report,item.prepared.layout,this.canFitPage)?.ok===false) throw Error("report_one_page");
-      const fit=reportFit(item.prepared,item.report.markdown);
-      if (!fit.valid || item.prepared.layout.overflow !== false) throw Error("report_fit");
-    }
+    const problem = item.kind==="create" && this.creationProblem(item);
+    if (problem) throw Error(problem);
     const { binding, grant } = item;
     const current = await this.sync();
     requireSame(binding, current.binding);
-    if (item.kind !== "edit" && item.kind !== "form" && current.dirty) throw Error("UNSAVED_CHANGES");
+    if (item.kind !== "edit" && item.kind !== "form" && (current.dirty || this.needsSave))
+      throw Error("UNSAVED_CHANGES");
     if (item.kind==="form" && item.invalidating) throw Error("form_stale");
     const op = grant.operationId;
     if (grant.expiresAt <= Date.now()) throw Error("PREVIEW_EXPIRED");

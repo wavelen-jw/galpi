@@ -42,7 +42,7 @@ export const friendly: Record<string, string> = {
   form_batch_limit: "한 제안에 최대 16건, 각 4,000자, 전체 16,000자까지 작성할 수 있습니다.",
   TRANSACTION_ROLLED_BACK: "편집기가 변경을 모두 되돌렸습니다. 서식을 다시 읽어 주세요.",
   RECOVERY_REQUIRED: "문서 복구 상태를 확인할 수 없어 편집을 중단했습니다. 저장본을 확인한 뒤 문서를 다시 여세요.",
-  editor_release_changed: "온편집 버전이 바뀌었습니다. 작업을 저장하고 갈피를 새로고침한 뒤 다시 여세요.",
+  editor_release_changed: "온편집 버전이 바뀌었습니다. 작업을 저장하고 채팅 화면을 새로고침한 뒤 다시 여세요.",
   STALE_DOCUMENT: "문서가 변경되었습니다. 최신 문서에서 다시 선택하세요.",
   SOURCE_MISMATCH: "선택한 원문이 달라졌습니다. 수정할 부분을 다시 선택하세요.",
   UNSAVED_CHANGES: "먼저 작업 중인 문서를 저장하세요. 저장하지 않은 내용은 덮어쓰지 않습니다.",

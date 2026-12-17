@@ -49,15 +49,15 @@ def catalog():
                 # Compilation is local. Only the explicitly requested cover is
                 # authored, within the normal attachment and model boundary.
                 guide = _weekly_guide(item)
-                item.update(operation="compile-hwpx", version=2, methodSha256=expected,
+                item.update(operation="compile-hwpx", version=3, methodSha256=expected,
                             sha256=digest((expected + "\0" + guide).encode()))
             elif key in PROFILES:
                 style = PROFILES[key]
                 label, principles = STYLES[style]
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=4 if style == "public-report" else 3)
+                            methodSha256=expected, version=5 if style == "public-report" else 3)
                 if key == "policy-report":
-                    item.update(version=12, operation="draft-format", principles=POLICY_LAYOUT)
+                    item.update(version=13, operation="draft-format", principles=POLICY_LAYOUT)
                 # Pin both stages. A cached choice cannot silently change the second request.
                 guide = _guide(item)
                 item["sha256"] = digest((guide + ("\0"+POLICY_FORMAT if key=="policy-report" else "")).encode())

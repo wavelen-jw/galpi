@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>갈피 소개 · 주요 기능과 폐쇄망 채팅 에이전트 기술 문서</title>
-<meta name="description" content="갈피의 대화·검색·한글 문서 편집 기능과 폐쇄망 채팅 에이전트를 위한 참조 구조, 도구 호출 예제, 구축 검증 방법을 살펴봅니다.">
+<title>모두의 행정AI 소개 · 주요 기능과 폐쇄망 채팅 에이전트 기술 문서</title>
+<meta name="description" content="모두의 행정AI의 대화·검색·한글 문서 편집 기능과 폐쇄망 채팅 에이전트를 위한 참조 구조, 도구 호출 예제, 구축 검증 방법을 살펴봅니다.">
 <style>
 :root{
   color-scheme:light dark;
@@ -256,25 +256,25 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
 <body>
 <header>
   <div class="wrap">
-    <a class="brand" href="/" aria-label="갈피 홈"><svg aria-hidden="true" width="34" height="34" viewBox="0 0 40 40" fill="none">
+    <a class="brand" href="/" aria-label="모두의 행정AI 홈"><svg aria-hidden="true" width="34" height="34" viewBox="0 0 40 40" fill="none">
   <path fill="#5344BD" d="M1 10a2 2 0 0 1 2-2c6-1 11 .5 17 4 6-3.5 11-5 17-4a2 2 0 0 1 2 2v21a2 2 0 0 1-2 2c-6-1-11-.2-16 2.5a2.2 2.2 0 0 1-2 0C14 32.8 9 32 3 33a2 2 0 0 1-2-2Z"/>
   <path fill="#9588F1" d="M4 5.5Q4 4 5.5 4C11 4 16 6 19 9.3V32C15 29 10 28 4 28.5Z"/>
   <path fill="#7362DF" d="M36 5.5Q36 4 34.5 4C29 4 24 6 21 9.3V32C25 29 30 28 36 28.5Z"/>
   <path fill="#F2EEFF" d="M19 9.3 20 10.3 21 9.3V32L20 32.8 19 32Z"/>
   <path fill="#FFAC73" d="M26 5.8Q29 4.3 32 4.2V21L29 19 26 22Z"/>
-</svg>갈피</a>
+</svg>모행AI</a>
     <nav aria-label="소개 목차">
       <a href="#structure">작동 구조</a><a href="#features">주요 기능</a><a href="#edit">한글 편집</a><a href="#help">이용 안내</a><a href="#architecture">기술 문서</a>
     </nav>
-    <a class="enter" href="/">갈피 열기<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
+    <a class="enter" href="/">모행AI 열기<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
   </div>
 </header>
 <main>
   <div class="wrap hero">
     <div>
-      <div class="eyebrow">갈피 2.0 · 서비스 소개</div>
+      <div class="eyebrow">모두의 행정AI</div>
       <h1>자료를 찾는 대화에서<br><span>한글 문서 편집까지</span></h1>
-      <p class="lead">갈피는 대화와 자료를 함께 살펴보는 업무용 AI 채팅 서비스입니다. 답변의 근거를 원문에서 확인하고, 바로 옆에서 한글 문서를 열어 필요한 부분을 고칠 수 있습니다.</p>
+      <p class="lead">모두의 행정AI는 갈피 프로젝트에서 만든 업무용 AI 채팅 서비스입니다. 답변의 근거를 원문에서 확인하고, 바로 옆에서 한글 문서를 열어 필요한 부분을 고칠 수 있습니다.</p>
       <p class="caption">GPT-6 Luna · Solar Mini 4.5 · 온편집 1.7.0</p>
     </div>
     <div class="demo">
@@ -343,12 +343,12 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
   <section class="wrap split" id="edit">
     <div class="side">
       <div class="eyebrow">한글 문서 편집</div>
-      <h2>갈피에서 묻고<br>온편집에서 고치기</h2>
+      <h2>채팅에서 묻고<br>온편집에서 고치기</h2>
       <p>채팅과 편집기를 오가며 초안을 만들거나 기존 문서의 일부를 수정할 수 있습니다.</p>
     </div>
     <ol class="steps">
       <li><h3>문서를 열거나 새로 만듭니다</h3>
-        <p><strong>한글 문서</strong>에서 첨부한 HWP·HWPX를 열거나 <strong>대화로 문서 작성</strong>을 선택하세요. 이미 받은 답변은 <strong>한글 문서로 열기</strong>를 눌러 미리 볼 수 있습니다.</p></li>
+        <p><strong>한글 문서</strong>에서 첨부한 HWP·HWPX를 열거나 <strong>대화로 문서 작성</strong>을 선택하세요. 이미 받은 답변은 <strong>한글 문서로 열기</strong>를 눌러 편집기에 바로 띄울 수 있습니다.</p></li>
       <li><h3>현재 작업본이나 선택한 글을 연결합니다</h3>
         <p><strong>작업본과 대화</strong>를 누르면 저장하기 전에 직접 고친 내용도 참조할 수 있습니다. 특정 부분만 바꿀 때는 편집기에서 글을 선택하고 <strong>선택한 글로 대화</strong>를 누르세요.</p>
         <p class="example">“선택한 문단을 두 문장으로 줄여 줘. 신청 기간과 담당 부서는 그대로 남겨 줘.”</p></li>
@@ -375,7 +375,7 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
         <p>입력창에서 GPT-6 Luna 또는 Solar Mini 4.5를 선택할 수 있습니다. 공개 웹 검색은 GPT-6 Luna에서 첨부나 개인 자료가 섞이지 않은 새 질문에 사용할 수 있습니다. Solar Mini에서는 저장한 자료와 대화를 검색할 수 있습니다.</p></details>
       <details><summary>파일과 대화는 어디에 전달되나요?</summary>
         <p>전송하면 질문과 대화 맥락, 첨부 및 검색으로 확인한 자료가 선택한 모델의 공급자에 전달될 수 있습니다. GPT-6 Luna는 OpenAI, Solar Mini는 Upstage를 이용합니다. 외부 전송이 허용된 자료만 사용하세요. <strong>내 대화 → 내 자료</strong>에서 파일별 사용을 차단하거나 삭제할 수 있습니다.</p></details>
-      <details><summary>갈피가 모든 자료를 빠짐없이 확인하나요?</summary>
+      <details><summary>모든 자료를 빠짐없이 확인하나요?</summary>
         <p>문서에서 글을 추출하기 어렵거나 대화가 길면 일부가 빠질 수 있습니다. 첨부 상태와 답변의 출처를 확인하세요. 중요한 조건은 문서의 판본이나 대상 문단을 지정해 다시 물어보고, 제출 전에는 숫자·날짜·역할을 직접 확인하세요.</p></details>
     </div>
   </section>
@@ -557,7 +557,7 @@ cancel(request_id) → 실행 중단</code></pre>
   </section>
 </main>
 <footer><div class="wrap">
-  <div class="links"><a href="/">갈피 홈</a><a href="/model-assessment/">모델 종합평가</a></div>
+  <div class="links"><a href="/">모두의 행정AI 홈</a><a href="/model-assessment/">모델 종합평가</a></div>
   <a href="#structure">작동 구조로 돌아가기 ↑</a>
 </div></footer>
 </body>

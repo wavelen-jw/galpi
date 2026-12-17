@@ -15,6 +15,7 @@ from galpi.standalone import initialize
 from galpi.website import create_site
 from galpi.models import LUNA, SOLAR
 from tests.core.test_app import Recorder
+from tests.galpi.test_application import action
 from tests.galpi.test_personal import change
 
 SITE = "https://galpi.test"
@@ -112,6 +113,8 @@ def run(root, browser):
 
         p = visit()
         name = "별빛 시험자"
+        expect(p).to_have_title("모두의 행정AI")
+        expect(p.locator(".account-entry .wordmark")).to_have_text("모두의 행정AI")
         expect(p.locator("#account-name")).to_have_count(0)
         btn(p, "회원가입").click()
         p.locator("#account-email").fill(EMAIL)
@@ -123,6 +126,7 @@ def run(root, browser):
         password = p.locator("#issued-password").input_value()
         btn(p, "보관했어요. 시작하기").click()
         expect(p.locator("#chat-sidebar .identity")).to_have_text(name)
+        expect(p.locator("#chat-sidebar .wordmark")).to_have_text("모행AI")
         btn(p,"내 파일").click()
         expect(p.locator(".files-empty")).to_be_visible()
         expect(p.locator(".workspace-field")).to_be_hidden()
@@ -137,20 +141,41 @@ def run(root, browser):
         expect(p.locator("#chat-sidebar")).to_be_visible()
         expect(p.locator(".editor-status")).not_to_contain_text("실패")
         assert visits.count(("GET","/ai/editor/"))==1
+        divider = p.get_by_role("separator", name="채팅과 온편집 너비 조절")
+        chat, editor, side = p.locator("#chat-workspace"), p.locator(".onedit-pane"), p.locator("#chat-sidebar")
+        rail = side.bounding_box()["width"]
+        before, right = chat.bounding_box()["width"], editor.bounding_box()["width"]
+        handle = divider.bounding_box()
+        x, y = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
+        p.mouse.move(x, y)
+        p.mouse.down()
+        p.mouse.move(x + 95, y, steps=5)
+        p.mouse.up()
+        assert chat.bounding_box()["width"] > before + 70
+        assert editor.bounding_box()["width"] < right - 70
+        assert side.bounding_box()["width"] == rail
+        divider.press("Home")
+        assert chat.bounding_box()["width"] >= 320
+        assert chat.bounding_box()["width"] < before
+        divider.press("End")
+        assert editor.bounding_box()["width"] >= 340
+        divider.press("ArrowLeft")
+        adjusted = chat.bounding_box()["width"]
         btn(p,"온편집 숨기기").click()
+        expect(divider).to_have_count(0)
         expect(p.locator("#chat-sidebar")).to_be_visible()
         btn(p,"온편집 열기").click()
+        expect(divider).to_be_visible()
+        assert abs(chat.bounding_box()["width"] - adjusted) < 1
+        divider.dblclick()
+        assert abs(chat.bounding_box()["width"] - before) < 1
+        print("PASS resize chat and editor while keeping sidebar width, keyboard limits and saved split", flush=True)
         blank=p.frame_locator("iframe").locator("#pages svg").first
         blank.click(position={"x":140,"y":130},force=True)
         p.keyboard.type("Galpi memo")
         expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
         assert "Galpi" in "".join(blank.locator("text").all_text_contents())
         expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
-        btn(p,"저장").click()
-        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
-        btn(p,"문서 작업").click()
-        btn(p,"문서 닫기").click()
-        print("PASS private preload, no idle chat, reuse, blank editor and persistent sidebar",flush=True)
         combo = p.get_by_role("combobox", name="대화 모델")
         combo.select_option("luna")
         luna.replies = [DOC]
@@ -158,10 +183,20 @@ def run(root, browser):
         msg.fill("독서 모임 한글 문서 만들어줘")
         btn(p, "전송").click()
         expect(p.locator("article .markdown").last).to_contain_text("토요일")
+        expect(p.locator("article .author").last).to_have_text("모행AI")
         btn(p, "한글 문서로 열기").click()
-        expect(p.locator(".draft-paper")).to_contain_text("금요일", timeout=60000)
-        btn(p, "승인하고 새 문서 열기").click()
-        expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다")
+        expect(p.locator(".editor-status")).to_contain_text("먼저 작업 중인 문서를 저장하세요")
+        expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
+        expect(p.locator(".doc-review")).to_have_count(0)
+        btn(p,"저장").click()
+        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
+        btn(p,"문서 작업").click()
+        btn(p,"문서 닫기").click()
+        print("PASS private preload, no idle chat, reuse, blank editor and persistent sidebar",flush=True)
+        btn(p, "한글 문서로 열기").click()
+        expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
+        expect(p.locator(".doc-review")).to_have_count(0)
+        expect(p.locator("article .applied-writing")).to_have_count(0)
         frame = p.frame_locator("iframe")
         glyphs = frame.locator("#pages svg text")
         sentence = glyphs.filter(has_text="토").first
@@ -196,7 +231,7 @@ def run(root, browser):
         expect(glyphs.filter(has_text="금").first).to_be_attached()
         text = "".join(glyphs.all_text_contents())
         assert "토요일 두 시 책방 모임" in text and "금요일까지" in text
-        print("PASS signup, switch, editor preview, apply, save and reopen", flush=True)
+        print("PASS direct document opening, dirty protection, selection edit, save and reopen", flush=True)
         btn(p, "문서 작업").click()
         btn(p, "문서 닫기").click()
         expect(p.locator("iframe:visible")).to_have_count(0)
@@ -283,6 +318,7 @@ def run(root, browser):
         btn(p, "전송").click()
         expect(p.locator("article .markdown").last).to_contain_text("결정을 기록했어요.")
         phone = visit(True)
+        expect(phone.locator(".account-entry .wordmark")).to_have_text("모두의 행정AI")
         btn(phone, "회원가입").click()
         expect(phone.get_by_label("이름", exact=True)).to_be_visible()
         assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
@@ -293,6 +329,7 @@ def run(root, browser):
         btn(phone, "로그인").click()
         expect(phone.get_by_label("메시지", exact=True)).to_be_enabled()
         btn(phone, "대화 목록").click()
+        expect(phone.locator("#chat-sidebar .wordmark")).to_have_text("모행AI")
         expect(phone.locator("#chat-sidebar .identity")).to_have_text(name)
         phone.locator("#chat-sidebar .identity").click()
         expect(phone.locator(".context-menu .account-email")).to_have_text(EMAIL)
@@ -339,11 +376,30 @@ def run(root, browser):
         phone.keyboard.press("Escape")
         btn(phone, "온편집 열기").click()
         expect(phone.locator("iframe")).to_be_visible()
+        expect(phone.get_by_role("separator", name="채팅과 온편집 너비 조절")).to_be_hidden()
         expect(btn(phone, "저장")).to_be_enabled()
         btn(phone, "대화로 돌아가기").click()
         expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
         assert not issues, issues
         print("PASS mobile login and personalization")
+        btn(p, "새 대화").click()
+        combo.select_option("solar")
+        report = "## 독서 모임 운영 계획\n\n### 추진 방향\n\n○ **(운영)** 12월 시범 적용\n\n### 추진일정\n\n| 시기 | 주요 내용 |\n| --- | --- |\n| 12월 | 모임 접수 |"
+        solar.replies = [
+            action("writing_method", "fixture-method", method="policy-report", scope="document"),
+            "독서 모임을 12월부터 시범 운영하고 신청을 받습니다.",
+            report,
+        ]
+        msg.fill("독서 모임 기획보고서를 작성해 줘.")
+        btn(p, "전송").click()
+        expect(p.locator("article .applied-writing").last).to_have_text("사용한 스킬 · 기획보고서")
+        expect(p.locator("article .author").last).to_have_text("모행AI")
+        assert "‘함’·‘됨’을 반복해서 붙이지 않는다" in str(solar.inputs[-1])
+        p.locator(".doc-card").last.click()
+        expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
+        expect(p.locator(".doc-review")).to_have_count(0)
+        assert not issues, issues
+        print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
 
 
 if __name__ == "__main__":

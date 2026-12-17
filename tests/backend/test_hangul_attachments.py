@@ -8,6 +8,7 @@ import olefile
 import pytest
 
 from galpi.backend import reindex
+from galpi.backend import extraction
 from galpi.backend.extraction import _Blocks, _hwp_section, extract
 from galpi.backend.materials import parsed_blocks, ranked
 from tests.backend.test_chat import chat, env as env, run
@@ -32,6 +33,57 @@ def hwpx(extra=None):
         if extra:
             package.writestr(*extra)
     return output.getvalue()
+
+
+@pytest.mark.parametrize("extension,member", [
+    ("hwpx", "Contents/section0.xml"), ("hwp", "Contents/section0.xml"),
+    ("docx", "word/document.xml"), ("pptx", "ppt/slides/slide1.xml"),
+])
+@pytest.mark.parametrize("limit", ["MAX_XML_NODES", "MAX_XML_ATTRIBUTES", "MAX_XML_NAMESPACES"])
+def test_office_xml_counts_structure_before_returning_body(monkeypatch, extension, member, limit):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as package:
+        package.writestr(member, '<s xmlns:a="urn:a" xmlns:b="urn:b" id="1" type="official">'
+                         '<p><r><t>본문</t></r></p></s>')
+    assert extract(f"report.{extension}", data.getvalue())["blocks"][0]["text"] == "본문"
+    monkeypatch.setattr(extraction, limit, 1)
+    outcome = extract(f"report.{extension}", data.getvalue())
+    assert outcome["status"] == "failed"
+    assert outcome["blocks"] == []
+    assert "xml_structure_limit" in outcome["warnings"]
+
+
+def test_office_xml_budget_carries_over_between_sections(monkeypatch):
+    data = hwpx(("Contents/section1.xml", HWPX_SECTION))
+    original = extract("report.hwpx", data)
+    assert len(original["blocks"]) == 4
+    monkeypatch.setattr(extraction, "MAX_XML_NODES", 15)
+    outcome = extract("report.hwpx", data)
+    assert outcome["status"] == "partial"
+    assert outcome["blocks"] == original["blocks"][:2]
+    assert "xml_structure_limit" in outcome["warnings"]
+
+
+def test_office_xml_keeps_unsupported_declaration_error():
+    data = hwpx(("Contents/header.xml", "<!DOCTYPE header><header/>"))
+    outcome = extract("report.hwpx", data)
+    assert outcome["status"] == "failed"
+    assert outcome["blocks"] == []
+    assert outcome["warnings"] == ["unsupported_xml_declaration"]
+
+
+def test_office_parser_busy_does_not_publish_failed_document(env):
+    client, _, _ = env
+    slots = extraction._OFFICE_SLOTS
+    assert slots.acquire(blocking=False) and slots.acquire(blocking=False)
+    try:
+        busy = client.post("/api/files", content=hwpx(), headers={"x-filename": "retry.hwpx"})
+        assert busy.status_code == 503 and busy.json()["detail"] == "office_extraction_busy"
+        assert client.get("/api/files").json() == []
+    finally:
+        slots.release()
+        slots.release()
+    assert upload(client, "retry.hwpx", hwpx())
 
 
 def sample_hwp(name):

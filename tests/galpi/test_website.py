@@ -9,7 +9,7 @@ import pytest
 
 from tests.core.test_app import Recorder, send
 from galpi.backend import api
-from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, ConversationArchive, archive_key
+from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, ConversationArchive, new_access_codes
 from galpi.backend.runtime import Luna
 from galpi import web_access as access
 from galpi.onedit.assets import Config
@@ -34,11 +34,9 @@ def site(tmp_path, monkeypatch):
     one,two=Recorder(),Recorder()
     one.key,two.key=Luna.key,"comparison/solar-mini-4-5-261203/fixture"
     work = private(tmp_path/"work",one,two)
-    salt=secrets.token_bytes(16)
-    code=secrets.token_urlsafe(12)
+    config,codes=new_access_codes()
     auth=tmp_path/"access.json"
-    auth.write_text(json.dumps(dict(salt=salt.hex(), verifier=archive_key(code,salt).hex(),
-                                    signing_key=secrets.token_hex(32))))
+    auth.write_text(json.dumps(config))
     data=tmp_path/"archive.json"
     data.write_text(json.dumps([{"kind":"reference", "turns":[{"archive_files":[{"id":STAMP,"name":"test.hwpx"}]}]}]))
     (tmp_path/"files").mkdir()
@@ -51,7 +49,8 @@ def site(tmp_path, monkeypatch):
     with TestClient(web,base_url=HOST, headers={"Origin":HOST}) as c:
         c.models=one,two
         c.web=web
-        c.code=code
+        c.code=codes["archive"]
+        c.invite=codes["invite"]
         yield c
 
 

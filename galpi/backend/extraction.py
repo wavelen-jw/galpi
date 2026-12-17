@@ -10,19 +10,32 @@ import stat
 import struct
 import subprocess
 import tempfile
+import threading
 import zipfile
 import zlib
 from pathlib import PurePosixPath
+from xml.etree.ElementTree import TreeBuilder
 from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_XML = 24 * 1024 * 1024
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_CHARS = 8_000_000
 MAX_BLOCKS = 60_000
+MAX_XML_NODES = 150_000
+MAX_XML_ATTRIBUTES = 450_000
+MAX_XML_NAMESPACES = 8_000
+MAX_XML_TEXT_EVENTS = 300_000
+MAX_XML_TOTAL = 48 * 1024 * 1024
+_OFFICE_SLOTS = threading.BoundedSemaphore(2)
 
 
 class ExtractionLimit(ValueError):
+    pass
+
+
+class ExtractionBusy(ValueError):
     pass
 
 
@@ -159,20 +172,71 @@ class _Blocks:
         self.items.append(block)
 
 
-def _xml(z, path):
+@dataclass
+class _XmlBudget:
+    nodes: int = 0
+    attributes: int = 0
+    namespaces: int = 0
+    size: int = 0
+    chars: int = 0
+    text_events: int = 0
+
+
+class _BoundedTree(TreeBuilder):
+    def __init__(self, budget):
+        super().__init__()
+        self.budget = budget
+        self.depth = 0
+
+    def _count_chars(self, count):
+        self.budget.chars += count
+        if self.budget.chars > MAX_XML_TOTAL:
+            raise ExtractionLimit('xml_text_limit')
+
+    def start(self, tag, attrs):
+        self.depth += 1
+        self.budget.nodes += 1
+        self.budget.attributes += len(attrs)
+        if self.depth > 81:
+            raise ExtractionLimit('xml_depth_limit')
+        if self.budget.nodes > MAX_XML_NODES or self.budget.attributes > MAX_XML_ATTRIBUTES:
+            raise ExtractionLimit('xml_structure_limit')
+        self._count_chars(len(tag) + sum(len(k) + len(v) for k, v in attrs.items()))
+        return super().start(tag, attrs)
+
+    def end(self, tag):
+        self.depth -= 1
+        return super().end(tag)
+
+    def data(self, data):
+        self.budget.text_events += 1
+        if self.budget.text_events > MAX_XML_TEXT_EVENTS:
+            raise ExtractionLimit('xml_structure_limit')
+        self._count_chars(len(data))
+        super().data(data)
+
+    def start_ns(self, prefix, uri):
+        self.budget.namespaces += 1
+        if self.budget.namespaces > MAX_XML_NAMESPACES:
+            raise ExtractionLimit('xml_structure_limit')
+        self._count_chars(len(prefix or '') + len(uri or ''))
+
+
+def _xml(z, path, budget=None):
+    if budget is None:
+        budget = _XmlBudget()
     if z.getinfo(path).file_size > MAX_XML:
         raise ExtractionLimit('xml_size_limit')
-    raw = z.read(path)
-    if b'\0' in raw or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b', raw, re.I):
-        raise ValueError('unsupported_xml_declaration')
-    root = ElementTree.fromstring(raw, forbid_dtd=True)
-    stack = [(root, 0)]
-    while stack:
-        el, depth = stack.pop()
-        if depth > 80:
-            raise ExtractionLimit('xml_depth_limit')
-        stack.extend((child, depth + 1) for child in el)
-    return root
+    parser = ElementTree.DefusedXMLParser(target=_BoundedTree(budget), forbid_dtd=True)
+    with z.open(path) as member:
+        for chunk in iter(lambda: member.read(64 * 1024), b''):
+            budget.size += len(chunk)
+            if budget.size > MAX_XML_TOTAL:
+                raise ExtractionLimit('xml_size_limit')
+            if b'\0' in chunk:
+                raise ValueError('unsupported_xml_declaration')
+            parser.feed(chunk)
+    return parser.close()
 
 
 def _number(path):
@@ -183,6 +247,16 @@ def _number(path):
 
 
 def _office(data, ext, blocks):
+    if not _OFFICE_SLOTS.acquire(blocking=False):
+        raise ExtractionBusy('office_extraction_busy')
+    try:
+        _office_content(data, ext, blocks)
+    finally:
+        _OFFICE_SLOTS.release()
+
+
+def _office_content(data, ext, blocks):
+    budget = _XmlBudget()
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         infos = z.infolist()
         names = z.namelist()
@@ -202,12 +276,12 @@ def _office(data, ext, blocks):
             if any(f.flag_bits & 1 for f in infos):
                 raise ValueError('protected_hwp')
             if 'META-INF/manifest.xml' in names:
-                manifest_xml = _xml(z, 'META-INF/manifest.xml')
+                manifest_xml = _xml(z, 'META-INF/manifest.xml', budget)
                 if any(_tag(el).casefold() in {'encryption-data', 'encryptedkey'} for el in manifest_xml.iter()):
                     raise ValueError('protected_hwp')
             sections = sorted((n for n in names if re.fullmatch(r'Contents/section\d+\.xml', n)), key=_number)
             if 'Contents/content.hpf' in names:
-                package = _xml(z, 'Contents/content.hpf')
+                package = _xml(z, 'Contents/content.hpf', budget)
                 manifest = {el.get('id'):el.get('href','') for el in package.iter() if _tag(el)=='item'}
                 ordered = []
                 for item in package.iter():
@@ -219,7 +293,7 @@ def _office(data, ext, blocks):
                 if ordered:
                     sections = ordered + [path for path in sections if path not in ordered]
             if 'Contents/header.xml' in names:
-                for el in _xml(z, 'Contents/header.xml').iter():
+                for el in _xml(z, 'Contents/header.xml', budget).iter():
                     if _tag(el) != 'charPr':
                         continue
                     key = el.get('id')
@@ -394,7 +468,7 @@ def _office(data, ext, blocks):
                     walk(c, locator + '/' + str(k), note)
 
         for n in sections:
-            walk(_xml(z, n), n)
+            walk(_xml(z, n, budget), n)
         blocks.no_underline = all_clear and bool(clear) and not blocks.mark_count
         if ext == 'hwpx' and 'Preview/PrvText.txt' in names:
             if z.getinfo('Preview/PrvText.txt').file_size > MAX_XML:
@@ -703,6 +777,11 @@ def extract(filename, data):
             blocks.warnings.add('no_extractable_text')
         elif blocks.warnings - {'preview_incomplete_body_used','hwpx_detected_by_content'}:
             status = 'partial' if blocks.items else status
+    except ExtractionBusy:
+        raise
+    except DefusedXmlException:
+        status = 'partial' if blocks.items else 'failed'
+        blocks.warnings.add('unsupported_xml_declaration')
     except (ValueError, KeyError, OSError, RuntimeError, EOFError, struct.error,
             zipfile.BadZipFile, zlib.error, ElementTree.ParseError, subprocess.TimeoutExpired) as exc:
         status = 'partial' if blocks.items else 'failed'

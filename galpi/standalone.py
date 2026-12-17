@@ -1,10 +1,10 @@
 """Start a fresh Galpi installation without a historical evaluation bundle."""
 import os
-from getpass import getpass
+import argparse
 from pathlib import Path
-import secrets
+from tempfile import NamedTemporaryFile
 
-from galpi.backend.preview import archive_key
+from galpi.backend.preview import new_access_codes
 from galpi.backend.store import dump
 
 
@@ -15,16 +15,34 @@ def data_dir():
     return root
 
 
-def initialize(code):
-    if not code or code != code.strip() or len(code.encode("utf-16-le")) > 256 or "\n" in code or "\r" in code:
-        raise ValueError("Invalid registration code")
+def initialize():
     root = data_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
-    salt = secrets.token_bytes(16)
-    (root / "access.json").write_text(dump(dict(
-        salt=salt.hex(), verifier=archive_key(code, salt).hex(), signing_key=secrets.token_hex(32)
-    )), encoding="utf-8")
+    config, codes = new_access_codes()
+    fd = os.open(root / "access.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        target.write(dump(config))
     (root / "empty.json").write_text("[]", encoding="utf-8")
+    return codes
+
+
+def rotate_access(path):
+    """Replace only the verifier file and revoke old archive cookies."""
+    path = Path(path).resolve(strict=True)
+    if not path.is_file():
+        raise ValueError("Expected an existing access configuration file")
+    config, codes = new_access_codes()
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as target:
+        pending = Path(target.name)
+        try:
+            target.write(dump(config))
+            target.flush()
+            os.fsync(target.fileno())
+            target.close()
+            os.replace(pending, path)
+        finally:
+            pending.unlink(missing_ok=True)
+    return codes
 
 
 def create_site():
@@ -52,5 +70,10 @@ def create_site():
 
 if __name__ == "__main__":
     os.umask(0o077)
-    initialize(getpass("새 설치용 회원가입 코드 입력 (1~128자): "))
-    print("갈피 저장소 초기화 완료")
+    parser = argparse.ArgumentParser(description="Generate Galpi archive and registration codes")
+    parser.add_argument("--rotate-access", metavar="ACCESS_FILE")
+    args = parser.parse_args()
+    # Display the issued values only to an interactive operator, never stdout.
+    with open("/dev/tty", "w", encoding="utf-8") as terminal:
+        codes = rotate_access(args.rotate_access) if args.rotate_access else initialize()
+        terminal.write(f"보관 대화 열람 코드 {codes['archive']}\n회원가입 코드 {codes['invite']}\n")

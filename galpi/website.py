@@ -18,6 +18,7 @@ from starlette.staticfiles import StaticFiles
 
 from galpi.core.nemotron import selected
 from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
+from galpi.backend.request_models import ArchiveCode
 from galpi.backend.runtime import Luna
 from . import __version__, shared, web_access as access
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
@@ -174,8 +175,8 @@ class Site:
             elif re.fullmatch(r"/work/assets/[A-Za-z0-9_.-]+", path):
                 response = await self.static.get_response(path.removeprefix("/work/"), scope)
             elif path == "/api/demo/archive/unlock":
-                # Only this handler can issue a signed archive cookie.
-                return await self.legacy(scope, receive, protect)
+                # The pinned preview may predate the access controls.
+                response = await self.archive_unlock(req)
             else:
                 grant = req.cookies.get(ARCHIVE_COOKIE, "")
                 browser = req.cookies.get(access.COOKIE, "")
@@ -271,6 +272,27 @@ class Site:
                                     status_code=exc.status_code)
         await response(scope, receive, protect)
 
+    async def archive_unlock(self, req):
+        if req.method != "POST":
+            raise HTTPException(405)
+        if req.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise HTTPException(415)
+        raw = bytearray()
+        async for part in req.stream():
+            if len(raw) + len(part) > 1024:
+                raise HTTPException(413)
+            raw.extend(part)
+        try:
+            code = ArchiveCode.model_validate_json(raw).code.strip()
+        except ValueError:
+            raise HTTPException(400) from None
+        grant = await asyncio.to_thread(self.archive.unlock, code, self.db,
+                                        req.client.host if req.client else "local")
+        response = JSONResponse({"ok": True})
+        response.set_cookie(ARCHIVE_COOKIE, grant, max_age=ARCHIVE_AGE,
+                            secure=True, httponly=True, samesite="strict")
+        return response
+
     async def account_request(self, req, name, browser):
         if req.method != "POST":
             raise HTTPException(405)
@@ -344,7 +366,7 @@ def create_site(*, bindings=None, skills=()):
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     api = importlib.import_module(".api", spec.name)
-    ConversationArchive = importlib.import_module(".preview", spec.name).ConversationArchive
+    from galpi.backend.preview import ConversationArchive
     if not os.getenv("CHATNEXT_PREVIEW_EXAMPLES") or not os.getenv("CHATNEXT_DATA") or not Config.configured():
         raise ValueError("missing_site_configuration")
     # The legacy application only serves the archive and static pages here.

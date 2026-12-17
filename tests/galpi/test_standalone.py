@@ -1,19 +1,22 @@
 import secrets
+import sqlite3
 import pytest
 from galpi.standalone import initialize
-from galpi.backend.preview import ConversationArchive
+from galpi.backend.preview import ConversationArchive, archive_key
 
 
 def test_init_once(tmp_path, monkeypatch):
     root = tmp_path / "state"
     monkeypatch.setenv("GALPI_HOME", str(root))
-    code = secrets.token_urlsafe()
-    initialize(code)
+    codes = initialize()
     archive = ConversationArchive(root / "empty.json", root / "access.json")
-    assert archive.grant(code) and archive.read() == []
-    assert code not in (root / "access.json").read_text()
+    def db():
+        return sqlite3.connect(root / "limits.sqlite")
+    assert archive.unlock(codes["archive"], db, "test") and archive.read() == []
+    archive.invite(codes["invite"], db, "test")
+    assert all(code not in (root / "access.json").read_text() for code in codes.values())
     with pytest.raises(FileExistsError):
-        initialize("other")
+        initialize()
 
 
 def test_built_site(tmp_path, monkeypatch):
@@ -33,8 +36,7 @@ def test_built_site(tmp_path, monkeypatch):
     for key in ("CHATNEXT_DATA", "GALPI_WORK_DATA", "CHATNEXT_PREVIEW_EXAMPLES",
                 "CHATNEXT_PREVIEW_ARCHIVE", "CHATNEXT_ARCHIVE_ACCESS_FILE", "GALPI_PREVIEW_DIR"):
         monkeypatch.setenv(key, "")
-    code = secrets.token_urlsafe()
-    initialize(code)
+    code = initialize()["invite"]
     with TestClient(create_site(), base_url=host, headers={"Origin": host}) as client:
         page = client.get("/")
         assert page.status_code == 200
@@ -49,10 +51,37 @@ def test_built_site(tmp_path, monkeypatch):
         assert client.get("/work/solar/api/chats").json() == []
 
 
-@pytest.mark.parametrize("bad", [" leading", "trailing ", "a\nb", "한" * 129, "🍎" * 65])
-def test_registration_code_must_survive_browser_input(tmp_path, monkeypatch, bad):
-    root = tmp_path / "state"
-    monkeypatch.setenv("GALPI_HOME", str(root))
-    with pytest.raises(ValueError):
-        initialize(bad)
-    assert not root.exists()
+def test_existing_shared_code_keeps_one_limit_until_rotation(tmp_path):
+    import json
+    from fastapi import HTTPException
+    from galpi.standalone import rotate_access
+
+    archive_file = tmp_path / "archive.json"
+    archive_file.write_text('[{"id":"fixture"}]')
+    access_file = tmp_path / "access.json"
+    salt = secrets.token_bytes(16)
+    old = "fixture code"
+    access_file.write_text(json.dumps(dict(salt=salt.hex(), verifier=archive_key(old, salt).hex(),
+                                          signing_key=secrets.token_hex(32))))
+    def db():
+        return sqlite3.connect(tmp_path / "limits.sqlite")
+    archive = ConversationArchive(archive_file, access_file)
+    grant = archive.unlock(old, db, "test")
+    archive.invite(old, db, "test")
+    with db() as conn:
+        assert conn.execute("SELECT count FROM access_attempts WHERE bucket='legacy'").fetchone() == (2,)
+        conn.execute("UPDATE access_attempts SET count=80 WHERE bucket='legacy'")
+    for action in (archive.unlock, archive.invite):
+        with pytest.raises(HTTPException) as throttled:
+            action(old, db, "second-device")
+        assert throttled.value.status_code == 429
+    codes = rotate_access(access_file)
+    archive = ConversationArchive(archive_file, access_file)
+    with pytest.raises(HTTPException) as expired:
+        archive.check(grant)
+    assert expired.value.status_code == 401
+    with pytest.raises(HTTPException) as rejected:
+        archive.invite(old, db, "test")
+    assert rejected.value.status_code == 401
+    archive.check(archive.unlock(codes["archive"], db, "test"))
+    assert archive.read() == [{"id": "fixture"}]

@@ -14,6 +14,8 @@ import { useSkillShortcuts } from "./WritingSkills";
 import { explain, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, Discovery, type Decision } from "./workspace";
+import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
+import { DocumentDivider } from "./DocumentDivider";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
@@ -45,7 +47,7 @@ function modelName(provider?: string) {
   if (provider?.includes("inkling-2-small")) return "Inkling 2 Small";
   if (provider?.includes("gemma-4-31b-it")) return "Gemma 4 31B";
   if (provider?.startsWith("local/")) return "로컬 모델";
-  return "갈피";
+  return SERVICE_SHORT_NAME;
 }
 
 const mobileWidth = window.matchMedia("(max-width: 760px)");
@@ -359,7 +361,7 @@ function App() {
   };
   async function configure(signal?:AbortSignal) {
     const cfg=await fetch(hosted?"/work/session":"/api/demo",{signal,cache:"no-store"});
-    if(!cfg.ok)throw Error("갈피에 연결할 수 없습니다.");
+    if(!cfg.ok)throw Error(SERVICE_NAME+"에 연결할 수 없습니다.");
     const config:Demo=await cfg.json();
     if(hosted){
       sessionStorage.removeItem("galpi-text-only");
@@ -1059,13 +1061,14 @@ function App() {
       load={openChat} start={startChat} settings={openSettings} close={closeSidebar}
       mobile={mobile}
     />}
-    <main className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
+    <div className="work-panes">
+    <main id="chat-workspace" className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
       aria-hidden={mobile && sidebar ? true : undefined}>
       <header className="topbar">
         {reader ? <button className="to-summary" onClick={()=>showExample(null)}>← {example?.kind==="reference"?"정답지 대화":"답변 비교"}</button> : (!sidebar || mobile) && toggleList}
         {!reader && !sidebar && !empty && <button className="icon-btn quick-new" title="새 대화" aria-label="새 대화" disabled={blocked} onClick={()=>startChat()}><Icon name="compose"/></button>}
         <div className="page-title">
-          <span title={example ? exampleTitle(example) : visible?.title}>{example ? exampleTitle(example) : empty ? navigation.projects.find(f=>f.id===newProject)?.title ?? (sidebar && !mobile ? "새 대화" : "갈피") : visible?.title || "새 대화"}</span>
+          <span title={example ? exampleTitle(example) : visible?.title}>{example ? exampleTitle(example) : empty ? navigation.projects.find(f=>f.id===newProject)?.title ?? (sidebar && !mobile ? "새 대화" : SERVICE_SHORT_NAME) : visible?.title || "새 대화"}</span>
           {demo.enabled && empty && <small className="preview-tag">체험판</small>}
         </div>
         {example && example.turns.length > 1 && <select className="turn-picker" aria-label="대화 턴으로 이동" key={example.id}
@@ -1099,7 +1102,7 @@ function App() {
                 </button>)}
             </div>}
             {visible && <Transcript turns={visible.turns} files={filesById}
-              models={hosted && !example ? demo.modelCatalog : undefined} label={label}
+              label={label}
               readOnly={!!example} archiveFiles={example?.kind==="reference"}
               copied={copied} blocked={blocked} web={web}
               documents={work.enabled && !example ? documentActions : undefined}
@@ -1122,7 +1125,7 @@ function App() {
               }}/>}
             {busy && (!rid || chat?.head !== rid) && <article>
               <div className="from-user"><p className="question">{pending}</p></div>
-              <div className="author"><Brand size={22}/>{label}
+              <div className="author"><Brand size={22}/>{SERVICE_SHORT_NAME}
                 <Progress step={progress}/>
               </div>
               <Body text={live}/>
@@ -1214,7 +1217,7 @@ function App() {
               placeholder={busy ? "답변을 작성하고 있습니다…" : work.editor?.pin?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 work.editor?.pin?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
-                work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" : empty ? "갈피에게 물어보세요" : "이어서 질문하세요"}
+                work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" : empty ? "무엇을 물어보고 싶으세요?" : "이어서 질문하세요"}
               maxLength={demo.enabled ? 8000 : undefined}
               onKeyDown={e => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229 || slash.key(e) || e.key !== "Enter" || e.shiftKey || e.altKey) return;
@@ -1282,7 +1285,9 @@ function App() {
           : <>{!directChat && <span>{currentModel} · </span>}중요한 내용은 원문과 함께 확인하세요.</>}
       </footer>}
     </main>
+    {work.visible && work.frame && <DocumentDivider/>}
     <Documents d={work} busy={busy||navigating}/>
+    </div>
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">
         <label className="search-field"><Icon name="search"/>

@@ -24,6 +24,7 @@ def test_policy_draft_and_revision_are_pinned_separately():
     assert POLICY_FORMAT.count(POLICY_GROUPING) == 1
     assert "장 제목·순서·논리" in POLICY_FORMAT and "현황과 문제 →" not in POLICY_FORMAT
     for condition in ("명사종결형", "조사를 살려", "첫 장부터 모든 본문", "## 문서 제목", "### 장 제목", "□ **", "○ **(",
+                      "우선 적용", "확대 검토", "처리 지연", "‘함’·‘됨’을 반복해서 붙이지 않는다",
                       "  - ", "‘  ※’는 짧은 주석 전용", "15pt 두 줄 권장", "세 줄도", "최대 3개", "※는 연속 최대 2개", "빈 줄은 연속", "두 열의 GFM 일정표"):
         assert condition in method["principles"]
     assert POLICY_GROUPING not in guide
