@@ -1,4 +1,4 @@
-# 갈피 · Galpi 1.9.1
+# 갈피 · Galpi 1.9.2
 
 갈피는 대화 중 업무자료를 찾고, 답변을 한글 문서로 열어 수정할 수 있는 개인 업무용 AI 채팅 서비스입니다. 계정으로 로그인하면 기기나 모델을 바꿔도 대화와 자료, 개인 설정을 이어 쓸 수 있습니다.
 
@@ -133,3 +133,56 @@ python -m pytest -q --import-mode=importlib -o "pythonpath=. tests" \
 | 모델 요청 거부 | 공급자별 스냅샷 사용 권한, 키, 계정 잔액 및 Solar 사용량 장부 |
 
 업데이트 전에 앱을 멈추고 `GALPI_HOME` 전체를 안전하게 백업하세요. 이전 코드, 빌드 결과와 해당 온편집 세트를 함께 보존하면 이전 버전으로 복귀할 때 사용할 수 있습니다.
+
+### 1.9.2 검사 결과
+
+2026-12-17 Linux x86-64, Python 3.12.3, Node 22.23.1, npm 10.9.8, 온편집 1.7.0에서 검사했습니다. 기준은 1.9.1 커밋 `ddb3c83`입니다. 운영 DB와 실사용자 대화는 사용하지 않았습니다.
+
+| 단계 | 실행 결과 |
+|---|---|
+| P0 기준본 | 추적 파일 196개를 별도 디렉터리에 복원해 지문 확인. Python 813개 통과, 외부 공개 HWP 표본이 필요한 10개 생략 |
+| P1 정적 검사 | Ruff 설정 규칙, ESLint, TypeScript 엄격 검사 통과. Pyright basic 진단 504건에서 424건으로 감소. 아래 잔여 항목 참조 |
+| P2 동적 검사 | 공개 HWP 표본을 연결하고 신규 테스트 5개를 포함해 Python **828개 통과**, 생략 0개. 제품 모듈 구문 커버리지 9,980/11,016줄(90.60%). Node 문서 검사 4개 파일 통과 |
+| P3 구조 정리 | 계정 이메일 검증·발송은 `galpi/account_mail.py`, 채팅 데이터 타입은 `web/chatTypes.ts`로 분리. 메일 발송 기본값과 모델 호출 흐름 유지. 앱의 Python import 목록과 미사용 코드 후보 검사 |
+| P4 배포 준비 | Python 잠금 패키지 58개를 로컬 휠로 설치하고 pip check 통과. CycloneDX 구성요소는 검사 환경 Python 60개, 설치된 npm 210개, 온편집 런타임 150개. 각 목록의 라이선스 필드 확인 |
+| P5 자동화 | GitHub Actions에서 main 푸시와 PR마다 빌드, 정적 검사, 의존성 감사, 회귀 및 Chromium 검사 실행. 배포 단계 없음 |
+
+**수정한 문제**　브라우저에서 입력하면 잘리거나 달라지는 가입 코드를 처음부터 저장하지 않도록 했습니다. 앞뒤 공백·줄바꿈을 거부하고 브라우저와 동일한 UTF-16 길이 기준을 적용합니다. 기존 코드와 계정은 유지합니다. 문서 XML 파싱에는 기존 크기·깊이 검사와 함께 defusedxml의 DTD 차단을 적용했습니다. 온편집 오류를 안내 메시지로 바꿀 때 내부 오류 원인을 보존합니다. npm 패키지 버전 누락으로 SBOM 생성이 실패하던 문제도 수정했습니다.
+
+**브라우저 검사**　실제 Chromium과 온편집 SDK·WASM에서 회원가입·자동 로그인, GPT-6 Luna 답변 열기, 문장 선택 후 Solar Mini 전환, 미리보기·승인·저장·재열기, 비수정 문단 유지, 별도 모바일 화면 로그인과 자동 기억 끄기를 확인했습니다. Playwright가 브라우저 요청을 임시 ASGI 앱으로 연결하며 모델 응답은 모의입니다. 취소·분기·권한 격리·인용·자료 검색·기억 삭제·일일 정리는 Python 회귀 범위입니다. 실모델 품질, SMTP 발송, 실제 기기와 운영 프록시는 이번 검사 범위에서 제외했습니다.
+
+**정적 검사 해석**
+
+- Pyright 진단이 남아 있습니다. 동적 도구·저장소의 타입 추론, 선택적 의존성, Optional 접근 등이 포함됩니다. CI는 `ci/typing-baseline.json`과 비교해 파일·규칙별 건수 증가를 차단합니다. 같은 분류에서 한 건이 없어지고 다른 한 건이 생기면 놓칠 수 있습니다. 전체 진단은 `output/qa/pyright.json`에서 확인하세요.
+- Ruff는 E9·F 규칙을 적용합니다. 테스트 모듈은 이름으로 불러오는 pytest fixture 때문에 F401·F811을 제외합니다. Vulture는 제품 코드에서 신뢰도 90% 이상을 검사합니다.
+- 로컬 Semgrep 규칙 3개로 96개 파일을 검사해 탐지 0건. Bandit은 높음 0건, 중간 21건, 낮음 15건입니다. 중간 항목은 SQL 조합 17건, 로컬 모델 로딩 3건, 해시 검증된 선택형 임베딩 코드 실행 1건입니다. CI는 Bandit 실행 오류와 높음 등급을 차단합니다. 나머지는 검토 대상으로 남깁니다.
+- Gitleaks가 표시한 토크나이저 해시 5건은 지정된 세 파일의 해당 키와 SHA-256 형식만 예외 처리했습니다. pip-audit과 npm audit에서는 검사 시점의 잠금 의존성에 알려진 취약점이 보고되지 않았습니다. 선택형 GPU 환경과 별도 검사 도구 환경은 이 집계에서 제외됩니다.
+
+### 검사 재실행
+
+깨끗한 Git 복제본에서 GNU Make와 Gitleaks 8.30.1을 준비하세요. Linux용 도구 설치와 지문 확인은 [.github/workflows/verify.yml](.github/workflows/verify.yml)에 있습니다.
+
+```bash
+make install
+.venv/bin/python -m playwright install-deps chromium
+make verify
+```
+
+개별 실행은 `make build`, `make lint`, `make typecheck`, `make test`, `make test-e2e`, `make security`, `make sbom`을 사용합니다. 빌드가 먼저 필요합니다. 설치와 공개 의존성 감사에 인터넷 연결이 필요합니다. Gitleaks는 Git 커밋 이력을 검사합니다. 결과는 `output/qa/`에 저장합니다. 공개 HWP 표본은 Git에 포함하지 않습니다. `tests/test_hangul_attachments.py`의 HWP_FIXTURES 경로에 표본이 없으면 10개를 건너뜁니다.
+
+### 오프라인 설치 묶음
+
+인터넷 연결이 있는 동일한 플랫폼의 깨끗한 복제본에서 `make install` 후 `make offline`을 실행합니다. `output/galpi-offline.tar.gz`와 출력된 SHA-256을 함께 확인하고 대상 서버에서 다음 절차를 따르세요.
+
+```bash
+tar xzf galpi-offline.tar.gz
+cd galpi
+sha256sum --quiet -c SHA256SUMS
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --no-index --find-links wheels -r requirements.lock
+python -m pip check
+python scripts/stage_onedit.py --offline --version 1.7.0
+```
+
+빌드된 웹과 온편집 세트가 포함됩니다. 신규 설치라면 위 저장소 초기화와 서빙 단계로 이어가세요. OS 패키지, Node 런타임, 모델 가중치와 공급자 연결은 별도 준비가 필요합니다. 이 묶음만으로 외부 API 모델이 오프라인에서 실행되지는 않습니다.

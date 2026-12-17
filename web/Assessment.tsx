@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Brand, Icon } from "./ui";
 import { exampleTitle, groupOf, sections } from "./sidebar";
-import type { Example } from "./main";
+import type { Example } from "./chatTypes";
 import { hosted } from "./site";
 
 const reference="/model-assessment/reference/";

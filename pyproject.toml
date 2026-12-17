@@ -1,0 +1,16 @@
+[tool.pytest.ini_options]
+testpaths = ["tests", "astra_agent/tests", "galpi/tests"]
+pythonpath = [".","tests"]
+addopts = "--import-mode=importlib --ignore=tests/test_archive_replay.py"
+
+[tool.ruff]
+target-version = "py312"
+[tool.ruff.lint]
+select = ["E9","F"]
+[tool.ruff.lint.per-file-ignores]
+# pytest resolves shared fixtures by imported names and same-named arguments.
+"**/tests/test_*.py" = ["F401","F811"]
+
+[tool.coverage.run]
+source = ["galpi","chatnext","astra_agent"]
+omit = ["*/tests/*"]

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Chat, Doc } from "./main";
+import type { Chat, Doc } from "./chatTypes";
 import { hosted, type Model } from "./site";
 
 type Save = (path:string, method:string, body?:unknown) => void;

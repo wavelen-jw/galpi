@@ -1,0 +1,24 @@
+rules:
+  - id: shell-string
+    languages: [python]
+    severity: ERROR
+    message: Use an argv array with shell disabled
+    pattern-either:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern: os.system(...)
+  - id: expression-evaluation
+    languages: [python]
+    severity: ERROR
+    message: Do not interpret runtime expressions
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: pickle.loads(...)
+      - pattern: yaml.unsafe_load(...)
+  - id: html-insertion
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Render untrusted content as text
+    pattern-either:
+      - pattern: $EL.innerHTML = $X
+      - pattern: $EL.insertAdjacentHTML(...)
+      - pattern: document.write(...)

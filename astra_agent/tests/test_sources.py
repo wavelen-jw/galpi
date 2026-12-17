@@ -25,7 +25,7 @@ def find(ev, collection="conversations", source=None):
 
 
 def test_only_actual_source_collections_and_no_leaks(store):
-    blocked = ingest(store, "self", "withheld.txt", b"cobalt blocked")
+    ingest(store, "self", "withheld.txt", b"cobalt blocked")
     other = ingest(store, "other", "owned.txt", b"cobalt other")
     with store.db() as db:
         db.execute("update sources set approved=1 where id=?", (other,))

@@ -4,7 +4,7 @@ import gfm from "remark-gfm";
 import { citedNumbers } from "./citations";
 import { fencedMarkdown, referenceMarkdown } from "./referenceMarkdown";
 import { Brand, Icon } from "./ui";
-import type { Doc, Turn } from "./main";
+import type { Doc, Turn } from "./chatTypes";
 
 const statusText: Record<string, string> = {
   failed: "실행 실패",

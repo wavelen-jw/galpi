@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 import zlib
 from pathlib import PurePosixPath
-from xml.etree import ElementTree
+from defusedxml import ElementTree
 
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_XML = 24 * 1024 * 1024
@@ -165,7 +165,7 @@ def _xml(z, path):
     raw = z.read(path)
     if b'\0' in raw or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b', raw, re.I):
         raise ValueError('unsupported_xml_declaration')
-    root = ElementTree.fromstring(raw)
+    root = ElementTree.fromstring(raw, forbid_dtd=True)
     stack = [(root, 0)]
     while stack:
         el, depth = stack.pop()

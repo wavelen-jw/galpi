@@ -6,7 +6,7 @@ and history enabled on an otherwise unscoped request to the home model.
 """
 import json
 from . import shared as accounts
-from typing import Annotated
+from typing import Annotated, TypeAlias
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -181,7 +181,7 @@ def install(app):
                        SELECT file,CASE WHEN min(workspace)=max(workspace) THEN max(workspace) ELSE '' END
                        FROM (""" + origins + """) GROUP BY file HAVING max(workspace)<>''""")
             db.execute("INSERT INTO settings VALUES('galpi.links.v1','1')")
-    Owner = Annotated[str, Depends(app.state.identity)]
+    Owner: TypeAlias = Annotated[str, Depends(app.state.identity)]
     routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
 
     @routes.get("/turns/{tid}/origin")

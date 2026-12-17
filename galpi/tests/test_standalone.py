@@ -47,3 +47,12 @@ def test_built_site(tmp_path, monkeypatch):
         assert state["workspace"] and set(state["models"]) == {"solar", "luna"}
         client.headers["X-Galpi-Workspace"] = state["workspace"]
         assert client.get("/work/solar/api/chats").json() == []
+
+
+@pytest.mark.parametrize("bad", [" leading", "trailing ", "a\nb", "한" * 129, "🍎" * 65])
+def test_registration_code_must_survive_browser_input(tmp_path, monkeypatch, bad):
+    root = tmp_path / "state"
+    monkeypatch.setenv("GALPI_HOME", str(root))
+    with pytest.raises(ValueError):
+        initialize(bad)
+    assert not root.exists()

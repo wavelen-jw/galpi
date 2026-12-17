@@ -1,7 +1,7 @@
 // Limit inclusive ranges before expanding them. Keep the original Markdown intact.
 export function citedNumbers(answer: string, available = Number.MAX_SAFE_INTEGER): Set<number> {
   const numbers = new Set<number>();
-  for (const match of answer.matchAll(/\[([^\[\]\n]{1,256})\]/g)) {
+  for (const match of answer.matchAll(/\[([^[\]\n]{1,256})\]/g)) {
     const group: number[] = [];
     for (const part of match[1].split(/[,，]/)) {
       const range = /^\s*S(\d+)(?:\s*[-–—]\s*S(\d+))?\s*$/.exec(part);

@@ -95,8 +95,8 @@ export function withoutCitations(original:string, refs:number, detached:string[]
     if (!bound || cells?.has(tag) || original.includes("`") || /[\\!]/.test(left) || right==="("
       || (right==="[" && !/^\[S\d/.test(original.slice(pos+tag.length)))
       || (tag[0]==="(" && (!/^(?:[\s.,;。!?)])?$/.test(left) ||
-        !/^(?:\s*$|\s*[.,;:。!?|]|\s*[(\[]S\d)/.test(original.slice(pos+tag.length))))
-      || (right && !/[\s|.,;:。!?)\[(]/.test(right))) {
+        !/^(?:\s*$|\s*[.,;:。!?|]|\s*[([]S\d)/.test(original.slice(pos+tag.length))))
+      || (right && !/[\s|.,;:。!?)[(]/.test(right))) {
       uncertain.push(tag);
       continue;
     }
@@ -198,7 +198,7 @@ export function publicReport(turn:{id:string;answer:string;refs?:unknown[]}): Re
         // Some authors use a bold field and a colon instead of a bracketed
         // subheading. Only unambiguous list labels on the review copy change.
         let body = symbol==="○" || symbol==="-"
-          ? item[2].replace(/^\*\*([^\s*():：\[\]\x60<>|][^*():：\[\]\x60<>|]*?)\*\*[：:][ \t]+(?=\S)/,
+          ? item[2].replace(/^\*\*([^\s*():：[\]\x60<>|][^*():：[\]\x60<>|]*?)\*\*[：:][ \t]+(?=\S)/,
               (full, key:string) => key.trim()===key ? "**("+key+")** " : full)
           : item[2];
         if (symbol==="○" || symbol==="-") body=body.replace(calendarLabel, "$1[$2]");

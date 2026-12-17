@@ -232,10 +232,11 @@ def sync(root=ROOT, *, pin='', offline=False, directory=None, fetch=download):
     if pin:
         number(pin)
     if directory:
-        def fetch(url, limit):
+        def read_local(url, limit):
             name = url.split('/')[-1] if url.startswith(DOWNLOAD+'/') else 'latest.json'
             with (directory/name).open('rb') as f:
                 return f.read(limit+1)
+        fetch = read_local
     cached = releases/pin if pin else previous
     target = cached
     if not offline and not (pin and cached.exists() and not directory):

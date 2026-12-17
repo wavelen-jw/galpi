@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import type { Chat, Doc, Turn } from "./main";
+import type { Chat, Doc, Turn } from "./chatTypes";
 import { Editor, explain, hostApi, type HostAccess, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
 import {weeklyBundle} from "./WeeklyCompilation";
 import { Icon, Modal } from "./ui";

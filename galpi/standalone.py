@@ -16,7 +16,7 @@ def data_dir():
 
 
 def initialize(code):
-    if not code.strip() or len(code) > 128:
+    if not code or code != code.strip() or len(code.encode("utf-16-le")) > 256 or "\n" in code or "\r" in code:
         raise ValueError("Invalid registration code")
     root = data_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=False)

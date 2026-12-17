@@ -5,7 +5,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeAlias
 from fastapi import FastAPI, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -128,7 +128,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             return owner
         raise HTTPException(401, "login_required")
 
-    Owner = Annotated[str, Depends(identity)]
+    Owner: TypeAlias = Annotated[str, Depends(identity)]
     app.state.identity = identity
 
     @app.get("/api/demo")

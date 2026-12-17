@@ -85,7 +85,7 @@ def mark_attachment_order(catalog, history, current, withheld):
             doc["attachment_order_in_this_branch"] = order[doc["source"]]
 
 
-def schema(name, description, props):
+def schema(name, description, props) -> dict:
     return dict(
         type="function",
         name=name,
@@ -848,10 +848,10 @@ async def generate(store, owner, turn, params, provider, emit):
                 with store.db() as db:
                     guard(db)
                 if retry is None:
-                    estimate, exact = await measure_input(inputs, tools, remaining)
+                    estimate, _ = await measure_input(inputs, tools, remaining)
                 else:
                     # Same serialized request input, measured by the preceding generation.
-                    estimate, exact = retry[0], False
+                    estimate = retry[0]
                 if (
                     not maintenance_checked
                     and step < 4

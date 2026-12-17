@@ -1,6 +1,6 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject} from "react";
 import {createPortal} from "react-dom";
-import type {Doc,Turn} from "./main";
+import type {Doc,Turn} from "./chatTypes";
 import {explain, hostApi, type HostAccess, type WritingSpec} from "./onedit";
 import {Icon, Modal, type SymbolName} from "./ui";
 import {WeeklyCompilation} from "./WeeklyCompilation";

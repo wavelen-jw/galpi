@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Pinned tokenizer JSON SHA-256 checksums only"
+condition = "AND"
+paths = ['''(^|/)(chatnext/embeddings\.py|chatnext/model_specs/kanana\.json|astra_agent/nemotron\.json)$''']
+regexTarget = "line"
+regexes = ['''^\s*"tokenizer(_config)?\.json":\s*"[a-f0-9]{64}",?\s*$''']

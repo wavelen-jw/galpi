@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
 import { Brand, Icon, Modal, Popover } from "./ui";
-import type { Chat, Demo, Example, Me } from "./main";
+import type { Chat, Demo, Example, Me } from "./chatTypes";
 
 // Preserve published group IDs, order and #example= links across frontend builds.
 export const sections = [

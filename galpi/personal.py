@@ -6,7 +6,6 @@ with no model, and explicit decision timelines keep their own existing contract.
 from contextlib import nullcontext
 from copy import deepcopy
 import json
-import re
 
 from chatnext.compaction import policy
 from chatnext.embeddings import EmbeddingError

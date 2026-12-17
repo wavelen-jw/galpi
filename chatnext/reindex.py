@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .embeddings import batch_size, contract, encoder, EmbeddingError
 from .materials import document_vectors, parsed_blocks, record_vectors
-from .store import digest, dump
+from .store import digest
 
 
 def index_status(db, owner, source=None):

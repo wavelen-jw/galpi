@@ -340,8 +340,8 @@ def test_retire_exact_quotes_not_unrelated_work(browsers,site):
     c=browsers()
     register(c);enable(c)
     p=_thread(c)
-    first=say(c,_thread(c),"luna","시작은 30일. "+FIRST)
-    second=say(c,p,"luna","장소는 신관 1층. "+SECONDARY)
+    say(c,_thread(c),"luna","시작은 30일. "+FIRST)
+    say(c,p,"luna","장소는 신관 1층. "+SECONDARY)
     site.models[1].replies=[dump(dict(items=[proposal()]))]
     assert run(c)==1
     m,=saved(c)

@@ -131,7 +131,7 @@ def test_plain_and_other_field_never_promoted_to_comment(store):
 
 def test_comment_cannot_be_a_section_title(store):
     sid=put(store,doc(memo(run("# 검토의견 제목"))+run("주소")))
-    ev=view(store)
+    view(store)
     from chatnext.sections import for_source
     with store.db()as db:
         data=for_source(db,db.execute("select * from sources where id=?", (sid,)).fetchone())

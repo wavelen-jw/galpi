@@ -290,7 +290,7 @@ export class Editor {
       const current=await this.sync();
       requireSame(check.binding,current.binding);
     } catch (error) {
-      throw Error(this.draftIssue || friendly[errorCode(error)] || "편집이 끝나면 다시 시도하세요. 임시 저장을 확인하지 못했습니다.");
+      throw Error(this.draftIssue || friendly[errorCode(error)] || "편집이 끝나면 다시 시도하세요. 임시 저장을 확인하지 못했습니다.", {cause: error});
     }
   }
   source?: string;
@@ -793,7 +793,7 @@ export class Editor {
     } catch(err) {
       await this.release();
       if ((err as {code?:string}).code==="UNSUPPORTED_SELECTION")
-        throw Error("온편집에서 이 범위의 서식이나 조판 보존을 확인하지 못했습니다. 적용하지 않았습니다. 원문과 대화의 수정안을 확인하세요.");
+        throw Error("온편집에서 이 범위의 서식이나 조판 보존을 확인하지 못했습니다. 적용하지 않았습니다. 원문과 대화의 수정안을 확인하세요.", {cause: err});
       throw err;
     } finally {
       this.window=undefined;
@@ -877,7 +877,7 @@ export class Editor {
       scanId=await scanForm(this.client,this.call.bind(this),binding,sections,
                            caps?.notes?.includes("form-cell-ranges-v1")===true);
     } catch(err) {
-      if ((err as {code?:string}).code==="CONTENT_LIMIT_EXCEEDED") throw Error("form_too_large");
+      if ((err as {code?:string}).code==="CONTENT_LIMIT_EXCEEDED") throw Error("form_too_large", {cause: err});
       throw err;
     }
     requireSame(binding,(await this.sync()).binding);
@@ -970,7 +970,7 @@ export class Editor {
         return this.rolledBack(item);
       await this.release();
       if (item.kind==="open" && item.plan.template && (e as {code?:string}).code==="UNSUPPORTED_UNSAFE_FILE")
-        throw Error("온편집 원본 검사에서 열기가 중단됐습니다(UNSUPPORTED_UNSAFE_FILE). 내 자료에서 원본을 받거나 보도시점 배치만 사용하세요.");
+        throw Error("온편집 원본 검사에서 열기가 중단됐습니다(UNSUPPORTED_UNSAFE_FILE). 내 자료에서 원본을 받거나 보도시점 배치만 사용하세요.", {cause: e});
       throw e;
     }
     await this.confirm(item);

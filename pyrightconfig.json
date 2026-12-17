@@ -1,0 +1,16 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "include": [
+    "galpi",
+    "chatnext",
+    "astra_agent",
+    "scripts/stage_onedit.py"
+  ],
+  "exclude": [
+    "**/tests",
+    "**/__pycache__"
+  ],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "basic"
+}

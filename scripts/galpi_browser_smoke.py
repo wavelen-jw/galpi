@@ -1,0 +1,157 @@
+"""Local HTTPS origins intercepted by Playwright. No listener or live provider."""
+
+import os
+import secrets
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+for key in tuple(os.environ):
+    if key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
+        del os.environ[key]
+from fastapi.testclient import TestClient
+from playwright.sync_api import sync_playwright, expect
+from galpi.standalone import initialize
+from galpi.website import create_site
+from galpi.models import LUNA, SOLAR
+from astra_agent.tests.test_app import Recorder
+
+SITE = "https://galpi.test"
+EDITOR = "https://edit.galpi.test"
+EMAIL = "member@example.org"
+DOC = "# 독서 모임\n\n토요일 오후 두 시에 책방에서 만납니다.\n\n참여 신청은 금요일까지 받습니다."
+
+
+def btn(p, name):
+    return p.get_by_role("button", name=name, exact=True)
+
+
+def run(root, browser):
+    code = secrets.token_urlsafe(16)
+    os.environ.update(
+        GALPI_HOME=str(root),
+        GALPI_PREVIEW_DIR=str(Path.cwd()),
+        CHATNEXT_PREVIEW_EXAMPLES=str(root / "empty.json"),
+        CHATNEXT_PREVIEW_ARCHIVE=str(root / "empty.json"),
+        CHATNEXT_ARCHIVE_ACCESS_FILE=str(root / "access.json"),
+        CHATNEXT_DATA=str(root / "preview"),
+        GALPI_WORK_DATA=str(root / "work"),
+        CHATNEXT_EMBEDDING="lexical",
+        GALPI_ONEDIT_HOST_ORIGIN=SITE,
+        GALPI_ONEDIT_EDITOR_ORIGIN=EDITOR,
+    )
+    initialize(code)
+    luna, solar = Recorder(), Recorder()
+    luna.key, solar.key = LUNA.destination, SOLAR.destination + "fixture"
+    site = create_site(bindings=[(LUNA, luna), (SOLAR, solar)])
+    issues = []
+    with TestClient(site, base_url=SITE) as client:
+
+        def dispatch(route):
+            req = route.request
+            u = urlsplit(req.url)
+            if u.scheme + "://" + u.netloc not in (SITE, EDITOR):
+                issues.append("unexpected origin")
+                return route.abort()
+            client.cookies.clear()
+            headers = {
+                k: v
+                for k, v in req.all_headers().items()
+                if k not in ("host", "content-length", "accept-encoding")
+            }
+            res = client.request(
+                req.method,
+                req.url,
+                headers=headers,
+                content=req.post_data_buffer,
+                follow_redirects=False,
+            )
+            response = {
+                k: v
+                for k, v in res.headers.items()
+                if k not in ("transfer-encoding", "content-length", "content-encoding")
+            }
+            if "set-cookie" in response:
+                response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
+            route.fulfill(status=res.status_code, headers=response, body=res.content)
+
+        def visit(mobile=False):
+            ctx = browser.new_context(
+                viewport=dict(width=390 if mobile else 1440, height=900),
+                is_mobile=mobile,
+                has_touch=mobile,
+                service_workers="block",
+            )
+            ctx.route("**/*", dispatch)
+            page = ctx.new_page()
+            page.on("pageerror", lambda error: issues.append(error.name))
+            page.goto(SITE)
+            return page
+
+        p = visit()
+        btn(p, "회원가입").click()
+        p.locator("#account-email").fill(EMAIL)
+        p.locator("#signup-code").fill(code)
+        btn(p, "가입하고 비밀번호 받기").click()
+        password = p.locator("#issued-password").input_value()
+        btn(p, "보관했어요. 시작하기").click()
+        combo = p.get_by_role("combobox", name="대화 모델")
+        combo.select_option("luna")
+        luna.replies = [DOC]
+        msg = p.get_by_label("메시지", exact=True)
+        msg.fill("독서 모임 한글 문서 만들어줘")
+        btn(p, "전송").click()
+        expect(p.locator("article .markdown").last).to_contain_text("토요일")
+        btn(p, "한글 문서로 열기").click()
+        expect(p.locator(".draft-paper")).to_contain_text("금요일", timeout=60000)
+        btn(p, "승인하고 새 문서 열기").click()
+        frame = p.frame_locator("iframe")
+        glyphs = frame.locator("#pages svg text")
+        glyphs.filter(has_text="토").first.click(force=True)
+        p.keyboard.press("Home")
+        p.keyboard.press("Shift+End")
+        btn(p, "선택한 글로 대화").click()
+        expect(p.locator(".doc-selection p")).to_contain_text("토요일")
+        combo.select_option("solar")
+        assert not solar.inputs
+        solar.replies = ["토요일 두 시 책방 모임"]
+        msg.fill("이 문장만 줄여줘")
+        btn(p, "전송").click()
+        expect(p.locator(".edit-compare.after p")).to_have_text(
+            "토요일 두 시 책방 모임"
+        )
+        btn(p, "선택 부분에 적용").click()
+        expect(p.locator(".editor-status")).to_contain_text("수정했습니다")
+        btn(p, "저장").click()
+        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
+        btn(p, "문서 작업").click()
+        btn(p, "문서 닫기").click()
+        expect(p.locator("iframe")).to_have_count(0)
+        p.locator(".doc-card").first.click()
+        btn(p, "승인하고 열기").click()
+        expect(p.locator(".editor-status")).to_contain_text("열었습니다")
+        expect(glyphs.filter(has_text="금").first).to_be_attached()
+        text = "".join(glyphs.all_text_contents())
+        assert "토요일 두 시 책방 모임" in text and "금요일까지" in text
+        print("PASS signup, switch, editor preview, apply, save and reopen", flush=True)
+        phone = visit(True)
+        phone.locator("#account-email").fill(EMAIL)
+        phone.locator("#account-password").fill(password)
+        btn(phone, "로그인").click()
+        expect(phone.get_by_label("메시지", exact=True)).to_be_enabled()
+        btn(phone, "대화 목록").click()
+        phone.locator("#chat-sidebar .identity").click()
+        btn(phone, "개인화").click()
+        switch = phone.get_by_role("switch", name="자동 기억", exact=True)
+        expect(switch).to_be_checked()
+        switch.click()
+        expect(switch).not_to_be_checked()
+        assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert not issues, issues
+        print("PASS mobile login and personalization")
+
+
+if __name__ == "__main__":
+    expect.set_options(timeout=20000)
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        run(Path(tmp) / "home", pw.chromium.launch())
