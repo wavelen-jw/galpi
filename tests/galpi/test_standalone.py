@@ -51,6 +51,43 @@ def test_built_site(tmp_path, monkeypatch):
         assert client.get("/work/solar/api/chats").json() == []
 
 
+def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypatch):
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from galpi.website import create_site
+
+    if not Path("dist/onedit.json").is_file():
+        pytest.skip("Build the web application first")
+    preview = tmp_path / "preview"
+    legacy = preview / "chatnext"
+    legacy.mkdir(parents=True)
+    (preview / "dist").mkdir()
+    (legacy / "__init__.py").touch()
+    (legacy / "api.py").write_text("from galpi.backend.api import create_app, Luna\n")
+    (legacy / "web_models.py").write_text(
+        "from pathlib import Path\nfrom . import solar\n"
+        "def mini():\n"
+        "    return solar.provider(Path(__file__).parent / 'budget', api_key='fictional', limit_usd=15)\n")
+    # Even if this file exists in the old package, the hosted loader must use
+    # the current implementation and never import the retired dependency.
+    (legacy / "solar.py").write_text("raise AssertionError('Loaded the old provider')\n")
+    host = "https://chat.example.org"
+    monkeypatch.setenv("GALPI_HOME", str(tmp_path / "state"))
+    initialize()
+    for name, value in dict(CHATNEXT_DATA=str(tmp_path / "guest"), GALPI_WORK_DATA=str(tmp_path / "work"),
+                            GALPI_PREVIEW_DIR=str(preview), GALPI_ONEDIT_HOST_ORIGIN=host,
+                            GALPI_ONEDIT_EDITOR_ORIGIN="https://editor.example.org",
+                            CHATNEXT_PREVIEW_EXAMPLES=str(tmp_path / "state/empty.json"),
+                            CHATNEXT_PREVIEW_ARCHIVE=str(tmp_path / "state/empty.json"),
+                            CHATNEXT_ARCHIVE_ACCESS_FILE=str(tmp_path / "state/access.json"),
+                            CHATNEXT_EMBEDDING="lexical", GALPI_ACCOUNT_DELIVERY="screen",
+                            OPENAI_API_KEY=secrets.token_hex()).items():
+        monkeypatch.setenv(name, value)
+    with TestClient(create_site(), base_url=host) as client:
+        assert set(client.get("/work/session").json()["models"]) == {"solar", "luna"}
+    assert (legacy / "budget/astra-solar.sqlite").is_file()
+
+
 def test_existing_shared_code_keeps_one_limit_until_rotation(tmp_path):
     import json
     from fastapi import HTTPException

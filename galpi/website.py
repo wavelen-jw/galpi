@@ -382,6 +382,10 @@ def create_site(*, bindings=None, skills=()):
     try:
         root = Path(os.environ["GALPI_WORK_DATA"])
         if bindings is None:
+            # The pinned credential loader can keep its vault and budget path.
+            # Its relative Solar import must resolve to the current provider.
+            from .core import solar
+            module.solar = solar
             web_models = importlib.import_module(".web_models", spec.name)
             work = private(root, Luna(), web_models.mini(), skills=skills)
         else:
