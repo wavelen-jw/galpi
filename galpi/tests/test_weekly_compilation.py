@@ -158,7 +158,8 @@ def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(t
     kit = Config("https://chat.test", "https://editor.chat.test")
     if not (kit.kit/"releases").exists() or not Path("dist/onedit.json").is_file():
         pytest.skip("Stage the Onedit release before the native round-trip")
-    if not shutil.which("node") or not shutil.which("prlimit"):
+    node = shutil.which("node")
+    if not node or not shutil.which("prlimit"):
         pytest.skip("Needs Node and prlimit")
     _, assets = kit.assets()
     weekly._engine(assets, tmp_path)
@@ -182,7 +183,7 @@ def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(t
             d.free();
         }
     """
-    subprocess.run(["node","--input-type=module","-e",seed],cwd=tmp_path,
+    subprocess.run([str(Path(node).absolute()),"--input-type=module","-e",seed],cwd=tmp_path,
                    env={"LANG":"C.UTF-8"},check=True,timeout=30)
     inputs=[(tmp_path/f"{i}.hwpx").read_bytes() for i in range(4)]
     before=[b for raw in inputs for b in weekly._content(raw)[1]]
