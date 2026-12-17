@@ -4,9 +4,9 @@ import json
 import re
 
 from galpi.core.context import _draft_sources, flatten
-from chatnext.materials import attachment, model_passage, passage_row
-from chatnext.runtime import limits
-from chatnext.store import dump
+from galpi.backend.materials import attachment, model_passage, passage_row
+from galpi.backend.runtime import limits
+from galpi.backend.store import dump
 
 
 FILE_BYTES = 160_000
@@ -286,7 +286,7 @@ def select_passages(rows, ranges, budget, words, *, name=""):
 
     # Use the existing outline rules (including body/comment separation).
     # Keep exact 1-based bounds; candidates remain distinct from explicit markup.
-    from chatnext.sections import outline
+    from galpi.backend.sections import outline
     slot = 0
     for section in outline(name, rows):
         if section["basis"] == "filename":

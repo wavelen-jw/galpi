@@ -278,7 +278,7 @@ def _matching_files(db, owner, query):
 
 def catalog(db, owner, query):
     """Keep version families complete, but count blocks only for matching files."""
-    from chatnext.embeddings import contract
+    from galpi.backend.embeddings import contract
     if not isinstance(owner, Member):
         raise HTTPException(404)
     c = contract()

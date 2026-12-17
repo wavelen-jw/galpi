@@ -10,12 +10,12 @@ from itertools import batched, takewhile
 import json
 import re
 
-from chatnext import history, materials
-from chatnext.compaction import policy
-from chatnext.embeddings import EmbeddingError
-from chatnext.materials import excerpt, model_passage, ranked
-from chatnext.runtime import limits
-from chatnext.store import dump
+from galpi.backend import history, materials
+from galpi.backend.compaction import policy
+from galpi.backend.embeddings import EmbeddingError
+from galpi.backend.materials import excerpt, model_passage, ranked
+from galpi.backend.runtime import limits
+from galpi.backend.store import dump
 from .personal import profile
 from .recurrence import durable, same_subject
 from .sources import timestamp

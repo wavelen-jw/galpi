@@ -5,7 +5,7 @@ import os
 
 import httpx
 
-from chatnext.runtime import schema
+from galpi.backend.runtime import schema
 
 TOOL = schema(
     "search_web",

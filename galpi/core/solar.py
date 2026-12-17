@@ -16,8 +16,8 @@ import sqlite3
 
 import httpx2
 
-from chatnext.compaction import Capabilities
-from chatnext.store import dump
+from galpi.backend.compaction import Capabilities
+from galpi.backend.store import dump
 from .solar_stream import ToolTextFilter, clean_tool_text
 
 # Independently written, public evaluation instructions. Do not send the Luna GUIDE.

@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from chatnext.history import extract_range
-from chatnext.materials import record_order
-from chatnext.store import digest, dump, now, uid
+from galpi.backend.history import extract_range
+from galpi.backend.materials import record_order
+from galpi.backend.store import digest, dump, now, uid
 from . import daily_review as review, personal, recurrence, shared
 from .recall import terms
 

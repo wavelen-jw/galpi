@@ -13,8 +13,8 @@ from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
 
-from chatnext.extraction import MAX_ARCHIVE, MAX_UPLOAD, _tag, _xml
-from chatnext.store import digest
+from galpi.backend.extraction import MAX_ARCHIVE, MAX_UPLOAD, _tag, _xml
+from galpi.backend.store import digest
 from ..workspace import label, linked
 from .policy import check, exact, ident, record, sha
 from .review import EDITOR_BYTES

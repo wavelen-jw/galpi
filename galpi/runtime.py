@@ -7,9 +7,9 @@ import time
 
 from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
-from chatnext.compaction import policy
-from chatnext.store import digest, dump
-from chatnext.runtime import (schema, solar_nullable_search_source, limits,
+from galpi.backend.compaction import policy
+from galpi.backend.store import digest, dump
+from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import features
 from . import search_web

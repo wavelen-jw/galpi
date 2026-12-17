@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from itertools import chain, islice
 
 from galpi.core.context import BOUNDARY
-from chatnext.runtime import limits
+from galpi.backend.runtime import limits
 
 
 def gaps(total, seen):

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from fastapi import HTTPException
 
-from chatnext.store import digest, uid
+from galpi.backend.store import digest, uid
 
 WIRE = {'protocol': 'onedit-host', 'transportVersion': 2, 'apiVersion': '1.0'}
 SCOPES = ('read', 'edit', 'lifecycle', 'save', 'targets-v1', 'release-export-v1')

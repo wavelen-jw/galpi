@@ -5,9 +5,9 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from chatnext.embeddings import EmbeddingError
-from chatnext.materials import ingest
-from chatnext.store import digest
+from galpi.backend.embeddings import EmbeddingError
+from galpi.backend.materials import ingest
+from galpi.backend.store import digest
 from ..workspace import check_file, connect
 from .profiles import POLICY_CONTENT, POLICY_FORMAT, POLICY_LAYOUT, PROFILES, REPORT, REPORT_SHAPE, SHARED, STYLES
 

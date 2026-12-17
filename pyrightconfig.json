@@ -3,7 +3,6 @@
   "venv": ".venv",
   "include": [
     "galpi",
-    "chatnext",
     "scripts/stage_onedit.py"
   ],
   "exclude": [

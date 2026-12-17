@@ -4,8 +4,8 @@ from getpass import getpass
 from pathlib import Path
 import secrets
 
-from chatnext.preview import archive_key
-from chatnext.store import dump
+from galpi.backend.preview import archive_key
+from galpi.backend.store import dump
 
 
 def data_dir():
@@ -29,7 +29,7 @@ def initialize(code):
 
 def create_site():
     from galpi.core.solar import provider
-    from chatnext.runtime import Luna
+    from galpi.backend.runtime import Luna
     from .models import LUNA, SOLAR
     from .website import create_site as site
 

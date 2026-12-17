@@ -10,8 +10,8 @@ import re
 
 from galpi.core.context import _cited_numbers
 from galpi.core.tools import Sources
-from chatnext.materials import _number_table_cell, document_format, model_passage
-from chatnext.runtime import limits
+from galpi.backend.materials import _number_table_cell, document_format, model_passage
+from galpi.backend.runtime import limits
 from .reading import Reading
 from .skills import BUILTINS, Scope, active, collect, resolve
 
@@ -454,7 +454,7 @@ class Library(Sources):
 
     def _block_context(self, db, sid, n, known, room):
         """One whole, reauthorized block. No title substitution or handle on overflow."""
-        from chatnext.materials import passage_row
+        from galpi.backend.materials import passage_row
         row = db.execute(
             """select b.n,b.loc,b.body,b.structure,s.name from blocks b join sources s on b.source=s.id
                 where b.source=? and b.n=? and s.owner=? and s.approved=1""",
@@ -476,7 +476,7 @@ class Library(Sources):
         """Only enrich a ranked search. Never expand an exact read or a section request."""
         if not hits:
             return
-        from chatnext.sections import for_source, scoped_source
+        from galpi.backend.sections import for_source, scoped_source
         groups = result.get("results", {}) if isinstance(result, dict) else {}
         room = min(6000, 78000 - limits(result), 78000 // max(1, len(groups)) - limits(hits))
         known = {(r["source"], r["location"]) for r in self.refs}
@@ -523,7 +523,7 @@ class Library(Sources):
         card: dict = dict(relation=relation, source=row["id"],
                     **self._turn_info(db, row["id"], branch))
         # Include the author's exact words. Later does not imply applicable or adopted.
-        from chatnext.history import segments
+        from galpi.backend.history import segments
         for field, role in (("question","user"), ("answer","assistant")):
             if not row[field]:
                 continue
@@ -551,7 +551,7 @@ class Library(Sources):
                             more=len(entries)>10)
             branch = self._branch(db)
             if source.startswith("D"):
-                from chatnext.sections import scoped_source
+                from galpi.backend.sections import scoped_source
                 self._file_id(key, check)
                 doc, _ = scoped_source(db, self.owner, source)
                 anchor = self._doc(db, doc["id"])
@@ -635,7 +635,7 @@ class Library(Sources):
 
     def _page(self, args, check):
         """Wire envelope for an exact read. Internal passage reads keep their list contract."""
-        from chatnext.sections import scoped_source
+        from galpi.backend.sections import scoped_source
         raw, start, count = (args[k] for k in ("source", "start", "count"))
         key = self._address(raw)
         if type(start) is not int or type(count) is not int or start < 1 or count < 1:

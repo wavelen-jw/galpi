@@ -257,7 +257,7 @@ def install(app):
 
     @routes.put("/chats/{cid}/workspace")
     def move_chat(cid: str, change: ChatLink, o: Annotated[str, authenticated]):
-        from chatnext.store import dump
+        from galpi.backend.store import dump
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT head FROM chats WHERE id=? AND owner=?", (cid,o)).fetchone()

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from chatnext.store import uid
+from galpi.backend.store import uid
 from ..workspace import label, linked
 from ..writing.profiles import PROFILES
 

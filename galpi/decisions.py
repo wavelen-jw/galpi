@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from chatnext.store import uid, now
+from galpi.backend.store import uid, now
 from .workspace import linked
 from .shared import same
 
@@ -75,7 +75,7 @@ def revise(db, owner, mid, edit):
 def correction(db, owner, scopes):
     # Only a supersession in the visible scope can change an in-flight decision.
     # Memory withdrawals have their own revision. File grants use the store epoch.
-    from chatnext.store import dump
+    from galpi.backend.store import dump
     row = db.execute("""SELECT m.id FROM memories m JOIN galpi_decisions d ON m.id=d.memory
                        WHERE m.owner=? AND m.scope IN (SELECT value FROM json_each(?))
                        AND d.previous IS NOT NULL ORDER BY m.rowid DESC LIMIT 1""",

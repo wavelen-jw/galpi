@@ -16,12 +16,15 @@
 | --- | --- |
 | `galpi/` | 회원 웹, 업무 검색·개인화, 작성 스킬, 온편집 연동 |
 | `galpi/core/` | 대화 실행기, 모델 입력 구성, Solar 연결, Nemotron 색인 |
-| `chatnext/` | 공통 문서 파서, SQLite 저장소, API 및 기존 평가 열람 연계 |
+| `galpi/backend/` | 공통 문서 파서, SQLite 저장소, 내부 API, 검색과 모델 프로토콜 |
+| `tests/backend/`, `tests/core/`, `tests/galpi/` | 백엔드, 대화 실행기, 제품 기능의 Python 회귀검사 |
 | `web/` | 갈피 채팅과 편집 패널 |
 | `public/` | 기술 안내와 모델 종합평가 페이지 |
 | `scripts/`, `ci/` | 빌드, 정적 검사, 브라우저 회귀와 배포 묶음 |
 
 이 저장소는 온편집 SDK와 연결하는 코드를 포함합니다. 편집기 원본은 [온편집 저장소](https://github.com/wavelen-jw/onedit)에 있습니다. 사용자 DB, 원본 파일, API 키, 모델 가중치와 내려받은 SDK·런타임은 Git에서 제외합니다.
+
+기존 평가 열람 환경은 보관된 서버 사본에서 예전 `chatnext/` 경로를 읽습니다. 신규 설치는 `galpi/backend/`에 포함된 열람 기능으로 시작합니다.
 
 ## 신규 설치
 
@@ -146,6 +149,8 @@ make verify
 ```
 
 개별 검사는 `make build`, `make lint`, `make typecheck`, `make test`, `make test-e2e`, `make security`, `make sbom`으로 실행합니다. 웹 빌드를 먼저 준비하세요. 회귀검사는 임시 저장소와 모의 공급자를 사용합니다. 운영 데이터와 API 키가 필요 없습니다. 공개 HWP 표본을 설치하지 않은 환경에는 건너뛰는 테스트가 있습니다. 검사 결과는 `output/qa/`에 기록됩니다.
+
+파일 파싱과 검색은 `.venv/bin/python -m pytest tests/backend`, 대화 실행은 `.venv/bin/python -m pytest tests/core`, 가입·개인화·온편집 연계는 `.venv/bin/python -m pytest tests/galpi`로 따로 검사할 수 있습니다.
 
 | 증상 | 확인할 내용 |
 | --- | --- |

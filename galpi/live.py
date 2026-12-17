@@ -4,7 +4,7 @@ import json
 
 import httpx
 
-from chatnext.mcp import read_tool
+from galpi.backend.mcp import read_tool
 from .skills import KEY, Record
 
 
@@ -31,7 +31,7 @@ class LiveSource:
         self._url = url
         self._tools = dict(mcp_tools or {})
         # Bind derivative references to this connection, never to its secret.
-        from chatnext.store import digest, dump
+        from galpi.backend.store import digest, dump
         self.connection_id = digest(dump([owner,workspace,name,str(url),sorted(self._tools.items())]).encode())
         self._headers = dict(headers or {})
         self._transport = transport

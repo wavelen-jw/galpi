@@ -3,7 +3,7 @@ import io
 import zipfile
 
 from fastapi.responses import Response
-from chatnext.store import digest, uid
+from galpi.backend.store import digest, uid
 from ..shared import Member, latest
 from .policy import check, exact, ident, ms, record, sha, validate_access
 

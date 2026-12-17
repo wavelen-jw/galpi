@@ -4,9 +4,9 @@ import json
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from chatnext.embeddings import EmbeddingError
-from chatnext.materials import ingest
-from chatnext.store import digest
+from galpi.backend.embeddings import EmbeddingError
+from galpi.backend.materials import ingest
+from galpi.backend.store import digest
 
 from . import forms, review, templates, checkpoints
 from .context import REPORT_STYLE

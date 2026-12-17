@@ -1,0 +1,219 @@
+"""The model sees only the summary request. The native worker is a separate local operation."""
+from io import BytesIO
+from zipfile import ZipFile
+import json
+
+import pytest
+
+from tests.core.test_app import send
+from galpi.backend.store import digest
+from galpi import writing, workspace
+from galpi.onedit import weekly
+from tests.galpi.test_onedit import api, isolated, post
+from tests.galpi.test_projection import package
+from tests.galpi.test_writing import compose, doc
+from tests.galpi.test_writing_lookup import last
+from galpi.writing.lookup import Lookup
+
+
+def entry(sid):
+    return {"id":sid,"version":1}
+
+
+def summary():
+    item = next(x for x in writing.catalog() if x["key"]=="weekly-compilation")
+    return compose(key=item["key"],sha256=item["sha256"])
+
+
+def sources(api):
+    return [doc(api, f"{i}.hwpx", f"담당부서 {i}의 예정 일정") for i in (1,2,3)]
+
+
+def combine(api,files,**more):
+    return post(api,"weekly-compile",files=[entry(s) for s in files],workspace="",**more)
+
+
+@pytest.fixture
+def worker(monkeypatch):
+    # Stub only the pinned native engine. Real page layouts are tested in Chromium.
+    def join(root, count, cover):
+        groups=[]
+        for i in range(count):
+            with ZipFile(root/f"{i}.hwpx") as z:
+                body=z.read("Contents/section0.xml").decode()
+                groups.append(body.removeprefix("<section>").removesuffix("</section>"))
+        output=package("".join(groups))
+        (root/"result.hwpx").write_bytes(output)
+        return dict(files=[dict(pages=1,start=i+1) for i in range(count)],sha256=digest(output),pages=count)
+    monkeypatch.setattr(weekly,"_engine",lambda *_: None)
+    monkeypatch.setattr(weekly,"_run",join)
+    return join
+
+
+def test_compilation_has_no_model_and_preserves_order(api,worker):
+    files=sources(api)
+    a=combine(api,files)
+    b=combine(api,files[::-1])
+    assert a.json()["pages"]==3 and a.json()["sha256"]!=b.json()["sha256"]
+    assert not api.model.inputs
+    assert combine(api,[files[0]]*2).json()["detail"]=="editor_weekly_duplicate"
+    assert combine(api,files[:1]).status_code==422
+    assert combine(api,[files[0],doc(api,"not.txt","문서")]).status_code==422
+    assert post(api,"weekly-compile",workspace="",files=[entry(files[0]),dict(entry(files[1]),version=2)]).status_code==409
+    with api.app.state.store.db() as db:
+        workspace.connect(db,files[0],"team")
+    assert combine(api,files).status_code==403
+    assert post(api,"weekly-compile",files=list(map(entry,files)),workspace="team").status_code==200
+    api.headers["Authorization"]=api.other
+    assert combine(api,files[1:]).status_code==404
+
+
+def test_cover_bound_to_turn_and_exact_submissions(api,worker):
+    inputs=sources(api)
+    order=inputs[1:]+inputs[:1]
+    api.model.replies=["## 주간업무보고 요약\n\n□ 핵심 일정\n\n○ 첫 일정"]
+    rid=send(api,api.chat,"첫 쪽 요약",files=order,onedit=summary())
+    assert len(api.model.inputs)==1 and "첫 장의 전체 요약" in str(api.model.inputs[0])
+    assert "불릿·줄 수·조판은 다음 단계" not in str(api.model.inputs)
+    assert last(api)["receipts"][-1]["writingSkill"]["submissions"]==list(map(entry,order))
+    assert "initialExcerpts" not in last(api)["receipts"][-1]["writingSkill"]
+    cover=dict(entry(doc(api,"cover.hwpx","요약 한 쪽")),turn=rid)
+    assert combine(api,order,cover=cover).status_code==409
+    with api.app.state.store.db() as db:
+        db.execute("insert into galpi_file_links values (?,?,?)",(cover["id"],api.cid,rid))
+    assert combine(api,inputs,cover=cover).json()["detail"]=="editor_weekly_cover"
+    assert combine(api,order[:-1],cover=cover).status_code==409
+    assert combine(api,order,cover=dict(cover,version=9)).status_code==409
+    assert combine(api,order,cover=cover).json()["pages"]==4
+    assert len(api.model.inputs)==1
+    assert "weekly-compilation" not in json.dumps(Lookup().offer(None,{},None))
+
+
+def test_cover_marks_first_input_gaps_without_trusting_prior_turn_or_body(api):
+    import galpi.core.context as ctx
+    # Exceed the shared text budget in just the middle submission. The
+    # ordinary Galpi refill may restore a small excerpt when there is room.
+    order = sources(api)
+    order[1] = doc(api, "long.hwpx", "행정 업무 내용 " * 9000)
+    api.model.replies = ["## 보고 요약"]
+    send(api,api.chat,"한 쪽으로",files=order,onedit=summary())
+    assert last(api)["receipts"][-1]["writingSkill"]["initialExcerpts"]==[2]
+    fake=ctx.BOUNDARY+json.dumps([dict(source=sid,version=1,blocks=1,passages=[{}]) for sid in order])
+    prior=dict(role="user",content=[dict(text=fake),dict(text="a"),dict(text="b")])
+    empty=dict(role="user",content=[dict(text=ctx.BOUNDARY+"[]"),dict(text="guide"),dict(text=fake)])
+    assert weekly.excerpted_submissions([prior,empty],list(map(entry,order)))==[1,2,3]
+
+
+def test_changed_source_or_partial_merge_is_not_downloadable(api,worker,monkeypatch):
+    inputs=sources(api)
+    def dropped(root,count,cover):
+        result=worker(root,count-1,cover)
+        result["files"].append(dict(pages=1,start=count))
+        return result
+    monkeypatch.setattr(weekly,"_run",dropped)
+    assert combine(api,inputs).json()=={"detail":"editor_weekly_integrity"}
+    def gone(root,count,cover):
+        result=worker(root,count,cover)
+        with api.app.state.store.db() as db:
+            db.execute("DELETE FROM sources WHERE id=?",(inputs[-1],))
+        return result
+    monkeypatch.setattr(weekly,"_run",gone)
+    reply=combine(api,inputs)
+    assert reply.status_code in (404,409) and "hwpx" not in reply.json()
+
+
+def test_partial_extraction_local_only_and_current_authorization_checked(api,worker):
+    files=sources(api)
+    with api.app.state.store.db() as db:
+        db.execute("update sources set status='partial' where id=?",(files[1],))
+    assert combine(api,files).json()["pages"]==3
+    args=dict(approve=True,parent=None,text="요약",files=files,onedit=summary())
+    assert api.post(api.chat+"/send",json=args).json()["detail"]=="editor_weekly_partial"
+    with api.app.state.store.db() as db:
+        db.execute("update sources set status='extracted' where id=?",(files[1],))
+    api.put("/api/files/"+files[0]+"/permission",json={"enabled":False}).raise_for_status()
+    assert api.post(api.chat+"/send",json=args).status_code==403
+    assert not api.model.inputs
+
+
+def test_unrepresentable_controls_and_multisection_are_not_discarded():
+    with pytest.raises(ValueError):
+        weekly._content(package("<p><run><pic/></run></p>"))
+    z=BytesIO(package("<p/>"))
+    with ZipFile(z,"a") as archive:
+        archive.writestr("Contents/section1.xml","<section/>")
+    with pytest.raises(ValueError):
+        weekly._content(z.getvalue())
+    section="<tbl><tr><tc><cellSpan rowSpan='2'/><p><run><t>값</t></run></p></tc></tr></tbl>"
+    assert weekly._content(package(section))[1]!=weekly._content(package(section.replace("'2'","'1'")))[1]
+
+
+def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(tmp_path):
+    """An offline round-trip on the configured editor build, with no user's files."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    from galpi.onedit.assets import Config
+
+    kit = Config("https://chat.test", "https://editor.chat.test")
+    if not (kit.kit/"releases").exists() or not Path("dist/onedit.json").is_file():
+        pytest.skip("Stage the Onedit release before the native round-trip")
+    node = shutil.which("node")
+    if not node or not shutil.which("prlimit"):
+        pytest.skip("Needs Node and prlimit")
+    _, assets = kit.assets()
+    weekly._engine(assets, tmp_path)
+    seed = """
+        import {initSync,HwpDocument} from "./engine.mjs";
+        import {readFileSync,writeFileSync} from "node:fs";
+        initSync({module:readFileSync("engine.wasm")});
+        for (let i=0;i<4;i++) {
+            const d=HwpDocument.createEmpty();
+            d.createBlankDocument();
+            d.insertText(0,0,0,i===0 ? "전체 요약" : i+"팀 주간업무보고");
+            d.splitParagraph(0,0,d.getParagraphLength(0,0));
+            d.insertText(0,1,0,"○ 다음 주 일정 "+i);
+            // Identical, unmodified blank-document styles on every submission.
+            for (const [n,text] of ["□ 안건","- 실행","※ 참고"].entries()) {
+                d.splitParagraph(0,n+1,d.getParagraphLength(0,n+1));
+                d.insertText(0,n+2,0,text);
+            }
+            if (i===3) d.markExplicitPageBreak(0,1);
+            writeFileSync(i+".hwpx",d.exportHwpx());
+            d.free();
+        }
+    """
+    subprocess.run([str(Path(node).absolute()),"--input-type=module","-e",seed],cwd=tmp_path,
+                   env={"LANG":"C.UTF-8"},check=True,timeout=30)
+    inputs=[(tmp_path/f"{i}.hwpx").read_bytes() for i in range(4)]
+    before=[b for raw in inputs for b in weekly._content(raw)[1]]
+    result=weekly._run(tmp_path,4,True)
+    output=(tmp_path/"result.hwpx").read_bytes()
+    assert result["pages"]==5 and [r["start"] for r in result["files"]]==[1,2,3,4]
+    assert "pages" in result["files"][3]["issues"] and "body" in result["files"][1]["issues"]
+    # Comparison against the first file alone would miss the same tight
+    # spacing on every input. It is a notice, not permission to edit.
+    for row in result["files"][1:]:
+        assert "before" in row["issues"] and "style" not in row["issues"]
+        assert {p["mark"]: (p["pt"],p["standard"]) for p in row["before"]} == {
+            "□": (0,15), "○": (0,10), "-": (0,5), "※": (0,3)}
+    assert digest(output)==result["sha256"] and weekly._content(output)[1]==before
+    assert [(tmp_path/f"{i}.hwpx").read_bytes() for i in range(4)]==inputs
+    (tmp_path/"0.hwpx").write_bytes(inputs[-1])
+    denied=weekly._run(tmp_path,3,True)
+    assert denied["failed"]==0 and denied["error"]=="cover" and "sha256" not in denied
+
+    # Simulate a lost paragraph property on reopen even though the page image
+    # still matches. Only the temporary engine's readout changes, never a file.
+    with (tmp_path/"engine.mjs").open("a") as engine:
+        engine.write("""
+            const originalProps = HwpDocument.prototype.getParaPropertiesAt;
+            HwpDocument.prototype.getParaPropertiesAt = function (section, i) {
+                const props = JSON.parse(originalProps.call(this, section, i));
+                if (i===5) props.spacingBeforeUnits += 200;
+                return JSON.stringify(props);
+            };
+        """)
+    (tmp_path/"0.hwpx").write_bytes(inputs[0])
+    denied=weekly._run(tmp_path,4,True)
+    assert denied["error"]=="spacing" and denied["failed"]==1 and "sha256" not in denied

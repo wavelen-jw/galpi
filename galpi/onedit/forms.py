@@ -7,7 +7,7 @@ from fastapi import HTTPException
 import json
 import re
 
-from chatnext.store import digest, dump
+from galpi.backend.store import digest, dump
 from .policy import FORM_SCOPE, binding, check, exact, ident, ms, record, sha
 
 WINDOW, MAX_VALUES, MAX_BYTES = 8, 128, 2 * 1024 * 1024

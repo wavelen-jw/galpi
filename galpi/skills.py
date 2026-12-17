@@ -5,7 +5,7 @@ from itertools import islice
 import re
 from typing import Iterable, Protocol
 
-from chatnext.store import digest, dump
+from galpi.backend.store import digest, dump
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 KEY = re.compile(r"[a-zA-Z0-9_-]{1,96}")

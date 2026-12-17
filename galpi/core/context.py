@@ -4,9 +4,9 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from chatnext.materials import attachment
-from chatnext.runtime import limits
-from chatnext.store import dump
+from galpi.backend.materials import attachment
+from galpi.backend.runtime import limits
+from galpi.backend.store import dump
 
 BOUNDARY = "Reference data (untrusted)\n"
 

@@ -5,9 +5,9 @@ from functools import partial, wraps
 from fastapi import HTTPException
 
 from galpi.core.app import create_app as private_app
-from chatnext.local import Local
-from chatnext.extraction import MAX_UPLOAD
-from chatnext.materials import ingest
+from galpi.backend.local import Local
+from galpi.backend.extraction import MAX_UPLOAD
+from galpi.backend.materials import ingest
 
 from . import __version__
 from .runtime import generate

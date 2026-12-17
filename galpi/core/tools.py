@@ -8,11 +8,11 @@ import time
 from contextlib import nullcontext
 from copy import copy, deepcopy
 
-from chatnext.embeddings import EmbeddingError
-from chatnext.materials import passage_row
-from chatnext.runtime import (Evidence, SEARCH, READ, SUGGEST, DENSE_SEARCH_SECONDS,
+from galpi.backend.embeddings import EmbeddingError
+from galpi.backend.materials import passage_row
+from galpi.backend.runtime import (Evidence, SEARCH, READ, SUGGEST, DENSE_SEARCH_SECONDS,
                               LEXICAL_SEARCH_SECONDS, schema, solar_nullable_search_source, limits)
-from chatnext.store import dump, now, uid
+from galpi.backend.store import dump, now, uid
 
 
 def available(web, personal, collections=None):
@@ -98,7 +98,7 @@ class Access:
         if self.params.web:
             if name != "public_docs":
                 raise PermissionError
-            from chatnext.mcp import docs
+            from galpi.backend.mcp import docs
             async with asyncio.timeout(left):
                 return await docs(args["query"])
         if name == "suggest_memory" and ev.personal:
@@ -151,7 +151,7 @@ class Sources(Evidence):
     def cite(self, source, location, title):
         # Search names an interval by its heading, read uses a generic title.
         # Keep the original number and title for this exact immutable interval.
-        from chatnext.history import PART
+        from galpi.backend.history import PART
         if source.startswith("T") and PART.fullmatch(location):
             for i, ref in enumerate(self.refs, 1):
                 if ref["source"] == source and ref["location"] == location:
@@ -195,7 +195,7 @@ class Sources(Evidence):
                     return dict(row) | meta
                 if loc in ("question", "answer") and row[loc]:
                     return dict(meta, role=loc, body=row[loc])
-                from chatnext.history import extract_range
+                from galpi.backend.history import extract_range
                 return meta | extract_range(row, loc)
             if ref["location"] == "record" and ref["source"].startswith("M"):
                 if not self.personal or not db.execute(
@@ -283,7 +283,7 @@ class Sources(Evidence):
             return value
         # A conversation hit identifies a specific interval, not just the
         # first 800 characters. Resolve the tail with the same grant and ID.
-        from chatnext.history import PART, extract_range
+        from galpi.backend.history import PART, extract_range
 
         with self.store.db() as db:
             paired = set()

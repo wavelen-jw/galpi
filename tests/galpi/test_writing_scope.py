@@ -1,0 +1,96 @@
+"""Writing guidance is local to a request and never changes the original user message."""
+import pytest
+
+from tests.core.test_app import Recorder, send
+from galpi.backend.runtime import Luna
+from galpi.backend.store import digest, dump
+from galpi import writing
+from tests.galpi.test_application import action, result
+from tests.galpi.test_onedit import api, isolated
+from tests.galpi.test_writing_lookup import last
+from galpi.writing.lookup import Lookup
+from galpi.writing.profiles import REVISION
+
+
+@pytest.fixture
+def luna(request, monkeypatch):
+    monkeypatch.setattr(Recorder, "key", Luna.key)
+    return request.getfixturevalue("api")
+
+
+def lookup(scoped=True):
+    obj = Lookup(scoped=scoped)
+    obj.offer(None, {}, None)
+    return obj
+
+
+@pytest.mark.parametrize("key", writing.PROFILES)
+def test_partial_guidance_and_same_turn_upgrade(key):
+    obj = lookup()
+    args = {"method": key, "scope": "revision"}
+    short = obj.read(args)
+    assert short["guidance"] == REVISION and short["not_a_source"]
+    assert writing.REPORT not in short["guidance"]
+    assert obj.read(args)["already_provided"]
+    obj.observe([dict(type="function_call_output", output=dump(short))])
+    assert obj.delivered[key]["deliveredSha256"] == digest(REVISION.encode())
+    assert obj.read(dict(args, method="event-plan"))["already_provided"]
+    whole = obj.read(dict(args, scope="document"))
+    guide, proof = writing.builtin(obj.methods[key], "auto")
+    assert whole["guidance"] == guide and guide.startswith(REVISION)
+    obj.observe([dict(type="function_call_output", output=dump(whole))])
+    assert obj.delivered == {key: proof}
+    assert obj.read(dict(args, scope="multiple"))["already_provided"]
+
+
+def test_scope_contract_and_budget_retry():
+    plain = lookup(False)
+    assert set(plain.offer(None, {}, None)["parameters"]["properties"]) == {"method"}
+    args = {"method": "policy-report"}
+    assert plain.read(dict(args, scope="revision")).get("error")
+    obj = lookup()
+    for scope in ["unknown", "null", None, {}, 1, []]:
+        assert obj.read(dict(args, scope=scope)) == {"error": "unknown_writing_scope"}
+    assert not obj.delivered and not obj.returned
+    short = obj.read(dict(args, scope="revision"))
+    obj.observe([dict(type="function_call_output", output=dump(short)[:-1])])
+    assert not obj.delivered and obj.read(dict(args, scope="revision")) == short
+    assert obj.read(args) == plain.read(args)
+
+
+def test_revision_carries_native_items_but_does_not_brand_next_turn(luna):
+    menus = []
+    stream = luna.model.stream
+
+    async def record(items, tools, final, cap):
+        menus.extend(t for t in tools if t.get("name") == "writing_method")
+        async for kind, value in stream(items, tools, final, cap):
+            if kind == "response" and value["output"][0]["type"] == "function_call":
+                value["output"].insert(0, {"type": "reasoning", "id": "opaque", "summary": []})
+            yield kind, value
+
+    luna.model.stream = record
+    luna.model.replies = [action("writing_method", "w", method="press-release", scope="revision"), "수정 문장"]
+    tid = send(luna, luna.chat, "날짜만 고쳐 줘", writing_mode="auto")
+    first, follow = luna.model.inputs
+    assert follow[:len(first)] == first
+    assert [i["type"] for i in follow[len(first):]] == ["reasoning", "function_call", "function_call_output"]
+    assert result(luna.model, "w")["guidance"] == REVISION
+    assert last(luna)["receipts"][-1]["writingSkill"]["delivery"] == "revision"
+    assert last(luna)["question"] == "날짜만 고쳐 줘"
+    assert "scope" in menus[0]["parameters"]["required"]
+    send(luna, luna.chat, "이 문구의 뜻은?", writing_mode="auto", target=tid)
+    assert "지정한 원문의 작성 이력" not in menus[-1]["description"]
+    assert REVISION not in str(luna.model.inputs[-1])
+    assert "writingSkill" not in last(luna)["receipts"][-1]
+
+
+def test_full_document_can_switch_method(luna):
+    luna.model.replies = [action("writing_method", "r", method="policy-report", scope="document"), "기획보고서"]
+    tid = send(luna, luna.chat, "보고서 작성", writing_mode="auto")
+    assert writing.REPORT not in str(luna.model.inputs[-2])
+    assert writing.POLICY_FORMAT in luna.model.inputs[-1][-1]["content"][0]["text"]
+    luna.model.replies = [action("writing_method", "p", method="press-release", scope="document"), "보도자료"]
+    send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
+    assert writing.REPORT not in result(luna.model, "p")["guidance"]
+    assert last(luna)["receipts"][-1]["writingSkill"]["key"] == "press-release"

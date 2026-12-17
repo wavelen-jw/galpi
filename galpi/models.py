@@ -9,8 +9,8 @@ from types import MappingProxyType
 
 from starlette.exceptions import HTTPException
 
-from chatnext.runtime import Luna
-from chatnext.store import digest
+from galpi.backend.runtime import Luna
+from galpi.backend.store import digest
 
 
 @dataclass(frozen=True)

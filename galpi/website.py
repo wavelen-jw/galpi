@@ -17,8 +17,8 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
 
 from galpi.core.nemotron import selected
-from chatnext.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
-from chatnext.runtime import Luna
+from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
+from galpi.backend.runtime import Luna
 from . import __version__, shared, web_access as access
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
 from .app import build
@@ -333,7 +333,11 @@ class Site:
 def create_site(*, bindings=None, skills=()):
     """Load the pinned preview under its own namespace, with its original static tree."""
     legacy = Path(os.environ["GALPI_PREVIEW_DIR"]).resolve(strict=True)
-    spec = importlib.util.spec_from_file_location("_chatnext_preview", legacy / "chatnext/__init__.py")
+    # Keep the archived distribution's original layout. A standalone install
+    # uses the same read-only routes from the backend bundled with this checkout.
+    bundled = legacy == Path(__file__).resolve().parents[1]
+    archive_package = legacy / ("galpi/backend" if bundled else "chatnext")
+    spec = importlib.util.spec_from_file_location("_chatnext_preview", archive_package / "__init__.py")
     if spec is None or spec.loader is None:
         raise ValueError("invalid_preview_module")
     module = importlib.util.module_from_spec(spec)

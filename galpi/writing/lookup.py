@@ -3,8 +3,8 @@ import json
 
 from fastapi import HTTPException
 
-from chatnext.runtime import limits, schema
-from chatnext.store import digest, dump
+from galpi.backend.runtime import limits, schema
+from galpi.backend.store import digest, dump
 
 from . import builtin, catalog, PROFILES
 from .profiles import EDIT_SCOPE, POLICY_FOLLOWUP, REVISION

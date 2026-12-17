@@ -8,7 +8,7 @@ from pathlib import Path
 out = Path("output/qa")
 out.mkdir(exist_ok=True, parents=True)
 edges = {}
-for base in ("galpi", "chatnext", "scripts"):
+for base in ("galpi", "scripts"):
     for path in sorted(Path(base).rglob("*.py")):
         if "tests" in path.parts:
             continue

@@ -6,8 +6,8 @@ Never infer table identity, section numbers, native addresses or approval from t
 import json
 import re
 
-from chatnext.runtime import limits
-from chatnext.store import digest, dump
+from galpi.backend.runtime import limits
+from galpi.backend.store import digest, dump
 from .forms import MAX_VALUES, MAX_BYTES, MAX_VALUE
 from .policy import check, exact, ident, ms, record
 

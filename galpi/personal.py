@@ -7,11 +7,11 @@ from contextlib import nullcontext
 from copy import deepcopy
 import json
 
-from chatnext.compaction import policy
-from chatnext.embeddings import EmbeddingError
-from chatnext.materials import record_order
-from chatnext.runtime import limits, schema
-from chatnext.store import dump, now, uid
+from galpi.backend.compaction import policy
+from galpi.backend.embeddings import EmbeddingError
+from galpi.backend.materials import record_order
+from galpi.backend.runtime import limits, schema
+from galpi.backend.store import dump, now, uid
 
 from . import recurrence
 
@@ -275,7 +275,7 @@ def retire(db, owner, memory):
     from .shared import Member
     primary = memory["body"]
     if isinstance(owner,Member):
-        from chatnext.history import extract_range
+        from galpi.backend.history import extract_range
         # A daily summary is not a literal substring. Retire its exact evidence
         # spans without erasing the unrelated work on either side of them.
         daily = db.execute("""SELECT d.location,t.question FROM galpi_daily_memory d

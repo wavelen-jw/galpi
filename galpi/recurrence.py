@@ -6,7 +6,7 @@ the comparison key is normalised. The stored quote and both origins are literal.
 import re
 from unicodedata import normalize
 
-from chatnext.history import extract_range
+from galpi.backend.history import extract_range
 
 
 def temporary(text):

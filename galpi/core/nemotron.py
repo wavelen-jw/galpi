@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
-from chatnext import embeddings
+from galpi.backend import embeddings
 
 MODEL = "nvidia/Nemotron-3-Embed-1B-BF16"
 REVISION = "0cdc5d16d358570653f9cbc2cff1f15cdf47cbdb"

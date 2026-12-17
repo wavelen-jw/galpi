@@ -7,9 +7,9 @@ from contextlib import aclosing
 
 from openai import APITimeoutError
 
-from chatnext.compaction import policy
-from chatnext.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, limits
-from chatnext.store import digest, dump
+from galpi.backend.compaction import policy
+from galpi.backend.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, limits
+from galpi.backend.store import digest, dump
 
 from .context import assemble, fit, flatten
 from .tools import Access, available, Sources

@@ -4,8 +4,8 @@ from contextlib import contextmanager
 from itertools import batched
 from threading import Condition, Thread
 
-from chatnext import history, materials
-from chatnext.embeddings import local_backend
+from galpi.backend import history, materials
+from galpi.backend.embeddings import local_backend
 
 
 class _Stale(Exception):
@@ -149,7 +149,7 @@ class HistoryIndex:
             yield
 
     def _document(self,owner,source):
-        from chatnext.reindex import rebuild
+        from galpi.backend.reindex import rebuild
         c=materials.contract()
         with self.store.db() as db:
             if not db.execute("""SELECT 1 FROM blocks b JOIN sources s ON b.source=s.id

@@ -6,9 +6,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import FunctionType
 
-from chatnext import api
-from chatnext.compaction import policy
-from chatnext.store import digest
+from galpi.backend import api
+from galpi.backend.compaction import policy
+from galpi.backend.store import digest
 
 
 def _context_settings(provider):
@@ -25,7 +25,7 @@ def _private_store(root: Path, provider_key: str, marker_name=".astra-agent") ->
         raise ValueError("private_data_directory_required")
     root = root.resolve()
     public = (Path.cwd() / "dist").resolve()
-    built_ui = (Path(api.__file__).resolve().parents[1] / "dist").resolve()
+    built_ui = (Path(api.__file__).resolve().parents[2] / "dist").resolve()
     if root.is_relative_to(public) or root.is_relative_to(built_ui):
         raise ValueError("private_data_directory_required")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -4,7 +4,7 @@ from fastapi import HTTPException
 import re
 import secrets
 
-from chatnext.store import digest, uid
+from galpi.backend.store import digest, uid
 from .policy import WRITE, check, exact, fingerprint, ident, ms, record, sha
 
 EDITOR_BYTES = 30 * 1024 * 1024  # Host API 1.0 file transfer limit

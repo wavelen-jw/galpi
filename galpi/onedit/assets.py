@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-from chatnext.store import digest
+from galpi.backend.store import digest
 
 COOKIE = "__Host-galpi-editor"
 CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "

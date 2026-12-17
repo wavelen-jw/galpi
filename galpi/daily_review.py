@@ -11,9 +11,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from chatnext.compaction import policy
-from chatnext.runtime import GUIDE, limits, visible_answer_text
-from chatnext.store import dump
+from galpi.backend.compaction import policy
+from galpi.backend.runtime import GUIDE, limits, visible_answer_text
+from galpi.backend.store import dump
 from . import recurrence
 from .personal import CHOICES, WORK_FACTS
 
