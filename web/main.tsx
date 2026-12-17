@@ -26,6 +26,10 @@ function dailyStatus(d: NonNullable<Me["dailyMemory"]>) {
     "미완료 · 다음 정리 때 남은 대화를 다시 확인합니다.");
 }
 
+const memoryKind: Record<Memory["kind"],string> = {
+  role:"직무·담당 업무", background:"업무 배경", progress:"진행 상황", preference:"작성 선호",
+  method:"작성 방식", work_method:"업무별 작성 방식", fact:"사용자 정보", experience:"업무 경험",
+};
 function memoryScope(m:Memory) {
   if (m.scope==="global") return m.matchingWork?"관련 업무만":"전체 업무";
   return m.scope?"업무 · "+m.scope:"저장한 대화만";
@@ -1441,7 +1445,7 @@ function App() {
           </div>}
           <label className="personal-switch">
             <span><b>{hosted?"기억과 이전 대화 활용":"기억 활용"}</b>
-              <small>{common?"모델이나 기기가 바뀌어도 관련 대화와 저장한 기억을 참고합니다.":hosted?(info(storage)?.name+"에서 새 대화를 시작해도 저장한 선호와 관련 대화를 참고합니다."):"답변할 때 저장한 기억을 참고합니다."}</small>
+              <small>{common?"새 대화나 다른 모델에서도 관련 대화와 문서, 최근 결정과 정정을 함께 찾습니다. 섹션은 목록 정리에만 쓰입니다.":hosted?(info(storage)?.name+"에서 새 대화를 시작해도 저장한 선호와 관련 대화를 참고합니다."):"답변할 때 저장한 기억을 참고합니다."}</small>
             </span>
             <input type="checkbox" role="switch" aria-label="기억 활용" checked={!!me.personalize} disabled={blocked}
               onChange={e => navigate(async () => {
@@ -1453,7 +1457,7 @@ function App() {
           </label>
           {common && <label className="personal-switch">
             <span><b>자동 기억</b>
-              <small>직접 알려 준 선호와 결정을 기억하고, 매일 새벽 3시(한국 시간)에 새 대화에서 반복된 요청을 정리합니다. ‘이번만’은 제외합니다.</small>
+              <small>직접 알려 준 담당 업무와 결정, 반복한 작성 방식을 기억합니다. 매일 새벽 3시(한국 시간)에 새 기록에서 진행 상황과 정정도 정리합니다. ‘이번만’은 제외합니다.</small>
               <small>{me.personalize && me.autoMemory
                 ? (info(daily?.model||model)?.name||daily?.model)+"로 정리할 때 모델 사용료가 발생할 수 있습니다."
                 : "끄면 새 기억 저장과 매일 정리를 멈춥니다. 저장한 기억은 남습니다."}</small>
@@ -1497,7 +1501,7 @@ function App() {
               <button className="primary" disabled={blocked||!memoryBody.trim()}>저장</button></div>
           </form>:<p>답변 방식은 대화 중에도 “기억해 줘”라고 알려 줄 수 있습니다. 기억을 삭제해도 원래 대화는 남습니다.</p>}
           {mem.filter((m):m is Memory=>m.kind!=="decision").map(m=><div key={m.id} className="data-row">
-            <small className="memory-origin">{memoryScope(m)}
+            <small className="memory-origin">{memoryKind[m.kind]} · {memoryScope(m)}
               {m.dailyModel?" · 매일 기억 정리 · "+(info(m.dailyModel)?.name||m.dailyModel):!!m.basis?.length && " · 반복 요청으로 자동 저장"}
               {m.updated ? " · "+new Date(m.updated*1000).toLocaleDateString("ko-KR"):""}
               {!m.confirmed?" · 확인 대기":!m.active?" · 사용 중지":""}</small>
@@ -1506,7 +1510,7 @@ function App() {
               {m.source?.startsWith("T") && me.workspaces && <button disabled={blocked}
                 onClick={()=>returnToSource(m.source)}>근거 대화</button>}
               {m.basis?.map((tid,i)=><button key={tid} disabled={blocked}
-                onClick={()=>returnToSource(tid)}>반복 근거 {i+1}</button>)}
+                onClick={()=>returnToSource(tid)}>{["progress","background","role"].includes(m.kind)?"이전 근거":"반복 근거"} {i+1}</button>)}
               <button disabled={blocked||!!editingMemory} onClick={()=>{MB(m.body);setEditingMemory(m);
                 requestAnimationFrame(()=>document.getElementById("memory-body")?.focus());}}>{m.confirmed?"수정":"검토"}</button>
               {!!m.confirmed && <button disabled={blocked||!!editingMemory} onClick={()=>navigate(async()=>{
@@ -1521,7 +1525,7 @@ function App() {
               }}>삭제</button>
             </div>
           </div>)}
-          {me.workspaces&&<Decisions chat={chat} items={mem.filter((m):m is Decision=>m.kind==="decision")}
+          {me.workspaces&&<Decisions chat={chat} account={!!common} items={mem.filter((m):m is Decision=>m.kind==="decision")}
             docs={docs} home={common ? undefined : storage} origin={returnToSource} save={saveLink} enabled={!!me.personalize} disabled={blocked}/>}
         </section>}
       </div>

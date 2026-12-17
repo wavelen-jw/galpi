@@ -350,7 +350,7 @@ def excerpt(db, sid, start, limit, *, model_view=False):
 
 
 def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, check=None,
-           include_structure=False):
+           include_structure=False, query_vector=None, similarities=None):
     import numpy as np
 
     words = re.findall(r"[^\W_]+", query, re.UNICODE)[:30]
@@ -379,7 +379,7 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
             (expr, owner, *scope),
         )
     )
-    if not candidates:
+    if not candidates or similarities is not None:
         like = " or ".join(["instr(lower(b.body),lower(?))>0"] * len(words))
         add(
             db.execute(
@@ -388,10 +388,11 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
             )
         )
     body_order = []
-    if dense and encoder():
+    semantic = {}
+    if dense and (query_vector is not None or encoder()):
         if check:
             check()
-        q = embed([query], "query")[0]
+        q = query_vector if query_vector is not None else embed([query], "query")[0]
         if q is None:
             raise EmbeddingError("missing_query_vector")
         vecs = db.execute(
@@ -405,6 +406,8 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
             scores.append((float(views[0] @ q), k))
             if len(views) > 1:
                 body_scores.append((float(views[1] @ q), k))
+                if similarities is not None:
+                    semantic[k] = max(scores[-1][0], body_scores[-1][0])
         add([(k,) for score, k in sorted(scores, reverse=True)[:60]])
         body_order = [k for score, k in sorted(body_scores, reverse=True)[:60]]
     primary = sorted(candidates, key=candidates.__getitem__, reverse=True)
@@ -423,7 +426,7 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
     first = primary[:8]
     more = [k for k in body_order if k not in first][:8]
     order = list(dict.fromkeys(first + more + primary[8:] + body_order))
-    return [
+    passages = [
         passage_row(
             db.execute(
                 "select s.name,b.source,b.n,b.loc,b.body,b.structure from blocks b join sources s on s.id=b.source where b.id=?",
@@ -434,20 +437,37 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
         )
         for k in order[:limit]
     ]
+    if similarities is not None:
+        for k, passage in zip(order, passages):
+            if k in semantic:
+                similarities[passage["source"], passage["n"]] = semantic[k]
+    return passages
 
 
-def record_vectors(db, owner, epoch, rows, *, check=None):
+def record_vectors(db, owner, epoch, rows, *, check=None, cached_only=False):
     import numpy as np
 
     vectors = {}
     missing = []
     c = contract()
+    if cached_only:
+        # Bounded pages from account recall. Use the same fingerprints as the
+        # background index without issuing a SQL query for every passage.
+        cached = {(key,signature):vec for key,signature,vec in db.execute(
+            """SELECT record,fingerprint,vec FROM record_vectors WHERE owner=? AND contract=?
+               AND length(vec)=? AND record IN (SELECT value FROM json_each(?))""",
+            (owner,c.key,4*c.dim,dump([r["id"] for r in rows])))}
     for r in rows:
         key, text = r["id"], r["title"] + " " + r["body"]
         passage = text[:3500] if c.model == E5 else text
         signature = digest(
             (("turn-unicode-range/v1\0" if "turn" in r else "") + passage).encode()
         )
+        if cached_only:
+            blob = cached.get((key,signature))
+            if blob:
+                vectors[key] = np.frombuffer(blob, np.float32)
+            continue
         hit = db.execute(
             "select vec from record_vectors where owner=? and record=? and fingerprint=? and contract=? and length(vec)=?",
             (owner, key, signature, c.key, 4 * c.dim),
@@ -478,7 +498,8 @@ def record_vectors(db, owner, epoch, rows, *, check=None):
     return vectors
 
 
-def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, semantic_floor=None):
+def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, semantic_floor=None,
+                 query_vector=None):
     """Rank only records already authorized by the caller. Lazy local indexing for the active contract."""
     if not rows:
         return []
@@ -501,7 +522,7 @@ def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, seman
         # Inference must finish before the first derived-index write takes the SQLite writer.
         if check:
             check()
-        q = embed([query], "query")[0]
+        q = query_vector if query_vector is not None else embed([query], "query")[0]
         vectors = record_vectors(db, owner, epoch, pending_order, check=check)
         similarities = {k: float(v @ q) for k, v in vectors.items()}
         ordered = sorted((k for k in similarities

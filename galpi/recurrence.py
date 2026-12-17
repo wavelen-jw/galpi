@@ -22,11 +22,63 @@ def temporary(text):
         r"forthis(?:document|request)only|donotremember", text))
 
 
+def durable(text):
+    """An independent, trailing *output* instruction can have its own duration.
+
+    Return a prefix of the original, so all stored Unicode offsets still refer
+    to the user's message. Do not split a privacy request or an ambiguous clause.
+    """
+    if not temporary(text):
+        return text
+    if re.search(r"기억|저장|학습|삭제|잊어|철회|참고|remember|forget|store", text, re.I):
+        return ""
+    parts = re.split(r"(?<=[.!?。])\s+|\n+", text.rstrip())
+    if (len(parts) < 2 or not temporary(parts[-1]) or
+            not re.match(r"(?:이번(?:에|한\s*번)?만\s*(?:답변|응답|문체|형식|분량|말투|출력)|"
+                         r"이번\s*(?:답변|응답|문체|형식|분량|말투|출력)(?:에|에서)?만)", parts[-1])):
+        return ""
+    earlier = text.rstrip()[:-len(parts[-1])].rstrip()
+    return earlier if not temporary(earlier) else ""
+
+
+def asserted(text, quote, *, decision=False):
+    """Do not accept an apparent fact cut out of a question or example."""
+    if not quote or text.count(quote) != 1:
+        return False
+    before, _, after = text.partition(quote)
+    context = (re.split(r"(?<=[.!?。])\s+|\n", before)[-1] + quote +
+               ("" if quote.endswith((".", "!", "。")) else re.split(r"(?<=[.!?。])\s+|\n", after)[0]))
+    if decision and re.search(r"검토\s*중|미확정|미결정|(?:결정|확정)하지\s*않", context):
+        return False
+    return not re.search(r"[?？]|(?m:^\s*(?:[>|#\x60]|(?:예시|예문|원문|인용문)\s*[:：]))|"
+                         r"예를\s*들|가정하|할(?:까|지)", context)
+
+
 def stated(text):
     """A writing imperative by itself isn't a declaration of a lasting choice."""
     return bool(re.search(r"기억|저장해|앞으로|평소|매번|항상|기본(?:값|으로)|선호|좋아해|"
                           r"모든\s*업무|계속해서|\b늘\s|\b(?:remember|prefer|always|i like)\b",
                           text, re.I))
+
+
+def qualified(quote):
+    """Keep an explicit condition with its instruction, even on exact repeats.
+
+    A named context ('…에서는', '…할 때') is not a global default. Other
+    paraphrases and scope judgments stay with the existing model.
+    """
+    return bool(re.search(r"\S{2,}(?:에서는|에선|에서만|의 경우|할 때|할때|용으로)|"
+                          r"(?:할|쓸|적을|만들|작성하는)\s*때(?:는|마다|\s)|"
+                          r"\b(?:when (?:writing|drafting)|for .*? only)\b", quote, re.I)
+                and not re.search(r"(?:다른|모든|여러|어떤)\s*(?:업무|대화|문서)", quote))
+
+
+def same_subject(text, query):
+    """Matching the formatting operation alone cannot activate a scoped rule."""
+    clause = re.search(r"([\w-]{2,})(?:에서는|에선|에서만)\s", text)
+    if not clause or not qualified(text) or not _format(text):
+        return True
+    return clause[1].casefold() in query.casefold()
 
 
 # A recurring subject, task verb or length alone is not a durable convention.
@@ -189,10 +241,12 @@ def collect(run, db):
         matches.setdefault(quote,{})[tid] = loc
     if not matches:
         return
-    seen = {key(m["body"]):m for m in ev.memory_rows(db) if m["kind"] in ("preference","method")}
+    seen = {key(m["body"]):m for m in ev.memory_rows(db) if m["kind"] in ("preference","method","work_method")}
     for k in paused(db,ev.owner,scope):
         seen.setdefault(k,None)
     for quote,basis in matches.items():
+        if not ev.workspace:
+            kind = "work_method" if qualified(quote) else "preference"
         k = key(quote)
         if k in seen:
             # Link a further occurrence to the same version, so deleting or

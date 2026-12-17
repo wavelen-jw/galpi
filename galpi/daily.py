@@ -167,7 +167,7 @@ def _snapshot(db, job, ids, scope, readers):
             root = _root(db,owner,key)
             if not root:
                 continue
-            text, offset, decision = row["body"], 0, ""
+            text, offset, decision = recurrence.durable(row["body"]), 0, ""
             if row["action"]:
                 if (not (scope or row["reusable"]) or row["withdrawn"]
                         or row["ended"] is not None or text.count(row["quote"])!=1):
@@ -178,14 +178,19 @@ def _snapshot(db, job, ids, scope, readers):
                 key,root,text,new,datetime.fromtimestamp(row["created"],ZONE).isoformat(),decision,offset)
     notes = {}
     # Only active relevant memories, never a model proposal or an unrelated scope.
-    existing = db.execute("""SELECT m.*,d.location,m.kind AS title FROM memories m
+    existing = db.execute("""SELECT m.*,d.location,m.kind AS title,c.action FROM memories m
         LEFT JOIN galpi_daily_memory d ON m.id=d.memory
-        WHERE m.owner=? AND m.scope=? AND m.kind IN ('method','preference','experience')
+        LEFT JOIN galpi_decisions c ON m.id=c.memory
+        WHERE m.owner=? AND ((m.scope=? AND m.kind IN
+               ('method','preference','experience','work_method','role','background','progress','fact'))
+            OR (m.kind='decision' AND m.scope=? AND d.location IS NOT NULL AND c.side='question'
+                AND c.ended IS NULL AND (m.scope<>'' OR c.reusable)))
         AND m.confirmed AND m.active AND length(m.body)<=500
         AND m.id NOT IN (SELECT value FROM json_each(?))
         AND (m.source IS NULL OR m.source NOT IN (SELECT value FROM json_each(?)))
         AND NOT EXISTS (SELECT 1 FROM withheld WHERE owner=m.owner AND turn=m.source)
-        ORDER BY m.updated DESC,m.rowid DESC""",(owner,scope or "global",dump(sorted(blocked)),dump(sorted(blocked)))).fetchall()
+        ORDER BY m.updated DESC,m.rowid DESC""",
+        (owner,scope or "global",scope,dump(sorted(blocked)),dump(sorted(blocked)))).fetchall()
     for m in _priority(db,owner,job.epoch,query,existing,12):
         origins=[]
         if m["location"]:
@@ -201,7 +206,10 @@ def _snapshot(db, job, ids, scope, readers):
                 origins.append((turn,root,loc,extract_range(row,loc)["body"]))
             if len(origins)!=len(members):
                 continue
-        notes["M"+str(len(notes)+1)] = review.Note(m["id"],m["kind"],m["body"],bool(origins),tuple(origins))
+        kind = m["kind"]
+        if m["action"]:
+            kind = "exclude" if m["action"] == "exclude" else "adopt"
+        notes["M"+str(len(notes)+1)] = review.Note(m["id"],kind,m["body"],bool(origins),tuple(origins))
     return review.Packet(users,notes)
 
 
@@ -211,7 +219,7 @@ def _write(db, job, scope, packet, proposals):
     label = scope or "global"
     seen = {recurrence.key(m["body"]):m["id"] for m in db.execute(
         "SELECT id,body FROM memories WHERE owner=? AND scope=?",(owner,label))}
-    consumed=set()
+    consumed, replaced = set(), set()
     added=merged=skipped=0
     for p in proposals:
         validated = review.validated(packet,p)
@@ -221,22 +229,45 @@ def _write(db, job, scope, packet, proposals):
         primary, origins, prior = validated
         body = p.body.strip()
         key = recurrence.key(body)
-        if not key or consumed.intersection(origins) or (key in seen and seen[key] not in prior):
+        # Separate complete facts can occur in one message. Don't count a
+        # second interpretation of the same span or replace a version twice.
+        spans = set(origins.items())
+        if (not key or consumed.intersection(spans) or replaced.intersection(prior)
+                or (key in seen and seen[key] not in prior)):
             skipped+=1
             continue
-        mid = uid("M")
-        kind = "method" if scope and p.kind=="preference" else p.kind
-        db.execute("""INSERT INTO memories(id,owner,body,scope,source,confirmed,active,updated,kind)
-                      VALUES(?,?,?,?,?,1,1,?,?)""",(mid,owner,body,label,primary,now(),kind))
+        if p.kind in personal.CHOICES:
+            from .decisions import record_choice
+            # The same authoritative timeline as foreground decisions. Only
+            # the user's explicit wording is recorded, never an inferred reason.
+            if db.execute("""SELECT 1 FROM galpi_decisions c JOIN memories m ON m.id=c.memory
+                 WHERE m.owner=? AND m.scope=? AND c.quote=?""", (owner,scope,body)).fetchone():
+                skipped+=1
+                continue
+            predecessor = None
+            if prior:
+                predecessor = db.execute("""SELECT m.id,c.action FROM memories m
+                    JOIN galpi_decisions c ON c.memory=m.id JOIN galpi_daily_memory d ON d.memory=m.id
+                    WHERE m.id=? AND m.owner=? AND m.scope=? AND m.active AND c.ended IS NULL""",
+                    (next(iter(prior)),owner,scope)).fetchone()
+                if not predecessor:
+                    skipped+=1
+                    continue
+            mid = record_choice(db,owner,primary,scope,p.kind,body,predecessor)
+        else:
+            mid = uid("M")
+            kind = "method" if scope and p.kind=="preference" else p.kind
+            db.execute("""INSERT INTO memories(id,owner,body,scope,source,confirmed,active,updated,kind)
+                          VALUES(?,?,?,?,?,1,1,?,?)""",(mid,owner,body,label,primary,now(),kind))
+            db.executemany("INSERT INTO galpi_memory_basis VALUES(?,?,?)",
+                           [(mid,t,l) for t,l in origins.items() if t!=primary])
+            # A new contributing turn can have a stricter destination.
+            shared.inherit(db,owner,mid,(*origins,*prior))
+            for old in prior:
+                db.execute("DELETE FROM memories WHERE owner=? AND id=?",(owner,old))
         db.execute("INSERT INTO galpi_daily_memory VALUES(?,?,?)",(mid,origins[primary],owner.model))
-        db.executemany("INSERT INTO galpi_memory_basis VALUES(?,?,?)",
-                       [(mid,t,l) for t,l in origins.items() if t!=primary])
-        # Version changes to provenance too. New supporting sources can have
-        # stricter transfer boundaries even when the wording is unchanged.
-        shared.inherit(db,owner,mid,(*origins,*prior))
-        for old in prior:
-            db.execute("DELETE FROM memories WHERE owner=? AND id=?",(owner,old))
-        consumed.update(origins)
+        consumed.update(spans)
+        replaced.update(prior)
         seen[key]=mid
         if prior:
             merged+=1

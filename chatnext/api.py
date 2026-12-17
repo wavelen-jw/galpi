@@ -602,6 +602,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                         basis.setdefault(mid, []).append(tid)
                     for entry in entries:
                         entry["basis"] = basis.get(entry["id"], [])
+                        if entry["kind"] in app.state.personal.ACCOUNT_KINDS:
+                            entry["matchingWork"] = True
                         if row:=daily.get(entry["id"]):
                             entry["matchingWork"] = entry["kind"]!="preference"
                             if row["location"]:
@@ -637,6 +639,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             db.execute("begin immediate")
             m_existing = mid != "new"
             personal = getattr(app.state, "personal", None)
+            if not getattr(o, "destinations", None) and m.kind not in ("preference", "fact", "method", "experience"):
+                raise HTTPException(422, "account_required")
             if personal:
                 m.scope = m.scope.strip().casefold()
             if not m.scope and (not personal or not m_existing):

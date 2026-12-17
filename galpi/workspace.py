@@ -238,6 +238,13 @@ def install(app):
         with store.db() as db:
             return decisions.remove(db, store, o, mid, erase=False)
 
+    @routes.put("/decisions/{mid}")
+    def revise(mid:str, edit: decisions.Revision, o: Annotated[str, authenticated]):
+        if not isinstance(o, accounts.Member):
+            raise HTTPException(404)
+        with store.db() as db:
+            return decisions.revise(db,o,mid,edit)
+
     @routes.delete("/decisions/{mid}")
     def erase(mid:str, o: Annotated[str, authenticated]):
         with store.db() as db:

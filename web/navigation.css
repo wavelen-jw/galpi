@@ -30,6 +30,7 @@ button.thread-hint:hover {background:var(--hover);color:var(--strong)}
 [data-drop=after]::after {bottom:-1px}
 button.identity {min-height:48px;padding:7px 11px 7px 7px;font-size:14px;text-align:left}
 .identity>svg {margin-left:auto}
+.context-menu .account-email {margin:6px 10px 8px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .identity:hover,.identity[aria-expanded=true] {background:var(--hover)}
 .context-menu {
   position:fixed;visibility:hidden;z-index:95;max-height:calc(100dvh - 20px);overflow:auto;

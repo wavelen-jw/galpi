@@ -1,4 +1,4 @@
-"""Personal sign-in for the hosted Galpi site. No password or email enters a model library."""
+"""Personal sign-in for the hosted Galpi site. Account details stay out of model libraries."""
 import hashlib
 import hmac
 import re
@@ -6,6 +6,7 @@ import secrets
 import string
 import threading
 import time
+import unicodedata
 
 from starlette.exceptions import HTTPException
 
@@ -20,6 +21,15 @@ REGISTERED_AGE = access.DEVICE_AGE
 _ALPHABET = "".join(c for c in string.ascii_letters + string.digits if c not in "0O1Il")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _HASH_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _display_name(value):
+    if not isinstance(value, str):
+        raise AccountError(400, "name")
+    name = unicodedata.normalize("NFC", value.strip())
+    if not name or len(name) > 80 or not name.isprintable():
+        raise AccountError(400, "name")
+    return name
 
 
 def generate_password():
@@ -70,11 +80,14 @@ class Accounts:
         self.db, self.archive, self.models, self.mailer = db, archive, models, mailer
         with db() as conn:
             conn.executescript(shared.SCHEMA + daily.SCHEMA)
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("""CREATE TABLE IF NOT EXISTS galpi_accounts(
                 email TEXT PRIMARY KEY, workspace TEXT NOT NULL UNIQUE, verifier TEXT NOT NULL,
                 created INTEGER NOT NULL, signup_browser TEXT NOT NULL, first_login INTEGER,
                 claim TEXT, temporary_until INTEGER,
-                delivering INTEGER NOT NULL DEFAULT 0)""")
+                delivering INTEGER NOT NULL DEFAULT 0, display_name TEXT NOT NULL DEFAULT '')""")
+            if "display_name" not in {row[1] for row in conn.execute("PRAGMA table_info(galpi_accounts)")}:
+                conn.execute("ALTER TABLE galpi_accounts ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
             conn.execute("""CREATE TABLE IF NOT EXISTS galpi_recovery(
                 workspace TEXT PRIMARY KEY, verifier TEXT NOT NULL, created INTEGER NOT NULL)""")
             conn.execute("""CREATE TABLE IF NOT EXISTS galpi_auth_limits(
@@ -89,7 +102,7 @@ class Accounts:
             uid = access.identify(db, name) if name else None
             email = None
             if uid:
-                row = db.execute("""SELECT email,signup_browser,value FROM galpi_accounts
+                row = db.execute("""SELECT email,display_name,signup_browser,value FROM galpi_accounts
                                     JOIN settings ON name=? AND substr(value,1,33)=workspace||':'
                                     WHERE workspace=? AND first_login IS NOT NULL""",
                                  (name, uid)).fetchone()
@@ -108,7 +121,7 @@ class Accounts:
             return dict(workspace=uid if email else None, email=email,
                         previous=not email and bool(_previous(db, device)),
                         delivery="email" if self.mailer else "screen",
-                        **({"signupDevice":row["signup_browser"]==access.key("signup",device)}
+                        **({"name":row["display_name"], "signupDevice":row["signup_browser"]==access.key("signup",device)}
                             if email else {})), renew
 
     def _reserve(self, action, email, peer):
@@ -132,8 +145,9 @@ class Accounts:
             raise AccountError(400, "request")
         email = address(data.get("email"))
         if action == "register":
-            if set(data) - {"email", "code", "link"} or not isinstance(data.get("link", False), bool):
+            if set(data) - {"name", "email", "code", "link"} or not isinstance(data.get("link", False), bool):
                 raise AccountError(400, "request")
+            display_name = _display_name(data.get("name"))
             code = data.get("code")
             if not isinstance(code, str) or not 1 <= len(code) <= 128 or re.search(r"[\ud800-\udfff]", code):
                 raise AccountError(400, "code")
@@ -157,7 +171,7 @@ class Accounts:
             buckets = self._reserve(action, email, peer)
             device = device if _TOKEN.fullmatch(device) else secrets.token_urlsafe(32)
             if action == "register":
-                return self._register(email, code, device, data.get("link", False), current, buckets)
+                return self._register(email, display_name, code, device, data.get("link", False), current, buckets)
             if action == "recovery-code":
                 return self._provision(email,data["workspace"],device,current,buckets), None
             if action == "recover":
@@ -173,7 +187,7 @@ class Accounts:
         db.execute("DELETE FROM galpi_auth_limits WHERE bucket=?", (buckets[0],))
         db.execute("UPDATE galpi_auth_limits SET count=max(0,count-1) WHERE bucket=?", (buckets[1],))
 
-    def _register(self, email, code, device, link, current, buckets):
+    def _register(self, email, display_name, code, device, link, current, buckets):
         try:
             self.archive.grant(code.strip())  # Invitation only. No archive grant issued to the browser.
         except HTTPException:
@@ -194,9 +208,9 @@ class Accounts:
                 claim = access.key("claim", device + ":" + previous)
                 if db.execute("SELECT 1 FROM galpi_accounts WHERE claim=?", (claim,)).fetchone():
                     raise AccountError(409, "link_pending")
-            db.execute("""INSERT INTO galpi_accounts(email,workspace,verifier,created,signup_browser,
-                          claim,temporary_until,delivering) VALUES(?,?,?,?,?,?,?,?)""",
-                       (email, uid, verifier, now, access.key("signup", device), claim,
+            db.execute("""INSERT INTO galpi_accounts(email,display_name,workspace,verifier,created,signup_browser,
+                          claim,temporary_until,delivering) VALUES(?,?,?,?,?,?,?,?,?)""",
+                       (email, display_name, uid, verifier, now, access.key("signup", device), claim,
                         now + MAIL_AGE if self.mailer else None, int(bool(self.mailer))))
             if not self.mailer:
                 # Creation, opt-in migration and login are one transaction. The

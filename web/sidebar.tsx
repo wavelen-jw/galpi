@@ -229,6 +229,7 @@ export function Sidebar(p:Props) {
   function actions(m:Menu){
     if(m.type==="account")return <>
       {!p.demo.enabled && <>
+        {p.demo.name && p.demo.email && <p className="account-email">{p.demo.email}</p>}
         <button onClick={()=>p.settings("library")}><Icon name="folder"/>내 자료</button>
         <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
         <hr/>
@@ -308,7 +309,7 @@ export function Sidebar(p:Props) {
       <button className="identity" aria-expanded={menu?.type==="account"}
         onClick={e=>option(e,{type:"account",anchor:e.currentTarget})}>
         <span className="avatar"><Icon name="user" size={16}/></span>
-        <span title={p.demo.email||undefined}>{p.demo.enabled?"체험 사용자":p.demo.email||p.me?.org||"내 대화"}</span><Icon name="dots" size={18}/>
+        <span title={p.demo.email||undefined}>{p.demo.enabled?"체험 사용자":p.demo.name||p.demo.email||p.me?.org||"내 대화"}</span><Icon name="dots" size={18}/>
       </button>
     </footer>
     {menu && <Popover label={menu.type==="account"?"내 대화 메뉴":"목록 관리"} anchor={menu.anchor} close={()=>popup(null)}>

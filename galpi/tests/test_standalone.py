@@ -42,7 +42,7 @@ def test_built_site(tmp_path, monkeypatch):
         assert asset and client.get(asset[1]).status_code == 200
         assert client.get("/work/solar/api/chats").status_code in (401, 403)
         assert client.post("/work/account/register",
-                           json=dict(email="sample@example.org", code=code)).status_code == 201
+                           json=dict(name="시험 사용자", email="sample@example.org", code=code)).status_code == 201
         state = client.get("/work/session").json()
         assert state["workspace"] and set(state["models"]) == {"solar", "luna"}
         client.headers["X-Galpi-Workspace"] = state["workspace"]

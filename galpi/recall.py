@@ -1,34 +1,47 @@
-"""Optional account context. Projections of existing grants, never new facts.
+"""Live, bounded account recall. No saved topic graph or inferred approvals.
 
-Rank source locations, not the meaning of a change. Keep the actual approved
-choice and later user messages separate from assistant text. Only send exact
-excerpts, with addresses the ordinary read/related tools and the UI can reopen.
+Reuse the authorized history and edition views on every request. Similarity
+chooses reading locations only. Choices, the user's words, prior drafts and
+saved revisions remain distinct and can be reopened through their normal refs.
 """
+from collections import defaultdict
+from contextlib import nullcontext
+from itertools import batched, takewhile
 import json
-from itertools import takewhile
 import re
 
+from chatnext import history, materials
 from chatnext.compaction import policy
+from chatnext.embeddings import EmbeddingError
 from chatnext.materials import excerpt, model_passage, ranked
 from chatnext.runtime import limits
 from chatnext.store import dump
 from .personal import profile
-from .recurrence import temporary
+from .recurrence import durable, same_subject
 from .sources import timestamp
 
-# Search terms only. These never select a skill, assign a task, infer acceptance,
-# parse a decision or change the question. Short references can use recency.
+
+# Retrieval cues, not an intent router. A short continuation may reuse locations
+# that were actually sent last turn. Never reuse the text or dormant old refs.
 _HISTORY = re.compile(r"지난번|아까|지난\s*대화|저번|이전[에의 ]|앞서|지난주|그때|전에\s|직전|지난\s*달|예전에|지난\s*회의|last time|previous", re.I)
+_FOLLOW = re.compile(r"^(?:그(?:중|거|것|걸|대로|\s)|이어서|계속|방금|위\s|거기|앞서|두\s*번째|다시\s|same\b|continue\b)", re.I)
 _STOP = set("""그리고 어떻게 지금 이번 오늘 내일 언제 지난 지난번 저번 관련 대한 대해 해당 상황 최근 최신
  이전 전에 앞서 오늘은 맞게 지난주 기준 내용 작성 다시 정리 작성해 써줘 해줘 알려줘 바꿔줘 만들어줘
- 문서 보고서 다시써줘 안내해 설명해 준비해 해주세요 부탁해 주겠어 정리해 보여줘 무엇인지 please from this that with last time previous""".split())
+ 문서 보고서 다시써줘 안내해 설명해 준비해 해주세요 부탁해 주겠어 정리해 보여줘 무엇인지 방안
+ 보강해 보완해 수정해 고쳐줘 간략히 설명해줘 고쳐 더해줘 답변 질문 부분 항목 계획 자료 첨부
+ please from this that with last time previous""".split())
 _END = re.compile(r"(.{2,}?)(?:으로|에서|에게|처럼|까지|부터|에는|[을를은는이가에의과와로도])$")
+# Applies only to optional, proactive retrieval. Explicit search remains open
+# to all allowed results and can build missing vector entries on demand.
+_SEMANTIC = 0.32
 
 
 def terms(query):
     words = (m[0].casefold() for m in re.finditer(r"[^\W_]{2,}", query[:700]))
+    # Polite variants of the same request verb are not a topic match.
     return tuple(dict.fromkeys(w for s in words if s not in _STOP
-                               if (w := _END.sub(r"\1", s)) not in _STOP))[:12]
+                               if (w := _END.sub(r"\1", s)) not in _STOP
+                               and w.removesuffix("주세요").removesuffix("줘") not in _STOP))[:12]
 
 
 def _score(words, value):
@@ -36,47 +49,144 @@ def _score(words, value):
     return sum(min(8, len(w)) for w in words if w in text)
 
 
-def _timeline(ev, db, words, past, choices, current):
-    """Select a single actual branch. Never concatenate sibling changes."""
-    rows = {r["id"]: r for r in ev.history_records(db, outline=True) if r["id"] not in current}
-    if not rows:
-        return [], None
-    # A topic may occur only in a file name or in the previous draft. Neither
-    # an inferred title nor a suggested answer establishes user acceptance.
-    scores = {}
-    for k,r in rows.items():
-        score = max(_score(words, r["question"]), _score(words, r["preview"] or ""))
-        # An exception in a different thread is a bad example for a new
-        # request, even if both drafts concern the same subject.
-        scores[k] = 0 if score and not past and temporary(r["question"]) else score
-    if words:
-        names = {r["id"]: _score(words, r["name"]) for r in db.execute(
-            "SELECT id,name FROM sources WHERE owner=? AND approved=1", (ev.owner,))}
-        for k, r in rows.items():
-            for sid in json.loads(r["attachments"]):
-                scores[k] = max(scores[k], names.get(sid, 0))
+def _vector(ev, db, query):
+    """At most one query embedding. Never warm an account during a chat."""
+    index = ev.store.history_index
+    try:
+        if not materials.contract().dim or (index and index.cold_encoder):
+            return None
+        # Don't start a loader for an empty account or a pending first write.
+        if not db.execute("""SELECT 1 FROM record_vectors WHERE owner=? UNION ALL
+                SELECT 1 FROM sources s JOIN blocks b ON b.source=s.id
+                WHERE s.owner=? AND s.approved=1 AND b.vec IS NOT NULL LIMIT 1""",
+                          (ev.owner, ev.owner)).fetchone():
+            return None
+        with index.foreground(None) if index else nullcontext():
+            return materials.embed([query], "query")[0]
+    except EmbeddingError:
+        return None
+
+
+def _sources(refs, numbers):
+    return {ref["source"] for i, ref in enumerate(json.loads(refs), 1)
+            if i in numbers and ref.get("source")} if numbers else set()
+
+
+def _previous(ev, frames, q):
+    if not frames or not frames[-1].addressable or not _FOLLOW.search(q.strip()):
+        return set()
+    prior = ev.store.rows[-1]
+    receipts = json.loads(prior["receipts"])
+    numbers = receipts[-1].get("contextReferences", ()) if receipts else ()
+    return _sources(prior["refs"], numbers)
+
+
+def _documents(ev, db, words, vector):
+    """Select passages even when another file was matched by name or linked."""
+    files = {r["id"]: r for r in db.execute("""
+        SELECT s.id,s.name,s.version,e.series,l.turn FROM sources s
+        LEFT JOIN galpi_editions e ON s.id=e.source
+        LEFT JOIN galpi_file_links l ON s.id=l.source
+        WHERE s.owner=? AND s.approved=1 ORDER BY s.created DESC,s.rowid DESC""", (ev.owner,))}
+    scores = {k: _score(words, r["name"]) for k, r in files.items()}
+    dense = defaultdict(float)
+    hits = defaultdict(list)
+    if words and files:
+        similarities = {}
+        for b in ranked(db, ev.owner, " ".join(words), limit=24, dense=vector is not None,
+                        query_vector=vector, similarities=similarities, include_structure=True):
+            key = b["source"]
+            text_score = _score(words, b["body"])
+            similarity = similarities.get((key, b["n"]), 0)
+            scores[key] = max(scores[key], text_score)
+            dense[key] = max(dense[key], similarity)
+            if text_score or similarity >= _SEMANTIC:
+                hits[key].append((text_score, similarity, b))
+    return files, scores, dense, hits
+
+
+def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, dense):
+    """Rank full original spans using only committed, matching index vectors.
+
+    Keep small routing records in memory. The original text is read again only
+    for the chosen excerpts. A conversation's displayed section is irrelevant.
+    """
+    current = {f.source for f in frames}
+    rows, offsets = {}, {}
+    links = defaultdict(list)
+    for sid, f in files.items():
+        if f["turn"]:
+            links[f["turn"]].append(sid)
+    def spans(r):
+        key = r["id"]
+        if key in current:
+            return
+        sources = [s for s in links[key] + json.loads(r["attachments"]) if s in files]
+        used = set()
+        if r["used"] and _HISTORY.search(r["question"]):
+            used = _sources(r["refs"], json.loads(r["used"]))
+        rows[key] = dict(id=key, parent=r["parent"], seq=r["seq"], files=sources, used=used)
+        scores[key] = 0
+        question = durable(r["question"])
+        if not past and (not question or not same_subject(question, row["question"])):
+            rows[key].update(used=set(), skip=True)
+            return
+        separate = bool(question and question != r["question"])
+        scores[key] = max(_score(words, question or r["question"]), _score(words, "" if separate else r["answer"] or ""),
+                          *(scores.get(s, 0) for s in sources))
+        if vector is not None and not separate:
+            dense[key] = max((dense[s] for s in sources), default=0.)
+            yield from history.records([r])
+
+    visible = ev.history_records(db, recall_before=row["id"])
+    best: dict[tuple, float] = {}
+    for page in batched((part for r in visible for part in spans(r)), 128):
+        cached = materials.record_vectors(db, ev.owner, ev.epoch, page, cached_only=True)
+        for rec in page:
+            if rec["id"] not in cached:
+                continue
+            key = rec["turn"]
+            score = float(cached[rec["id"]] @ vector)
+            role, span = str(rec["location"]).split(":")
+            if score >= _SEMANTIC and score > best.get((key, role), 0):
+                best[key, role] = score
+                offsets[key, role] = int(span.partition("-")[0])
+                dense[key] = max(dense[key], score)
     for m in choices:
         if m["source"] in rows:
             scores[m["source"]] = max(scores[m["source"]], _score(words, m["body"]))
-    best = max(scores.values())
-    if (not past and best < 4) or (past and best == 0 and any(len(w) >= 3 for w in words)):
-        return [], None
+    return rows, offsets
 
-    # Use the newest matching endpoint. Resolve only the best path and tied
-    # siblings. An ambiguous branch contributes its common prefix, not a guess.
+
+def _rank(scores, dense, past, previous):
+    """Prefer corroborated topic matches to generic fragments in other jobs."""
+    best = max(scores.values(), default=0)
+    floor = max(2 if past else 4, best * .70)
+    closest = max(dense.values(), default=0)
+    ranks = {}
+    for k, value in scores.items():
+        similarity = dense[k]
+        exact = value >= floor
+        meaning = similarity >= max(_SEMANTIC, closest - .06)
+        if exact or meaning or k in previous:
+            ranks[k] = (value / max(best, 1)) + similarity + int(k in previous)
+    return ranks
+
+
+def _paths(rows, ranks, current, recent):
+    """One unambiguous path per relevant conversation, never splice siblings."""
     children = {r["parent"] for r in rows.values()}
-    leads = {}
+    peaks, groups = {}, {}
     for key in reversed(rows):
         parent = rows[key]["parent"]
-        root, match = leads.get(parent, (key, False))
-        leads[key] = root, match or scores[key] == best
-    root = None
-    path = None
+        root, peak = peaks.get(parent, (key, 0))
+        peaks[key] = root, max(peak, ranks.get(key, 0))
     for tip in rows:
-        origin, match = leads[tip]
-        if tip in children or not match or root and root != origin:
+        origin, score = peaks[tip]
+        if tip in children or rows[origin]["parent"] in current or not (score or recent):
             continue
-        root = origin
+        if origin in groups and groups[origin][0] > score:
+            continue
         chain, seen = [], set()
         key = tip
         while key in rows and key not in seen:
@@ -84,125 +194,185 @@ def _timeline(ev, db, words, past, choices, current):
             seen.add(key)
             key = rows[key]["parent"]
         chain.reverse()
-        if path is None:
-            path = chain
-        else:
-            path = [a for a,b in takewhile(lambda pair: pair[0]==pair[1], zip(path,chain))]
-    if not path:
-        return [], None
-    anchor = max(reversed(path), key=scores.__getitem__) if best else path[0]
-    return [rows[k] for k in path], anchor
+        if origin in groups and groups[origin][0] == score:
+            old = groups[origin][1]
+            chain = [a for a, _ in takewhile(lambda pair: pair[0] == pair[1], zip(old, chain))]
+        groups[origin] = score, chain
+    paths = []
+    for score, path in sorted(groups.values(), key=lambda p: -p[0]):
+        if not path:
+            continue
+        anchor = max(reversed(path), key=lambda k: ranks.get(k, 0)) if score else path[0]
+        if score and anchor not in ranks:
+            continue
+        paths.append((path, anchor))
+        if len(paths) >= (1 if recent else 3):
+            break
+    return paths
 
 
-def _turn(ev, db, key, field, words, width=900):
-    r = ev.history_records(db,key).fetchone()
+def _linked_paths(rows, ranks, current, recent, files):
+    """One hop through real references, never through an inferred topic label.
+
+    A later request may name only "last time" and supply a new date. Follow
+    that link only when all referenced turns are on one already visible path.
+    Re-check grants and branch membership here. Do not transitively import
+    earlier results or assume the new request approved anything.
+    """
+    paths = _paths(rows, ranks, current, recent)
+    if not paths or recent:
+        return paths
+    membership = {turn: anchor for path, anchor in paths for turn in path}
+    editions = defaultdict(set)
+    for turn, anchor in membership.items():
+        for source in rows[turn]["files"]:
+            if series := files[source]["series"]:
+                editions[series].add(anchor)
+    extra = {}
+    for _, anchor in paths:
+        # A near-exact match may just be the previous model's retelling.
+        # Reopen the source turns it actually received, subject to *today's*
+        # visibility. Do not chain through more generations of answers.
+        for source in rows[anchor]["used"]:
+            if source in rows and source not in membership and not rows[source].get("skip"):
+                extra[source] = max(extra.get(source, 0), ranks[anchor] * .95)
+    for key, row in rows.items():
+        if key in membership or row.get("skip") or key in extra:
+            continue
+        anchors = {membership.get(s) for s in row["used"] if s.startswith("T")}
+        # Follow only immutable identifiers of visible files. Identical display
+        # names in independently imported libraries are not a relationship.
+        for source in row["files"]:
+            anchors.update(editions.get(files[source]["series"], ()))
+        if len(anchors) == 1 and None not in anchors:
+            extra[key] = ranks[anchors.pop()] * .95
+    return _paths(rows, ranks | extra, current, False) if extra else paths
+
+
+def _turn(ev, db, key, field, words, width, *, offset=None, quote=None):
+    r = ev.history_records(db, key).fetchone()
     if not r or not r[field]:
         return None
     text = r[field]
-    offset = min((i for w in words if (i:=text.casefold().find(w)) >= 0), default=0)
-    begin = max(0,min(len(text)-width,offset-120))
-    end = min(len(text),begin+width)
-    label = "사용자 원문" if field=="question" else "이전 답변"
-    rec: dict = dict(turn=key, at=timestamp(r["created"]), role="user" if field=="question" else "assistant_draft",
-               excerpt=text[begin:end], _address=(key,f"{field}:{begin}-{end}",label))
-    if temporary(r["question"]):
+    retained = durable(r["question"])
+    if retained and retained != r["question"]:
+        if field != "question":
+            return None
+        text = retained
+    if quote and quote in text:
+        offset = text.index(quote)
+    if offset is None:
+        # A heading can match just one generic term while the exact passage
+        # containing several more specific terms lies far inside a long answer.
+        start, _, _ = max(history.segments(text), key=lambda s: _score(words, text[s[0]:s[1]]))
+        part = text[start:start+900].casefold()
+        offset = start + min((i for w in words if (i := part.find(w)) >= 0), default=0)
+    begin = max(0, min(len(text)-width, offset - (0 if quote or offset % 900 == 0 else 100)))
+    end = min(len(text), begin+width)
+    label = "사용자 원문" if field == "question" else "이전 답변"
+    rec: dict = dict(turn=key, at=timestamp(r["created"]), role="user" if field == "question" else "assistant_draft",
+                     excerpt=text[begin:end], _address=(key, f"{field}:{begin}-{end}", label))
+    if not retained:
         rec["applies_to"] = "original_request_only"
-    if end-begin < len(text):
-        rec.update(range=[begin,end],length=len(text))
+    if end-begin < len(r[field]):
+        rec.update(range=[begin, end], length=len(r[field]))
     return rec
 
 
-def _files(ev, db, words, path, selected, history):
-    """Exact linked edition plus its latest permitted sibling, not all versions."""
-    linked = list(dict.fromkeys([m["applied"] for m in selected if m.get("applied")] +
-             [sid for r in reversed(path) for sid in json.loads(r["attachments"])]))
-    if path:
-        linked.extend(r[0] for r in db.execute("""SELECT s.id FROM sources s JOIN galpi_file_links l
-                      ON l.source=s.id WHERE s.owner=? AND s.approved=1
-                      AND l.turn IN (SELECT value FROM json_each(?))
-                      ORDER BY s.created DESC,s.rowid DESC LIMIT 3""", (ev.owner,dump([r["id"] for r in path]))))
-    eligible = {}
-    for r in db.execute("""SELECT s.id,s.name,s.version,e.series FROM sources s LEFT JOIN galpi_editions e
-          ON s.id=e.source WHERE s.owner=? AND s.approved=1 ORDER BY s.created DESC,s.rowid DESC""", (ev.owner,)):
-        eligible[r["id"]] = r
-    if not eligible:
-        return []
-    linked = [k for k in dict.fromkeys(linked) if k in eligible and k not in ev.current_files]
-    # Prefer an edition explicitly marked as applied, not a merely newer draft.
-    # A shared basename across two libraries is not a lineage.
-    newest = {}
-    for k,r in eligible.items():
-        newest.setdefault(r["series"] or r["name"], k)
-    keys = []
-    confirmed = {m["applied"] for m in selected if m.get("applied")}
-    for key in linked[:2]:
-        r = eligible[key]
-        recent = newest[r["series"] or r["name"]]
-        keys.extend([key, recent] if key in confirmed else [recent, key])
-    if words:
-        by_name = sorted(eligible, key=lambda k:-_score(words, eligible[k]["name"]))
-        keys += [k for k in by_name[:2] if _score(words,eligible[k]["name"]) >= (2 if history else 4)]
-    hits = []
-    if not keys and words and (history or any(len(w)>=4 for w in words)):
-        hits = ranked(db, ev.owner, " ".join(words), limit=4, dense=False, include_structure=True)
-        keys.extend(b["source"] for b in hits if _score(words,b["body"]) >= (2 if history else 4))
-    results = []
-    for key in list(dict.fromkeys(k for k in keys if k not in ev.current_files))[:3]:
-        file = eligible[key]
-        rows = [b for b in hits if b["source"]==key]
-        if words and not rows:
-            rows = ranked(db, ev.owner, " ".join(words), source=key, limit=2,
-                          dense=False, include_structure=True)
-        if not rows:
-            rows = excerpt(db,key,1,2,model_view=True)
-        data: dict = dict(source=key,title=file["name"],version=file["version"],
-                    linked=key in linked,confirmed_applied=key in confirmed,latest_available=newest[file["series"] or file["name"]]==key)
-        data["passages"] = []
-        for b in rows[:2]:
-            passage = model_passage(b,preview=640)
-            if limits(passage)>2200:
+def _files(ev, db, words, rows, selected, files, ranks, hits):
+    """Explicit application and latest saved revision are independent signals."""
+    applied = {m["applied"] for m in selected if m.get("applied")}
+    linked = list(dict.fromkeys(sid for r in reversed(rows) for sid in r["files"] if sid in files))
+    candidates = sorted((sid for sid in files if sid in ranks), key=lambda k: -ranks[k])
+    latest = {}
+    for key, f in files.items():
+        latest.setdefault(f["series"] or key, key)
+    primary, older = [], []
+    for key in dict.fromkeys([*(k for k in files if k in applied), *linked, *candidates]):
+        f = files[key]
+        recent = latest[f["series"] or key]
+        if key in applied:
+            primary.append(key)
+        primary.append(recent)
+        if key != recent and (key in linked or key in ranks):
+            older.append(key)
+    for key in dict.fromkeys(primary + older):
+        if key in ev.store.files:
+            continue
+        f = files[key]
+        rows_for_file = [hit[-1] for hit in sorted(hits[key], key=lambda h: (-h[0], -h[1]))]
+        if not rows_for_file and words:
+            rows_for_file = ranked(db, ev.owner, " ".join(words), source=key, limit=2,
+                                   dense=False, include_structure=True)
+        data: dict = dict(source=key, title=f["name"], version=f["version"], linked=key in linked,
+                          confirmed_applied=key in applied, latest_available=latest[f["series"] or key] == key,
+                          passages=[])
+        if f["turn"]:
+            data["edition"] = "editor_save"
+        for b in (rows_for_file or excerpt(db, key, 1, 2, model_view=True))[:2]:
+            passage = model_passage(b, preview=640)
+            if limits(passage) > 2400:
                 continue
-            passage["_address"] = (key,b["loc"],file["name"])
+            passage["_address"] = (key, b["loc"], f["name"])
             data["passages"].append(passage)
         if data["passages"]:
-            results.append(data)
-    return results
+            yield data
+
+
+def _chosen(db, owner, choices, ids):
+    # Corrections can omit all topic words. Follow an existing decision chain
+    # only through already visible, non-withdrawn sources and active choices.
+    previous = {}
+    if ids and any(m.get("decision", {}).get("supersedes") for m in choices):
+        for r in db.execute("""
+              SELECT current.memory,m.source FROM galpi_decisions current
+              JOIN galpi_decisions old ON old.root=current.root
+              JOIN memories m ON m.id=old.memory AND m.owner=?
+              WHERE current.ended IS NULL AND old.withdrawn IS NULL
+                AND old.ended IS NOT NULL AND (m.scope<>'' OR old.reusable)
+                AND m.source IN (SELECT value FROM json_each(?))""", (owner, dump(list(ids)))):
+            previous[r["source"]] = r["memory"]
+    # An updated status may give only a date. Its verified original still
+    # connects the current value to the earlier named task.
+    if ids and any(m.get("daily") and m["kind"] in ("role","background","progress") for m in choices):
+        for turn, mid in db.execute("""SELECT b.turn,m.id FROM memories m
+              JOIN galpi_memory_basis b ON m.id=b.memory
+              JOIN galpi_daily_memory d ON m.id=d.memory
+              WHERE m.owner=? AND m.active AND m.confirmed AND m.kind IN ('role','background','progress')
+                AND b.turn IN (SELECT value FROM json_each(?))""", (owner,dump(list(ids)))):
+            previous.setdefault(turn, mid)
+    chosen = [m for m in choices if m["source"] in ids or m["id"] in previous.values()]
+    chosen.sort(key=lambda m: (not m.get("decision"), -m["updated"]))
+    return chosen, {source: mid for source, mid in previous.items() if any(m["id"] == mid for m in chosen)}
 
 
 def project(ev, db, row, provider, frames):
     memories = ev.memory_rows(db)
     q = row["question"]
     past, words = bool(_HISTORY.search(q)), terms(q)
-    if (ev.store.explicit_target or (frames or ev.current_files) and not past or not (words or past)):
-        return profile(ev,db,row,provider,frames,memories=memories)
-    choices = [m for m in memories if m["kind"] not in ("method","preference") and not m.get("daily")]
-    path, anchor = _timeline(ev,db,words,past,choices,{f.source for f in frames})
-    ids = [r["id"] for r in path]
-    # The latest explicit correction can live in a different conversation
-    # and omit the original subject entirely. Follow only the recorded chain,
-    # and only when both ends were granted for this workspace and model.
-    corrected = set()
-    if ids and any(m.get("decision",{}).get("supersedes") for m in choices):
-        corrected.update(r[0] for r in db.execute("""
-            SELECT current.memory FROM galpi_decisions current
-            JOIN galpi_decisions old ON old.root=current.root
-            JOIN memories m ON m.id=old.memory AND m.owner=?
-            WHERE current.ended IS NULL AND old.withdrawn IS NULL
-              AND old.ended IS NOT NULL AND (m.scope<>'' OR old.reusable)
-              AND m.source IN (SELECT value FROM json_each(?))""", (ev.owner,dump(ids))))
-    selected = [m for m in choices if m["source"] in ids or m["id"] in corrected]
-    selected.sort(key=lambda m: m["id"] not in corrected)
-    # Include matching active decisions even for deictic questions which cannot
-    # be ranked against the text of the decision on its own.
-    selected_ids = {m["id"] for m in selected[:4]}
-    normal = profile(ev,db,row,provider,frames,memories=[m for m in memories if m["id"] not in selected_ids])
+    previous = _previous(ev, frames, q)
+    if ev.store.explicit_target or not (words or past or previous):
+        return profile(ev, db, row, provider, frames, memories=memories)
+    choices = [m for m in memories if m.get("decision") or m["kind"] in ("role", "background", "progress", "fact")]
+    previous.update(m["source"] for m in choices if m["id"] in previous and m.get("source"))
+    vector = _vector(ev, db, q[:700]) if words else None
+    files, scores, dense, hits = _documents(ev, db, words, vector)
+    rows, offsets = _matches(ev, db, row, frames, words, past, choices, vector, files, scores, dense)
+    ranks = _rank(scores, dense, past, previous)
+    recent = past and not ranks and not any(len(w) >= 3 for w in words)
+    paths = _linked_paths(rows, ranks, {f.source for f in frames}, recent, files)
+    ids = {k for path, _ in paths for k in path if not rows[k].get("skip")}
+    selected, superseded = _chosen(db, ev.owner, choices, ids)
     caps = policy(provider)[0]
-    room = min(9000, (caps.window - caps.output)//10)
+    # A separate ceiling for optional inputs. Existing fitting still reserves
+    # the full output, current request, working copy and current attachments.
+    broad = bool(past or previous or selected or len(paths) > 1)
+    room = min(13500 if broad else 5400, (caps.window - caps.output)//9)
     result = []
 
     def add(data):
         nonlocal room
-        if not data or not past and data.get("applies_to") == "original_request_only":
+        if not data or (not past and data.get("applies_to") == "original_request_only"):
             return False
         size = limits(data)+32
         if size > room:
@@ -211,44 +381,73 @@ def project(ev, db, row, provider, frames):
         room -= size
         return True
 
-    for m in selected[:4]:
-        add(dict(record=m["id"], kind=m["kind"], text=m["body"], source=m["source"],
-                 confirmed_action=m.get("decision"), updated=m["updated"],
-                 _address=(m["id"],"record","사용자 결정" if m.get("decision") else "저장한 기억")))
-    if path:
-        # Keep the latest user instructions before spending the remaining
-        # space on earlier drafts. Keep roles, sequence and exact read offsets.
-        chosen = 0
-        order = dict.fromkeys([ids[-1], anchor, ids[0], *reversed(ids)])
-        for key in order:
-            if chosen >= 10 or room < 1300:
-                break
-            width = min(620, max(160, (room-1100)//5))
-            if add(_turn(ev,db,key,"question",words,width)):
-                chosen += 1
-        if chosen < len(ids) and (chosen or past):
-            add(dict(omitted_turns=len(ids)-chosen, available_via="related"))
-    for f in _files(ev,db,words,path,selected,past):
-        if not add(f) and len(f["passages"])>1:
-            add(dict(f,passages=f["passages"][:1]))
-    if path:
-        for key in dict.fromkeys([ids[-1], anchor]):
-            if room > 420:
-                add(_turn(ev,db,key,"answer",words,min(900,(room-150)//4)))
+    reserved = set()
+    for m in selected[:6]:
+        if add(dict(record=m["id"], kind=m["kind"], text=m["body"], source=m["source"],
+                    confirmed_action=m.get("decision"), updated=m["updated"],
+                    _address=(m["id"], "record", "사용자 결정" if m.get("decision") else "저장한 기억"))):
+            reserved.add(m["id"])
+    normal = profile(ev, db, row, provider, frames, memories=[m for m in memories if m["id"] not in reserved],
+                     query_vector=vector)
+    # Round-robin across selected conversations. An earlier reply is a draft
+    # even if the user explicitly approved one of its paragraphs.
+    order, drafts, seq = [], [], {}
+    for path, anchor in paths:
+        seq.update({k: (path[0], i) for i, k in enumerate(path, 1)})
+        path = [k for k in path if k in ids]
+        if not path:
+            continue
+        if anchor not in ids:
+            anchor = path[-1]
+        order.extend([path[-1], anchor])
+        drafts.extend([anchor, path[-1]])
+    ordered = sorted((rows[k] for k in ids), key=lambda r: r["seq"])
+    order.extend(r["id"] for r in reversed(ordered))
+    for key in list(dict.fromkeys(order))[:(12 if broad else 4)]:
+        if room < 1300:
+            break
+        width = min(620, max(160, (room-1100)//5))
+        add(_turn(ev, db, key, "question", words, width, offset=offsets.get((key, "question"))))
+    saved = [m for m in selected if m["id"] in reserved]
+    approved = {m["source"]: m["quote"] for m in saved if m.get("side") == "answer"}
+    for m in saved:
+        if m.get("side") == "question" and m.get("action") == "adopt" and m["source"] in rows:
+            parent = rows[m["source"]]["parent"]
+            if parent in ids:
+                drafts.insert(0, parent)
+    for i, f in enumerate(_files(ev, db, words, ordered, saved, files, ranks, hits)):
+        if i >= (4 if broad else 2) or room < 420:
+            break
+        if not add(f) and len(f["passages"]) > 1:
+            add(dict(f, passages=f["passages"][:1]))
+    for key in dict.fromkeys([*approved, *drafts]):
+        if room > 420 and key in seq:
+            add(_turn(ev, db, key, "answer", words, min(900, (room-180)//4),
+                      offset=offsets.get((key, "answer")), quote=approved.get(key)))
     if not result:
         return normal
-    # Allocate citations only after budgeting. Use source order in the
-    # request and the UI, regardless of the order in which space was reserved.
-    seq = {key:n for n,key in enumerate(ids,1)}
-    result.sort(key=lambda m: (seq.get(m.get("turn"),0), m.get("role")=="assistant_draft"))
+    sent = {r["turn"] for r in result if r.get("role") == "user"}
+    if ids - sent:
+        add(dict(omitted_turns=len(ids - sent), available_via="related"))
+    result.sort(key=lambda m: (rows[m["turn"]]["seq"] if m.get("turn") else 0,
+                               m.get("role") == "assistant_draft"))
+    decisions = {m["id"] for m in saved if m.get("decision")}
     for data in result:
+        if (turn := data.get("turn")) in seq:
+            data["thread"] = seq[turn][0]
+            if superseded.get(turn) in reserved:
+                mid = superseded[turn]
+                data["superseded_decision_by" if mid in decisions else "superseded_record_by"] = mid
         for item in (data, *data.get("passages", ())):
             if "_address" in item:
                 source, location, title = item.pop("_address")
                 if source in seq:
-                    title += f" · {seq[source]}번째 문답"
-                item["ref"] = ev.cite(source,location,title)
-    return normal+[dict(related_work=result, provenance="Earlier messages in source order. Assistant drafts are unconfirmed. User decisions have their own scope and time.")]
+                    title += f" · {seq[source][1]}번째 문답"
+                item["ref"] = ev.cite(source, location, title)
+    return normal + [dict(related_work=result, provenance=(
+        "Prior originals in time order. User corrections and decisions supersede conflicting earlier "
+        "drafts or file content for that work unless a historical version is requested. "
+        "A prior answer or saved copy is not an approval. Current request and live editor take precedence."))]
 
 
 def receipt(item):
@@ -267,6 +466,8 @@ def receipt(item):
         text = part.get("text","") if isinstance(part,dict) else ""
         if text.startswith(BOUNDARY):
             for record in json.loads(text[len(BOUNDARY):]):
+                if "memory" in record and record.get("kind") in ("fact","decision","background","progress","role"):
+                    scan(record)
                 for candidate in record.get("related_work",()):
                     scan(candidate)
     return list(dict.fromkeys(refs))

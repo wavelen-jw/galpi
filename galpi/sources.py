@@ -231,11 +231,13 @@ class Library(Sources):
             daily = dict(db.execute("""SELECT memory,location FROM galpi_daily_memory
                          WHERE memory IN (SELECT value FROM json_each(?))""",(ids,)))
         for item in records:
-            if item["id"] in daily:
+            if item["id"] in daily and not item.get("decision"):
                 item["daily"] = bool(daily[item["id"]])
                 item["matchingWork"] = item["kind"]!="preference"
             elif item["id"] in repeated:
                 item["recurring"] = True
+            if item["kind"] in ("work_method", "role", "background", "progress"):
+                item["matchingWork"] = True
             key = item["source"] or ""
             if key.startswith("T") and not ((self.history or self.head)
                     and self.history_records(db, key).fetchone()):

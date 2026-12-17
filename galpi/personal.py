@@ -17,6 +17,8 @@ from . import recurrence
 
 
 KINDS = ("preference", "method", "fact", "experience")
+WORK_FACTS = ("role", "background", "progress")
+ACCOUNT_KINDS = (*WORK_FACTS, "work_method")
 # Local Nemotron query/passage cosine. This is only for unsolicited context.
 # On-demand search still ranks all available records.
 PROFILE_FLOOR = 0.20
@@ -46,15 +48,17 @@ ACCOUNT_MEMORY["description"] = (
     "Correct or forget a known record by ID, never widen its scope. Published only on successful completion.")
 _fields = ACCOUNT_MEMORY["parameters"]["properties"]
 _fields["action"]["enum"].append("repeat")
-_fields["kind"]["enum"].extend(["adopt", "exclude"])
-_fields["kind"]["description"] = ("method: this work only. preference_all_work: personal default. "
-                                 "fact: user-confirmed fact. adopt/exclude: this user's choice.")
+_fields["kind"]["enum"].extend(["adopt", "exclude", *ACCOUNT_KINDS])
+_fields["kind"]["description"] = (
+    "role: user's stated job/responsibilities. background or progress: ongoing work, include its name. "
+    "work_method: recurring convention for a named task. method: this thread. preference_all_work: personal default. "
+    "fact: confirmed fact. adopt/exclude: user's explicit decision with reason.")
 _fields["record"]["description"] = ("For repeat use the S reference of an earlier user request with the same preference "
                                   "or null for an exact repeat. Null on save. Otherwise use a memory ID or S reference.")
 CHOICES = ("adopt", "exclude")
 
 
-def profile(evidence, db, row, provider, frames, *, memories=None):
+def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=None):
     """Include complete memories only. Search can still reach every eligible original."""
     if memories is None:
         memories = evidence.memory_rows(db)
@@ -78,8 +82,11 @@ def profile(evidence, db, row, provider, frames, *, memories=None):
     # decision and its reason to every follow-up. related(turn) can read it.
     by_turn = {f.source: f for f in frames if f.addressable}
     for m in eligible:
-        if (m.get("decision") or m["kind"] == "fact") and (frame := by_turn.get(m["source"])):
+        if (m.get("decision") or m["kind"] in ("fact", *WORK_FACTS)) and (frame := by_turn.get(m["source"])):
             side = m.get("side", "question")
+            if side == "manual":
+                # User-entered correction is never an offset into the old turn.
+                continue
             quote = m.get("quote", m["body"])
             text = getattr(frame, side) or ""
             start = text.find(quote)
@@ -95,14 +102,15 @@ def profile(evidence, db, row, provider, frames, *, memories=None):
                 if len(quote) <= 180:
                     choice["quote"] = quote
                 frame.records.append(choice)
-    # Cross-work discovery stays an on-demand search. Mere recency does not make
-    # a decision about a different task pertinent to the current request.
+    # A matching task can bring in its own writing convention. Mere recency
+    # does not make a decision about a different task pertinent.
     # An unlabelled work fact may be looked up when needed, but it is not a
     # personal default for a different, explicitly named assignment.
+    query = row["question"].strip()[:700]
     facts = [dict(m, title=m["scope"] + " · " + m["kind"]) for m in eligible
              if not default(m)
+             and (m["kind"] != "work_method" or recurrence.same_subject(m["body"], query))
              and (m.get("matchingWork") or not evidence.workspace or m["scope"].casefold() == evidence.workspace)]
-    query = row["question"].strip()[:700]
     matches = []
     if facts and query:
         index = getattr(evidence.store, "history_index", None)
@@ -119,7 +127,7 @@ def profile(evidence, db, row, provider, frames, *, memories=None):
             with index.foreground(None) if index else nullcontext():
                 try:
                     matches = record_order(db, evidence.owner, evidence.epoch, query, facts,
-                                           semantic_floor=PROFILE_FLOOR)
+                                           semantic_floor=PROFILE_FLOOR, query_vector=query_vector)
                 except EmbeddingError:
                     matches = record_order(db, evidence.owner, evidence.epoch, query, facts,
                                            dense=False, semantic_floor=PROFILE_FLOOR)
@@ -128,11 +136,13 @@ def profile(evidence, db, row, provider, frames, *, memories=None):
     for m in candidates:
         data = dict(memory=m["body"], record=m["id"], kind=m["kind"], scope=m["scope"] or "current_branch",
                     updated=m["updated"], source=m["source"])
-        if m.get("daily"):
+        if m["kind"] in WORK_FACTS:
+            data.update(basis="user_statement", applies_to="matching_work_only")
+        elif m.get("daily") and not m.get("decision"):
             data["basis"] = "daily_user_pattern"
             data["applies_to"] = "personal_default" if m["kind"]=="preference" else "matching_work_only"
             data["usage"] = "여러 사용자 요청에서 추린 참고 사항. 이번 지시와 직접 확정한 결정 우선"
-        elif m["kind"] in ("method","preference"):
+        elif m["kind"] in ("method","work_method","preference"):
             data["applies_to"] = ("matching_work_only" if m.get("matchingWork") else
                                   "personal_default" if m["scope"].casefold()=="global" else "this_work_only")
             if m.get("recurring"):
@@ -165,19 +175,25 @@ def stage(access, args):
         # silently publish them as a default for all other work.
         kind = "method"
     account = getattr(ev.store, "common", False)
+    kinds = (*KINDS, *ACCOUNT_KINDS) if account else KINDS
+    if account and kind == "preference" and action in ("repeat", "save") and isinstance(quote, str) and recurrence.qualified(quote):
+        kind = "work_method"
     recurring = account and action == "repeat"
     if recurring:
         action = "save"
     decision = account and kind in CHOICES
-    if (action not in ("save", "update", "forget") or (kind not in KINDS and not decision)
+    if (action not in ("save", "update", "forget") or (kind not in kinds and not decision)
             or not isinstance(quote, str) or not quote.strip() or len(quote) > 4000
             or quote not in access.row["question"]):
         return {"error": "literal_current_user_quote_required"}
-    if account and action!="forget" and recurrence.temporary(access.row["question"]):
+    if account and action!="forget" and quote not in recurrence.durable(access.row["question"]):
         return {"error": "temporary_instruction"}
-    if recurring and kind not in ("method","preference"):
+    if (account and action != "forget" and (decision or kind in (*WORK_FACTS, "fact"))
+            and not recurrence.asserted(access.row["question"], quote, decision=decision)):
+        return {"error": "explicit_user_statement_required"}
+    if recurring and kind not in ("method","work_method","preference"):
         return {"error": "not_a_preference"}
-    if (account and action == "save" and kind in ("method","preference")
+    if (account and action == "save" and kind in ("method","work_method","preference")
             and key is None and not recurrence.stated(access.row["question"])):
         # Treat a bare formatting request the same whether the model picked
         # 'save', 'repeat', or answered without a memory call.
@@ -210,7 +226,7 @@ def stage(access, args):
                 key = ev._address(key)
             except (PermissionError, ValueError):
                 return {"error": "read_memory_before_changing"}
-            prior = next((m for m in rows if m["id"] == key and (m["kind"] in KINDS or
+            prior = next((m for m in rows if m["id"] == key and (m["kind"] in kinds or
                           (account and m["kind"]=="decision" and (decision or action=="forget")))), None)
             if not prior or not any(r["source"] == key for r in ev.refs):
                 return {"error": "read_memory_before_changing"}
@@ -218,6 +234,8 @@ def stage(access, args):
                     or decision and prior["scope"]!=ev.workspace):
                 return {"error": "memory_scope_mismatch"}
             scope = prior["scope"]
+            if action == "update" and prior.get("matchingWork") and kind == "preference":
+                return {"error": "memory_scope_mismatch"}
             if action == "update" and kind == "method" and scope == "global":
                 scope = ev.workspace
             if any(change[0] == key for change in access.changes):
@@ -314,8 +332,27 @@ def omit(db, owner, source, quote, *, reply=False, cited=False):
                         (owner,source)).fetchone()
     if not origin:
         return
-    # A retired turn cannot be searched, cited or replayed as a tool transcript.
+    # Withholding normally invalidates every daily inference that depends on
+    # this turn. A different, verbatim user statement has independent evidence.
+    # Exempt only disjoint, unique literal spans from the cascade, transactionally.
+    # Keep the turn itself unavailable to search, citations and replay.
+    independent = []
+    if (quote and not reply and getattr(owner,"destinations",None)
+            and origin["question"].count(quote) == 1):
+        start = origin["question"].index(quote)
+        for r in db.execute("""SELECT d.*,m.body FROM galpi_daily_memory d JOIN memories m ON m.id=d.memory
+                WHERE m.owner=? AND m.source=? AND m.kind IN ('role','background','progress')
+                AND d.location IS NOT NULL""", (owner,source)):
+            text = r["body"]
+            if origin["question"].count(text) == 1:
+                pos = origin["question"].index(text)
+                if pos+len(text) <= start or pos >= start+len(quote):
+                    independent.append((r["memory"],r["location"],r["model"]))
+    if independent:
+        db.executemany("DELETE FROM galpi_daily_memory WHERE memory=?",[(m,) for m,_,_ in independent])
     hidden = db.execute("INSERT OR IGNORE INTO withheld VALUES (?,?)",(owner,source))
+    if independent:
+        db.executemany("INSERT INTO galpi_daily_memory VALUES (?,?,?)",independent)
     db.execute("DELETE FROM record_vectors WHERE owner=? AND record GLOB ?", (owner,source+"@*"))
     # Exact offsets only. In a mixed request keep unrelated work on the same
     # branch. Never relax a pre-existing withdrawal or copy text to a new store.

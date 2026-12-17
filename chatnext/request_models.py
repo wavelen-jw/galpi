@@ -44,6 +44,7 @@ class ArchiveCode(BaseModel):
 class Memory(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
     scope: str = Field(max_length=200)
-    kind: Literal["preference", "fact", "method", "experience"] = "preference"
+    kind: Literal["preference", "fact", "method", "experience", "role", "background",
+                  "progress", "work_method"] = "preference"
     confirmed: bool
     active: bool = True

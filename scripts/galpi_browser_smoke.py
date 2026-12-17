@@ -15,6 +15,7 @@ from galpi.standalone import initialize
 from galpi.website import create_site
 from galpi.models import LUNA, SOLAR
 from astra_agent.tests.test_app import Recorder
+from galpi.tests.test_personal import change
 
 SITE = "https://galpi.test"
 EDITOR = "https://edit.galpi.test"
@@ -102,12 +103,18 @@ def run(root, browser):
             return page
 
         p = visit()
+        name = "별빛 시험자"
+        expect(p.locator("#account-name")).to_have_count(0)
         btn(p, "회원가입").click()
         p.locator("#account-email").fill(EMAIL)
         p.locator("#signup-code").fill(code)
         btn(p, "가입하고 비밀번호 받기").click()
+        expect(p.locator("#account-name:invalid")).to_have_count(1)
+        p.get_by_label("이름", exact=True).fill(name)
+        btn(p, "가입하고 비밀번호 받기").click()
         password = p.locator("#issued-password").input_value()
         btn(p, "보관했어요. 시작하기").click()
+        expect(p.locator("#chat-sidebar .identity")).to_have_text(name)
         combo = p.get_by_role("combobox", name="대화 모델")
         combo.select_option("luna")
         luna.replies = [DOC]
@@ -173,14 +180,50 @@ def run(root, browser):
         expect(p.locator("dialog")).to_contain_text("검색 결과 1건")
         assert not faults
         print("PASS interrupted stream recovered without replay, search retry", flush=True)
+        p.keyboard.press("Escape")
+        btn(p, "새 대화").click()
+        combo.select_option("solar")
+        original = "파도마을 강좌는 10월 개강으로 결정했어."
+        solar.replies = [change(original, kind="adopt"), "결정을 기록했어요."]
+        msg.fill(original)
+        btn(p, "전송").click()
+        expect(p.locator("article .markdown").last).to_contain_text("결정을 기록했어요.")
         phone = visit(True)
+        btn(phone, "회원가입").click()
+        expect(phone.get_by_label("이름", exact=True)).to_be_visible()
+        assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        btn(phone, "로그인").click()
+        expect(phone.locator("#account-name")).to_have_count(0)
         phone.locator("#account-email").fill(EMAIL)
         phone.locator("#account-password").fill(password)
         btn(phone, "로그인").click()
         expect(phone.get_by_label("메시지", exact=True)).to_be_enabled()
         btn(phone, "대화 목록").click()
+        expect(phone.locator("#chat-sidebar .identity")).to_have_text(name)
         phone.locator("#chat-sidebar .identity").click()
+        expect(phone.locator(".context-menu .account-email")).to_have_text(EMAIL)
+        assert name not in str(luna.inputs) and name not in str(solar.inputs)
+        print("PASS required signup name, signed-in desktop and mobile identity, no automatic model disclosure")
         btn(phone, "개인화").click()
+        history = phone.locator(".work-history")
+        history.locator("summary").click()
+        expect(history).to_contain_text(original)
+        btn(phone, "결정 정정").click()
+        correction = "파도마을 강좌는 11월에 개강"
+        phone.get_by_label("정정할 결정").fill(correction)
+        phone.get_by_label("이유 (선택)").fill("강사 일정 변경")
+        btn(phone, "정정 저장").click()
+        expect(history).to_contain_text("직접 정정")
+        expect(history).to_contain_text(correction)
+        expect(history).to_contain_text("이전 결정")
+        btn(p, "새 대화").click()
+        combo.select_option("luna")
+        luna.replies = ["11월에 개강합니다."]
+        msg.fill("지난번 파도마을 강좌 일정을 알려줘")
+        btn(p, "전송").click()
+        expect(p.locator("article .markdown").last).to_contain_text("11월에 개강합니다.")
+        assert correction in str(luna.inputs[-1]) and "강사 일정 변경" in str(luna.inputs[-1])
+        print("PASS desktop decision, mobile correction, cross-model recall in new chat")
         switch = phone.get_by_role("switch", name="자동 기억", exact=True)
         expect(switch).to_be_checked()
         switch.click()

@@ -11,6 +11,7 @@ type Issued = {email:string; password:string; persistent:boolean};
 const errors: Record<string,string> = {
   recovery:"이메일과 복구 코드를 확인해 주세요. 이미 사용한 복구 코드는 다시 쓸 수 없습니다.",
   credentials:"이메일 주소와 비밀번호를 확인해 주세요.",
+  name:"이름을 1~80자로 입력해 주세요. 공백만 사용할 수 없습니다.",
   email:"올바른 이메일 주소를 입력해 주세요.",
   code:"가입용 접속 코드를 확인해 주세요.",
   registered:"이미 가입한 이메일입니다. 발급받은 비밀번호로 로그인해 주세요.",
@@ -99,7 +100,9 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
         const result=await request("recover",{email:email.trim(),recovery:String(data.get("recovery")||"").trim()});
         setIssued({email:result.email,password:result.password,persistent:true});
       } else if (signup) {
-        const result=await request("register",{email:email.trim(), code:String(data.get("code")||"").trim(),
+        const name=String(data.get("name")||"").trim();
+        if (!name) throw Error(errors.name);
+        const result=await request("register",{name,email:email.trim(), code:String(data.get("code")||"").trim(),
           link:data.has("link")});
         setEmail(result.email);
         if(result.delivery==="email"){
@@ -136,12 +139,20 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
         </button>
       </div> : <>
         <form key={signup?"register":recovery?"recover":"login"} method="post" onSubmit={submit}>
+          {signup && <>
+            <label htmlFor="account-name">이름</label>
+            <div className="entry-field"><Icon name="user" size={18}/>
+              <input id="account-name" name="name" type="text" autoComplete="name"
+                placeholder="이름을 입력하세요" required readOnly={busy} maxLength={80} spellCheck={false}
+                autoFocus={!window.matchMedia("(pointer: coarse)").matches}/>
+            </div>
+          </>}
           <label htmlFor="account-email">이메일 주소</label>
-          <div className="entry-field"><Icon name="user" size={18}/>
+          <div className="entry-field"><Icon name="mail" size={18}/>
             <input id="account-email" name="email" type="email" autoComplete={signup?"email":"username"}
               value={email} onChange={e=>setEmail(e.target.value)} required readOnly={busy}
               placeholder="name@example.com" maxLength={254} autoCapitalize="none" spellCheck={false}
-              autoFocus={!window.matchMedia("(pointer: coarse)").matches && !mailed}/>
+              autoFocus={!window.matchMedia("(pointer: coarse)").matches && !signup && !mailed}/>
           </div>
           {recovery ? <>
             <label htmlFor="recovery-key">일회용 복구 코드</label>

@@ -37,6 +37,41 @@ class Decision(BaseModel):
     reusable: bool = False
 
 
+class Revision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    quote: str = Field(min_length=1, max_length=4000)
+    reason: str = Field(default="", max_length=4000)
+    action: Literal["adopt", "exclude"]
+
+
+def revise(db, owner, mid, edit):
+    """New user wording, not a quote attributed to the original author."""
+    db.execute("BEGIN IMMEDIATE")
+    prior = db.execute("""SELECT m.*,d.action,d.reusable,d.quote,d.reason,d.ended,d.applied
+        FROM memories m JOIN galpi_decisions d ON m.id=d.memory
+        JOIN turns t ON t.id=m.source AND t.owner=m.owner AND t.workspace=m.scope
+        WHERE m.owner=? AND m.id=? AND m.confirmed AND NOT EXISTS (
+          SELECT 1 FROM withheld WHERE owner=m.owner AND turn=t.id)""", (owner,mid)).fetchone()
+    if not prior:
+        raise HTTPException(404,"decision_missing")
+    if not prior["active"] or prior["ended"] is not None:
+        raise HTTPException(409,"decision_superseded")
+    if prior["applied"] and (linked(db,prior["applied"]) != prior["scope"] or not db.execute(
+            "SELECT 1 FROM sources WHERE owner=? AND id=? AND approved=1", (owner,prior["applied"])).fetchone()):
+        raise HTTPException(409,"decision_file_unavailable")
+    quote, reason = edit.quote.strip(), edit.reason.strip()
+    if not quote:
+        raise HTTPException(422,"confirmation_required")
+    if (quote == prior["quote"] and reason == prior["reason"]
+            and (edit.action == "exclude") == (prior["action"] == "exclude")):
+        return {"id":mid}
+    replacement = record_choice(db,owner,prior["source"],prior["scope"],edit.action,quote,prior,
+                                manual=reason)
+    from .personal import changed
+    changed(db,owner)
+    return {"id":replacement}
+
+
 def correction(db, owner, scopes):
     # Only a supersession in the visible scope can change an in-flight decision.
     # Memory withdrawals have their own revision. File grants use the store epoch.
@@ -136,6 +171,10 @@ def remove(db, store, owner, mid, *, erase):
     from .personal import retire_copies
     for r in records:
         retire_copies(db,owner,r["id"],r["quote"])
+        # An explicit withdrawal preserves the inactive decision history.
+        # Drop its daily provenance before invalidating the source turn.
+        if getattr(owner,"destinations",None):
+            db.execute("DELETE FROM galpi_daily_memory WHERE memory=?", (r["id"],))
         for tid in (r["source"], r["proposal"]):
             if tid:
                 db.execute("INSERT OR IGNORE INTO withheld VALUES (?,?)",(owner,tid))
@@ -201,7 +240,7 @@ def predecessor(db, evidence, current, branch):
     if not row or (not current["scope"] and not row["reusable"] and row["source"] not in branch):
         return None
     origin = evidence.history_records(db, row["source"]).fetchone()
-    if not origin or row["quote"] not in (origin[row["side"]] or ""):
+    if not origin or (row["side"] != "manual" and row["quote"] not in (origin[row["side"]] or "")):
         return None
     if row["applied"] and (
         linked(db, row["applied"]) != current["scope"] or not db.execute(
@@ -214,7 +253,7 @@ def predecessor(db, evidence, current, branch):
                 reason=row["reason"], confirmed_at=row["updated"], ended=row["ended"])
 
 
-def record_choice(db, owner, turn, scope, action, quote, prior):
+def record_choice(db, owner, turn, scope, action, quote, prior, *, manual=None):
     """Called only in a successful turn's transaction after stage + revalidation.
 
     Unlike the manual bookmark this path never asserts adoption of assistant
@@ -235,10 +274,15 @@ def record_choice(db, owner, turn, scope, action, quote, prior):
         db.execute("DELETE FROM record_vectors WHERE owner=? AND record=?", (owner,previous))
         if action=="adopt":
             action="restore" if prior["action"]=="exclude" else "correct"
+    side = "manual" if manual is not None else "question"
+    reason = manual or ""
+    reusable = int(prior["reusable"] if prior and "reusable" in prior.keys() else not scope)
+    body = NAMES[action]+" · "+quote+("\n사용자 확인 사유 · "+reason if reason else "")
     db.execute("""INSERT INTO memories(id,owner,body,scope,source,confirmed,active,updated,kind)
                   VALUES (?,?,?,?,?,1,1,?,'decision')""",
-               (mid,owner,NAMES[action]+" · "+quote,scope,turn,stamp))
+               (mid,owner,body,scope,turn,stamp))
     db.execute("""INSERT INTO galpi_decisions(memory,root,previous,action,side,quote,reason,reusable)
-                  VALUES(?,?,?,?,'question',?,'',?)""",(mid,root,previous,action,quote,int(not scope)))
+                  VALUES(?,?,?,?,?,?,?,?)""",(mid,root,previous,action,side,quote,reason,reusable))
     from .shared import inherit
     inherit(db,owner,mid,(turn,previous))
+    return mid

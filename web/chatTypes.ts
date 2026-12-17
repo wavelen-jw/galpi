@@ -20,7 +20,7 @@ export type Memory = {
   matchingWork?: boolean;
   updated: number;
   scope: string;
-  kind: "preference"|"method"|"fact"|"experience";
+  kind: "preference"|"method"|"fact"|"experience"|"role"|"background"|"progress"|"work_method";
   body: string;
   active: number;
   confirmed: number;
@@ -58,7 +58,7 @@ export type Example = Chat & {
   kind?: "reference" | "chatnext" | "direct" | "gemma" | "inkling" | "solar";
 };
 export type Demo = { enabled: boolean; examples: Example[]; archive?: boolean; workspace?: string | null;
-  accountLogin?: boolean; signupDevice?:boolean; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
+  accountLogin?: boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
   modelCatalog?: ModelInfo[] };
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;
   commonModels?:Model[]; previousPrivate?:boolean; autoMemory?:boolean;

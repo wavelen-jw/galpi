@@ -504,6 +504,9 @@ article+article { margin-top:42px; }
 .copy-status {min-height:34px;padding:6px 0;color:var(--strong);font-size:13px}
 @media(max-width:760px) {
   .account-entry .entry-art {height:clamp(134px,31dvh,294px);background-position:center 54%}
+  .account-entry:has(#account-name) {display:flex;flex-direction:column}
+  .account-entry:has(#account-name) .entry-art {flex:auto;min-height:104px;max-height:294px}
+  .account-entry:has(#account-name) .entry-body {flex-shrink:0}
   .account-entry .entry-body {padding:clamp(22px,4dvh,41px) clamp(20px,6vw,32px) 24px}
   .account-entry p {margin-bottom:22px}
   .account-entry .entry-field {margin-bottom:16px}

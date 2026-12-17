@@ -311,7 +311,8 @@ class Sources(Evidence):
                     paired.add(source)
         return value
 
-    def history_records(self, db, source=None, *, outline=False, containing=None, user_before=None):
+    def history_records(self, db, source=None, *, outline=False, containing=None, user_before=None,
+                        recall_before=None):
         # Match the visible-answer policies of this turn, including older
         # text-only personal chats. No execution items are read here.
         policies = (self.policy_id, *getattr(self.store, "visible_policies", ()))
@@ -322,6 +323,15 @@ class Sources(Evidence):
                      AND rowid < (SELECT rowid FROM turns WHERE owner=? AND id=?)
                      AND json_extract(receipts,'$[#-1].learningOff') IS NOT 1 AND """
             args = [self.epoch, self.workspace, self.owner, user_before]
+        elif recall_before:
+            # Use the same grants for matching and reopening. Only the visible
+            # text, never provider items, later turns or an older answer epoch.
+            sql = """SELECT id,parent,created,rowid AS seq,question,attachments,answer,
+                       CASE WHEN instr(receipts,'"contextReferences"')>0
+                       THEN json_extract(receipts,'$[#-1].contextReferences') END AS used,refs
+                     FROM turns WHERE epoch=? AND rowid < (
+                       SELECT rowid FROM turns WHERE owner=? AND id=?) AND """
+            args = [self.epoch, self.owner, recall_before]
         elif outline:
             # Exact originals are re-read by id through this same live grant.
             sql = """SELECT id,parent,created,substr(question,1,360) AS question,attachments,

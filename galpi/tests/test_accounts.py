@@ -22,6 +22,7 @@ REGISTER = "/work/account/register"
 LOGIN = "/work/account/login"
 SESSION = "/work/session"
 SIDEBAR = "/work/sidebar"
+NAME = "가상 사용자"
 EMAIL = "reader+one@example.org"
 SECOND = "two@example.org"
 
@@ -41,7 +42,7 @@ def browsers(site,monkeypatch):
 
 
 def register(c,email=EMAIL,**kwargs):
-    r=c.post(REGISTER,json={"email":email,"code":c.code,**kwargs})
+    r=c.post(REGISTER,json={"name":NAME,"email":email,"code":c.code,**kwargs})
     assert r.status_code==201
     assert "no-store" in r.headers["cache-control"]
     payload=r.json()
@@ -112,11 +113,11 @@ def test_registration_and_auth_boundaries(browsers,site):
         assert c.post(route,headers={"content-type":"application/json"},content=b"{").status_code==400
         assert c.post(route,json=[]).status_code==400
         assert c.post(FRAME+route,json={}).status_code>=400
-    assert c.post(REGISTER,json={"email":EMAIL}).status_code>=400
-    assert c.post(REGISTER,json={"email":EMAIL,"password":"pick","code":c.code}).status_code==400
-    assert c.post(REGISTER,json={"email":EMAIL,"link":True,"code":c.code}).status_code==409
-    assert c.post(REGISTER,json={"email":EMAIL,"code":"wrong"}).status_code==403
-    assert c.post(REGISTER,json={"email":EMAIL,"workspace":"0"*32,"code":c.code}).status_code==400
+    assert c.post(REGISTER,json={"name":NAME,"email":EMAIL}).status_code>=400
+    assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"password":"pick","code":c.code}).status_code==400
+    assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"link":True,"code":c.code}).status_code==409
+    assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"code":"wrong"}).status_code==403
+    assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"workspace":"0"*32,"code":c.code}).status_code==400
     assert c.post(UNLOCK,json={"code":c.code}).status_code==200
     assert c.get(SESSION).json()["archiveOpen"] and not c.get(SESSION).json()["workspace"]
     assert c.get(ARCHIVE).is_success
@@ -124,7 +125,7 @@ def test_registration_and_auth_boundaries(browsers,site):
     assert c.post(ARCHIVE+"/lock").is_success
     pw=register(c," Reader+ONE@EXAMPLE.org ")
     assert c.get(ARCHIVE).status_code==401
-    assert c.post(REGISTER,json=dict(email=EMAIL,code=c.code)).status_code==409
+    assert c.post(REGISTER,json=dict(name=NAME,email=EMAIL,code=c.code)).status_code==409
     for email in [EMAIL,SECOND]:
         denied=c.post(LOGIN,json=dict(email=email,password="incorrect"))
         assert denied.status_code==401 and denied.json()=={"detail":"credentials"}
@@ -147,12 +148,48 @@ def test_malformed_email(bad):
         accounts.address(bad)
 
 
+def test_signup_requires_a_display_name_but_login_does_not(browsers):
+    pc, mobile = browsers(), browsers()
+    base = dict(email=EMAIL, code=pc.code)
+    for invalid in [{}, *[{"name": x} for x in (None, 12, [], "", "   ", "\u200b", "가\n나", "a"*81)]]:
+        r = pc.post(REGISTER, json=base | invalid)
+        assert r.status_code == 400 and r.json() == {"detail":"name"}
+        assert "name" not in pc.get(SESSION).json()
+    password = register(pc, name="  한 소라 O'Neil  ")
+    assert pc.get(SESSION).json()["name"] == "한 소라 O'Neil"
+    assert "name" not in mobile.get(SESSION).json()
+    login(mobile, password)
+    assert mobile.get(SESSION).json()["name"] == "한 소라 O'Neil"
+    assert mobile.delete(SESSION).status_code == 204
+    assert "name" not in mobile.get(SESSION).json()
+
+
+def test_previous_accounts_keep_sessions_and_data_after_name_migration(site,browsers):
+    pc = browsers()
+    password = register(pc)
+    uid = pc.headers["X-Galpi-Workspace"]
+    data = example_data(pc)
+    # Recreate the previous schema only in the temporary fixture.
+    with pc.web.db() as db:
+        db.execute("ALTER TABLE galpi_accounts DROP COLUMN display_name")
+    upgraded = Site.members(site.web.legacy,site.web.work,site.web.archive)
+    state = pc.get(SESSION).json()
+    assert state["workspace"] == uid and state["email"] == EMAIL and not state["name"]
+    phone = browsers(upgraded)
+    assert login(phone, password) == uid
+    check_data(phone, data)
+    other = browsers(upgraded)
+    register(other, SECOND)
+    assert other.get(SESSION).json()["name"] == NAME
+
+
 def test_two_browsers_and_another_owner(browsers,site):
     pc,mobile,other=browsers(),browsers(),browsers()
     pw=register(pc)
     uid=pc.headers["X-Galpi-Workspace"]
     data=example_data(pc)
     assert EMAIL not in str(site.models[1].inputs) and pw not in str(site.models[1].inputs)
+    assert NAME not in str(site.models[1].inputs)
     assert login(mobile,pw)==uid
     check_data(mobile,data)
     assert pc.cookies.get(accounts.COOKIE)!=mobile.cookies.get(accounts.COOKIE)
@@ -165,6 +202,7 @@ def test_two_browsers_and_another_owner(browsers,site):
         other.cookies.clear()
     second=register(other,SECOND)
     assert second!=pw
+    assert other.get(SESSION).json()["name"]==pc.get(SESSION).json()["name"]==NAME
     stranger=login(other,second,SECOND)
     assert stranger!=uid
     assert other.get(SIDEBAR).json()["projects"]==[]
@@ -206,7 +244,7 @@ def test_signup_adopts_only_confirmed_browser_and_invalidates_old_sessions(brows
     check_data(other,original)
     assert c.delete(SESSION).status_code==204
     assert not c.get(SESSION).json()["previous"]
-    assert c.post(REGISTER,json={"email":SECOND,"code":c.code,"link":True}).status_code==409
+    assert c.post(REGISTER,json={"name":NAME,"email":SECOND,"code":c.code,"link":True}).status_code==409
     assert legacy_login(site)!=uid
     assert site.get(SIDEBAR).json()["projects"]==[]
     with site.web.db() as db:
@@ -305,7 +343,7 @@ def test_parallel_duplicate_registration_and_delivery(browsers):
     delivered=[]
     c1.web.accounts.mailer=lambda email,pw:delivered.append((email,pw))
     with ThreadPoolExecutor(max_workers=2) as pool:
-        attempts=list(pool.map(lambda c:c.post(REGISTER,json=dict(email=EMAIL,code=c.code)),(c1,c2)))
+        attempts=list(pool.map(lambda c:c.post(REGISTER,json=dict(name=NAME,email=EMAIL,code=c.code)),(c1,c2)))
     assert sorted(r.status_code for r in attempts)==[201,409] and len(delivered)==1
     _,otp=delivered[0]
     assert all(otp not in r.text for r in attempts)
@@ -328,7 +366,7 @@ def test_smtp_disabled_and_message_not_returned_or_logged(browsers,monkeypatch,t
         monkeypatch.setenv('GALPI_SMTP_'+key,val)
     c.web.accounts.mailer=accounts.MailDelivery.configured()
     with patch("smtplib.SMTP_SSL") as server:
-        r=c.post(REGISTER,json={"email":SECOND,"code":c.code})
+        r=c.post(REGISTER,json={"name":NAME,"email":SECOND,"code":c.code})
         assert r.status_code==201 and r.json()==dict(email=SECOND,delivery='email')
         assert server.call_args.kwargs["context"].verify_mode==ssl.CERT_REQUIRED
         transport=server.return_value.__enter__.return_value
@@ -355,15 +393,15 @@ def test_mail_failure_is_closed_and_expiration_is_recoverable(browsers):
         sent.append(pw)
         raise RuntimeError(pw)
     c.web.accounts.mailer=fail
-    r=c.post(REGISTER,json={"email":EMAIL,"code":c.code})
+    r=c.post(REGISTER,json={"name":NAME,"email":EMAIL,"code":c.code})
     assert r.status_code==503 and r.json()=={"detail":"delivery"}
     assert sent[0] not in r.text
     assert c.post(LOGIN,json=dict(email=EMAIL,password=sent[0])).status_code==401
     c.web.accounts.mailer=lambda email,pw:sent.append(pw)
-    assert c.post(REGISTER,json={"email":EMAIL,"code":c.code}).status_code==201
+    assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"code":c.code}).status_code==201
     with patch.object(time,'time',return_value=time.time()+accounts.MAIL_AGE+5):
         assert c.post(LOGIN,json=dict(email=EMAIL,password=sent[-1])).status_code==401
-        assert c.post(REGISTER,json={"email":EMAIL,"code":c.code}).status_code==201
+        assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"code":c.code}).status_code==201
     assert len(sent)==3
 
 
@@ -374,11 +412,11 @@ def test_smtp_existing_data_only_linked_after_proof_on_original_browser(browsers
     c.cookies.set(web_access.COOKIE,site.cookies.get(web_access.COOKIE),domain='galpi.test')
     out=[]
     c.web.accounts.mailer=lambda email,pw:out.append((email,pw))
-    r=c.post(REGISTER,json=dict(email=EMAIL,code=c.code,link=True))
+    r=c.post(REGISTER,json=dict(name=NAME,email=EMAIL,code=c.code,link=True))
     assert r.status_code==201
     assert not c.get(SESSION).json()["workspace"] and not c.cookies.get(accounts.COOKIE)
     assert c.get(SESSION).json()["previous"]
-    pending=c.post(REGISTER,json=dict(email=SECOND,code=c.code,link=True))
+    pending=c.post(REGISTER,json=dict(name=NAME,email=SECOND,code=c.code,link=True))
     assert pending.status_code==409 and pending.json()["detail"]=="link_pending"
     assert len(out)==1
     otp=out[0][1]
@@ -399,7 +437,7 @@ def test_auto_signup_rolls_back_link_if_account_setup_fails(browsers,site):
     c.cookies.set(web_access.COOKIE,site.cookies.get(web_access.COOKIE),domain='galpi.test')
     with patch.object(web_access,'ensure_libraries',side_effect=RuntimeError("synthetic_failure")):
         with pytest.raises(RuntimeError,match="synthetic_failure"):
-            c.post(REGISTER,json=dict(email=EMAIL,code=c.code,link=True))
+            c.post(REGISTER,json=dict(name=NAME,email=EMAIL,code=c.code,link=True))
     assert site.get(SESSION).json()['workspace']==original
     assert c.get(SESSION).json()['previous']
     assert not c.cookies.get(accounts.COOKIE)
@@ -447,7 +485,7 @@ def test_cleared_browser_cannot_recover_a_session_with_only_an_invitation(browse
     assert c.post(UNLOCK,json={'code':c.code}).is_success
     assert c.get(SESSION).json()['workspace'] is None
     assert c.get(SIDEBAR).status_code==401
-    assert c.post(REGISTER,json=dict(email=EMAIL,code=c.code)).status_code==409
+    assert c.post(REGISTER,json=dict(name=NAME,email=EMAIL,code=c.code)).status_code==409
     assert c.get(SOLAR+'/files/'+data[1]+'/download').status_code==401
     assert login(c,pw)==uid
     check_data(c,data)
@@ -459,7 +497,7 @@ def test_old_invitation_does_not_auto_sign_in_a_mail_account_before_activation(b
     c=browsers()
     pending=[]
     c.web.accounts.mailer=lambda email,pw:pending.append(pw)
-    assert c.post(REGISTER,json=dict(email=EMAIL,code=c.code)).is_success
+    assert c.post(REGISTER,json=dict(name=NAME,email=EMAIL,code=c.code)).is_success
     assert not c.get(SESSION).json()["workspace"]
     assert c.get(SIDEBAR).status_code==401
     other=browsers()
