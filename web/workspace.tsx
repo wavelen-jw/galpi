@@ -26,7 +26,7 @@ export function ChatScope({chat,save,disabled}:{chat:Chat;save:Save;disabled:boo
         <button disabled={disabled||!name.trim()||name.trim()===old} onClick={()=>update(name)}>연결 변경</button>
         {!!old&&<button disabled={disabled} onClick={()=>update("")}>연결 해제</button>}
       </div>
-      <small>내 자료에서 첨부와 저장본의 업무 범위를 먼저 맞춰 주세요. 분기나 기억이 있는 대화는 이동할 수 없습니다. 편집 중에는 먼저 저장하고 닫아 주세요.</small>
+      <small>내 파일에서 첨부와 저장본의 업무 범위를 먼저 맞춰 주세요. 분기나 기억이 있는 대화는 이동할 수 없습니다. 편집 중에는 먼저 저장하고 닫아 주세요.</small>
     </div>
   </details>;
 }

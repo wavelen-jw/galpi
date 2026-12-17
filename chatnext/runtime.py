@@ -437,6 +437,8 @@ class Luna:
                 async for e in stream:
                     if e.type == "response.output_text.delta" or e.type == "response.refusal.delta":
                         yield "delta", e.delta
+                    elif e.type == "response.output_item.added" and e.item.type == "reasoning":
+                        yield "phase", "thinking"
                     elif e.type == "response.output_item.added" and e.item.type in {
                         "web_search_call",
                         "mcp_call",

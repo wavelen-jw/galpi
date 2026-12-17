@@ -16,7 +16,7 @@ export type Notice =
   | { kind: 'stored'; result: Checkpoint }
   | { kind: 'deferred' | 'stopped'; code: string };
 export type WriterOptions = {
-  binding: Binding; slot: string; version: Head;
+  binding: Binding; slot: string; version: Head; emptyAt?: Binding;
   put: (draft: DraftWrite, signal: AbortSignal) => Promise<DraftAck>;
   notify?: (event: Notice) => void;
   idleMs?: number; maxDelayMs?: number;
@@ -139,7 +139,7 @@ export async function watchWorkingCopy(client: OneditHostClient, options: Writer
   async function checkpoint(): Promise<Checkpoint> {
     await drain();
     const {binding, dirty} = await current();
-    if (!dirty) return {status:'clean', version, binding};
+    if (!dirty || (options.emptyAt && sameBinding(options.emptyAt,binding))) return {status:'clean', version, binding};
     if (last && sameBinding(last, binding)) {
       // A previous write was accepted just as composition or a modal began.
       if (unannounced) return announce(binding);

@@ -141,16 +141,29 @@ assert.equal(render("## 제목\n\n○ 4 . 5 . 기준 [S1].").markdown,"## 제목
 for (const bad of ['문서제목','## 문서제목','## 제목\n<div>본문</div>','## 제목\n```gfm\n본문\n```']) assert.ok(reportProblem(bad));
 const fit=(blockLines)=>reportFit({blocks:[{kind:'paragraph',text:'제목'},{kind:'paragraph',text:' ○ 확인'},{kind:'table',rows:[['표']] }],layout:{blockLines}});
 const metrics=[{index:0,lineCount:1,firstPage:1},{index:1,lineCount:2,firstPage:1},{index:2,lineCount:null,reason:'TABLE'}];
-assert.equal(fit(metrics).issues.length,0);
+assert.equal(fit(metrics).overTarget.length,0);
 assert.equal(fit(metrics).bullets.length,1);
 assert.equal(fit(metrics.slice().reverse()).valid,false);
 assert.equal(fit(undefined).valid,false);
-for(const n of [0,3,4,null,1.9,NaN]){metrics[1].lineCount=n;assert.equal(fit(metrics).issues.length,1);}
-const runs=(seq)=>reportFit({
+for(const n of [3,4]){
+  metrics[1].lineCount=n;
+  const review=fit(metrics);
+  assert.equal(review.valid,true);
+  assert.deepEqual(review.overTarget.map(b=>b.count),[n]);
+}
+for(const n of [0,null,1.9,NaN]){
+  metrics[1].lineCount=n;
+  assert.equal(fit(metrics).valid,false);
+  assert.deepEqual(fit(metrics).overTarget,[]);
+}
+const runs=(seq,planning=false)=>reportFit({
   blocks:Array.from(seq,(mark,i)=>mark==="|" ? {kind:"table",rows:[["표"]]} : {kind:"paragraph",text:mark+" 항목"+i}),
   layout:{blockLines:Array.from(seq,(_,index)=>({index,lineCount:1,firstPage:1}))}
-}).runs.map(({index,mark,length})=>[index,mark,length]);
+},undefined,planning).runs.map(({index,mark,length})=>[index,mark,length]);
 assert.deepEqual(runs("□□□□□□※※※※"),[]);
+assert.deepEqual(runs("□□□□□□※※※※",true),[[6,"※",4]]);
+assert.deepEqual(runs("※※|※※○※※",true),[]);
+assert.deepEqual(runs("※※※",true),[[0,"※",3]]);
 assert.deepEqual(runs("□○○○○○□----"),[[1,"○",5],[7,"-",4]]);
 assert.deepEqual(runs("○○○□○○---|---"),[]);
 assert.deepEqual(runs("•-••"),[[0,"-",4]]);

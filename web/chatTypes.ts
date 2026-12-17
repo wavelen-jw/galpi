@@ -25,7 +25,7 @@ export type Memory = {
   active: number;
   confirmed: number;
 };
-export type Ref = { source: string; title: string; location: string; excerpt?: string };
+export type Ref = { source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
   kind:"builtin" | "draft" | "reference"; key?:string; title?:string; sha256?:string;
   template?:string; example?:string; reference?:string;
@@ -33,10 +33,12 @@ type MethodReceipt = {
   delivery?:"revision"; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
 };
 export type Turn = {
+  parent?: string | null;
   id: string;
   receipts?: {documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
-    operation?:string; result?:string;
+    operation?:string; result?:string; reportMethodSha256?:string;
     contextReferences?:number[];
+    attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];
     memoryActions?: ("save"|"update"|"forget")[];
     memoryReason?: "repeated_preference";
     requestedWriting?: MethodReceipt; writingSkill?: MethodReceipt; writingSkills?: MethodReceipt[];

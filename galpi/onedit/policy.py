@@ -78,6 +78,11 @@ def validate_access(db, s):
     if s.web_session:
         from ..web_access import identify
         check(identify(db, s.web_session) == s.owner.partition("-")[2], "editor_access_changed")
+    if not s.chat:
+        # A warm frame has no document, chat or content access.
+        user = db.execute("SELECT epoch FROM users WHERE id=?", (s.owner,)).fetchone()
+        check(user and user["epoch"] == s.epoch, "editor_access_changed")
+        return
     row = db.execute('''SELECT u.epoch FROM users u JOIN chats c ON c.owner=u.id
                         WHERE u.id=? AND c.id=?''',(s.owner,s.chat)).fetchone()
     check(row and row["epoch"] == s.epoch, "editor_access_changed")
@@ -155,6 +160,7 @@ class Session:
             self.connected=True
             return
         check(self.connected)
+        check(self.chat or method in ("getCapabilities", "getState"))
         b = data.get('binding')
         if method in ('getCapabilities','getCatalog'):
             check(b is None)
@@ -268,11 +274,11 @@ class Policy:
             elif s.form and s.form.expires<=ms():
                 s.clear_form()
 
-    def new(self, db, owner, cid, release, forms=False):
+    def new(self, db, owner, cid, release, forms=False, *, warm=False):
         self.prune()
         epoch=db.execute('SELECT epoch FROM users WHERE id=?',(owner,)).fetchone()[0]
         token,ticket=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
-        s=Session(owner,ident(cid),epoch,digest(token.encode()),digest(ticket.encode()))
+        s=Session(owner,"" if warm else ident(cid),epoch,digest(token.encode()),digest(ticket.encode()))
         validate_access(db,s)
         check(release == self.release, 'editor_release_changed', 409)
         if forms is True and self.config.supports_forms(release):

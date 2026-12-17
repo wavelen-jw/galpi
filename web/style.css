@@ -155,7 +155,7 @@ nav h2 { font-size:12px; padding:13px 12px 7px; font-weight:600; color:var(--sub
   color:var(--muted); margin:5px 12px; font-size:13px; word-break:keep-all; line-height:1.65;
 }
 .chat-row { width:100%; font-size:14px; gap:4px; min-height:37px; font-weight:400; text-align:left; margin:1px 0; }
-.chat-row span,.identity > span:nth-child(2),.page-title > span, .upload > span, .target span, .ref span {
+.chat-row span,.identity > span:nth-child(2),.page-title > span, .upload > span, .ref span {
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;
 }
 .chat-row[aria-current], .chat-row[aria-current]:hover {
@@ -173,7 +173,7 @@ nav h2 { font-size:12px; padding:13px 12px 7px; font-weight:600; color:var(--sub
 .avatar { width:30px; height:30px; color:var(--strong); background:var(--tint); border-radius:50%; display:grid; place-items:center; flex:none; }
 .workspace { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
 .topbar { min-height:var(--bar); padding:0 22px 0 28px; gap:10px; }
-.page-title, .top-actions, .example-footer, .example-intro, .badge, .target, .model { display:flex; align-items:center; min-width:0; }
+.page-title, .top-actions, .example-footer, .example-intro, .badge, .model { display:flex; align-items:center; min-width:0; }
 .page-title { flex:1; gap:9px; font-size:16px; font-weight:600; letter-spacing:-.025em; }
 .landing .page-title { font-size:17px; letter-spacing:-.03em; }
 .preview-tag,.badge { font-size:12px; font-weight:500; background:var(--well); color:var(--sub); padding:4px 9px; border-radius:7px; flex:none; letter-spacing:0; }
@@ -262,7 +262,6 @@ nav h2 { font-size:12px; padding:13px 12px 7px; font-weight:600; color:var(--sub
 .upload label { display:flex; gap:6px; font-size:12px; align-items:center; }
 .needs-approval { color:var(--strong); font-weight:600; }
 .upload .icon-btn { height:32px; width:32px; }
-.target { max-width:100%; margin-bottom:10px; padding:7px 11px; background:var(--tint); color:var(--strong); border-radius:9px; font-size:13px; }
 .bottom-note {
   text-align:center; color:var(--sub); font-size:12px; display:flex; flex-wrap:wrap; gap:5px; justify-content:center;
   padding:11px 12px max(14px,env(safe-area-inset-bottom)); align-items:center; word-break:keep-all;
@@ -274,11 +273,12 @@ nav h2 { font-size:12px; padding:13px 12px 7px; font-weight:600; color:var(--sub
 
 /* Messages, long reports and source navigation */
 .reader { flex:1; min-height:0; position:relative; }
-.transcript { height:100%; overflow:auto; overscroll-behavior:contain; padding:28px 0 16px; overflow-anchor:none; }
+.transcript { height:100%; overflow:auto; overscroll-behavior:contain; padding:28px 0 16px; }
 .transcript:focus-visible { outline-offset:-2px; }
 .transcript .column { --wide:744px; }
 article { min-width:0; scroll-margin-top:20px; }
 article+article { margin-top:42px; }
+.earlier-actions { min-height:42px; }
 .from-user {
   display:flex; flex-direction:column; align-items:flex-end; gap:8px; margin-bottom:26px; position:relative;
 }
@@ -351,7 +351,6 @@ article+article { margin-top:42px; }
 .panel-body { padding:20px 24px 28px; overflow:auto; overscroll-behavior:contain; font-size:14px; overflow-wrap:anywhere; }
 .panel h3 { font-size:16px; margin:0 0 10px; }
 .panel p { color:var(--sub); line-height:1.75; margin-bottom:18px; word-break:keep-all; }
-.help p:last-child { margin:16px 0 0; font-size:13px; }
 .shortcuts { display:grid; grid-template-columns:1fr auto; gap:12px; }
 .shortcuts dd { text-align:right; }
 .evidence { width:min(760px,94vw); }
@@ -519,8 +518,71 @@ article+article { margin-top:42px; }
   .account-entry .entry-field {min-height:45px;margin:6px 0 12px}
   .account-entry .entry-field input {height:44px}
 }
-.account-files{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}
-.account-files input[type=search]{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--canvas);color:inherit;flex:1;min-width:10em}
-.account-files label{white-space:nowrap;font-size:13px}
 .account-index{display:block;color:var(--muted);margin-top:5px;line-height:1.6}
 .checkpoint-note{font-size:inherit;font-weight:600}
+.files-empty {display:grid;justify-items:center;text-align:center;gap:9px;color:var(--sub);padding:38px 12px;word-break:keep-all}
+.files-empty strong {color:var(--ink);font-size:16px}
+.files-empty svg {color:var(--brand);margin-bottom:5px}
+.file-options {margin-top:10px;color:var(--sub);font-size:13px}
+.file-options > summary {cursor:pointer;padding:5px 0}
+.file-options > summary:hover {color:var(--strong)}
+.scope-options {border-top:1px solid var(--line);padding-top:10px}
+#library .workspace-field {display:flex;flex-direction:column;align-items:stretch}
+#library .data-row {overflow-wrap:anywhere}
+
+.editor-toggle:has(.progress) {width:auto;padding-inline:8px;white-space:nowrap}
+
+/* File library. Keep frequent actions in the row and expand metadata on demand. */
+.panel.library { width:min(1040px,94vw); }
+.library .panel-inner { height:min(800px,86dvh); }
+.library .panel-head { padding:22px 26px 8px 32px; }
+.library .panel-head h2 { font-size:22px; }
+.library .panel-body { flex:1; padding:0 32px 24px; }
+.file-toolbar { position:sticky; top:0; z-index:1; background:var(--canvas); padding:12px 0 0; }
+.file-tools,.file-finder,.file-filters,.file-line,.file-quick,.file-kind,
+.file-entry summary.icon-btn { display:flex; align-items:center; }
+.file-tools { gap:16px; justify-content:flex-end; }
+.file-finder { flex:1; min-width:0; gap:10px; padding:0 16px; border-radius:13px; color:var(--sub);
+  background:var(--well); border:1px solid transparent; }
+.file-finder:focus-within { border-color:var(--brand); }
+.file-finder input { height:42px; flex:1; color:var(--ink); outline:none; }
+.file-tools .primary { height:44px; padding:0 18px; border-radius:12px; font-size:14px; }
+.file-filters { justify-content:space-between; padding:22px 0 12px; border-bottom:1px solid var(--line);
+  color:var(--sub); font-size:13px; }
+.file-filters input { width:16px; height:16px; accent-color:var(--brand); }
+.file-entry { position:relative; }
+.file-line { gap:14px; padding-right:42px; min-height:46px; }
+.file-kind { width:48px; height:44px; flex:none; justify-content:center; border-radius:10px;
+  background:var(--tint); color:var(--brand); font-size:11px; font-weight:700; }
+.file-caption { flex:1; min-width:0; }
+.file-caption b { display:block; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.file-caption small { display:block; margin-top:5px; }
+.file-quick { gap:6px; }
+.file-quick .icon-btn span,.mobile-file-tools { display:none; }
+.file-attach { border-radius:10px; background:var(--well); font-size:13px; padding:9px 13px; margin-left:6px; }
+.file-attach:hover:not(:disabled) { background:var(--tint); color:var(--brand); }
+.file-entry .file-options { margin:0; }
+.file-entry summary.icon-btn { position:absolute; right:0; top:20px; justify-content:center; list-style:none; }
+.file-entry summary::-webkit-details-marker { display:none; }
+.file-entry summary:hover,.file-entry details[open] summary.icon-btn { background:var(--hover); }
+.file-inspector { margin-top:12px; padding:16px; border:1px solid var(--line); border-radius:12px; line-height:1.6; }
+.library .scope-options { border:0; margin-top:16px; }
+.library .files-empty { padding-block:clamp(40px,15dvh,150px); }
+@media(max-width:680px) {
+  .panel.library,.library .panel-inner { width:100vw; height:100dvh; max-height:100dvh; border-radius:0; }
+  .library .panel-head { padding:14px 12px 2px 18px; }
+  .library .panel-body { padding:0 16px 18px; }
+  .file-tools { gap:8px; }
+  .file-finder { padding:0 10px; gap:6px; }
+  .file-tools .primary { font-size:13px; padding:0 10px; gap:3px; }
+  .file-line { gap:10px; padding-right:36px; }
+  .file-kind { width:40px; height:40px; font-size:10px; }
+  .file-caption b { white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .file-quick .icon-btn { display:none; }
+  .mobile-file-tools { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:12px; }
+  .mobile-file-tools .icon-btn { width:auto; color:var(--brand); padding:0 6px; }
+  .file-finder input { font-size:16px; }
+  .file-finder input::placeholder { font-size:13px; }
+  .file-attach { width:35px; height:35px; margin:0; padding:0; color:var(--brand); background:var(--tint); }
+  .file-attach span { display:none; }
+}

@@ -50,8 +50,8 @@ def post(c,action,**data):
     return c.post("/api/onedit/"+action,json=data)
 
 
-def session(c, *, forms=False):
-    res=post(c,"session",chat=c.cid,release=RELEASE,**({"forms":True} if forms else {}))
+def session(c, *, forms=False, warm=False):
+    res=post(c,"session",chat="" if warm else c.cid,preload=warm,release=RELEASE,**({"forms":True} if forms else {}))
     assert res.status_code==200 and res.headers['cache-control']=='no-store'
     grant=res.json()
     assert grant['release']==RELEASE
@@ -308,3 +308,21 @@ def test_selected_text_requires_approved_current_turn_and_valid_snapshot(api):
            ("snapshotId","formatDigest","sessionId","sessionProof","targetId","workingCopyId"))
     assert word not in json.dumps(c.get(c.chat).json(),ensure_ascii=False)
     assert c.app.state.onedit.sessions[sid].edit["turn"]==tid
+
+def test_preload_has_no_data_and_binds_once_to_an_owned_chat(api):
+    c=api
+    grant,_,gate=session(c,warm=True)
+    sid=grant["sessionId"]
+    assert gate("connect", permissions=list(SCOPES))
+    assert gate("getState",binding=LOCAL)
+    assert not gate("exportDocument",binding=LOCAL)
+    assert not post(c,"plan",kind="create",blank=True,sessionId=sid,binding=LOCAL).is_success
+    foreign=c.post("/api/chats",headers={"Authorization":c.other}).json()["id"]
+    assert not post(c,"bind-chat",sessionId=sid,chat=foreign).is_success
+    assert post(c,"bind-chat",sessionId=sid,chat=c.cid).is_success
+    assert not post(c,"bind-chat",sessionId=sid,chat=c.cid).is_success
+    assert not post(c,"plan",kind="create",blank=True,sessionId=sid,binding={**LOCAL,"mutationRevision":3}).is_success
+    assert post(c,"plan",kind="create",blank=True,sessionId=sid,binding=LOCAL).json()["name"]=="새 문서.hwpx"
+    assert not post(c,"plan",kind="create",blank=True,sessionId=sid,binding=LOCAL).is_success
+    assert not gate("exportDocument",binding=LOCAL)
+    assert gate("prepareDocument",binding=LOCAL)

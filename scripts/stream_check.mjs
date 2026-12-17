@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
+import { readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
 import { explain } from "../web/editorErrors.ts";
 import { OpenRefusal } from "../.onedit/current/sdk/dist/ai-host-v1/open.js";
 
@@ -36,4 +36,21 @@ test("checked-open-v1 keeps distinct image errors and hides unknown details", ()
   assert.doesNotMatch(explain({code:"UNSUPPORTED_UNSAFE_FILE",message:"secret"}), /secret/);
   assert.doesNotMatch(responseNotice("secret"), /secret/);
   assert.match(responseNotice("provider_rate_limit"), /잠시/);
+});
+
+test("retry replaces buffered text and done flushes the new answer", async () => {
+  const body = new ReadableStream({start(controller) {
+    const frames = start + delta + delta + frame("retry", "") + delta + frame("delta", "입니다") + done;
+    controller.enqueue(new TextEncoder().encode(frames));
+    controller.close();
+  }});
+  let text = "", progress;
+  const result = await readReply(body, {
+    start: id => assert.equal(id,"T1"),
+    progress: value => { progress=value; },
+    text: update => { text=typeof update==="function" ? update(text) : update; },
+  });
+  assert.equal(result.turn,"T1");
+  assert.equal(text,"정정한 문단입니다");
+  assert.equal(progress,"대화 저장 확인 중");
 });

@@ -26,3 +26,10 @@ export function fencedMarkdown(answer: string): string | null {
   const closing = new RegExp("^ {0,3}" + match[1][0] + "{" + match[1].length + ",}[ \\t]*\\r?$", "m");
   return closing.test(match[2]) ? null : match[2];
 }
+
+// A soft GFM break can swallow a circle bullet into the preceding list.
+// Keep only the display paragraphs separate. Copy, files and history use the original.
+export function reportParagraphs(text: string): string {
+  if (/^\s*(?:`{3}|~{3})/m.test(text)) return text;
+  return text.replace(/^( *(?:[○□※]|- )[^\r\n]*)(\r?\n)(?= *(?:[○□※]|- ))/gm, "$1$2$2");
+}

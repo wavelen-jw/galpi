@@ -1,22 +1,25 @@
-import { responseNotice, StreamInterrupted, turnEvents } from "./turnStream";
+import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
+import { readChat, onAccountResume } from "./chatSync";
+import { postTurn, responseNotice, StreamInterrupted, readReply } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Brand, WelcomeBook, Icon, Modal, Popover } from "./ui";
 import { Entry } from "./entry";
 import { AccountEntry, RecoveryCode } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
-import { Sidebar, exampleTitle, groupOf, sections, shortcut, type Change, type Navigation } from "./sidebar";
-import { Body, Message } from "./messages";
-import { useDocuments, DocumentActions, Documents, SelectionCard } from "./documents";
+import { Sidebar, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
+import { Body, Transcript, warmMarkdown } from "./messages";
+import { warmPanels, useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
 import { explain, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, preferredModel, type Model } from "./site";
-import { ChatScope, Decisions, Discovery, FileScope, type Decision } from "./workspace";
+import { ChatScope, Decisions, Discovery, type Decision } from "./workspace";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
 
-import type { FileIndex, Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
+import { FileLibrary, fileStatus, sameFiles } from "./FileLibrary";
+import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
 
 function dailyStatus(d: NonNullable<Me["dailyMemory"]>) {
   if (!d.slot) return "새 대화부터 정리합니다.";
@@ -34,13 +37,6 @@ function memoryScope(m:Memory) {
   if (m.scope==="global") return m.matchingWork?"관련 업무만":"전체 업무";
   return m.scope?"업무 · "+m.scope:"저장한 대화만";
 }
-
-const fileStatus: Record<string, string> = {
-  extracted: "본문 추출 완료",
-  visual: "이미지",
-  partial: "일부만 추출됨",
-  failed: "본문 추출 실패",
-};
 
 function modelName(provider?: string) {
   if (provider === "openai/gpt-6-luna") return "GPT-6 Luna";
@@ -66,6 +62,16 @@ function saveBlob(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+function Progress({step}:{step:string}) {
+  const [seconds, tick] = useState(0);
+  useEffect(()=>{
+    const start=performance.now();
+    const clock=setInterval(()=>tick(Math.floor((performance.now()-start)/1000)),1000);
+    return ()=>clearInterval(clock);
+  },[]);
+  return <span className="progress"><span role="status">{step}</span>
+    {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}</span>;
+}
 function App() {
   const [demo, setDemo] = useState<Demo | null>(null);
   const canRead = reader && !!(demo?.accountLogin ? demo.archiveOpen : demo?.workspace);
@@ -86,9 +92,10 @@ function App() {
   const [dark, setDark] = useState(initialDark);
   const [mobile, setMobile] = useState(mobileWidth.matches);
   const [collapsed, setCollapsed] = useState(false);
-  const [help, setHelp] = useState(false);
   const [showDown, setShowDown] = useState(false);
-  const [uploading, setUploading] = useState("");
+  const [transfers, setTransfers] = useState<UploadItem[]>([]);
+  const [failedFiles, setFailedFiles] = useState<UploadItem[]>([]);
+  const uploading = transfers.length > 0;
   const [example, setExample] = useState<Example | null>(null);
   const [archiveItems, setArchiveItems] = useState<Example[] | null>(null);
   const [archiveError, setArchiveError] = useState("");
@@ -103,6 +110,7 @@ function App() {
   const [list, setList] = useState<Chat[]>([]),
     [chat, setChat] = useState<Chat | null>(null),
     [query, Q] = useState("");
+  useEffect(()=>setFailedFiles([]),[storage,chat?.id,demo?.workspace,token]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [adding, addMenu] = useState<HTMLElement|null>(null);
   const [navigation, setNavigation] = useState<Navigation>({version:0,projects:[],manual:[]});
@@ -127,27 +135,6 @@ function App() {
   const approvedForSend = demo?.enabled || directChat || approve;
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
-  const [fileQuery, findFile]=useState("");
-  const [fileIndex,setFileIndex]=useState<Map<string,FileIndex>>();
-  const [indexError,setIndexError]=useState(false);
-  const [newestOnly,onlyLatest]=useState(false);
-  useEffect(()=>{
-    let live=true;
-    setIndexError(false);
-    if(settings!=="library" || !common) {
-      findFile(""); onlyLatest(false); setFileIndex(undefined);
-      return;
-    }
-    setFileIndex(undefined);
-    const timer=window.setTimeout(()=>void req("/account/library","POST",{query:fileQuery})
-      .then((rows:FileIndex[])=>{if(live)setFileIndex(new Map(rows.map(r=>[r.id,r])));})
-      .catch(()=>{if(live)setIndexError(true);}),fileQuery?160:0);
-    return ()=>{live=false;clearTimeout(timer);};
-  },[settings,common,fileQuery,docs,storage]);
-  const foundDocs=common && fileIndex ? docs.filter(d=>{
-    const detail=fileIndex.get(d.id);
-    return !!detail && (!newestOnly || d.id===detail.newest);
-  }):common && fileQuery && !indexError ? []:docs;
   const [dropping, setDropping] = useState(false);
   const [busy, B] = useState(false),
     [live, L] = useState(""),
@@ -174,16 +161,18 @@ function App() {
   }
   const [workspace, setWorkspace] = useState("");
   function resetMemory(){setEditingMemory(null);MB("");}
-  const [target, setTarget] = useState<string | null>(null);
   const stick = useRef(true);
   const sidebarButton = useRef<HTMLButtonElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const inputEl = useRef<HTMLTextAreaElement>(null),
     transcript = useRef<HTMLElement>(null);
   const [focusComposer, requestComposerFocus] = useState(false);
-  const auth: Record<string,string> = hosted && demo?.workspace
-    ? {"X-Galpi-Workspace":demo.workspace} : token && demo && !demo.enabled
-    ? {Authorization: "Bearer " + token} : {};
+  const auth = React.useMemo((): Record<string,string> => {
+    if (hosted && demo?.workspace) return {"X-Galpi-Workspace":demo.workspace};
+    if (token && demo && !demo.enabled) return {Authorization:"Bearer " + token};
+    return {};
+  }, [demo, token]);
+  const editorAuth = React.useMemo(()=>({apiRoot, headers:auth}), [apiRoot, auth]);
   const showExample = (item: Example | null) => {
     setExample(item);
     EV("");
@@ -195,7 +184,7 @@ function App() {
       window.history.replaceState(null, "", item ? "#example=" + item.id : window.location.pathname);
     }
   };
-  const req = async (path: string, method = "GET", body?: unknown, home = storage) => {
+  const req = React.useCallback(async (path: string, method = "GET", body?: unknown, home = storage) => {
     const r = await fetch(apiFor(home) + path, {
       method,
       headers: {
@@ -209,7 +198,7 @@ function App() {
       if (r.status === 401) throw Error(hosted ? "로그인 시간이 지나거나 계정이 바뀌었습니다. 새로고침 후 다시 접속하세요." : "접속 정보를 확인해 주세요.");
       if (r.status === 409 && (path.includes("workspace") || path.startsWith("/decisions"))) {
         const {detail}=await r.json().catch(()=>({}));
-        if (detail==="work_files_need_same_scope") throw Error("내 자료에서 이 대화에 첨부하거나 저장한 파일의 업무 범위를 먼저 맞춰 주세요.");
+        if (detail==="work_files_need_same_scope") throw Error("내 파일에서 이 대화에 첨부하거나 저장한 파일의 업무 범위를 먼저 맞춰 주세요.");
         if (detail==="linked_chat_requires_new_branch") throw Error("분기 또는 기억과 연결된 대화입니다. 업무를 바꾸려면 새 대화를 사용하세요.");
         throw Error("원문, 업무 연결 또는 이전 결정이 달라졌습니다. 목록을 확인하고 다시 선택하세요.");
       }
@@ -218,7 +207,9 @@ function App() {
       throw Error("요청을 완료하지 못했습니다 (" + r.status + "). 다시 시도해 주세요.");
     }
     return r.json();
-  };
+  }, [storage, demo?.enabled, auth]);
+  const searchFiles = React.useCallback((query: string) =>
+    req("/account/library", "POST", {query}), [req]);
   const act = async (fn: () => Promise<unknown>) => {
     E("");
     try {
@@ -240,7 +231,6 @@ function App() {
       await req(path,method,body);
       if(chat && path==="/chats/"+chat.id+"/workspace")setChat(await req("/chats/"+chat.id));
       await refresh();
-      setTarget(null);
     });
   };
   const chats = async (suffix = ""): Promise<Chat[]> => {
@@ -289,13 +279,19 @@ function App() {
     const request=sidebarEpoch.current;
     read.catch(()=>{if(request===sidebarEpoch.current)setListState("failed");});
   }
-  function fetchLibrary(){
-    const epoch=++libraryEpoch.current;
+  async function fetchLibrary(filesOnly = false) {
+    const epoch = ++libraryEpoch.current;
     setLibraryState("loading");
-    Promise.all([req("/files"),req("/memories")]).then(([files,memories])=>{
-      if(epoch!==libraryEpoch.current)return;
-      setDocs(files);setMem(memories);setLibraryState("ready");
-    }).catch(()=>{if(epoch===libraryEpoch.current)setLibraryState("failed");});
+    try {
+      const [files, memories] = await Promise.all([req("/files"), filesOnly ? null : req("/memories")]);
+      if (epoch !== libraryEpoch.current) return;
+      // An unchanged catalog must not detach and reload the editor's document links.
+      setDocs(current => filesOnly && sameFiles(current, files) ? current : files);
+      if (memories) setMem(memories);
+      setLibraryState("ready");
+    } catch {
+      if (epoch === libraryEpoch.current) setLibraryState("failed");
+    }
   }
   async function createChat(){
     const c=await req("/chats","POST");
@@ -327,6 +323,7 @@ function App() {
   function openSettings(page: "library" | "memories") {
     if (mobile) setMobileOpen(false);
     showSettings(page);
+    if (page==="library" && common && libraryState!=="loading") void fetchLibrary(true);
     // Another device or the overnight job can change memories between sends.
     if (page==="memories" && common) void navigate(async()=>{
       const [user,memories]=await Promise.all([req("/me"),req("/memories")]);
@@ -334,15 +331,16 @@ function App() {
       setMem(memories);
     });
   }
-  const load = async (id: string, home = storage) => {
-    const got:Chat=await req("/chats/" + id, "GET", undefined, home);
+  const load = async (id: string, home = storage, expected?: string) => {
+    warmMarkdown();
+    const got = await readChat(path=>req(path, "GET", undefined, home), id,
+      home===storage ? chat ?? undefined : undefined, expected);
     setNewProject(undefined);
     if (home !== storage) await refresh(home);
     if (hosted) choose(info(got.turns.at(-1)?.model)?.id ?? home);
     setChat(got);
     showExample(null);
     setMobileOpen(false);
-    setTarget(null);
     setWorkspace("");
     select([]);
     I("");
@@ -521,21 +519,24 @@ function App() {
   }, [query, !!me, list, searchRetry]);
 
   const visible = example || chat;
+  const chatScope = chat?.turns.at(-1)?.workspace;
+  const writingSources = React.useMemo(()=>({
+    saved:docs.filter(d=>/-작성스킬\.md$/i.test(d.name) && (d.approved || d.pending) &&
+      d.workspace!==null && (!d.workspace || d.workspace===(chatScope||workspace).trim().toLowerCase())),
+    originals:docs.filter(d=>/\.hwpx$/i.test(d.name) && ["extracted","partial"].includes(d.status)
+      && (d.workspace==="" || d.workspace===(chatScope ?? workspace).trim().toLowerCase())),
+  }),[docs,chatScope,workspace]);
   const work=useDocuments({
     enabled:!!me?.onedit && demo?.enabled===false && !example, chat, common,
     writingFiles:{
       files:selected.flatMap(id=>filesById.get(id) ?? []),
-      saved:docs.filter(d=>/-작성스킬\.md$/i.test(d.name) && (d.approved || d.pending) &&
-        d.workspace!==null && (!d.workspace || d.workspace===(chat?.turns.at(-1)?.workspace||workspace).trim().toLowerCase())),
-      home:hosted && storage && !common ? info(storage)?.name+" 자료함" : "내 자료함",
-      workspace:chat?.turns.at(-1)?.workspace ?? workspace,
-      originals:docs.filter(d=>/\.hwpx$/i.test(d.name) && ["extracted","partial"].includes(d.status)
-        && (d.workspace==="" || d.workspace===(chat?.turns.at(-1)?.workspace ?? workspace).trim().toLowerCase())),
+      ...writingSources,
+      home:hosted && storage && !common ? info(storage)?.name+" 자료함" : "내 파일",
+      workspace:chatScope ?? workspace,
       prepareSummary:ids=>{
         if (selected.some(id=>!ids.includes(id)) &&
-          !confirm("취합 목록에 없는 첨부는 이번 요약에서 제외할까요? 내 자료의 원본은 유지됩니다.")) return false;
+          !confirm("취합 목록에 없는 첨부는 이번 요약에서 제외할까요? 내 파일의 원본은 유지됩니다.")) return false;
         select([...ids]);
-        setTarget(null);
         I(previous=>previous.trim() ? previous : "첨부한 부서별 제출본 전체를 바탕으로 주간업무보고 첫 쪽에 들어갈 요약을 한 쪽으로 작성해 줘.");
         return true;
       },
@@ -543,41 +544,52 @@ function App() {
       pending:navigating,
     },
     suggestDraft:()=>I(prev=>prev.trim() ? prev : "서식과 제출본을 비교해 다음 업무에도 쓸 작성 스킬을 만들어 줘."),
-    auth:{apiRoot,headers:auth}, docs, issue:E, refresh,
+    auth:editorAuth, docs, issue:E, refresh,
     source:(turn,id)=>act(()=>see(turn,id)),
     ensureChat:async()=>{
       // Opening a document in a new thread should leave draft text and attachments intact.
       const c=await createChat();
+      void syncList().catch(()=>setListState("failed"));
       setChat(await req("/chats/"+c.id));
-      await syncList();
       return c.id;
     }, download:saveBlob,
     focus:()=>requestComposerFocus(true),
-    prepare:(keepTarget=false,openPane=true)=>{
+    prepare:()=>{
       setMobileOpen(false);
-      if (openPane) setCollapsed(true);
-      if(!keepTarget)setTarget(null);
       W(false);C(false);showSettings(null);
     },
   });
+  const documentActions = useDocumentActions(work);
+  // Do not delay the login screen on the Markdown or editor review bundles.
+  // Warm them after the chat shell appears, before a long thread is opened.
+  useEffect(()=>{
+    if (!session || !me || gate || reader) return;
+    const idle=()=>{
+      warmMarkdown();
+      if (me.onedit) warmPanels();
+    };
+    if (typeof requestIdleCallback === "function") {
+      const handle=requestIdleCallback(idle,{timeout:1000});
+      return ()=>cancelIdleCallback(handle);
+    }
+    const timer=window.setTimeout(idle,500);
+    return ()=>window.clearTimeout(timer);
+  },[session,!!me,me?.onedit,gate]);
   const empty = !example && !visible?.turns.length && !busy;
   const blocked = busy || navigating || signingIn || work.blocked;
   // Returning to this device can reveal a later turn from another browser.
   // Refresh data only. Never replay a send or reset the open editor/composer,
-  // explicit target, file chips, unsent draft or chosen model.
+  // file chips, unsent draft or chosen model.
   useEffect(()=>{
     if (!common || !session || blocked || uploading || example || gate) return;
-    let valid=true, pending=false;
-    async function resume() {
-      if(document.visibilityState!=="visible" || pending) return;
-      pending=true;
+    return onAccountResume(async valid=>{
       const epoch=++libraryEpoch.current;
       try {
         const [rows,user,files,memories] = await Promise.all([
           syncList(), req("/me"), req("/files"), req("/memories")
         ]);
-        if(!valid || libraryEpoch.current!==epoch) return;
-        setMe(user); setDocs(files); setMem(memories); setLibraryState("ready");
+        if(!valid() || libraryEpoch.current!==epoch) return;
+        setMe(user); setDocs(old=>sameFiles(old,files) ? old : files); setMem(memories); setLibraryState("ready");
         const remote=rows.find((r:Chat)=>r.id===chat?.id);
         if(!chat) return;
         if(!remote){
@@ -586,16 +598,13 @@ function App() {
         }
         if(remote.head===chat.head && chat.turns.at(-1)?.status!=="running") return;
         const update:Chat=await req("/chats/"+chat.id);
-        if (!valid || libraryEpoch.current!==epoch) return;
+        if (!valid() || libraryEpoch.current!==epoch) return;
         setChat(old=>old?.id===chat.id && old.head===chat.head ? update : old);
         if (update.head!==chat.head) E("다른 기기에서 이어 쓴 대화를 불러왔습니다. 전송 전에 새 답변을 확인하세요.");
       } catch(e) {
-        if(valid) E(String(e));
-      } finally { pending=false; }
-    }
-    document.addEventListener("visibilitychange", resume);
-    window.addEventListener("online", resume);
-    return ()=>{valid=false;document.removeEventListener("visibilitychange",resume);window.removeEventListener("online",resume);};
+        if(valid() && libraryEpoch.current===epoch) E(String(e));
+      }
+    });
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate]);
   const canPickSkill=work.enabled && !web && !correction && work.canPick;
   const slash=useSkillShortcuts(inputEl, canPickSkill && me && !blocked && !work.chooser ? work.auth : undefined,
@@ -644,14 +653,24 @@ function App() {
   }, [chat?.id, example]);
   useLayoutEffect(() => {
     if (stick.current && !example) goToEnd();
-  }, [live, busy, chat?.head, example, input, selected, target]);
+  }, [live, busy, chat?.head, example, input, selected]);
+  // Deferred Markdown, tables and document cards can change height after paint.
+  useLayoutEffect(() => {
+    const pane = transcript.current;
+    if (example || !pane?.firstElementChild || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(()=>{
+      if (stick.current) pane.scrollTop = pane.scrollHeight;
+    });
+    observer.observe(pane.firstElementChild);
+    return ()=>observer.disconnect();
+  }, [empty,example,chat?.id]);
   useEffect(() => {
     const change = () => { setMobile(mobileWidth.matches); setMobileOpen(false); };
     mobileWidth.addEventListener("change", change);
     return () => mobileWidth.removeEventListener("change", change);
   }, []);
   useEffect(() => {
-    if (!demo || gate || (!demo.enabled && !me) || !!evidence || settings || help) return;
+    if (!demo || gate || (!demo.enabled && !me) || !!evidence || settings) return;
     const keys = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -661,7 +680,7 @@ function App() {
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [demo, gate, me, mobile, evidence, settings, help]);
+  }, [demo, gate, me, mobile, evidence, settings]);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   }, [dark]);
@@ -681,95 +700,71 @@ function App() {
   ) {
     if (!approvedForSend || !me || !text.trim() || busy || navigating) return;
     if (files.some(unavailable)) {
-      E(directChat ? "사용이 차단됐거나 삭제된 자료입니다. 내 자료에서 확인해 주세요." :
+      E(directChat ? "사용이 차단됐거나 삭제된 자료입니다. 내 파일에서 확인해 주세요." :
         "첨부한 자료의 전송을 먼저 허용해 주세요.");
       return;
     }
     stick.current = true;
+    warmMarkdown();
     B(true);
     let started: string | undefined;
     P(text);
     L("");
-    G("연결 중");
+    G("질문 전송 중");
     R("");
     E("");
     try {
-      if (!id) {
+      const firstSend=!id && hosted && common && !newProject && !retry && !parent && !work.editor;
+      if (!id && !firstSend) {
         const c = await createChat();
         id = c.id;
       }
-      const edit = await work.beforeSend(id!,retry);
+      const edit = await work.beforeSend(id ?? "",retry);
       const requestFiles = edit.context?.mode==="file" && work.current
         ? [...new Set([...files,work.current.id])]
         : edit.context?.mode==="form" || edit.context?.mode==="working"
           ? files.filter(id=>id!==edit.editor?.source) : files;
-      const res = await fetch(apiRoot + "/chats/" + id + "/send", {
-        method: "POST",
-        headers: {
-          ...auth,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          text,
-          model: hosted ? model : undefined,
-          parent,
-          files:requestFiles,
-          onedit:edit.context,
-          writing_mode:web || correction ? undefined : edit.writingMode,
-          approve: approvedForSend,
-          use_attached: directChat && requestFiles.length ? true : undefined,
-          ...(hosted ? {auto_tools: true} : {history: history && !web, web, correction}),
-          workspace: !parent && !web ? scope.trim() || null : null,
-          target: retry ? retryTarget : id === chat?.id ? target : null,
-        }),
-      });
-      if (demo?.enabled && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
-      if (!res.ok || !res.body) {
-        const failure=await res.json().catch(()=>({}));
-        if (failure.detail==="connected_source_unavailable") throw Error("현재 모델에서 이 자료의 외부 연결을 사용할 수 없습니다. 원래 모델과 업무를 확인하세요.");
-        if (failure.detail==="previous_private") throw Error("이전 자료의 전송 범위가 다릅니다. 내 자료에서 두 모델의 공동 사용을 허용하거나 원래 모델을 선택하세요.");
-        if (failure.detail==="target_unavailable") throw Error("참조할 답변을 사용할 수 없습니다. 현재 대화에서 다시 선택하세요.");
-        if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 내 자료에서 해당 판본의 연결을 확인하세요.");
-        if(edit.context) {
-          if(typeof failure.detail==="string" && /^(editor_|form_)/.test(failure.detail))throw Error(failure.detail);
+      const res = await postTurn(apiRoot + "/chats/" + (id ?? "new") + "/send", auth, {
+        text,
+        model: hosted ? model : undefined,
+        parent,
+        files:requestFiles,
+        onedit:edit.context,
+        writing_mode:web || correction ? undefined : edit.writingMode,
+        approve: approvedForSend,
+        use_attached: directChat && requestFiles.length ? true : undefined,
+        ...(hosted ? {auto_tools: true} : {history: history && !web, web, correction}),
+        workspace: !parent && !web ? scope.trim() || null : null,
+        target: retry ? retryTarget : null,
+      }, {preview:!!demo?.enabled, common:!!common});
+      if (firstSend) {
+        id=res.headers.get("X-Galpi-Chat") ?? undefined;
+        if(!id) {
+          fetchList();
+          throw Error("새 대화가 생성됐는지 목록에서 확인해 주세요.");
         }
-        if (failure.detail==="refresh_chat" && common) throw Error("다른 기기에서 대화가 바뀌어 전송을 멈췄습니다. 최신 답변을 확인하고 다시 보내세요.");
-        if (res.status === 409) throw Error("대화가 변경됐습니다. 목록에서 다시 열어 주세요.");
-        if (res.status === 403) throw Error("자료와 메시지 전송 권한을 확인해 주세요.");
-        throw Error("전송할 수 없습니다 (" + res.status + "). 입력 내용과 대화 설정을 확인해 주세요.");
       }
       work.accepted();
-      let proposal: WorkingEdit | undefined;
-      for await (const e of turnEvents(res.body)) {
-        if (e.type === "start") {
-          started = e.value;
-          R(e.value);
-          G("응답 중");
-        }
-        if (e.type === "tool") G(e.value==="writing_method" ? "작성법 확인 중" : "도구 · " + e.value);
-        if (e.type === "phase" && e.value === "policy_content") G("기획보고서 · 1/2 논리 구성과 초안 작성 중");
-        if (e.type === "phase" && e.value === "policy_format") G("기획보고서 · 2/2 구성과 서식 정리 중");
-        if (e.type === "retry") {
-          L(e.value);
-          G("출력 한도에 도달해 답변을 다시 생성 중");
-        }
-        if (e.type === "delta") {
-          G("응답 중");
-          L((old) => old + e.value);
-        }
-        if (e.type === "done") {
-          if (e.value.documentProposal) proposal={turn:e.value.turn,target:e.value.documentProposal};
-          if (e.value.status === "incomplete" && e.value.receipts?.some((r:{operation?:string})=>r.operation==="policy_format"))
-            E("구성과 서식 정리를 완료하지 못했습니다. 1차 원고를 유지했습니다.");
-          else if (e.value.error) E(/^(editor_|form_)/.test(e.value.error)
-            ? explain(Error(e.value.error)) : responseNotice(e.value.error));
-        }
-      }
-      const latest=await load(id!);
-      // A delayed sidebar must not interfere with the current editor proposal.
+      const done = await readReply(res.body, {
+        start:turn=>{started=turn; R(turn);}, progress:G, text:L,
+      });
+      const proposal: WorkingEdit | undefined = done.documentProposal && {turn:done.turn,target:done.documentProposal};
+      if (done.status==="incomplete" && done.receipts?.some(r=>r.operation==="policy_format"))
+        E("구성과 서식 정리를 완료하지 못했습니다. 1차 원고를 유지했습니다.");
+      else if (done.error) E(/^(editor_|form_)/.test(done.error)
+        ? explain(Error(done.error)) : responseNotice(done.error));
+      // Reload independent snapshots together. A text-only account turn does not
+      // invalidate the whole file catalog (or its editor links and templates).
+      const current=load(id!,storage,started);
       void syncList().catch(()=>setListState("failed"));
-      try { await refresh(); } catch { E("대화는 저장됐지만 자료를 새로 불러오지 못했습니다."); }
-      await work.afterSend(edit,latest.turns.at(-1),proposal);
+      const update=common && !requestFiles.length && !edit.context
+        ? req("/memories").then(setMem) : refresh();
+      const [latest]=await Promise.all([current,update.catch(()=>{
+        E("대화는 저장됐지만 자료를 새로 불러오지 못했습니다.");
+      })]);
+      // Never preview a different device's answer against this editor selection.
+      const saved = latest.turns.find(t=>t.id===started);
+      await work.afterSend(edit,saved,proposal);
     } catch (e) {
       const interrupted = e instanceof StreamInterrupted;
       E(interrupted ? "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
@@ -785,7 +780,6 @@ function App() {
               E("연결이 끊겨 서버에 저장된 답변을 불러왔습니다.");
               I(current => current === text ? "" : current);
               select([]);
-              setTarget(null);
               void syncList().catch(()=>setListState("failed"));
             } else if (last?.status === "running") {
               E("서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
@@ -811,10 +805,9 @@ function App() {
     const pinned = doc === "edit" || doc === "ask" || doc === "working";
     if (regen && pinned) {
       // An editor pin belongs to one document revision in the original chat.
-      if (((input && input !== t.question) || selected.length || target || work.attached) &&
+      if (((input && input !== t.question) || selected.length || work.attached) &&
           !confirm("입력 중인 내용과 자료 및 문서 선택을 이전 요청으로 바꿀까요?")) return;
       if (work.attached) work.unpin();
-      setTarget(null);
       I(t.question);
       select(t.attachments);
       W(false);
@@ -832,7 +825,6 @@ function App() {
       before: t.id,
     });
     const branch: Chat = await req("/chats/" + c.id);
-    setTarget(c.target ?? null);
     setChat(branch);
     if (!branch.head) setWorkspace(t.workspace ?? "");
     await syncList();
@@ -847,41 +839,25 @@ function App() {
       requestAnimationFrame(() => inputEl.current?.focus());
     }
   }
-  async function fileUpload(f: File) {
-    const res = await fetch(apiRoot + "/files", {
-      method: "POST",
-      headers: {
-        ...auth,
-        "X-Filename": encodeURIComponent(f.name),
-        "X-Reuse-Identical": "1",
-      },
-      body: f,
-    });
-    if (!res.ok) throw Error(res.status === 413 ? (me?.upload_bytes
-      ? "문서 처리 한도(" + me.upload_bytes / 1048576 + "MiB)를 초과했습니다." : "파일 크기 제한을 초과했습니다.")
-      : "파일 형식과 내용을 확인해 주세요 (" + res.status + ").");
-    const { id } = await res.json();
-    return id as string;
+  const transmit = transfer(apiRoot + "/files",auth,me?.upload_bytes);
+  async function fileUpload(file: File) {
+    return transmit(file,()=>{});
   }
   async function uploadBatch(files: File[]) {
-    const added: string[] = [];
-    const failures: string[] = [];
-    for (const [index, file] of files.entries()) {
-      setUploading("자료 등록 중 · " + (index + 1) + "/" + files.length);
-      try {
-        added.push(await fileUpload(file));
-      } catch (err) {
-        failures.push(file.name + " — " + String(err));
-      }
-    }
     try {
-      await refresh();
-    } catch (err) {
-      failures.push("자료 목록 갱신 — " + String(err));
+      const results = await uploadFiles(files,transmit,setTransfers);
+      const added = results.flatMap(item=>item.id ? [item.id] : []);
+      setFailedFiles(old=>[...old,...results.filter(item=>item.error)]);
+      if (added.length) {
+        select(old=>[...new Set([...old,...added])]);
+        await refresh();
+      }
+    } finally {
+      setTransfers([]);
     }
-    select((old) => [...new Set([...old, ...added])]);
-    setUploading("");
-    if (failures.length) E(failures.join("\n"));
+  }
+  function dismissFailure(item:UploadItem) {
+    setFailedFiles(old=>old.filter(f=>f!==item));
   }
   async function fileDownload(d: Pick<Doc,"id" | "name">, archive = false) {
     const id = encodeURIComponent(d.id);
@@ -901,7 +877,8 @@ function App() {
     if ("excerpt" in r && typeof r.excerpt === "string") {
       const range=/^(?:question|answer):(\d+)-(\d+)$/.exec(r.location);
       const where=range ? (Number(range[1])+1)+"~"+range[2]+"자" : r.location;
-      EV(r.title + " · " + where + "\n\n" + r.excerpt,r.source);
+      const edition = r.source.startsWith("D") && r.version ? " · "+r.version+"판" : "";
+      EV(r.title + edition + " · " + where + "\n\n" + r.excerpt,r.source);
       return;
     }
     if (r.source.startsWith("https://") || r.source.startsWith("http://")) {
@@ -1007,7 +984,7 @@ function App() {
         // Create the next chat on send or when a document needs a stable ID.
         return navigate(async () => {
           if (model !== storage && !common) await refresh(model);
-          setChat(null); setTarget(null); setWorkspace(""); select([]);setNewProject(project?.id);
+          setChat(null);  setWorkspace(""); select([]);setFailedFiles([]);setNewProject(project?.id);
           I(""); C(false); W(false); A(false); requestComposerFocus(true);
         });
       }
@@ -1019,7 +996,6 @@ function App() {
     }
     showExample(null);
     setChat(null);
-    setTarget(null);
     I("");
     A(false);
     requestAnimationFrame(() => inputEl.current?.focus());
@@ -1036,7 +1012,7 @@ function App() {
     void navigate(async()=>{
       await req("/chats/"+row.id,"DELETE",undefined,row.storage);
       if(current){
-        setChat(null);setTarget(null);setWorkspace("");select([]);
+        setChat(null);setWorkspace("");select([]);
         I("");A(false);C(false);W(false);
         if(hosted&&storage!==model)await refresh(model);
       }
@@ -1059,7 +1035,6 @@ function App() {
   const showHistory = history && !threadOnly && !directChat;
   const enabledOptions = !!(showHistory || web || correction || scopeLabel);
   const blockedWeb = work.attached || !!chat?.head || !!selected.length || showHistory || !supportsWeb;
-  const showHelp = () => setHelp(true);
   const notice = error && <div className="error-banner" role="alert">
     <span>{error.replace(/^Error: /,"")}</span>
     <button className="icon-btn" aria-label="알림 닫기" onClick={() => E("")}><Icon name="cross" size={17}/></button>
@@ -1082,7 +1057,7 @@ function App() {
       })}
       show={async item => { if (await work.departure()) showExample(item); }}
       load={openChat} start={startChat} settings={openSettings} close={closeSidebar}
-      mobile={mobile} help={showHelp}
+      mobile={mobile}
     />}
     <main className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
       aria-hidden={mobile && sidebar ? true : undefined}>
@@ -1102,7 +1077,8 @@ function App() {
           {work.enabled&&<button className="icon-btn editor-toggle" disabled={blocked||web}
             aria-expanded={work.visible} onClick={work.toggle} aria-label={work.visible?"온편집 숨기기":"온편집 열기"}
             title={work.visible?"온편집 숨기기":"온편집 열기"}>
-            <Icon name="editor" size={22}/>{work.editor?.state?.dirty&&<i/>}
+            {work.starting ? <span className="progress" role="status">여는 중</span> :
+              <Icon name="editor" size={22}/>}{work.editor?.unsaved&&<i/>}
           </button>}
         </div>
       </header>
@@ -1122,31 +1098,32 @@ function App() {
                   <Icon name="file" size={16}/>{doc.name} · 원문 보기
                 </button>)}
             </div>}
-            {visible?.turns.map((t,index) => <Message key={t.id} turn={t} index={index}
-              author={hosted && !example ? info(t.model)?.name ?? "이전 모델" : label}
-              memories={directChat && !example && !threadOnly ? () => openSettings("memories") : undefined}
-              docs={docs} readOnly={!!example} archiveFiles={example?.kind === "reference"}
-              copied={copied === t.id} blocked={blocked} canRefer={!web && !correction && !work.attached}
-              documentActions={work.enabled && !example && t.status==="completed" && !!t.answer &&
-                <DocumentActions turn={t} docs={work} disabled={blocked||web}/>}
-              download={(d,archive) => act(() => fileDownload(d, archive))}
-              source={i => {
+            {visible && <Transcript turns={visible.turns} files={filesById}
+              models={hosted && !example ? demo.modelCatalog : undefined} label={label}
+              readOnly={!!example} archiveFiles={example?.kind==="reference"}
+              copied={copied} blocked={blocked} web={web}
+              documents={work.enabled && !example ? documentActions : undefined}
+              personal={directChat && !example && !threadOnly} memories={()=>openSettings("memories")}
+              download={(d,archive)=>act(()=>fileDownload(d, archive))}
+              source={(t,i)=>{
                 const r = t.refs[i];
                 if (example) EV(r.title + " · " + r.location + "\n\n" + (r.excerpt || ""));
-                else act(() => see(t.id, i+1));
+                else act(()=>see(t.id, i+1));
               }}
               showText={EV}
-              save={answer => saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}
-              copy={answer => act(async () => {
+              save={answer=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}
+              copy={(id,answer)=>act(async()=>{
                 await navigator.clipboard.writeText(answer);
-                setCopied(t.id);
+                setCopied(id);
               })}
-              fork={regen => {if(work.attached)E("문서 선택을 해제하고 다시 시도하세요.");else void navigate(() => fork(t,regen));}}
-              target={() => {setTarget(t.id);inputEl.current?.focus();}}/>)}
+              fork={(t,regen)=>{
+                if(work.attached) E("문서 선택을 해제하고 다시 시도하세요.");
+                else void navigate(()=>fork(t,regen));
+              }}/>}
             {busy && (!rid || chat?.head !== rid) && <article>
               <div className="from-user"><p className="question">{pending}</p></div>
               <div className="author"><Brand size={22}/>{label}
-                <span className="progress" role="status">{progress}</span>
+                <Progress step={progress}/>
               </div>
               <Body text={live}/>
             </article>}
@@ -1186,7 +1163,7 @@ function App() {
               if (!demo.enabled && !web && !blocked && me && files.length) navigate(() => uploadBatch(files));
             }}>
             {dropping && <div className="drop-hint"><Icon name="clip"/>여기에 놓아 첨부하세요</div>}
-              {(!!outgoing.length || !!uploading) && <div className="uploads" aria-label="선택한 첨부 자료">
+              {(!!outgoing.length || uploading || !!failedFiles.length) && <div className="uploads" aria-label="선택한 첨부 자료">
               {outgoing.map(id => {
                 const d = filesById.get(id);
                 return <div className="upload" key={id}>
@@ -1210,18 +1187,27 @@ function App() {
               })}
               {work.enabled && work.canPick && work.writingFiles.files.filter(f=>/\.hwpx$/i.test(f.name)).length>=2 &&
                 <button type="button" className="secondary" disabled={blocked} onClick={()=>work.choose("weekly")}>주간업무보고 취합</button>}
-              {uploading && <span role="status">{uploading}</span>}
+              {uploading && <span role="status">자료 등록 중 · {transfers.filter(f=>f.id || f.error).length}/{transfers.length}</span>}
+              {transfers.map((item,i)=>item.progress!==undefined &&
+                <div className="upload" key={i}><span>{item.file.name}</span>
+                  <small>{item.progress===100 ? "본문 처리 중" : item.progress+"%"}</small></div>)}
+              {failedFiles.map((item,i)=><div className="upload" key={"failed-"+i}>
+                <span className="failed" title={item.file.name}>{item.file.name} · {item.error}</span>
+                <button type="button" disabled={blocked || web} onClick={()=>{
+                  dismissFailure(item);
+                  void navigate(()=>uploadBatch([item.file]));
+                }}>다시 시도</button>
+                <button type="button" className="icon-btn" aria-label="실패한 첨부 제외" disabled={blocked}
+                  onClick={()=>dismissFailure(item)}><Icon name="cross" size={17}/></button>
+              </div>)}
             </div>}
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
-              {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); setTarget(null);}}>과거 대화 검색<Icon name="cross" size={14}/></button>}
+              {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
               {scopeLabel && <button disabled={blocked} aria-label="업무 범위 해제" onClick={() => setWorkspace("")}><span>업무 범위 · {scopeLabel}</span><Icon name="cross" size={14}/></button>}
             </div>}
-            {target && <button disabled={blocked} className="target" onClick={() => setTarget(null)}>
-              <Icon name="quote" size={16}/><span>참조 해제 · {chat?.turns.find(t => t.id === target)?.question.slice(0,45)}</span><Icon name="cross" size={17}/>
-            </button>}
             {slash.menu}
             <textarea disabled={blocked || !me} ref={inputEl} aria-label="메시지" rows={1} {...slash.aria}
               value={busy ? "" : input} onChange={e => slash.update(e.target.value)}
@@ -1249,7 +1235,7 @@ function App() {
                   onClick={e=>addMenu(adding?null:e.currentTarget)}><Icon name="plus" size={22}/></button>
                 {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료">
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
-                  <button onClick={()=>showSettings("library")}><Icon name="folder"/>내 자료에서 선택</button>
+                  <button onClick={()=>openSettings("library")}><Icon name="folder"/>내 파일에서 선택</button>
                   {work.enabled && <button onClick={()=>work.choose(true)}><Icon name="editor"/>한글 문서 열기</button>}
                 </Popover>}
               </>}
@@ -1312,46 +1298,7 @@ function App() {
           </button>)}
       </div>
     </Modal>}
-    {help && <Modal title="사용 안내" close={() => setHelp(false)} variant="help">
-      <div className="panel-body">
-        <h3>{currentModel}</h3>
-        {common && <p>같은 계정의 대화와 자료는 다른 기기에서도 열 수 있습니다. 모델을 바꾸면 다음 질문부터 선택한 모델이 허용된 자료와 관련 대화를 참고합니다. 내 자료에서 파일 사용을 차단하거나 개인화에서 기억 설정을 바꿀 수 있습니다.</p>}
-        {hosted && !common && !demo.enabled && <p>대화 중 모델을 바꾸면 다음 전송부터 선택한 모델이 답합니다. 이전 답변과 열어 둔 문서는 유지됩니다. 다른 모델에는 현재 대화의 문답과 허용된 첨부만 공유합니다. 과거 대화 검색과 개인 기억은 대화를 시작한 모델에서 사용할 수 있습니다. 내 작업은 이 브라우저에서 이어집니다. 쿠키를 지우기 전에 필요한 문서를 내려받으세요.</p>}
-        <p>{demo.enabled
-          ? "공개 체험에서는 텍스트만 사용할 수 있습니다. 전송하면 질문과 현재 대화 맥락이 모델에 전달됩니다. 개인정보나 비공개 자료는 입력하지 마세요."
-          : directChat ? "전송을 누르면 질문, 대화 맥락과 함께 보낸 자료가 현재 모델에 전달됩니다. 파일만 올리거나 저장하면 모델에 전달되지 않습니다. 내 자료에서 파일별 사용을 차단할 수 있습니다."
-          : "모델 전송을 승인하면 질문, 대화 맥락과 허용한 자료의 내용이 현재 모델에 전달됩니다. 각 파일의 전송 권한은 내 자료에서 바꿀 수 있습니다."}</p>
-        {demo.archive && <>
-          <h3>보관 대화</h3>
-          <p>{demo.accountLogin ? "모델 종합평가에 있는 정답지 대화와 답변 비교는 별도 열람 코드로 엽니다. 개인 계정에서 로그아웃하면 평가 자료도 잠깁니다."
-            : hosted ? "왼쪽 아래 모델 종합평가에서 정답지 대화와 답변 비교를 열 수 있습니다. 로그아웃하면 보관 대화와 내 작업이 함께 잠깁니다."
-            : archiveItems ? "사이드바에서 모델을 선택해 이전 답변을 읽을 수 있습니다. 대화 목록을 잠그면 첫 화면으로 돌아갑니다."
-            : "첫 화면에서 열람 코드로 보관 대화를 열 수 있습니다. 왼쪽의 대화 보관함을 누르면 첫 화면으로 돌아갑니다."}</p>
-        </>}
-        {!demo.enabled && <>
-          <h3>갈피와 대화하기</h3>
-          <p>허용한 자료는 파일명을 몰라도 내용으로 물어볼 수 있습니다. 답변 아래의 출처를 누르면 해당 원문을 확인할 수 있습니다.</p>
-          <p>이전 답변을 지정해 수정하려면 답변 참조를 누르세요. 질문을 고쳐 새 대화를 만들면 원래 대화는 그대로 남습니다.</p>
-          <h3>자료 검색과 정정</h3>
-          {hosted ? <>
-            <p>{common ? "개인화를 켜면 두 모델로 나눈 다른 대화와 허용된 자료를 함께 찾습니다. 답변 아래 ‘이전 자료’에서 원래 대화와 파일을 확인하세요. 섹션을 옮겨도 검색 범위는 바뀌지 않습니다." :
-            "갈피가 필요할 때 허용된 자료를 검색합니다. 개인화를 켜면 같은 업무 범위에서 이 모델로 나눈 다른 대화도 찾을 수 있습니다."} 바로잡을 내용은 대화에 그대로 적으세요.</p>
-            <p>{supportsWeb ? "현재 모델은 새 대화의 첫 질문만 전달되는 경우 공개 웹도 검색할 수 있습니다. 첨부나 저장 자료, 기억이 함께 전달되면 웹 검색을 사용하지 않습니다." : "현재 모델은 공개 웹 검색을 지원하지 않습니다."}</p>
-          </> : <p>과거 대화 검색과 공개 웹 검색 설정은 내 자료에서 바꿀 수 있습니다.</p>}
-          <p>왼쪽 아래 내 대화에서 자료와 개인화를 관리할 수 있습니다. 대화를 끌어 옮기거나 대화 메뉴에서 고정하고 이름을 바꿀 수 있습니다.</p>
-        </>}
-        <h3>키보드 단축키</h3>
-        <dl className="shortcuts">
-          <dt>대화 검색</dt><dd><kbd>{shortcut} K</kbd></dd>
-          {work.enabled && <><dt>입력창 첫 글자로 스킬 선택</dt><dd><kbd>/</kbd></dd></>}
-          <dt>메시지 전송</dt><dd><kbd>Enter</kbd></dd>
-          <dt>줄 바꿈</dt><dd><kbd>Shift Enter</kbd></dd>
-          <dt>창 닫기</dt><dd><kbd>Esc</kbd></dd>
-        </dl>
-        <p>터치 기기에서는 전송 버튼을 눌러 메시지를 보냅니다.</p>
-      </div>
-    </Modal>}
-    {settings && me && !demo.enabled && <Modal title={settings==="library"?"내 자료":"개인화"}
+    {settings && me && !demo.enabled && <Modal title={settings==="library"?"내 파일":"개인화"}
       close={()=>{resetMemory();showSettings(null);}} variant={"settings "+settings}>
       <div className="panel-body" key={settings}>
         {notice}
@@ -1364,8 +1311,25 @@ function App() {
           }}>두 모델에서 함께 사용</button>
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
-        : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={fetchLibrary}>다시 시도</button></p>
-        : settings === "library" ? <section id="library">
+        : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
+        : settings === "library" ? <FileLibrary key={storage} docs={docs} selected={selected}
+          blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
+          spaces={me.workspaces} saveLink={saveLink} search={common ? searchFiles : undefined}
+          modelName={id=>info(id)?.name} unavailable={unavailable} permit={permit}
+          upload={()=>filePicker.current?.click()} open={work.enabled ? doc=>void work.open(doc) : undefined}
+          download={doc=>act(()=>fileDownload(doc))}
+          attach={id=>{
+            showSettings(null);
+            requestComposerFocus(true);
+            select(old=>[...new Set([...old,id])]);
+          }}
+          remove={id=>navigate(async()=>{
+            await req("/files/"+id,"DELETE");
+            select(old=>old.filter(item=>item!==id));
+            await refresh();
+          })}>
+          <details className="file-options scope-options"><summary>자동 검색 범위{workspace && " · "+workspace}</summary>
+          {common && <p>두 모델은 사용을 허용한 파일만 자동으로 참고합니다.</p>}
           {me.workspaces && <Discovery disabled={blocked} spaces={me.workspaces} save={saveLink}/>}
           {!chat?.head && !web ? <details className="work-detail"><summary>현재 업무 범위 · {workspace||"기본 자료함"}</summary><label className="workspace-field">업무 범위
             <input list="work-spaces" disabled={blocked} value={workspace} onChange={e => setWorkspace(e.currentTarget.value)} placeholder="기본 범위"/>
@@ -1373,75 +1337,19 @@ function App() {
           </label></details> : chat && me.workspaces && !web ?
             <ChatScope key={"scope:"+chat.id+":"+chat.turns.at(-1)?.workspace} chat={chat} disabled={blocked||!!work.editor}
               save={saveLink}/> : chat?.turns.at(-1)?.workspace && <p>현재 업무 범위 · {chat.turns.at(-1)?.workspace}</p>}
-          <div className="library-add">
-            <button className="secondary" disabled={blocked||web} onClick={()=>filePicker.current?.click()}>
-              <Icon name="plus" size={16}/>파일 첨부</button>
-            <span>자료 {docs.length}개</span>
-          </div>
-          <p>{common ? "두 모델이 함께 쓰는 개인 자료함입니다. 사용을 차단한 파일은 모델에 보내지 않습니다." : hosted ? <>이 대화의 자료함은 {info(storage)?.name}에 연결되어 있습니다. 다른 모델로 전환해 보낸 새 파일은 이 대화에서만 사용합니다.</> : directChat ? "함께 전송한 파일은 내 다른 대화에서도 검색할 수 있습니다. 사용을 차단해도 원본은 보관됩니다." :
-            docs.length ? "전송을 허용한 자료는 다른 대화에서도 검색할 수 있습니다." : "대화에 첨부한 자료가 여기에 표시됩니다."}</p>
-          {common && <>
-            <div className="account-files">
-              <input type="search" aria-label="파일명 또는 본문 검색" placeholder="파일명 또는 본문 검색" maxLength={256}
-                value={fileQuery} onChange={e=>findFile(e.currentTarget.value)}/>
-              <label><input type="checkbox" checked={newestOnly} onChange={e=>onlyLatest(e.target.checked)}/> 최신 판본만</label>
-            </div>
-            {indexError ? <p role="alert">본문 검색과 색인 상태를 확인할 수 없어 전체 목록을 표시합니다.</p>
-              : fileIndex && !foundDocs.length && !!docs.length ? <p>일치하는 자료가 없습니다.</p> : null}
-          </>}
-          {foundDocs.map(d => (
-            <div key={d.id} className="data-row">
-              <b>{d.name}</b> <small>v{d.version} · {fileStatus[d.status] ?? d.status}</small>
-              {common && <small className="account-index">
-                {fileIndex?.has(d.id) && (()=>{
-                  const row=fileIndex.get(d.id)!;
-                  return <>
-                    {row.origin && info(row.origin)?.name+" 원본 · "}
-                    {row.editions>1 && (row.newest===d.id?"최신 판본 · ":"이전 판본 · ")}
-                    {!row.total?"본문 색인 없음":row.ready===row.total?"키워드·의미 검색":row.ready?
-                      "의미 색인 "+row.ready+"/"+row.total:"키워드 검색"} · {row.total}개 구간
-                    {row.model && " · "+info(row.model)?.name+"만 허용"}
-                    {" · "}
-                  </>;
-                })()}
-                {d.pending?"첨부 시 사용":d.approved?"자동 참조 허용":"모델 사용 차단"}
-              </small>}
-              <small className="warnings">{JSON.parse(d.warnings).join(", ")}</small>
-              {me.workspaces && <FileScope key={d.workspace} doc={d} save={saveLink} disabled={blocked||!!work.editor}/>}
-              <div className="data-actions">
-                {common && d.pending && <button disabled={blocked} onClick={()=>permit(d.id,true)}>자동 참조 허용</button>}
-                {directChat ? <button disabled={blocked} onClick={() => permit(d.id, unavailable(d.id))}>
-                  {unavailable(d.id) ? "사용 차단 해제" : "대화에서 사용 차단"}
-                </button> : <label><input type="checkbox" checked={!!d.approved} disabled={blocked}
-                  onChange={e => permit(d.id,e.target.checked)}/>전송 허용</label>}
-                <button disabled={blocked || web || selected.includes(d.id)} onClick={() => {
-                  select(old => [...new Set([...old,d.id])]);
-                }}>{selected.includes(d.id) ? "첨부됨" : "대화에 첨부"}</button>
-                <button onClick={() => act(() => fileDownload(d))}>원본 다운로드</button>
-                {work.enabled&&/\.hwpx?$/i.test(d.name)&&
-                  <button disabled={blocked||web} onClick={()=>void work.open(d)}>온편집에서 열기</button>}
-                <button className="danger" disabled={blocked} onClick={() => {
-                  if (window.confirm("이 자료를 삭제할까요? 이전 대화에서도 원본을 열 수 없게 됩니다.")) navigate(async () => {
-                    await req("/files/" + d.id, "DELETE");
-                    select(old => old.filter(id => id !== d.id));
-                    await refresh();
-                  });
-                }}>자료 삭제</button>
-              </div>
-            </div>
-          ))}
-        </section> : <section id="memories">
+          </details>
+        </FileLibrary> : <section id="memories">
           {common && demo.email && demo.workspace && <RecoveryCode key={demo.workspace}
             trusted={!!demo.signupDevice} email={demo.email} workspace={demo.workspace}/>} 
           {!hosted && <div className="chat-preferences">
             <label><input type="checkbox" checked={history && !web} disabled={blocked || web}
-              onChange={e => {H(e.target.checked); setTarget(null);}}/>과거 대화 검색</label>
+              onChange={e => {H(e.target.checked); }}/>과거 대화 검색</label>
             <label><input type="checkbox" checked={web} disabled={blockedWeb || blocked}
               onChange={e => W(e.target.checked)}/>공개 웹 검색 허용</label>
             {blockedWeb && <small>{supportsWeb ?
               "첨부와 과거 대화 검색이 없는 새 대화에서 사용할 수 있습니다." : "현재 모델은 웹 검색을 지원하지 않습니다."}</small>}
             <label><input type="checkbox" checked={correction} disabled={blocked||work.attached}
-              onChange={e => {C(e.target.checked); setTarget(null);}}/>정정·맥락 재구성</label>
+              onChange={e => {C(e.target.checked); }}/>정정·맥락 재구성</label>
           </div>}
           <label className="personal-switch">
             <span><b>{hosted?"기억과 이전 대화 활용":"기억 활용"}</b>

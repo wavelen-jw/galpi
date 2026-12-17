@@ -65,7 +65,8 @@ def test_solar_pinned_wire_and_tool_pair(tmp_path, transport):
         {"tool_calls": [{"index": 0, "function": {"name": "arch", "arguments": "}"}}]},
         finish="tool_calls",
     ))
-    [(kind, first)] = _collect(p.stream(QUESTION, TOOLS, False, 16384))
+    [progress, (kind, first)] = _collect(p.stream(QUESTION, TOOLS, False, 16384))
+    assert progress == ("phase", "thinking")
     assert kind == "response" and first["status"] == "completed"
     assert json.loads(requests[0]) == {
         "model": MODEL, "reasoning_effort": "high", "stream": True, "max_tokens": 16384,

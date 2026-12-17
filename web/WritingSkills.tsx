@@ -146,7 +146,7 @@ function SkillDescription({item}:{item:Method}){
     <h3>{item.title}</h3>
     <p>{summary[item.key]?.purpose??item.description}</p>
     <div className="writing-need"><b>준비하면 좋은 자료</b>{item.inputs}</div>
-    {item.operation==="draft-format"&&<p className="stage-note">새 보고서는 같은 모델이 초안을 작성한 뒤 논리와 서식을 정리합니다. 부분 수정은 요청한 범위를 우선합니다.</p>}
+    {item.operation==="draft-format"&&<p className="stage-note">신규 작성과 전체 보강은 같은 모델이 초안 작성 후 구성과 서식을 정리합니다. 일부만 고칠 때는 나머지 문구와 서식을 유지합니다.</p>}
     {item.method.split("\n").map((line,i)=>line.startsWith("## ") ? <h4 key={i}>{line.slice(3)}</h4> :
       line && <p key={i} className={line.startsWith("- ")?"writing-step":undefined}>{line.replace(/^- /,"")}</p>)}
     <details className="writing-detail">
@@ -226,7 +226,7 @@ export function SkillDraft({turn,download,disabled,auth,home,refresh}:{
   return <>
     <button className="doc-card" disabled={disabled} onClick={()=>show(true)}>
       <span className="doc-icon"><Icon name="book"/></span>
-      <span><b>작성 스킬 검토</b><small>내용을 수정하고 내 자료에 저장하거나 다운로드</small></span>
+      <span><b>작성 스킬 검토</b><small>내용을 수정하고 내 파일에 저장하거나 다운로드</small></span>
       <Icon name="arrow" size={16}/>
     </button>
     {open && createPortal(<Modal title="작성 스킬 검토" variant="writing-panel" close={()=>!saving && show(false)}>
@@ -234,13 +234,13 @@ export function SkillDraft({turn,download,disabled,auth,home,refresh}:{
         <p>과거 실적·고유명사·연락처와 일회성 조건을 확인해 빼 주세요. 이 사본을 수정해도 원래 답변과 첨부는 유지됩니다.</p>
         <textarea aria-label="작성 스킬 본문" disabled={saving} value={text} onChange={e=>{issue("");change(e.target.value);}}/>
         <p className="writing-aside" role="status">{saved===text && saved ? home+"에 저장했습니다. 다음 대화에서 자료로 첨부할 수 있습니다." :
-          home+"에 검토한 사본만 저장합니다. 다시 쓸 때 내 자료에서 첨부하세요."}</p>
+          home+"에 검토한 사본만 저장합니다. 다시 쓸 때 내 파일에서 첨부하세요."}</p>
         {notice && <div role="alert">{notice}</div>}
       </div>
       <div className="doc-foot">
         <button className="secondary" disabled={!text.trim() || saving} onClick={getFile}><Icon name="download" size={16}/>다운로드</button>
         <button className="primary" disabled={!text.trim() || saving || text===saved} onClick={()=>void save()}>
-          {saving ? "저장 중…" : text===saved && saved ? "저장 완료" : "내 자료에 저장"}</button>
+          {saving ? "저장 중…" : text===saved && saved ? "저장 완료" : "내 파일에 저장"}</button>
       </div>
     </Modal>,document.body)}
   </>;

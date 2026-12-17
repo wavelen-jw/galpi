@@ -120,6 +120,39 @@ class Store:
             head = row["parent"]
         return rows[::-1]
 
+    @staticmethod
+    def matching_heads(db, owner, heads, needle):
+        """Search only reachable messages. A fork can share a prefix with other chats."""
+        if not heads:
+            return set()
+        # UNION visits each ancestor once, even across branches. Avoid pulling
+        # receipts, citations, attachments and opaque provider data into search.
+        rows = db.execute(
+            """WITH RECURSIVE branch(id) AS (
+                  SELECT value FROM json_each(?)
+                  UNION
+                  SELECT t.parent FROM branch b JOIN turns t ON t.id=b.id
+                  WHERE t.owner=? AND t.parent IS NOT NULL
+               )
+               SELECT t.id,t.parent,t.question,t.answer
+               FROM branch b JOIN turns t ON t.id=b.id WHERE t.owner=?""",
+            (dump(heads), owner, owner),
+        )
+        parents, matched = {}, set()
+        for tid, parent, question, answer in rows:
+            parents[tid] = parent
+            if needle in (question + " " + answer).casefold():
+                matched.add(tid)
+        # Resolve from the requested heads, memoizing both hits and misses.
+        for head in heads:
+            path = []
+            while head in parents and head not in matched:
+                path.append(head)
+                head = parents.pop(head)
+            if head in matched:
+                matched.update(path)
+        return matched
+
     def invalidate(self, db, owner):
         db.execute("delete from record_vectors where owner=?", (owner,))
         db.execute("update users set epoch=epoch+1 where id=?", (owner,))

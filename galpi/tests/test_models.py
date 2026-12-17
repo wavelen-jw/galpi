@@ -109,7 +109,7 @@ def test_extend_and_remove_on_an_existing_workspace(site, monkeypatch, tmp_path)
         send(b, thread, "셋째", model="solar", writing_mode="auto")
         assert "같은 대화 첫 문장" in str(extra.inputs) and "별도 대화 내용" not in str(extra.inputs)
         assert [t["model"] for t in b.get(thread).json()["turns"]] == ["luna", EXTRA.id, "solar"]
-        for model, scoped in [(luna, True), (solar, False), (extra, False)]:
+        for model, scoped in [(luna, True), (solar, True), (extra, False)]:
             params = model.menus[0]["writing_method"]["parameters"]
             assert ("scope" in params["properties"]) == scoped
         own = _thread(b, URL)

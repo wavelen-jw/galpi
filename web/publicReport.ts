@@ -9,6 +9,7 @@ export type Report = {
   id: string;
   answer: string;
   markdown: string;
+  planning?: boolean;
   detached: string[];
   uncertain: string[];
   // Set by the preview UI or a verified compilation receipt, never by Markdown.
@@ -258,7 +259,7 @@ export function reportProblem(markdown:string) {
 // Do not substitute a character count for the layout of the *prepared* copy.
 // SDK 1.5.0 has no blockLines. Capability discovery and a conservative result
 // make the same host safe with both builds.
-export function reportFit(draft:Prepared, markdown?:string) {
+export function reportFit(draft:Prepared, markdown?:string, planning=false) {
   const lines=(draft.layout as {blockLines?:Metric[]}).blockLines;
   const measured=Array.isArray(lines) && lines.length===draft.blocks.length && lines.every((x,i)=>x?.index===i);
   const bullets=draft.blocks.flatMap((b,index)=>{
@@ -268,7 +269,8 @@ export function reportFit(draft:Prepared, markdown?:string) {
     return [{index, text:b.text.trim(), page:line?.firstPage ?? null,
       count:typeof count==="number" && Number.isSafeInteger(count) && count>0 ? count : null}];
   });
-  const issues=bullets.filter(b=>b.count===null || b.count>2);
+  // A measured long paragraph is a writing suggestion, never a layout error.
+  const overTarget=bullets.filter(b=>b.count!==null && b.count>2);
   const marks = (v:string) => v.trim()[0]==="•" ? "-" : v.trim()[0];
   const source = markdown?.split("\n").filter(v=>/^\s*(?:[○□※]|-\s)/.test(v)).map(marks).join("");
   const missing = source!==undefined && source!==bullets.map(b=>marks(b.text)).join("");
@@ -277,13 +279,13 @@ export function reportFit(draft:Prepared, markdown?:string) {
   const runs:{index:number;page:number|null;label:string;mark:string;length:number}[]=[];
   for (let i=0; i<bullets.length;) {
     const first=bullets[i++], mark=marks(first.text);
-    if (mark!=="○" && mark!=="-") continue;
+    if (mark!=="○" && mark!=="-" && !(planning && mark==="※")) continue;
     let length=1;
     while (i<bullets.length && bullets[i].index===first.index+length && marks(bullets[i].text)===mark) {
       i++;
       length++;
     }
-    if (length>=4) runs.push({index:first.index,page:first.page,mark,length,label:Array.from(first.text.slice(1).trim()).slice(0,19).join("")});
+    if (length > (mark==="※" ? 2 : 3)) runs.push({index:first.index,page:first.page,mark,length,label:Array.from(first.text.slice(1).trim()).slice(0,19).join("")});
   }
-  return {bullets, issues, runs, missing, valid:measured && !missing};
+  return {bullets, overTarget, runs, missing, valid:measured && !missing && bullets.every(b=>b.count!==null)};
 }

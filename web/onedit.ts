@@ -17,9 +17,8 @@ import type {
   TargetEntry,
   TargetWindow,
 } from "onedit-ai-host-sdk";
-import { DraftError, errorCode, watchWorkingCopy, type DraftWrite } from "./checkpoint";
-import { documentFallback, verifyFallback } from "./documentMarkdown";
-import { PRESS_STYLE, pressSpec, verifyPress, type Press } from "./pressRelease";
+import { DraftError, errorCode, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
+import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
 import { REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
@@ -67,7 +66,7 @@ export type ModelSelection =
       adjacent?: { before: string; after: string };
     };
 type Check = { grant: Grant; binding: Binding } & (
-  | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; report?:Report; press?:Press }
+  | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; basic?:"table"|"rows"; report?:Report; press?:Press }
   | { kind: "open"; plan: OpenPlan; bytes: ArrayBuffer; turn?:string }
   | { kind: "edit"; proposal: Proposal; place?:string }
   | FormCheck
@@ -146,7 +145,9 @@ export class Editor {
   needsSave = false;
   edited = false;
   draftIssue = "";
-  get unsaved() { return this.needsSave || !!this.state?.dirty; }
+  private emptyAt?: Binding;
+  get untouched() { return !!(this.emptyAt && this.state && !this.state.composition && same(this.emptyAt,this.state.binding)); }
+  get unsaved() { return this.needsSave || (!!this.state?.dirty && !this.untouched); }
   get draftLabel() {
     if (this.draftIssue) return this.draftIssue;
     if (this.state && this.written && same(this.state.binding,this.written) && this.unsaved)
@@ -177,7 +178,7 @@ export class Editor {
       const binding=(await this.sync()).binding;
       const head=await this.call<{slot:string;version:string|null}>("checkpoint-start",{binding});
       if (this.closed) return;
-      const writer=await watchWorkingCopy(this.client,{...head,binding,
+      const writer=await watchWorkingCopy(this.client,{...head,binding,emptyAt:this.emptyAt,
         put:(data,signal)=>this.putDraft(data,signal),
         notify:notice=>{
           if (this.closed || this.paused) return;
@@ -219,20 +220,40 @@ export class Editor {
   private finish?: (e?: Error) => void;
   constructor(
     private auth: HostAccess,
-    readonly chat: string,
+    public chat: string,
     readonly session: Session,
     private changed: () => void,
   ) {}
   static async start(auth: HostAccess, chat: string, changed: () => void) {
     const sdk = await loadSDK();
     const info = await hostApi<Session>(auth, "session", {
-      chat, release: __ONEDIT_RELEASE__, ...("previewFormEdits" in sdk.methods ? {forms:true} : {}),
+      chat, ...(!chat ? {preload:true} : {}), release: __ONEDIT_RELEASE__, ...("previewFormEdits" in sdk.methods ? {forms:true} : {}),
     });
     if (info.release !== __ONEDIT_RELEASE__) throw Error("editor_release_changed");
     const u = new URL(info.editorOrigin);
     if (u.origin !== info.editorOrigin || u.protocol !== "https:" || u.origin === location.origin)
       throw Error("편집기 주소를 확인하세요.");
     return new Editor(auth, chat, info, changed);
+  }
+  async bindChat(chat: string) {
+    await this.call("bind-chat", {chat});
+    this.chat = chat;
+  }
+  // The open button requests one empty document only. Never commit a model
+  // answer or replace an existing working copy via this shortcut.
+  async useBlank() {
+    const {binding, dirty}=await this.sync();
+    if (dirty || this.name || this.review || !unboundPlaceholder(binding)) throw Error("UNSAVED_CHANGES");
+    const plan=await this.call<Plan>("plan",{kind:"create",binding,blank:true});
+    const prepared=await this.client.request("prepareDocument",{
+      destination:plan.destination, replaceDirty:false,
+      spec:{templateId:"public-report",templateVersion:"1",blocks:[{kind:"paragraph",styleId:"body",text:""}]},
+    },{binding});
+    const [block]=prepared.blocks;
+    if (prepared.blocks.length!==1 || block.kind!=="paragraph" || block.text!=="" || prepared.replaceDirty)
+      throw Error("INVALID_SPEC");
+    const grant=await this.createGrant(plan,binding,prepared);
+    await this.commit({kind:"create",plan,prepared,binding,grant,turn:"",hasTitle:false,literalRules:0,quoteParagraphs:0});
   }
   get canFitPage() {
     const notes=(this.caps as {notes?:string[]}|undefined)?.notes;
@@ -430,7 +451,8 @@ export class Editor {
         this.review={kind:"pressDraft",press,turn:choice.id,answer:choice.answer,binding};
         if (!pressDraft) return;
       }
-      const spec=press && pressSpec(press);
+      const pressTools = press ? await import("./pressRelease") : undefined;
+      const spec = press && pressTools?.pressSpec(press);
       const markdown=report ? reportSource(report.markdown) : choice.answer;
       let supersedesPreparedId:string|undefined;
       if (report) {
@@ -453,7 +475,7 @@ export class Editor {
         turn: choice.id,
         hash: await hash(bytes.buffer),
         ...(report ? {presentation:{style:REPORT_STYLE,title:reportTitle(report.markdown)}} : {}),
-        ...(press ? {presentation:{style:PRESS_STYLE,title:[...press.title.trim()].slice(0,120).join("")}} : {}),
+        ...(press && pressTools ? {presentation:{style:pressTools.PRESS_STYLE,title:[...press.title.trim()].slice(0,120).join("")}} : {}),
       });
       const prepare = (markdown:string) => this.client.request(
         "prepareDocument",
@@ -464,6 +486,7 @@ export class Editor {
         { binding },
       );
       let literalRules = 0, quoteParagraphs = 0;
+      let basic:"table"|"rows"|undefined;
       const prepared = await prepare(markdown).catch(async (err:unknown) => {
         if ((err as {code?:string}).code!=="INVALID_SPEC") throw err;
         if (spec) {
@@ -471,13 +494,35 @@ export class Editor {
           if (grid && this.review?.kind==="pressDraft") this.review.mergeRejected=true;
           throw Error(grid ? "press_merge" : "press_layout");
         }
+        const {documentFallback,verifyFallback,basicReport,verifyBasic,rowsAsText}=await import("./documentMarkdown");
         const copy=documentFallback(markdown);
-        if (!copy) throw err;
+        if(copy) {
+          requireSame(binding,(await this.sync()).binding);
+          const draft=await prepare(copy.markdown).catch((error:unknown)=>{
+            if ((error as {code?:string}).code!=="INVALID_SPEC") throw error;
+            return null;
+          });
+          if(draft) {
+            verifyFallback(copy,draft.blocks);
+            literalRules=copy.markers.length;
+            quoteParagraphs=copy.paragraphs.length;
+            return draft;
+          }
+        }
+        if(report)throw err;
+        const simple=basicReport(markdown);
         requireSame(binding,(await this.sync()).binding);
-        const draft=await prepare(copy.markdown);
-        verifyFallback(copy,draft.blocks);
-        literalRules=copy.markers.length;
-        quoteParagraphs=copy.paragraphs.length;
+        const asSpec=(spec:typeof simple)=>this.client.request("prepareDocument",
+          {destination:plan.destination,replaceDirty:false,spec},{binding});
+        let candidate=simple;
+        const draft=await asSpec(simple).catch(async (error:unknown)=>{
+          if((error as {code?:string}).code!=="INVALID_SPEC")throw error;
+          candidate=rowsAsText(simple);
+          requireSame(binding,(await this.sync()).binding);
+          return asSpec(candidate);
+        });
+        verifyBasic(candidate,draft.blocks);
+        basic=candidate===simple?"table":"rows";
         return draft;
       }).catch((err:unknown) => {
         if (report) {
@@ -491,30 +536,15 @@ export class Editor {
       requireSame(binding, (await this.sync()).binding);
       if (report && this.review?.kind==="reportDraft")
         this.review.previous={candidateId:prepared.candidateId,expiresAt:prepared.expiresAt};
-      if (spec) verifyPress(spec,prepared.blocks);
+      if (spec && pressTools) pressTools.verifyPress(spec,prepared.blocks);
       else if (!prepared.blocks.length || prepared.blocks.some((b) => b.kind === "table" && !("rows" in b)))
         throw Error("INVALID_SPEC");
-      const grant = await this.call<Grant>("review", {
-        kind: "create",
-        operationId: plan.operationId,
-        binding,
-        preview: {
-          candidateId: prepared.candidateId,
-          bytesHash: prepared.bytesHash,
-          previewDigest: prepared.previewDigest,
-          replaceDirty: prepared.replaceDirty,
-          destination: prepared.destination,
-          expiresAt: prepared.expiresAt,
-          layout: prepared.layout,
-          warnings: prepared.warnings,
-          // Host 1.0 appends the complete preview to its digest only for a grid.
-          ...(spec && prepared.blocks.some(b=>"grid" in b) ? {blocks:prepared.blocks} : {}),
-        },
-      });
+      const grant=await this.createGrant(plan,binding,prepared);
       this.review = {
         kind: "create",
         plan,
         prepared,
+        basic,
         literalRules,
         quoteParagraphs,
         grant,
@@ -828,14 +858,35 @@ export class Editor {
       throw err;
     }
   }
+  private createGrant(plan:Plan, binding:Binding, prepared:Prepared) {
+    return this.call<Grant>("review", {
+      kind: "create",
+      operationId: plan.operationId,
+      binding,
+      preview: {
+        candidateId: prepared.candidateId,
+        bytesHash: prepared.bytesHash,
+        previewDigest: prepared.previewDigest,
+        replaceDirty: prepared.replaceDirty,
+        destination: prepared.destination,
+        expiresAt: prepared.expiresAt,
+        layout: prepared.layout,
+        warnings: prepared.warnings,
+        // Host 1.0 appends the complete preview to its digest only for a grid.
+        ...(prepared.blocks.some(b=>"grid" in b) ? {blocks:prepared.blocks} : {}),
+      },
+    });
+  }
   async approve() {
-    const item = this.review;
+    return this.commit(this.review);
+  }
+  private async commit(item:Review|undefined) {
     if (!item?.grant || this.operation) throw Error("PREVIEW_EXPIRED");
     if (item.kind==="create" && item.press && item.prepared.layout.overflow !== false) throw Error("press_layout");
     if (item.kind==="create" && item.report) {
       if (onePageReview(item.report,item.prepared.layout,this.canFitPage)?.ok===false) throw Error("report_one_page");
       const fit=reportFit(item.prepared,item.report.markdown);
-      if (!fit.valid || fit.issues.length || item.prepared.layout.overflow !== false) throw Error("report_fit");
+      if (!fit.valid || item.prepared.layout.overflow !== false) throw Error("report_fit");
     }
     const { binding, grant } = item;
     const current = await this.sync();
@@ -882,7 +933,7 @@ export class Editor {
         return this.rolledBack(item);
       await this.release();
       if (item.kind==="open" && item.plan.template && (e as {code?:string}).code==="UNSUPPORTED_UNSAFE_FILE")
-        throw Error(explain(e) + " 내 자료에서 원본을 받거나 보도시점 배치만 사용하세요.", {cause: e});
+        throw Error(explain(e) + " 내 파일에서 원본을 받거나 보도시점 배치만 사용하세요.", {cause: e});
       throw e;
     }
     await this.confirm(item);
@@ -923,7 +974,8 @@ export class Editor {
       this.needsSave=item.kind==="open" && !!item.plan.recovered;
       if(this.needsSave) this.written=newest.binding;
       this.name = item.plan.name;
-      this.sourceTurn = item.turn;
+      this.emptyAt=item.kind==="create" && !item.turn ? newest.binding : undefined;
+      this.sourceTurn = item.turn || undefined;
       this.templateCopy = item.kind==="open" && !!item.plan.template;
       this.source = item.kind === "open" && !this.templateCopy ?
         (item.plan.recovered ? item.plan.recovered.source ?? undefined : dest.hostVersion) : undefined;
@@ -939,7 +991,7 @@ export class Editor {
       : item.kind === "edit"
         ? "선택한 부분을 수정했습니다."
         : item.kind === "open"
-          ? this.needsSave ? "저장하면 내 자료에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : "저장한 원본을 열었습니다."
+          ? this.needsSave ? "저장하면 내 파일에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : "저장한 원본을 열었습니다."
           : "새 문서를 만들었습니다.";
   }
   async recover() {
@@ -1089,10 +1141,10 @@ export class Editor {
       this.clearSelection();
       this.message = after.dirty
         ? "저장 중 추가한 변경은 아직 저장되지 않았습니다."
-        : "내 자료에 v" + saved.version + "으로 저장했습니다.";
+        : "내 파일에 v" + saved.version + "으로 저장했습니다.";
     } catch {
       throw Error(
-        "내 자료에 저장됐으나 편집기 확인에 실패했습니다. 현재 변경 내용을 보관하고 저장본을 확인하세요.",
+        "내 파일에 저장됐으나 편집기 확인에 실패했습니다. 현재 변경 내용을 보관하고 저장본을 확인하세요.",
       );
     }
     return saved;

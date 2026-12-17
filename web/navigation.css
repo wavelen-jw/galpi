@@ -17,11 +17,13 @@ button.thread-hint:hover {background:var(--hover);color:var(--strong)}
   .thread-item:not(:hover,:focus-within,:has([aria-current],[aria-expanded=true].row-more)) .row-more {opacity:0}
   .thread-item[draggable=true] {cursor:grab}
 }
-.thread-item.folder .chat-row {font-weight:550}
-.folder .chat-row svg:last-child {color:var(--muted);margin-left:auto}
-.in-project {border-left:1px solid var(--border);margin:3px 0 3px 18px;padding-left:5px}
-.in-project .chat-row {font-size:13px;min-height:35px}
-.in-project .project-new {color:var(--sub);padding-left:9px}
+.side-library {display:flex;flex-direction:column}
+.side-library .side-item {gap:10px;justify-content:flex-start}
+.thread-item.section-title .chat-row {min-height:31px;padding-right:36px}
+.section-title .chat-row span {flex:0 1 auto}
+.thread-item:has(.row-pin) .chat-row {padding-right:65px}
+.thread-item .row-pin {position:absolute;top:50%;transform:translateY(-50%);right:32px;height:30px;width:30px;color:var(--sub)}
+.thread-item .row-pin:hover {color:var(--strong)}
 [data-drop=in] {background:var(--tint);border-radius:10px;outline:1px dashed var(--brand);outline-offset:-2px}
 [data-drop=before]::before,[data-drop=after]::after {
   content:'';position:absolute;left:5px;right:5px;height:3px;border-radius:3px;background:var(--brand);z-index:1;pointer-events:none
@@ -97,7 +99,8 @@ button.identity {min-height:48px;padding:7px 11px 7px 7px;font-size:14px;text-al
 @media(max-width:760px),(pointer:coarse) {
   .thread-item .row-more {width:40px;height:40px}
   .thread-item .chat-row {padding-right:43px;min-height:44px}
-  .thread-item.folder .chat-row {padding-right:47px}
+  .thread-item:has(.row-pin) .chat-row {padding-right:83px}
+  .thread-item .row-pin {right:42px;width:40px;height:40px}
   .section-title .icon-btn {width:40px;height:36px}
   .search-field input,.organize input,.preference-form textarea {font-size:16px}
   .context-menu button,.context-menu a,.move-to {min-height:44px}

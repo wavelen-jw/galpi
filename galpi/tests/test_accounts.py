@@ -506,3 +506,19 @@ def test_old_invitation_does_not_auto_sign_in_a_mail_account_before_activation(b
     assert not c.get(SESSION).json()["workspace"]
     assert c.post(LOGIN,json=dict(email=EMAIL,password=pending[0])).status_code==401
     assert other.get(SESSION).json()["email"]==EMAIL
+
+
+def test_first_question_creates_thread_atomically(browsers):
+    c=browsers()
+    register(c)
+    path=SOLAR+"/chats/new/send"
+    question=dict(text="별빛 독서회", approve=True, model="solar", auto_tools=True, parent=None)
+    assert not c.post(path,json=dict(question, files=["unavailable"])).is_success
+    assert c.get(SIDEBAR).json()["chats"]==[]
+    stream=c.post(path,json=question)
+    assert stream.is_success
+    cid=stream.headers["X-Galpi-Chat"]
+    first=c.get(LUNA+"/chats/"+cid).json()
+    assert len(first["turns"])==1 and first["turns"][0]["question"]==question["text"]
+    assert c.post(path,json=dict(question, parent=first["head"])).status_code==409
+    assert len(c.get(SIDEBAR).json()["chats"])==1

@@ -24,7 +24,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == (6 if item["key"] == "policy-report" else 3)
+        assert item["version"] == receipt["version"] == {"policy-report": 12, "event-plan": 4}.get(item["key"], 3)
         assert item["shared"] in guide and "꼬리표" in item["shared"]
         assert (REPORT in guide) == (item["key"] == "event-plan")
         assert ("○와 -만" in item["principles"]) == (item["key"] == "event-plan")
@@ -56,6 +56,7 @@ def test_density_is_guidance_for_report_skills_only():
         auto, selected = writing.builtin(item, "auto")
         assert manual == auto and selected["styleSha256"] == receipt["styleSha256"]
         report = item["key"] == "event-plan"
+        assert ("두 줄을 권장" in auto) == report
         for part in ("○ 약 70자", "하위 항목 약 65자", "참고치", "불릿 끝의 마침표",
                      "날짜·시각·소수점", "분량 지정이 없으면", "표의 셀은 예외"):
             assert (part in auto) == report

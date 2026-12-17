@@ -1,10 +1,17 @@
-import { memo, useMemo } from "react";
-import Markdown from "react-markdown";
-import gfm from "remark-gfm";
+import { deferredModule } from "./deferred";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { citedNumbers } from "./citations";
-import { fencedMarkdown, referenceMarkdown } from "./referenceMarkdown";
-import { Brand, Icon } from "./ui";
+import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
+import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
+import type { ModelInfo } from "./site";
+import { DocumentActions, type useDocumentActions } from "./documents";
+
+function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
+  if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
+  if (ref.source.startsWith("M")) return ref.title;
+  return ref.title + (doc ? " · "+doc.version+"판" : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + ref.location);
+}
 
 const statusText: Record<string, string> = {
   failed: "실행 실패",
@@ -16,36 +23,91 @@ const statusText: Record<string, string> = {
 };
 
 // Don't reparse an entire transcript on every keystroke or streaming delta.
-export const Body = memo(function Body({ text }: {text: string}) {
-  return <div className="markdown" dir="auto">
-    <Markdown remarkPlugins={[gfm]} components={{
-      img: ({ alt }) => <span>{alt}</span>,
-      a: ({href,children}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
-      table: ({node: _node, ...props}) => <div className="table-view" tabIndex={0} role="region" aria-label="표"><table {...props}/></div>,
-    }}>{text}</Markdown>
-  </div>;
+const markdown=deferredModule(()=>import("./MarkdownBody"));
+export function warmMarkdown() {
+  void markdown.preload();
+}
+function PlainBody({text}:{text:string}) {
+  return <div className="markdown" dir="auto" style={{whiteSpace:"pre-wrap"}}>{text}</div>;
+}
+export const Body = memo(function Body({text}:{text:string}) {
+  const Formatted = markdown.useModule()?.default ?? PlainBody;
+  return text ? <Formatted text={text}/> : null;
 });
+
 type Props = {
+  earlier: boolean;
   documentActions?: React.ReactNode;
   memories?: () => void;
-  turn: Turn; index: number; docs: Doc[]; readOnly: boolean; archiveFiles: boolean; author: string;
-  copied: boolean; blocked: boolean; canRefer: boolean;
+  turn: Turn; index: number; files: ReadonlyMap<string,Doc>; readOnly: boolean; archiveFiles: boolean; author: string;
+  copied: boolean; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
   source: (n: number) => void; showText: (value: string) => void;
   save: (answer: string) => void; copy: (answer: string) => void; fork: (regen: boolean) => void;
-  target: () => void;
 };
-export function Message(p: Props) {
+
+type TranscriptProps = Pick<Props,"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
+  turns: Turn[];
+  models?: ModelInfo[];
+  label: string;
+  documents?: ReturnType<typeof useDocumentActions>;
+  copied: string | null;
+  web: boolean;
+  personal: boolean;
+  memories: () => void;
+  copy: (id: string, answer: string) => void;
+  source: (turn: Turn, index: number) => void;
+  fork: (turn: Turn, regenerate: boolean) => void;
+};
+
+// Stream chunks and composer keystrokes should update the active message
+// without traversing the entire saved thread or losing current callbacks.
+export function Transcript(p: TranscriptProps) {
+  return <SavedMessages {...p} download={useAction(p.download)} save={useAction(p.save)}
+    showText={useAction(p.showText)} memories={useAction(p.memories)} copy={useAction(p.copy)}
+    source={useAction(p.source)} fork={useAction(p.fork)}/>;
+}
+
+const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
+  return p.turns.map((t,index)=><Message key={t.id} turn={t} index={index} files={p.files}
+    earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
+    author={p.models ? p.models.find(m=>m.id===t.model)?.name ?? "이전 모델" : p.label}
+    memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
+    copied={p.copied===t.id} blocked={p.blocked}
+    documentActions={p.documents && t.status==="completed" && !!t.answer &&
+      <DocumentActions turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
+    download={p.download} source={i=>p.source(t,i)} showText={p.showText}
+    save={p.save} copy={answer=>p.copy(t.id,answer)} fork={regen=>p.fork(t,regen)}/>);
+});
+
+function Message(p: Props) {
+  // Leave the full text and turn anchor in the DOM for Find and source links.
+  // Parse older GFM just once, as the user approaches it.
+  const box = useRef<HTMLElement>(null);
+  const [ready, setReady] = useState(!p.earlier);
+  useEffect(() => {
+    if (!box.current || ready || !p.earlier) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry=>entry.isIntersecting)) setReady(true);
+    }, {root:box.current.closest(".transcript"), rootMargin:"1000px 0px"});
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [ready,p.earlier]);
+  const full=ready || !p.earlier;
   const t = p.turn;
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
+  const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
   const {answer, preview, cited} = useMemo(() => {
     const answer = referenceMarkdown(t.answer);
-    const preview = fencedMarkdown(answer);
+    const report = t.receipts?.some(r => r.reportMethodSha256 ||
+      (r.operation === "policy_format" && r.result === "completed"));
+    const fenced = fencedMarkdown(answer);
+    const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
     return {answer, preview, cited: citedNumbers(preview ?? answer, t.refs.length)};
-  }, [t.answer,t.refs.length]);
+  }, [t.answer,t.refs.length,t.receipts]);
   return (
-    <article id={t.id}>
+    <article id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
         {p.readOnly && <small>{p.index + 1}번째 질문</small>}
         <p className="question" dir="auto">{t.question}</p>
@@ -63,7 +125,7 @@ export function Message(p: Props) {
           </div>
         ))}
         {t.attachments.map(id => {
-          const doc = p.docs.find(item => item.id === id);
+          const doc = p.files.get(id);
           return doc && <button key={id} className="document" aria-label={doc.name + " · 원본 다운로드"}
               title="원본 다운로드" onClick={() => p.download(doc)}>
             <Icon name="file" size={17}/>{doc.name}<Icon name="download" size={16}/>
@@ -73,7 +135,7 @@ export function Message(p: Props) {
           disabled={p.blocked} onClick={() => p.fork(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
-      <Body text={preview ?? answer}/>
+      {full ? <Body text={preview ?? answer}/> : <PlainBody text={preview ?? answer}/>}
       {t.status !== "completed" && <span className="notice">{statusText[t.status] ?? t.status}</span>}
       <div className="references">
         {p.memories && t.status === "completed" && !!changes?.length &&
@@ -83,18 +145,27 @@ export function Message(p: Props) {
               : changes.length === 1 ? {save:"기억 저장됨",update:"기억 정정됨",forget:"기억 삭제됨"}[changes[0]]
               : "기억 " + changes.length + "건 변경됨"} · 관리
           </button>}
+        {!p.readOnly && !!gaps?.length && <details className="context-sources">
+          <summary>첨부 {gaps.length}개에 전달되지 않은 원문 또는 추출 제한이 있습니다</summary>
+          {gaps.map(g => <div key={g.source}>
+            <strong>{p.files.get(g.source)?.name ?? "첨부파일"} · {g.version}판</strong>
+            {g.total ? " · 본문 "+g.provided+"/"+g.total+"개 구간 전달" : " · 추출된 본문 없음"}
+            {g.status!=="extracted" && " · 원본 확인 필요"}
+            {!!g.missing.length && <div>미전달 구간 예시 {g.missing.map(([a,b])=>a===b?a:a+"–"+b).join(", ")}</div>}
+          </div>)}
+        </details>}
         {!p.readOnly && !!context.size && <details className="context-sources">
           <summary>답변에 제공한 이전 자료 {context.size}건</summary>
           {t.refs.map((r,i)=>context.has(i+1) && <button className="ref" key={i} onClick={()=>p.source(i)}>
-            <strong>S{i+1}</strong> · {r.title}
+            <strong>S{i+1}</strong> · {referenceLabel(r,p.files.get(r.source))}
           </button>)}
         </details>}
         {t.refs.map((r,i) => ((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location === "web") &&
           <button className="ref" key={i} title={r.title + " · " + r.location} onClick={() => p.source(i)}>
-            <strong>S{i+1}</strong><span> · {r.title} · {r.location}</span>
+            <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
           </button>)}
       </div>
-      <div className="actions">
+      {full ? <div className="actions">
         {answer && <>
           <button title="원문 복사" aria-label={p.copied ? "복사됨" : "원문 복사"}
             onClick={() => p.copy(answer)}><Icon name={p.copied ? "check" : "copy"} size={17}/>{p.copied && "복사됨"}</button>
@@ -105,11 +176,9 @@ export function Message(p: Props) {
         {!p.readOnly && <button title="재생성" aria-label="재생성" disabled={p.blocked} onClick={() => p.fork(true)}>
           <Icon name="refresh" size={17}/>
         </button>}
-        {answer && t.status === "completed" && !p.readOnly && <button disabled={p.blocked || !p.canRefer} title="이 답변을 다음 질문에서 참조"
-          onClick={p.target}><Icon name="quote" size={15}/>답변 참조</button>}
         {preview && <button onClick={() => p.showText(preview)}>GFM 원문 보기</button>}
         {p.documentActions}
-      </div>
+      </div> : <div className="earlier-actions" aria-hidden="true"/>}
     </article>
   );
 }

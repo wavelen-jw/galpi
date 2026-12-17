@@ -74,3 +74,79 @@ export function verifyFallback(copy:NonNullable<ReturnType<typeof documentFallba
     cursor++;
   }
 }
+
+// A rejected ordinary Markdown preview may still fit the SDK's simpler block
+// styles. Never send HTML, hidden link destinations or deleted text as facts.
+type Spec = import("onedit-ai-host-sdk").HostDocumentSpec;
+type Node = ReturnType<typeof reader.parse>["children"][number];
+function inline(n:Node):string {
+  if(n.type==="text" || n.type==="inlineCode")return n.value;
+  if(n.type==="break")return "\n";
+  if(["paragraph","heading","tableCell","strong","emphasis"].includes(n.type) && "children" in n)
+    return n.children.map(inline).join("");
+  throw Error("INVALID_SPEC");
+}
+
+export function basicReport(source:string):Spec {
+  // Keep numeric ranges and dotted dates literal. Otherwise GFM may turn
+  // two ranges into a deletion, or a date after a bullet into nested lists.
+  source=source.replace(/(?<=\d)~(?=\d)/g,"\\~")
+    .replace(/^( *)([-*+] +)(\d{4})\.(?= +\d{1,2}\.)/gm,"$1$2$3\\.");
+  const blocks:Spec["blocks"]=[];
+  const paragraph=(text:string)=>blocks.push({kind:"paragraph",styleId:"body",text});
+  function append(n:Node) {
+    if(n.type==="heading") {
+      blocks.push({kind:"heading",styleId:blocks.length?"subtitle":"title",text:inline(n)});
+    } else if(n.type==="paragraph") {
+      for(const line of inline(n).split("\n"))paragraph(line.trim());
+    } else if(n.type==="thematicBreak" && n.position) {
+      paragraph(source.slice(n.position.start.offset,n.position.end.offset));
+    } else if(n.type==="list") {
+      for(const item of n.children) {
+        if(item.checked!=null || !item.position || item.children[0]?.type!=="paragraph")throw Error("INVALID_SPEC");
+        const label=source.slice(item.position.start.offset,item.children[0].position?.start.offset);
+        if(!/^(?:[-*+]|\d+[.)]) +$/.test(label))throw Error("INVALID_SPEC");
+        paragraph(label+inline(item.children[0]).replace(/\n/g," "));
+        for(const sub of item.children.slice(1)) {
+          if(sub.type!=="list")throw Error("INVALID_SPEC");
+          append(sub);
+        }
+      }
+    } else if(n.type==="table") {
+      const rows=n.children.map(r=>r.children.map(inline));
+      if(rows.some(r=>r.length!==rows[0].length))throw Error("INVALID_SPEC");
+      blocks.push({kind:"table",styleId:"table",rows});
+    } else throw Error("INVALID_SPEC");
+  }
+  for(const n of reader.parse(source).children)append(n);
+  if(!blocks.some(b=>b.kind==="table"))throw Error("INVALID_SPEC");
+  return {templateId:"public-report",templateVersion:"1",blocks};
+}
+
+export function verifyBasic(spec:Spec, blocks:Prepared["blocks"]) {
+  if(spec.blocks.length!==blocks.length || spec.blocks.some((b,i)=>{
+    const out=blocks[i];
+    if(b.kind==="table" && "rows" in b)
+      return out.kind!=="table" || !("rows" in out) || JSON.stringify(b.rows)!==JSON.stringify(out.rows);
+    if(b.kind==="heading" && b.styleId==="subtitle" && out.kind==="paragraph" && out.text==="□ "+b.text)return false;
+    return !("text" in b) || out.kind!=="paragraph" || b.text!==out.text;
+  }))throw Error("editor_preview_changed");
+}
+
+
+// Preserve the header/value association if the editor rejects the table
+// layout too. Every row remains visible for review. No automatic commit.
+export function rowsAsText(spec:Spec):Spec {
+  const blocks:Spec["blocks"]=[];
+  for(const b of spec.blocks) {
+    if(b.kind!=="table"){blocks.push(b);continue;}
+    if(!("rows" in b) || b.rows.length<2)throw Error("INVALID_SPEC");
+    const [head,...rows]=b.rows;
+    if(head.some(s=>!s.trim()) || new Set(head).size!==head.length)throw Error("INVALID_SPEC");
+    for(const row of rows) {
+      const text=row.map((value,i)=>head[i]+"  "+value).join("  |  ");
+      blocks.push({kind:"paragraph",styleId:"body",text:text.trimEnd()});
+    }
+  }
+  return {...spec,blocks};
+}

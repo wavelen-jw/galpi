@@ -44,7 +44,7 @@ class Model:
 
 
 LUNA = Model("luna", "GPT-6 Luna", "OpenAI", Luna.key, scoped_writing=True, public_web=True)
-SOLAR = Model("solar", "Solar Mini 4.5", "Upstage", "comparison/solar-mini-4-5-261203/")
+SOLAR = Model("solar", "Solar Mini 4.5", "Upstage", "comparison/solar-mini-4-5-261203/", scoped_writing=True)
 DEFAULTS = (LUNA, SOLAR)
 
 

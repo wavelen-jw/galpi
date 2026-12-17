@@ -411,36 +411,40 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
         add([(k,) for score, k in sorted(scores, reverse=True)[:60]])
         body_order = [k for score, k in sorted(body_scores, reverse=True)[:60]]
     primary = sorted(candidates, key=candidates.__getitem__, reverse=True)
-    # An exact phrase may be a short source lookup. Retain the hybrid ordering of ties.
+    # Exact phrases can only promote existing candidates. Never scan the rest
+    # of the library for a tie-break, or disturb the hybrid order within ties.
+    # SQLite otherwise picks the owner index first and iterates the JSON
+    # array for every block. Drive both joins from the small ranked ID list.
     if len(words) > 1 and primary:
         exact = {
             r[0]
             for r in db.execute(
-                "select b.id from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1"
+                """select b.id from json_each(?) k cross join blocks b on b.id=k.value
+                   cross join sources s on s.id=b.source where s.owner=? and s.approved=1"""
                 + clause
                 + " and instr(lower(b.body),lower(?))>0",
-                (owner, *scope, query.strip()),
+                (dump(primary), owner, *scope, query.strip()),
             )
         }
         primary.sort(key=lambda k: k not in exact)
     first = primary[:8]
     more = [k for k in body_order if k not in first][:8]
     order = list(dict.fromkeys(first + more + primary[8:] + body_order))
-    passages = [
-        passage_row(
-            db.execute(
-                "select s.name,b.source,b.n,b.loc,b.body,b.structure from blocks b join sources s on s.id=b.source where b.id=?",
-                (k,),
-            ).fetchone(),
-            include_structure=include_structure,
-            model_view=include_structure,
-        )
-        for k in order[:limit]
-    ]
-    if similarities is not None:
-        for k, passage in zip(order, passages):
-            if k in semantic:
-                similarities[passage["source"], passage["n"]] = semantic[k]
+    if not order:
+        return []
+    rows = db.execute(
+        """select s.name,b.source,b.n,b.loc,b.body,b.structure,b.id AS block_id
+           from json_each(?) k cross join blocks b on b.id=k.value cross join sources s on s.id=b.source
+           where s.owner=? and s.approved=1 order by k.key""",
+        (dump(order[:limit]), owner),
+    )
+    passages = []
+    for row in rows:
+        data = dict(row)
+        key = data.pop("block_id")
+        if similarities is not None and key in semantic:
+            similarities[data["source"], data["n"]] = semantic[key]
+        passages.append(passage_row(data, include_structure=include_structure, model_view=include_structure))
     return passages
 
 
@@ -583,7 +587,7 @@ def _text_spacing(raw, rows):
     return {"join": "\n", "before_block": gaps, "suffix": raw[pos:]}
 
 
-def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False):
+def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, select=None):
     """Keep originals addressable. Budget the serialised textual references in bytes."""
     s = db.execute(
         "select * from sources where id=? and owner=? and approved=1", (sid, owner)
@@ -654,16 +658,19 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False):
                 }
             )
         info["ranges"] = previews
-        # Divide the remaining bytes among ranges so early long passages cannot crowd out the end.
-        selected = []
-        for section in previews:
-            allowance = max(0, (text_budget - len(dump(previews).encode())) // groups)
-            for b in rows[section["start"] - 1 : section["end"]]:
-                weight = len(dump(b).encode()) + 18
-                if weight > allowance:
-                    break
-                selected.append(b)
-                allowance -= weight
+        if select:
+            selected = select(rows, previews, text_budget, name=s["name"])
+        else:
+            # Divide the remaining bytes among ranges so early long passages cannot crowd out the end.
+            selected = []
+            for section in previews:
+                allowance = max(0, (text_budget - len(dump(previews).encode())) // groups)
+                for b in rows[section["start"] - 1 : section["end"]]:
+                    weight = len(dump(b).encode()) + 18
+                    if weight > allowance:
+                        break
+                    selected.append(b)
+                    allowance -= weight
         info["passages"] = selected
     if ext in {".pptx", ".docx", ".hwpx"} and s["status"] in {"extracted", "partial"}:
         # Only bounded raster media. No external relationships or embedded programs.

@@ -79,7 +79,7 @@ def _digest(kept, originals, room, target):
         for name, role, text in (("question", "user", question), ("answer", "assistant_draft", answer)):
             if not text or (frame and name not in frame.shortened):
                 continue
-            offset = len(getattr(frame, name)) if frame else 0
+            offset = frame.shortened[name]["omitted"][0] if frame else 0
             item[role], matched = _excerpt(source, name, text, offset, terms)
             relevant |= matched
         if "user" in item or "assistant_draft" in item:

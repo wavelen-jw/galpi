@@ -107,6 +107,8 @@ class Run:
                     else:
                         self.answer += value
                         await self.emit("delta", value)
+                elif event == "phase" and value == "thinking":
+                    await self.emit("phase", "thinking")
                 elif event == "tool":
                     await self.emit("tool", value)
         if result is None:

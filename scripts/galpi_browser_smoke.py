@@ -48,16 +48,22 @@ def run(root, browser):
     issues = []
     faults = set()
     sends = []
+    increments = []
+    visits = []
     with TestClient(site, base_url=SITE) as client:
 
         def dispatch(route):
             req = route.request
             u = urlsplit(req.url)
+            visits.append((req.method,u.path))
             if u.scheme + "://" + u.netloc not in (SITE, EDITOR):
                 issues.append("unexpected origin")
                 return route.abort()
             if u.path.endswith("/chats") and u.query and "search" in faults:
                 faults.remove("search")
+                return route.fulfill(status=503, body="{}")
+            if u.path.endswith("/files") and req.method == "POST" and "upload" in faults:
+                faults.remove("upload")
                 return route.fulfill(status=503, body="{}")
             client.cookies.clear()
             headers = {
@@ -80,6 +86,8 @@ def run(root, browser):
             if "set-cookie" in response:
                 response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
             body = res.content
+            if "/chats/" in u.path and u.query.startswith("after="):
+                increments.append(res.json())
             if u.path.endswith("/send"):
                 sends.append(u.path)
                 if "drop" in faults:
@@ -115,6 +123,34 @@ def run(root, browser):
         password = p.locator("#issued-password").input_value()
         btn(p, "보관했어요. 시작하기").click()
         expect(p.locator("#chat-sidebar .identity")).to_have_text(name)
+        btn(p,"내 파일").click()
+        expect(p.locator(".files-empty")).to_be_visible()
+        expect(p.locator(".workspace-field")).to_be_hidden()
+        p.keyboard.press("Escape")
+        expect(p.frame_locator("iframe").locator("#pages")).to_be_attached(timeout=60000)
+        expect(p.locator("iframe")).to_be_hidden()
+        assert not any(m=="POST" and url.endswith("/chats") for m,url in visits)
+        btn(p,"온편집 열기").click()
+        expect(p.locator("iframe")).to_be_visible()
+        expect(p.locator(".editor-placeholder")).to_have_count(0)
+        expect(btn(p,"저장")).to_be_enabled()
+        expect(p.locator("#chat-sidebar")).to_be_visible()
+        expect(p.locator(".editor-status")).not_to_contain_text("실패")
+        assert visits.count(("GET","/ai/editor/"))==1
+        btn(p,"온편집 숨기기").click()
+        expect(p.locator("#chat-sidebar")).to_be_visible()
+        btn(p,"온편집 열기").click()
+        blank=p.frame_locator("iframe").locator("#pages svg").first
+        blank.click(position={"x":140,"y":130},force=True)
+        p.keyboard.type("Galpi memo")
+        expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
+        assert "Galpi" in "".join(blank.locator("text").all_text_contents())
+        expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+        btn(p,"저장").click()
+        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
+        btn(p,"문서 작업").click()
+        btn(p,"문서 닫기").click()
+        print("PASS private preload, no idle chat, reuse, blank editor and persistent sidebar",flush=True)
         combo = p.get_by_role("combobox", name="대화 모델")
         combo.select_option("luna")
         luna.replies = [DOC]
@@ -144,13 +180,16 @@ def run(root, browser):
         expect(p.locator(".edit-compare.after p")).to_have_text(
             "토요일 두 시 책방 모임"
         )
+        assert len(increments)==1 and len(increments[0]["turns"])==1
+        assert increments[0]["turns"][0]["parent"]==increments[0]["after"]
+        expect(p.locator("article")).to_have_count(2)
         btn(p, "선택 부분에 적용").click()
         expect(p.locator(".editor-status")).to_contain_text("수정했습니다")
         btn(p, "저장").click()
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         btn(p, "문서 작업").click()
         btn(p, "문서 닫기").click()
-        expect(p.locator("iframe")).to_have_count(0)
+        expect(p.locator("iframe:visible")).to_have_count(0)
         p.locator(".doc-card").first.click()
         btn(p, "승인하고 열기").click()
         expect(p.locator(".editor-status")).to_contain_text("열었습니다")
@@ -160,7 +199,48 @@ def run(root, browser):
         print("PASS signup, switch, editor preview, apply, save and reopen", flush=True)
         btn(p, "문서 작업").click()
         btn(p, "문서 닫기").click()
-        expect(p.locator("iframe")).to_have_count(0)
+        expect(p.locator("iframe:visible")).to_have_count(0)
+        before_library = len(visits)
+        btn(p,"내 파일").click()
+        expect(p.locator("#library .data-row").first).to_contain_text(".hwpx")
+        library = p.locator("#library")
+        assert library.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert not any(path.endswith(("/account/library", "/api/memories")) for _, path in visits[before_library:])
+        expect(library.locator(".file-inspector")).to_have_count(0)
+        details = library.locator(".file-entry summary.icon-btn").first
+        details.click()
+        expect(library.locator(".file-inspector").first).to_be_visible()
+        expect(library.locator(".account-index").first).to_contain_text("개 구간")
+        details.click()
+        latest = library.get_by_role("checkbox", name="최신 판본만")
+        latest.check()
+        expect(library.get_by_role("status")).to_contain_text("최신 파일")
+        expect(library.locator(".file-line").first).to_be_visible()
+        latest.uncheck()
+        library.get_by_role("searchbox").fill("missing-test-528")
+        btn(p, "전체 파일 보기").click()
+        expect(library.locator(".file-line").first).to_be_visible()
+        btn(p,"대화에 첨부").first.click()
+        expect(p.locator(".uploads")).to_contain_text(".hwpx")
+        btn(p,"제외").first.click()
+        expect(btn(p,"답변 참조")).to_have_count(0)
+        btn(p,"새 섹션").click()
+        p.get_by_placeholder("섹션 이름").fill("독서회")
+        btn(p,"만들기").click()
+        expect(btn(p,"독서회")).to_be_visible()
+        row=p.locator(".thread-item[data-anchor]").filter(has_text="독서 모임").first
+        row.locator(".row-pin").click()
+        expect(row).to_have_attribute("data-group","pinned")
+        row.hover()
+        row.locator(".row-more").click()
+        btn(p,"섹션으로 이동").click()
+        p.locator("dialog .move-to").filter(has_text="독서회").click()
+        expect(p.locator(".section-threads .chat-row")).to_contain_text("독서 모임")
+        btn(p,"독서회").click()
+        expect(p.locator(".section-threads")).to_have_count(0)
+        btn(p,"독서회").click()
+        expect(p.locator(".section-threads .chat-row")).to_be_visible()
+        print("PASS library reuse, pin, section move and fold",flush=True)
         faults.add("drop")
         before = len(sends)
         solar.replies = ["연결 복구 시험 완료"]
@@ -182,6 +262,20 @@ def run(root, browser):
         print("PASS interrupted stream recovered without replay, search retry", flush=True)
         p.keyboard.press("Escape")
         btn(p, "새 대화").click()
+        faults.add("upload")
+        offset = len(visits)
+        p.locator('input[type=file][multiple]').first.set_input_files([
+            {"name": f"note{i}.txt", "mimeType":"text/plain", "buffer":f"local {i}".encode()}
+            for i in range(9)
+        ])
+        expect(btn(p,"제외")).to_have_count(8)
+        btn(p,"다시 시도").click()
+        expect(btn(p,"제외")).to_have_count(9)
+        assert sum(m=="POST" and u.endswith("/files") for m,u in visits[offset:])==10
+        for _ in range(9):
+            btn(p,"제외").first.click()
+        expect(p.locator(".uploads")).to_have_count(0)
+        print("PASS incremental turn and nine uploads with single failure retry",flush=True)
         combo.select_option("solar")
         original = "파도마을 강좌는 10월 개강으로 결정했어."
         solar.replies = [change(original, kind="adopt"), "결정을 기록했어요."]
@@ -202,6 +296,7 @@ def run(root, browser):
         expect(phone.locator("#chat-sidebar .identity")).to_have_text(name)
         phone.locator("#chat-sidebar .identity").click()
         expect(phone.locator(".context-menu .account-email")).to_have_text(EMAIL)
+        expect(btn(phone,"사용 안내")).to_have_count(0)
         assert name not in str(luna.inputs) and name not in str(solar.inputs)
         print("PASS required signup name, signed-in desktop and mobile identity, no automatic model disclosure")
         btn(phone, "개인화").click()
@@ -229,6 +324,24 @@ def run(root, browser):
         switch.click()
         expect(switch).not_to_be_checked()
         assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        phone.keyboard.press("Escape")
+        btn(phone, "대화 목록").click()
+        btn(phone, "내 파일").click()
+        library = phone.locator("#library")
+        saved_file = library.locator(".file-entry").filter(has_text=".hwpx").first
+        expect(saved_file).to_be_visible()
+        assert library.evaluate("el => el.scrollWidth <= el.clientWidth")
+        details = saved_file.locator("summary.icon-btn")
+        details.click()
+        expect(saved_file.locator(".file-inspector")).to_be_visible()
+        expect(btn(phone, "원본 다운로드").first).to_be_visible()
+        details.click()
+        phone.keyboard.press("Escape")
+        btn(phone, "온편집 열기").click()
+        expect(phone.locator("iframe")).to_be_visible()
+        expect(btn(phone, "저장")).to_be_enabled()
+        btn(phone, "대화로 돌아가기").click()
+        expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
         assert not issues, issues
         print("PASS mobile login and personalization")
 

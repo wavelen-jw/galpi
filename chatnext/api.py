@@ -188,15 +188,14 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 "select * from chats where owner=? order by updated desc,rowid desc",
                 (o,),
             )
-            return [
-                dict(r)
-                for r in rows
-                if q.casefold() in r["title"].casefold()
-                or any(
-                    q.casefold() in (t["question"] + " " + t["answer"]).casefold()
-                    for t in store.history(db, o, r["head"])
-                )
-            ]
+            ordered = [dict(r) for r in rows]
+            if not q:
+                return ordered
+            needle = q.casefold()
+            titles = {r["id"] for r in ordered if needle in r["title"].casefold()}
+            heads = [r["head"] for r in ordered if r["id"] not in titles and r["head"]]
+            matched = store.matching_heads(db, o, heads, needle)
+            return [r for r in ordered if r["id"] in titles or r["head"] in matched]
 
     @app.post("/api/chats")
     def new(o: Annotated[str, authenticated]):
@@ -210,10 +209,19 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"id": cid}
 
     @app.get("/api/chats/{cid}")
-    def chat(cid: str, o: Annotated[str, authenticated]):
+    def chat(cid: str, o: Annotated[str, authenticated], after: str | None = None):
         with store.db() as db:
             c = one(db, "chats", cid, o)
-            turns = store.history(db, o, c["head"])
+            # Only the direct successor of the known, completed branch is
+            # incremental. A stale cursor gets the usual authoritative snapshot.
+            child = None
+            if after and c["head"]:
+                child = db.execute(
+                    """select t.* from turns t join turns p on p.id=t.parent and p.owner=t.owner
+                       where t.owner=? and t.id=? and p.id=? and p.status='completed'
+                       and t.status!='running'""", (o, c["head"], after)
+                ).fetchone()
+            turns = [dict(child)] if child else store.history(db, o, c["head"])
             models = getattr(app.state, "turn_models", None)
             for t in turns:
                 if models is not None:
@@ -221,7 +229,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 t["refs"] = json.loads(t["refs"])
                 t["attachments"] = json.loads(t["attachments"])
                 t["receipts"] = json.loads(t["receipts"])
-            return dict(c) | {"turns": turns}
+            result = dict(c) | {"turns": turns}
+            if child:
+                result["after"] = after
+            return result
 
     @app.delete("/api/chats/{cid}")
     async def erase_chat(cid: str, o: Annotated[str, authenticated]):
@@ -266,13 +277,21 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if not m["active"] or not m["confirmed"]:
                     raise HTTPException(404, "reference_unavailable")
             elif r["source"].startswith("D"):
-                access = one(db, "sources", r["source"], o)["approved"]
+                doc = one(db, "sources", r["source"], o)
+                access = doc["approved"]
                 if not access and not (
                     access is None and hasattr(app.state, "turn_models")
                     and any(r["source"] in json.loads(p["attachments"])
                             for p in store.history(db, o, tid) if p["epoch"] == epoch)
                 ):
                     raise HTTPException(404, "reference_unavailable")
+                if work and r["location"] != "file":
+                    # Resolve the exact cited block here. The old client fetched
+                    # every preceding page just to locate a single paragraph.
+                    matches = db.execute("select body from blocks where source=? and loc=? limit 2",
+                                         (r["source"], r["location"])).fetchall()
+                    if len(matches) == 1:
+                        return r | {"version": doc["version"], "excerpt": matches[0][0]}
             elif r["source"].startswith("T"):
                 origin = one(db, "turns", r["source"], o)
                 if db.execute(
@@ -355,6 +374,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(400, "web_requires_fresh_public_context")
         with store.db() as db:
             db.execute("begin immediate")
+            # Account-only first send. A rejected turn rolls back the chat too.
+            create = cid == "new" and common and not preview
+            if create:
+                if p.parent or p.target:
+                    raise HTTPException(409, "refresh_chat")
+                cid = uid("C")
+                db.execute("insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now()))
             c = one(db, "chats", cid, o)
             if c["head"] != p.parent or (
                 p.parent and one(db, "turns", p.parent, o)["status"] == "running"
@@ -483,7 +509,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return StreamingResponse(
             stream(),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
+                     **({"X-Galpi-Chat": cid} if create else {})},
         )
 
     # Register exactly one request schema. The preview cannot opt into direct uploads.

@@ -383,3 +383,22 @@ def test_large_history_recovery_is_branch_scoped(env):
         p.inputs[-1]
     )
     assert "unavailable" in p.inputs[-1][-1]["output"]
+
+
+def test_incremental_chat_requires_an_owned_direct_successor(env):
+    c, _, store = env
+    cid = chat(c)
+    path = "/api/chats/" + cid
+    run(c, cid, "first")
+    prior = c.get(path).json()
+    run(c, cid, "next")
+    full = c.get(path).json()
+    inc = c.get(path, params={"after": prior["head"]}).json()
+    assert inc == full | {"after": prior["head"], "turns": full["turns"][-1:]}
+    assert prior["turns"] + inc["turns"] == full["turns"]
+    for other in (full["head"], "missing", ""):
+        assert c.get(path, params={"after": other}).json() == full
+    run(c, cid, "later")
+    assert c.get(path, params={"after": prior["head"]}).json() == c.get(path).json()
+    c.headers["Authorization"] = "Bearer " + store.identity("B")
+    assert c.get(path, params={"after": full["head"]}).status_code == 404

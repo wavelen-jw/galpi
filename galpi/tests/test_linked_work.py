@@ -32,7 +32,9 @@ def test_distinct_chats_approved_draft_new_decision_and_source(browsers, site, s
     one, two = site.models if start == LUNA else reversed(site.models)
     other = browsers()
     register(other, SECOND)
-    outsider = upload(other, start, "별마루 쉼터 운영계획 다른 계정 9917", "other.txt")
+    outsider_marker = "다른계정자료표식9917"
+    unrelated_marker = "관계없는대화표식7192"
+    outsider = upload(other, start, f"별마루 쉼터 운영계획 {outsider_marker}", "other.txt")
     assert other.put(start+f"/files/{outsider}/permission", json={"enabled": True}).is_success
     a = _thread(pc, start)
     b = _thread(phone, finish)
@@ -52,7 +54,7 @@ def test_distinct_chats_approved_draft_new_decision_and_source(browsers, site, s
     irrelevant = upload(pc, start, "푸른동 쉼터 운영계획 협력기관은 미술관", "unrelated.txt")
     for key in (original, irrelevant):
         assert pc.put(start+f"/files/{key}/permission", json={"enabled": True}).is_success
-    say(pc, _thread(pc, start), first, "푸른동 쉼터 운영계획 보강, 관계없는 표식 7192")
+    say(pc, _thread(pc, start), first, f"푸른동 쉼터 운영계획 보강, {unrelated_marker}")
     query = "지난번 별마루 쉼터 운영계획에서 이용자 안내를 보강해 줘"
     path = _thread(phone, finish)
     answer = say(phone, path, second, query)
@@ -62,7 +64,8 @@ def test_distinct_chats_approved_draft_new_decision_and_source(browsers, site, s
     assert {"adopt", "exclude"} <= {r.get("confirmed_action", {}).get("action") for r in records}
     for expected in ("6월 14일", "시설팀", "안내 인력이 적음", "작은도서관"):
         assert expected in str(records)
-    assert all(s not in str(records) for s in ("7192", "9917", irrelevant, "미술관"))
+    # Bare digit sequences can also appear in randomly generated source IDs.
+    assert all(s not in str(records) for s in (outsider_marker, unrelated_marker, outsider, irrelevant, "미술관"))
     assert two.inputs[-1][-1]["content"][-1]["text"] == query
     row = phone.get(path).json()["turns"][-1]
     nums = row["receipts"][-1]["contextReferences"]

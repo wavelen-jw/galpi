@@ -32,7 +32,13 @@ def plan(store, db, s, data):
     if kind=='open' and 'resume' in data:
         from . import checkpoints
         return checkpoints.plan(db,s,data,p,out)
-    if kind=='create':
+    if kind=='create' and data.get("blank") is True:
+        exact(data, "sessionId binding kind blank")
+        check(s.connected and not (s.active or s.incoming or s.draft or s.review or s.permit)
+              and s.current["hostVersion"]=="local", "editor_empty_required", 409)
+        title="새 문서"
+        p["blank"]=True
+    elif kind=='create':
         p['turn']=ident(data['turn'])
         text=answer(store,db,s,p['turn'])
         check(len(text.encode())<=524288,"editor_too_long",413)
@@ -214,7 +220,10 @@ def review(store, db, s, data):
         if kind=='create':
             check('prepareDocument' in s.observed and preview['replaceDirty'] is False
                   and preview['destination']==d['destination'])
-            check(digest(answer(store,db,s,d['turn']).encode())==d['hash'])
+            if d.get("blank"):
+                check(not s.active and s.current["hostVersion"]=="local" and d["turn"] is None)
+            else:
+                check(digest(answer(store,db,s,d['turn']).encode())==d['hash'])
             subject=ident(preview['candidateId'])
             parts=[subject,s.current,sha(preview['bytesHash']),d['destination'],
                    False,expiry,preview['layout'],preview['warnings']]

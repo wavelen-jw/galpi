@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { test } from "node:test";
 
 const files=await build({entryPoints:["web/documentMarkdown.ts"],platform:"node",format:"esm",bundle:true,write:false});
-const {documentFallback: project, verifyFallback: verify} =
+const {documentFallback: project, verifyFallback: verify, basicReport, verifyBasic, rowsAsText} =
   await import("data:text/javascript;base64,"+Buffer.from(files.outputFiles[0].contents).toString("base64"));
 const p=text=>({kind:"paragraph",text});
 const table="| 구분 | 단계 |\n|---|---|\n| **자료** | 계획 > 확정 |";
@@ -56,4 +56,36 @@ test("missing, reordered, duplicated and table-only matches cannot validate",()=
 });
 test("UTF-8 document limit is rechecked after expansion",()=>{
   assert.throws(()=>project("가".repeat(174760)+"\n\n-----"),/editor_too_long/);
+});
+
+test("table fallback preserves visible cells, dates and subitems in order",()=>{
+  const raw="# 일정\n\n- 2028. 1. 4. 점검\n  - 담당자 확인\n\n○ 4~8일\n○ 11~19일\n\n"+table;
+  const spec=basicReport(raw);
+  assert.deepEqual(spec.blocks.slice(0,-1).map(b=>b.text),["일정","- 2028. 1. 4. 점검","- 담당자 확인","○ 4~8일","○ 11~19일"]);
+  assert.deepEqual(spec.blocks.at(-1).rows,[["구분","단계"],["자료","계획 > 확정"]]);
+  const preview=spec.blocks.map(b=>b.text ? p(b.text) : {kind:"table",rows:b.rows});
+  verifyBasic(spec,preview);
+  assert.throws(()=>verifyBasic(spec,preview.slice(1)));
+  assert.throws(()=>verifyBasic(spec,preview.toReversed()));
+  const alt=rowsAsText(spec);
+  assert.equal(alt.blocks.at(-1).text,"구분  자료  |  단계  계획 > 확정");
+  verifyBasic(alt,alt.blocks.map(b=>p(b.text)));
+  const changed=structuredClone(preview);
+  changed.at(-1).rows[1][1]="확정";
+  assert.throws(()=>verifyBasic(spec,changed));
+});
+
+test("basic preview rejects ambiguous and unsupported input",()=>{
+  for(const raw of ["~~삭제~~","[문구](https://example.com)","<div>코드</div>","- [ ] 확인","![사진](a.png)","    hidden()"])
+    assert.throws(()=>basicReport(raw+"\n\n"+table));
+  assert.throws(()=>basicReport("단일 문장"));
+  assert.throws(()=>rowsAsText(basicReport(table.replace("단계","구분"))));
+});
+
+test("only a subtitle may acquire Onedit’s heading marker",()=>{
+  const spec=basicReport("# 제목\n\n## 일정\n\n보존\n\n"+table);
+  const preview=[p("제목"),p("□ 일정"),p("보존"),{kind:"table",rows:spec.blocks.at(-1).rows}];
+  verifyBasic(spec,preview);
+  assert.throws(()=>verifyBasic(spec,preview.with(2,p("□ 보존"))));
+  assert.throws(()=>verifyBasic(spec,preview.with(1,p("□ 변경"))));
 });

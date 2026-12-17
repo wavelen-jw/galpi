@@ -12,13 +12,22 @@ from chatnext.store import digest, dump
 from chatnext.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import features
+from . import search_web
 from . import personal as memory
 from .continuity import fit
 from .skills import registered
-from .packing import refill
+from .packing import refill, select_passages
+from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup
-from .writing.profiles import POLICY_FORMAT
+from .writing.profiles import POLICY_FORMAT, policy_format
+
+
+_UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batches remaining "
+           "blocks of current attachments across files. Follow next_read for gaps. "
+           "Disclose incomplete coverage.")
+_COMPLETE = (" All extracted text blocks of the current attachments are already present. "
+             "Use the supplied passages and their refs directly.")
 
 
 def menu(web, personal, collections):
@@ -60,13 +69,59 @@ def menu(web, personal, collections):
 
 class Access(tools.Access):
     public_only = False
+    gateway = False
     writing = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.changes = []
+        self.known_reads = {}
+        self.pending_read = None
+
+    def accept_result(self, item):
+        # Called after both tool and aggregate wire limits. Never claim that
+        # rejected output, a preview, or a result from another turn was seen.
+        result = json.loads(item["output"])
+        if reading := getattr(self.evidence, "reading", None):
+            reading.record(result)
+        if self.pending_read and isinstance(result, dict) and result.get("passages"):
+            self.known_reads[self.pending_read] = (
+                result["edition"], result["blocks"], [p["ref"] for p in result["passages"]])
+        self.pending_read = None
+
+    def _provided_range(self, sid, start, count):
+        # A differently sized subrange can already be visible in this turn.
+        # Never infer coverage from requested length (wire limits may trim it).
+        if start < 1 or not 1 <= count <= 30:
+            return None
+        for (source, first, _), (edition, total, refs) in self.known_reads.items():
+            end = min(start + count, total + 1)
+            if source != sid or not first <= start < end <= first + len(refs):
+                continue
+            with self.evidence.store.db() as db:
+                self.guard(db)
+                if self.evidence._doc(db, sid)["edition"] != edition:
+                    return None
+            value: dict = dict(source=sid, start=start, edition=edition, already_provided=True,
+                         refs=refs[start-first:end-first])
+            if end <= total:
+                value["next_read"] = dict(source=sid, start=end, count=min(count, total-end+1))
+            return value
+        return None
 
     async def _use(self, name, args):
+        self.pending_read = None
+        if name == "search_web" and self.gateway:
+            with self.evidence.store.db() as db:
+                self.guard(db)
+            result = await search_web.lookup(args, self.until - time.monotonic())
+            with self.evidence.store.db() as db:
+                self.guard(db)
+            if result.get("results"):
+                self.public_only = True
+                for hit in result["results"]:
+                    hit["ref"] = self.evidence.cite(hit["url"], "web", hit["title"])
+            return result
         if self.public_only:
             raise PermissionError
         if name == "personal_memory":
@@ -89,6 +144,8 @@ class Access(tools.Access):
                 self.guard(db)
             return read(context, args)
         if self.params.web:
+            if self.gateway:
+                raise PermissionError
             return await super()._use(name, args)
         if name not in ("search_in", "search", "read", "related"):
             raise PermissionError
@@ -122,6 +179,17 @@ class Access(tools.Access):
             self.guard(db)
         left = self.until - time.monotonic()
         if name == "read":
+            if isinstance(args, dict) and set(args) == {"source", "start", "count"}:
+                source = args["source"]
+                if isinstance(source, str) and source != "unread" and all(
+                        type(args[k]) is int for k in ("start", "count")):
+                    sid = self.evidence._address(source)
+                    if sid.startswith("D") and "@" not in sid and (
+                            sid == source or self.evidence.refs[int(source[1:])-1]["location"] == "file"):
+                        key = (sid, args["start"], args["count"])
+                        if provided := self._provided_range(*key):
+                            return provided
+                        self.pending_read = key
             return await self._read("_page", args, False, left)
         if name == "related":
             return await self._read(name, args, False, left)
@@ -186,7 +254,7 @@ class Run(engine.Run):
     fit = staticmethod(fit)
 
     def __init__(self, *args, skills=()):
-        self.local_menu = None
+        self.native_web = False
         self.writing = None
         self.drafting = False
         self.weekly_excerpts = None
@@ -214,22 +282,30 @@ class Run(engine.Run):
                     reader = tools.available(False, False)[1]
                     available.append(reader)
                 reader["description"] += " For this working copy use source 'working', start = F number."
-            # Public lookup is an option on the first eligible plain-text call
-            # only. No history, file list, profile or editor data goes with it.
-            if (getattr(self.store, "auto_tools", False) and model and model.public_web
-                    and not (web or doc or self.row["parent"] or self.row["workspace"]
-                             or self.params.files or self.params.target)
-                    and not (set(collections or ()) - {"conversations"})):
-                self.local_menu = available
-                return [*available, {"type": "web_search"}]
+            if not web and json.loads(self.row["attachments"]):
+                for tool in available:
+                    if tool.get("name") == "read":
+                        tool["description"] += (
+                            _UNREAD + " Distinguish cited file facts, user decisions and "
+                            "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
+            if web or (getattr(self.store, "auto_tools", False) and model):
+                if search_web.configured():
+                    # The legacy web-only mode must also stay inside the gateway.
+                    return [search_web.TOOL] if web else [*available, search_web.TOOL]
+                if not web and model and model.public_web:
+                    self.native_web = True
+                    return [*available, {"type": "web_search"}]
             return available
 
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
         self.access.writing = self.writing
+        self.access.gateway = search_web.TOOL in self.tools
         if self.writing and self.writing.methods:
             # Leave room for one actual method plus the call/result envelopes.
             self.tool_reserve = self.writing.reserve
         self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
+        from .recall import terms
+        self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
         context = getattr(self.params, "onedit", None)
         self.form = context if context and context.get("mode") in ("form", "working") else None
         if self.form:
@@ -249,16 +325,22 @@ class Run(engine.Run):
             # One turn only, before the existing budget fit. Never replay selection handles.
             from .onedit.context import document_frame
             frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
+        if self.writing and not context:
+            self.writing.annotate(frames)
         return frames
 
     def request_tools(self, items):
-        if self.local_menu is None:
-            return self.tools
-        # Check the effective input as well as admission. Once the model
-        # chooses a local lookup it cannot send its results to a web tool.
-        if items == [{"role": "user", "content": [{"type": "input_text", "text": self.row["question"]}]}]:
-            return self.tools
-        return [] if self.access.public_only else self.local_menu
+        # Local evidence can precede a web search, never the reverse.
+        if self.access.public_only:
+            return [search_web.TOOL] if self.access.gateway else []
+        menu = self.tools
+        reading = getattr(self.evidence, "reading", None)
+        if reading and reading.docs and not reading.summary():
+            menu = [dict(tool, description=tool["description"].replace(_UNREAD, _COMPLETE))
+                    if tool.get("name") == "read" else tool for tool in menu]
+        if self.writing and self.writing.delivered:
+            menu = self.writing.remaining(menu)
+        return menu
 
     async def measure(self, items, caps, bound):
         if caps.exact_count:
@@ -305,7 +387,7 @@ class Run(engine.Run):
                 if item.get("type") == "function_call_output":
                     self.form["_known"].update(self.form["_pages"].pop(item["output"], ()))
         result = await self._attempt(items, final, cap, count, **options)
-        if self.local_menu is not None and any(x["type"] == "web_search_call" for x in result["output"]):
+        if self.native_web and any(x["type"] == "web_search_call" for x in result["output"]):
             # Native web output must never trigger a read of local data in
             # the same turn, even if both requests arrive in one response.
             self.access.public_only = True
@@ -359,6 +441,10 @@ class Run(engine.Run):
             self.emit = send
 
     def save(self, kind, items):
+        if kind == "input" and items:
+            self.evidence.reading = Reading(items[-1], self.evidence.current_files)
+        if kind == "tool" and items:
+            self.access.accept_result(items[0])
         if kind == "input" and items and getattr(self.store, "common", False):
             from .recall import receipt
             self.context_refs = receipt(items[-1])
@@ -376,19 +462,22 @@ class Run(engine.Run):
         draft = self.answer
         # Same model. Only the explicit request and the completed draft, no
         # second retrieval, provider reasoning items or replayed attachments.
+        instructions = policy_format(draft)
         items = [
             dict(role="user", content=[dict(type="input_text", text=self.row["question"])]),
             dict(role="assistant", content=draft),
-            dict(role="user", content=[dict(type="input_text", text=POLICY_FORMAT)]),
+            dict(role="user", content=[dict(type="input_text", text=instructions)]),
         ]
         info = dict(operation="policy_format", draftSha256=digest(draft.encode()),
-                    draftChars=len(draft), result="not_started")
+                    draftChars=len(draft), instructionsSha256=digest(instructions.encode()),
+                    result="not_started")
         self.receipts.append(info)
         self.status, self.error = "incomplete", "policy_format_unavailable"
         caps, _, _ = policy(self.provider)
         cap = caps.output
         available = min(self.remaining, caps.window) - cap
-        if available <= 0 or time.monotonic() >= self.deadline:
+        now = time.monotonic()
+        if available <= 0 or now >= self.deadline:
             info["result"] = "budget"
             return
         try:
@@ -396,6 +485,18 @@ class Run(engine.Run):
             if size > available:
                 info["result"] = "budget"
                 return
+            # A long first pass can consume nearly the full turn. Reserve at
+            # most one normal window for the already selected, tool-free pass.
+            # No additional tokens, calls, tool access or revival of timed-out work.
+            now = time.monotonic()
+            if now >= self.deadline or (self.timer and self.timer.expired()):
+                info["result"] = "budget"
+                return
+            extra = min(now + engine.TURN_SECONDS, self.started + 2 * engine.TURN_SECONDS) - self.deadline
+            if extra > 0 and self.timer and (scheduled := self.timer.when()) is not None:
+                self.timer.reschedule(scheduled + extra)
+                self.deadline += extra
+                info["format_extension_ms"] = round(extra * 1000)
             await self.emit("phase", "policy_format")
             self.answer = ""
             result = await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
@@ -483,6 +584,9 @@ class Run(engine.Run):
             self.receipts[-1]["learningOff"] = True
         if getattr(self, "context_refs", None) and self.receipts:
             self.receipts[-1]["contextReferences"] = self.context_refs
+        reading = getattr(self.evidence, "reading", None)
+        if reading and self.receipts and (missing := reading.summary()):
+            self.receipts[-1]["attachmentGaps"] = missing
         from .shared import inherit_turn
         inherit_turn(db, self)
         memory.commit(self, db)
@@ -522,7 +626,7 @@ class Run(engine.Run):
                     if self.weekly_excerpts:
                         receipt[field] = dict(receipt[field], initialExcerpts=self.weekly_excerpts)
         if self.status == "completed" and self.receipts and self.writing:
-            self.writing.record(self.receipts)
+            self.writing.record(self.receipts, self.answer)
         if self.form:
             from .onedit.form_skill import finalize
             if self.status == "completed":

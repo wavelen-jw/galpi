@@ -388,7 +388,7 @@ def test_auto_tools_visible_legacy_answers_and_correction(site):
             "approve":True,key:True}).status_code==400
 
 
-def test_auto_public_web_only_for_plain_first_luna_question(site):
+def test_auto_public_web_available_throughout_luna_chat(site):
     from galpi.tests.test_application import action,result
     c=site
     login(c)
@@ -400,18 +400,18 @@ def test_auto_public_web_only_for_plain_first_luna_question(site):
     luna.replies=[action("read","t",source=old,start=1,count=1),"지난 대화"]
     send(c,path,"지난달 자료 채팅 내용을 찾아 줘",**opts)
     assert 'web_search' in seen[-2] and 'search' in seen[-2] and 'LOCAL_SECRET' not in str(luna.inputs[-2])
-    assert 'web_search' not in seen[-1] and 'LOCAL_SECRET' in str(result(luna,'t'))
+    assert 'web_search' in seen[-1] and 'LOCAL_SECRET' in str(result(luna,'t'))
     send(c,path,"이어서",**opts)
-    assert 'web_search' not in seen[-1]
+    assert 'web_search' in seen[-1]
     send(c,_thread(c),"새 질문",workspace="other",**opts)
-    assert 'web_search' not in seen[-1]
+    assert 'web_search' in seen[-1]
     send(c,_thread(c,SOLAR),"새 질문",model="solar",auto_tools=True)
     assert 'web_search' not in other[-1]
     doc=c.post(LUNA+'/files',headers={'x-filename':'notice.txt'},content=b'FILE_PRIVATE').json()['id']
     send(c,_thread(c),"첨부",files=[doc],use_attached=True,**opts)
-    assert 'web_search' not in seen[-1] and 'FILE_PRIVATE' in str(luna.inputs[-1])
+    assert 'web_search' in seen[-1] and 'FILE_PRIVATE' in str(luna.inputs[-1])
     send(c,_thread(c),"자료함",**opts)
-    assert 'web_search' not in seen[-1] and 'notice.txt' in str(luna.inputs[-1])
+    assert 'web_search' in seen[-1] and 'notice.txt' in str(luna.inputs[-1])
 
 
 def test_automatic_web_cannot_request_private_data(site):
@@ -574,3 +574,71 @@ def test_sidebar_isolation_conflict_and_revocation(site):
     site.cookies.update(first)
     assert site.get(url).status_code==401
     assert site.post(url,json=dict(op,version=1)).status_code==401
+
+
+@pytest.mark.parametrize("base,model,index", [(LUNA,"luna",0), (SOLAR,"solar",1)])
+def test_search_gateway_in_chat(site, monkeypatch, base, model, index):
+    import httpx
+    from galpi.tests.test_application import action, result
+
+    login(site)
+    provider = site.models[index]
+    seen = _menus(provider)
+    requests = []
+
+    def gateway(request):
+        requests.append(request)
+        return httpx.Response(200, json={"results":[
+            {"url":"javascript:alert(1)", "title":"bad", "snippet":"bad"},
+            {"url":"https://example.org/news","title":"발표","snippet":"공개된 날짜는 12월 5일"},
+        ]})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(gateway), **kw))
+    monkeypatch.setenv("GALPI_WEB_SEARCH_URL","https://search.test/news")
+    monkeypatch.setenv("GALPI_WEB_SEARCH_TOKEN","synthetic-key")
+    path = _thread(site,base)
+    send(site,path,"PRIVATE_CONTEXT",model=model,auto_tools=True)
+    assert not requests
+    provider.replies=[action("search_web","q",query="공개 발표"),
+                      action("read","blocked",source="private",start=1,count=1),
+                      action("search_web","more",query="공개 정정 공고"),"12월 5일 [S1]"]
+    turn = send(site,path,"공개된 날짜도 찾아 줘",model=model,auto_tools=True)
+    assert "search_web" in seen[-4] and "web_search" not in seen[-4]
+    assert seen[-3:] == [["search_web"]]*3 and "error" in result(provider,"blocked")
+    request, follow = requests
+    assert json.loads(follow.content) == {"query":"공개 정정 공고","limit":5}
+    assert str(request.url) == "https://search.test/news" and request.method == "POST"
+    assert request.headers["authorization"] == "Bearer synthetic-key"
+    assert json.loads(request.content) == {"query":"공개 발표","limit":5}
+    assert "synthetic-key" not in str(provider.inputs)
+    hit, = result(provider,"q")["results"]
+    assert hit["ref"] == "S1" and "12월 5일" in hit["snippet"]
+    assert site.get(path).json()["turns"][-1]["refs"][0]["source"] == hit["url"]
+    assert site.get(base+"/turns/"+turn+"/references/1").json()["source"] == hit["url"]
+    send(site,path,"다음 질문",model=model,auto_tools=True)
+    assert "search_web" in seen[-1] and "search" in seen[-1]
+
+
+def test_web_gateway_error_no_fallback(site, monkeypatch):
+    import httpx
+    from galpi.tests.test_application import action, result
+
+    login(site)
+    provider = site.models[0]
+    seen = _menus(provider)
+    urls = []
+
+    def redirect(request):
+        urls.append(str(request.url))
+        return httpx.Response(302, headers={"Location":"https://example.org/other"})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(redirect), **kw))
+    monkeypatch.setenv("GALPI_WEB_SEARCH_URL","https://search.test/")
+    provider.replies=[action("search_web","bad",query="q",url="https://example.org/"),
+                      action("search_web","retry",query="뉴스"),"검색 불가"]
+    send(site,_thread(site),"검색",model="luna",auto_tools=True)
+    assert urls == ["https://search.test/"]
+    assert result(provider,"bad")["error"] and result(provider,"retry")["error"] == "web_search_unavailable"
+    assert all("web_search" not in tools for tools in seen)

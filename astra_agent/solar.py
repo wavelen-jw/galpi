@@ -358,6 +358,9 @@ class _Provider:
                                 text.append(content)
                                 yield "delta", content
                             if delta.get("reasoning"):
+                                # Only the onset is public. Provider reasoning stays bound to its call.
+                                if not reasoning_fragments and not text:
+                                    yield "phase", "thinking"
                                 reasoning_fragments.append(delta["reasoning"])
                             for part in delta.get("tool_calls") or []:
                                 c = calls.setdefault(part["index"], {

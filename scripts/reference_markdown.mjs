@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fencedMarkdown, referenceMarkdown } from "../web/referenceMarkdown.ts";
+import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "../web/referenceMarkdown.ts";
 
 function widget(fallbackMarkdown, content, kind = "writing") {
   return "\uE212" + JSON.stringify({
@@ -23,3 +23,10 @@ assert.equal(fencedMarkdown("~~~gfm\n" + table + "\n~~~"), table);
 assert.equal(fencedMarkdown("설명\n\n```markdown\n" + heading + "\n```"), null);
 assert.equal(fencedMarkdown("```js\nfunction example() {}\n```"), null);
 assert.equal(fencedMarkdown("```markdown\n# 첫 문서\n```\n\n다른 설명\n\n```js\nexample()\n```"), null);
+
+const raw = "□ **시설**\n○ **(일정)** 토요일\n  - 오전 개방\n○ **(장소)** 광장\n\n" + table;
+const separated = raw.replaceAll("\n○", "\n\n○").replace("\n  -", "\n\n  -");
+assert.equal(reportParagraphs(raw), separated);
+assert.equal(reportParagraphs(separated), separated);
+assert.equal(reportParagraphs("~~~\n"+raw+"\n~~~"), "~~~\n"+raw+"\n~~~");
+assert.equal(referenceMarkdown(raw), raw);

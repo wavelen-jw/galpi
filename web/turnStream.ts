@@ -1,3 +1,5 @@
+import type { WorkingEdit } from "./onedit";
+
 // One request, one turn. A dropped stream is reconciled by GET, never by replaying POST.
 export class StreamInterrupted extends Error {}
 
@@ -47,9 +49,9 @@ const notices: Record<string, string> = {
   token_budget: "이번 요청의 처리 한도에 도달했습니다. 작업을 나누어 요청하세요.",
   max_output_tokens: "답변 길이 한도에 도달했습니다. 이어서 작성을 요청하세요.",
   source_recovery_budget: "원문을 모두 읽지 못했습니다. 필요한 자료나 범위를 좁혀 주세요.",
-  permissions_changed: "자료 접근 설정이 바뀌었습니다. 내 자료에서 권한을 확인하세요.",
+  permissions_changed: "자료 접근 설정이 바뀌었습니다. 내 파일에서 권한을 확인하세요.",
   memory_changed: "기억이 변경되어 응답을 중단했습니다. 변경 내용을 확인하고 다시 요청하세요.",
-  EmbeddingError: "자료 색인에 문제가 생겼습니다. 내 자료에서 색인 상태를 확인하세요.",
+  EmbeddingError: "자료 색인에 문제가 생겼습니다. 내 파일에서 색인 상태를 확인하세요.",
 };
 
 export function responseNotice(reason: string) {
@@ -58,4 +60,98 @@ export function responseNotice(reason: string) {
        "events_after_end"].includes(reason))
     return "모델 응답을 끝까지 받지 못했습니다. 저장된 내용을 확인하고 필요하면 재생성하세요.";
   return "답변을 완료하지 못했습니다. 대화 기록을 확인한 뒤 다시 요청하세요.";
+}
+
+const toolLabel:Record<string,string>={
+  search:"관련 자료 검색 중", search_in:"문서 안에서 검색 중", read:"원문 읽는 중",
+  related:"연관 자료 확인 중", web_search_call:"공개 웹 검색 중", search_web:"웹 검색 중", mcp_call:"연결 자료 조회 중",
+  writing_method:"작성법 확인 중", memory:"기억 확인 중", calculate:"계산 중",
+};
+
+type SavedReply = {
+  turn:string; status:string; error?:string; documentProposal?:WorkingEdit["target"];
+  receipts?:{operation?:string}[];
+};
+
+// Emit the first visible text immediately. Buffer only later fragments in a
+// burst, and never let a pending timer leak into a retry or a different send.
+export async function readReply(body:ReadableStream<Uint8Array>, view:{
+  start:(turn:string)=>void;
+  progress:(label:string)=>void;
+  text:(value:string | ((old:string)=>string))=>void;
+}):Promise<SavedReply> {
+  let fragment="", writing="";
+  let timer:ReturnType<typeof setTimeout> | undefined;
+  function flush() {
+    clearTimeout(timer);
+    timer=undefined;
+    const chunk=fragment;
+    fragment="";
+    if (chunk) view.text(old=>old+chunk);
+  }
+  try {
+    for await (const {type,value} of turnEvents(body)) {
+      switch(type) {
+        case "start":
+          view.start(value);
+          view.progress("요청 확인 중");
+          break;
+        case "tool":
+          view.progress(toolLabel[value] ?? "도구 사용 중");
+          break;
+        case "phase":
+          if (value==="policy_content") writing="기획보고서 · 1/2 논리 구성과 초안 작성 중";
+          if (value==="policy_format") writing="기획보고서 · 2/2 구성과 서식 정리 중";
+          view.progress(writing || "생각 중");
+          break;
+        case "retry":
+          flush();
+          view.text(value);
+          view.progress(writing || "답변 다시 생성 중");
+          break;
+        case "delta":
+          if (timer===undefined) {
+            view.progress(writing || "답변 작성 중");
+            view.text(old=>old+value);
+            timer=setTimeout(flush,60);
+          } else fragment+=value;
+          break;
+        case "done":
+          flush();
+          view.progress("대화 저장 확인 중");
+          return value;
+      }
+    }
+    throw new StreamInterrupted();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function postTurn(
+  url: string, auth: Record<string,string>,
+  payload: {text:string; files:string[]; onedit?:unknown; [key:string]:unknown},
+  options: {preview:boolean; common:boolean},
+) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {...auth, "Content-Type":"application/json"},
+    body: JSON.stringify(payload),
+  });
+  if (options.preview && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
+  if (!res.ok || !res.body) {
+    const failure=await res.json().catch(()=>({}));
+    if (failure.detail==="connected_source_unavailable") throw Error("현재 모델에서 이 자료의 외부 연결을 사용할 수 없습니다. 원래 모델과 업무를 확인하세요.");
+    if (failure.detail==="previous_private") throw Error("이전 자료의 전송 범위가 다릅니다. 내 파일에서 두 모델의 공동 사용을 허용하거나 원래 모델을 선택하세요.");
+    if (failure.detail==="target_unavailable") throw Error("참조할 답변을 사용할 수 없습니다. 현재 대화에서 다시 선택하세요.");
+    if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 내 파일에서 해당 판본의 연결을 확인하세요.");
+    if(payload.onedit) {
+      if(typeof failure.detail==="string" && /^(editor_|form_)/.test(failure.detail))throw Error(failure.detail);
+    }
+    if (failure.detail==="refresh_chat" && options.common) throw Error("다른 기기에서 대화가 바뀌어 전송을 멈췄습니다. 최신 답변을 확인하고 다시 보내세요.");
+    if (res.status === 409) throw Error("대화가 변경됐습니다. 목록에서 다시 열어 주세요.");
+    if (res.status === 403) throw Error("자료와 메시지 전송 권한을 확인해 주세요.");
+    throw Error("전송할 수 없습니다 (" + res.status + "). 입력 내용과 대화 설정을 확인해 주세요.");
+  }
+  return {headers:res.headers, body:res.body};
 }

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
-import { Brand, Icon, Modal, Popover } from "./ui";
+import { Brand, Icon, Modal, Popover, useAction } from "./ui";
 import type { Chat, Demo, Example, Me } from "./chatTypes";
 
 // Preserve published group IDs, order and #example= links across frontend builds.
@@ -34,7 +34,7 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
   settings: (page:"library"|"memories") => void;
-  close: () => void; mobile: boolean; help: () => void; search:()=>void;
+  close: () => void; mobile: boolean; search:()=>void;
   dark:boolean; theme:()=>void;
   listState:"loading"|"ready"|"failed"; reload:()=>void;
   navigation: Navigation; change:(op: Change) => void; remove:(chat:Chat)=>void;
@@ -137,7 +137,16 @@ function useReorder(commit:Props["change"],enabled:boolean) {
   return {row,handle,container};
 }
 
-export function Sidebar(p:Props) {
+export function Sidebar(p: Props) {
+  return <SidebarView {...p}
+    logout={useAction(p.logout)} unlock={useAction(p.unlock)} lock={useAction(p.lock)}
+    show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
+    settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
+    theme={useAction(p.theme)} reload={useAction(p.reload)}
+    change={useAction(p.change)} remove={useAction(p.remove)}/>;
+}
+
+const SidebarView = memo(function SidebarView(p: Props) {
   const aside=useRef<HTMLElement>(null);
   const [menu, popup]=useState<Menu|null>(null);
   const [form, edit]=useState<Form|null>(null);
@@ -156,15 +165,13 @@ export function Sidebar(p:Props) {
     if(op.action==="move"||op.action==="unpin"){
       const dest=op.action==="move"?op.to:p.list.find(c=>c.id===op.id)?.project??"recent";
       reveal(dest);
-      if(dest!=="pinned" && dest!=="recent")reveal("projects");
     }
-    if(op.action==="addProject")reveal("projects");
     edit(null);
     p.change(op);
   }
   const dnd=useReorder(change,hosted && !p.blocked);
   useEffect(()=>{if(p.mobile) aside.current?.querySelector("button")?.focus();},[p.mobile]);
-  useEffect(()=>{const row=p.list.find(c=>c.id===p.visible);if(row){reveal(group(row));if(row.project)reveal("projects");}},[p.visible]);
+  useEffect(()=>{const row=p.list.find(c=>c.id===p.visible);if(row){reveal(group(row));}},[p.visible]);
 
   function option(e:React.MouseEvent<HTMLElement>,next:Menu){
     popup(menu?.anchor===e.currentTarget?null:next);
@@ -173,13 +180,11 @@ export function Sidebar(p:Props) {
     fold(prev=>{const n=new Set(prev);if(n.has(key))n.delete(key);else n.add(key);return n;});
   }
   function title(key:string,label:string){
-    return <div className="section-title" data-group={key==="projects"?undefined:key}>
+    return <div className="section-title" data-group={key}>
       <button aria-expanded={!folded.has(key)} onClick={()=>toggle(key)}>
         {label}<Icon name={folded.has(key)?"right":"down"} size={13}/>
       </button>
-      {key==="projects" ? <button className="icon-btn" aria-label="새 섹션" title="새 섹션"
-        disabled={p.blocked} onClick={()=>edit({type:"addProject"})}><Icon name="plus" size={16}/></button>
-        : manual.includes(key) && <button className="icon-btn" aria-label="최신순으로 복원" title="최신순으로 복원"
+      {manual.includes(key) && <button className="icon-btn" aria-label="최신순으로 복원" title="최신순으로 복원"
           disabled={p.blocked} onClick={()=>change({action:"resetOrder",id:key})}><Icon name="clock" size={15}/></button>}
     </div>;
   }
@@ -191,6 +196,8 @@ export function Sidebar(p:Props) {
         title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
         {c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
       </button>
+      {hosted && !c.pinned && <button className="icon-btn row-pin" aria-label={c.title+" 고정"} title="고정된 스레드로 이동"
+        disabled={p.blocked} onClick={()=>change({action:"move",id:c.id,to:"pinned"})}><Icon name="pin" size={16}/></button>}
       <button className="icon-btn row-more" aria-label={c.title+" 메뉴"} disabled={p.blocked} title="대화 관리"
         aria-expanded={menu?.type==="chat" && menu.row.id===c.id} {...dnd.handle(item)}
         onClick={e=>option(e,{type:"chat",anchor:e.currentTarget,row:c})}><Icon name="dots" size={17}/></button>
@@ -200,17 +207,17 @@ export function Sidebar(p:Props) {
     const item={id:f.id,project:true};
     const children=rows(f.id);
     return <div key={f.id} className="project">
-      <div className="thread-item folder" data-folder={f.id} data-group={f.id} {...dnd.row(item)}>
+      <div className="thread-item section-title" data-folder={f.id} data-group={f.id} {...dnd.row(item)}>
         <button className="chat-row" title={f.title} aria-expanded={!f.collapsed} disabled={p.blocked} onClick={()=>change({action:"collapseProject",id:f.id,collapsed:!f.collapsed})}>
-          <Icon name="folder" size={17}/><span>{f.title}</span><Icon name={f.collapsed?"right":"down"} size={14}/>
+          <span>{f.title}</span><Icon name={f.collapsed?"right":"down"} size={14}/>
         </button>
         <button className="icon-btn row-more" title="섹션 관리" aria-label={f.title+" 섹션 메뉴"}
           aria-expanded={menu?.type==="project"&&menu.row.id===f.id} disabled={p.blocked} {...dnd.handle(item)}
           onClick={e=>option(e,{type:"project",anchor:e.currentTarget,row:f})}><Icon name="dots" size={17}/></button>
       </div>
-      {!f.collapsed && <div className="in-project" data-group={f.id}>
+      {!f.collapsed && <div className="section-threads" data-group={f.id}>
         {children.map(row)}
-        {!children.length && <button className="chat-row project-new" disabled={p.blocked} onClick={()=>p.start(f)}>
+        {!children.length && <button className="thread-hint" disabled={p.blocked} onClick={()=>p.start(f)}>
           <Icon name="plus" size={14}/>새 대화 시작</button>}
       </div>}
     </div>;
@@ -230,12 +237,10 @@ export function Sidebar(p:Props) {
     if(m.type==="account")return <>
       {!p.demo.enabled && <>
         {p.demo.name && p.demo.email && <p className="account-email">{p.demo.email}</p>}
-        <button onClick={()=>p.settings("library")}><Icon name="folder"/>내 자료</button>
         <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
         <hr/>
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
-      <button onClick={p.help}><Icon name="book"/>사용 안내</button>
       {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>갈피 소개</a>}
       {!p.demo.enabled&&<><hr/><button disabled={p.blocked} onClick={p.logout}><Icon name="logout"/>로그아웃</button></>}
     </>;
@@ -285,6 +290,11 @@ export function Sidebar(p:Props) {
     </div>
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
+    {!p.demo.enabled && <div className="side-library">
+      <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>내 파일</button>
+      {hosted && <button className="side-item" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>
+        <Icon name="plus" size={18}/>새 섹션</button>}
+    </div>}
     <nav aria-label="대화 목록" {...dnd.container}>
       {!hosted && !!examples.length && <><h2>예시 대화</h2>{examples.map(c=>
         <button className="chat-row" key={c.id} onClick={()=>p.show(c)}><span>{exampleTitle(c)}</span></button>)}</>}
@@ -294,9 +304,7 @@ export function Sidebar(p:Props) {
         {title("pinned","고정된 스레드")}
         {!folded.has("pinned") && (rows("pinned").length ? rows("pinned").map(row) :
           <div className="thread-hint" data-group="pinned">대화를 여기로 끌어 고정하세요</div>)}
-        {title("projects","섹션")}
-        {!folded.has("projects") && (projects.length ? projects.map(project) :
-          <button className="thread-hint" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>섹션 만들기</button>)}
+        {projects.map(project)}
       </>}
       {title("recent","최근")}
       {!folded.has("recent") && (rows("recent").length ? rows("recent").map(row) :
@@ -347,4 +355,4 @@ export function Sidebar(p:Props) {
       </div>
     </Modal>}
   </aside>;
-}
+});

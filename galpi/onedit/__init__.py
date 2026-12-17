@@ -51,7 +51,8 @@ class Bridge(Policy):
             if turn_store is not None and getattr(turn_store,"common",False):
                 if not s.active:
                     raise HTTPException(409, "editor_changed")
-                turn_store.editor_origins.add(s.source or s.active.get("turn"))
+                if origin := s.source or s.active.get("turn"):
+                    turn_store.editor_origins.add(origin)
             if resolved["mode"] in ("ask", "edit"):
                 # Keep the pin local. Only the verified document data goes to the model.
                 if s.current is None:
@@ -84,7 +85,8 @@ class Bridge(Policy):
             exact(d, "")
             return writing.catalog()
         if name=='session':
-            return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False))
+            return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False),
+                            warm=d.get("preload") is True and d['chat'] == "")
         if name=='resume-list':
             return checkpoints.list_work(db,owner,d["chat"])
         if name=='list':
@@ -93,6 +95,15 @@ class Bridge(Policy):
                    ON s.id=l.source JOIN chats c ON c.id=l.chat WHERE s.owner=? AND c.owner=?
                    AND l.chat=? ORDER BY s.created DESC,s.rowid DESC""",(owner,owner,ident(d['chat'])))]
         s=self.get(db,d['sessionId'],owner)
+        if name == "bind-chat":
+            exact(d, "sessionId chat")
+            check(not s.chat and s.connected and s.current and not s.active)
+            cid = ident(d["chat"])
+            check(db.execute("SELECT 1 FROM chats WHERE owner=? AND id=?", (owner,cid)).fetchone(),
+                  "editor_access_changed")
+            s.chat = cid
+            return {"ok": True}
+        check(s.chat or name in ("close", "renew"))
         if name=='checkpoint-start':
             return checkpoints.attach(db,s,d)
         if name=='checkpoint-open':

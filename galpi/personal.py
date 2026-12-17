@@ -95,6 +95,10 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
                 choice = dict(side=side, related=frame.source)
                 if m.get("decision"):
                     choice["user_choice"] = m["action"]
+                    if m.get("reason"):
+                        choice["reason"] = m["reason"]
+                    if m.get("decision", {}).get("supersedes"):
+                        choice["supersedes"] = m["decision"]["supersedes"]
                 else:
                     choice["current_work_record"] = "user_statement"
                 if text.find(quote, start + 1) < 0:

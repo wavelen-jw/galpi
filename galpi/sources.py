@@ -1,4 +1,5 @@
 """Federated source discovery, exact reads and factual links for one authorized turn."""
+from collections.abc import Callable
 from copy import copy
 from datetime import datetime, timezone
 from heapq import nsmallest
@@ -11,6 +12,7 @@ from astra_agent.context import _cited_numbers
 from astra_agent.tools import Sources
 from chatnext.materials import _number_table_cell, document_format, model_passage
 from chatnext.runtime import limits
+from .reading import Reading
 from .skills import BUILTINS, Scope, active, collect, resolve
 
 
@@ -25,6 +27,8 @@ def timestamp(value):
 
 class Library(Sources):
     structured_documents = True
+    reading: Reading | None = None
+    select_passages: Callable | None = None
 
     def __init__(self, *args, skills=(), **kw):
         super().__init__(*args, **kw)
@@ -674,6 +678,8 @@ class Library(Sources):
         with self.store.db() as db:
             self._authorize(db)
         if name == "_page" and set(args)=={"source","start","count"}:
+            if args["source"] == "unread" and self.reading:
+                return self.reading.read(self, args, check)
             return self._page(args, check)
         if name=="search" and set(args)=={"query"}:
             return self.discover(args["query"], dense, check)

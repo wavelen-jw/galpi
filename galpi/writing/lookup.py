@@ -7,10 +7,10 @@ from chatnext.runtime import limits, schema
 from chatnext.store import digest, dump
 
 from . import builtin, catalog, PROFILES
-from .profiles import REVISION
+from .profiles import EDIT_SCOPE, POLICY_FOLLOWUP, REVISION
 
 
-def previous_key(store, row, target, methods):
+def previous_method(store, row, target, methods):
     """An explicit answer or an exact saved edition, never 'last skill in this chat'."""
     if not target:
         return None
@@ -25,7 +25,10 @@ def previous_key(store, row, target, methods):
                 key = used.get("key")
                 if (used.get("kind") == "builtin" and used.get("delivery") != "revision" and key in methods
                         and used.get("sha256") == methods[key]["sha256"]):
-                    return key
+                    return key, prior["answer"]
+                if (receipt.get("reportMethodSha256") and "policy-report" in methods
+                        and receipt["reportMethodSha256"] == methods["policy-report"]["sha256"]):
+                    return "policy-report", prior["answer"]
     return None
 
 
@@ -38,6 +41,8 @@ class Lookup:
         self.delivered = {}
         self.reserve = 0
         self.target = None
+        self.report_source = None
+        self.report_title = None
 
     def offer(self, store, row, target):
         self.target = target
@@ -50,18 +55,34 @@ class Lookup:
         self.reserve = 1024 + max(limits(dump(builtin(m, "auto", single_pass=True)[0])) for m in self.methods.values())
         props = {"method": {"type": "string", "enum": list(self.methods)}}
         if self.scoped:
-            description = ("새 문서 작성·유형 전환에 필요한 작성법을 결과물별로 선택합니다. "
+            description = ("작성할 문서의 작성법을 본문 작성 전에 선택합니다. 기획보고서를 새로 쓰거나 전체를 보강·재구성할 때는 policy-report의 document를 이용합니다. "
                            "일반 질의, 검토나 원문의 범위만 수정할 때는 보통 조회할 필요가 없습니다. ")
             props["scope"] = {"type": "string", "enum": ["document", "revision", "multiple"],
-                              "description": "전체 한 편, 일부 수정, 여러 문서 중 이번 요청 범위. 일부 수정은 공통 원칙만."}
+                              "description": "document는 신규·전면 보강·재구성 한 편, revision은 요약·국소 수정(수정 후 전문 반환 포함), multiple은 여러 문서."}
         else:
             description = ("문서 작성·수정에 필요한 작성법을 요청한 결과물별로 조회합니다. 일반 질문·검토에는 불필요합니다. "
                            "참고자료의 종류가 아닌 이번 결과물을 기준으로 선택합니다. ")
+        source = target or (row["parent"] if row else None)
+        previous, original = previous_method(store, row, source, self.methods) or (None, "")
+        if previous == "policy-report":
+            self.report_source = source
+            first = original.strip().partition("\n")[0].strip()
+            if first.startswith("## "):
+                self.report_title = first
+        elif source:
+            description += EDIT_SCOPE + " 이미 제공된 작성법과 원자료가 충분하면 다시 조회하지 않습니다. "
         description += " ".join(f"{k}({m['title']}): {m['description']}" for k, m in self.methods.items())
-        previous = previous_key(store, row, target, self.methods)
-        if previous:
+        if target and previous:
             description += f" 지정한 원문의 작성 이력은 {previous}입니다. 이번 요청이 우선입니다."
         return schema("writing_method", description, props)
+
+    def annotate(self, frames):
+        # Keep the convention with its admitted answer, never the current user message.
+        if self.report_source:
+            for frame in reversed(frames[:-1]):
+                if frame.source == self.report_source and frame.answer:
+                    frame.records.append(dict(report_style=POLICY_FOLLOWUP, source=frame.source))
+                    break
 
     def read(self, args):
         scope = None
@@ -110,7 +131,39 @@ class Lookup:
         # Only coalesce calls in the same batch. A truncated result may be retried.
         self.returned.clear()
 
-    def record(self, receipts):
+    def remaining(self, tools):
+        """Offer only undelivered methods, retaining other document types and tools."""
+        from copy import deepcopy
+        full = {k for k, proof in self.delivered.items() if proof.get("delivery") != "revision"}
+        menu = []
+        for tool in tools:
+            if tool.get("name") != "writing_method":
+                menu.append(tool)
+                continue
+            updated = deepcopy(tool)
+            props = updated["parameters"]["properties"]
+            keys = [k for k in props["method"]["enum"] if k not in full]
+            if not keys:
+                continue
+            props["method"]["enum"] = keys
+            if "scope" in props:
+                props["scope"]["enum"] = ["document", "multiple"]
+            updated["description"] = "이미 받은 작성법은 그대로 사용합니다. 다른 결과물이 필요할 때만 선택합니다. " + " ".join(
+                f"{k}({self.methods[k]['title']})" for k in keys)
+            menu.append(updated)
+        return menu
+
+    def record(self, receipts, answer):
+        # A full copy after a local edit keeps the source's presentation, not
+        # a fictitious skill call. Never apply it to a snippet or other method.
+        revision = (self.delivered.keys() == {"policy-report"}
+                    and self.delivered["policy-report"].get("delivery") == "revision")
+        if (self.report_title and not self.failed and (not self.delivered or revision)
+                and answer.strip().partition("\n")[0].strip() == self.report_title
+                and "\n### " in answer and "\n○ " in answer):
+            from ..onedit.context import REPORT_STYLE
+            receipts[-1].update(presentation=REPORT_STYLE, reportMethodSha256=self.methods["policy-report"]["sha256"])
+
         if self.delivered:
             methods = list(self.delivered.values())
             if len(methods) == 1:

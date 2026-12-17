@@ -261,8 +261,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .report-page-fit.attention b { color:var(--bad); }
 .report-fit { display:flex; flex-wrap:wrap; gap:3px 12px; align-items:center; justify-content:space-between; color:var(--strong); padding:10px 14px; background:var(--tint); border-radius:10px; font-size:14px; }
 .report-fit span { color:var(--sub); font-size:12px; }
-.report-fit.attention, .draft-paper p.report-long { color:var(--bad); background:color-mix(in srgb,var(--bad) 7%,var(--canvas)); }
-.draft-paper p.report-long { padding:8px; border-left:3px solid var(--bad); }
+.report-fit.attention { color:var(--bad); background:color-mix(in srgb,var(--bad) 7%,var(--canvas)); }
 .report-count { display:inline-block; margin-left:8px; font-size:13px; line-height:1.6; font-weight:600; color:inherit; text-decoration:underline; text-underline-offset:3px; }
 .report-notes,.report-help { font-size:13px; line-height:1.6; color:var(--sub); margin:10px 0; overflow-wrap:anywhere; }
 .report-notes summary { cursor:pointer; padding:4px 0; }

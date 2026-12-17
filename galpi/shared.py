@@ -245,40 +245,60 @@ def register_upload(db, owner, sid, name):
     db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,prev[0] if prev else sid))
 
 
+def _matching_files(db, owner, query):
+    """Intersect per-file hits. Different terms can occur in different blocks."""
+    terms = dict.fromkeys(query.split())
+    matches = None
+    # Use indexed terms to narrow the more expensive short-word scans first.
+    for term in sorted(terms, key=lambda t: len(t) < 3):
+        if len(term) >= 3:
+            rows = db.execute(
+                """SELECT id FROM sources WHERE owner=? AND
+                   (instr(lower(name),lower(?)) OR id IN
+                   (SELECT b.source FROM idx JOIN blocks b ON b.id=idx.rowid WHERE idx MATCH ?))""",
+                (owner, term, '"' + term.replace('"', '""') + '"'),
+            )
+        else:
+            # Trigram FTS cannot answer short queries. Probe only this owner's
+            # remaining files, stopping at the first matching block per file.
+            rows = db.execute(
+                """SELECT s.id FROM sources s WHERE s.owner=:owner
+                   AND (:matches IS NULL OR s.id IN (SELECT value FROM json_each(:matches)))
+                   AND (instr(lower(s.name),lower(:term)) OR EXISTS (
+                       SELECT 1 FROM blocks b WHERE b.source=s.id
+                       AND instr(lower(b.body),lower(:term))))""",
+                dict(owner=owner, matches=None if matches is None else json.dumps(list(matches)), term=term),
+            )
+        keys = {r[0] for r in rows}
+        matches = keys if matches is None else matches & keys
+        if not matches:
+            break
+    return matches
+
+
 def catalog(db, owner, query):
-    """Interactive local file finder. Only consult the index on opening the library."""
+    """Keep version families complete, but count blocks only for matching files."""
     from chatnext.embeddings import contract
     if not isinstance(owner, Member):
         raise HTTPException(404)
-    c=contract()
-    terms=tuple(dict.fromkeys(query.strip().split()))
-    matches=None
-    for term in terms:
-        # FTS5 trigram has no postings for one- or two-character terms.
-        if len(term)>=3:
-            statement = """SELECT id FROM sources WHERE owner=? AND
-                (instr(lower(name),lower(?)) OR id IN
-                (SELECT b.source FROM idx JOIN blocks b ON b.id=idx.rowid WHERE idx MATCH ?))"""
-            value='"'+term.replace('"','""')+'"'
-        else:
-            statement = """SELECT id FROM sources WHERE owner=? AND
-                (instr(lower(name),lower(?)) OR id IN
-                (SELECT b.source FROM blocks b WHERE instr(lower(b.body),lower(?))))"""
-            value=term
-        rows=db.execute(statement, (owner,term,value))
-        keys={r[0] for r in rows}
-        matches=keys if matches is None else matches & keys
-        if not matches:
-            return []
-    rows=db.execute("""WITH versions AS (
+    c = contract()
+    matches = _matching_files(db, owner, query)
+    if matches is not None and not matches:
+        return []
+    rows = db.execute("""WITH versions AS (
       SELECT s.id,s.name,s.version,e.series,e.origin,o.model,
        first_value(s.id) OVER (PARTITION BY coalesce(e.series,s.name)
                ORDER BY s.version DESC,s.rowid DESC) AS newest,
        count(*) OVER (PARTITION BY coalesce(e.series,s.name)) AS editions
       FROM sources s LEFT JOIN galpi_editions e ON e.source=s.id
       LEFT JOIN galpi_originals o ON o.owner=s.owner AND o.record=s.id
-      WHERE s.owner=?)
-      SELECT v.id,v.newest,v.editions,v.origin,v.model,count(b.id) AS total,
-         coalesce(sum(b.vec_contract=? AND length(b.vec)=? AND ?>0),0) AS ready
-      FROM versions v LEFT JOIN blocks b ON b.source=v.id GROUP BY v.id""",(owner,c.key,c.dim*8,c.dim))
-    return [dict(r) for r in rows if matches is None or r['id'] in matches]
+      WHERE s.owner=:owner)
+      SELECT v.id,v.newest,v.editions,v.origin,v.model,
+        (SELECT count(*) FROM blocks b WHERE b.source=v.id) AS total,
+        CASE WHEN :size>0 THEN (SELECT count(*) FROM blocks b WHERE b.source=v.id
+                            AND b.vec_contract=:contract AND length(b.vec)=:size) ELSE 0 END AS ready
+      FROM versions v
+      WHERE :matches IS NULL OR v.id IN (SELECT value FROM json_each(:matches))
+      ORDER BY v.id""", dict(owner=owner, size=c.dim*8, contract=c.key,
+                              matches=None if matches is None else json.dumps(list(matches))))
+    return [dict(r) for r in rows]

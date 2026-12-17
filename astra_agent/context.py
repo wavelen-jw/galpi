@@ -66,7 +66,8 @@ def _add_files(frame, row, evidence, db, native, room, native_pdf=True):
     ids = json.loads(row["attachments"])
     for sid in ids:
         info, media = attachment(evidence.store, db, evidence.owner, sid, 160_000 // len(ids),
-                                 model_view=evidence.structured_documents)
+                                 model_view=evidence.structured_documents,
+                                 select=getattr(evidence, "select_passages", None))
         info["ref"] = evidence.cite(sid, "file", info["name"])
         for part in info.get("passages", []):
             part["ref"] = evidence.cite(sid, part.pop("loc"), info["name"])

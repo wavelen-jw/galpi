@@ -132,6 +132,8 @@ def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, d
             rows[key].update(used=set(), skip=True)
             return
         separate = bool(question and question != r["question"])
+        if len(words) >= 3:
+            rows[key]["matches"] = _matched(words, question or r["question"])
         scores[key] = max(_score(words, question or r["question"]), _score(words, "" if separate else r["answer"] or ""),
                           *(scores.get(s, 0) for s in sources))
         if vector is not None and not separate:
@@ -156,6 +158,47 @@ def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, d
         if m["source"] in rows:
             scores[m["source"]] = max(scores[m["source"]], _score(words, m["body"]))
     return rows, offsets
+
+
+def _matched(words, text):
+    lowered = text.casefold()
+    return frozenset(w for w in words if w in lowered)
+
+
+def _focus(words, ranks, rows, files, hits, previous):
+    """Keep distinctive qualifiers in close lexical ties. Never narrow explicit search.
+
+    A shared long phrase can outweigh a short name. Prefer the more specific
+    user/file match over a strict subset. Leave independent matches, semantic
+    matches and references the user is continuing available as before.
+    """
+    if len(words) < 3:
+        return set()
+    matches = {}
+    for key in ranks:
+        if key in files:
+            matches[key] = max([_matched(words, files[key]["name"]),
+                                *(_matched(words, hit[-1]["body"]) for hit in hits[key])], key=len)
+        elif key in rows:
+            matches[key] = rows[key].get("matches", frozenset())
+    # A qualifier preceding two common terms distinguishes near-duplicate
+    # topics. Extra instructions at the end do not identify a different job.
+    patterns = set()
+    patterns_full = set(matches.values())
+    for group in patterns_full:
+        for a, b, c in zip(words, words[1:], words[2:]):
+            if {a, b, c} <= group:
+                patterns.add((a, b, c))
+    dropped = set()
+    for key, group in matches.items():
+        if key in previous or len(group) < 2:
+            continue
+        if any(a not in group and {b, c} <= group and group | {a} in patterns_full
+               for a, b, c in patterns):
+            dropped.add(key)
+    for key in dropped:
+        ranks.pop(key)
+    return dropped
 
 
 def _rank(scores, dense, past, previous):
@@ -307,6 +350,8 @@ def _files(ev, db, words, rows, selected, files, ranks, hits):
         data: dict = dict(source=key, title=f["name"], version=f["version"], linked=key in linked,
                           confirmed_applied=key in applied, latest_available=latest[f["series"] or key] == key,
                           passages=[])
+        if f["series"]:
+            data["latest_source"] = latest[f["series"]]
         if f["turn"]:
             data["edition"] = "editor_save"
         for b in (rows_for_file or excerpt(db, key, 1, 2, model_view=True))[:2]:
@@ -359,9 +404,16 @@ def project(ev, db, row, provider, frames):
     files, scores, dense, hits = _documents(ev, db, words, vector)
     rows, offsets = _matches(ev, db, row, frames, words, past, choices, vector, files, scores, dense)
     ranks = _rank(scores, dense, past, previous)
+    weaker = _focus(words, ranks, rows, files, hits, previous)
     recent = past and not ranks and not any(len(w) >= 3 for w in words)
     paths = _linked_paths(rows, ranks, {f.source for f in frames}, recent, files)
     ids = {k for path, _ in paths for k in path if not rows[k].get("skip")}
+    if ids:
+        # Only the explicit user correction marker on this admitted path,
+        # never provider items or other descendants of an earlier branch.
+        for key, in db.execute("""SELECT DISTINCT turn FROM items WHERE kind='correction'
+                                  AND turn IN (SELECT value FROM json_each(?))""", (dump(list(ids)),)):
+            rows[key]["correction"] = True
     selected, superseded = _chosen(db, ev.owner, choices, ids)
     caps = policy(provider)[0]
     # A separate ceiling for optional inputs. Existing fitting still reserves
@@ -387,7 +439,8 @@ def project(ev, db, row, provider, frames):
                     confirmed_action=m.get("decision"), updated=m["updated"],
                     _address=(m["id"], "record", "사용자 결정" if m.get("decision") else "저장한 기억"))):
             reserved.add(m["id"])
-    normal = profile(ev, db, row, provider, frames, memories=[m for m in memories if m["id"] not in reserved],
+    normal = profile(ev, db, row, provider, frames, memories=[m for m in memories if m["id"] not in reserved
+                                        and (not m.get("decision") or m.get("source") not in weaker or m["source"] in ids)],
                      query_vector=vector)
     # Round-robin across selected conversations. An earlier reply is a draft
     # even if the user explicitly approved one of its paragraphs.
@@ -400,6 +453,9 @@ def project(ev, db, row, provider, frames):
         if anchor not in ids:
             anchor = path[-1]
         order.extend([path[-1], anchor])
+        # Follow explicit changes on the same path even after a long series
+        # of later edits. No assistant prose is promoted to a decision.
+        order.extend(k for k in reversed(path) if rows[k].get("correction"))
         drafts.extend([anchor, path[-1]])
     ordered = sorted((rows[k] for k in ids), key=lambda r: r["seq"])
     order.extend(r["id"] for r in reversed(ordered))
@@ -435,6 +491,8 @@ def project(ev, db, row, provider, frames):
     for data in result:
         if (turn := data.get("turn")) in seq:
             data["thread"] = seq[turn][0]
+            if data.get("role") == "user" and rows[turn].get("correction"):
+                data["user_marked_correction"] = True
             if superseded.get(turn) in reserved:
                 mid = superseded[turn]
                 data["superseded_decision_by" if mid in decisions else "superseded_record_by"] = mid
@@ -447,7 +505,9 @@ def project(ev, db, row, provider, frames):
     return normal + [dict(related_work=result, provenance=(
         "Prior originals in time order. User corrections and decisions supersede conflicting earlier "
         "drafts or file content for that work unless a historical version is requested. "
-        "A prior answer or saved copy is not an approval. Current request and live editor take precedence."))]
+        "A prior answer or saved copy is not an approval. Current request and live editor take precedence. "
+        "Keep separate threads distinct unless linked. Compare conflicting dates and numbers by edition "
+        "and user corrections. Cite sources, distinguish proposals and flag unresolved differences."))]
 
 
 def receipt(item):

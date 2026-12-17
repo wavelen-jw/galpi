@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+
+// For event props of memoized lists only. A click must use the latest
+// committed editor, session and draft even when the list did not change.
+export function useAction<Args extends unknown[], Result>(fn: (...args: Args) => Result) {
+  const current = useRef(fn);
+  useLayoutEffect(() => { current.current = fn; });
+  return useCallback((...args: Args) => current.current(...args), []);
+}
 
 // Shared line icons stay local, including on networks without a font or icon CDN.
 const paths = {
