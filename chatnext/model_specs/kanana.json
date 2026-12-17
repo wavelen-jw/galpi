@@ -1,0 +1,15 @@
+{
+  "1_Pooling/config.json": "769f8ebfb2f375f7f00ebdc11534fb7f31e63cad894a981cc993de6c1e059e1d",
+  "2_Normalize/config.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+  "LICENSE": "80745468c3213787d08ae8c3b1bc1ffb6b3563d6214ba53626547c39dfcdffd8",
+  "README.md": "766b390344d769e33726b251007883c46cbe5ba61791fb032d1efde99dcf961e",
+  "chat_template.jinja": "46d3ff30f0fa51f3a8c51893963eee457bc7c7c4fc2b704763680328aa605239",
+  "config.json": "b71223f69ee0fc6626ec679098849588364fd89ca1db98f21de8f8a20922900f",
+  "config_sentence_transformers.json": "f027f00b90150cc822cc9a2ddda6f7ab574fbdd2c4831d8481fecfc836685e40",
+  "model.safetensors": "3c2924705c32d7a66a3dd503abebe433a67e227d299310d103ce654d76745397",
+  "modules.json": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf",
+  "qwen3_bidirectional_model.py": "fa9cd445332b6e9aac8e7d6ada1dbf676b31732e156ac71986d14ab840f1a83c",
+  "sentence_bert_config.json": "82236913f81b129ce9a63581f29676c37ec71d7ba2ab1839f24dc03827e14aab",
+  "tokenizer.json": "45d226b3620d250d36062090c5edefc28c2e37b58d81e7615efd19d3f2204e61",
+  "tokenizer_config.json": "c6031594f17c818fb5c03d5bedbb1e980e9b20465fa5a158c3d2f3873e081af0"
+}

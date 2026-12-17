@@ -1,0 +1,152 @@
+"""Only actual HWPX field containers delineate notes, never their words or styling."""
+from xml.sax.saxutils import escape
+
+import pytest
+from astra_agent.tests.test_context import store
+from chatnext.materials import parsed_blocks
+from chatnext.runtime import limits
+from chatnext.store import dump
+from galpi.tests.test_library import view, read, search
+from galpi.tests.test_projection import package, put, table, attached, hits, assert_common, expand
+
+
+def run(text, style=0):
+    return f'<run charPrIDRef="{style}"><t>{escape(text)}</t></run>'
+
+
+def memo(*items, kind="MEMO"):
+    s = "".join("<p>"+item+"</p>" for item in items)
+    return ('<run><ctrl><fieldBegin type="'+kind+'" id="77"><parameters><stringParam>'
+            '<t>PRIVATE-AUTHOR</t></stringParam></parameters><subList>'+s+
+            '</subList></fieldBegin></ctrl></run>')
+
+
+def doc(inner):
+    return package("<p>"+inner+"</p>")
+
+
+def combine(row):
+    return "".join(p["text"] for p in row["parts"])
+
+
+def group(row, kind):
+    return [p["text"] for p in row["parts"] if p["kind"] == kind]
+
+
+@pytest.mark.parametrize("side", [0,1])
+def test_memo_projection_reverses_but_text_stays_the_same(store,side):
+    a = ["안내문 출발은 동쪽", "안내문 출발은 남쪽"]
+    pieces = [run(x) for x in a]
+    pieces[side] = memo(pieces[side])
+    sid = put(store,doc("".join(pieces)))
+    ev = view(store)
+    d, = attached(ev,[sid])
+    one, = d["passages"]
+    assert combine(one) == "".join(a) and "body" not in one
+    assert group(one,"body") == [a[1-side]]
+    assert group(one,"review_comment") == [a[side]]
+    assert "PRIVATE-AUTHOR" not in dump(d)
+    broad, = search(ev,"안내문")["results"]["documents"]["hits"]
+    assert_common(d,one,broad,*hits(ev,sid,"안내문"),*read(ev,sid),*read(ev,broad["ref"]))
+    with store.db() as db:
+        db.execute("update sources set approved=0")
+    for key in (sid,broad["ref"]):
+        with pytest.raises(PermissionError):
+            read(ev,key)
+    assert hits(ev,sid,"안내문") == []
+
+
+def test_nested_review_preserves_parent_paragraph_and_style(store):
+    raw = doc(run("앞")+memo(run("검토"),run("다음")+memo(run("하위🙂*",1))+run("뒤"),
+                               run("문단"),run("끝"))+run("최종"))
+    sid = put(store,raw)
+    ev = view(store)
+    row, = read(ev,sid)
+    parts = row["parts"]
+    assert [i.get("paragraph") for i in parts]==[None,1,2,1,2,3,4,None]
+    assert parts[3]["parent"]==parts[1]["memo"]==1 and parts[3]["memo"]==2
+    body=combine(row)
+    assert body=="앞검토다음**하위🙂\\***뒤문단끝최종"
+    assert "".join(body[m["start"]:m["end"]] for m in row["marks"])=="하위🙂*"
+    assert "PRIVATE-AUTHOR" not in dump(row)
+
+
+def test_styled_run_crossing_review_and_whitespace(store):
+    raw=doc(run("  가*",1)+memo(run("자료🙂\\",1))+run("나 ",1))
+    row, = read(view(store),put(store,raw))
+    assert group(row,"review_comment")==["자료🙂\\\\"]
+    assert combine(row)=="**가\\*자료🙂\\\\나**"
+
+
+def test_table_within_review_is_not_an_adopted_table(store):
+    raw = doc(run("본문")+memo(table('<p>'+run("금액")+'</p>'))+run("연속"))
+    sid = put(store,raw)
+    ev = view(store)
+    all_rows = ev.tool("read", dict(source=sid,start=1,count=3), dense=False)
+    first, nested, last = expand(all_rows)
+    assert first["body"]=="본문" and last["body"]=="연속"
+    assert "cell" in nested and group(nested,"review_comment")==["금액"]
+    assert not group(nested,"body") and read(ev,nested["ref"])[0]==nested
+
+
+def test_review_split_preview_and_stored_chunk(store):
+    raw=doc(run("표식"+"가"*1596)+memo(run("문단하나"),run("나"*8397+"계속"))+run("원본"))
+    sid=put(store,raw)
+    ev=view(store)
+    a,b=ev.tool("read", dict(source=sid,start=1,count=2),dense=False)
+    first, = hits(ev,sid,"표식")
+    assert combine(first)==combine(a)[:1600] and first["span"]==[0,1600,10000]
+    assert group(first,"review_comment")==["문단"]
+    assert group(b,"body")==["원본"]
+    assert a["parts"][-1]["memo"] == b["parts"][0]["memo"]==1
+    assert a["parts"][-1]["paragraph"] == b["parts"][0]["paragraph"]==2
+    assert read(ev, first["ref"])[0]==a
+    assert combine(a)+combine(b)=="표식"+"가"*1596+"문단하나"+"나"*8397+"계속원본"
+
+
+def test_ambiguous_or_unreadable_review_is_disclosed(store):
+    raw = doc(run("확인")+memo()+run("원래"))
+    row, = read(view(store),put(store,raw))
+    assert row["parts"]==[dict(kind="undetermined",text="확인원래")]
+    assert row["status"]=="partial" and "review_boundary_unknown" in row["warnings"]
+    assert "PRIVATE-AUTHOR" not in dump(row)
+    broken, = attached(view(store), [put(store, b"broken")])
+    assert broken["status"] == "failed" and not broken["passages"] and broken["warnings"]
+
+
+def test_frequent_boundaries_disclose_limit(store):
+    raw = doc(run("시작")+memo(*([run("가")]*2100))+run("종료"))
+    row, = read(view(store),put(store,raw))
+    assert row["status"]=="partial" and row["parts"][0]["kind"]=="undetermined"
+    assert "review_metadata_incomplete" in row["warnings"]
+    assert limits(row)<125000 and combine(row)=="시작"+"가"*2100+"종료"
+
+
+def test_plain_and_other_field_never_promoted_to_comment(store):
+    raw=doc(run("메모[검토 의견]")+memo(run("장소"),kind="FORMULA"))
+    row,=read(view(store),put(store,raw))
+    assert "parts" not in row and "메모[검토 의견]" in row["body"]
+    assert "PRIVATE-AUTHOR" not in dump(row)
+
+
+def test_comment_cannot_be_a_section_title(store):
+    sid=put(store,doc(memo(run("# 검토의견 제목"))+run("주소")))
+    ev=view(store)
+    from chatnext.sections import for_source
+    with store.db()as db:
+        data=for_source(db,db.execute("select * from sources where id=?", (sid,)).fetchone())
+    assert "검토의견" not in dump(data)
+
+
+def test_original_heading_and_content_detected_hwpx(store):
+    from chatnext.sections import for_source
+
+    sid = put(store, doc(run("# 변경") + memo(run("노출금지")) + run(" 공지")), "mixed.hwp")
+    with store.db() as db:
+        file = db.execute("select * from sources where id=?", (sid,)).fetchone()
+        outline = for_source(db, file)
+    assert outline[0]["title"] == "변경 공지"
+    assert "노출금지" not in dump(outline)
+    block, = read(view(store),sid)
+    assert "memo" in block["format"]
+    assert group(block,"review_comment") == ["노출금지"]

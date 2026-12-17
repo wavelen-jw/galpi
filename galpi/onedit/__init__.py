@@ -1,0 +1,265 @@
+"""Opt-in Galpi integration. No listeners, editor credentials or document DB of its own."""
+import asyncio
+import json
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from chatnext.embeddings import EmbeddingError
+from chatnext.materials import ingest
+from chatnext.store import digest
+
+from . import forms, review, templates, checkpoints
+from .context import REPORT_STYLE
+from .. import writing
+from .assets import Config, FrameBoundary, body, payload
+from .policy import Policy, TTL, binding, check, exact, ident, ms, record, sha, validate_access
+
+# Only a source-to-chat relationship. Versions, bytes, hashes, ACL and blocks remain in sources.
+LINKS = """
+CREATE TABLE IF NOT EXISTS galpi_file_links(source TEXT PRIMARY KEY,chat TEXT NOT NULL,turn TEXT);
+CREATE INDEX IF NOT EXISTS galpi_linked ON galpi_file_links(chat);
+CREATE TRIGGER IF NOT EXISTS galpi_file_removed AFTER DELETE ON sources
+ BEGIN DELETE FROM galpi_file_links WHERE source=old.id; END;
+CREATE TRIGGER IF NOT EXISTS galpi_chat_removed AFTER DELETE ON chats
+ BEGIN DELETE FROM galpi_file_links WHERE chat=old.id; END;
+CREATE TRIGGER IF NOT EXISTS galpi_turn_removed AFTER DELETE ON turns
+ BEGIN UPDATE galpi_file_links SET turn=NULL WHERE turn=old.id; END;
+"""
+
+class Bridge(Policy):
+    def for_model(self, db, owner, cid, rid, params, destination, workspace, *, turn_store=None):
+        data=params.onedit
+        if data in ({'mode':'compose'}, {'mode':'compose','style':REPORT_STYLE}):
+            return data
+        if data.get("mode") == "compose":
+            exact(data, "mode writing")
+            guide, receipt = writing.bind(db, owner, params.files, data["writing"],
+                                          selected=bool(params.target))
+            selected = dict(mode="compose", guide=guide, writing=receipt)
+            if receipt["kind"] == "builtin" and receipt.get("style", "public-report") == "public-report":
+                selected["style"] = REPORT_STYLE
+            return selected
+        try:
+            s=self.get(db,data['sessionId'],owner)
+            check(not (s.active and s.active.get("template")), "editor_template_save",409)
+            check(s.chat==cid)
+            if s.source and getattr(self.store, "workspace_links", False):
+                from ..workspace import check_file
+                check_file(db, s.source, getattr(turn_store, "search_spaces", (workspace,)))
+            checkpoints.guard(db, s)
+            resolved = review.for_model(turn_store or self.store,db,s,rid,params,destination,workspace)
+            if getattr(turn_store,"common",False):
+                turn_store.editor_origins.add(s.source or s.active.get("turn"))
+            if resolved["mode"] in ("ask", "edit"):
+                # Keep the pin local. Only the verified document data goes to the model.
+                selected = s.current.copy()
+                until = data["snapshot"]["expiresAt"]
+                edit = s.edit if resolved["mode"] == "edit" else None
+
+                def check_selection(current_db):
+                    checkpoints.guard(current_db, s)
+                    if (self.sessions.get(s.sid) is not s or s.current != selected
+                            or ms() >= min(until, s.expires)
+                            or (edit is not None and edit is not s.edit)):
+                        raise PermissionError("editor_changed")
+
+                resolved["_check_selection"] = check_selection
+            if resolved["mode"] == "file" and getattr(params, "writing_mode", None) == "auto":
+                link = db.execute("SELECT turn FROM galpi_file_links WHERE chat=? AND source=?",
+                                  (cid, s.source)).fetchone()
+                if link:
+                    resolved["_writing_turn"] = link[0]
+            return resolved
+        except (ValueError, TypeError, AttributeError, KeyError):
+            raise HTTPException(422,'editor_input') from None
+
+    def action(self,db,owner,name,d):
+        if name in ("templates","template-add","template-remove"):
+            return templates.action(self.store,db,owner,name,d)
+        if name == "writing-skills":
+            exact(d, "")
+            return writing.catalog()
+        if name=='session':
+            return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False))
+        if name=='resume-list':
+            return checkpoints.list_work(db,owner,d["chat"])
+        if name=='list':
+            return [dict(row) for row in db.execute(
+                """SELECT s.id,s.version,s.name,l.turn FROM sources s JOIN galpi_file_links l
+                   ON s.id=l.source JOIN chats c ON c.id=l.chat WHERE s.owner=? AND c.owner=?
+                   AND l.chat=? ORDER BY s.created DESC,s.rowid DESC""",(owner,owner,ident(d['chat'])))]
+        s=self.get(db,d['sessionId'],owner)
+        if name=='checkpoint-start':
+            return checkpoints.attach(db,s,d)
+        if name=='checkpoint-open':
+            return checkpoints.download(db,s,d)
+        if name=='close':
+            s.clear_form()
+            s.edit=None
+            self.sessions.pop(s.sid,None)
+            return {'closed':True}
+        if name=='renew':
+            check(s.connected)
+            s.expires=ms()+TTL
+            return {'expiresAt':s.expires}
+        if name=='plan':
+            check(not s.receipt,'editor_save_pending',409)
+            return review.plan(self.store,db,s,d)
+        if name=='working-pin':
+            from .working import bind
+            return bind(db,s,d)
+        if name=='targets':
+            if d['query'].get('kind')=='form':
+                s.same(d['binding'])
+                return forms.allow_scan(s,d)
+            return review.allow_target(s,d)
+        if name in ('form-window','form-plan','form-cancel'):
+            s.same(d['binding'])
+            check(s.form,'form_stale',409)
+            if name=='form-plan':
+                return s.form.issue(db,s,d)
+            if name=='form-cancel':
+                check(s.form.scan_id==d['scanId'],'form_stale',409)
+                if 'keepDraft' in d:
+                    s.form.reject_preview(db,s,d)
+                else:
+                    s.clear_form()
+                return {'ok':True}
+            try:
+                return s.form.append(s,d['window'],db)
+            except (HTTPException,ValueError,TypeError,KeyError,AttributeError,RecursionError):
+                s.clear_form()
+                raise
+        if name=='review':
+            return review.review(self.store,db,s,d)
+        if name=='approve':
+            if s.draft and s.review and s.review["grant"].get("method")=="openDocument":
+                if s.draft.get('head'):
+                    checkpoints.restore_check(db,s,s.draft)
+                else:
+                    templates.validate(db, s, s.draft)
+            if s.review and s.review['grant'].get('form'):
+                check(s.form,'form_stale',409)
+                s.form.require_turn(db,s)
+            return review.approval(s,d)
+        if name=='save-state':
+            # A lost HTTP response must not cause a second insert. Only an existing,
+            # verified receipt for exactly the same export can be re-issued.
+            exact(d,'sessionId binding exportId sha256')
+            r=s.receipt
+            check(r and r['claims']==dict(exportId=ident(d['exportId']),binding=binding(d['binding']),
+                  sha256=sha(d['sha256']),newVersion=r['claims']['newVersion']),'editor_save_pending',409)
+            row=record(db,owner,r['claims']['newVersion'])
+            check(row['hash']==d['sha256'] and s.current['documentInstanceId']==d['binding']['documentInstanceId'])
+            return self.issue_receipt(s,row,r['claims'])
+        if name=='discard':
+            if s.review and d['reviewId']==s.review['handle']:
+                s.review=None
+            return {'ok':True}
+        raise HTTPException(404)
+
+    def persist(self,owner,d,data):
+        exact(d,'sessionId binding exportId exportRevision sha256 byteLength')
+        export=ident(d['exportId'])
+        with self.store.db() as db:
+            s=self.get(db,d['sessionId'],owner)
+            s.same(d['binding'])
+            check(s.active and 'exportDocument' in s.observed)
+            check(type(d['exportRevision']) is int and type(d['byteLength']) is int
+                  and d['exportRevision']==s.current['mutationRevision'] and len(data)==d['byteLength']
+                  and digest(data)==sha(d['sha256']) and data.startswith(b'PK\x03\x04'),
+                  'editor_export',422)
+            check(not s.receipt,'editor_save_pending',409)
+            doc=s.active.copy()
+            blocked=bool(s.source and record(db,owner,s.source)['approved']==0)
+        def reserve(db,sid,status):
+            # Extraction/embedding may have taken time. Compare again under BEGIN IMMEDIATE.
+            validate_access(db,s)
+            s.same(d['binding'])
+            check(s.expires>ms() and self.sessions.get(s.sid) is s and not s.receipt and s.active==doc)
+            check(status in ('extracted','partial'),'editor_export',422)
+            from ..shared import Member, latest, series
+            check(latest(db,owner,doc['name'],doc['base'])==doc['base'],'editor_save_conflict',409)
+            checkpoints.saved(db,s,doc,sid)
+            if isinstance(owner, Member):
+                group,origin=series(db,doc['base'])
+                db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,group or sid,origin))
+                from ..shared import inherit
+                inherit(db,owner,sid,(s.source,doc.get("turn")))
+            if getattr(self.store, "workspace_links", False):
+                from ..workspace import save_scope
+                save_scope(db, s.chat, owner, s.source, sid)
+                if doc.get("template"):
+                    from ..workspace import connect, linked
+                    templates.validate(db,s,doc)
+                    if not linked(db,sid):
+                        connect(db,sid,doc["scope"])
+            db.execute('INSERT INTO galpi_file_links VALUES(?,?,?)',(sid,s.chat,doc['turn']))
+        from ..shared import Member
+        try:
+            sid=ingest(self.store,owner,doc['name'],data,reserve_version=reserve,
+                       defer_vectors=isinstance(owner,Member) and bool(getattr(self.store,"history_index",None)),
+                       upload_limit=review.EDITOR_BYTES, initial_approval=0 if blocked else None)
+        except EmbeddingError:
+            raise HTTPException(503,'editor_index_failed') from None
+        except ValueError:
+            raise HTTPException(422,'editor_export') from None
+        # No receipt until both the committed source and the actual stored bytes match.
+        with self.store.db() as db:
+            self.get(db,s.sid,owner)
+            row=db.execute('SELECT hash,version FROM sources WHERE id=? AND owner=?',(sid,owner)).fetchone()
+            check(row and row['hash']==d['sha256'] and
+                  digest((self.store.root/'files'/row['hash']).read_bytes())==row['hash'],'editor_save_verify',409)
+        claims=dict(exportId=export,binding=d['binding'],sha256=d['sha256'],newVersion=sid)
+        return self.issue_receipt(s,row,claims)
+
+    @staticmethod
+    def issue_receipt(s,row,claims):
+        proof=secrets.token_urlsafe(32)
+        s.receipt=dict(proof=digest(proof.encode()),claims=claims,until=ms()+120000)
+        return dict(hostVersion=claims['newVersion'],sha256=row['hash'],proof=proof,
+                    name=s.active['name'],version=row['version'])
+
+def install(app):
+    config=Config.configured()
+    if not config:
+        return
+    bridge=Bridge(config,app.state.store)
+    with bridge.store.db() as db:
+        db.executescript(LINKS+templates.SCHEMA+checkpoints.SCHEMA)
+    app.state.onedit=bridge
+    bridge.store.editor_links=True
+    app.add_middleware(FrameBoundary,bridge=bridge)
+    api=APIRouter(prefix="/api/onedit")
+
+    @api.post("/{action}")
+    async def request(action:str, request:Request, owner:str=Depends(app.state.identity)):
+        try:
+            if action in ('save','checkpoint'):
+                check(request.headers.get("content-type")=="application/octet-stream")
+                meta=json.loads(request.headers.get('x-onedit-export',''))
+                raw=await body(request,review.EDITOR_BYTES)
+                if action=='checkpoint':
+                    return await asyncio.to_thread(checkpoints.write,bridge,owner,meta,raw)
+                return await asyncio.to_thread(bridge.persist,owner,meta,raw)
+            d=await payload(request,forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536)
+            if action == "writing-save":
+                exact(d, "turn markdown")
+                return await asyncio.to_thread(writing.save, bridge.store, owner, ident(d["turn"]), d["markdown"])
+            if action == "weekly-compile":
+                from .weekly import compile_weekly
+                return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))
+            with bridge.store.db() as db:
+                result = bridge.action(db,owner,action,d)
+                if action == "session":
+                    bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
+                return result
+        except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
+            raise HTTPException(422,'editor_input') from None
+
+    # Keep the existing catch-all for the built chat shell last.
+    end=app.router.routes
+    pos=next((i for i,r in enumerate(end) if r.path==''),len(end))
+    old=len(end)
+    app.include_router(api)
+    end[:]=end[:pos]+end[old:]+end[pos:old]

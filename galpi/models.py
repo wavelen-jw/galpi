@@ -1,0 +1,122 @@
+"""Trusted, server-side model bindings for the Galpi composer.
+
+The adapter owns the wire protocol, limits, credentials and reasoning state.
+Only names and tested UI capabilities go to the browser.
+"""
+from dataclasses import dataclass
+import re
+from types import MappingProxyType
+
+from starlette.exceptions import HTTPException
+
+from chatnext.runtime import Luna
+from chatnext.store import digest
+
+
+@dataclass(frozen=True)
+class Model:
+    id: str
+    name: str
+    service: str
+    destination: str
+    scoped_writing: bool = False
+    public_web: bool = False
+
+    def __post_init__(self):
+        if (not all(isinstance(s, str) and s.strip() for s in (self.id, self.name, self.service, self.destination))
+                or not re.fullmatch(r"[a-z][a-z0-9_]*", self.id) or self.id in ("session", "assets", "api")
+                or "/history=" in self.destination
+                or type(self.scoped_writing) is not bool or type(self.public_web) is not bool):
+            raise ValueError("invalid_model_profile")
+
+    def matches(self, key):
+        if not isinstance(key, str):
+            return False
+        # The existing Solar key ends in an account-bound fingerprint. Keep
+        # that exact key for execution, never accept just its public name.
+        if self.destination.endswith("/"):
+            suffix = key.removeprefix(self.destination)
+            return key.startswith(self.destination) and bool(re.fullmatch(r"[a-zA-Z0-9_-]+", suffix))
+        return key == self.destination
+
+    def public(self):
+        return dict(id=self.id, name=self.name, service=self.service, web=self.public_web)
+
+
+LUNA = Model("luna", "GPT-6 Luna", "OpenAI", Luna.key, scoped_writing=True, public_web=True)
+SOLAR = Model("solar", "Solar Mini 4.5", "Upstage", "comparison/solar-mini-4-5-261203/")
+DEFAULTS = (LUNA, SOLAR)
+
+
+def features(store, provider):
+    """Same policy for hosted turns and single-adapter local evaluations."""
+    profiles = getattr(store, "model_profiles", DEFAULTS)
+    return next((m for m in profiles if m.matches(provider.key)), None)
+
+
+class Destinations:
+    # Existing .galpi and Store.bind_destination identity. Adding a model
+    # must never change the ownership or revoke grants of an existing user.
+    key = "work/openai-gpt-6-luna+upstage-solar-mini-4-5-261203/1"
+
+    def __init__(self, bindings):
+        specs, providers = {}, {}
+        for spec, provider in bindings:
+            if (not isinstance(spec, Model) or spec.id in specs
+                    or not spec.matches(getattr(provider, "key", None))
+                    or not callable(getattr(provider, "stream", None))):
+                raise ValueError("invalid_work_destination")
+            # No aliases of a reserved identity, overlapping routes or
+            # wildcard destinations for a newly installed adapter.
+            if ((spec not in DEFAULTS and spec.destination.endswith("/"))
+                    or any(m != spec and (m.id == spec.id or m.matches(provider.key)) for m in DEFAULTS)
+                    or any(m.matches(provider.key) or spec.matches(providers[m.id].key)
+                           for m in specs.values())):
+                raise ValueError("conflicting_work_destination")
+            specs[spec.id] = spec
+            providers[spec.id] = provider
+        if not specs:
+            raise ValueError("empty_work_destinations")
+        self.profiles = tuple(specs.values())
+        self.allowed = MappingProxyType(providers)
+        self._keys = {name: provider.key for name, provider in providers.items()}
+
+    def bind(self, store):
+        # New ids have their own empty library. Never reassign a retired
+        # id's data to another endpoint on a later restart. No schema change.
+        with store.db() as db:
+            for spec in self.profiles:
+                if spec in DEFAULTS:
+                    continue
+                name = "work.model." + spec.id
+                pin = digest(spec.destination.encode())
+                db.execute("INSERT OR IGNORE INTO settings(name,value) VALUES (?,?)", (name, pin))
+                if db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()[0] != pin:
+                    raise ValueError("changed_work_destination")
+        store.model_profiles = self.profiles
+
+    def get(self, owner):
+        model = getattr(owner, "model", None) or owner.partition("-")[0]
+        if model not in self.allowed:
+            raise HTTPException(403)
+        return self.resolve(model)
+
+    def resolve(self, model):
+        if model not in self.allowed:
+            raise HTTPException(422, "model_unavailable")
+        provider = self.allowed[model]
+        if provider.key != self._keys[model]:
+            raise HTTPException(409, "model_binding_changed")
+        return provider
+
+    def model_id(self, provider):
+        key = (provider or "").partition("/history=")[0]
+        return next((m.id for m in self.profiles if m.matches(key)), None)
+
+    def allows_web(self, provider):
+        return any(m.public_web and m.matches(provider.key) for m in self.profiles)
+
+    def view(self, store, db, owner, params, epoch, key, workspace, thread_only):
+        from .web_access import ThreadView
+        return ThreadView(store, db, owner, params, epoch, key, workspace,
+                          tuple(getattr(owner, "destinations", self._keys.values())), thread_only)

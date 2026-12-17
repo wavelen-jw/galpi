@@ -1,0 +1,334 @@
+"""Optional links to the existing work label. They never grant a file permission.
+
+One link per immutable file version. Chat/branch scope is still the original
+turn.workspace. Cross-work discovery requires both a specific owner opt-in
+and history enabled on an otherwise unscoped request to the home model.
+"""
+import json
+from . import shared as accounts
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS galpi_work_files(
+    source TEXT PRIMARY KEY, workspace TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS galpi_unlink_file AFTER DELETE ON sources
+    BEGIN DELETE FROM galpi_work_files WHERE source=old.id; END;
+CREATE TABLE IF NOT EXISTS galpi_discovery(
+    owner TEXT, workspace TEXT, PRIMARY KEY(owner,workspace));
+"""
+
+
+class CatalogQuery(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    query: str=Field(default="",max_length=256)
+
+
+class Link(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workspace: str = Field(max_length=200)
+    previous: str | None = Field(max_length=200)
+
+
+class ChatLink(Link):
+    head: str
+
+
+class Automatic(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+
+
+class Discovery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    workspace: str = Field(min_length=1, max_length=200)
+    enabled: bool
+
+
+def label(value):
+    return value.strip().casefold()
+
+
+def linked(db, source):
+    row = db.execute("SELECT workspace FROM galpi_work_files WHERE source=?", (source,)).fetchone()
+    # Empty link stored only for an ambiguous legacy edition. Preserve
+    # existing explicit branches, never rediscover it as an unscoped file.
+    return (row[0] or None) if row else ""
+
+
+def spaces(db, owner, workspace, history):
+    if workspace or not history:
+        return (workspace,)
+    return ("", *(r[0] for r in db.execute(
+        "SELECT workspace FROM galpi_discovery g JOIN users u ON u.id=g.owner "
+        "WHERE owner=? AND u.personalize=1 ORDER BY workspace", (owner,))))
+
+
+def connect(db, sid, workspace):
+    if workspace:
+        db.execute("INSERT INTO galpi_work_files VALUES (?,?)", (sid, workspace))
+
+
+def check_file(db, sid, allowed):
+    current = linked(db, sid)
+    if current is None or (current and current not in allowed):
+        raise HTTPException(403, "different_work_scope")
+
+
+def attachment(db, sid, workspace, allowed, pending):
+    check_file(db, sid, allowed)
+    if pending and workspace and not linked(db, sid):
+        connect(db, sid, workspace)
+
+
+def save_scope(db, chat, owner, source, new_id):
+    row = db.execute("""SELECT t.workspace FROM chats c JOIN turns t ON c.head=t.id
+        WHERE c.id=? AND t.owner=? AND c.owner=?""", (chat, owner, owner)).fetchone()
+    target = row[0] if row else ""
+    prior = linked(db, source) if source else ""
+    if prior is None or (prior and target and prior != target):
+        raise HTTPException(409, "editor_save_conflict")
+    connect(db, new_id, prior or target)
+
+
+def visibility(db, owner, turn, home):
+    local = accounts.same(owner, turn["provider"].partition("/history=")[0], home)
+    history = local and turn["provider"].endswith("/history=1/web=0")
+    return local, history, spaces(db, owner, turn["workspace"], history)
+
+
+def branch_target(db, row, previous):
+    """Return just this request's explicit choice. Citations accumulate over the branch."""
+    from astra_agent.context import Exchange, _restore_links
+    frame = Exchange(row["id"], row["question"], None)
+    _restore_links(db, row, {t["id"] for t in previous}, frame)
+    # A subsequent send still validates the active provider and current permissions.
+    return frame.selected
+
+
+def reference(db, store, owner, turn, ref, home):
+    """Authorize the exact citation again, including old, copied S numbers."""
+    src = ref["source"]
+    local, history, allowed = visibility(db, owner, turn, home)
+    scope = turn["workspace"]
+
+    def lineage():
+        return [r for r in store.history(db, owner, turn["id"])
+                if r["epoch"] == turn["epoch"] and r["workspace"] == scope]
+
+    if src.startswith("D"):
+        name = linked(db, src)
+        if local and name in allowed:
+            return True
+        return name in (None, "", scope) and any(src in json.loads(t["attachments"]) for t in lineage())
+    if src.startswith("T"):
+        row = db.execute("SELECT workspace,provider FROM turns WHERE id=? AND owner=?", (src,owner)).fetchone()
+        return bool(row and row[0] in allowed and
+                    ((history and (accounts.same(owner, row[1].partition("/history=")[0], home)
+                                      if isinstance(owner, accounts.Member) else
+                                      row[1].partition("/history=")[0].rsplit("/",1)[0] == home.rsplit("/",1)[0]))
+                     or any(t["id"] == src for t in lineage())))
+    if src.startswith("M"):
+        m = db.execute("""SELECT m.scope,m.source FROM memories m JOIN users u ON m.owner=u.id
+                         WHERE m.id=? AND m.owner=? AND u.personalize=1""",(src,owner)).fetchone()
+        if not local or not m or m[0].casefold() not in ("global", *allowed):
+            return False
+        decision = db.execute("SELECT reusable,applied,ended FROM galpi_decisions WHERE memory=?", (src,)).fetchone()
+        if not decision:
+            # Unlabelled writing methods are local to their original branch.
+            return bool(m[0]) or any(t["id"] == m[1] for t in lineage())
+        if decision["ended"] or m[0] not in allowed:
+            return False
+        if (not history or (not m[0] and not decision["reusable"])) and not any(
+                t["id"] == m[1] for t in lineage()):
+            return False
+        if decision["applied"] and not db.execute(
+                "SELECT 1 FROM sources WHERE owner=? AND id=? AND approved=1",
+                (owner,decision["applied"])).fetchone():
+            return False
+        return not db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn=?", (owner,m[1])).fetchone()
+    return local
+
+
+def catalog(db, owner):
+    names = db.execute("""SELECT workspace FROM turns WHERE owner=? AND workspace<>''
+              UNION SELECT f.workspace FROM galpi_work_files f JOIN sources s ON f.source=s.id
+                    WHERE s.owner=? AND f.workspace<>''
+              UNION SELECT workspace FROM galpi_discovery WHERE owner=? ORDER BY 1""",
+                       (owner, owner, owner))
+    shared = {r[0] for r in db.execute("SELECT workspace FROM galpi_discovery WHERE owner=?", (owner,))}
+    return [dict(name=n, discoverable=n in shared) for n, in names]
+
+
+def install(app):
+    from . import decisions, daily
+    store = app.state.store
+    with store.db() as db:
+        # Derive existing explicit links exactly once. Never infer a task from a
+        # title. An edition used in multiple scopes remains branch-only.
+        db.executescript(SCHEMA + decisions.SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM settings WHERE name='galpi.links.v1'").fetchone():
+            origins = """SELECT a.value AS file,t.workspace FROM turns t JOIN json_each(t.attachments) a
+                       JOIN sources s ON s.id=a.value AND s.owner=t.owner"""
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_file_links'").fetchone():
+                origins += """ UNION SELECT l.source,t.workspace FROM galpi_file_links l
+                            JOIN chats c ON l.chat=c.id JOIN turns t ON t.id=c.head
+                            JOIN sources s ON s.id=l.source AND s.owner=t.owner AND s.owner=c.owner"""
+            db.execute("""INSERT OR IGNORE INTO galpi_work_files
+                       SELECT file,CASE WHEN min(workspace)=max(workspace) THEN max(workspace) ELSE '' END
+                       FROM (""" + origins + """) GROUP BY file HAVING max(workspace)<>''""")
+            db.execute("INSERT INTO settings VALUES('galpi.links.v1','1')")
+    Owner = Annotated[str, Depends(app.state.identity)]
+    routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
+
+    @routes.get("/turns/{tid}/origin")
+    def origin(tid: str, o: Owner):
+        with store.db() as db:
+            row = db.execute("""WITH RECURSIVE paths(chat,turn) AS (
+                SELECT id,head FROM chats WHERE owner=? UNION
+                SELECT p.chat,t.parent FROM paths p JOIN turns t ON t.id=p.turn
+                WHERE t.owner=? AND t.parent IS NOT NULL)
+                SELECT c.id,c.title FROM paths p JOIN chats c ON c.id=p.chat
+                JOIN turns t ON t.id=p.turn AND c.owner=t.owner
+                WHERE t.id=? AND c.owner=? AND t.status='completed'
+                AND NOT EXISTS(SELECT 1 FROM withheld WHERE turn=t.id AND owner=c.owner)
+                ORDER BY c.updated DESC,c.rowid DESC LIMIT 1""",(o,o,tid,o)).fetchone()
+            if not row:
+                raise HTTPException(404, "origin_unavailable")
+            return dict(row)
+
+    @routes.post("/account/library")
+    def account_library(args: CatalogQuery, o: Owner):
+        with store.db() as db:
+            return accounts.catalog(db, o, args.query)
+
+    @routes.put("/account/auto-memory")
+    def automatic(control: Automatic, o: Owner):
+        if not isinstance(o, accounts.Member):
+            raise HTTPException(404)
+        from .personal import changed
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            key = accounts.access.key("auto-off", o)
+            if control.enabled:
+                db.execute("DELETE FROM settings WHERE name=?", (key,))
+                if db.execute("SELECT personalize FROM users WHERE id=?", (o,)).fetchone()[0]:
+                    daily.bind(db,o,app.state.turn_models.get(o).key)
+            else:
+                db.execute("INSERT OR REPLACE INTO settings VALUES(?, '1')", (key,))
+                db.execute("DELETE FROM galpi_daily WHERE owner=?", (o,))
+            changed(db,o)
+            return accounts.options(db, o)
+
+    @routes.post("/account/share-previous")
+    def share_previous(o: Owner):
+        with store.db() as db:
+            return accounts.share_existing(db, o)
+
+    @routes.post("/decisions")
+    def decide(d: decisions.Decision, o: Owner):
+        with store.db() as db:
+            return decisions.mark(db, store, o, app.state.provider_for_owner(o).key, d)
+
+    @routes.post("/decisions/{mid}/withdraw")
+    def withdraw(mid:str, o: Owner):
+        with store.db() as db:
+            return decisions.remove(db, store, o, mid, erase=False)
+
+    @routes.delete("/decisions/{mid}")
+    def erase(mid:str, o: Owner):
+        with store.db() as db:
+            return decisions.remove(db, store, o, mid, erase=True)
+
+    @routes.get("/workspaces")
+    def list_labels(o: Owner):
+        with store.db() as db:
+            return catalog(db, o)
+
+    @routes.put("/chats/{cid}/workspace")
+    def move_chat(cid: str, change: ChatLink, o: Owner):
+        from chatnext.store import dump
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT head FROM chats WHERE id=? AND owner=?", (cid,o)).fetchone()
+            if not row:
+                raise HTTPException(404, "chat_unavailable")
+            if not row[0] or change.head != row[0] or change.previous is None:
+                raise HTTPException(409, "work_link_changed")
+            turns = store.history(db,o,row[0])
+            if not turns or any(t["status"]=="running" or t["workspace"]!=label(change.previous) for t in turns):
+                raise HTTPException(409, "work_link_changed")
+            target = label(change.workspace)
+            ids = dump([t["id"] for t in turns])
+            # No implicit move of another branch, a memory, or an attachment.
+            if (db.execute("""SELECT 1 FROM chats WHERE owner=? AND id<>? AND
+                               head IN (SELECT value FROM json_each(?))""",(o,cid,ids)).fetchone()
+                or db.execute("""SELECT 1 FROM turns WHERE owner=? AND parent IN (SELECT value FROM json_each(?))
+                                  AND id NOT IN (SELECT value FROM json_each(?))""",(o,ids,ids)).fetchone()
+                or db.execute("""SELECT 1 FROM memories WHERE owner=? AND source IN (SELECT value FROM json_each(?))""",
+                              (o,ids)).fetchone()
+                or db.execute("""SELECT 1 FROM galpi_decisions WHERE proposal IN (SELECT value FROM json_each(?))""",
+                              (ids,)).fetchone()):
+                raise HTTPException(409, "linked_chat_requires_new_branch")
+            # A user can move a chat after explicitly moving its linked editions.
+            # The chat operation must never grant access or relabel a file itself.
+            files = {sid for t in turns for sid in json.loads(t["attachments"])}
+            if hasattr(store, "editor_links"):
+                files.update(r[0] for r in db.execute(
+                    "SELECT source FROM galpi_file_links WHERE chat=?", (cid,)))
+            for sid in files:
+                if (not db.execute("SELECT 1 FROM sources WHERE id=? AND owner=?",
+                                   (sid, o)).fetchone() or linked(db, sid) != target):
+                    raise HTTPException(409, "work_files_need_same_scope")
+            if target != turns[-1]["workspace"]:
+                db.execute("UPDATE turns SET workspace=? WHERE owner=? AND id IN (SELECT value FROM json_each(?))",
+                           (target,o,ids))
+                store.invalidate(db,o)
+            return {"workspace":target}
+
+    @routes.put("/files/{sid}/workspace")
+    def move(sid:str, change: Link, o: Owner):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT approved FROM sources WHERE owner=? AND id=?", (o, sid)).fetchone()
+            if not row:
+                raise HTTPException(404, "file_unavailable")
+            target = label(change.workspace)
+            old = linked(db, sid)
+            if (label(change.previous) if change.previous is not None else None) != old:
+                raise HTTPException(409, "work_link_changed")
+            if old != target:
+                db.execute("DELETE FROM galpi_work_files WHERE source=?", (sid,))
+                connect(db, sid, target)
+                # Revoke even a pending edition if already visible in a visiting
+                # model's branch. The owner's originals are not modified.
+                if row[0] or db.execute("""SELECT 1 FROM turns t,json_each(t.attachments) a
+                        WHERE t.owner=? AND a.value=? LIMIT 1""", (o,sid)).fetchone():
+                    store.invalidate(db, o)
+            return {"id":sid, "workspace":target}
+
+    @routes.put("/workspaces/discovery")
+    def discover(change: Discovery, o: Owner):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            name = label(change.workspace)
+            if not name or name not in {s["name"] for s in catalog(db, o)}:
+                raise HTTPException(404, "work_scope_unavailable")
+            if change.enabled:
+                db.execute("INSERT OR IGNORE INTO galpi_discovery VALUES(?,?)",(o,name))
+            elif db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?", (o,name)).rowcount:
+                store.invalidate(db, o)
+            return catalog(db, o)
+
+    # As with the editor, use the same authentication dependency before the SPA mount.
+    from starlette.routing import Mount
+    idx = next((i for i,r in enumerate(app.router.routes) if isinstance(r,Mount)),len(app.router.routes))
+    app.router.routes[idx:idx] = routes.routes
+
+
+def view(store, db, owner, params, epoch, key, workspace):
+    from .web_access import ThreadView
+    return ThreadView(store, db, owner, params, epoch, key, workspace, (), False)

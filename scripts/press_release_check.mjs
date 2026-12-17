@@ -1,0 +1,65 @@
+// Local conversion and content preservation. No HWPX manipulation or live provider.
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const {outputFiles} = await build({entryPoints:['web/pressRelease.ts'], bundle:true,
+  platform:'node',format:'esm',write:false});
+const {pressDraft,pressSpec,verifyPress} = await import('data:text/javascript;base64,'+
+    Buffer.from(outputFiles[0].contents).toString('base64'));
+const input = [
+  '가상도서관 보도자료', '', '보도시점(온라인) 4월 2일 11시', '보도시점(지면) 4월 3일 조간', '',
+  '## **동네 책 축제**', '- **주민과 함께 하는 낭독회**', '', '도서관에서 만난다. [S1]', '',
+  '행사 장소는 정원이다. 구역(S01)은 닫는다.', '',
+  '| 담당 부서 | 구분 | 직위 | 성명 | 연락처 |','|---|---|---|---|---|',
+  '| 홍보팀 | 책임자 | 팀장 | | |','| 홍보팀 | 담당자 | | | |','',
+  '### 참고자료','','안내 사항과 서비스 한계는 보존한다.','','---','','작성자 메모: 내부 검토용',
+].join('\n');
+const turn={answer:input,refs:[{}]};
+const d=pressDraft(turn);
+assert.equal(d.agency,'가상도서관');
+assert.equal(d.online,'4월 2일 11시');
+assert.equal(d.print,'4월 3일');
+assert.equal(d.edition,'조간');
+assert.equal(d.layout,'split');
+assert.equal(d.title,'동네 책 축제');
+assert.equal(d.subheads,'주민과 함께 하는 낭독회');
+assert.equal(d.contacts.length,2);
+assert.equal(d.contacts[1][0],'홍보팀');
+assert.equal(d.contacts[1][4],'');
+assert.equal(turn.answer,input);
+assert(!d.body.includes('[S1]') && d.body.includes('구역(S01)'));
+assert(d.notes[0]==='[S1]' && d.notes[1].includes('내부 검토용'));
+assert(d.appendix.includes('서비스 한계') && !d.appendix.includes('검토용'));
+const split=pressSpec(d);
+assert.equal(split.blocks[1].grid.cells[0].rowSpan,2);
+assert.equal(split.blocks[2].rows[0][0],d.title);
+assert.equal(split.blocks[5].rows[1][2],'담당자');
+assert.equal(split.blocks[6].text,'참고자료');
+assert.throws(()=>pressSpec({...d,layout:'joint'}),/press_time/);
+const joint=pressDraft({answer:'보도시점(온라인·지면) 5월 2일 12시\n\n## 공통\n\n내용'});
+assert.equal(joint.layout,'joint');
+assert.deepEqual(pressSpec(joint).blocks[1].rows,[['보도시점','5월 2일 12시']]);
+const edition=pressSpec({...d,layout:'edition'});
+assert.deepEqual(edition.blocks[1].rows,[['보도시점','4월 3일','조간','온라인 4월 2일 11시']]);
+assert.equal(edition.blocks[5].grid.cells.filter(c=>c.rowSpan===2).length,2);
+const alternate=pressSpec({...d,layout:'edition',contacts:[d.contacts[0],['기획팀','담당자','','','']]});
+assert.equal(alternate.blocks[5].rows[1][1],'기획팀');
+const normal=pressSpec({...d,simpleTables:true});
+assert.deepEqual(normal.blocks[1].rows,[['보도시점','(온라인) 4월 2일 11시'],['','(지면) 4월 3일 조간']]);
+assert.deepEqual(normal.blocks.slice(2),split.blocks.slice(2));
+for (const spec of [split,normal,edition]) {
+  const copy=structuredClone(spec.blocks);
+  verifyPress(spec,copy);
+  assert.throws(()=>verifyPress(spec,copy.slice(1)),/press_changed/);
+  copy[2].rows[0][0]='승인하지 않은 내용';
+  assert.throws(()=>verifyPress(spec,copy),/press_changed/);
+}
+const changed=structuredClone(split.blocks);
+changed[1].grid.cells[0].rowSpan=1;
+assert.throws(()=>verifyPress(split,changed),/press_changed/);
+for(const body of ['- 상위\n  - 하위','<b>html</b>','![그림](photo)','~~철회~~','~~~\n복합 코드\n~~~']) {
+  assert.throws(()=>pressSpec(pressDraft({answer:'## 제목\n\n일반 문단\n\n'+body})),/press_markup/);
+}
+const mixed=pressDraft({answer:'보도시점(온라인) 2시\n보도시점(온라인) 4시\n## 제목\n\n본문'});
+assert(mixed.check.length && mixed.agency==='' && mixed.body.includes('4시'));
+assert.throws(()=>pressSpec(pressDraft({answer:'제목이 없는 문장'})),/press_missing/);
+console.log('PASS press · 3 layouts, plain alternatives, attachment boundaries, citations, no silent content loss');

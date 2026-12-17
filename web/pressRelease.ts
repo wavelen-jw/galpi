@@ -1,0 +1,177 @@
+/** Local editorial copy. Only the geometry of the three reviewed releases is reused.
+ * No original document bytes, images, contact values or model-supplied cell addresses.
+ * Onedit owns layout, byte generation, review, approval and saving. */
+import type {HostDocumentSpec, Prepared, GridSpec} from "onedit-ai-host-sdk";
+import {unified} from "unified";
+import parse from "remark-parse";
+import gfm from "remark-gfm";
+import {fencedMarkdown} from "./referenceMarkdown";
+import {withoutCitations} from "./publicReport";
+
+export const PRESS_STYLE="press-release-v1";
+export const layouts = {split:"온라인·지면 분리",joint:"온라인·지면 공통",edition:"지면 판종·온라인 별도"};
+export const contactLabels=["담당 부서","구분","직위","성명","연락처"];
+type Layout = keyof typeof layouts;
+export type Press = {
+  layout:Layout; agency:string; joint:string; online:string; print:string; edition:string;
+  title:string; subheads:string; body:string; contacts:string[][]; appendix:string;
+  notes:string[]; check:string[];
+  // An explicit alternative for editors unable to preserve a merged table.
+  simpleTables?:boolean;
+  reference?:string;
+};
+
+const reader=unified().use(parse).use(gfm);
+type Block=ReturnType<typeof reader.parse>["children"][number];
+function plain(n:Block):string {
+  if (n.type==="text" || n.type==="inlineCode") return n.value;
+  if (n.type==="break") return "\n";
+  if (n.type==="link") {
+    const label=n.children.map(plain).join("");
+    return label===n.url ? label : label+" ("+n.url+")";
+  }
+  if (n.type==="paragraph" || n.type==="heading" || n.type==="tableCell" || n.type==="strong" || n.type==="emphasis")
+    return n.children.map(plain).join("");
+  // No flattening of strike-throughs, images, raw HTML, references or nested lists.
+  throw Error("press_markup");
+}
+const simple=(s:string)=>s.replace(/\*\*([^*\n]+)\*\*/g,"$1").trim();
+const flat=(s:string)=>s.trim().replace(/\s*\n\s*/g," ");
+const tableRows=(n:Extract<Block,{type:"table"}>)=>n.children.map(row=>row.children.map(cell=>flat(plain(cell))));
+function splitContacts(d:Press) {
+  for(const n of reader.parse(d.body).children){
+    if (n.type!=="table" || !n.position) continue;
+    let rows:string[][];
+    try { rows=tableRows(n); } catch {continue;}
+    if (rows.length<2 || rows.some(row=>row.length!==5) ||
+        rows[0].some((s,i)=>s.replace(/\s/g,"")!==contactLabels[i].replace(/\s/g,""))) continue;
+    d.contacts=rows.slice(1);
+    d.appendix=d.body.slice(n.position.end.offset).trim();
+    d.body=d.body.slice(0,n.position.start.offset).trim();
+    break;
+  }
+}
+
+// Parse surface format only, after the user chooses the HWPX presentation.
+// The title, subtitle and all metadata remain editable before a fresh preview.
+export function pressDraft(turn:{answer:string; refs?:unknown[]}):Press {
+  const d:Press={layout:"split",agency:"",joint:"",online:"",print:"",edition:"",
+    title:"",subheads:"",body:"",contacts:[["","책임자","","",""],["","담당자","","",""]],
+    appendix:"",notes:[],check:[]};
+  const source=(fencedMarkdown(turn.answer)||turn.answer).replace(/\r\n?/g,"\n");
+  const lines=source.split("\n").map(s=>{
+    // Keep list depth and indented code visible to the GFM parser. Removing
+    // indentation while stripping citations could silently flatten a list.
+    const cleaned=withoutCitations(s.trimEnd(),turn.refs?.length||0,d.notes,d.check);
+    return cleaned ? s.slice(0,s.length-s.trimStart().length)+cleaned : "";
+  });
+  const at=lines.findIndex(s=>/^#{1,2}\s+\S/.test(s));
+  if(at<0) {
+    d.body=lines.join("\n").trim();
+    return d; // Do not guess that the first line is a headline.
+  }
+  const intro=lines.slice(0,at).map(simple).filter(Boolean);
+  const unused:string[]=[];
+  d.title=simple(lines[at].replace(/^#+\s+/,""));
+  for (const line of intro) {
+    const m=line.match(/^보도\s*시점\s*(?:\(\s*(온라인|지\s*면|온라인\s*[·,⋅/]\s*지면)\s*\))?\s*[:：]?\s*(.+)$/);
+    if(!m || m[2].startsWith("(") && !m[1]) {unused.push(line);continue;}
+    const k=m[1]==="온라인" ? "online" : m[1]?.replace(/\s/g,"")==="지면" ? "print" : "joint";
+    if(d[k] || (k==="joint" ? d.online||d.print : d.joint)){unused.push(line);continue;}
+    d[k]=m[2].trim();
+    if(k==="joint")d.layout="joint";
+  }
+  const print=d.print.match(/^(.+?)\s*(조간|석간)\s*$/);
+  if(print){d.print=print[1].trim();d.edition=print[2];}
+  if(unused.length===1 && !/[:：|#<>]/.test(unused[0]) && !/^보도\s*시점/.test(unused[0])) {
+    d.agency=unused.pop()!.replace(/(?:^|\s+)보도자료$/,"").trim();
+  }
+  let i=at+1;
+  while(i<lines.length && !lines[i])i++;
+  const subtitles=[];
+  while(i<lines.length && /^[-*+]\s+\S/.test(lines[i]) && !/^\s+\S/.test(lines[i+1]||""))
+    subtitles.push(simple(lines[i++].slice(1)));
+  d.subheads=subtitles.join("\n");
+  // Separate clearly identified editorial notes only. Preserve (and show)
+  // all contested passages, including limitations, annexes and ordinary notices.
+  const rest=lines.slice(i);
+  const sep=rest.findIndex((s,j)=>/^---+$/.test(s) && !rest[j-1] &&
+    /^(작성자 메모|AI 작성 안내|검토자 메모|작성상 한계|응답 안내)\s*(?:[:：]|$)/.test(simple(rest.slice(j+1).find(x=>x.trim())||"")));
+  if(sep>=0)d.notes.push(rest.splice(sep).join("\n").trim());
+  d.body=[...unused,...rest].join("\n").trim();
+  if(unused.length)d.check.push(...unused);
+  if(unused.length || /(?:^---+$|미확인|추가하겠습니다|제외했습니다|반영해 드리겠습니다|정보가 없어|작성자 메모)/m.test(d.body))
+    d.check.push("제목 앞의 정보와 작성 메모가 본문에 남았는지 확인하세요.");
+  splitContacts(d);
+  return d;
+}
+
+type Row=HostDocumentSpec["blocks"][number];
+const table=(rows:string[][]):Row=>({kind:"table",styleId:"table",rows});
+const merged=(grid:GridSpec):Row=>({kind:"table",styleId:"table",grid});
+const cell=(row:number,col:number,text:string,rowSpan=1)=>({row,col,rowSpan,colSpan:1,text});
+function prose(s:string):Row[] {
+  const blocks:Row[]=[];
+  for (const n of reader.parse(s).children) {
+    if(n.type==="table") {
+      const rows=tableRows(n);
+      if(rows.some(row=>row.length!==rows[0].length))throw Error("press_markup");
+      blocks.push(table(rows));
+    } else if(n.type==="heading")blocks.push({kind:"heading",styleId:"subtitle",text:flat(plain(n))});
+    else if(n.type==="paragraph") {
+      for(const line of plain(n).split("\n").map(s=>s.trim()).filter(Boolean))
+        blocks.push({kind:"paragraph",styleId:"body",text:line});
+    } else if(n.type==="list"){
+      n.children.forEach((li,j)=>{
+        if(li.checked!=null || li.children.length!==1 || li.children[0].type!=="paragraph")throw Error("press_markup");
+        const label=n.ordered ? String((n.start??1)+j)+". " : "- ";
+        blocks.push({kind:"paragraph",styleId:"body",text:label+flat(plain(li.children[0]))});
+      });
+    } else if(n.type==="blockquote" && n.children.every(p=>p.type==="paragraph")){
+      for(const p of n.children)blocks.push({kind:"paragraph",styleId:"body",text:flat(plain(p))});
+    } else if(n.type==="thematicBreak")blocks.push({kind:"paragraph",styleId:"body",text:"—"});
+    else throw Error("press_markup");
+  }
+  return blocks;
+}
+
+function contactTable(d:Press) {
+  const rows=d.contacts.map(([dept,role,title,name,phone],i)=>[i===0?"담당 부서":"",dept,role,title,name,phone]);
+  if(d.simpleTables || d.layout!=="edition" || rows.length<2 || rows.some(r=>r[1]!==rows[0][1]))return table(rows);
+  const cells:GridSpec["cells"]=[cell(0,0,"담당 부서",rows.length),cell(0,1,rows[0][1],rows.length)];
+  rows.forEach((r,i)=>r.slice(2).forEach((v,j)=>cells.push(cell(i,j+2,v))));
+  return merged({rowCount:rows.length,colCount:6,cells});
+}
+export function pressSpec(d:Press):HostDocumentSpec {
+  if(!d.title.trim() || !d.body.trim()) throw Error("press_missing");
+  if(d.layout==="joint" ? d.online.trim()||d.print.trim()||d.edition.trim() : d.joint.trim())throw Error("press_time");
+  const paper=[d.print,d.edition].filter(Boolean).join(" ");
+  const online="(온라인)"+(d.online?" "+d.online:"");
+  const print="(지면)"+(paper?" "+paper:"");
+  const time=d.layout==="joint" ? table([["보도시점",d.joint]]) :
+    d.layout==="edition" ? table([["보도시점",d.print,d.edition,d.online ? "온라인 "+d.online : ""]]) :
+    d.simpleTables ? table([["보도시점",online],["",print]]) :
+    merged({rowCount:2,colCount:2,cells:[cell(0,0,"보도시점",2),cell(0,1,online),cell(1,1,print)]});
+  const sub=d.subheads.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>"- "+s).join("  ");
+  const blocks:Row[]=[
+    table([[d.agency,"보도자료",""]]),time,table([[d.title],[sub]]),
+    ...prose(d.body), ...(d.contacts.length?[contactTable(d)]:[]),...prose(d.appendix),
+  ];
+  // This is the SDK's base template, not public-report-v1 typography.
+  return {templateId:"public-report",templateVersion:"1",blocks};
+}
+
+export function cellsFor(grid:GridSpec) {
+  const rows:GridSpec["cells"][]=Array.from({length:grid.rowCount},()=>[]);
+  for(const c of grid.cells)rows[c.row].push(c);
+  return rows.map(row=>row.sort((a,b)=>a.col-b.col));
+}
+// Reject a preview that has dropped, re-ordered or merged any content.
+export function verifyPress(spec:HostDocumentSpec, blocks:Prepared["blocks"]) {
+  const shape=(b:Prepared["blocks"][number]|Row)=>{
+    if(b.kind!=="table")return "text" in b?b.text:null;
+    if("rows" in b)return b.rows;
+    return [b.grid.rowCount,b.grid.colCount,cellsFor(b.grid).map(row=>row.map(c=>[c.row,c.col,c.rowSpan,c.colSpan,c.text]))];
+  };
+  if(JSON.stringify(spec.blocks.map(shape))!==JSON.stringify(blocks.map(shape)))throw Error("press_changed");
+}

@@ -1,0 +1,280 @@
+"""Bind a server-owned plan, the actual SDK review and a separate user action."""
+from pathlib import Path
+import re
+import secrets
+
+from chatnext.store import digest, uid
+from .policy import WRITE, check, exact, fingerprint, ident, ms, record, sha
+
+EDITOR_BYTES = 30 * 1024 * 1024  # Host API 1.0 file transfer limit
+
+def answer(store, db, s, tid):
+    row = db.execute("SELECT head FROM chats WHERE id=? AND owner=?", (s.chat,s.owner)).fetchone()
+    check(row and tid, 'editor_no_answer',404)
+    turn = next((t for t in store.history(db,s.owner,row[0]) if t['id']==tid),None)
+    check(turn and turn["status"]=='completed' and turn['answer'].strip()
+          and not db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn=?",(s.owner,tid)).fetchone(),
+          "editor_no_answer",404)
+    return turn['answer']
+
+def plan(store, db, s, data):
+    s.same(data['binding'])
+    kind=data['kind']
+    check(kind in ('create','open'))
+    dest={'documentId':uid('doc'), 'workingCopyId':uid('work'), 'hostVersion':uid('new')}
+    op=uid('op')
+    p=dict(binding=s.current, kind=kind, destination=dest, when=ms(), operationId=op,
+           base=None, source=None, turn=None)
+    out={'destination':dest,'operationId':op}
+    if kind=='open' and 'resume' in data:
+        from . import checkpoints
+        return checkpoints.plan(db,s,data,p,out)
+    if kind=='create':
+        p['turn']=ident(data['turn'])
+        text=answer(store,db,s,p['turn'])
+        check(len(text.encode())<=524288,"editor_too_long",413)
+        check(sha(data['hash'])==digest(text.encode()),"editor_changed",409)
+        p['hash']=data['hash']
+        title=(text.strip().splitlines()[0].lstrip('# ').strip() or '새 문서')[:55]
+        if 'presentation' in data:
+            from .context import REPORT_STYLE
+            fmt=exact(data['presentation'], 'style title')
+            check(fmt['style'] in (REPORT_STYLE, 'press-release-v1')
+                  and type(fmt['title']) is str and 0<len(fmt['title'])<=128)
+            # Only suggest a file name. The original turn and the prepared HWPX
+            # are still pinned independently by the two existing SHA-256 checks.
+            title=fmt['title']
+            p['presentation']=fmt['style']
+    else:
+        row=record(db,s.owner,ident(data['source']))
+        ext=Path(row['name']).suffix.lower().lstrip('.')
+        check(ext in ('hwp','hwpx'),"editor_format",422)
+        file=store.root/'files'/row['hash']
+        meta=dict(format=ext,scope='edit',sha256=row['hash'],byteLength=file.stat().st_size,
+                  fileName=row["name"],destination=dest)
+        check(0<meta['byteLength']<=EDITOR_BYTES,'editor_size',413)
+        p['source']=dest['hostVersion']=row['id']
+        p['file']=meta
+        link=db.execute('SELECT turn FROM galpi_file_links WHERE source=? AND chat=?',
+                        (row['id'],s.chat)).fetchone()
+        p['turn']=link[0] if link else None
+        title=Path(row['name']).stem
+        # Opening an old edition or a binary HWP always starts a separate HWPX lineage.
+        from ..shared import latest as latest_edition
+        latest=latest_edition(db,s.owner,row["name"],row["id"])
+        if "template" in data:
+            from . import templates
+            from ..workspace import label
+            check(ext=="hwpx" and type(data.get("workspace")) is str, "editor_template",422)
+            p.update(template=ident(data["template"]),scope=label(data["workspace"]),turn=None)
+            templates.validate(db,s,p)
+            if "turn" in data:
+                p["turn"]=ident(data["turn"])
+                p["hash"]=sha(data["hash"])
+                check(digest(answer(store,db,s,p["turn"]).encode())==p["hash"],"editor_changed",409)
+            title=title[:42]+" - 사본"
+            out["template"]=p["template"]
+        elif ext=='hwpx' and latest==row['id']:
+            p['base']=row['id']
+        out['file']=meta
+        out['expiresAt']=p['expiresAt']=ms()+180_000
+    title=re.sub(r'[^\w가-힣 .()_-]', '', title).strip(' .')[:55] or '한글 문서'
+    if p['base']:
+        p['name']=row['name']
+    else:
+        name=title+'.hwpx'
+        if db.execute("SELECT 1 FROM sources WHERE owner=? AND name=?",(s.owner,name)).fetchone():
+            name=f"{title} - {op[2:9]}.hwpx"
+        p['name']=name
+    out['name']=p['name']
+    s.clear_form()
+    s.draft=p
+    s.review=s.permit=s.incoming=None
+    s.observed.discard('prepareDocument')
+    return out
+
+def snapshot(s,value):
+    snap=exact(value,'snapshotId targetId binding selectionRevision expiresAt start end sourceSha256 formatDigest')
+    ident(snap['snapshotId'])
+    ident(snap['targetId'])
+    sha(snap['formatDigest'])
+    check(all(type(snap[k]) is int and 0<=snap[k]<2**53 for k in ('start','end','selectionRevision'))
+          and snap['start']<snap['end'],'editor_selection',409)
+    s.same(snap['binding'])
+    check(type(snap['expiresAt']) is int
+          and ms()<snap['expiresAt']<=ms()+300_000+5000, 'editor_changed',409)
+    return snap
+
+def for_model(store, db, s, rid, params, destination, workspace):
+    """Auth, scope and version checks run in the transaction creating the chat turn."""
+    d=params.onedit
+    mode=d['mode']
+    s.same(d['binding'])
+    check(mode in ('ask','edit','file','form','working') and s.active)
+    origin=dict(state='working_copy')
+    if s.source:
+        check(s.source not in getattr(store,"blocked",()), "previous_private", 403)
+        source=record(db,s.owner,s.source)
+        access=source['approved']
+        origin['based_on_version']=source['version']
+        if access is None and s.source in params.files and getattr(params, "use_attached", False):
+            access=1  # Explicit attachment grant for this send, not for the whole library.
+        if access==1:
+            origin['saved_source']=s.source
+        # Sending only the pinned selection must not grant access to the full file.
+        check(access==1 or (access is None and mode in ('ask','edit','form','working')), 'editor_file_permission')
+    if s.active['turn'] and (not s.source or mode=='working'):
+        # An old answer may still be displayed, but an access change invalidates
+        # permission to treat its contents as a new external-model selection.
+        allowed=store.admitted(db,s.owner,params.parent,s.epoch,destination,workspace)
+        linked=any(t['id']==s.active['turn'] and t['access'] in ('raw','visible','shared') for t in allowed)
+        check(linked or s.source,'editor_access_changed')
+        if linked:
+            origin['created_from_turn']=s.active['turn']
+    if mode=='working':
+        from .working import linked as view
+        check(not params.web and s.source not in params.files and not s.receipt)
+        return view(s,rid,d,origin)
+    if mode=='form':
+        exact(d,'sessionId mode binding scanId transfer')
+        scan=s.form
+        check(scan and scan.complete and d['scanId']==scan.scan_id and not scan.turn
+              and d['transfer'] is True and s.source not in params.files,'form_stale',409)
+        scan.live(s)
+        check(any(v['editable'] for _,v in scan.targets.values()),'form_no_targets',422)
+        scan.turn=rid
+        return dict(mode=mode,data=scan.model_data(),_scan=scan,_session=s)
+    if mode=='file':
+        exact(d,'sessionId mode binding')
+        check(s.source and s.source in params.files and s.current['hostVersion']==s.source)
+        return dict(mode=mode,data={'source':s.source})
+    fields='sessionId mode binding snapshot text transfer'
+    exact(d,fields+' adjacent' if 'adjacent' in d else fields)
+    check('readSelection' in s.observed and d.get('transfer') is True)
+    snap=snapshot(s,d['snapshot'])
+    text=d['text']
+    check(type(text) is str and 0<len(text)<=4000 and text.count('\n')<64
+          and digest(text.encode())==sha(snap['sourceSha256']), 'editor_selection',409)
+    data=dict(origin,selection=text)
+    if 'adjacent' in d:
+        context=exact(d['adjacent'],'before after')
+        check(all(type(v) is str and len(v)<=120 for v in context.values()),'editor_selection',422)
+        data['read_only_context']=context
+    if mode=='edit':
+        s.edit=dict(turn=rid, binding=s.current, targetId=ident(snap['targetId']),
+                    sourceSha256=snap['sourceSha256'],formatDigest=sha(snap['formatDigest']),
+                    expiresAt=snap['expiresAt'])
+        s.observed.discard('previewEdits')
+    return dict(mode=mode,data=data)
+
+def review(store, db, s, data):
+    s.same(data['binding'])
+    kind=data['kind']
+    form=kind=='form'
+    if form:
+        kind='edit'
+    check(kind in WRITE and s.connected)
+    preview=data['preview']
+    expiry=preview['expiresAt']
+    check(type(expiry) is int and ms()<expiry<=ms()+610000,'editor_preview_expired',409)
+    digest_value=sha(preview['previewDigest'])
+    grant=dict(method=WRITE[kind],remaining=1)
+    if form:
+        check(s.form,'form_stale',409)
+        subject=s.form.review(db,s,preview)
+        op=uid('op')
+        grant['form']=s.form.scan_id
+    elif kind=='edit':
+        e=s.edit
+        check(e and e['binding']==s.current and 'previewEdits' in s.observed and expiry<=e['expiresAt'])
+        replacement=answer(store,db,s,e['turn'])
+        if 'target' in e:
+            from .working import require_head
+            require_head(db,s,e['turn'])
+            check(digest(replacement.encode())==e['answerHash'], 'editor_changed',409)
+            replacement=e['replacement']
+            grant['working']=e['turn']
+        check(all(preview[k]==e[k] for k in ('targetId','sourceSha256','formatDigest')))
+        before,after=preview['before'],preview['after']
+        check(digest(before.encode())==e['sourceSha256'] and after==replacement
+              and after.strip() and before!=after and 0<len(after)<=4000 and before.count('\n')==after.count('\n'),
+              'editor_selection',409)
+        # The native range ID is deliberately opaque. The editor verifies its own
+        # proposal digest again on apply. Cross-check the actual before/after above.
+        subject=ident(preview['proposalId'])
+        op=uid('op')
+    else:
+        d=s.draft
+        check(d and d['kind']==kind and d['binding']==s.current and d['operationId']==data['operationId'])
+        op=d['operationId']
+        grant['destination']=d['destination']
+        if kind=='create':
+            check('prepareDocument' in s.observed and preview['replaceDirty'] is False
+                  and preview['destination']==d['destination'])
+            check(digest(answer(store,db,s,d['turn']).encode())==d['hash'])
+            subject=ident(preview['candidateId'])
+            parts=[subject,s.current,sha(preview['bytesHash']),d['destination'],
+                   False,expiry,preview['layout'],preview['warnings']]
+            # Host 1.0 wire 2 signs the complete list for a merged-grid preview.
+            # Never accept an alternative digest or persist the preview text.
+            if 'blocks' in preview:
+                blocks=preview['blocks']
+                check(d.get('presentation')=='press-release-v1' and isinstance(blocks,list)
+                      and any(isinstance(b,dict) and b.get('kind')=='table' and 'grid' in b
+                              for b in blocks),'editor_preview_mismatch',409)
+                parts.append(blocks)
+            check(digest_value==fingerprint(parts),'editor_preview_mismatch',409)
+        else:
+            file=d['file']
+            if d.get('template'):
+                from . import templates
+                templates.validate(db,s,d)
+                if d["turn"]:
+                    check(digest(answer(store,db,s,d["turn"]).encode())==d["hash"],"editor_changed",409)
+            if d.get("head"):
+                from . import checkpoints
+                checkpoints.restore_check(db,s,d)
+            else:
+                check(record(db,s.owner,d['source'])['hash']==file['sha256'])
+            check(expiry==d['expiresAt'])
+            check(digest_value==fingerprint(['onedit-host',2,'1.0','checked-open-v1',
+                  s.sid,op,s.current,file,expiry]),'editor_preview_mismatch',409)
+            grant.update(file=file,remaining=2)
+    claims=dict(digest=digest_value,sessionId=s.sid,expiresAt=expiry)
+    if kind!='open':
+        claims.update(subjectId=subject,binding=s.current,kind=kind)
+    grant.update(operation=dict(id=op,kind=WRITE[kind],phase='authorize-write'),claims=claims,until=expiry)
+    s.review=dict(handle=secrets.token_urlsafe(24),binding=s.current,grant=grant)
+    return {'reviewId':s.review['handle'],'operationId':op,'digest':digest_value,'expiresAt':expiry}
+
+def approval(s, data):
+    s.same(data['binding'])
+    r=s.review
+    check(r and data['reviewId']==r['handle'] and r['binding']==s.current)
+    grant=r['grant']
+    op=grant['operation']['id']
+    check(grant['claims']['digest']==data['digest'] and op==data['operationId'] and op not in s.operations)
+    check(ms()<grant['until'], 'editor_preview_expired',409)
+    check(data['confirmed'] is True)
+    proof=secrets.token_urlsafe(32)
+    s.review=None
+    # Match the editor's host-v1 window of 128 idempotency receipts.
+    if len(s.operations)>=128:
+        s.operations.pop(next(iter(s.operations)))
+    s.operations[op]=(grant['method'],s.current)
+    s.permit=dict(grant, proof=digest(proof.encode()),until=min(grant['until'],ms()+60000))
+    return {**grant['claims'],'proof':proof}
+
+def allow_target(s,data):
+    s.same(data['binding'])
+    check(s.active)
+    query=data['query']
+    if data['method']=='listTargets':
+        exact(query,'kind start count')
+        check(query['kind'] in ('body','cell') and type(query['start']) is int and 1<=query['start']<=100000
+              and type(query['count']) is int and 1<=query['count']<=8)
+    else:
+        check(data['method']=='pinTarget' and 'listTargets' in s.observed)
+        ident(exact(query,'id')['id'])
+    s.targeting=dict(binding=s.current,method=data['method'],query=query,until=ms()+15000)
+    return {'ok':True}

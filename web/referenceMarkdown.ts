@@ -1,0 +1,28 @@
+// Shared transcripts can contain a writing widget in place of Markdown text.
+export function referenceMarkdown(answer: string): string {
+  return answer.replace(/\uE212([^\uE212\uE213]*)\uE213/g, (original, payload: string, offset: number) => {
+    try {
+      const widget = JSON.parse(payload);
+      if (widget?.reference?.type !== "client_defined_widget" || widget.sharedWritingBlock?.kind !== "writing") {
+        return original;
+      }
+      const markdown = [widget.fallbackMarkdown, widget.sharedWritingBlock.content]
+        .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+      if (!markdown) return original;
+      const before = offset === 0 || answer.slice(0, offset).endsWith("\n\n") ? "" : "\n\n";
+      const end = offset + original.length;
+      const after = end === answer.length || answer.startsWith("\n\n", end) ? "" : "\n\n";
+      return before + markdown + after;
+    } catch {
+      return original;
+    }
+  });
+}
+
+// A whole-answer Markdown fence can be previewed without altering the copied source.
+export function fencedMarkdown(answer: string): string | null {
+  const match = /^\s*(`{3,}|~{3,})(?:markdown|md|gfm)[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*\s*$/i.exec(answer);
+  if (!match || !match[2].trim()) return null;
+  const closing = new RegExp("^ {0,3}" + match[1][0] + "{" + match[1].length + ",}[ \\t]*\\r?$", "m");
+  return closing.test(match[2]) ? null : match[2];
+}

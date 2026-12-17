@@ -1,0 +1,710 @@
+import base64
+import csv
+import io
+import json
+import os
+import re
+import zipfile
+from bisect import bisect_right
+from pathlib import Path
+from PIL import Image
+from openpyxl import load_workbook
+from .extraction import extract
+from .store import uid, now, dump, digest
+
+
+from .embeddings import E5, batch_size, contract, encode, encoder
+
+DEFAULT_UPLOAD_LIMIT = 16_000_000
+
+
+def embed(texts, role=None):
+    # Older evaluation scripts pass tagged input. Product callers always specify role.
+    if role is None:
+        roles = {t.partition(": ")[0] for t in texts}
+        if len(roles) != 1 or not roles <= {"query", "passage"}:
+            raise ValueError("expected_query_or_passage")
+        role = roles.pop()
+        texts = [t.partition(": ")[2] for t in texts]
+    return encode(texts, role)
+
+
+def document_vectors(name, bodies):
+    import numpy as np
+
+    if contract().model == E5:
+        bodies = [b[:3500] for b in bodies]
+    with_name = embed([name + " " + b for b in bodies], "passage")
+    if not with_name or with_name[0] is None:
+        return with_name
+    plain = embed(bodies, "passage")
+    return [np.concatenate((a, b)).tobytes() for a, b in zip(with_name, plain)]
+
+
+def structured(name, data):
+    ext = Path(name).suffix.lower()
+    if ext not in {".xlsx", ".csv", ".tsv", ".png", ".jpg", ".jpeg", ".webp"}:
+        return extract(name, data)
+    blocks = []
+    warnings = []
+    status = "extracted"
+    try:
+        if ext in {".png", ".jpg", ".jpeg", ".webp"}:
+            with Image.open(io.BytesIO(data)) as im:
+                if (
+                    im.format not in {"JPEG", "PNG", "WEBP"}
+                    or im.width * im.height > 24_000_000
+                ):
+                    raise ValueError()
+                im.verify()
+            status = "visual"
+        else:
+
+            def table(loc, rows):
+                for i, row in enumerate(rows, 1):
+                    if i > 20000 or len(blocks) > 30000 or len(row) > 512:
+                        raise ValueError()
+                    cells = ["" if c is None else str(c) for c in row]
+                    if any(cells):
+                        blocks.append(
+                            {
+                                "locator": f"{loc}/row {i}",
+                                "text": dump(cells),
+                                "cells": cells,
+                            }
+                        )
+
+            if ext == ".xlsx":
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    if (
+                        len(z.infolist()) > 5000
+                        or sum(i.file_size for i in z.infolist()) > 40_000_000
+                    ):
+                        raise ValueError()
+                book = load_workbook(
+                    io.BytesIO(data), read_only=True, data_only=False, keep_links=False
+                )
+                try:
+                    for s in book:
+                        if (s.max_column or 0) > 512 or (s.max_row or 0) > 20000:
+                            raise ValueError()
+                        table(s.title, s.values)
+                finally:
+                    book.close()
+                warnings.append("formulas_not_evaluated_charts_not_extracted")
+            else:
+                table(
+                    "table",
+                    csv.reader(
+                        io.StringIO(data.decode("utf-8-sig")),
+                        delimiter="," if ext == ".csv" else "\t",
+                    ),
+                )
+            if not blocks:
+                raise ValueError()
+    except Exception:
+        status = "partial" if blocks else "failed"
+        warnings.append("unreadable_or_limit")
+    return dict(blocks=blocks, status=status, warnings=warnings)
+
+
+def _number_table_cell(cell, tables):
+    locator = cell["locator"]
+    lineage = [
+        (tables.setdefault(locator[:match.start()], len(tables) + 1),
+         match.group(1), match.group(2))
+        for match in re.finditer(r"/r(\d+)c(\d+)(?=/|$)", locator)
+    ]
+    if lineage:
+        cell["table"] = lineage[-1][0]
+    if len(lineage) > 1:
+        table, row, col = lineage[-2]
+        cell["parentCell"] = {"table": table, "row": row, "col": col}
+
+
+def mark_window(marks, start, end):
+    """Clip half-open character spans to the actual body shown in this view."""
+    if not marks:
+        return {}
+    visible = []
+    first = bisect_right(marks, start, key=lambda m: m["end"])
+    for i in range(first, len(marks)):
+        m = marks[i]
+        if m["start"] >= end:
+            break
+        visible.append(dict(kind=m["kind"], start=max(0, m["start"] - start),
+                            end=min(end, m["end"]) - start))
+    return {"marks": visible} if visible else {}
+
+
+def note_window(notes, start, end):
+    if not notes:
+        return {}
+    if notes == "unknown":
+        return {"notes": notes}
+    first = bisect_right(notes, start, key=lambda n: n["end"])
+    result = []
+    for i in range(first, len(notes)):
+        note = notes[i]
+        if note["start"] >= end:
+            break
+        result.append(dict(note, start=max(0, note["start"]-start),
+                           end=min(end, note["end"])-start))
+    return {"notes": result} if result else {}
+
+
+def _document_parts(body, notes):
+    """Offsets in marks still refer to the concatenated rendered text."""
+    if notes == "unknown":
+        return [dict(kind="undetermined", text=body)]
+    pos = 0
+    parts = []
+    for note in notes:
+        a, b = note["start"], note["end"]
+        if a < pos or a >= b or b > len(body):
+            return [dict(kind="undetermined", text=body)]
+        if pos < a:
+            parts.append(dict(kind="body", text=body[pos:a]))
+        fields = {k: note[k] for k in ("memo", "paragraph", "parent") if k in note}
+        parts.append(dict(kind="review_comment", text=body[a:b], **fields))
+        pos = b
+    if pos < len(body):
+        parts.append(dict(kind="body", text=body[pos:]))
+    return parts
+
+
+def parsed_blocks(name, data):
+    result = structured(name, data)
+    blocks = []
+    hangul = Path(name).suffix.lower() in {".hwp", ".hwpx"}
+    tables = {}
+    for block in result["blocks"]:
+        if hangul and "cell" in block:
+            _number_table_cell(block["cell"], tables)
+        body = block.get("gfm", block["text"])
+        if len(body) <= 10000:
+            blocks.append(block)
+        else:
+            cell = {"cell": block["cell"]} if "cell" in block else {}
+            for pos in range(0, len(body), 10000):
+                blocks.append(
+                    {
+                        "text": body[pos : pos + 10000],
+                        "locator": f"{block['locator']}/extracted-char {pos + 1}-{min(pos + 10000, len(body))}",
+                        **cell,
+                        **mark_window(block.get("marks"), pos, pos + 10000),
+                        **note_window(block.get("notes"), pos, pos + 10000),
+                    }
+                )
+    if blocks and result["blocks"][0].get("no_underline"):
+        blocks[0]["no_underline"] = True
+    # One read must still fit the existing 125,000-byte tool result. Reserve
+    # space for a 10k-character JSON body (up to 6 bytes/char) and its address.
+    for b in blocks:
+        if b.get("notes"):
+            body = b.get("gfm", b["text"])
+            weight = len(dump(_document_parts(body, b["notes"])).encode())
+            if weight + len(dump(b.get("marks"))) > 120_000:
+                b["notes"] = "unknown"
+                result["status"] = "partial"
+                if "review_metadata_incomplete" not in result["warnings"]:
+                    result["warnings"].append("review_metadata_incomplete")
+        if b.get("marks") and len(dump(b["marks"])) > 60_000:
+            del b["marks"]
+            result["status"] = "partial"
+            if "underline_metadata_incomplete" not in result["warnings"]:
+                result["warnings"].append("underline_metadata_incomplete")
+    return result, blocks
+
+
+def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
+           upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval=0, defer_vectors=False):
+    if not name or len(name) > 200 or any(c in name for c in "/\\\0\r\n"):
+        raise ValueError("invalid_filename")
+    if len(data) > upload_limit:
+        raise ValueError("file_too_large")
+    h = digest(data)
+    path = store.root / "files" / h
+
+    def identical_latest(db):
+        row = db.execute(
+            "select id,hash from sources where owner=? and name=? order by version desc limit 1",
+            (owner, name),
+        ).fetchone()
+        return row["id"] if row and row["hash"] == h and path.is_file() else None
+
+    if reuse_latest:
+        with store.db() as db:
+            existing = identical_latest(db)
+            if existing:
+                return existing
+
+    sid = uid("D")
+    result, blocks = parsed_blocks(name, data)
+    # The ordinary FTS triggers still publish all blocks atomically. A signed
+    # Galpi account can let the existing history worker fill vectors later.
+    vectors = ([None] * len(blocks) if defer_vectors else
+               document_vectors(name, [b["text"] for b in blocks]) if blocks else [])
+    key = contract().key
+    with store.db() as db:
+        db.execute("begin immediate")
+        # Another upload can finish during extraction and embedding.
+        if reuse_latest:
+            existing = identical_latest(db)
+            if existing:
+                return existing
+        if reserve_version is not None:
+            # A trusted host may reserve a revision and its chat link under this write lock.
+            reserve_version(db, sid, result["status"])
+        if not path.exists():
+            tmp = path.with_name(uid("upload"))
+            try:
+                tmp.write_bytes(data)
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        v = db.execute(
+            "select coalesce(max(version),0)+1 from sources where owner=? and name=?",
+            (owner, name),
+        ).fetchone()[0]
+        db.execute(
+            "insert into sources values(?,?,?,?,?,?,?,?,?)",
+            (sid, owner, name, h, v, initial_approval, result["status"], dump(result["warnings"]), now()),
+        )
+        db.executemany(
+            "insert into blocks(source,n,loc,body,structure,vec,vec_contract) values(?,?,?,?,?,?,?)",
+            (
+                (
+                    sid,
+                    n,
+                    b["locator"],
+                    b.get("gfm", b["text"]),
+                    dump(block_structure(b, n, name, result["warnings"])),
+                    vec,
+                    key if vec is not None else "",
+                )
+                for n, (b, vec) in enumerate(zip(blocks, vectors), 1)
+            ),
+        )
+    return sid
+
+
+def block_structure(block, number, name, warnings=()):
+    meta = {k: v for k, v in block.items() if k in {"cell", "cells", "level", "marks", "notes"}}
+    # An empty span list alone cannot tell an old extraction from an unmarked file.
+    # One extraction capability tag, no new table, re-ingest or duplicate text.
+    if number == 1 and Path(name).suffix.lower() in {".hwpx", ".hwp"}:
+        meta["_inline"] = "bold+underline"
+        if Path(name).suffix.lower() == ".hwpx" or "hwpx_detected_by_content" in warnings:
+            meta["_inline"] += "+memo"
+            if block.get("no_underline"):
+                meta["_inline"] = "bold+underline:none+memo"
+    return meta
+
+
+def document_format(db, sid, name, warnings):
+    """Only call after resolving an authorized source in this transaction."""
+    ext = Path(name).suffix.lower()
+    if ext not in {".hwpx", ".hwp"}:
+        return {".pdf": "text_only", ".docx": "paragraph+bold",
+                ".xlsx": "cells", ".csv": "cells", ".tsv": "cells"}.get(ext, "stored_text")
+    row = db.execute("select structure from blocks where source=? and n=1", (sid,)).fetchone()
+    value = json.loads(row[0]).get("_inline") if row else None
+    if not value:
+        return "coverage_unknown"
+    return value + ("_partial" if any(w.endswith("metadata_incomplete") or w=="review_boundary_unknown"
+                                      for w in warnings) else "")
+
+
+def passage_row(row, *, include_structure=True, model_view=False):
+    """Project persisted marks once, beside body; leave legacy structure intact."""
+    value = dict(row)
+    raw = value.pop("structure")
+    if raw and ('"marks"' in raw or '"_inline"' in raw or '"notes"' in raw):
+        meta = json.loads(raw)
+        meta.pop("_inline", None)
+        if not model_view:
+            meta.pop("notes", None)
+        marks = meta.pop("marks", None)
+        if marks:
+            value["marks"] = marks
+        raw = dump(meta)
+    if include_structure:
+        value["structure"] = raw
+    return value
+
+
+def excerpt(db, sid, start, limit, *, model_view=False):
+    return [
+        passage_row(r, model_view=model_view)
+        for r in db.execute(
+            "select n,loc,body,structure from blocks where source=? and n>=? order by n limit ?",
+            (sid, start, limit),
+        )
+    ]
+
+
+def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, check=None,
+           include_structure=False):
+    import numpy as np
+
+    words = re.findall(r"[^\W_]+", query, re.UNICODE)[:30]
+    if not words:
+        return []
+    candidates = {}
+    clause = " and s.id=?" if source else ""
+    scope = (source,) if source else ()
+
+    if bounds:
+        clause += " and b.n between ? and ?"
+        scope += tuple(bounds)
+
+    def add(rows):
+        for rank, row in enumerate(rows):
+            k = row[0]
+            candidates[k] = candidates.get(k, 0) + 1 / (20 + rank)
+
+    expr = " OR ".join('"' + w + '"' for w in words)
+    add(
+        db.execute(
+            """select b.id from idx join blocks b on b.id=idx.rowid join sources s on s.id=b.source
+    where idx match ? and s.owner=? and s.approved=1"""
+            + clause
+            + " order by rank limit 60",
+            (expr, owner, *scope),
+        )
+    )
+    if not candidates:
+        like = " or ".join(["instr(lower(b.body),lower(?))>0"] * len(words))
+        add(
+            db.execute(
+                f"select b.id from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1 {clause} and ({like}) limit 60",
+                (owner, *scope, *words),
+            )
+        )
+    body_order = []
+    if dense and encoder():
+        if check:
+            check()
+        q = embed([query], "query")[0]
+        vecs = db.execute(
+            "select b.id,b.vec from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1 and b.vec_contract=? and length(b.vec)=?"
+            + clause,
+            (owner, contract().key, 8 * q.size, *scope),
+        )
+        scores, body_scores = [], []
+        for k, blob in vecs:
+            views = np.frombuffer(blob, np.float32).reshape(-1, q.size)
+            scores.append((float(views[0] @ q), k))
+            if len(views) > 1:
+                body_scores.append((float(views[1] @ q), k))
+        add([(k,) for score, k in sorted(scores, reverse=True)[:60]])
+        body_order = [k for score, k in sorted(body_scores, reverse=True)[:60]]
+    primary = sorted(candidates, key=candidates.get, reverse=True)
+    # An exact phrase may be a short source lookup. Retain the hybrid ordering of ties.
+    if len(words) > 1 and primary:
+        exact = {
+            r[0]
+            for r in db.execute(
+                "select b.id from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1"
+                + clause
+                + " and instr(lower(b.body),lower(?))>0",
+                (owner, *scope, query.strip()),
+            )
+        }
+        primary.sort(key=lambda k: k not in exact)
+    first = primary[:8]
+    more = [k for k in body_order if k not in first][:8]
+    order = list(dict.fromkeys(first + more + primary[8:] + body_order))
+    return [
+        passage_row(
+            db.execute(
+                "select s.name,b.source,b.n,b.loc,b.body,b.structure from blocks b join sources s on s.id=b.source where b.id=?",
+                (k,),
+            ).fetchone(),
+            include_structure=include_structure,
+            model_view=include_structure,
+        )
+        for k in order[:limit]
+    ]
+
+
+def record_vectors(db, owner, epoch, rows, *, check=None):
+    import numpy as np
+
+    vectors = {}
+    missing = []
+    c = contract()
+    for r in rows:
+        key, text = r["id"], r["title"] + " " + r["body"]
+        passage = text[:3500] if c.model == E5 else text
+        signature = digest(
+            (("turn-unicode-range/v1\0" if "turn" in r else "") + passage).encode()
+        )
+        hit = db.execute(
+            "select vec from record_vectors where owner=? and record=? and fingerprint=? and contract=? and length(vec)=?",
+            (owner, key, signature, c.key, 4 * c.dim),
+        ).fetchone()
+        if hit:
+            vectors[key] = np.frombuffer(hit[0], np.float32)
+        elif len(missing) < 24:
+            missing.append((key, signature, passage))
+    if missing:
+        # Only deduplicate text from this already-authorized batch.
+        unique = list(dict.fromkeys(passage for _, _, passage in missing))
+        encoded = {}
+        size = batch_size()
+        for i in range(0, len(unique), size):
+            if check:
+                check()
+            group = unique[i : i + size]
+            encoded.update(zip(group, embed(group, "passage"), strict=True))
+        if check:
+            check()
+        for key, signature, passage in missing:
+            v = encoded[passage]
+            vectors[key] = v
+            db.execute(
+                "insert or replace into record_vectors(owner,record,fingerprint,vec,contract) select ?,?,?,?,? where exists(select 1 from users where id=? and epoch=?)",
+                (owner, key, signature, v.tobytes(), c.key, owner, epoch),
+            )
+    return vectors
+
+
+def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, semantic_floor=None):
+    """Rank only records already authorized by the caller. Lazy local indexing for the active contract."""
+    if not rows:
+        return []
+    words = re.findall(r"[^\W_]+", query.casefold())[:30]
+    # Optional profile matches should not be triggered by a one-letter token
+    # or the generic scope/type used as a record title.
+    if semantic_floor is not None:
+        words = [w for w in words if len(w) > 1]
+    bodies = {r["id"]: (r["body"] if semantic_floor is not None
+                         else r["title"] + " " + r["body"]) for r in rows}
+    scores = {
+        key: sum(w in text.casefold() for w in words) for key, text in bodies.items()
+    }
+    lexical = sorted((k for k, v in scores.items() if v), key=scores.get, reverse=True)
+    fusion = {k: 1 / (20 + i) for i, k in enumerate(lexical)}
+    vectors = {}
+    if dense and encoder():
+        # Lexical hits receive the first lazy indexing slots; subsequent searches fill pending records.
+        pending_order = sorted(rows, key=lambda r: -scores[r["id"]])
+        # Inference must finish before the first derived-index write takes the SQLite writer.
+        if check:
+            check()
+        q = embed([query], "query")[0]
+        vectors = record_vectors(db, owner, epoch, pending_order, check=check)
+        similarities = {k: float(v @ q) for k, v in vectors.items()}
+        ordered = sorted((k for k in similarities
+                          if semantic_floor is None or similarities[k] >= semantic_floor),
+                         key=similarities.get, reverse=True)
+        for i, k in enumerate(ordered[:20]):
+            fusion[k] = fusion.get(k, 0) + 1 / (20 + i)
+    index = {
+        r["id"]: (r if r["id"] in vectors else dict(r, index_status="lexical_only"))
+        for r in rows
+    }
+    return [index[k] for k in sorted(fusion, key=fusion.get, reverse=True)]
+
+
+def model_passage(row, *, legacy_tables=None, preview=None, rich=True):
+    """One projection of an authorized, stored block. n + source address its original.
+
+    Offsets refer to the rendered Unicode body. The attachment carries the document
+    identity once, reads and search hits carry it beside the per-block fields.
+    """
+    b = dict(row)
+    meta = json.loads(b.pop("structure"))
+    cell = meta.get("cell")
+    if cell:
+        if legacy_tables is not None and "table" not in cell and cell.get("locator"):
+            _number_table_cell(cell, legacy_tables)
+        b["cell"] = {k: v for k, v in cell.items() if k != "locator"}
+    if rich and "level" in meta:
+        b["level"] = meta["level"]
+    body = b["body"]
+    if preview is not None and len(body) > preview:
+        b["body"] = body[:preview]
+        b.update(mark_window(b.pop("marks", None), 0, preview))
+        b.update(span=[0, preview, len(body)], preview="Partial. Read ref for the complete block.")
+    elif "cells" in meta:
+        b["cells"] = meta["cells"]
+        if rich and body == dump(b["cells"]):
+            del b["body"]  # Do not transmit an escaped copy of this same spreadsheet row.
+    if rich and meta.get("notes"):
+        notes = note_window(meta["notes"], 0, len(b["body"])).get("notes")
+        if notes:
+            b["parts"] = _document_parts(b.pop("body"), notes)
+    return b
+
+
+def _text_spacing(raw, rows):
+    """Whitespace between rendered lines, including blank lines and the final newline."""
+    pos, gaps = 0, {}
+    for i, row in enumerate(rows):
+        start = raw.find(row["body"], pos)
+        if start < 0 or raw[pos:start].strip():
+            return None
+        if raw[pos:start] != ("\n" if i else ""):
+            gaps[row["n"]] = raw[pos:start]
+        pos = start + len(row["body"])
+    if raw[pos:].strip():
+        return None
+    return {"join": "\n", "before_block": gaps, "suffix": raw[pos:]}
+
+
+def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False):
+    """Keep originals addressable. Budget the serialised textual references in bytes."""
+    s = db.execute(
+        "select * from sources where id=? and owner=? and approved=1", (sid, owner)
+    ).fetchone()
+    if not s:
+        raise PermissionError("attachment_not_approved")
+    ext = Path(s["name"]).suffix.lower()
+    path = store.root / "files" / s["hash"]
+    (count,) = db.execute(
+        "select count(*) from blocks where source=?",
+        (sid,),
+    ).fetchone()
+    info = dict(
+        source=sid,
+        name=s["name"],
+        version=s["version"],
+        status=s["status"],
+        warnings=json.loads(s["warnings"]),
+        blocks=count,
+    )
+    parts = []
+    if model_view:
+        info["format"] = document_format(db, sid, s["name"], info["warnings"])
+    passages = excerpt(db, sid, 1, count, model_view=model_view)
+    # n and ref resolve to the immutable original location; table spans still matter.
+    rows = []
+    length = 0
+    tables = {} if ext in {".hwp", ".hwpx"} else None
+    for row in passages:
+        b = model_passage(row, legacy_tables=tables, rich=model_view)
+        length += len(dump({k: v for k, v in b.items() if k != "loc"}).encode()) + 18
+        rows.append(b)
+    if length <= text_budget:
+        if ext in {".md", ".markdown", ".txt"} and s["status"] == "extracted":
+            # Retain exact whitespace for Markdown/table editing on small originals.
+            raw = path.read_bytes()
+            if len(raw) + length <= text_budget:
+                text = raw.decode("utf-8-sig")
+                spacing = _text_spacing(text, rows) if model_view else None
+                if spacing is not None and length + len(dump(spacing).encode()) <= text_budget:
+                    info["spacing"] = spacing
+                else:
+                    info["verbatim"] = text
+        info["passages"] = rows
+    else:
+        info["access"] = (
+            "Selected passages across the file. Use read(source,start,count) for any original range."
+        )
+        # A bounded index spans the full document, including interior sections.
+        groups = min(32, count, max(1, text_budget // 1800))
+        previews = []
+        for i in range(groups):
+            first = i * count // groups
+            last = (i + 1) * count // groups
+            segment = rows[first:last]
+            headings = [
+                b["body"][:100]
+                for b in segment
+                if b.get("body", "").lstrip().startswith(("#", "□", "Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"))
+            ]
+            previews.append(
+                {
+                    "start": first + 1,
+                    "end": last,
+                    "topics": headings[:3] or (["Mixed body and review. Read original range."]
+                                                if "parts" in segment[0] else
+                                                [(segment[0].get("body") or dump(segment[0].get("cells", [])))[:100]]),
+                }
+            )
+        info["ranges"] = previews
+        # Divide the remaining bytes among ranges so early long passages cannot crowd out the end.
+        selected = []
+        for section in previews:
+            allowance = max(0, (text_budget - len(dump(previews).encode())) // groups)
+            for b in rows[section["start"] - 1 : section["end"]]:
+                weight = len(dump(b).encode()) + 18
+                if weight > allowance:
+                    break
+                selected.append(b)
+                allowance -= weight
+        info["passages"] = selected
+    if ext in {".pptx", ".docx", ".hwpx"} and s["status"] in {"extracted", "partial"}:
+        # Only bounded raster media. No external relationships or embedded programs.
+        with zipfile.ZipFile(path) as archive:
+            images = [
+                i
+                for i in archive.infolist()
+                if i.filename.lower().startswith(
+                    ("ppt/media/", "word/media/", "bindata/")
+                )
+                and Path(i.filename).suffix.lower() in {".png", ".jpg", ".jpeg"}
+            ]
+            included = []
+            for item in images[:4]:
+                if item.file_size > 500000:
+                    continue
+                raw = archive.read(item)
+                try:
+                    with Image.open(io.BytesIO(raw)) as im:
+                        if im.width * im.height > 16000000 or im.format not in {
+                            "JPEG",
+                            "PNG",
+                        }:
+                            continue
+                        mime = Image.MIME[im.format]
+                        im.verify()
+                except (OSError, ValueError):
+                    continue
+                included.append(item.filename)
+                parts.extend(
+                    [
+                        dict(
+                            type="input_text",
+                            text="Embedded image, package location: " + item.filename,
+                        ),
+                        dict(
+                            type="input_image",
+                            image_url="data:"
+                            + mime
+                            + ";base64,"
+                            + base64.b64encode(raw).decode(),
+                        ),
+                    ]
+                )
+            if images:
+                info["embedded_media"] = {
+                    "included": included,
+                    "raster_count": len(images),
+                    "layout": "unverified",
+                }
+    if path.stat().st_size <= 3_000_000 and (
+        (s["status"] == "visual")
+        or (ext == ".pdf" and path.read_bytes()[:5] == b"%PDF-")
+    ):
+        mime = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".pdf": "application/pdf",
+        }[ext]
+        data = (
+            "data:" + mime + ";base64," + base64.b64encode(path.read_bytes()).decode()
+        )
+        parts.append(
+            dict(type="input_file", filename=s["name"], file_data=data)
+            if ext == ".pdf"
+            else dict(type="input_image", image_url=data)
+        )
+    elif s["status"] == "visual":
+        info["warnings"].append("visual_size_limit_not_sent")
+    return info, parts

@@ -1,0 +1,361 @@
+"""One Galpi site. Personal work and the original read-only archive have separate grants."""
+import asyncio
+from contextlib import asynccontextmanager
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from types import SimpleNamespace
+
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.applications import Starlette
+from starlette.datastructures import MutableHeaders
+from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.staticfiles import StaticFiles
+
+from astra_agent.nemotron import selected
+from chatnext.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
+from chatnext.runtime import Luna
+from . import __version__, shared, web_access as access
+from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
+from .app import build
+from .models import Destinations, LUNA, SOLAR
+from .onedit.assets import Config
+from .sidebar import sidebar
+
+ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
+READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
+
+
+def private(root, luna, solar, *, skills=()):
+    """Compatibility entry point for the current site and its replay clients."""
+    return private_models(root, ((LUNA, luna), (SOLAR, solar)), skills=skills)
+
+
+def private_models(root, bindings, *, skills=()):
+    models = Destinations(bindings)
+    from .live import configured
+    app = build(root, models, skills=(*skills,*configured(models)))
+    models.bind(app.state.store)
+    app.state.provider_for_owner = models.get
+    app.state.turn_models = models
+    app.state.retention_days = 90  # Do not inherit anonymous preview's two-day retention.
+    if not hasattr(app.state, "onedit"):
+        raise ValueError("editor_pair_required")
+
+    def identity(request: Request):
+        # The outer boundary verifies the current workspace and revocable session.
+        if not request.scope.get("galpi.owner"):
+            raise HTTPException(401, "login_required")
+        return request.scope["galpi.owner"]
+
+    app.dependency_overrides[app.state.identity] = identity
+    return app
+
+
+class Site:
+    @classmethod
+    def members(cls, preview, work, archive):
+        accounts = Accounts(work.state.store.db, archive, work.state.turn_models.allowed,
+                            mailer=MailDelivery.configured())
+        return cls(preview, work, archive, accounts=accounts)
+
+    def __init__(self, preview, work, archive, *, accounts=None):
+        # The three-argument form is the original code-only site used by offline
+        # replays. The hosted factory always uses members(), with no code fallback.
+        self.accounts = accounts
+        self.archive = archive
+        self.legacy, self.work = preview, work
+        self.models = work.state.turn_models
+        self.config = work.state.onedit.config
+        self.db = work.state.store.db
+        from .daily import Daily
+        self.daily = Daily(work) if accounts else None
+        self.static = StaticFiles(directory="dist")
+
+        @asynccontextmanager
+        async def life(_app):
+            async with preview.router.lifespan_context(preview):
+                # Lifespans are nested manually. Use the same encoder for
+                # the history thread as for authenticated foreground requests.
+                with selected():
+                    async with work.router.lifespan_context(work):
+                        if self.daily:
+                            async with self.daily.attached():
+                                yield
+                        else:
+                            yield
+
+        self.lifespan = Starlette(lifespan=life)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "lifespan":
+            return await self.lifespan(scope, receive, send)
+        if scope["type"] == "websocket":
+            return await send({"type": "websocket.close", "code": 1008})
+        req = Request(scope, receive)
+        host = req.headers.get("host", "")
+        origin = scope["scheme"] + "://" + host
+        path = scope["path"]
+        if len(req.headers.getlist("host")) != 1:
+            return await Response(status_code=400)(scope, receive, send)
+        if origin == self.config.editor:
+            # FrameBoundary has its own cookie, one-time ticket, CSP and operation checks.
+            return await self.work(scope, receive, send)
+        archive_path = path == "/api/demo/archive" or path.startswith("/api/demo/archive/")
+        # The archive still uses its original login and protected downloads.
+        # Never delegate other legacy API requests, even with a valid old guest cookie.
+        if path.startswith("/api/") and not archive_path:
+            headers = {"Cache-Control": "private, no-store"}
+            if path == "/api/demo" and req.method == "GET":
+                return await JSONResponse(dict(enabled=False, archive=True, examples=[],
+                                               models=list(self.models.allowed)), headers=headers)(scope, receive, send)
+            status = 401 if path == "/api/me" else 403
+            return await JSONResponse({"detail": "login_required"}, status_code=status,
+                                      headers=headers)(scope, receive, send)
+        # Keep the evaluation pages and original static asset URLs.
+        if not (path in {"/", "/index.html", "/work", "/about", "/about/"} or path in ASSESSMENT
+                or path in READERS or path.startswith("/work/") or archive_path):
+            if host == self.config.editor[8:]:
+                return await Response(status_code=403)(scope, receive, send)
+            return await self.legacy(scope, receive, send)
+        if origin != self.config.host:
+            return await Response(status_code=403)(scope, receive, send)
+
+        async def protect(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.update({
+                    "Cache-Control": "private, no-store", "CDN-Cache-Control": "no-store",
+                    "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+                    "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
+                    "Content-Security-Policy": (
+                        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                        "img-src 'self' data: blob:; frame-src " + self.config.editor +
+                        "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+                    ),
+                })
+                if path in {"/about", "/about/"} or path in ASSESSMENT:
+                    headers["Cache-Control"] = "private, no-store, no-transform"
+                    headers["Content-Security-Policy"] = (
+                        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                    )
+            await send(message)
+
+        try:
+            if req.headers.get("sec-fetch-site") not in (None, "same-origin", "none") and (
+                    req.method not in ("GET","HEAD") or req.headers.get("sec-fetch-mode") != "navigate"):
+                raise HTTPException(403)
+            if req.method not in ("GET", "HEAD") and req.headers.get("origin") != origin:
+                raise HTTPException(403)
+            if path in {"/", "/index.html"} or path in READERS:
+                response = await self.static.get_response("index.html", scope)
+            elif path in ASSESSMENT:
+                if req.method not in ("GET", "HEAD"):
+                    raise HTTPException(405)
+                response = (RedirectResponse("/model-assessment/") if path == "/model-assessment" else
+                            await self.static.get_response("model-assessment/index.html", scope))
+            elif path in {"/about", "/about/"}:
+                if req.method not in ("GET", "HEAD"):
+                    raise HTTPException(405)
+                response = (RedirectResponse("/about/") if path == "/about" else
+                            await self.static.get_response("about/index.html", scope))
+                if path == "/about/" and req.query_params.get("download") == "html":
+                    # Preserve the script-free file through HTML-rewriting proxies.
+                    response.headers["Content-Type"] = "application/octet-stream"
+                    response.headers["Content-Disposition"] = 'attachment; filename="galpi-1.7-guide.html"'
+            elif path in {"/work", "/work/"} or path in {f"/work/{m}/" for m in self.models.allowed}:
+                # Existing bookmarks all lead to the same application.
+                response = RedirectResponse("/?model=" + path.split("/")[2] if path.count("/") == 3 else "/")
+            elif re.fullmatch(r"/work/assets/[A-Za-z0-9_.-]+", path):
+                response = await self.static.get_response(path.removeprefix("/work/"), scope)
+            elif path == "/api/demo/archive/unlock":
+                # Only this handler can issue a signed archive cookie.
+                return await self.legacy(scope, receive, protect)
+            else:
+                grant = req.cookies.get(ARCHIVE_COOKIE, "")
+                browser = req.cookies.get(access.COOKIE, "")
+                try:
+                    self.archive.check(grant)
+                except HTTPException:
+                    grant = ""
+                archive_name = access.key("session", grant)
+                expiry = int(grant.partition(".")[0]) + ARCHIVE_AGE if grant else 0
+                account_token = req.cookies.get(ACCOUNT_COOKIE, "")
+                name = (self.accounts.session(account_token, browser)
+                        if self.accounts else archive_name if grant else "")
+                if self.accounts and path in ("/work/account/register", "/work/account/login",
+                                              "/work/account/recovery-code", "/work/account/recover"):
+                    response = await self.account_request(req, name, browser)
+                elif path == "/work/session" and req.method == "GET":
+                    details, device, renew = {}, None, False
+                    if self.accounts:
+                        details, renew = await asyncio.to_thread(self.accounts.describe, name, browser)
+                        uid = details.pop("workspace")
+                        details["accountLogin"] = True
+                        details["archiveOpen"] = bool(grant and await asyncio.to_thread(
+                            self.archive_allowed, archive_name, browser))
+                    else:
+                        uid, device = (await asyncio.to_thread(self.bind, name, browser, expiry)
+                                       if grant else (None, None))
+                    response = JSONResponse(dict(enabled=False, archive=True, examples=[],
+                                                 workspace=uid, version=__version__, models=list(self.models.allowed),
+                                                 modelCatalog=[m.public() for m in self.models.profiles] if uid else [],
+                                                 **details))
+                    if renew:
+                        self.member_cookies(response, account_token, browser, REGISTERED_AGE)
+                    elif device:
+                        response.set_cookie(access.COOKIE, device, secure=True, httponly=True,
+                                            samesite="strict", max_age=access.DEVICE_AGE, path="/")
+                elif ((path == "/work/session" and req.method == "DELETE") or
+                      (path == "/api/demo/archive/lock" and req.method == "POST")):
+                    if path == "/work/session" and (not name or not req.headers.get("x-galpi-workspace") or
+                            req.headers["x-galpi-workspace"] != await asyncio.to_thread(self.who, name, browser)):
+                        raise HTTPException(401)
+                    if grant:
+                        await asyncio.to_thread(self.revoke, archive_name, expiry)
+                    response = Response(status_code=204) if path == "/work/session" else JSONResponse({"ok": True})
+                    if self.accounts and path == "/work/session":
+                        await asyncio.to_thread(self.accounts.logout, name)
+                        response.delete_cookie(ACCOUNT_COOKIE, secure=True, httponly=True, samesite="strict")
+                    response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
+                elif path == "/work/session":
+                    raise HTTPException(405)
+                elif path == "/work/sidebar":
+                    workspace = req.headers.get("x-galpi-workspace")
+                    if not name or not workspace:
+                        raise HTTPException(401)
+                    if req.method not in ("GET", "POST"):
+                        raise HTTPException(405)
+                    change = None
+                    if req.method == "POST":
+                        if req.headers.get("content-type", "").split(";")[0] != "application/json":
+                            raise HTTPException(415)
+                        raw = bytearray()
+                        async for part in req.stream():
+                            if len(raw) + len(part) > 16384:  # one navigation action, never a transcript
+                                raise HTTPException(413)
+                            raw.extend(part)
+                        try:
+                            change = json.loads(raw)
+                        except (ValueError, RecursionError):
+                            raise HTTPException(400)
+                        if not isinstance(change, dict):
+                            raise HTTPException(400)
+                    response = JSONResponse(await asyncio.to_thread(
+                        sidebar, self.db, name, browser, workspace, self.models.allowed, change))
+                elif archive_path:
+                    if not grant or not await asyncio.to_thread(self.archive_allowed, archive_name, browser):
+                        raise HTTPException(401)
+                    return await self.legacy(scope, receive, protect)
+                else:
+                    match = re.fullmatch(r"/work/([^/]+)(/api/.*)", path)
+                    if not match or match[1] not in self.models.allowed or match[2].startswith("/api/demo"):
+                        raise HTTPException(404)
+                    uid = await asyncio.to_thread(self.who, name, browser, match[1]) if name else None
+                    if not uid or req.headers.get("x-galpi-workspace") != uid:
+                        raise HTTPException(401)
+                    inner = dict(scope, path=match[2], raw_path=match[2].encode())
+                    inner["galpi.owner"] = (shared.principal(uid, match[1], self.models.allowed) if self.accounts
+                                            else match[1] + "-" + uid)
+                    inner["galpi.session"] = name
+                    return await self.work(inner, receive, protect)
+        except AccountError as exc:
+            response = JSONResponse({"detail": exc.code}, status_code=exc.status)
+        except HTTPException as exc:
+            response = JSONResponse({"detail": "work_access" if exc.status_code == 401 else "work_request"},
+                                    status_code=exc.status_code)
+        await response(scope, receive, protect)
+
+    async def account_request(self, req, name, browser):
+        if req.method != "POST":
+            raise HTTPException(405)
+        if req.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise HTTPException(415)
+        raw = bytearray()
+        async for part in req.stream():
+            if len(raw) + len(part) > 2048:
+                raise HTTPException(413)
+            raw.extend(part)
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise HTTPException(400) from None
+        peer = req.client.host if req.client else "local"
+        action = req.url.path.rsplit("/", 1)[-1]
+        body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
+        response = JSONResponse(body, status_code=201 if action == "register" else 200)
+        if session:
+            self.member_cookies(response, *session)
+        return response
+
+    @staticmethod
+    def member_cookies(response, token, device, age):
+        for key, value, lifetime in ((ACCOUNT_COOKIE, token, age), (access.COOKIE, device, access.DEVICE_AGE)):
+            if value:
+                response.set_cookie(key, value, secure=True, httponly=True, samesite="strict",
+                                    max_age=lifetime, path="/")
+
+    def bind(self, name, browser, expiry):
+        with self.db() as db:
+            return access.connect(db, name, browser, expiry, self.models.allowed)
+
+    def who(self, name, browser, model=None):
+        with self.db() as db:
+            uid = access.owner(db, name, browser)
+            # An old tab might address a model installed since its last
+            # authenticated /work/session. Only the latter creates libraries.
+            if uid and model:
+                library = shared.library(uid, model) if self.accounts else model + "-" + uid
+                if not db.execute("SELECT 1 FROM users WHERE id=?", (library,)).fetchone():
+                    return None
+            if uid and self.accounts and not name.startswith("work.account-session."):
+                return None
+            return uid
+
+    def archive_allowed(self, name, browser):
+        with self.db() as db:
+            # Previously signed archive cookies keep their read access before first visit.
+            return (not db.execute("SELECT 1 FROM settings WHERE name=?", (name,)).fetchone()
+                    or bool(access.owner(db, name, browser)))
+
+    def revoke(self, name, expiry):
+        with self.db() as db:
+            access.lock(db, name, expiry)
+
+
+def create_site(*, bindings=None, skills=()):
+    """Load the pinned preview under its own namespace, with its original static tree."""
+    legacy = Path(os.environ["GALPI_PREVIEW_DIR"]).resolve(strict=True)
+    spec = importlib.util.spec_from_file_location("_chatnext_preview", legacy / "chatnext/__init__.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    from _chatnext_preview import api
+    from _chatnext_preview.preview import ConversationArchive
+    if not os.getenv("CHATNEXT_PREVIEW_EXAMPLES") or not os.getenv("CHATNEXT_DATA") or not Config.configured():
+        raise ValueError("missing_site_configuration")
+    # The legacy application only serves the archive and static pages here.
+    # Preserve its destination marker without starting the legacy cloud pair
+    # or reading their credentials on a closed-network installation.
+    archive_binding = None if os.getenv("CHATNEXT_LOCAL_URL") else SimpleNamespace(key=api.Luna.key)
+    preview = api.create_app(provider=archive_binding)
+    static, = (route for route in preview.router.routes if route.path == "")
+    static.app = StaticFiles(directory=legacy / "dist", html=True)
+    archive = ConversationArchive(os.environ["CHATNEXT_PREVIEW_ARCHIVE"], os.environ["CHATNEXT_ARCHIVE_ACCESS_FILE"])
+    # Construct the private app without using the preview environment.
+    preview_file = os.environ.pop("CHATNEXT_PREVIEW_EXAMPLES")
+    try:
+        root = Path(os.environ["GALPI_WORK_DATA"])
+        if bindings is None:
+            from _chatnext_preview import web_models
+            work = private(root, Luna(), web_models.mini(), skills=skills)
+        else:
+            work = private_models(root, bindings, skills=skills)
+    finally:
+        os.environ["CHATNEXT_PREVIEW_EXAMPLES"] = preview_file
+    return Site.members(preview, work, archive)

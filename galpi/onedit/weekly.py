@@ -1,0 +1,184 @@
+"""Combine the owner's submitted HWPX editions locally, without a model or a new store."""
+from base64 import b64encode
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
+
+from fastapi import HTTPException
+
+from chatnext.extraction import MAX_ARCHIVE, MAX_UPLOAD, _tag, _xml
+from chatnext.store import digest
+from ..workspace import label, linked
+from .policy import check, exact, ident, record, sha
+from .review import EDITOR_BYTES
+
+_SLOTS = BoundedSemaphore(2)
+
+
+def excerpted_submissions(items, editions):
+    """Return one-based positions only. Inspect the current turn's trusted attachment
+    envelope, never earlier turns, tool responses or content inside the user's text.
+    """
+    from astra_agent.context import BOUNDARY
+    parts = next((item.get("content") for item in reversed(items) if item.get("role") == "user"), None)
+    whole = set()
+    if isinstance(parts, list) and len(parts) >= 3:
+        # DocumentExchange has the host guide and the actual request at the end.
+        header = parts[0].get("text", "")
+        if header.startswith(BOUNDARY):
+            for row in json.loads(header[len(BOUNDARY):]):
+                count = row.get("blocks")
+                if count and len(row.get("passages", ())) == count:
+                    whole.add((row.get("source"), row.get("version")))
+    return [i for i, e in enumerate(editions, 1) if (e["id"], e["version"]) not in whole]
+
+
+def _editions(store, owner, files, workspace, session, cover=None):
+    with store.db() as db:
+        db.execute("BEGIN")
+        if session:
+            from ..web_access import identify
+            check(identify(db, session) == owner.partition("-")[2], "editor_access_changed")
+        user = db.execute("SELECT epoch FROM users WHERE id=?", (owner,)).fetchone()
+        check(user, "editor_access_changed")
+        entries = files
+        if cover is not None:
+            # A saved cover is a separate edition. It must originate from
+            # this exact ordered submission set, not another report or branch.
+            exact(cover, "turn id version")
+            linked_turn = db.execute(
+                """SELECT t.attachments, t.receipts FROM turns t JOIN galpi_file_links l ON l.turn=t.id
+                   WHERE t.id=? AND t.owner=? AND t.status='completed' AND l.source=?""",
+                (ident(cover["turn"]), owner, ident(cover["id"]))).fetchone()
+            check(linked_turn, "editor_weekly_cover", 409)
+            matches = [(r.get("writingSkill") or {}) for r in json.loads(linked_turn["receipts"])]
+            check(any(w.get("key") == "weekly-compilation" and w.get("submissions") == files for w in matches),
+                  "editor_weekly_cover", 409)
+            entries = [dict(id=cover["id"], version=cover["version"]), *files]
+        editions = []
+        for entry in entries:
+            exact(entry, "id version")
+            sid = ident(entry["id"])
+            row = record(db, owner, sid)
+            space = linked(db, sid)
+            check(space in ("", workspace), "different_work_scope")
+            check(type(entry["version"]) is int and row["version"] == entry["version"],
+                  "editor_weekly_changed", 409)
+            check(row["status"] in ("extracted", "partial") and row["name"].lower().endswith(".hwpx"),
+                  "editor_weekly_file", 422)
+            editions.append((sid, sha(row["hash"]), space, row["version"]))
+        check(len({e[1] for e in editions}) == len(editions), "editor_weekly_duplicate", 422)
+        if cover is not None:
+            check(json.loads(linked_turn["attachments"]) == [e[0] for e in editions[1:]],
+                  "editor_weekly_cover", 409)
+        return user["epoch"], editions
+
+
+def _content(raw):
+    """Independent read-only signature of paragraphs (including cells), text and spans.
+
+    No HWPX parts are patched. Run boundaries and local style IDs can be remapped
+    by the native importer. Each rendered page is compared separately in the worker.
+    """
+    with ZipFile(BytesIO(raw)) as archive:
+        size = sum(f.file_size for f in archive.infolist())
+        check(size <= MAX_ARCHIVE, "editor_weekly_size", 413)
+        names = archive.namelist()
+        if ([s for s in names if re.fullmatch(r"Contents/section\d+\.xml", s)] != ["Contents/section0.xml"]
+                or len(set(names)) != len(names) or any(s.casefold().startswith(("scripts/", "bindata/"))
+                                                       and not s.endswith("/") for s in names)):
+            raise ValueError
+        section = _xml(archive, "Contents/section0.xml")
+        parts = []
+        for item in section.iter():
+            tag = _tag(item)
+            if tag in {"p", "tbl", "tr", "tc", "lineBreak", "tab", "nbSpace", "fwSpace", "hyphen"}:
+                parts.append(tag)
+            elif tag == "t" and (item.text or len(item)):
+                parts.append((item.text or "", tuple((_tag(x), x.text, x.tail) for x in item)))
+            elif tag in {"cellAddr", "cellSpan"}:
+                parts.append((tag, tuple(sorted(item.attrib.items()))))
+            elif tag in {"ole", "fieldBegin", "fieldEnd", "formObject", "pic", "trackChange",
+                         "header", "footer", "footNote", "endNote", "script", "bookmark", "textart"}:
+                raise ValueError
+        return size, parts
+
+
+def _engine(assets, root):
+    # Reuse exactly the two resources verified at startup. No downloads,
+    # untrusted module paths or independently installed converter.
+    for suffix, dest in (("rhwp.js", "engine.mjs"), ("rhwp_bg.wasm", "engine.wasm")):
+        matches = [(name, data) for name, data in assets.items() if name.endswith("-"+suffix)]
+        check(len(matches) == 1, "editor_weekly_runtime", 503)
+        name, data = matches[0]
+        check(name.endswith("/"+digest(data)+"-"+suffix), "editor_weekly_runtime", 503)
+        (root/dest).write_bytes(data)
+    (root/"weekly.mjs").write_bytes(Path(__file__).with_suffix(".mjs").read_bytes())
+
+
+def _run(root, count, with_cover):
+    limit, node = shutil.which("prlimit"), shutil.which("node")
+    check(limit and node, "editor_weekly_runtime", 503)
+    command = [limit, "--cpu=40", "--fsize="+str(EDITOR_BYTES), "--core=0", "--nofile=96", "--", node,
+               "--permission", "--allow-fs-read="+str(root), "--allow-fs-write="+str(root),
+               "--disable-wasm-trap-handler", "--wasm-max-mem-pages=8192", "--max-old-space-size=320",
+               "--no-experimental-fetch", "weekly.mjs", str(count), "cover" if with_cover else "originals"]
+    try:
+        subprocess.run(command, cwd=root, check=True, timeout=50, env={"LANG": "C.UTF-8"},
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return json.loads((root/"result.json").read_bytes())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise HTTPException(422, "editor_weekly_worker") from None
+
+
+def compile_weekly(bridge, owner, data, session=""):
+    cover = data.get("cover") if type(data) is dict else None
+    exact(data, "files workspace cover" if cover is not None else "files workspace")
+    files, scope = data["files"], data["workspace"]
+    check(type(files) is list and len(files) >= 2 and type(scope) is str and len(scope) <= 200,
+          "editor_weekly_file", 422)
+    scope = label(scope)
+    check(_SLOTS.acquire(blocking=False), "editor_weekly_busy", 429)
+    try:
+        snapshot = _editions(bridge.store, owner, files, scope, session, cover)
+        with TemporaryDirectory(prefix="galpi-compile-") as temp:
+            root = Path(temp)
+            _engine(bridge.assets, root)
+            size = expanded = 0
+            expected = []
+            for i, (_, fp, _, _) in enumerate(snapshot[1]):
+                path = bridge.store.root/"files"/fp
+                size += path.stat().st_size
+                check(size <= MAX_UPLOAD, "editor_weekly_size", 413)
+                raw = path.read_bytes()
+                check(digest(raw) == fp, "editor_weekly_changed", 409)
+                try:
+                    used, content = _content(raw)
+                except (ValueError, ParseError, KeyError, BadZipFile):
+                    return {"failed": i, "error": "structure", "files": []}
+                expected.extend(content)
+                expanded += used
+                check(expanded <= MAX_ARCHIVE, "editor_weekly_size", 413)
+                (root/f"{i}.hwpx").write_bytes(raw)
+            report = _run(root, len(snapshot[1]), cover is not None)
+            if not report.get("error"):
+                out = (root/"result.hwpx").read_bytes()
+                check(len(report["files"]) == len(snapshot[1]) and digest(out) == report["sha256"]
+                      and (cover is None or report["files"][0]["pages"] == 1)
+                      and _content(out)[1] == expected, "editor_weekly_integrity", 409)
+                report["hwpx"] = b64encode(out).decode("ascii")
+        check(snapshot == _editions(bridge.store, owner, files, scope, session, cover), "editor_weekly_changed", 409)
+        return report
+    except (ValueError, ParseError, KeyError, BadZipFile):
+        raise HTTPException(409, "editor_weekly_integrity") from None
+    except OSError:
+        raise HTTPException(409, "editor_weekly_changed") from None
+    finally:
+        _SLOTS.release()

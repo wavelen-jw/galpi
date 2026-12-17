@@ -1,0 +1,317 @@
+"""Short-lived, per-browser capabilities for the opted-in editor."""
+import hmac
+import json
+import re
+import secrets
+import time
+from dataclasses import dataclass, field
+
+from fastapi import HTTPException
+
+from chatnext.store import digest, uid
+
+WIRE = {'protocol': 'onedit-host', 'transportVersion': 2, 'apiVersion': '1.0'}
+SCOPES = ('read', 'edit', 'lifecycle', 'save', 'targets-v1', 'release-export-v1')
+FORM_SCOPE = 'form-fill-v1'
+METHODS = {
+    'read': 'connect getState getCapabilities getLayoutReport getCatalog captureSelection readSelection releaseSelection getOperation',
+    'edit': 'previewEdits discardProposal applyProposal cancelOperation undo redo',
+    'lifecycle': 'prepareDocument commitPreparedDocument openDocument',
+    'save': 'exportDocument acknowledgeSaved',
+    'targets-v1': 'listTargets pinTarget',
+    'release-export-v1': 'releaseExport',
+    FORM_SCOPE: 'previewFormEdits',
+}
+SCOPE = {name: scope for scope, names in METHODS.items() for name in names.split()}
+WRITE = {'create': 'commitPreparedDocument', 'open': 'openDocument', 'edit': 'applyProposal'}
+TTL = 15 * 60_000
+
+def ms():
+    return int(time.time() * 1000)
+
+def check(ok, reason="editor_denied", status=403):
+    if not ok:
+        raise HTTPException(status, reason)
+
+def ident(v):
+    check(type(v) is str and re.fullmatch(r'[a-zA-Z0-9_:.-]{1,128}', v), 'editor_id', 422)
+    return v
+
+def sha(v):
+    check(type(v) is str and re.fullmatch('[0-9a-f]{64}', v), "editor_hash", 422)
+    return v
+
+def fingerprint(v):
+    return digest(json.dumps(v, ensure_ascii=False, sort_keys=True,
+                             separators=(',', ':'), allow_nan=False).encode())
+
+def matches(supplied, expected):
+    return bool(expected and type(supplied) is str and supplied.isascii()
+                and hmac.compare_digest(digest(supplied.encode()), expected))
+
+def exact(d, keys):
+    check(type(d) is dict and set(d)==set(keys.split()), "editor_shape",422)
+    return d
+
+def binding(v):
+    exact(v,'documentId documentInstanceId workingCopyId mutationRevision hostVersion')
+    for k, item in v.items():
+        if k == 'mutationRevision':
+            check(type(item) is int and 0 <= item < 2**53, 'editor_revision',422)
+        else:
+            ident(item)
+    return v
+
+def edition(b):
+    return {k: b[k] for k in ('documentId','workingCopyId','hostVersion')}
+
+def record(db, owner, sid):
+    row = db.execute('SELECT * FROM sources WHERE owner=? AND id=?',(owner, sid)).fetchone()
+    check(row, "editor_original_gone",404)
+    return dict(row)
+
+def validate_access(db, s):
+    if s.web_session:
+        from ..web_access import identify
+        check(identify(db, s.web_session) == s.owner.partition("-")[2], "editor_access_changed")
+    row = db.execute('''SELECT u.epoch FROM users u JOIN chats c ON c.owner=u.id
+                        WHERE u.id=? AND c.id=?''',(s.owner,s.chat)).fetchone()
+    check(row and row["epoch"] == s.epoch, "editor_access_changed")
+    if s.source:
+        record(db,s.owner,s.source)
+
+@dataclass
+class Session:
+    owner: str
+    chat: str
+    epoch: int
+    proof: str
+    ticket: str
+    sid: str = field(default_factory=lambda: uid("E"))
+    expires: int = field(default_factory=lambda: ms()+TTL)
+    opened: int = field(default_factory=ms)
+    cookie: str = ''
+    connected: bool = False
+    web_session: str = ""
+    current: dict | None = None
+    active: dict | None = None
+    draft: dict | None = None
+    incoming: dict | None = None
+    review: dict | None = None
+    permit: dict | None = None
+    receipt: dict | None = None
+    edit: dict | None = None
+    targeting: dict | None = None
+    permissions: tuple = SCOPES
+    form: object | None = None  # One short-lived form scan; never a document store.
+    cell_ranges: bool = False
+    layout_review: bool = False
+    operations: dict = field(default_factory=dict)
+    observed: set = field(default_factory=set)
+    released: dict | None = None
+
+    @property
+    def source(self):
+        return self.active and self.active['source']
+
+    def same(self, b):
+        check(self.connected and binding(b) == self.current, 'editor_changed',409)
+
+    def clear_form(self):
+        self.form = None
+        for name in ('review','permit','targeting'):
+            record = getattr(self,name)
+            if record and record.get('grant',record).get('form'):
+                setattr(self,name,None)
+
+    def sync(self, b):
+        """Only the authenticated iframe can advance a revision or adopt a new instance."""
+        binding(b)
+        if self.current is None:
+            check(b["hostVersion"] == "local" and b["documentId"] == b["workingCopyId"] == b["documentInstanceId"])
+        elif self.current != b:
+            self.released = None
+            if self.incoming and edition(b)==self.incoming['destination']:
+                check(self.current['documentInstanceId'] != b['documentInstanceId'])
+                self.active, self.incoming, self.draft = self.incoming, None, None
+            else:
+                check(self.current['documentInstanceId']==b['documentInstanceId'] and
+                      edition(self.current)==edition(b) and b["mutationRevision"]>=self.current["mutationRevision"])
+            self.review = self.targeting = self.edit = None
+            self.clear_form()
+            self.observed.clear()
+            self.permit = None
+        self.current = b
+
+    def decide(self, db, data):
+        method = ident(data.get('method'))
+        check(method in SCOPE and SCOPE[method] in self.permissions)
+        if method=='connect':
+            check(not self.connected and data.get('permissions') == list(self.permissions))
+            self.connected=True
+            return
+        check(self.connected)
+        b = data.get('binding')
+        if method in ('getCapabilities','getCatalog'):
+            check(b is None)
+        elif method == 'getState':
+            self.sync(b)
+        elif method in ('getOperation','cancelOperation'):
+            op=exact(data.get('operation'),'id kind phase')
+            check(op['phase']==('read-receipt' if method=='getOperation' else 'cancel-pending')
+                  and self.operations.get(ident(op['id']))==(op['kind'],binding(b)))
+        else:
+            self.same(b)
+            if method in WRITE.values():
+                permit=self.permit
+                check(permit and permit['until']>ms() and permit['remaining']>0
+                      and permit['operation']==data.get('operation') and permit['method']==method
+                      and permit.get('destination')==data.get('destination'))
+                if method=='openDocument':
+                    auth=exact(data.get('open'),'file approval')
+                    check(auth['file']==permit['file'])
+                    proof=auth['approval']
+                else:
+                    proof=data.get('approval')
+                check(type(proof) is dict and matches(proof.get('proof'),permit['proof'])
+                      and {k:v for k,v in proof.items() if k!='proof'}==permit['claims'])
+                if permit.get('working'):
+                    from .working import require_head
+                    require_head(db,self,permit['working'])
+                if permit.get('form'):
+                    check(self.form and self.form.scan_id==permit['form'])
+                    self.form.require_turn(db,self)
+                if method=='applyProposal':
+                    from . import checkpoints
+                    checkpoints.guard(db, self)
+                else:
+                    check(self.draft and self.draft['destination']==permit['destination'])
+                    if self.draft.get("head"):
+                        from . import checkpoints
+                        checkpoints.restore_check(db,self,self.draft)
+                    elif self.draft['source']:
+                        if self.draft.get('template'):
+                            from . import templates
+                            templates.validate(db,self,self.draft)
+                        check(record(db,self.owner,self.draft['source'])['hash']==permit['file']['sha256'])
+                    if permit['remaining']==1:
+                        self.incoming=self.draft
+                permit['remaining']-=1
+            elif method=='releaseExport':
+                export=ident(data.get('exportId'))
+                check(self.active and 'save' in SCOPES and
+                      not (self.receipt and self.receipt['claims']['exportId']==export))
+                if 'exportDocument' in self.observed:
+                    self.released=b
+                self.observed.discard('exportDocument')
+            elif method=='acknowledgeSaved':
+                r=exact(data.get('receipt'),'exportId binding sha256 newVersion proof')
+                check(self.receipt and self.receipt['until']>ms() and matches(r['proof'],self.receipt['proof'])
+                      and {k:v for k,v in r.items() if k!='proof'}==self.receipt['claims'])
+                row=record(db,self.owner,r['newVersion'])
+                captured=binding(r['binding'])
+                check(row['hash']==r['sha256'] and self.active and
+                      captured['documentInstanceId']==b['documentInstanceId'] and
+                      edition(captured)==edition(b) and captured['mutationRevision']<=b['mutationRevision'])
+                self.active.update(source=row['id'],name=row['name'],base=row['id'])
+                self.active.pop("template",None)
+                self.active.pop("head",None)
+                if 'slot' in self.active:
+                    self.active['head']=None
+                self.released=None
+                self.current={**b,'hostVersion':row['id']}
+                self.active['destination']=edition(self.current)
+                self.receipt=self.edit=self.review=self.permit=None
+                self.clear_form()
+                self.observed.clear()
+            elif method in ('listTargets','pinTarget','previewFormEdits'):
+                grant=self.targeting
+                check(grant and grant['until']>ms() and grant['method']==method
+                      and grant['binding']==b and grant['query']==data.get('targetRequest'))
+                self.targeting=None
+                if grant.get('form'):
+                    check(self.form and FORM_SCOPE in self.permissions)
+                    self.form.authorized(db,self,method,grant['query'])
+                    return  # Only a regular listTargets window enables pinTarget.
+            elif method=='prepareDocument':
+                check(self.draft and self.draft['kind']=='create' and self.draft['binding']==b)
+            elif method=='previewEdits':
+                check(self.edit and 'targetId' in self.edit and self.edit['binding']==b and self.edit['expiresAt']>ms())
+            elif method not in ('getLayoutReport',):
+                check(self.active, 'editor_no_document')
+            self.observed.add(method)
+
+class Policy:
+    def __init__(self, config, store):
+        self.config, self.store = config, store
+        self.release,self.assets=config.assets()
+        self.sessions={}
+
+    def prune(self):
+        for k,s in list(self.sessions.items()):
+            if s.expires<=ms() or (not s.connected and s.opened+60_000<=ms()):
+                s.clear_form()
+                self.sessions.pop(k,None)
+            elif s.form and s.form.expires<=ms():
+                s.clear_form()
+
+    def new(self, db, owner, cid, release, forms=False):
+        self.prune()
+        epoch=db.execute('SELECT epoch FROM users WHERE id=?',(owner,)).fetchone()[0]
+        token,ticket=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
+        s=Session(owner,ident(cid),epoch,digest(token.encode()),digest(ticket.encode()))
+        validate_access(db,s)
+        check(release == self.release, 'editor_release_changed', 409)
+        if forms is True and self.config.supports_forms(release):
+            s.permissions = (*SCOPES,FORM_SCOPE)
+            s.cell_ranges = self.config.supports_cell_ranges(release)
+            s.layout_review = self.config.supports_layout_review(release)
+        self.sessions[s.sid]=s
+        from ..shared import Member
+        return dict(sessionId=s.sid,sessionProof=token,ticket=ticket,release=self.release,
+                    **({"checkpoints":True} if isinstance(owner, Member) else {}),
+                    editorOrigin=self.config.editor,permissions=s.permissions,expiresAt=s.expires)
+
+    def get(self, db, sid, owner):
+        self.prune()
+        s=self.sessions.get(ident(sid))
+        check(s and s.owner==owner,'editor_session')
+        validate_access(db,s)
+        return s
+
+    def has_asset_grant(self, cookie):
+        self.prune()
+        with self.store.db() as db:
+            for s in self.sessions.values():
+                if not matches(cookie,s.cookie):
+                    continue
+                try:
+                    validate_access(db,s)
+                    return True
+                except HTTPException:
+                    continue
+        return False
+
+    def admit(self, ticket, cookie):
+        self.prune()
+        s=next((s for s in self.sessions.values() if matches(ticket,s.ticket)),None)
+        check(s)
+        with self.store.db() as db:
+            validate_access(db,s)
+        key=cookie if self.has_asset_grant(cookie) else secrets.token_urlsafe(32)
+        s.ticket=''
+        s.cookie=digest(key.encode())
+        return key
+
+    def authorize(self, data, cookie):
+        try:
+            self.prune()
+            s=self.sessions.get(ident(data.get('sessionId')))
+            check(s and matches(cookie,s.cookie) and matches(data.get('sessionProof'),s.proof)
+                  and all(data.get(k)==v for k,v in WIRE.items()) and data.get('origin')==self.config.host)
+            with self.store.db() as db:
+                validate_access(db,s)
+                s.decide(db,data)
+            return True
+        except (HTTPException, ValueError, TypeError, KeyError):
+            return False

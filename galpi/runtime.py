@@ -1,0 +1,543 @@
+"""Galpi uses the existing single-model loop, with a joint source lookup."""
+
+import asyncio
+from functools import partial
+import json
+import time
+
+from astra_agent import engine, nemotron, tools
+from astra_agent.context import BOUNDARY
+from chatnext.compaction import policy
+from chatnext.store import digest, dump
+from chatnext.runtime import (schema, solar_nullable_search_source, limits,
+                              DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
+from .models import features
+from . import personal as memory
+from .continuity import fit
+from .skills import registered
+from .packing import refill
+from .sources import Library
+from .writing.lookup import Lookup
+from .writing.profiles import POLICY_FORMAT
+
+
+def menu(web, personal, collections):
+    if web:
+        return tools.available(True, False, ())
+    options = [memory.MEMORY] if personal else []
+    if not collections:
+        return options
+    text = {"type": "string"}
+    kinds = list(collections)
+    if "documents" in kinds:
+        kinds.append("outline")
+    search = schema(
+        "search", "Find relevant originals across files, past chats and local collections "
+        "by keyword and meaning, even when the user gives no filename. "
+        "Results are original passages grouped by source, not decisions. "
+        + " ".join(f"{k}: {desc}." for k, desc in collections.items()),
+        {"query": text})
+    scoped = schema(
+        "search_in", "Narrow a search to one collection. Use outline for file sections "
+        "and editions. Empty query lists conversations or a source's outline.",
+        {"query": text, "collection": {"type": "string", "enum": kinds},
+         "source": {"type": ["string", "null"], "description":
+                    "Exact file, section or turn ID. Use JSON null for the whole collection."}})
+    reader = tools.available(False, False)[1]
+    reader["description"] += " An S number reads its cited passage."
+    if "documents" in kinds:
+        scoped["parameters"]["properties"]["source"]["description"] = (
+            "Copy the file header ref (S number), section source or turn ID. "
+            "Use JSON null for the whole collection.")
+        reader["description"] += (" A file header ref reads that edition's blocks, count 1..30. "
+                                  "Copy next_read to continue. For a passage ref use start=1,count=1.")
+    links = schema(
+        "related", "Use an exact source ID to look up adjacent turns by role and branch, "
+        "attached files, same-name editions, or a confirmed record's origin. "
+        "Links alone imply neither acceptance nor precedence.", {"source": text})
+    return [search, scoped, reader, links] + options
+
+
+class Access(tools.Access):
+    public_only = False
+    writing = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.changes = []
+
+    async def _use(self, name, args):
+        if self.public_only:
+            raise PermissionError
+        if name == "personal_memory":
+            if time.monotonic() >= self.until:
+                raise TimeoutError
+            return memory.stage(self, args)
+        if name == "writing_method":
+            if not self.writing or not self.writing.methods or self.params.web:
+                raise PermissionError
+            with self.evidence.store.db() as db:
+                self.guard(db)
+            if time.monotonic() >= self.until:
+                raise TimeoutError
+            return self.writing.read(args)
+        context = getattr(self.params, "onedit", None)
+        if (context and context.get("mode") == "working" and name == "read"
+                and isinstance(args, dict) and args.get("source") == "working"):
+            from .onedit.working import read
+            with self.evidence.store.db() as db:
+                self.guard(db)
+            return read(context, args)
+        if self.params.web:
+            return await super()._use(name, args)
+        if name not in ("search_in", "search", "read", "related"):
+            raise PermissionError
+        try:
+            return await self._lookup(name, args)
+        except PermissionError as exc:
+            if str(exc) not in {"unavailable_document", "unavailable_reference", "reference_unavailable",
+                                "unavailable_source", "unavailable_turn", "history_disabled",
+                                "changed_or_unavailable_record"}:
+                raise
+            return {"error": "source_unavailable", "hint": "Copy the exact source or file header "
+                    "ref for this version from the current context. A passage ref is read-only "
+                    "at start=1,count=1. No other source was searched."}
+        except ValueError as exc:
+            if str(exc) == "live_source_unavailable":
+                return {"error": "live_source_unavailable"}
+            if str(exc) in {"invalid_source", "missing_read_source", "an_explicit_source_id_is_required_for_links"}:
+                return {"error": "invalid_source", "hint": "Use a full source ID or file header ref. "
+                        "For a cited passage use read at start=1,count=1."}
+            if str(exc) == "unknown_section":
+                return {"error": "unknown_section", "hint": "Copy a section source from this file's outline."}
+            if name != "read" or str(exc) not in {
+                "invalid_turn_range", "unavailable_turn_range", "invalid_reference_range", "invalid_range"
+            }:
+                raise
+            return {"error": "invalid_range", "hint": "Use the returned range_source (max 900 "
+                    "characters) or its ref with start=1. File blocks are 1-based, count 1..30."}
+
+    async def _lookup(self, name, args):
+        with self.evidence.store.db() as db:
+            self.guard(db)
+        left = self.until - time.monotonic()
+        if name == "read":
+            return await self._read("_page", args, False, left)
+        if name == "related":
+            return await self._read(name, args, False, left)
+        if name == "search_in":
+            args = solar_nullable_search_source(
+                self.provider, self.evidence.store, self.evidence.owner, self.row, self.params.target,
+                args, scoped_memory=self.evidence.personal and not getattr(self.params, "onedit", None))
+            if args is None or (args["source"] is not None and
+                                (args["collection"] == "memory" or not isinstance(args["source"], str)
+                                 or args["source"].strip().lower() in {"", "null"})):
+                return {"error": "invalid_search_source_scope",
+                        "hint": "Use an exact ID, or JSON null for the collection. Read a known memory ID."}
+            source = args["source"]
+            if args["collection"] == "documents" and source and "@" not in source:
+                # A misspelled ID is not a successful empty search. Keep the internal
+                # ranker's empty-set contract and reveal no alternative source here.
+                with self.evidence.store.db() as db:
+                    self.evidence._doc(db, self.evidence._file_id(source, None))
+            if (not args["query"].strip() and args["collection"] != "conversations"
+                    and not (args["collection"] in {"documents","outline"} and args["source"])):
+                return {"error": "missing_query", "hint": "Use a search term or an exact file ID for its outline."}
+            if any(s.name == args["collection"] and getattr(s, "on_demand", False)
+                   for s in self.evidence.skills):
+                # A live read does not have a second, local lexical index to retry.
+                return await self._read(name, args, False, left)
+        elif name != "search":
+            raise PermissionError
+        if not args["query"].strip() or args.get("collection") == "outline":
+            return await self._read(name, args, False, left)
+        if self.dense:
+            try:
+                return await self._read(name, args, True, min(DENSE_SEARCH_SECONDS, left-LEXICAL_SEARCH_SECONDS))
+            except TimeoutError:
+                self.dense = False
+        value = await self._read(name, args, False, min(LEXICAL_SEARCH_SECONDS, self.until-time.monotonic()))
+        return dict(search_mode="lexical_only_after_timeout", results=value)
+
+
+class MediaCountError(ValueError):
+    code = "media_input_count_unavailable"
+
+
+def _completed_lookup(items):
+    """A fresh terminal view of this turn's completed results only. No calls or hidden state."""
+    pos = next((i for i in range(len(items)-1, -1, -1) if items[i].get("role") == "user"), None)
+    if pos is None or not isinstance(items[pos].get("content"), list):
+        return None
+    tail = items[pos+1:]
+    ids = [x["call_id"] for x in tail if x.get("type") == "function_call"]
+    results = [dict(call_id=x["call_id"], result=x["output"]) for x in tail
+               if x.get("type") == "function_call_output"]
+    if not ids or ids != [x["call_id"] for x in results] or len(set(ids)) != len(ids):
+        return None
+    part = dict(type="input_text", text=BOUNDARY + dump(results))
+    return [*items[:pos], dict(items[pos], content=[part, *items[pos]["content"]])]
+
+
+class Run(engine.Run):
+    refill = staticmethod(refill)
+    fit = staticmethod(fit)
+
+    def __init__(self, *args, skills=()):
+        self.local_menu = None
+        self.writing = None
+        self.drafting = False
+        self.weekly_excerpts = None
+
+        def active_menu(web, personal, collections):
+            tracking = getattr(self.store, "auto_memory", True)
+            available = menu(web, personal and tracking, collections)
+            if getattr(self.store, "common", False) and personal and tracking and not web:
+                available = [memory.ACCOUNT_MEMORY if t is memory.MEMORY else t for t in available]
+            model = features(self.store, self.provider)
+            doc = getattr(self.params, "onedit", None)
+            if (not web and getattr(self.params, "writing_mode", None) == "auto"
+                    and not self.params.correction and
+                    (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
+                # Only public, reviewed packages. No access to the user's files or
+                # previous provider's guides when switching models on a thread.
+                self.writing = Lookup(scoped=bool(model and model.scoped_writing))
+                target = self.params.target or (doc or {}).get("_writing_turn")
+                option = self.writing.offer(self.store, self.row, target)
+                if option:
+                    available.append(option)
+            if doc and doc.get("mode") == "working" and not web:
+                reader = next((t for t in available if t["name"] == "read"), None)
+                if reader is None:
+                    reader = tools.available(False, False)[1]
+                    available.append(reader)
+                reader["description"] += " For this working copy use source 'working', start = F number."
+            # Public lookup is an option on the first eligible plain-text call
+            # only. No history, file list, profile or editor data goes with it.
+            if (getattr(self.store, "auto_tools", False) and model and model.public_web
+                    and not (web or doc or self.row["parent"] or self.row["workspace"]
+                             or self.params.files or self.params.target)
+                    and not (set(collections or ()) - {"conversations"})):
+                self.local_menu = available
+                return [*available, {"type": "web_search"}]
+            return available
+
+        super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
+        self.access.writing = self.writing
+        if self.writing and self.writing.methods:
+            # Leave room for one actual method plus the call/result envelopes.
+            self.tool_reserve = self.writing.reserve
+        self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
+        context = getattr(self.params, "onedit", None)
+        self.form = context if context and context.get("mode") in ("form", "working") else None
+        if self.form:
+            # Incomplete structured results never become chat text or editable suggestions.
+            emit = self.emit
+            async def progress(event, value):
+                if event == "done" and self.form["mode"] == "working" and value["status"] == "completed":
+                    value = dict(value, documentProposal=self.form["_ticket"].get("target"))
+                if event != "delta":
+                    await emit(event, value)
+            self.emit = progress
+
+    def view(self):
+        frames = super().view()
+        context = getattr(self.params, "onedit", None)
+        if context:
+            # One turn only, before the existing budget fit. Never replay selection handles.
+            from .onedit.context import document_frame
+            frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
+        return frames
+
+    def request_tools(self, items):
+        if self.local_menu is None:
+            return self.tools
+        # Check the effective input as well as admission. Once the model
+        # chooses a local lookup it cannot send its results to a web tool.
+        if items == [{"role": "user", "content": [{"type": "input_text", "text": self.row["question"]}]}]:
+            return self.tools
+        return [] if self.access.public_only else self.local_menu
+
+    async def measure(self, items, caps, bound):
+        if caps.exact_count:
+            return await super().measure(items, caps, bound)
+        media = [p for item in items if isinstance(item.get("content"), list)
+                 for p in item["content"] if p.get("type") in {"input_image", "input_file"}]
+        if not media:
+            return await super().measure(items, caps, bound)
+        estimate = getattr(self.provider, "media_input_estimate", None)
+        if (not callable(estimate) or not getattr(self.provider, "native_media", False)
+                or any(p["type"] != "input_image" for p in media)):
+            raise MediaCountError(MediaCountError.code)
+        with self.store.db() as db:
+            self.guard(db)
+        result = await asyncio.to_thread(estimate, items)
+        text_floor = limits(items) - sum(limits(p) for p in media)
+        if (not isinstance(result, tuple) or len(result) != 2 or type(result[0]) is not int
+                or type(result[1]) is not int or result[1] != len(media) or result[0] <= text_floor):
+            raise MediaCountError(MediaCountError.code)
+        self.receipts.append(dict(operation="media_token_estimate", images=result[1],
+                                  estimated_item_tokens=result[0], wire_bytes=limits(items)))
+        return result[0] + self.overhead
+
+    async def attempt(self, items, final, cap, count, **options):
+        # Only a delivered, single planning method can start a draft. A string
+        # from a file, a previous turn or a discarded tool result cannot.
+        if self.writing and self.writing.returned:
+            self.writing.observe(items)
+        manual = (getattr(self.params, "onedit", None) or {}).get("writing")
+        chosen = [manual] if manual else list(self.writing.delivered.values()) if self.writing else []
+        if manual and manual.get("submissions") and self.weekly_excerpts is None:
+            # Measure only the packed first request, not the initial extractor
+            # output. A later read is neither required nor credited here.
+            from .onedit.weekly import excerpted_submissions
+            self.weekly_excerpts = excerpted_submissions(items, manual["submissions"])
+        staged = (len(chosen) == 1 and chosen[0].get("key") == "policy-report"
+                  and chosen[0].get("formatSha256") == digest(POLICY_FORMAT.encode())
+                  and not self.form and not self.access.public_only)
+        if staged and not self.drafting:
+            await self.emit("phase", "policy_content")
+        self.drafting = staged
+        if self.form and self.form.get("_pages"):
+            for item in items:
+                if item.get("type") == "function_call_output":
+                    self.form["_known"].update(self.form["_pages"].pop(item["output"], ()))
+        result = await self._attempt(items, final, cap, count, **options)
+        if self.local_menu is not None and any(x["type"] == "web_search_call" for x in result["output"]):
+            # Native web output must never trigger a read of local data in
+            # the same turn, even if both requests arrive in one response.
+            self.access.public_only = True
+        # Only a clean, fully accounted stop after a completed tool exchange.
+        # No partial stream or speculative retries. A native stop with an
+        # empty body can repeat on this route even without the tool schema.
+        if (not final or self.params.web or self.answer or any(options.values())
+                or result.get("status") != "completed" or result.get("output") != []
+                or result.get("finish_reason") != "stop" or result.get("discarded_tool_markup")
+                or items[-1].get("type") != "function_call_output"
+                or self.receipts[-1]["first_delta_seconds"] is not None):
+            return result
+        profile = getattr(self.provider, "profile", None)
+        if (getattr(profile, "model", None) != "thinkingmachines/inkling-2-small"
+                or profile.platform != "OpenRouter" or profile.route != "cloudflare"
+                or result.get("model") not in {profile.model, profile.version}
+                or str(result.get("provider")).casefold() != "cloudflare"):
+            return result
+        usage = result.get("usage") or {}
+        used, out = usage.get("input_tokens"), usage.get("output_tokens")
+        if (type(used) is not int or used <= 0 or type(out) is not int or not 0 <= out < cap
+                or usage.get("total_tokens") != used + out
+                or max(count, used) + cap > min(self.remaining, self.provider.capabilities.window)
+                or time.monotonic() + max(5, self.receipts[-1]["seconds"]) >= self.deadline):
+            return result
+        recovery = _completed_lookup(items)
+        if recovery is None:
+            return result
+        size = await self.measure(recovery, self.provider.capabilities, self.remaining)
+        if (size + cap > min(self.remaining, self.provider.capabilities.window)
+                or time.monotonic() + 5 >= self.deadline):
+            return result
+        self.receipts.append(dict(operation="empty_stop_recovery", original_status="empty_body",
+                                  tool_results_as_reference=True, tools_enabled=False, output_cap=cap))
+        await self.emit("retry", "")
+        terminal = await self._attempt(recovery, True, cap, size, omit_tools=True)
+        return terminal | {"recovery_exhausted": True}
+
+    async def _attempt(self, *args, buffer=False, **kwargs):
+        # Do not concatenate the private working draft and the formatted answer in SSE.
+        if not (self.drafting or buffer):
+            return await super().attempt(*args, **kwargs)
+        send = self.emit
+        async def progress(event, data):
+            if event != "delta":
+                await send(event, data)
+        self.emit = progress
+        try:
+            return await super().attempt(*args, **kwargs)
+        finally:
+            self.emit = send
+
+    def save(self, kind, items):
+        if kind == "input" and items and getattr(self.store, "common", False):
+            from .recall import receipt
+            self.context_refs = receipt(items[-1])
+        if self.drafting and kind == "output" and not any(x.get("type") == "function_call" for x in items):
+            # Same ownership, cancellation and deletion as other provider items.
+            # Never replay two competing assistant versions in the next turn.
+            kind = "writing_draft"
+        super().save(kind, items)
+
+    async def execute(self):
+        await super().execute()
+        if not self.drafting or self.status != "completed":
+            return
+        self.drafting = False
+        draft = self.answer
+        # Same model. Only the explicit request and the completed draft, no
+        # second retrieval, provider reasoning items or replayed attachments.
+        items = [
+            dict(role="user", content=[dict(type="input_text", text=self.row["question"])]),
+            dict(role="assistant", content=draft),
+            dict(role="user", content=[dict(type="input_text", text=POLICY_FORMAT)]),
+        ]
+        info = dict(operation="policy_format", draftSha256=digest(draft.encode()),
+                    draftChars=len(draft), result="not_started")
+        self.receipts.append(info)
+        self.status, self.error = "incomplete", "policy_format_unavailable"
+        caps, _, _ = policy(self.provider)
+        cap = caps.output
+        available = min(self.remaining, caps.window) - cap
+        if available <= 0 or time.monotonic() >= self.deadline:
+            info["result"] = "budget"
+            return
+        try:
+            size = await self.measure(items, caps, available)
+            if size > available:
+                info["result"] = "budget"
+                return
+            await self.emit("phase", "policy_format")
+            self.answer = ""
+            result = await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
+            # Same exception as the main loop: only a measured length exit,
+            # never a quality retry or another search. No partial text in SSE.
+            retry = self.length_retry(result, cap, items, False, caps.window)
+            if retry:
+                self.save("incomplete_output", result["output"])
+                larger, size = retry
+                self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
+                                          next_cap=larger, finish_only=True, partial_chars=len(self.answer)))
+                self.answer = ""
+                result = await self._attempt(items, True, larger, size, omit_tools=True, buffer=True)
+            output = result["output"]
+            if (result.get("status") != "completed" or not self.answer.strip()
+                    or not any(x["type"] == "message" for x in output)
+                    or any(x["type"] not in {"message", "reasoning", "lab_reasoning"} for x in output)):
+                self.save("incomplete_output", output)
+                info["result"] = "incomplete"
+                return
+            self.save("output", output)
+            info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))
+            self.status, self.error = "completed", None
+            await self.emit("delta", self.answer)
+        finally:
+            if self.status != "completed":
+                self.answer = draft
+                if info["result"] == "not_started":
+                    info["result"] = "interrupted"
+
+    def guard(self, db):
+        super().guard(db)
+        if (hasattr(self.store, "memory_at_start")
+                and self.store.memory_at_start != memory.revision(db, self.owner)):
+            raise PermissionError("memory_changed")
+        context = getattr(self.params, "onedit", None)
+        if self.form or (context and "_check_selection" in context):
+            from fastapi import HTTPException
+            from .onedit import checkpoints
+            try:
+                if self.form:
+                    checkpoints.guard(db, self.form["_session"])
+                else:
+                    context["_check_selection"](db)
+            except HTTPException:
+                raise PermissionError("editor_changed") from None
+        if hasattr(self.store, "correction_at_start"):
+            from .decisions import correction
+            if self.store.correction_at_start != correction(db, self.owner, self.store.search_spaces):
+                raise PermissionError("decision_changed")
+        if self.form and self.form['mode']=='working':
+            from .onedit.policy import ms
+            s, ticket = self.form['_session'], self.form['_ticket']
+            if (ticket is not s.edit or ticket['turn']!=self.turn or ticket['binding']!=s.current
+                    or min(ticket['expiresAt'],s.expires)<=ms()):
+                raise PermissionError("editor_changed")
+        elif self.form:
+            from .onedit.policy import ms
+            s, scan = self.form["_session"], self.form["_scan"]
+            if (s.form is not scan or scan.turn != self.turn or scan.bound != s.current
+                    or min(s.expires, scan.expires) <= ms()):
+                raise PermissionError("form_stale")
+        # Revalidate before sending a follow-up and before publishing a citation.
+        for ref in self.evidence.refs:
+            if ref["source"].startswith("G."):
+                # No network inside a write transaction or on unrelated later turns.
+                # An explicit read/citation re-resolves the exact live version.
+                name = ref["source"].split(".", 2)[1]
+                live = next((s for s in self.evidence.skills if s.name == name and
+                             getattr(s, "on_demand", False)), None)
+                if live and live.enabled(self.evidence.scope):
+                    continue
+                try:
+                    self.evidence._lookup(ref["source"])
+                except (OSError, RuntimeError, ValueError, TypeError):
+                    raise PermissionError("source_changed") from None
+
+    def commit(self, db):
+        if getattr(self.store,"common",False) and self.receipts and (
+                not self.evidence.personal or not self.evidence.history or not self.store.auto_memory
+                or self.params.web or self.access.public_only or not self.store.auto_tools
+                or self.store.explicit_target):
+            self.receipts[-1]["learningOff"] = True
+        if getattr(self, "context_refs", None) and self.receipts:
+            self.receipts[-1]["contextReferences"] = self.context_refs
+        from .shared import inherit_turn
+        inherit_turn(db, self)
+        memory.commit(self, db)
+        if getattr(self.store, "common",False) and self.store.auto_memory:
+            from .daily import enqueue
+            enqueue(db, self)
+
+    async def finish(self):
+        if self.status == "cancelled" and (self.drafting or any(
+                r.get("operation") == "policy_format" for r in self.receipts)):
+            # Neither buffered pass has been accepted as a visible answer.
+            self.answer = ""
+        # Keep the explicit one-turn display choice with the existing receipt,
+        # never in the model history, memory or a preference for the next turn.
+        context = getattr(self.params, "onedit", None)
+        mode = getattr(self.params, "writing_mode", None)
+        document = context.get("mode") if context else None
+        retry_document = document in ("ask", "edit", "working", "compose")
+        if retry_document or mode:
+            # Also keep the user's choice on timeout before the first response.
+            # Never replay an editor pin, approval or session.
+            if not self.receipts:
+                self.receipts.append(dict(operation="request_options"))
+            receipt = self.receipts[-1]
+            if retry_document:
+                receipt["documentMode"] = document
+            if mode:
+                receipt["writingMode"] = mode
+            if document == "compose":
+                from .onedit.context import REPORT_STYLE
+                if context.get("style") == REPORT_STYLE:
+                    receipt["presentation"] = REPORT_STYLE
+                if "writing" in context:
+                    # A requested method is not proof of a successful delivery.
+                    field = "writingSkill" if self.status == "completed" else "requestedWriting"
+                    receipt[field] = context["writing"]
+                    if self.weekly_excerpts:
+                        receipt[field] = dict(receipt[field], initialExcerpts=self.weekly_excerpts)
+        if self.status == "completed" and self.receipts and self.writing:
+            self.writing.record(self.receipts)
+        if self.form:
+            from .onedit.form_skill import finalize
+            if self.status == "completed":
+                if self.form['mode']=='working':
+                    from .onedit.working import finish
+                    result = finish(self.form,self.answer)
+                else:
+                    result = finalize(self.form, self.turn, self.answer, self.evidence.refs)
+                if result is None:
+                    self.status = "incomplete"
+                    self.error = "editor_unknown_target" if self.form['mode']=='working' else "form_invalid_answer"
+                self.answer = result or ""
+            else:
+                self.answer = ""
+        await super().finish()
+
+
+async def generate(store, owner, turn, params, provider, emit, *, skills=()):
+    """In-process entry. Source discovery needs no separate model call."""
+    factory = partial(Run, skills=registered(skills))
+    with nemotron.selected():
+        await engine.generate(store, owner, turn, params, provider, emit, run_factory=factory)

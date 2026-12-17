@@ -1,0 +1,155 @@
+// Run once, off the request thread, inside a private directory. engine.mjs and
+// engine.wasm are the verified pair already bound to the host's Onedit build.
+import {readFileSync, writeFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {HwpDocument, initSync} from "./engine.mjs";
+
+initSync({module: readFileSync("engine.wasm")});
+const open = bytes => HwpDocument.openExternalDocument(bytes, "hwpx");
+const hash = data => createHash("sha256").update(data).digest("hex");
+const layout = d => JSON.parse(d.getPageDef(0));
+const page = (d, i) => hash(d.renderPageSvg(i));
+const files = [], originals = [], spacing = [];
+const reference = new Map();
+const cover = process.argv[3] === "cover";
+// Diagnostics for public-report-v1, never formatting instructions. Comparing
+// submissions to one another cannot detect a shared, overly tight template.
+const standardBefore = new Map([["□",15],["○",10],["-",5],["※",3]]);
+
+// A matching page image alone cannot prove that a paragraph property survived
+// (e.g. space above the first paragraph on a page). Ignore remapped style IDs.
+function paragraph(d, i, signature) {
+  const p = JSON.parse(d.getParaPropertiesAt(0,i));
+  signature.update(JSON.stringify([p.spacingUnitScale,p.spacingBeforeUnits,p.spacingAfterUnits,
+    p.lineSpacingType,p.lineSpacingUnits,p.lineSpacing]));
+  return p;
+}
+
+function inspect(d, row) {
+  const issues = new Set(), body = new Set(), formats = new Map();
+  const signature = createHash("sha256"), narrow = new Map();
+  let family = "", run = 0, bullets = 0, heading = false;
+  if (row.pages !== 1) issues.add("pages");
+  for (let i=0; i<row.paragraphs; i++) {
+    const para = paragraph(d,i,signature);
+    if (row.cover) continue;
+    const len = d.getParagraphLength(0, i);
+    const text = d.getTextRange(0, i, 0, len).trim();
+    if (!text) { run=0; continue; }
+    const mark = /^[□ㅁ○ㅇ•※-]\s/.test(text) ? text[0].replace(/[ㅁ]/,"□").replace(/[ㅇ]/,"○").replace(/•/,"-") : "";
+    const kind = mark || (i===0 ? "title" : "body");
+    const ch = JSON.parse(d.getCharPropertiesAt(0,i,0));
+    const minimum = standardBefore.get(mark);
+    if (minimum && para.spacingUnitScale>0 && Number.isFinite(para.spacingBeforeUnits)) {
+      const pt = para.spacingBeforeUnits/(100*para.spacingUnitScale);
+      if (pt < (narrow.get(mark) ?? minimum)) narrow.set(mark,pt);
+    }
+    const style = JSON.stringify([ch.fontFamily,ch.fontSize,para.lineSpacingType,para.lineSpacing,
+      para.alignment,para.marginLeftUnits,Math.sign(para.indentUnits),para.spacingAfterUnits,para.spacingBeforeUnits]);
+    if (!formats.has(kind)) formats.set(kind,new Set());
+    formats.get(kind).add(style);
+    if (mark==="□") heading = true;
+    if (mark==="○" || mark==="-") {
+      bullets++;
+      run = family===mark ? run+1 : 1;
+      if (run>3) issues.add("sequence");
+      if (JSON.parse(d.getLineInfo(0,i,0)).lineCount>2) issues.add("lines");
+      body.add(ch.fontFamily+" "+ch.fontSize/100+"pt · "+
+        para.lineSpacing+(para.lineSpacingType==="Percent" ? "%" : " ("+para.lineSpacingType+")"));
+      if (ch.fontSize!==1500 || para.lineSpacingType!=="Percent" || para.lineSpacing!==160)
+        issues.add("body");
+    } else run=0;
+    family=mark;
+  }
+  spacing.push(signature.digest("hex"));
+  if (row.cover) return;
+  if (narrow.size) {
+    issues.add("before");
+    row.before = [...narrow].map(([mark,pt])=>({mark,pt,standard:standardBefore.get(mark)}));
+  }
+  if (!heading || !bullets) issues.add("outline");
+  for (const [kind,styles] of formats) {
+    if (styles.size>1 || (reference.has(kind) && [...styles].some(s=>!reference.get(kind).has(s))))
+      issues.add("style");
+    if (files.length===(cover ? 2 : 1)) reference.set(kind,styles);
+  }
+  row.body = [...body].slice(0,3);
+  row.issues = [...issues];
+}
+
+let current=0, reason="open";
+function compile() {
+  const count = Number(process.argv[2]);
+  let dest;
+  for (current=0;current<count;current++) {
+    reason="open";
+    const doc=open(readFileSync(String(current)+".hwpx"));
+    if (doc.getSectionCount()!==1) throw Error();
+    if (cover && current===0) {
+      reason="cover";
+      if (doc.pageCount()!==1) throw Error();
+      // The summary may use the editor's default paper. Match it to the
+      // submissions, never the reverse. Check page count again after layout.
+      const first=open(readFileSync("1.hwpx"));
+      const paper=JSON.stringify(layout(first));
+      first.free();
+      if (JSON.stringify(layout(doc))!==paper) {
+        doc.setPageDef(0,paper);
+        if (JSON.stringify(layout(doc))!==paper || doc.pageCount()!==1) throw Error();
+      }
+    }
+    const row={pages:doc.pageCount(), start:originals.length+1, paragraphs:doc.getParagraphCount(0)};
+    if (!row.pages || !row.paragraphs) throw Error();
+    files.push(row);
+    if (cover && current===0) row.cover=true;
+    inspect(doc,row);
+    for (let p=0;p<row.pages;p++) originals.push({source:current, hash:page(doc,p)});
+    if (!dest) { dest=doc; continue; }
+    reason="paper";
+    if (JSON.stringify(layout(doc))!==JSON.stringify(layout(dest))) throw Error();
+    reason="structure";
+    // A section descriptor cannot be imported into a body block. Split the
+    // temporary source at offset zero, leaving that descriptor alone in p0.
+    // All original paragraphs (including the very first one) then follow it.
+    const start=dest.getParagraphCount(0);
+    doc.splitParagraph(0,0,0);
+    if (doc.getParagraphCount(0)!==row.paragraphs+1 || doc.getParagraphLength(0,0)!==0) throw Error();
+    const request={sourceSection:0,sourceStart:1,sourceEnd:row.paragraphs+1,
+      targetSection:0,insertBefore:start,count:1};
+    dest.importParagraphBlock(doc,JSON.stringify({request}));
+    if (dest.getParagraphCount(0)!==start+row.paragraphs) throw Error();
+    dest.markExplicitPageBreak(0,start);
+    doc.free();
+  }
+  current=null;
+  reason="export";
+  const output=dest.exportHwpx();
+  dest.free();
+  const reopened=open(output);
+  reason="pagination";
+  if (reopened.pageCount()!==originals.length || reopened.getSectionCount()!==1 ||
+      reopened.getParagraphCount(0)!==files.reduce((n,x)=>n+x.paragraphs,0)) throw Error();
+  reason="spacing";
+  let offset=0;
+  for (current=0;current<files.length;current++) {
+    const signature=createHash("sha256");
+    for (let i=0;i<files[current].paragraphs;i++) paragraph(reopened,offset++,signature);
+    if (signature.digest("hex")!==spacing[current]) throw Error();
+  }
+  reason="render";
+  for (let i=0;i<originals.length;i++) {
+    current=originals[i].source;
+    if (page(reopened,i)!==originals[i].hash) throw Error();
+  }
+  reopened.free();
+  current=null;
+  reason="export";
+  writeFileSync("result.hwpx",output);
+  return {files,pages:originals.length,sha256:hash(output)};
+}
+
+// No filenames, model input, native error details or document text in logs.
+let result;
+try { result=compile(); }
+catch { result={files,error:reason,failed:current}; }
+writeFileSync("result.json",JSON.stringify(result));

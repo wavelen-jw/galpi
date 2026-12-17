@@ -1,0 +1,271 @@
+"""Identity of the two personal chat models. An adapter is never an ACL.
+
+Only the signed site creates Member instances. Old browser grants and registered
+third-party adapters retain their isolated identities. Provider transcripts are
+never merged, rewritten or used as cross-model context.
+"""
+import json
+import secrets
+
+from starlette.exceptions import HTTPException
+
+from . import web_access as access
+
+
+PAIR = ("solar", "luna")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS galpi_memory_basis(
+    memory TEXT NOT NULL, turn TEXT NOT NULL, location TEXT, PRIMARY KEY(memory,turn));
+CREATE INDEX IF NOT EXISTS galpi_basis_turn ON galpi_memory_basis(turn);
+CREATE TRIGGER IF NOT EXISTS galpi_retire_last_basis BEFORE DELETE ON turns BEGIN
+ DELETE FROM memories WHERE owner=old.owner AND id IN (
+   SELECT b.memory FROM galpi_memory_basis b WHERE b.turn=old.id AND NOT EXISTS (
+     SELECT 1 FROM galpi_memory_basis other WHERE other.memory=b.memory AND other.turn<>old.id
+   )
+ );
+END;
+CREATE TRIGGER IF NOT EXISTS galpi_drop_basis AFTER DELETE ON memories BEGIN
+ DELETE FROM galpi_memory_basis WHERE memory=old.id;
+END;
+CREATE TABLE IF NOT EXISTS galpi_live_use(
+    owner TEXT NOT NULL, record TEXT NOT NULL, connection TEXT NOT NULL, PRIMARY KEY(owner,record,connection));
+CREATE TABLE IF NOT EXISTS galpi_originals(
+    record TEXT PRIMARY KEY, owner TEXT NOT NULL, model TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS original_owner ON galpi_originals(owner,model);
+CREATE TABLE IF NOT EXISTS galpi_editions(
+    source TEXT PRIMARY KEY, series TEXT NOT NULL, origin TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS edition_series ON galpi_editions(series);
+CREATE TRIGGER IF NOT EXISTS galpi_drop_old_turn AFTER DELETE ON turns BEGIN
+ DELETE FROM galpi_live_use WHERE owner=old.owner AND record=old.id;
+ DELETE FROM galpi_originals WHERE record=old.id;
+ DELETE FROM galpi_memory_basis WHERE turn=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS galpi_drop_old_memory AFTER DELETE ON memories BEGIN
+ DELETE FROM galpi_live_use WHERE owner=old.owner AND record=old.id;
+ DELETE FROM galpi_originals WHERE record=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS galpi_drop_edition AFTER DELETE ON sources BEGIN
+ DELETE FROM galpi_live_use WHERE owner=old.owner AND record=old.id;
+ DELETE FROM galpi_originals WHERE record=old.id;
+ DELETE FROM galpi_editions WHERE source=old.id;
+END;
+"""
+
+
+def library(uid, model):
+    # The @ prefix cannot be an adapter id.
+    return ("@account" if model in PAIR else model) + "-" + uid
+
+
+class Member(str):
+    """SQLite sees one owner id. Routing still uses the authenticated URL."""
+    def __new__(cls, value, model, models):
+        item = super().__new__(cls, value)
+        item.model = model
+        item.destinations = {models[k].key: k for k in PAIR if k in models}
+        return item
+
+
+def principal(uid, model, models):
+    if model not in PAIR:
+        return library(uid, model)
+    return Member(library(uid, model), model, models)
+
+
+def same(owner, key, home):
+    allowed = getattr(owner, "destinations", {})
+    return key == home or (home in allowed and key in allowed)
+
+
+def options(db, owner):
+    if not isinstance(owner, Member):
+        return {}
+    from .daily import status
+    old = db.execute("SELECT 1 FROM galpi_originals WHERE owner=? LIMIT 1", (owner,)).fetchone()
+    return dict(commonModels=list(owner.destinations.values()), previousPrivate=bool(old), dailyMemory=status(db,owner),
+                autoMemory=not db.execute("SELECT 1 FROM settings WHERE name=?",
+                                          (access.key("auto-off", owner),)).fetchone())
+
+
+def blocked(db, owner, model):
+    if not isinstance(owner, Member):
+        return frozenset()
+    return frozenset(r[0] for r in db.execute(
+        "SELECT record FROM galpi_originals WHERE owner=? AND model<>?", (owner, model)))
+
+
+def blocked_live(db, owner, readers, destination, workspace):
+    """A transcript derived from a restricted connector does not grant another model access."""
+    if not isinstance(owner, Member):
+        return frozenset()
+    from .skills import Scope
+    scope = Scope(owner, workspace, destination.rsplit("/", 1)[0], 0, False, False)
+    valid = [r.connection_id for r in readers if r.enabled(scope)]
+    return frozenset(r[0] for r in db.execute(
+        """SELECT record FROM galpi_live_use WHERE owner=?
+           AND connection NOT IN (SELECT value FROM json_each(?))""", (owner,json.dumps(valid))))
+
+
+def ensure(db, uid, models):
+    """Claim old stores once in the login transaction, including live sessions.
+
+    Preserve ids, versions, edit links, hashes, search vectors, historical raw
+    items and per-file approval. New writes use the shared id. Existing records
+    are visible to their owner on both screens, but only the original model can
+    use them until the member explicitly enables historical sharing.
+    """
+    access.ensure_libraries(db, uid, [m for m in models if m not in PAIR])
+    if not any(m in PAIR for m in models):
+        return
+    home = library(uid, PAIR[0])
+    if db.execute("SELECT 1 FROM users WHERE id=?", (home,)).fetchone():
+        return
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM users WHERE id=?", (home,)).fetchone():
+            return
+    old = list(db.execute("SELECT id,epoch,personalize FROM users WHERE id IN (?,?)",
+                          [model + "-" + uid for model in PAIR]))
+    epoch = max((r["epoch"] for r in old), default=0)
+    db.execute("INSERT INTO users(id,org,token,epoch,personalize) VALUES (?,?,?,?,?)",
+               (home, "내 대화", secrets.token_hex(32), epoch, all(r["personalize"] for r in old)))
+    if not old:
+        return
+    # A label present in both stores is discoverable only if both opted in.
+    permits, denied = set(), set()
+    for prior, valid, _ in old:
+        model = prior.partition("-")[0]
+        allowed = {r[0] for r in db.execute("SELECT workspace FROM galpi_discovery WHERE owner=?", (prior,))}
+        used = {r[0] for r in db.execute("""SELECT workspace FROM turns WHERE owner=?
+                           UNION SELECT workspace FROM galpi_work_files w JOIN sources s ON w.source=s.id
+                           WHERE s.owner=? UNION SELECT scope FROM memories WHERE owner=?""", (prior,)*3)}
+        permits |= allowed
+        denied |= used - allowed
+        db.execute("DELETE FROM galpi_discovery WHERE owner=?", (prior,))
+        for table in ("turns", "memories", "sources"):
+            db.execute(f"INSERT INTO galpi_originals SELECT id,?,? FROM {table} WHERE owner=?",
+                       (home, model, prior))
+        db.execute("""INSERT INTO galpi_editions SELECT id,
+            first_value(id) OVER (PARTITION BY name ORDER BY version,rowid),?
+            FROM sources WHERE owner=?""", (model, prior))
+        # Do not let a numerically equal old epoch re-authorize invalid answers.
+        db.execute("""UPDATE turns SET owner=?,epoch=CASE WHEN epoch=? THEN ? ELSE -1 END,
+                    status=CASE WHEN status='running' THEN 'interrupted' ELSE status END WHERE owner=?""",
+                   (home, valid, epoch, prior))
+        for table in ("memories", "sources", "chats", "record_vectors", "withheld"):
+            db.execute(f"UPDATE {table} SET owner=? WHERE owner=?", (home, prior))
+    db.executemany("INSERT INTO galpi_discovery VALUES(?,?)", [(home, x) for x in permits-denied])
+
+
+def inherit(db, owner, record, inputs):
+    """A copy or answer derived from an old private item retains its boundary.
+
+    Keep the restriction on the result even if the original is later removed.
+    Only the member's explicit share action can lift it.
+    """
+    if not isinstance(owner, Member):
+        return
+    sources = [k for k in inputs if k]
+    if not sources:
+        return
+    db.execute("""INSERT OR IGNORE INTO galpi_live_use SELECT owner,?,connection FROM galpi_live_use
+               WHERE owner=? AND record IN (SELECT value FROM json_each(?))""",
+               (record,owner,json.dumps(sources)))
+    rows = db.execute("""SELECT DISTINCT model FROM galpi_originals WHERE owner=?
+                      AND record IN (SELECT value FROM json_each(?))""", (owner,json.dumps(sources))).fetchall()
+    if len(rows)>1:
+        raise HTTPException(403, "previous_private")
+    if rows:
+        db.execute("INSERT INTO galpi_originals VALUES(?,?,?)",(record,owner,rows[0][0]))
+
+
+def inherit_turn(db, run):
+    view = run.store
+    if not isinstance(run.owner, Member) or not getattr(view,"common", False):
+        return
+    sources = {r["source"] for r in run.evidence.refs}
+    live = [s.connection_id for s in view.store.live_sources
+            if any(key.startswith("G."+s.name+".") for key in sources)]
+    if live:
+        db.executemany("INSERT OR IGNORE INTO galpi_live_use VALUES(?,?,?)",
+                       [(run.owner,run.turn,k) for k in live])
+    elif not db.execute("""SELECT 1 FROM galpi_originals WHERE owner=? UNION ALL
+                        SELECT 1 FROM galpi_live_use WHERE owner=? LIMIT 1""",(run.owner,run.owner)).fetchone():
+        return
+    used = {t["id"] for t in view.rows} | view.files | view.editor_origins | sources
+    inherit(db, run.owner, run.turn, used)
+
+
+def share_existing(db, owner):
+    if not isinstance(owner, Member) or set(owner.destinations.values()) != set(PAIR):
+        raise HTTPException(403, "account_library_unavailable")
+    db.execute("BEGIN IMMEDIATE")
+    # No approved flag, withheld turn or workspace permission changes here.
+    db.execute("DELETE FROM galpi_originals WHERE owner=?", (owner,))
+    return options(db, owner)
+
+
+def series(db, source):
+    rec = db.execute("SELECT series,origin FROM galpi_editions WHERE source=?", (source,)).fetchone()
+    return tuple(rec) if rec else (None, "")
+
+
+def latest(db, owner, name, base):
+    """Independently named v1 editions from two old stores never overwrite each other."""
+    group, _ = series(db, base) if base and isinstance(owner, Member) else (None, "")
+    if group:
+        row = db.execute("""SELECT s.id FROM sources s JOIN galpi_editions e ON s.id=e.source
+                 WHERE s.owner=? AND s.name=? AND e.series=? ORDER BY s.version DESC,s.rowid DESC LIMIT 1""",
+                         (owner, name, group)).fetchone()
+    else:
+        row = db.execute("""SELECT id FROM sources WHERE owner=? AND name=?
+                       ORDER BY version DESC,rowid DESC LIMIT 1""", (owner, name)).fetchone()
+    return row[0] if row else None
+
+
+def register_upload(db, owner, sid, name):
+    """A name alone must not conflate old per-provider families.
+
+    New ordinary uploads with the same name share the account's lineage.
+    An edit of an explicit prior edition follows that edition's own lineage.
+    """
+    prev = db.execute("""SELECT e.series FROM sources s JOIN galpi_editions e ON e.source=s.id
+             WHERE s.owner=? AND s.name=? AND e.origin='' ORDER BY s.version DESC,s.rowid DESC LIMIT 1""",
+             (owner,name)).fetchone()
+    db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,prev[0] if prev else sid))
+
+
+def catalog(db, owner, query):
+    """Interactive local file finder. Only consult the index on opening the library."""
+    from chatnext.embeddings import contract
+    if not isinstance(owner, Member):
+        raise HTTPException(404)
+    c=contract()
+    terms=tuple(dict.fromkeys(query.strip().split()))
+    matches=None
+    for term in terms:
+        # FTS5 trigram has no postings for one- or two-character terms.
+        if len(term)>=3:
+            body="SELECT b.source FROM idx JOIN blocks b ON b.id=idx.rowid WHERE idx MATCH ?"
+            value='"'+term.replace('"','""')+'"'
+        else:
+            body="SELECT b.source FROM blocks b WHERE instr(lower(b.body),lower(?))"
+            value=term
+        rows=db.execute(f"""SELECT id FROM sources WHERE owner=? AND
+                    (instr(lower(name),lower(?)) OR id IN ({body}))""", (owner,term,value))
+        keys={r[0] for r in rows}
+        matches=keys if matches is None else matches & keys
+        if not matches:
+            return []
+    rows=db.execute("""WITH versions AS (
+      SELECT s.id,s.name,s.version,e.series,e.origin,o.model,
+       first_value(s.id) OVER (PARTITION BY coalesce(e.series,s.name)
+               ORDER BY s.version DESC,s.rowid DESC) AS newest,
+       count(*) OVER (PARTITION BY coalesce(e.series,s.name)) AS editions
+      FROM sources s LEFT JOIN galpi_editions e ON e.source=s.id
+      LEFT JOIN galpi_originals o ON o.owner=s.owner AND o.record=s.id
+      WHERE s.owner=?)
+      SELECT v.id,v.newest,v.editions,v.origin,v.model,count(b.id) AS total,
+         coalesce(sum(b.vec_contract=? AND length(b.vec)=? AND ?>0),0) AS ready
+      FROM versions v LEFT JOIN blocks b ON b.source=v.id GROUP BY v.id""",(owner,c.key,c.dim*8,c.dim))
+    return [dict(r) for r in rows if matches is None or r['id'] in matches]

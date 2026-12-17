@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { fencedMarkdown, referenceMarkdown } from "../web/referenceMarkdown.ts";
+
+function widget(fallbackMarkdown, content, kind = "writing") {
+  return "\uE212" + JSON.stringify({
+    fallbackMarkdown,
+    reference: { type: "client_defined_widget" },
+    sharedWritingBlock: { kind, content },
+  }) + "\uE213";
+}
+
+const heading = "# 문서 제목\n\n> 요약\n\n## 1. 본문\n\n- 항목";
+const table = "| 열 | 값 |\n| --- | --- |\n| A | B |";
+assert.equal(referenceMarkdown("설명\n\n" + widget(heading, "대체 본문") + "\n\n후기"), "설명\n\n" + heading + "\n\n후기");
+assert.equal(referenceMarkdown(widget("", table)), table);
+assert.equal(referenceMarkdown("설명" + widget(" ", table) + "후기"), "설명\n\n" + table + "\n\n후기");
+assert.equal(referenceMarkdown(widget(heading, "") + "\n\n" + widget("", table)), heading + "\n\n" + table);
+for (const value of ["\uE212{broken}\uE213", widget("", ""), widget(heading, table, "chart"), '# JSON 예시\n{"fallbackMarkdown":"제목"}']) {
+  assert.equal(referenceMarkdown(value), value);
+}
+assert.equal(fencedMarkdown("```markdown\n" + heading + "\n```"), heading);
+assert.equal(fencedMarkdown("~~~gfm\n" + table + "\n~~~"), table);
+assert.equal(fencedMarkdown("설명\n\n```markdown\n" + heading + "\n```"), null);
+assert.equal(fencedMarkdown("```js\nfunction example() {}\n```"), null);
+assert.equal(fencedMarkdown("```markdown\n# 첫 문서\n```\n\n다른 설명\n\n```js\nexample()\n```"), null);

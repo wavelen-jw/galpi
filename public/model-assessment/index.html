@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="ChatGPT 기준 서비스와 Chat Next 5.1 기반 네 모델의 공공업무 수행 정성 재평가.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-wTIeoLNZycFDEO9zSZC4atlAf4hBCOLWC6Z3UvMgZt4='; base-uri 'none'; form-action 'none'">
+<title>공공업무 AI 모델 종합평가 · Chat Next</title>
+<link rel="canonical" href="https://chat.govpress.cloud/model-assessment/">
+<style>:root {
+  color-scheme: light;
+  --paper: #f9f8f3;
+  --ink: #122e29;
+  --muted: #465b54;
+  --accent: #075d49;
+  --line: #c8d6ce;
+  --tint: #e8f1ea;
+  --white: #fff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.7 system-ui, sans-serif; }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.skip { position: absolute; transform: translateY(-140%); background: white; padding: .5rem; }
+.skip:focus { transform: none; }
+.wrap { width: min(100% - 4rem, 68rem); margin-inline: auto; }
+.bar { border-bottom: 1px solid var(--line); }
+.bar .wrap { display: flex; justify-content: space-between; align-items: center; padding-block: .85rem; }
+.bar a:first-child { font-weight: 750; text-decoration: none; }
+.bar a:last-child { font-size: .9rem; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { letter-spacing: -.035em; line-height: 1.3; word-break: keep-all; }
+h1 { font-size: clamp(2.15rem, 6vw, 4.1rem); margin-top: .17em; text-wrap: balance; }
+.intro { padding-block: 3rem 1.5rem; }
+.date, .kind { color: var(--muted); font-size: .88rem; font-weight: 650; }
+.kind { margin-top: .36rem; }
+.grades {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .75rem;
+  margin: 1.4rem 0;
+  padding: 0;
+}
+.grades li { background: var(--tint); padding: .85rem; border-top: 3px solid var(--accent); }
+.grades a { font-size: .92rem; font-weight: 750; }
+.grades strong { display: block; color: var(--ink); font-size: 2.5rem; letter-spacing: -.05em; line-height: 1.1; margin-block: .22rem .45rem; }
+.grades span { display: block; color: var(--muted); font-size: .83rem; line-height: 1.45; }
+.summary { max-width: 52rem; }
+nav { display: flex; flex-wrap: wrap; gap: .4rem 1.3rem; border-block: 1px solid var(--line); padding: .7rem 0; }
+nav a { font-size: .89rem; font-weight: 700; }
+.report { padding-bottom: 4rem; }
+h2 { font-size: clamp(1.62rem, 3.7vw, 2.3rem); margin: 2.3rem 0 1rem; }
+h3 { font-size: 1.28rem; margin: 1.9rem 0 .55rem; padding-top: .65rem; border-top: 1px solid var(--line); }
+h2, h3 { scroll-margin-top: 1rem; }
+.report > p, .report > ul { max-width: 56rem; }
+.report > p { margin: .85rem 0; }
+.report ul { padding-left: 1.35rem; margin: .6rem 0 1rem; }
+.report li + li { margin-top: .2em; }
+code { overflow-wrap: anywhere; }
+.table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); background: var(--white); }
+table { width: 100%; min-width: 35rem; border-spacing: 0; text-align: left; font-size: .89rem; }
+caption { text-align: left; font-weight: 750; padding: .6rem .75rem; background: var(--tint); }
+th, td { padding: .52rem .75rem; vertical-align: top; border-bottom: 1px solid var(--line); }
+thead th { white-space: nowrap; background: #eef4ef; }
+tbody th { position: sticky; left: 0; background: var(--white); min-width: 7.25rem; }
+tbody tr:nth-child(even) > * { background: #f3f7f3; }
+tbody tr:last-child > * { border-bottom: 0; }
+#ratings + .table-wrap table { min-width: 27rem; }
+#ratings + .table-wrap td { text-align: center; }
+#ratings + .table-wrap thead th:not(:first-child) { text-align: center; }
+#ratings + .table-wrap tbody tr:last-child > * { background: var(--tint); font-weight: 800; }
+@media (max-width: 740px) {
+  .wrap { width: calc(100% - 2rem); }
+  .intro { padding-top: 1.5rem; }
+  .grades { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-block: 1rem; }
+  .grades li { padding: .56rem .65rem; }
+  .grades strong { font-size: 2rem; margin-block: .1rem .3rem; }
+  table { font-size: .83rem; }
+  th, td { padding: .44rem .58rem; }
+  #ratings + .table-wrap table { min-width: 0; }
+  #ratings + .table-wrap th { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  #ratings + .table-wrap :is(td, th) { padding-inline: .25rem; }
+}
+@media print {
+  .bar, nav, .skip { display: none; }
+  .wrap { width: 100%; }
+  .table-wrap { overflow: visible; }
+  table { min-width: 0; }
+  tbody th { position: static; }
+}
+.examples{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px}
+.examples a{display:inline-flex;align-items:center;gap:14px;padding:9px 15px;font-size:15px;line-height:1.55;border:1px solid var(--line);border-radius:9px;background:var(--white);color:var(--accent);font-weight:650;text-decoration:none}
+.examples span{font-weight:400}
+.examples a:hover,.examples a:focus-visible{background:var(--tint)}
+.examples small{color:var(--muted);font-size:14px}
+@media(max-width:480px){.examples{gap:6px}.examples a{gap:8px;padding:8px 12px}.examples small{width:100%;font-size:13px}}
+@media print{.examples{display:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">본문으로 이동</a>
+<header class="bar"><div class="wrap"><a href="/">갈피</a><a href="/">대화로 돌아가기</a></div></header>
+<main id="content" class="wrap">
+<header class="intro">
+<p class="date">2026년 12월 11일 기준 · Chat Next 5.1 기반</p>
+<h1>공공업무 AI 모델 종합평가</h1>
+<p class="kind">ChatGPT 정성 재평가</p>
+<div class="examples">
+  <a href="/model-assessment/reference/">정답지 대화<span aria-hidden="true">→</span></a>
+  <a href="/model-assessment/compare/">답변 비교<span aria-hidden="true">→</span></a>
+  <small>대화 원문은 접속 코드로 로그인한 뒤 열람할 수 있습니다.</small>
+</div>
+<ul class="grades" aria-label="모델별 종합등급"><li><a href="#model-chatgpt">ChatGPT</a><strong>A</strong><span>정책기획 및 업무수행의 협업 파트너</span></li><li><a href="#model-inkling">Inkling 2 Small</a><strong>B+</strong><span>복합적인 공공업무 수행 가능</span></li><li><a href="#model-solar">Solar Mini 4.5</a><strong>B</strong><span>일반 행정업무 및 문서작성에 적합</span></li><li><a href="#model-luna">GPT-6 Luna</a><strong>B−</strong><span>기본 업무지원 가능, 복합 업무수행에 한계 (잠정)</span></li><li><a href="#model-gemma">Gemma 4 31B IT</a><strong>C+</strong><span>기초 문서작성 및 아이디어 발굴에 활용 가능</span></li></ul>
+<p class="summary">업무계획, 국회답변, AI 주민공동체센터 구축방안, 온AI 이용활성화 방안 등 실제 업무 대화 결과를 바탕으로 모델별 업무수행 능력을 평가했다. 단순한 문장 생성능력보다 사용자 의도 이해, 핵심 의미 보존, 자료 종합, 정책적 판단 및 실제 활용 가능한 결과물 작성 능력을 중심으로 평가했다. 평가 범위는 ChatGPT 기준 서비스와 Chat Next 5.1 기반 실행이다.</p>
+</header>
+<nav aria-label="보고서 목차"><a href="#ratings">모델별 종합평가</a><a href="#models">모델별 세부 평가</a><a href="#work">실제 업무수행 결과 비교</a><a href="#decision">종합 판단</a><a href="#limitations">평가 근거 및 한계</a></nav>
+<article class="report"><h2 id="ratings">1. 모델별 종합평가</h2>
+<div class="table-wrap" role="region" aria-label="역량별 등급" tabindex="0"><table><caption>역량별 등급</caption>
+<thead>
+<tr>
+<th>평가항목</th>
+<th>ChatGPT</th>
+<th>Inkling</th>
+<th>Solar</th>
+<th>GPT-6 Luna</th>
+<th>Gemma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">사용자 의도 이해</th>
+<td>A</td>
+<td>B+</td>
+<td>B</td>
+<td>B−</td>
+<td>C+</td>
+</tr>
+<tr>
+<th scope="row">핵심 의미 보존</th>
+<td>A</td>
+<td>B+</td>
+<td>B+</td>
+<td>B−</td>
+<td>C+</td>
+</tr>
+<tr>
+<th scope="row">자료 검색·활용</th>
+<td>A</td>
+<td>B+</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+</tr>
+<tr>
+<th scope="row">논리구조 설계</th>
+<td>A</td>
+<td>B+</td>
+<td>B</td>
+<td>B</td>
+<td>B−</td>
+</tr>
+<tr>
+<th scope="row">정책적 판단</th>
+<td>A</td>
+<td>B+</td>
+<td>B</td>
+<td>B−</td>
+<td>C+</td>
+</tr>
+<tr>
+<th scope="row">새로운 대안 발굴</th>
+<td>A</td>
+<td>B+</td>
+<td>B</td>
+<td>B−</td>
+<td>B−</td>
+</tr>
+<tr>
+<th scope="row">공공문서 작성</th>
+<td>A</td>
+<td>B+</td>
+<td>B</td>
+<td>B</td>
+<td>B−</td>
+</tr>
+<tr>
+<th scope="row">연속 대화 및 수정</th>
+<td>A</td>
+<td>B+</td>
+<td>B−</td>
+<td>B−</td>
+<td>C+</td>
+</tr>
+<tr>
+<th scope="row">종합평가</th>
+<td>A</td>
+<td>B+</td>
+<td>B</td>
+<td>B−</td>
+<td>C+</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="models">2. 모델별 세부 평가</h2>
+<h3 id="model-chatgpt">① ChatGPT — A</h3>
+<p>단순한 업무지원 도구를 넘어 정책기획 및 업무수행의 협업 파트너에 가까운 수준이다.</p>
+<ul>
+<li>사용자의 명시적 요청뿐 아니라 업무의 배경과 수정 의도까지 파악하는 능력이 우수함.</li>
+<li>여러 자료를 종합하고 중요도를 판단하여 보고서의 논리구조를 재설계하는 능력이 뛰어남.</li>
+<li>기존 자료에 없는 정책적 대안이나 실행방안을 제시하는 능력이 우수함.</li>
+<li>반복적인 수정 과정에서도 기존 문서의 핵심 내용과 사용자 요구사항을 비교적 안정적으로 유지함.</li>
+</ul>
+<p>다만 모든 답변이 정확한 것은 아니며, 사실관계와 정책적 판단에 대한 최종 검토는 필요하다.</p>
+<p><strong>적합 업무</strong> · 정책기획, 종합보고서 작성, 복수자료 분석, 정책대안 마련, 국회·간부보고 대응.</p>
+<h3 id="model-inkling">② Inkling 2 Small + Chat Next — B+</h3>
+<p>현재 시험한 폐쇄망 적용 후보 중 ChatGPT의 업무수행 방식에 가장 근접한 것으로 평가된다.</p>
+<ul>
+<li>원문을 충실하게 활용하면서 사용자의 요구에 맞게 내용을 재구성하는 능력이 양호함.</li>
+<li>복잡한 보고서의 수정과 장기간 이어지는 대화에서도 업무의 전체적인 방향을 비교적 잘 유지함.</li>
+<li>국회답변 등에서 질의자의 문제의식을 파악하고 대응논리를 구성하는 능력이 우수함.</li>
+<li>정책적 대안을 제시할 수 있으며, 기존 자료에 있는 사실과 새롭게 제안한 내용을 구분하려는 특성이 확인됨.</li>
+</ul>
+<p>반면 보고서에 불필요한 설명이나 운영 세부사항을 남기는 경우가 있고, 핵심 정책과제의 우선순위 판단과 일정·역할의 정확한 보존에서는 ChatGPT와 차이가 있다.</p>
+<p><strong>적합 업무</strong> · 공공보고서 초안 작성 및 수정, 정책자료 분석, 일반적인 정책기획, 장기 업무 대화.</p>
+<h3 id="model-solar">③ Solar Mini 4.5 + Chat Next — B</h3>
+<p>일반적인 행정업무에 충분히 활용할 수 있으나, 복합적인 정책기획에서는 사용자 개입이 더 필요한 수준이다.</p>
+<ul>
+<li>한국어 문장 작성과 행정문서 표현이 자연스럽고, 명시적인 지시를 수행하는 능력이 양호함.</li>
+<li>원문의 구체적인 사실과 정책수단을 비교적 충실하게 반영함.</li>
+<li>문장 수정, 요약, 항목 정리 등 목적이 명확한 업무에서 양호한 결과를 제공함.</li>
+<li>일부 정책 개선과제에서는 구체적인 제도적 대안을 제시함.</li>
+</ul>
+<p>다만 전체 보고서를 재작성해야 하는 상황에서 일부 문장만 수정하거나, 긴 대화의 마지막 단계에서 전체 업무 맥락보다 최근 대화에 치중하는 문제가 확인된다. 자료의 중요도를 판단하고 불필요한 내용을 과감하게 제거하는 능력도 추가 개선이 필요하다.</p>
+<p><strong>적합 업무</strong> · 행정문서 작성, 자료 요약, 문장 수정, 명확한 목적의 업무지원.</p>
+<h3 id="model-luna">④ GPT-6 Luna + Chat Next — B− (잠정)</h3>
+<p>범용적인 업무지원 기능은 확보했으나, 복합적인 공공업무 수행에서는 판단능력과 의미 보존에 한계가 있다.</p>
+<ul>
+<li>검색 및 자료 활용, 문서 구조화 등 기본적인 업무지원 능력은 확보함.</li>
+<li>명확하고 단순한 요청에 대해서는 양호한 결과를 제공함.</li>
+<li>일반적인 보고서 초안 작성 및 자료 정리에 활용 가능함.</li>
+</ul>
+<p>그러나 정확한 원문이 제공된 경우에도 역할·일정·조건 등 핵심 의미를 변경하거나 누락하는 문제가 반복적으로 확인됐다. 여러 차례 Chat Next의 구조와 프롬프트를 개선했음에도 이러한 문제를 일관되게 해결하지 못했다.</p>
+<p><strong>적합 업무</strong> · 일반적인 질의응답, 자료 정리, 단순 문서작성 및 요약.</p>
+<p>GPT-6 Luna의 당시 추론 설정은 xhigh다. 평가는 기존 Chat Next 5.1 시험에 기반하며, Inkling·Solar와 동일한 최신 비교판에서 수행된 전수 평가가 확인되지 않아 잠정 등급으로 분류한다.</p>
+<h3 id="model-gemma">⑤ Gemma 4 31B IT — C+</h3>
+<p>기본적인 문서작성 능력과 아이디어 생성능력은 확보했으나, 복합적인 공공업무를 지속적으로 수행하기에는 한계가 있는 수준이다.</p>
+<ul>
+<li>제공된 자료에서 주요 내용을 추출하고 일정한 형식으로 정리하는 능력이 양호함.</li>
+<li>보고서의 초기 논리구조를 구성하고 다양한 표현과 대안을 제시하는 능력을 갖추고 있음.</li>
+<li>명확하게 범위가 지정된 단순 문서작성이나 문장 수정에 활용 가능함.</li>
+<li>실제 시험에서 업무계획, 국회답변, 주민공동체센터, 온AI 이용활성화 등 125개 턴에서 정상적인 본문 반환을 완료함. 업무 성공률은 별도 판단이 필요함.</li>
+</ul>
+<p>다음과 같은 문제도 확인됐다.</p>
+<ul>
+<li>간단한 수정 요청에도 여러 대안을 나열하거나 전체 문서를 불필요하게 재작성함.</li>
+<li>정책의 실질적인 내용보다 화려한 표현과 추상적인 개념을 강조하는 경향이 있음.</li>
+<li>원문의 일정·조건·업무 맥락을 정확하게 유지하는 능력이 상대적으로 부족함.</li>
+<li>장기간 이어지는 대화에서 사용자가 원하는 수정 범위를 파악하지 못하거나 기존에 확정된 내용을 변경하는 경우가 있음.</li>
+</ul>
+<p><strong>적합 업무</strong> · 기초 문서작성, 자료 요약·분류, 아이디어 발굴, 단순 질의응답.</p>
+<h2 id="work">3. 실제 업무수행 결과 비교</h2>
+<div class="table-wrap" role="region" aria-label="실제 업무수행 비교" tabindex="0"><table><caption>실제 업무수행 비교</caption>
+<thead>
+<tr>
+<th>업무 유형</th>
+<th>ChatGPT</th>
+<th>Inkling</th>
+<th>Solar</th>
+<th>GPT-6 Luna</th>
+<th>Gemma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">주요 업무계획</th>
+<td>핵심 정책과제 선별·재구성</td>
+<td>충실한 구조화 및 신규 제안</td>
+<td>주요 과제 반영 양호, 중요도 선별 부족</td>
+<td>핵심 과제·조건 누락 사례</td>
+<td>기본 구조화 가능, 과장된 표현 및 핵심 조건 누락</td>
+</tr>
+<tr>
+<th scope="row">국회답변</th>
+<td>질의 의도에 맞춘 대응논리</td>
+<td>질의 의도·전체 재작성 범위 파악 양호</td>
+<td>개별 문장 작성 양호, 전체 재작성 범위 오류</td>
+<td>수정 범위·의미 보존 불안정</td>
+<td>전체 재작성 대신 문장별 대안 제시</td>
+</tr>
+<tr>
+<th scope="row">신규 정책사업 구상</th>
+<td>정책목표 중심 사업 설계</td>
+<td>정책수단·실행방안 제시 양호</td>
+<td>세부 실행방안 구체화, 종합 판단 보완 필요</td>
+<td>동일 최신 비교판 미확인</td>
+<td>아이디어 다양, 실행 가능성·행정 현실에 맞춘 정제 필요</td>
+</tr>
+<tr>
+<th scope="row">장기 보고서 작성·수정</th>
+<td>전체 맥락 유지 우수</td>
+<td>장기 맥락 유지 양호</td>
+<td>일부 후속 요청에서 맥락 축소</td>
+<td>기존 시험에서 의미 보존 및 수정범위 오류</td>
+<td>수정 범위 이탈·불필요한 전체 재작성</td>
+</tr>
+</tbody>
+</table></div>
+<p>대표적으로 업무계획의 제도 확립 보강 과제에서 Inkling은 사전검토 체크리스트, 표준 약관, 평가 결과 환류 등을 신규 대안으로 제시했고 Solar는 평가 대상·기준·절차와 결과 관리를 구체화했다. 국회답변의 전체 재작성 요청에서는 Inkling이 전체 답변을 다시 작성한 반면 Solar와 Gemma는 계약 관련 문장 위주로 답변했다. Gemma는 주민공동체센터의 이동지원 수정에서 정책목표와 실질적 서비스보다 화려한 기술 명칭과 슬로건에 집중한 사례가 있다. 이는 문장의 유창성보다 업무 맥락과 정책적 의미를 이해하는 역량의 차이로 평가했다.</p>
+<h2 id="decision">4. 종합 판단</h2>
+<div class="table-wrap" role="region" aria-label="모델별 활용 방향" tabindex="0"><table><caption>모델별 활용 방향</caption>
+<thead>
+<tr>
+<th>모델</th>
+<th>활용 수준</th>
+<th>적용 방향</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">ChatGPT</th>
+<td>정책기획 협업 파트너</td>
+<td>목표 성능 및 비교 기준</td>
+</tr>
+<tr>
+<th scope="row">Inkling 2 Small</th>
+<td>복합 업무지원</td>
+<td>행정망 범용 AI 적용 우선 검토</td>
+</tr>
+<tr>
+<th scope="row">Solar Mini 4.5</th>
+<td>일반 행정업무 지원</td>
+<td>문서작성 및 반복업무 중심 활용</td>
+</tr>
+<tr>
+<th scope="row">GPT-6 Luna</th>
+<td>기본 업무지원</td>
+<td>비교 기준 유지 및 복합 업무 활용성 재검증</td>
+</tr>
+<tr>
+<th scope="row">Gemma 4 31B IT</th>
+<td>기초 업무지원</td>
+<td>단순 업무 중심 활용 검토</td>
+</tr>
+</tbody>
+</table></div>
+<p>Inkling 2 Small은 행정망 범용 AI 서비스의 우선 검토 모델로 볼 만하다. Solar Mini 4.5 역시 일반적인 공무원 업무지원에 활용할 가능성이 충분하다. Gemma는 기초 문서작성과 아이디어 생성에 활용할 수 있으나 고난도 정책업무의 주력 모델로 적용하기에는 보완이 필요하다. ChatGPT와의 가장 큰 차이는 문장 작성 자체보다 정책적 판단, 업무 의도 이해, 중요도 선별 및 대안 발굴 능력이다.</p>
+<h2 id="limitations">평가 근거 및 한계</h2>
+<p>2026년 12월 10~11일 보존된 ‘Inkling 2 Small · Cloudflare 단일 공급자 최종 비교’, ‘Solar Mini 4.5 · 온AI 이미지 전사 보완 최종 비교’, ‘Gemma 4 31B 실제 답변 비교’와 기존 ChatGPT·GPT-6 Luna 5.1 평가를 활용했다. Solar의 실제 실행 모델은 Upstage의 <code>solar-mini-4-5-261203</code>이다.</p>
+<p>이번 등급은 대표적인 실제 답변을 재검토하여 부여한 <strong>ChatGPT 정성 재평가</strong>다. 모든 턴에 대한 독립적인 블라인드 채점 결과는 아니다. 정상 본문 반환은 업무 성공을 뜻하지 않는다. Solar 결과에는 일부 이미지의 텍스트 전사와 개별 턴 재생성이 포함됐다.</p>
+<p>ChatGPT는 기준 서비스다. GPT-6 Luna는 동일 최신 비교판 평가 미확인에 따른 잠정평가다. Gemma의 C+는 대표 사례에서 업무 의도, 수정 범위, 의미 보존과 정책 판단의 취약성을 중요하게 본 정성 등급이다. Gemma와 GPT-6 Luna의 엄밀한 동일 조건 우열은 확정할 수 없다.</p>
+</article>
+</main>
+</body>
+</html>

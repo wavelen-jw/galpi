@@ -1,0 +1,576 @@
+"""One real archive-code verifier, a public text preview and private per-browser data."""
+import json
+import secrets
+import time
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+import pytest
+
+from astra_agent.tests.test_app import Recorder, send
+from chatnext import api
+from chatnext.preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, ConversationArchive, archive_key
+from chatnext.runtime import Luna
+from galpi import web_access as access
+from galpi.onedit.assets import Config
+from galpi.website import Site, private
+
+HOST, FRAME = "https://galpi.test", "https://editor.galpi.test"
+LUNA, SOLAR = "/work/luna/api", "/work/solar/api"
+UNLOCK, ARCHIVE = "/api/demo/archive/unlock", "/api/demo/archive"
+STAMP = "b"*64
+
+
+@pytest.fixture()
+def site(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES", raising=False)
+    monkeypatch.setenv("GALPI_ONEDIT_HOST_ORIGIN", HOST)
+    monkeypatch.setenv("GALPI_ONEDIT_EDITOR_ORIGIN", FRAME)
+    monkeypatch.setenv("CHATNEXT_EMBEDDING","lexical")
+    monkeypatch.setattr(Config,"assets",lambda self:(STAMP,{"/ai/editor/":b"editor"}))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path/"dist").mkdir()
+    (tmp_path/"dist/index.html").write_text("login")
+    one,two=Recorder(),Recorder()
+    one.key,two.key=Luna.key,"comparison/solar-mini-4-5-261203/fixture"
+    work = private(tmp_path/"work",one,two)
+    salt=secrets.token_bytes(16)
+    code=secrets.token_urlsafe(12)
+    auth=tmp_path/"access.json"
+    auth.write_text(json.dumps(dict(salt=salt.hex(), verifier=archive_key(code,salt).hex(),
+                                    signing_key=secrets.token_hex(32))))
+    data=tmp_path/"archive.json"
+    data.write_text(json.dumps([{"kind":"reference", "turns":[{"archive_files":[{"id":STAMP,"name":"test.hwpx"}]}]}]))
+    (tmp_path/"files").mkdir()
+    (tmp_path/"files"/STAMP).write_bytes(b"reference attachment")
+    monkeypatch.setenv("CHATNEXT_PREVIEW_EXAMPLES",str(data))
+    monkeypatch.setenv("CHATNEXT_PREVIEW_ARCHIVE",str(data))
+    monkeypatch.setenv("CHATNEXT_ARCHIVE_ACCESS_FILE",str(auth))
+    preview=api.create_app(tmp_path/"guest",Recorder())
+    web = Site(preview,work,ConversationArchive(data,auth))
+    with TestClient(web,base_url=HOST, headers={"Origin":HOST}) as c:
+        c.models=one,two
+        c.web=web
+        c.code=code
+        yield c
+
+
+def login(c):
+    r=c.post(UNLOCK,json={"code":c.code})
+    assert r.status_code==200
+    session=c.get('/work/session')
+    for response in [r,session]:
+        assert all(x in response.headers["set-cookie"].lower() for x in ("secure","httponly","samesite=strict","path=/"))
+    details=session.json()
+    assert details['archive'] and not details['enabled'] and set(details["models"])=={"luna","solar"}
+    uid=details["workspace"]
+    assert uid
+    c.headers["x-galpi-workspace"]=uid
+    assert c.get(ARCHIVE).status_code==200
+    assert c.get(ARCHIVE+'/files/'+STAMP).content==b'reference attachment'
+    return uid
+
+
+def test_closed_until_original_login(site):
+    c=site
+    assert c.get('/').text=='login'
+    for path in ('/work','/work/','/work/solar/','/work/luna/'):
+        result=c.get(path)
+        assert result.url.path=='/' and result.text=='login' and result.history[0].status_code==307
+    assert c.get("/work/assets/missing.js").status_code==404
+    assert c.get("/work/session").json()['workspace'] is None
+    assert c.get('http://galpi.test/work/').status_code==403
+    assert c.get(FRAME+'/work/').status_code==404
+    assert c.get(FRAME+'/ai/editor/').status_code==403
+    assert c.post('/work/session',json={'code':c.code}).status_code==405
+    assert c.post(UNLOCK,json={'code':'incorrect'}).status_code==401
+    assert c.post(UNLOCK,json={'code':c.code},headers={'Origin':FRAME}).status_code==403
+    assert c.get(ARCHIVE).status_code==401
+    assert c.get('/api/demo').json()['enabled'] is False
+    assert c.get('/work/session').json()['enabled'] is False
+    assert c.post('/api/demo/session').status_code==403
+    assert COOKIE not in c.cookies
+    assert c.get('/api/me').status_code==401
+    assert c.post('/api/files',content=b"test").status_code==403
+    c.headers["Authorization"]="Bearer "+c.web.work.state.store.identity("guest")
+    for path in ('me','chats','files','memories','files/id/download','turns/t/references/1','embedding-index'):
+        assert c.get(LUNA+"/"+path).status_code==401
+    for path in ('onedit/session','chats/x/send','files','chats'):
+        assert c.post(SOLAR+"/"+path).status_code==401
+    u=login(c)
+    assert c.get(LUNA+"/me",headers={"x-galpi-workspace":"wrong"}).status_code==401
+    assert c.get(LUNA+"/demo/session").status_code==404
+    assert c.get("/work/other/api/me").status_code==404
+    assert c.post(LUNA+"/chats",headers={"Origin":FRAME}).status_code==403
+    assert c.get(LUNA+"/files",headers={"Sec-Fetch-Site":"same-site"}).status_code==403
+    assert c.get(LUNA+"/files").headers['cache-control']=='private, no-store'
+    assert c.get('/work/session').json()['workspace']==u
+    assert c.delete("/work/session").status_code==204
+    assert c.get(LUNA+"/me").status_code==401
+    assert c.get(ARCHIVE).status_code==401
+
+
+def test_previous_guest_session_cannot_open_or_continue_chat(site):
+    c=site
+    # Obtain a real pre-change guest cookie and thread in this temporary store only.
+    with TestClient(c.web.legacy,base_url=HOST) as old:
+        assert old.post('/api/demo/session').status_code==200
+        cid=old.post('/api/chats').json()['id']
+        c.cookies.set(COOKIE,old.cookies.get(COOKIE),domain="galpi.test")
+        assert c.get('/work/session').json()['workspace'] is None
+        assert c.get(ARCHIVE).status_code==401
+        assert c.get(LUNA+'/me').status_code==401
+        assert c.post('/api/demo/session').status_code==403
+        assert c.post('/api/chats').status_code==403
+        assert c.get('/api/chats/'+cid).status_code==403
+        body=dict(text='sample',approve=True,model='solar',parent=None)
+        assert c.post('/api/chats/'+cid+'/send',json=body).status_code==403
+        assert old.get('/api/chats/'+cid).json()['turns']==[]
+        login(c)
+        assert c.get(SOLAR+'/chats').json()==[]
+        assert c.get('/api/chats').status_code==403
+        assert not any(model.inputs for model in c.models)
+
+
+def test_owner_and_destination_boundaries(site):
+    c=site
+    uid=login(c)
+    for i,base in enumerate((LUNA,SOLAR)):
+        r=c.get(base+'/me').json()
+        assert r["onedit"] and r["direct_chat"] and r['provider']==c.models[i].key
+        assert c.get(base+'/chats').json()==[]
+        chat=c.post(base+'/chats').json()['id']
+        send(c,base+'/chats/'+chat,'hello')
+        assert len(c.models[i].inputs)==1
+    assert len(c.models[0].inputs)==1
+    assert c.get(LUNA+'/chats/'+chat).status_code==404
+    f=c.post(SOLAR+"/files",headers={'x-filename':'check.txt'},content=b"sample").json()
+    assert c.get(SOLAR+'/files/'+f['id']+'/download').content==b"sample"
+    assert c.get(LUNA+'/files/'+f['id']+'/download').status_code==404
+    assert c.delete('/work/session').status_code==204
+    device=c.cookies.get(access.COOKIE)
+    c.cookies.clear()
+    assert login(c)!=uid
+    assert c.get(SOLAR+'/files/'+f['id']+'/download').status_code==404
+    assert c.get(SOLAR+'/chats/'+chat).status_code==404
+    assert c.get(SOLAR+'/chats',headers={'x-galpi-workspace':uid}).status_code==401
+    c.cookies.clear()
+    c.cookies.set(access.COOKIE,device,domain="galpi.test")
+    assert c.get('/work/session').json()['workspace'] is None
+    assert login(c)==uid
+    assert c.get(SOLAR+'/chats/'+chat).json()['turns'][0]['answer']=='기본 응답'
+
+
+def test_session_revocation_locks_existing_editor(site):
+    c=site
+    login(c)
+    cid=c.post(SOLAR+'/chats').json()['id']
+    r=c.post(SOLAR+'/onedit/session',json={'chat':cid,'release':STAMP})
+    assert r.status_code==200
+    grant=r.json()
+    assert not {'form-fill-v1'} & set(grant['permissions'])
+    assert c.post(FRAME+'/galpi-connect',headers={"Origin":FRAME},json={'ticket':grant['ticket']}).status_code==204
+    assert c.get(FRAME+'/ai/editor/').content==b'editor'
+    assert c.post(FRAME+'/galpi-connect',headers={"Origin":FRAME},json={'ticket':grant['ticket']}).status_code==403
+    old=c.cookies.get(ARCHIVE_COOKIE)
+    assert c.post(ARCHIVE+'/lock').status_code==200
+    c.cookies.set(ARCHIVE_COOKIE,old,domain="galpi.test")
+    assert c.get(FRAME+'/ai/editor/').status_code==403
+    assert c.get(SOLAR+'/me').status_code==401
+    assert c.get(ARCHIVE).status_code==401
+    assert c.get('/work/session').json()['workspace'] is None
+
+
+def test_original_session_renewal_and_expiration(site):
+    c=site
+    assert c.post(UNLOCK,json={'code':c.code}).status_code==200
+    assert c.get(ARCHIVE).status_code==200  # existing, unbound archive session
+    uid=c.get('/work/session').json()['workspace']
+    c.headers['x-galpi-workspace']=uid
+    assert c.get(LUNA+'/me').status_code==200
+    assert c.delete('/work/session',headers={'x-galpi-workspace':'other'}).status_code==401
+    with patch.object(time,'time',return_value=time.time()+ARCHIVE_AGE+60):
+        assert c.get(LUNA+'/me').status_code==401
+        assert c.get(ARCHIVE).status_code==401
+        assert c.get('/work/session').json()['workspace'] is None
+        assert login(c)==uid
+
+
+def test_one_signed_login_cannot_rebind_to_another_device(site):
+    c=site
+    uid=login(c)
+    first=c.cookies.get(ARCHIVE_COOKIE)
+    c.cookies.clear()
+    assert login(c)!=uid
+    c.cookies.set(ARCHIVE_COOKIE,first,domain="galpi.test")
+    assert c.get('/work/session').json()['workspace'] is None
+    assert c.get(ARCHIVE+'/files/'+STAMP).status_code==401
+    assert c.get(LUNA+'/me',headers={'x-galpi-workspace':uid}).status_code==401
+
+
+def _thread(c, store=LUNA):
+    return store+'/chats/'+c.post(store+'/chats').json()['id']
+
+
+@pytest.mark.parametrize("base,home,other", [(LUNA,0,1), (SOLAR,1,0)])
+def test_same_thread_can_change_models_and_switch_back(site,base,home,other):
+    c=site
+    login(c)
+    path=_thread(c,base)
+    m1,m2=c.models[home],c.models[other]
+    one,two=access.MODELS[home],access.MODELS[other]
+    m1.replies=["초안 A","검토 C"]
+    m2.replies=["수정 B"]
+    a=send(c,path,"첫째",model=one,workspace="도시")
+    with c.web.work.state.store.db() as db:
+        c.web.work.state.store.add_items(db,a,"output",[{"type":"reasoning","encrypted_content":"NO_OPAQUE"}])
+        c.web.work.state.store.add_items(db,a,"tool",[{"type":"function_call_output","output":"NO_TOOL"}])
+    b=send(c,path,"둘째",model=two,target=a)
+    before=m2.inputs[-1]
+    assert [x["role"] for x in before]==["user","assistant","user"]
+    assert before[0]["content"][-1]["text"]=="첫째" and before[1]["content"]=="초안 A"
+    assert "selected_answer" in str(before) and a in str(before)
+    assert not any(s in str(before) for s in ("NO_OPAQUE","NO_TOOL"))
+    d=send(c,path,"셋째",model=one,target=b)
+    assert [x["content"] for x in m1.inputs[-1] if x["role"]=="assistant"]==["초안 A","수정 B"]
+    turns=c.get(path).json()["turns"]
+    assert [t["id"] for t in turns]==[a,b,d]
+    assert [t["provider"].split("/history=")[0] for t in turns]==[m1.key,m2.key,m1.key]
+    assert [x["id"] for x in c.get(base+'/chats').json()]==[path.split('/')[-1]]
+    alternate=SOLAR if base==LUNA else LUNA
+    assert c.get(alternate+'/chats').json()==[]
+    assert c.get(alternate+'/chats/'+path.split('/')[-1]).status_code==404
+    assert c.post(path+'/send',json=dict(text='stale',approve=True,model=two,parent=b)).status_code==409
+    fork=c.post(path+'/branch',json={'before':b}).json()['id']
+    fork_path=base+'/chats/'+fork
+    assert c.post(fork_path+'/send',json=dict(text='stale',approve=True,model=two,parent=a,target=b)).status_code==409
+    send(c,fork_path,"다른 분기",model=two)
+    assert "초안 A" in str(m2.inputs[-1]) and "수정 B" not in str(m2.inputs[-1])
+
+
+def test_switched_model_can_retrieve_this_thread_only(site):
+    from galpi.tests.test_application import action,result
+    c=site
+    login(c)
+    first,second=c.models
+    path=_thread(c)
+    hidden=c.post(LUNA+'/files',headers={'x-filename':'PRIVATE_OTHER.txt'},content=b'PRIVATE_FILE_SECRET').json()['id']
+    hidden_turn=send(c,_thread(c),"PRIVATE_HISTORY",files=[hidden],use_attached=True)
+    assert c.put(LUNA+'/memories/new',json=dict(body="PRIVATE_PREFERENCE",scope="global",confirmed=True)).is_success
+    doc=c.post(LUNA+'/files',headers={'x-filename':'PERMITTED.txt'},content=b'contract zebra visible').json()['id']
+    first.replies=["WITHIN_ANSWER"]
+    a=send(c,path,"WITHIN_QUESTION",model="luna",files=[doc],use_attached=True,history=True)
+    assert 'PRIVATE_PREFERENCE' in str(first.inputs[-1])
+    second.replies=[action("read","s1",source=doc,start=1,count=1),
+                    action("read","s2",source=hidden,start=1,count=1),
+                    action("search","s3",query="PRIVATE"),
+                    action("search_in","s4",collection="conversations",source=None,query="WITHIN"),
+                    "내역 확인"]
+    b=send(c,path,"확인",model="solar",history=True)
+    assert 'contract zebra visible' in str(result(second,'s1'))
+    assert 'error' in result(second,'s2')
+    assert 'WITHIN_ANSWER' in str(result(second,'s4'))
+    for marker in ('PRIVATE_FILE_SECRET','PRIVATE_OTHER','PRIVATE_HISTORY','PRIVATE_PREFERENCE',hidden_turn):
+        assert marker not in str(second.inputs)
+    refs=c.get(path).json()['turns'][-1]['refs']
+    assert 'PRIVATE' not in str(refs)
+    assert any(ref['source']==doc for ref in refs)
+    assert any(ref['source']==a for ref in refs)
+    assert c.get(LUNA+'/files/'+doc+'/download').content==b'contract zebra visible'
+    assert c.put(LUNA+'/files/'+doc+'/permission',json={"enabled":False}).is_success
+    assert c.post(path+'/send',json=dict(text='x',parent=b,approve=True,model="solar",files=[doc],use_attached=True)).status_code==403
+    assert c.post(path+'/send',json=dict(text='x',parent=b,approve=True,model="solar",target=a)).status_code==409
+    send(c,path,"새 질문",model="solar",history=True)
+    assert 'contract zebra' not in str(second.inputs[-1]) and 'WITHIN_ANSWER' not in str(second.inputs[-1])
+
+
+def test_scoped_attachment_does_not_grant_another_library(site):
+    c=site
+    login(c)
+    p=_thread(c)
+    doc=c.post(LUNA+'/files',headers={'x-filename':'only-here.txt'},content=b'ONLY_IN_BRANCH').json()['id']
+    turn=send(c,p,"질문",model="solar",files=[doc],use_attached=True)
+    assert 'ONLY_IN_BRANCH' in str(c.models[1].inputs[-1])
+    assert c.get(LUNA+'/files').json()[0]["pending"]
+    assert c.get(LUNA+'/turns/'+turn+'/references/1').is_success
+    send(c,p,"같은 대화",model="luna")
+    assert 'ONLY_IN_BRANCH' in str(c.models[0].inputs[-1])
+    send(c,_thread(c),"다른 대화",model="luna")
+    assert 'only-here' not in str(c.models[0].inputs[-1])
+    assert c.put(LUNA+'/files/'+doc+'/permission',json=dict(enabled=False)).is_success
+    assert c.get(LUNA+'/turns/'+turn+'/references/1').status_code==404
+    send(c,p,"사용 차단",model="solar")
+    assert 'ONLY_IN_BRANCH' not in str(c.models[1].inputs[-1])
+
+
+def test_selected_provider_requires_valid_explicit_send(site):
+    c=site
+    login(c)
+    path=_thread(c)
+    for value in ("astra","pro","SOLAR","",False,["luna"]):
+        assert c.post(path+'/send',json=dict(text="test",model=value,approve=True)).status_code==422
+    assert c.post(path+'/send',json=dict(text="test",model="solar")).status_code==403
+    assert c.post(path+'/send',json=dict(text="test",model="solar",web=True,approve=True)).status_code==400
+    assert c.get(path).json()["turns"]==[]
+    assert not any(m.inputs for m in c.models)
+
+
+def test_intro_is_public_read_only_no_login_or_external_content(site):
+    from pathlib import Path
+    base=Path('dist/about')
+    base.mkdir()
+    content=(Path(__file__).resolve().parents[2]/'public/about/index.html').read_bytes()
+    (base/'index.html').write_bytes(content)
+    c=site
+    assert c.get('/about',follow_redirects=False).headers["location"]=='/about/'
+    r=c.get('/about/')
+    assert r.status_code==200 and r.content==content
+    assert not c.cookies and "set-cookie" not in r.headers
+    assert "default-src 'none'" in r.headers['content-security-policy']
+    assert all(unsafe not in r.text.lower() for unsafe in ("<script","<form","https://","/api/","<iframe"))
+    assert "no-transform" in r.headers['cache-control']
+    assert b'id="architecture"' in content
+    assert b'href="/about/?download=html"' in content
+    assert "content-disposition" not in r.headers
+    download=c.get('/about/?download=html')
+    assert download.status_code==200 and download.content==content
+    assert download.headers["content-type"]=="application/octet-stream"
+    assert download.headers["content-disposition"]=='attachment; filename="galpi-1.7-guide.html"'
+    assert not c.cookies and "set-cookie" not in download.headers
+    assert c.head('/about/?download=html').content==b''
+    assert c.post('/about/?download=html').status_code==405
+    assert c.get(FRAME+'/about/?download=html').status_code==404
+    assert c.head('/about/').status_code==200
+    assert c.post('/about/').status_code==405
+    assert c.get(FRAME+'/about/').status_code==404
+    assert c.get(LUNA+'/me').status_code==401
+    login(c)
+    assert c.get('/about/').content==content
+
+
+def _menus(recorder):
+    base=recorder.stream
+    menus=[]
+    async def keep(inputs,tools,final,cap):
+        menus.append([t.get('name',t['type']) for t in tools])
+        async for event in base(inputs,tools,final,cap):
+            yield event
+    recorder.stream=keep
+    return menus
+
+
+def test_auto_tools_visible_legacy_answers_and_correction(site):
+    from galpi.tests.test_application import action,result
+    c=site
+    login(c)
+    first,second=c.models
+    path=_thread(c)
+    first.replies=['OLD_VISIBLE','OTHER_ANSWER','SEPARATE_WORKSPACE']
+    a=send(c,path,"OLD_QUESTION")
+    old=send(c,_thread(c),"OTHER_QUESTION")
+    send(c,_thread(c),"OTHER_QUESTION",workspace="different")
+    send(c,path,"목요일로 정정해 줘",model="solar",auto_tools=True,target=a)
+    assert 'OLD_VISIBLE' in str(second.inputs[-1]) and 'OTHER_ANSWER' not in str(second.inputs)
+    assert second.inputs[-1][-1]['content'][-1]['text']=="목요일로 정정해 줘"
+    first.replies=[action("search_in","h",collection="conversations",source=None,query="OTHER_QUESTION"),
+                   action("read","t",source=old,start=1,count=1),"수정했습니다"]
+    send(c,path,"이전 대화도 찾아줘",model="luna",auto_tools=True)
+    assert "OTHER_QUESTION" in str(result(first,'h')) and "OTHER_ANSWER" in str(result(first,'t'))
+    assert all(x in str(first.inputs[-1]) for x in ("OLD_VISIBLE","목요일로 정정해 줘"))
+    assert "SEPARATE_WORKSPACE" not in str(first.inputs)
+    assert len({t["epoch"] for t in c.get(path).json()['turns']})==1
+    assert c.put(LUNA+'/personalize',json={'enabled':False}).is_success
+    first.replies=[action("read","denied",source=old,start=1,count=1),"확인할 수 없습니다"]
+    send(c,_thread(c),"새 대화",model="luna",auto_tools=True)
+    assert 'error' in result(first,'denied')
+    for key in ("history","web","correction"):
+        assert c.post(_thread(c)+'/send',json={"text":"a","model":"luna","auto_tools":True,
+            "approve":True,key:True}).status_code==400
+
+
+def test_auto_public_web_only_for_plain_first_luna_question(site):
+    from galpi.tests.test_application import action,result
+    c=site
+    login(c)
+    luna,solar=c.models
+    seen,other=_menus(luna),_menus(solar)
+    opts={"model":"luna","auto_tools":True}
+    old=send(c,_thread(c),"LOCAL_SECRET")
+    path=_thread(c)
+    luna.replies=[action("read","t",source=old,start=1,count=1),"지난 대화"]
+    send(c,path,"지난달 자료 채팅 내용을 찾아 줘",**opts)
+    assert 'web_search' in seen[-2] and 'search' in seen[-2] and 'LOCAL_SECRET' not in str(luna.inputs[-2])
+    assert 'web_search' not in seen[-1] and 'LOCAL_SECRET' in str(result(luna,'t'))
+    send(c,path,"이어서",**opts)
+    assert 'web_search' not in seen[-1]
+    send(c,_thread(c),"새 질문",workspace="other",**opts)
+    assert 'web_search' not in seen[-1]
+    send(c,_thread(c,SOLAR),"새 질문",model="solar",auto_tools=True)
+    assert 'web_search' not in other[-1]
+    doc=c.post(LUNA+'/files',headers={'x-filename':'notice.txt'},content=b'FILE_PRIVATE').json()['id']
+    send(c,_thread(c),"첨부",files=[doc],use_attached=True,**opts)
+    assert 'web_search' not in seen[-1] and 'FILE_PRIVATE' in str(luna.inputs[-1])
+    send(c,_thread(c),"자료함",**opts)
+    assert 'web_search' not in seen[-1] and 'notice.txt' in str(luna.inputs[-1])
+
+
+def test_automatic_web_cannot_request_private_data(site):
+    from galpi.tests.test_application import action,result
+    c=site
+    login(c)
+    luna=c.models[0]
+    old=send(c,_thread(c),"PRIVATE_RECORD")
+    menus=[]
+    async def web(inputs,tools,final,cap):
+        luna.inputs.append(json.loads(json.dumps(inputs)))
+        menus.append(tools)
+        if len(menus)==1:
+            yield "response",dict(status="completed",output=[
+                {"type":"web_search_call"}, action("read","malicious",source=old,start=1,count=1)])
+        else:
+            yield "delta","공개 자료"
+            yield "response",dict(status="completed",output=[dict(type="message",role="assistant",
+                content=[dict(type="output_text",text="공개 자료",annotations=[
+                    dict(type="url_citation",url="https://example.org/",title="공개 자료")])])])
+    luna.stream=web
+    path=_thread(c)
+    send(c,path,"공개 정보",model="luna",auto_tools=True)
+    assert {"type":"web_search"} in menus[0] and not menus[1]
+    assert 'error' in result(luna,'malicious') and 'PRIVATE_RECORD' not in str(luna.inputs[-1])
+    assert c.get(path).json()['turns'][0]['refs'][0]['source']=="https://example.org/"
+
+
+def test_switch_while_running_cancel_and_isolated_parallel_send(site):
+    import asyncio
+    from threading import Event
+    from concurrent.futures import ThreadPoolExecutor
+    c=site
+    login(c)
+    path=_thread(c)
+    entered=Event()
+    async def wait(inputs,tools,final,cap):
+        entered.set()
+        await asyncio.sleep(8)
+        yield "delta","cancelled answer"
+    c.models[1].stream=wait
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        response=pool.submit(c.post,path+'/send',json=dict(text="test cancel",approve=True,model="solar",auto_tools=True))
+        assert entered.wait(3)
+        tid=c.get(path).json()["head"]
+        assert c.post(path+'/send',json=dict(text="replacement",model="luna",approve=True,parent=tid)).status_code==409
+        send(c,_thread(c),"independent",model="luna",auto_tools=True)
+        assert c.post(SOLAR+'/runs/'+tid+'/stop').status_code==404
+        c.post(LUNA+'/runs/'+tid+'/stop').raise_for_status()
+        assert '"cancelled"' in response.result(timeout=3).text
+    send(c,path,"continue",model="luna",auto_tools=True)
+    assert 'test cancel' not in str(c.models[0].inputs[-1])
+    assert [r['status'] for r in c.get(path).json()['turns']]==['cancelled','completed']
+
+
+def test_assessment_and_protected_readers(site):
+    import base64
+    import hashlib
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "public"
+    target = Path("dist/model-assessment")
+    target.mkdir()
+    source = (root/"model-assessment/index.html").read_text()
+    style = source.split("<style>", 1)[1].split("</style>", 1)[0]
+    style_hash = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    assert f"style-src 'sha256-{style_hash}'" in source
+    (target/"index.html").write_text(source)
+    assert site.get("/model-assessment").text == source
+    assert site.get("/model-assessment/index.html").text == source
+    assert not site.cookies and "model-evaluation/" not in source + (root/"about/index.html").read_text()
+    assert "default-src 'none'" in site.get("/model-assessment/").headers["content-security-policy"]
+    for section in ("reference", "compare"):
+        path = f"/model-assessment/{section}/"
+        assert path in source and site.get(path).text == "login"
+    assert site.post("/model-assessment/").status_code == 405
+    assert site.get(ARCHIVE).status_code == 401
+    assert site.get(ARCHIVE+"/files/"+STAMP).status_code == 401
+    login(site)
+    assert site.get(ARCHIVE).status_code == 200
+
+
+def test_sidebar_projects_pins_and_manual_order(site):
+    uid = login(site)
+    url = "/work/sidebar"
+    c, d, e = (site.post(model+"/chats").json()["id"] for model in (SOLAR, LUNA, SOLAR))
+    def read():
+        r = site.get(url)
+        assert "no-store" in r.headers["cache-control"]
+        return r.json()
+
+    def edit(action, **params):
+        r = site.post(url,json=dict(action=action,version=read()["version"], **params))
+        assert r.status_code == 200
+        assert r.json() == read()
+        return r.json()
+
+    def ids():
+        return [r["id"] for r in read()["chats"]]
+    assert ids() == [e,d,c] and uid not in site.get(url).text
+    old = site.get(LUNA+"/chats/"+d).json()
+    edit("rename",id=d,title="새 제목")
+    assert site.get(LUNA+"/chats/"+d).json()==dict(old,title="새 제목")
+    edit("move",id=c,to="recent",anchor=e)
+    assert ids()==[c,e,d]
+    edit("move",id=c,to="recent",anchor=e,after=True)
+    assert ids()==[e,c,d]
+    edit("resetOrder",id="recent")
+    assert ids()==[e,d,c]
+    p = edit("addProject",title="계획")["projects"][0]["id"]
+    q = edit("addProject",title="검토")["projects"][1]["id"]
+    edit("moveProject",id=q,anchor=p)
+    assert edit("renameProject",id=q,title="개정")["projects"][0]["title"]=="개정"
+    edit("move",id=d,to=p)
+    edit("move",id=e,to=p,anchor=d,after=True)
+    edit("move",id=d,to="pinned")
+    edit("move",id=c,to="pinned",anchor=d,after=True)
+    assert [x["id"] for x in read()["chats"] if x["pinned"]]==[d,c]
+    edit("unpin",id=d)
+    assert [x["id"] for x in read()["chats"] if x["project"]==p]==[d,e]
+    edit("move",id=e,to=q)
+    edit("deleteProject",id=p)
+    assert {x["id"]:x["project"] for x in read()["chats"]}=={c:None,d:None,e:q}
+    state = edit("addProject",id=c,title="신규")
+    moved = next(row for row in state["chats"] if row["id"]==c)
+    assert not moved["pinned"] and moved["project"]==state["projects"][-1]["id"]
+    assert site.get(LUNA+"/chats/"+d).json()==dict(old,title="새 제목")
+    assert site.delete(SOLAR+"/chats/"+c).status_code == 200
+    assert c not in ids()
+    assert not any(m.inputs for m in site.models)
+
+
+def test_sidebar_isolation_conflict_and_revocation(site):
+    url="/work/sidebar"
+    assert site.get(url).status_code==401
+    uid = login(site)
+    cid=site.post(SOLAR+"/chats").json()["id"]
+    assert site.get(url,headers={"x-galpi-workspace":"different"}).status_code==401
+    op=dict(action="rename",id=cid,title="고유 이름",version=0)
+    assert site.post(url,json=op,headers={"Origin":FRAME}).status_code==403
+    assert site.post(url,json=op).status_code==200
+    assert site.post(url,json=op).status_code==409
+    for invalid in (None, {},dict(op,version=True),dict(op,version=1,title=" "),dict(op,version=1,title="x\ny"),
+                    dict(op,version=1,action="move",to="missing"),dict(op,version=1,action="delete")):
+        assert site.post(url,json=invalid).status_code in (400,404,415)
+    first = dict(site.cookies)
+    site.cookies.clear()
+    uid2=login(site)
+    assert uid!=uid2
+    assert site.get(url).json()["chats"]==[]
+    assert site.post(url,json=op).status_code==404
+    assert site.post(url,json=dict(op,action="addProject")).status_code==404
+    assert site.get(url).json()["projects"]==[]
+    assert site.post(url,json=op,headers={"x-galpi-workspace":uid}).status_code==401
+    assert site.get(SOLAR+"/chats/"+cid).status_code==404
+    site.cookies.clear()
+    site.cookies.update(first)
+    site.headers["x-galpi-workspace"]=uid
+    assert site.get(url).json()["chats"][0]["title"]=="고유 이름"
+    assert site.delete("/work/session").status_code==204
+    site.cookies.update(first)
+    assert site.get(url).status_code==401
+    assert site.post(url,json=dict(op,version=1)).status_code==401

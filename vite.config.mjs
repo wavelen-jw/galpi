@@ -1,0 +1,35 @@
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+
+// Resolve the pair once. The running server selects the same immutable release
+// from the built stamp, never from a symlink a later build might have moved.
+// Exercise a verified development pair without moving the public release selector.
+const devKit = process.env.GALPI_ONEDIT_DEV_KIT;
+if (devKit && !/^\d+\.\d+\.\d+$/.test(devKit)) throw Error("Invalid Onedit development version");
+const kit = realpathSync(devKit ? join(".onedit/releases",devKit) : ".onedit/current");
+const sdk = join(kit, "sdk/dist/index.js");
+const stamp = readFileSync(join(kit, "release.json"));
+if (devKit && (JSON.parse(stamp).version !== devKit || kit !== join(realpathSync(".onedit/releases"),devKit)))
+  throw Error("Mismatched Onedit development pair");
+const release = createHash("sha256").update(stamp).digest("hex");
+// Keep the ordinary, publicly released pair usable while report support
+// is rolling out. The connected runtime must also advertise the capability.
+const requests = JSON.parse(readFileSync(join(kit, "sdk/schema/request.schema.json"), "utf8"));
+const prepare = requests.anyOf?.find(x => x.properties?.method?.const === "prepareDocument")
+  ?.properties?.params?.anyOf ?? [];
+const reportMode = prepare.some(x => x.properties?.reportMode?.const === "public-report-v1");
+const fitPage = prepare.some(x => x.properties?.reportMode?.const === "public-report-v1" &&
+  x.properties?.fitPage?.const === "uniform-line-spacing");
+
+export default {
+  resolve: { alias: { "onedit-ai-host-sdk": sdk } },
+  define: { __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
+  plugins: [{
+    name: "galpi-onedit-release",
+    generateBundle() {
+      if (!this.getModuleInfo(sdk)) this.error("Expected the paired Onedit SDK in the chat build");
+      this.emitFile({ type: "asset", fileName: "onedit.json", source: stamp });
+    },
+  }],
+};

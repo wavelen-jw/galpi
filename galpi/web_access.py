@@ -1,0 +1,189 @@
+"""Shared, revocable workspace identity for Galpi, its sidebar and Onedit.
+
+Account session keys already bind a login secret to the browser cookie.
+Only the original code-based site resolves a workspace from the device alone.
+"""
+from contextlib import contextmanager
+import hashlib
+import json
+import re
+import secrets
+import time
+
+from .models import DEFAULTS
+
+MODELS = tuple(m.id for m in DEFAULTS)
+COOKIE = "__Host-galpi-work"
+DEVICE_AGE = 90 * 86400
+
+
+def key(kind, value):
+    return "work." + kind + "." + hashlib.sha256(value.encode()).hexdigest()
+
+
+def identify(db, name):
+    row = db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()
+    if row:
+        uid, _, expires = row[0].partition(":")
+        if re.fullmatch(r"[0-9a-f]{32}", uid) and expires.isdecimal() and int(expires) > time.time():
+            return uid
+
+
+def owner(db, session, browser):
+    uid = identify(db, session)
+    if session.startswith("work.account-session."):
+        return uid
+    if uid and identify(db, key("browser", browser)) == uid:
+        return uid
+
+
+def connect(db, session, browser, expiry, models=MODELS):
+    """Bind once after the original site has authenticated the archive grant."""
+    db.execute("BEGIN IMMEDIATE")
+    now = int(time.time())
+    if expiry <= now:
+        return None, None
+    if db.execute("SELECT 1 FROM settings WHERE name=?", (session,)).fetchone():
+        uid = owner(db, session, browser)
+        if not uid:
+            return None, None
+        browser = None
+    else:
+        db.execute("""DELETE FROM settings WHERE (name GLOB 'work.session.*' OR name GLOB 'work.browser.*')
+                      AND CAST(substr(value,34) AS INTEGER)<=?""", (now,))
+        uid = identify(db, key("browser", browser)) if browser else None
+        if not uid:
+            uid, browser = secrets.token_hex(16), secrets.token_urlsafe(32)
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                   (key("browser", browser), f"{uid}:{now+DEVICE_AGE}"))
+        db.execute("INSERT INTO settings VALUES (?,?)", (session, f"{uid}:{expiry}"))
+    ensure_libraries(db, uid, models)
+    return uid, browser
+
+
+def ensure_libraries(db, uid, models):
+    # A new adapter can appear while this browser's grant is still valid.
+    # Never copy another model's files, personalization settings or token.
+    for model in models:
+        user = model + "-" + uid
+        if not db.execute("SELECT 1 FROM users WHERE id=?", (user,)).fetchone():
+            db.execute("INSERT INTO users(id,org,token) VALUES (?,?,?)",
+                       (user, "내 대화", secrets.token_hex(32)))
+
+
+def lock(db, session, expiry):
+    # Keep the revocation until the signed cookie expires, even if it was
+    # issued by the pre-integration page and has not been bound yet.
+    db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (session, f"{'-'*32}:{expiry}"))
+
+
+class ThreadView:
+    """One explicitly addressed send. Keep the chat, editor and ACL in their original store.
+
+    Changing provider never grants that provider access to the original model's
+    whole library. Attachments sent while visiting another provider are scoped
+    to the branch until the owner separately shares them with their library.
+    """
+    def __init__(self, store, db, owner, params, epoch, provider, workspace, pair, thread_only):
+        self.store = store
+        self.model_profiles = getattr(store, "model_profiles", DEFAULTS)
+        self.root = store.root
+        self.add_items = store.add_items
+        self.history_index = getattr(store, "history_index", None)
+        self.thread_only = thread_only
+        # The previous composer sent history=0 by default. Enabling personal
+        # search must not lose its visible answers or revive web-only sessions.
+        self.auto_tools = params.auto_tools
+        self.visible_policies = ("0/web=0",) if params.auto_tools and params.history else ()
+        self.scope = owner, params.parent, epoch, provider, workspace
+        from . import personal
+        from . import shared
+        self.memory_at_start = personal.revision(db, owner)
+        self.destinations = getattr(owner, "destinations", {})
+        self.common = bool(self.destinations)
+        if self.common and params.auto_tools and not params.web:
+            self.visible_policies = ("0/web=0", "1/web=0")
+        self.explicit_target = bool(params.target or params.correction or
+                                    params.onedit and params.onedit.get("mode") in ("edit", "ask", "form", "working"))
+        self.blocked = shared.blocked(db, owner, self.destinations.get(provider.partition("/history=")[0]))
+        self.blocked |= shared.blocked_live(db,owner,getattr(store,"live_sources",()),
+                                            provider.partition("/history=")[0],workspace)
+        self.auto_memory = shared.options(db, owner).get("autoMemory", True)
+        self.rows = store.admitted(db, *self.scope, share_with=pair, visible_policies=self.visible_policies,
+                                   remainder=None if thread_only or params.web else personal.remainder)
+        if self.blocked:
+            self.rows = [t for t in self.rows if t["id"] not in self.blocked]
+            for t in self.rows:
+                t["attachments"] = json.dumps([x for x in json.loads(t["attachments"]) if x not in self.blocked])
+                hidden = dict(source="", location="unavailable", title="전송 범위 밖의 출처")
+                t["refs"] = json.dumps([hidden if x["source"] in self.blocked else x for x in json.loads(t["refs"])])
+        self.shared = [t["id"] for t in self.rows if t["access"] == "shared"]
+        self.search_spaces = (workspace,)
+        self.workspace_links = getattr(store, "workspace_links", False)
+        if self.workspace_links:
+            from .workspace import spaces
+            self.search_spaces = spaces(db, owner, workspace, params.history and not thread_only)
+            if not thread_only:
+                from .decisions import correction
+                self.correction_at_start = correction(db, owner, self.search_spaces)
+        self.files = set(params.files)
+        self.editor_origins = set()
+        for t in self.rows:
+            if t["access"] in ("raw", "shared", "remainder"):
+                self.files.update(json.loads(t["attachments"]))
+        if thread_only:
+            # Keep S numbers stable without exposing other file names or
+            # references to unrelated chats, preferences or connected skills.
+            sources = self.files | {r["id"] for r in self.rows if r["access"] in ("raw", "shared")}
+            for t in reversed(self.rows):
+                if t["access"] in ("raw", "shared"):
+                    blocked = dict(source="", location="unavailable", title="공유 범위 밖의 출처")
+                    t["refs"] = json.dumps([r if r["source"] in sources else blocked
+                                            for r in json.loads(t["refs"])], ensure_ascii=False)
+                    break
+
+    def recent_documents(self, db, owner):
+        if self.common:
+            # The enabled search tool still covers the whole authorized library.
+            # Avoid sending the latest 40 filenames on every ordinary message.
+            return ()
+        # Additional spaces are searchable on demand only. Filter their
+        # titles before the ordinary recent-file limit.
+        here = ""
+        if len(self.search_spaces) > 1:
+            here = " AND NOT EXISTS (SELECT 1 FROM galpi_work_files w WHERE w.source=sources.id)"
+        return db.execute("SELECT id AS source,name,version FROM sources WHERE owner=? AND approved=1"
+                          + here + " ORDER BY created DESC LIMIT 40", (owner,))
+
+    def admitted(self, db, owner, head, epoch, provider, workspace=None):
+        if (owner, head, epoch, provider, workspace) != self.scope:
+            return []
+        return self.rows
+
+    @contextmanager
+    def db(self):
+        # These connection-local views apply to inline attachments, FTS,
+        # dense retrieval, exact reads, file relations and follow-up tool calls.
+        # No persistent ACL, copy of a file or process-global model is changed.
+        with self.store.db() as db:
+            if self.thread_only or self.shared or self.workspace_links:
+                db.create_function("in_thread", 1, self.files.__contains__)
+                conditions = ["in_thread(s.id)"] if self.thread_only else []
+                if self.blocked:
+                    db.create_function("previous_private", 1, self.blocked.__contains__)
+                    conditions.append("NOT previous_private(s.id)")
+                join = ""
+                if self.workspace_links:
+                    db.create_function("in_space", 1, self.search_spaces.__contains__)
+                    join = " LEFT JOIN galpi_work_files w ON w.source=s.id"
+                    conditions.append("""((w.source IS NULL AND in_space('')) OR
+                                       (w.workspace<>'' AND in_space(w.workspace)) OR
+                                       (coalesce(w.workspace,'')='' AND in_thread(s.id)))""")
+                condition = " WHERE " + " AND ".join(conditions) if conditions else ""
+                grant = "in_thread(s.id)" if self.thread_only or self.shared else "0"
+                db.execute("""CREATE TEMP VIEW sources AS
+                    SELECT s.rowid AS rowid,s.id,s.owner,s.name,s.hash,s.version,
+                           CASE WHEN s.approved IS NULL AND """ + grant + """ THEN 1
+                                ELSE s.approved END AS approved,s.status,s.warnings,s.created
+                    FROM main.sources s""" + join + condition)
+            yield db

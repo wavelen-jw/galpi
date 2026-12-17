@@ -1,0 +1,429 @@
+"""One foreground generation with optional same-provider tool exchanges."""
+
+import asyncio
+import time
+from contextlib import aclosing
+
+from openai import APITimeoutError
+
+from chatnext.compaction import policy
+from chatnext.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, limits
+from chatnext.store import digest, dump
+
+from .context import assemble, fit, flatten
+from .tools import Access, available, Sources
+
+
+class Run:
+    refill = None
+    tool_reserve = 0
+    fit = staticmethod(fit)
+
+    def __init__(self, store, owner, turn, params, provider, emit, *,
+                 sources=Sources, menu=available, access=Access):
+        self.started = time.monotonic()
+        self.deadline = self.started + TURN_SECONDS
+        self.timer = None
+        self.store, self.owner, self.turn = store, owner, turn
+        self.params, self.provider, self.emit = params, provider, emit
+        with store.db() as db:
+            self.row = dict(db.execute("select * from turns where id=? and owner=?",
+                                       (turn, owner)).fetchone())
+            personal, epoch = db.execute("select personalize,epoch from users where id=?", (owner,)).fetchone()
+            thread_only = getattr(store, "thread_only", False)
+            if thread_only:
+                personal = False
+            self.evidence = sources(store, owner, self.row["epoch"], params.history and not thread_only, personal,
+                                    provider.key.rsplit("/", 1)[0], self.row["parent"], self.row["workspace"])
+            self.evidence.policy_id = self.row["provider"].partition("/history=")[2]
+            # A revocation between admission and execution must still reach finish().
+            # execute() rechecks policy before building or sending the view.
+            collections = None if params.web or epoch != self.row["epoch"] else self.evidence.collections(db)
+        self.tools = menu(params.web, personal, collections)
+        self.access = access(self.evidence, self.row, params, provider, self.guard,
+                             self.deadline - ANSWER_RESERVE_SECONDS)
+        self.receipts = []
+        self.answer, self.status, self.error = "", "failed", None
+        self.remaining = 500000
+        guide = getattr(provider, "instructions", GUIDE)
+        self.settings = digest(dump([guide, self.tools, provider.key]).encode())
+        self.overhead = 2048 + limits(self.tools) + limits(guide)
+
+    def guard(self, db):
+        r = db.execute("select epoch from users where id=?", (self.owner,)).fetchone()
+        if not r or r[0] != self.row["epoch"]:
+            raise PermissionError("permissions_changed")
+
+    def save(self, kind, items):
+        with self.store.db() as db:
+            db.execute("begin immediate")
+            self.guard(db)
+            self.store.add_items(db, self.turn, kind, items)
+
+    def view(self):
+        with self.store.db() as db:
+            self.guard(db)
+            return assemble(db, self.row, self.params, self.provider, self.evidence)
+
+    def request_tools(self, items):
+        return self.tools
+
+    async def measure(self, items, caps, bound):
+        native = any(p.get("type") in {"input_file", "input_image"} for i in items
+                     if isinstance(i.get("content"), list) for p in i["content"])
+        estimate = limits(items) + self.overhead
+        if caps.exact_count and (native or estimate > bound):
+            with self.store.db() as db:
+                self.guard(db)
+            count = await self.provider.count_input(items, self.request_tools(items))
+            if type(count) is not int or count < 0:
+                raise ValueError("invalid_input_count")
+            self.receipts.append(dict(operation="count", input_tokens=count))
+            return count
+        if native:
+            raise ValueError("media_input_count_unavailable")
+        return estimate
+
+    async def attempt(self, items, final, cap, count, *, text_recovery=False, replace_partial=False,
+                      omit_tools=False):
+        if omit_tools and (not final or text_recovery or replace_partial):
+            raise ValueError("invalid_terminal_attempt")
+        with self.store.db() as db:
+            self.guard(db)
+        start = time.monotonic()
+        result = first = None
+        replacement = []
+        tools = [] if omit_tools else self.request_tools(items)
+        events = (self.provider.recover_tool_only(items, cap) if text_recovery else
+                  self.provider.stream(items, tools, final, cap))
+        async with aclosing(events) as stream:
+            async for event, value in stream:
+                if result is not None:
+                    raise RuntimeError("events_after_end")
+                if event == "response":
+                    result = value
+                elif event == "delta":
+                    if first is None:
+                        first = round(time.monotonic() - self.started, 3)
+                    if replace_partial:
+                        replacement.append(value)
+                    else:
+                        self.answer += value
+                        await self.emit("delta", value)
+                elif event == "tool":
+                    await self.emit("tool", value)
+        if result is None:
+            raise RuntimeError("stream_interrupted")
+        usage = result.get("usage") or {}
+        self.remaining -= usage.get("total_tokens") or (count + cap)
+        self.receipts.append(dict(
+            id=result.get("id"), request_id=result.get("request_id"),
+            input_sha256=digest(dump(items).encode()),
+            settings_sha256=(digest(dump([getattr(self.provider, "instructions", GUIDE), tools, self.provider.key]).encode())
+                             if tools is not self.tools else self.settings),
+            wire_input_sha256=result.get("wire_input_sha256"), model=result.get("model"),
+            output_cap=cap, tool_choice="none" if final else "auto", text_recovery=text_recovery,
+            incomplete_reason=(result.get("incomplete_details") or {}).get("reason"),
+            seconds=round(time.monotonic()-start, 3), first_delta_seconds=first,
+            usage=usage, status=result.get("status"), types=[x["type"] for x in result["output"]]))
+        if replace_partial and result["status"] == "completed":
+            body = "".join(replacement)
+            if not body.strip() or any(t["type"] == "function_call" for t in result["output"]):
+                return result | {"status": "incomplete", "incomplete_details": {"reason": "invalid_replacement"}}
+            with self.store.db() as db:
+                self.guard(db)
+            self.answer = body
+            await self.emit("retry", "")
+            await self.emit("delta", body)
+        return result
+
+    def length_retry(self, result, cap, items, with_tools, window):
+        # No continuation, no tool replay, and no retry after a failed stream.
+        larger = getattr(self.provider, "length_recovery_cap", 0)
+        u = result.get("usage") or {}
+        if (not larger or larger <= cap or self.params.web or result["status"] != "incomplete"
+                or result.get("finish_reason") != "length"
+                or (result.get("incomplete_details") or {}).get("reason") != "max_output_tokens"
+                or u.get("output_tokens") != cap or type(u.get("input_tokens")) is not int
+                or u["input_tokens"] <= 0 or u.get("total_tokens") != u["input_tokens"] + cap
+                or result.get("discarded_tool_markup")
+                or any(t["type"] not in {"lab_reasoning", "message"} for t in result["output"])):
+            return None
+        size = self.provider.recovery_size(items) if with_tools else u["input_tokens"]
+        if size + larger > min(self.remaining, window):
+            return None
+        now = time.monotonic()
+        last = self.receipts[-1]
+        if now + max(5, last["seconds"]) >= self.deadline:
+            # An acknowledged, entirely unstreamed length exit may leave too
+            # little time for the one existing text-only retry. Never extend
+            # an expired turn, tool access, or a partial response.
+            if (not getattr(self.provider, "timed_empty_recovery", False)
+                    or self.answer or last["first_delta_seconds"] is not None
+                    or any(t["type"] != "lab_reasoning" for t in result["output"])
+                    or not self.timer or self.timer.expired() or now >= self.deadline):
+                return None
+            extra = now - self.started
+            self.timer.reschedule(self.timer.when() + extra)
+            self.deadline += extra
+            last["recovery_extension_seconds"] = round(extra, 3)
+        return larger, size
+
+    def rescue(self, response, cap, window):
+        usage = response.get("usage") or {}
+        measured = usage.get("input_tokens")
+        retry = getattr(self.provider, "empty_recovery_output_cap", 0)
+        if (response["status"] == "incomplete" and not self.answer.strip()
+                and (response.get("incomplete_details") or {}).get("reason") == "max_output_tokens"
+                and not self.params.web and usage.get("output_tokens") == cap and retry > cap
+                and type(measured) is int and measured + retry <= min(window, self.remaining)
+                and time.monotonic() + max(5, self.receipts[-1]["seconds"]) < self.deadline
+                and all(x["type"] in {"reasoning", "message"} and not x.get("content")
+                        for x in response["output"])):
+            return retry
+        return 0
+
+    async def execute(self):
+        caps, _, soft = policy(self.provider)
+        frames = await asyncio.to_thread(self.view)
+        items = flatten(frames)
+        input_room = min(caps.window, self.remaining) - caps.output
+        reserve = min(32768, max(input_room // 8, min(self.tool_reserve, input_room // 3)))
+        initial = min(caps.window, self.remaining) - caps.output - reserve
+        partial = any("access" in rec for frame in frames for rec in frame.records)
+        # fit can drop a native attachment. Never infer text-only eligibility afterwards.
+        has_media = any(f.media for f in frames)
+        estimated_media = has_media and not caps.exact_count and self.refill is not None
+        refill = self.refill if not has_media or estimated_media else None
+        # If the view must refer to an omitted range, leave room for both the
+        # lookup and a subsequent answer. Do not reduce a complete view merely
+        # to satisfy a nominal fraction of the provider's context.
+        followup = min(initial, (self.remaining - reserve) // 2 - caps.output)
+        bound = followup if refill and partial else initial
+        measured = await self.measure(items, caps, min(bound, soft))
+        removed = {}
+        history = {}
+        if measured > initial or (partial and measured > followup):
+            if followup > self.overhead:
+                initial = followup
+            if refill:
+                # A shallow snapshot, only for this request. fit removes keys, never edits rows.
+                removed = {id(d): d.copy() for f in frames for d in f.records if "blocks" in d}
+                history = {f.source: (f.question, f.answer) for f in frames[:-1] if f.addressable}
+            frames, info = self.fit(frames, initial - self.overhead, self.params.target, as_frames=True,
+                               estimated_size=measured-self.overhead if estimated_media else None)
+            items = flatten(frames)
+            self.receipts.append(info)
+            measured = await self.measure(items, caps, min(initial, soft))
+            if measured > followup:
+                # A very long current request cannot be shortened. Do not silently
+                # remove older sources when a single unabridged call fits instead.
+                if (info.get("optional_records_omitted") and not info["reduced"]
+                        and not info["omitted_turns"]):
+                    # All originals are intact. Rebuilding the view would put the
+                    # optional profile and catalogue back into the last free space.
+                    complete, full_size = items, measured
+                else:
+                    complete = flatten(await asyncio.to_thread(self.view))
+                    full_size = await self.measure(complete, caps, soft)
+                if full_size + caps.output <= min(self.remaining, caps.window) and not partial:
+                    removed.clear()
+                    history.clear()
+                    items, measured = complete, full_size
+                    info.update(reduced=[], omitted_turns=0, used_full_view=True)
+                    for field in ("summary", "summary_excerpts"):
+                        info.pop(field, None)
+                else:
+                    self.status, self.error = "incomplete", "source_recovery_budget"
+                    return
+        # Never evict an earlier grant or consume space reserved for a tool result.
+        if refill and (partial or history or removed):
+            room = followup - measured
+            if room > 0:
+                stop = len(self.evidence.refs)
+                proposal = await asyncio.to_thread(refill, self, frames, removed, history, room)
+                if proposal:
+                    expanded, audit = proposal
+                    size = (await self.measure(expanded, caps, followup) if estimated_media
+                            else limits(expanded) + self.overhead)
+                    if size > followup and caps.exact_count:
+                        # The original input already fits. A timeout on this optional
+                        # count must not abort it, commit new handles or skip guard().
+                        try:
+                            async with asyncio.timeout(self.access.until - time.monotonic()):
+                                size = await self.measure(expanded, caps, followup)
+                        except (TimeoutError, APITimeoutError):
+                            self.receipts.append(dict(operation="refill_count_unavailable"))
+                    if size <= followup:
+                        items, measured = expanded, size
+                        self.receipts.append(audit)
+                    else:
+                        del self.evidence.refs[stop:]
+        del frames, history, removed
+        self.save("input", [items[-1]])
+        if self.params.correction:
+            self.save("correction", [{}])
+        ids = set()
+        retry = 0
+        text_recovery = False
+        prefix = None
+        # Four tool rounds and a final answer. The sole exceptional sixth slot
+        # is text-only on providers with an explicit length-recovery contract.
+        for step in range(6):
+            if step and not retry:
+                measured = await self.measure(items, caps, min(soft, self.remaining - caps.output))
+            cap = retry or caps.output
+            if measured + cap > min(self.remaining, caps.window):
+                self.status, self.error = "incomplete", "token_budget"
+                return
+            # Keep the byte ceiling for the actual request. For the separate
+            # decision about another tool round, use the provider's measurement
+            # of the unchanged, append-only prefix of *this turn* when available.
+            reserve_estimate = measured
+            if prefix and not retry and not caps.exact_count and not self.params.web:
+                pos, used = prefix
+                reserve_estimate = min(measured, used + limits(items[pos:]) + self.overhead)
+                if measured + reserve_estimate + 2 * cap <= self.remaining < 2 * (measured + cap):
+                    self.receipts.append(dict(operation="tool_reserve", observed=used,
+                                              estimate=reserve_estimate, byte_bound=measured))
+            final = bool(retry) or step >= 4 or time.monotonic() >= self.access.until or (
+                measured + cap + 512 > caps.window) or (
+                measured + reserve_estimate + 2 * cap > self.remaining)
+            response = await self.attempt(items, final, cap, measured, text_recovery=text_recovery,
+                                          replace_partial=bool(retry and self.answer.strip()))
+            usage = response.get("usage") or {}
+            seen = usage.get("input_tokens")
+            prefix = ((len(items), seen) if not final and type(seen) is int and seen > 0
+                      and (usage.get("total_tokens") or 0) >= seen else None)
+            output = response["output"]
+            if response["status"] != "completed":
+                self.save("incomplete_output", output)
+                if not retry and not response.get("recovery_exhausted") and (
+                        step < 4 or getattr(self.provider, "length_recovery_cap", 0)):
+                    # A final call may already be a plain view of all tool results.
+                    # Keep that exact prompt when only the output allowance failed.
+                    reframe = bool(ids) and not response.get("tool_results_as_reference")
+                    length = self.length_retry(response, cap, items, reframe, caps.window)
+                    if length:
+                        retry, measured = length
+                        text_recovery = reframe
+                        partial_chars = len(self.answer.strip())
+                        self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
+                                                  next_cap=retry, finish_only=True, partial_chars=partial_chars))
+                        if not partial_chars:
+                            self.answer = ""
+                            await self.emit("retry", "")
+                        continue
+                    # Provider emitted only wire markup instead of a body after a
+                    # completed lookup. No partial prose, new tools or new instructions.
+                    if (final and ids and not self.answer.strip() and not output and not self.params.web
+                            and response["status"] == "incomplete"
+                            and response.get("finish_reason") == "stop"
+                            and (response.get("incomplete_details") or {}).get("reason") == "provider_tool_text_only"
+                            and hasattr(self.provider, "recover_tool_only")
+                            and time.monotonic() + max(5, self.receipts[-1]["seconds"]) < self.deadline):
+                        size = self.provider.recovery_size(items)
+                        if size + cap <= min(caps.window, self.remaining):
+                            text_recovery, retry, measured = True, cap, size
+                            self.answer = ""
+                            await self.emit("retry", "")
+                            self.receipts.append(dict(operation="tool_text_recovery", tools_enabled=False,
+                                                      original_status="provider_tool_text_only"))
+                            continue
+                    retry = self.rescue(response, cap, caps.window)
+                    if retry:
+                        measured = response["usage"]["input_tokens"]
+                        self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
+                                                  next_cap=retry, finish_only=True))
+                        self.answer = ""
+                        await self.emit("retry", "")
+                        continue
+                self.status = "incomplete"
+                self.error = (response.get("incomplete_details") or {}).get("reason") or "provider_incomplete"
+                return
+            self.save("output", output)
+            items.extend(output)
+            calls = [item for item in output if item["type"] == "function_call"]
+            if not calls:
+                for item in output:
+                    for part in item.get("content") or []:
+                        for a in part.get("annotations") or []:
+                            if a.get("type") == "url_citation" and a["url"].startswith(("https://", "http://")):
+                                self.evidence.cite(a["url"], "web", a.get("title") or a["url"])
+                if self.answer.strip():
+                    self.status = "completed"
+                else:
+                    self.status, self.error = "incomplete", "empty_body"
+                return
+            # A preamble to a tool request is not part of the final deliverable.
+            if self.answer:
+                self.answer = ""
+                await self.emit("retry", "")
+            if final:
+                self.status, self.error = "incomplete", "unexpected_tool_call"
+                return
+            for call in calls:
+                cid = call.get("call_id")
+                if not isinstance(cid, str) or not cid or cid in ids:
+                    raise ValueError("invalid_call_id")
+                ids.add(cid)
+            # Append only this response to the measured prefix. Do not charge an
+            # estimated image a second time at its base64 transport size.
+            used = (limits(items) + self.overhead if caps.exact_count
+                    else measured + limits(output) - 1)
+            space = min(self.remaining, caps.window) - caps.output - used
+            for j, call in enumerate(calls):
+                await self.emit("tool", call["name"])
+                before = len(self.evidence.refs)
+                value, receipt = await self.access.run(call, j)
+                # Bound all tool outputs together. Do not cut a cell or return
+                # a fragment as if it had been read in full.
+                if limits(value) > space - 256 * (len(calls) - j - 1) and not caps.exact_count:
+                    del self.evidence.refs[before:]
+                    value["output"] = dump({"error": "range_too_large", "hint": "Read a smaller interval."})
+                    receipt["outcome"] = "range_too_large"
+                space -= limits(value) + 1
+                self.save("tool", [value])
+                self.receipts.append(receipt)
+                items.append(value)
+
+    def commit(self, db):
+        """Optional turn-local changes, committed together with a successful answer."""
+
+    async def finish(self):
+        with self.store.db() as db:
+            db.execute("begin immediate")
+            try:
+                self.guard(db)
+                if self.status == "completed":
+                    self.commit(db)
+            except PermissionError as exc:
+                reason = "editor_changed" if exc.args == ("editor_changed",) else "permissions_changed"
+                self.answer, self.status, self.error = "", "cancelled", reason
+                self.evidence.refs.clear()
+                db.execute("delete from items where turn=?", (self.turn,))
+            db.execute("update turns set answer=?,status=?,refs=?,receipts=? where id=? and owner=?",
+                       (self.answer, self.status, dump(self.evidence.refs), dump(self.receipts),
+                        self.turn, self.owner))
+        index = getattr(self.store, "history_index", None)
+        if index and self.status == "completed" and not self.params.web:
+            index.submit(self.owner, self.turn, self.row["epoch"])
+        await self.emit("done", dict(turn=self.turn, status=self.status, error=self.error,
+                                     seconds=round(time.monotonic()-self.started, 3), receipts=self.receipts))
+
+
+async def generate(store, owner, turn, params, provider, emit, *, run_factory=Run):
+    run = run_factory(store, owner, turn, params, provider, emit)
+    try:
+        async with asyncio.timeout(TURN_SECONDS) as run.timer:
+            await run.execute()
+    except asyncio.CancelledError:
+        run.status = "cancelled"
+    except TimeoutError:
+        run.status, run.error = "incomplete", "time_budget"
+    except Exception as exc:
+        # Never return provider response bodies, query contents or credentials in diagnostics.
+        safe = getattr(exc, "code", None)
+        run.error = safe if isinstance(safe, str) and safe.isidentifier() and len(safe) < 64 else type(exc).__name__
+    finally:
+        await run.finish()

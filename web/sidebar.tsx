@@ -1,0 +1,349 @@
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { hosted } from "./site";
+import { Brand, Icon, Modal, Popover } from "./ui";
+import type { Chat, Demo, Example, Me } from "./main";
+
+// Preserve published group IDs, order and #example= links across frontend builds.
+export const sections = [
+  ["reference", "정답지 대화"],
+  ["luna", "GPT-6 Luna · 답변 비교"],
+  ["gemma", "Gemma 4 31B · 답변 비교"],
+  ["inkling", "Inkling 2 Small · 답변 비교"],
+  ["solar", "Solar Mini 4.5 · 답변 비교"],
+] as const;
+export function groupOf(item: Example) {
+  return item.kind === "chatnext" || item.kind === "direct" ? "luna" : item.kind;
+}
+export function exampleTitle(item: Example) {
+  if (item.kind === "chatnext") return item.title + " · Chat Next";
+  if (item.kind === "direct") return item.title + " · API 직접";
+  return item.title;
+}
+export const shortcut = navigator.platform.includes("Mac") ? "⌘" : "Ctrl";
+type Project = { id:string; title:string; collapsed?:boolean };
+export type Navigation = { version:number; projects:Project[]; manual:string[] };
+export type Change =
+  | {action:"collapseProject"; id:string; collapsed:boolean}
+  | {action:"addProject"; title:string; id?:string}
+  | {action:"renameProject"|"rename"; id:string; title:string}
+  | {action:"deleteProject"|"unpin"|"resetOrder"; id:string}
+  | {action:"moveProject"; id:string; anchor:string; after:boolean}
+  | {action:"move"; id:string; to:string; anchor?:string; after?:boolean};
+type Props = {
+  demo: Demo; me: Me | null; list: Chat[]; visible?: string; blocked: boolean;
+  archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
+  show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
+  settings: (page:"library"|"memories") => void;
+  close: () => void; mobile: boolean; help: () => void; search:()=>void;
+  dark:boolean; theme:()=>void;
+  listState:"loading"|"ready"|"failed"; reload:()=>void;
+  navigation: Navigation; change:(op: Change) => void; remove:(chat:Chat)=>void;
+};
+
+type Menu = {anchor:HTMLElement} & ({type:"account"} | {type:"chat"; row:Chat} | {type:"project"; row:Project});
+type Form = {type:"addProject"; chatId?:string} | {type:"renameProject"|"deleteProject"; row:Project} | {type:"rename"|"move"; row:Chat};
+type Drag = {id:string; project:boolean};
+const group = (c:Chat) => c.pinned ? "pinned" : c.project ?? "recent";
+
+function dropAt(item:Drag, position:HTMLElement, y:number):Change|undefined {
+  const {anchor, group:to, folder}=position.dataset;
+  const rect=position.getBoundingClientRect();
+  const after=y>rect.top+rect.height/2;
+  if(item.project) {
+    if(folder && folder!==item.id) return {action:"moveProject",id:item.id,anchor:folder,after};
+  } else if(to && anchor!==item.id) return {action:"move",id:item.id,to,anchor,after};
+}
+
+// Touch users can scroll over the title or drag the trailing handle. Only
+// drags started in this list can move an item, never external text or files.
+function useReorder(commit:Props["change"],enabled:boolean) {
+  const drag=useRef<Drag|null>(null);
+  const touch=useRef<{x:number;y:number;item:Drag}|null>(null);
+  const highlight=useRef<HTMLElement|null>(null);
+  const ignore=useRef(false);
+  function clear(){
+    highlight.current?.removeAttribute("data-drop");
+    highlight.current=null;
+  }
+  function reset(){drag.current=null;touch.current=null;clear();}
+  function over(node:HTMLElement|null,y:number){
+    clear();
+    const box=node?.closest<HTMLElement>("[data-group]");
+    if(!box || !drag.current || !enabled)return;
+    const op=dropAt(drag.current,box,y);
+    if(!op)return;
+    highlight.current=box;
+    box.dataset.drop="anchor" in op && op.anchor ? op.after ? "after":"before" : "in";
+    return op;
+  }
+  const row=(item:Drag)=>({
+    draggable:enabled,
+    onDragStart:(e:DragEvent)=>{
+      drag.current=item;
+      e.dataTransfer.setData("application/x-galpi-row","move");
+      e.dataTransfer.effectAllowed="move";
+    },onDragEnd:reset,
+  });
+  const handle=(item:Drag)=>({
+    onPointerDown:(e:PointerEvent<HTMLButtonElement>)=>{
+      ignore.current=false;
+      if(!enabled || !e.isPrimary || e.button!==0 || e.pointerType==="mouse") return;
+      touch.current={x:e.clientX,y:e.clientY,item};
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    onPointerMove:(e:PointerEvent)=>{
+      const initial=touch.current;
+      if(!initial || Math.hypot(initial.x-e.clientX,initial.y-e.clientY)<7 && !drag.current)return;
+      ignore.current=true;
+      drag.current=initial.item;
+      const node=document.elementFromPoint(e.clientX,e.clientY) as HTMLElement|null;
+      const nav=node?.closest("nav");
+      if(nav){
+        const r=nav.getBoundingClientRect();
+        if(e.clientY<r.top+36)nav.scrollTop-=15;
+        else if(e.clientY>r.bottom-36)nav.scrollTop+=15;
+      }
+      over(node,e.clientY);
+    },
+    onPointerUp:(e:PointerEvent<HTMLButtonElement>)=>{
+      if(!touch.current || !e.isPrimary)return;
+      if(drag.current){
+        const op=over(document.elementFromPoint(e.clientX,e.clientY) as HTMLElement|null,e.clientY);
+        if(op)commit(op);
+      } else {
+        // Some mobile browsers suppress click on the first tap following a drag.
+        // Tap on pointerup, then ignore the optional compatibility click.
+        ignore.current=true;
+        e.currentTarget.click();
+      }
+      reset();
+    },
+    onPointerCancel:reset,
+    onClickCapture:(e:React.MouseEvent)=>{
+      if(ignore.current && e.detail>0){ e.stopPropagation();ignore.current=false; }
+    },
+  });
+  const container={
+    onDragOver:(e:DragEvent)=>{
+      if(over(e.target as HTMLElement,e.clientY)){e.preventDefault();e.dataTransfer.dropEffect="move";}
+    },
+    onDragLeave:clear,
+    onDrop:(e:DragEvent)=>{
+      const op=over(e.target as HTMLElement,e.clientY);
+      reset();
+      if(op){e.preventDefault();commit(op);}
+    },
+  };
+  return {row,handle,container};
+}
+
+export function Sidebar(p:Props) {
+  const aside=useRef<HTMLElement>(null);
+  const [menu, popup]=useState<Menu|null>(null);
+  const [form, edit]=useState<Form|null>(null);
+  const [folded, fold]=useState<Set<string>>(new Set());
+  const {projects,manual}=p.navigation;
+  const groups=new Map<string,Chat[]>();
+  p.list.forEach(c=>{
+    const k=group(c);
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k)!.push(c);
+  });
+  const rows=(key:string)=>groups.get(key)??[];
+  const reveal=(key:string)=>fold(prev=>{const n=new Set(prev);n.delete(key);return n;});
+  function change(op:Change){
+    if(p.blocked)return;
+    if(op.action==="move"||op.action==="unpin"){
+      const dest=op.action==="move"?op.to:p.list.find(c=>c.id===op.id)?.project??"recent";
+      reveal(dest);
+      if(dest!=="pinned" && dest!=="recent")reveal("projects");
+    }
+    if(op.action==="addProject")reveal("projects");
+    edit(null);
+    p.change(op);
+  }
+  const dnd=useReorder(change,hosted && !p.blocked);
+  useEffect(()=>{if(p.mobile) aside.current?.querySelector("button")?.focus();},[p.mobile]);
+  useEffect(()=>{const row=p.list.find(c=>c.id===p.visible);if(row){reveal(group(row));if(row.project)reveal("projects");}},[p.visible]);
+
+  function option(e:React.MouseEvent<HTMLElement>,next:Menu){
+    popup(menu?.anchor===e.currentTarget?null:next);
+  }
+  function toggle(key:string){
+    fold(prev=>{const n=new Set(prev);if(n.has(key))n.delete(key);else n.add(key);return n;});
+  }
+  function title(key:string,label:string){
+    return <div className="section-title" data-group={key==="projects"?undefined:key}>
+      <button aria-expanded={!folded.has(key)} onClick={()=>toggle(key)}>
+        {label}<Icon name={folded.has(key)?"right":"down"} size={13}/>
+      </button>
+      {key==="projects" ? <button className="icon-btn" aria-label="새 섹션" title="새 섹션"
+        disabled={p.blocked} onClick={()=>edit({type:"addProject"})}><Icon name="plus" size={16}/></button>
+        : manual.includes(key) && <button className="icon-btn" aria-label="최신순으로 복원" title="최신순으로 복원"
+          disabled={p.blocked} onClick={()=>change({action:"resetOrder",id:key})}><Icon name="clock" size={15}/></button>}
+    </div>;
+  }
+  function row(c:Chat){
+    const item={id:c.id,project:false};
+    const project=c.pinned && projects.find(f=>f.id===c.project);
+    return <div key={c.id} className="thread-item" data-anchor={c.id} data-group={group(c)} {...dnd.row(item)}>
+      <button className="chat-row" disabled={p.blocked} aria-current={c.id===p.visible?"page":undefined}
+        title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
+        {c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
+      </button>
+      <button className="icon-btn row-more" aria-label={c.title+" 메뉴"} disabled={p.blocked} title="대화 관리"
+        aria-expanded={menu?.type==="chat" && menu.row.id===c.id} {...dnd.handle(item)}
+        onClick={e=>option(e,{type:"chat",anchor:e.currentTarget,row:c})}><Icon name="dots" size={17}/></button>
+    </div>;
+  }
+  function project(f:Project){
+    const item={id:f.id,project:true};
+    const children=rows(f.id);
+    return <div key={f.id} className="project">
+      <div className="thread-item folder" data-folder={f.id} data-group={f.id} {...dnd.row(item)}>
+        <button className="chat-row" title={f.title} aria-expanded={!f.collapsed} disabled={p.blocked} onClick={()=>change({action:"collapseProject",id:f.id,collapsed:!f.collapsed})}>
+          <Icon name="folder" size={17}/><span>{f.title}</span><Icon name={f.collapsed?"right":"down"} size={14}/>
+        </button>
+        <button className="icon-btn row-more" title="섹션 관리" aria-label={f.title+" 섹션 메뉴"}
+          aria-expanded={menu?.type==="project"&&menu.row.id===f.id} disabled={p.blocked} {...dnd.handle(item)}
+          onClick={e=>option(e,{type:"project",anchor:e.currentTarget,row:f})}><Icon name="dots" size={17}/></button>
+      </div>
+      {!f.collapsed && <div className="in-project" data-group={f.id}>
+        {children.map(row)}
+        {!children.length && <button className="chat-row project-new" disabled={p.blocked} onClick={()=>p.start(f)}>
+          <Icon name="plus" size={14}/>새 대화 시작</button>}
+      </div>}
+    </div>;
+  }
+  function position(list:Project[],row:Project,isProject:boolean){
+    const i=list.findIndex(c=>c.id===row.id);
+    if(i<0 || list.length<2)return;
+    function step(after:boolean){
+      const anchor=list[i+(after?1:-1)].id;
+      change(isProject ? {action:"moveProject",id:row.id,anchor,after}
+        : {action:"move",id:row.id,to:group(row as Chat),anchor,after});
+    }
+    return <><button disabled={i===0} onClick={()=>step(false)}><Icon name="up"/>위로 이동</button>
+      <button disabled={i===list.length-1} onClick={()=>step(true)}><Icon name="down"/>아래로 이동</button></>;
+  }
+  function actions(m:Menu){
+    if(m.type==="account")return <>
+      {!p.demo.enabled && <>
+        <button onClick={()=>p.settings("library")}><Icon name="folder"/>내 자료</button>
+        <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
+        <hr/>
+      </>}
+      <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
+      <button onClick={p.help}><Icon name="book"/>사용 안내</button>
+      {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>갈피 소개</a>}
+      {!p.demo.enabled&&<><hr/><button disabled={p.blocked} onClick={p.logout}><Icon name="logout"/>로그아웃</button></>}
+    </>;
+    if(m.type==="project"){
+      const row=m.row;
+      return <>
+        <button onClick={()=>p.start(row)}><Icon name="compose"/>섹션에서 새 대화</button>
+        <button onClick={()=>edit({type:"renameProject",row})}><Icon name="pen"/>이름 변경</button>
+        {position(projects,row,true)}
+        {manual.includes(row.id)&&<button onClick={()=>change({action:"resetOrder",id:row.id})}><Icon name="clock"/>최신순으로 복원</button>}
+        <hr/><button className="danger" onClick={()=>edit({type:"deleteProject",row})}><Icon name="trash"/>섹션 삭제</button>
+      </>;
+    }
+    const row=m.row;
+    return <>
+      {hosted&&<>
+        <button onClick={()=>change(row.pinned?{action:"unpin",id:row.id}:{action:"move",id:row.id,to:"pinned"})}>
+          <Icon name="pin"/>{row.pinned?"고정 해제":"고정하기"}</button>
+        <button onClick={()=>edit({type:"rename",row})}><Icon name="pen"/>이름 변경</button>
+        <button onClick={()=>edit({type:"move",row})}><Icon name="folder"/>섹션으로 이동</button>
+        {position(rows(group(row)),row,false)}
+        <hr/>
+      </>}
+      <button className="danger" onClick={()=>p.remove(row)}><Icon name="trash"/>대화 삭제</button>
+    </>;
+  }
+  const examples=p.demo.archive?p.archive??[]:p.demo.examples;
+  return <aside id="chat-sidebar" ref={aside} aria-label="사이드바" onKeyDown={e=>{
+    if(e.target instanceof Element && e.target.closest("dialog"))return;
+    if(e.key==="Escape"&&p.mobile&&!menu)p.close();
+    if(e.key!=="Tab"||!p.mobile||!aside.current)return;
+    const nodes=Array.from(aside.current.querySelectorAll<HTMLElement>("button:enabled,input,summary,a[href]"))
+      .filter(el=>el.getClientRects().length);
+    if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes.at(-1)?.focus();}
+    else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0]?.focus();}
+  }}>
+    <header className="side-head">
+      <div className="wordmark"><Brand size={27}/>갈피</div>
+      <button className="icon-btn" aria-label="대화 목록 닫기" title="대화 목록 닫기" onClick={p.close}>
+        <Icon name={p.mobile?"cross":"panel"}/></button>
+    </header>
+    <div className="side-actions">
+      <button className="new-chat side-item" disabled={p.blocked} onClick={()=>p.start()} aria-label="새 대화">
+        <Icon name="compose" size={18}/>새 대화</button>
+      <button className="icon-btn search-trigger" title={"대화 검색 ("+shortcut+" K)"} aria-label="대화 검색" onClick={p.search}>
+        <Icon name="search" size={19}/></button>
+    </div>
+    {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
+      <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
+    <nav aria-label="대화 목록" {...dnd.container}>
+      {!hosted && !!examples.length && <><h2>예시 대화</h2>{examples.map(c=>
+        <button className="chat-row" key={c.id} onClick={()=>p.show(c)}><span>{exampleTitle(c)}</span></button>)}</>}
+      {p.listState==="loading"?<p className="thread-hint" role="status">대화 목록을 불러오는 중…</p>:
+        p.listState==="failed"? <button className="thread-hint" onClick={p.reload}>대화 목록 다시 불러오기</button>:<>
+      {hosted && <>
+        {title("pinned","고정된 스레드")}
+        {!folded.has("pinned") && (rows("pinned").length ? rows("pinned").map(row) :
+          <div className="thread-hint" data-group="pinned">대화를 여기로 끌어 고정하세요</div>)}
+        {title("projects","섹션")}
+        {!folded.has("projects") && (projects.length ? projects.map(project) :
+          <button className="thread-hint" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>섹션 만들기</button>)}
+      </>}
+      {title("recent","최근")}
+      {!folded.has("recent") && (rows("recent").length ? rows("recent").map(row) :
+        <div className="thread-hint" data-group="recent">최근 대화가 없습니다</div>)}
+      </>}
+    </nav>
+    <footer className="side-foot">
+      {(p.demo.archive || p.demo.workspace) && <a className="side-item" href="/model-assessment/" target="_blank" rel="noreferrer">
+        <Icon name="report" size={17}/>모델 종합평가<Icon name="external" size={14}/></a>}
+      <button className="identity" aria-expanded={menu?.type==="account"}
+        onClick={e=>option(e,{type:"account",anchor:e.currentTarget})}>
+        <span className="avatar"><Icon name="user" size={16}/></span>
+        <span title={p.demo.email||undefined}>{p.demo.enabled?"체험 사용자":p.demo.email||p.me?.org||"내 대화"}</span><Icon name="dots" size={18}/>
+      </button>
+    </footer>
+    {menu && <Popover label={menu.type==="account"?"내 대화 메뉴":"목록 관리"} anchor={menu.anchor} close={()=>popup(null)}>
+      {actions(menu)}
+    </Popover>}
+    {form && <Modal key={form.type} variant="organize" title={form.type==="move"?"섹션으로 이동":form.type==="addProject"?
+      "새 섹션":form.type==="deleteProject"?"섹션 삭제":"이름 변경"} close={()=>edit(null)}>
+      <div className="panel-body">
+        {form.type==="move"?<>
+          {form.row.pinned&&<p>이동하면 상단 고정이 해제됩니다.</p>}
+          {projects.map(f=><button className="move-to" key={f.id} disabled={f.id===form.row.project && !form.row.pinned}
+            onClick={()=>change({action:"move",id:form.row.id,to:f.id})}><Icon name="folder"/>{f.title}</button>)}
+          <button className="move-to" onClick={()=>edit({type:"addProject",chatId:form.row.id})}>
+            <Icon name="plus"/>새 섹션 만들기</button>
+          {(form.row.project||form.row.pinned)&&<button className="move-to" onClick={()=>change({action:"move",id:form.row.id,to:"recent"})}>
+            <Icon name="clock"/>최근으로 이동</button>}
+        </>:form.type==="deleteProject"?<>
+          <p>‘{form.row.title}’ 섹션을 삭제할까요? 대화는 유지되며 고정하지 않은 대화는 최근으로 돌아갑니다.</p>
+          <div className="organize-actions"><button className="secondary" onClick={()=>edit(null)}>취소</button>
+            <button className="primary" onClick={()=>change({action:"deleteProject",id:form.row.id})}>삭제</button></div>
+        </>:<form onSubmit={e=>{
+          e.preventDefault();
+          const title=(e.currentTarget.elements.namedItem("title") as HTMLInputElement).value.trim();
+          if(!title || form.type==="move" || form.type==="deleteProject")return;
+          if(form.type==="addProject")change({action:form.type,id:form.chatId,title});
+          else change({action:form.type,id:form.row.id,title});
+        }}>
+          <label>{form.type==="rename"?"대화 이름":"섹션 이름"}
+            <input data-initial-focus name="title" autoComplete="off" required pattern=".*\S.*" placeholder={form.type==="rename"?"대화 이름":"섹션 이름"}
+              defaultValue={form.type==="addProject"?"":form.row.title} onFocus={e=>e.target.select()}/></label>
+          {form.type==="addProject"&&<p>대화를 묶어 정리합니다. 자료 검색 범위는 그대로 유지됩니다.</p>}
+          <div className="organize-actions"><button className="secondary" type="button" onClick={()=>edit(null)}>취소</button>
+            <button className="primary" type="submit">{form.type==="addProject"?(form.chatId?"만들고 이동":"만들기"):"저장"}</button></div>
+        </form>}
+      </div>
+    </Modal>}
+  </aside>;
+}

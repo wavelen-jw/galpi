@@ -1,0 +1,87 @@
+"""Galpi ASGI factory. No listening socket, mounted drive or external service on import."""
+
+from functools import partial, wraps
+
+from fastapi import HTTPException
+
+from astra_agent.app import create_app as private_app
+from chatnext.local import Local
+from chatnext.extraction import MAX_UPLOAD
+from chatnext.materials import ingest
+
+from . import __version__
+from .runtime import generate
+from .skills import Scope, active, registered, resolve
+
+
+def _references(app, provider, skills):
+    """Keep authentication and ownership/epoch checks from the existing endpoint."""
+    index = next(i for i, route in enumerate(app.router.routes)
+                 if route.path == "/api/turns/{tid}/references/{number}")
+    route = app.router.routes[index]
+    original = route.endpoint
+    store = app.state.store
+
+    @wraps(original)
+    def reference(tid, number, o):
+        ref = original(tid, number, o)
+        if not ref["source"].startswith("G."):
+            return ref
+        provider = app.state.provider_for_owner(o)
+        with store.db() as db:
+            row = db.execute("""select t.workspace,t.epoch,t.provider,u.personalize
+                                from turns t join users u on t.owner=u.id and t.epoch=u.epoch
+                                where t.owner=? and t.id=? and t.status='completed'""", (o, tid)).fetchone()
+            if row:
+                from .shared import Member
+                original_key=row["provider"].partition("/history=")[0]
+                if isinstance(o, Member) and original_key in o.destinations:
+                    # Reopen this citation under its original connection. Reading it
+                    # grants no permission to send it on the currently selected route.
+                    provider=app.state.turn_models.allowed[o.destinations[original_key]]
+            if not row or row["provider"] not in {provider.key + f"/history={h}/web=0" for h in (0, 1)}:
+                raise HTTPException(404, "reference_unavailable")
+            scope = Scope(o, row["workspace"], provider.key.rsplit("/", 1)[0], row["epoch"],
+                          row["provider"].endswith("/history=1/web=0"), bool(row["personalize"]))
+            try:
+                _, rec = resolve(active(skills, scope), scope, ref["source"])
+            except (ValueError, TypeError, RuntimeError, OSError):
+                raise HTTPException(404, "reference_unavailable") from None
+            return ref | {"version": rec.version, "excerpt": rec.body, "updated": rec.updated}
+
+    # Preserve the route's position before the existing static catch-all.
+    app.router.add_api_route(route.path, reference, methods=["GET"])
+    app.router.routes[index] = app.router.routes.pop()
+
+
+def build(root, provider, *, skills=()):
+    readers = registered(skills)
+    handler = partial(generate, skills=readers) if readers else generate
+    # Only the existing loopback-only Local client, never a network provider with a
+    # similar display name, uses local indexing without per-file transmission grants.
+    local = type(provider) is Local
+    # Network uploads stay private until actually sent. Explicitly revoked
+    # editions keep their 0, including when selected again by hash.
+    def upload(store, owner, name, data, **options):
+        from .shared import Member, register_upload
+        if isinstance(owner, Member):
+            options["defer_vectors"]=bool(getattr(store,"history_index",None))
+            options.setdefault("reserve_version", lambda db,sid,status:register_upload(db,owner,sid,name))
+        return ingest(store,owner,name,data,upload_limit=MAX_UPLOAD,initial_approval=1 if local else None,**options)
+    app = private_app(root, provider, generator=handler, marker=".galpi", upload=upload)
+    app.title = "Galpi"
+    app.version = __version__
+    app.state.search_skills = tuple(s.name for s in readers)
+    app.state.local_file_access = local
+    # An uninstalled skill must not leave even a dangling active citation on reopen.
+    _references(app, provider, readers)
+    from . import workspace, personal
+    app.state.personal = personal
+    workspace.install(app)
+    app.state.work = workspace
+    store = app.state.store
+    store.live_sources = tuple(s for s in readers if getattr(s, "connection_id", None))
+    store.workspace_links = True
+    from .onedit import install
+    install(app)
+    return app

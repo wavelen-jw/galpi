@@ -1,0 +1,238 @@
+import hashlib
+import json
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+
+def uid(prefix=""):
+    return prefix + uuid4().hex[:16]
+
+
+def now():
+    return int(time.time())
+
+
+def dump(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, org TEXT NOT NULL, token TEXT UNIQUE NOT NULL, epoch INTEGER DEFAULT 0, personalize INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, owner TEXT, title TEXT, head TEXT, updated INTEGER);
+CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY, owner TEXT, parent TEXT, question TEXT, answer TEXT DEFAULT '', status TEXT,
+    attachments TEXT, epoch INTEGER, provider TEXT, created INTEGER, refs TEXT DEFAULT '[]', receipts TEXT DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS items(turn TEXT, seq INTEGER, kind TEXT, body TEXT, PRIMARY KEY(turn,seq));
+CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,owner TEXT,name TEXT,hash TEXT,version INTEGER,approved INTEGER,status TEXT,warnings TEXT,created INTEGER);
+CREATE TABLE IF NOT EXISTS blocks(id INTEGER PRIMARY KEY,source TEXT,n INTEGER,loc TEXT,body TEXT,structure TEXT,vec BLOB, UNIQUE(source,n));
+CREATE VIRTUAL TABLE IF NOT EXISTS idx USING fts5(body,content='blocks',content_rowid='id',tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS block_insert AFTER INSERT ON blocks BEGIN INSERT INTO idx(rowid,body) VALUES(new.id,new.body); END;
+CREATE TRIGGER IF NOT EXISTS block_delete AFTER DELETE ON blocks BEGIN INSERT INTO idx(idx,rowid,body) VALUES('delete',old.id,old.body); END;
+CREATE TABLE IF NOT EXISTS withheld(owner TEXT,turn TEXT,PRIMARY KEY(owner,turn));
+CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY,owner TEXT,body TEXT,scope TEXT,source TEXT,confirmed INTEGER,active INTEGER,updated INTEGER);
+CREATE TABLE IF NOT EXISTS record_vectors(owner TEXT,record TEXT,fingerprint TEXT,vec BLOB,PRIMARY KEY(owner,record));
+CREATE TABLE IF NOT EXISTS document_outlines(source TEXT PRIMARY KEY, hash TEXT, parser TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS source_media(source TEXT, name TEXT, loc TEXT, mime TEXT, data BLOB, PRIMARY KEY(source,name));
+CREATE TRIGGER IF NOT EXISTS media_delete AFTER DELETE ON sources BEGIN DELETE FROM source_media WHERE source=old.id; END;
+CREATE TRIGGER IF NOT EXISTS outline_delete AFTER DELETE ON sources BEGIN DELETE FROM document_outlines WHERE source=old.id; END;
+CREATE TRIGGER IF NOT EXISTS outline_revoke AFTER UPDATE OF approved ON sources WHEN new.approved=0 BEGIN DELETE FROM document_outlines WHERE source=new.id; END;
+CREATE INDEX IF NOT EXISTS source_owner ON sources(owner,approved);
+CREATE INDEX IF NOT EXISTS turn_owner ON turns(owner,epoch);
+"""
+
+
+class Store:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (self.root / "files").mkdir(mode=0o700, exist_ok=True)
+        with self.db() as db:
+            db.executescript(SCHEMA)
+            db.execute("begin immediate")
+            for table, column, default in (
+                ("turns", "workspace", ""),
+                ("memories", "kind", "preference"),
+                ("blocks", "vec_contract", ""),
+                ("record_vectors", "contract", ""),
+            ):
+                if column not in {
+                    r["name"] for r in db.execute(f"pragma table_info({table})")
+                }:
+                    db.execute(
+                        f"alter table {table} add column {column} text not null default '{default}'"
+                    )
+
+    @contextmanager
+    def db(self):
+        conn = sqlite3.connect(self.root / "chat.sqlite", timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("pragma secure_delete=ON")
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def bind_destination(self, destination):
+        with self.db() as db:
+            db.execute("begin immediate")
+            previous = db.execute(
+                "select value from settings where name='destination'"
+            ).fetchone()
+            if previous and previous[0] != destination:
+                db.execute("update sources set approved=0")
+                db.execute("update users set personalize=0")
+                for (owner,) in db.execute("select id from users").fetchall():
+                    self.invalidate(db, owner)
+            db.execute(
+                "insert or replace into settings values('destination',?)",
+                (destination,),
+            )
+
+    def identity(self, org):
+        token = secrets.token_urlsafe(32)
+        with self.db() as db:
+            db.execute(
+                "insert into users(id,org,token) values(?,?,?)",
+                (uid(), org, digest(token.encode())),
+            )
+        return token
+
+    def history(self, db, owner, head):
+        rows = []
+        while head:
+            row = db.execute(
+                "select * from turns where owner=? and id=?", (owner, head)
+            ).fetchone()
+            if not row:
+                break
+            rows.append(dict(row))
+            head = row["parent"]
+        return rows[::-1]
+
+    def invalidate(self, db, owner):
+        db.execute("delete from record_vectors where owner=?", (owner,))
+        db.execute("update users set epoch=epoch+1 where id=?", (owner,))
+        db.execute(
+            "delete from items where turn in (select id from turns where owner=?)",
+            (owner,),
+        )
+
+    def add_items(self, db, turn, kind, items):
+        seq = db.execute(
+            "select coalesce(max(seq),-1)+1 from items where turn=?", (turn,)
+        ).fetchone()[0]
+        db.executemany(
+            "insert into items values(?,?,?,?)",
+            ((turn, seq + i, kind, dump(item)) for i, item in enumerate(items)),
+        )
+
+    def admitted(self, db, owner, head, epoch, provider, workspace=None, *, share_with=(), visible_policies=(),
+                 remainder=None):
+        hidden = {
+            r[0]
+            for r in db.execute("select turn from withheld where owner=?", (owner,))
+        }
+        target, _, policy = provider.partition("/history=")
+        rows = []
+        for r in self.history(db, owner, head):
+            origin, _, flags = r["provider"].partition("/history=")
+            if (
+                r["status"] != "completed"
+                or (workspace is not None and r["workspace"] != workspace)
+            ):
+                continue
+            if r["id"] in hidden:
+                # Only the existing masked remainder may cross a member's
+                # approved destinations. Never address or replay the hidden turn.
+                granted = (origin in getattr(owner, "destinations", {}) and origin in share_with
+                           and target in share_with and (flags == policy or flags in visible_policies))
+                if (remainder and (r["provider"] == provider or granted) and r["epoch"] == epoch
+                        and (part := remainder(db, r)) is not None):
+                    rows.append(part)
+                continue
+            if (origin.rsplit("/", 1)[0] != target.rsplit("/", 1)[0]
+                    or (flags != policy and flags in visible_policies)):
+                # Opt-in, current branch only. Never use this grant for replay of
+                # provider items, summaries, tool transcripts or opaque state.
+                if (origin in share_with and target in share_with
+                        and r["epoch"] == epoch and (flags == policy or flags in visible_policies)):
+                    rows.append(dict(r, access="shared"))
+                continue
+            r["access"] = (
+                "question"
+                if r["epoch"] != epoch or flags != policy
+                else "visible"
+                if origin != target
+                else "raw"
+            )
+            rows.append(r)
+        return rows
+
+    def replay_rows(self, db, rows, originals=False):
+        result = []
+        for r in rows:
+            if r["access"] != "raw":
+                result.append({"role": "user", "content": r["question"]})
+                if r["access"] in ("visible", "shared"):
+                    result.append({"role": "assistant", "content": r["answer"]})
+                continue
+            for kind, body in db.execute(
+                "select kind,body from items where turn=? order by seq", (r["id"],)
+            ):
+                if kind == "reset" and not originals:
+                    result = []
+                elif kind in {"input", "output", "tool"} or (
+                    not originals and kind in {"compacted", "recovered"}
+                ):
+                    result.append(json.loads(body))
+        return result
+
+    def replay(self, db, owner, head, epoch, provider):
+        return self.replay_rows(db, self.admitted(db, owner, head, epoch, provider))
+
+    def prune(self, days):
+        cutoff = now() - days * 86400
+        with self.db() as db:
+            for (owner,) in db.execute("select id from users").fetchall():
+                expired = db.execute(
+                    "select id,hash from sources where owner=? and created<?",
+                    (owner, cutoff),
+                ).fetchall()
+                changes = bool(expired)
+                for source, h in expired:
+                    db.execute("delete from blocks where source=?", (source,))
+                    db.execute("delete from sources where id=?", (source,))
+                for table, col in [("turns", "created"), ("memories", "updated")]:
+                    sql = f"select id from {table} where owner=? and {col}<?"
+                    ids = [r[0] for r in db.execute(sql, (owner, cutoff))]
+                    if ids:
+                        changes = True
+                    if table == "turns":
+                        db.executemany(
+                            "delete from items where turn=?", [(i,) for i in ids]
+                        )
+                        db.executemany(
+                            "update chats set head=null,title='새 대화' where head=?",
+                            [(i,) for i in ids],
+                        )
+                    db.executemany(
+                        f"delete from {table} where id=?", [(i,) for i in ids]
+                    )
+                if changes:
+                    self.invalidate(db, owner)
+        # Serialize file collection with immutable-version creation.
+        with self.db() as db:
+            db.execute("begin immediate")
+            keep = {r[0] for r in db.execute("select hash from sources")}
+            for path in (self.root / "files").iterdir():
+                if path.is_file() and path.name not in keep:
+                    path.unlink()

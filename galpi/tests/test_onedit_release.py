@@ -1,0 +1,200 @@
+"""Synthetic release transport. No Internet, private kit or working store required."""
+from io import BytesIO
+import json
+import tarfile
+
+import pytest
+
+from galpi.onedit.assets import Config
+from scripts import stage_onedit as release
+
+
+def encode(obj):
+    return json.dumps(obj, sort_keys=True).encode()
+
+
+def manifest(files):
+    return {name: release.sha(data) for name, data in files.items()}
+
+
+def pack(folder, files):
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as ar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(folder+'/'+name)
+            info.size = len(data)
+            ar.addfile(info, BytesIO(data))
+    return buf.getvalue()
+
+
+def repository(version, *, wire=2, omit='', swapped=False, sums_ok=True):
+    """Fake future versions only, with distinct contents for both artifacts."""
+    tag = 'v'+version
+    app = release.sha(version.encode())
+    wasm = b'wasm '+version.encode()
+    files = {'index.html': b'<head></head>'+version.encode(), 'assets/test.wasm': wasm,
+             'asset-manifest.json': encode({'app': app}), 'licenses/note.html': b'notice'}
+    editor = dict(app=app, source=app, wasm=release.sha(wasm))
+    match = encode(dict(**editor, files=manifest(files)))
+    proto = dict(protocol='onedit-host', contractVersion='onedit-ai/1.0')
+    surface = dict(identity=dict(**proto, apiVersion='1.0', transportVersion=wire, source=app),
+                   methods={m: {'scope': scope} for scope, names in release.METHODS.items()
+                            for m in names.split() if m != omit})
+    package = 'onedit-ai-host-sdk'
+    name = f'{package}-{version}.tgz'
+    components = {'index.d.ts': b'', 'index.js': version.encode()}
+    sdk = {
+        'package.json': encode(dict(name=package, version=version)),
+        'METADATA.json': encode(dict(package=package, version=version, **proto, editor=editor,
+                                     sample={'editor-runtime.json': release.sha(match)})),
+        'sample/editor-runtime.json': match,
+        'SDK-DIST-SHA256.json': encode(manifest(components)),
+        'schema/surface.json': encode(surface),
+        **{'dist/'+k: v for k, v in components.items()},
+    }
+    sdk['MANIFEST.json'] = encode(manifest(sdk))
+    if swapped:
+        files['index.html'] = b'<head></head>wrong runtime'
+    blobs = {name: pack('package', sdk), release.RUNTIME: pack('runtime', files)}
+    sums = ''.join(f'{h}  {key}\n' for key, h in manifest(blobs).items())
+    blobs['SHA256SUMS'] = sums.encode() if sums_ok else b'wrong digest'
+    base = f'{release.DOWNLOAD}/{tag}/'
+    data = dict(tag_name=tag, draft=False, prerelease=False,
+                html_url=f'https://github.com/{release.REPO}/releases/tag/{tag}',
+                assets=[dict(name=k,state='uploaded',size=len(v),digest='sha256:'+release.sha(v),
+                             browser_download_url=base+k) for k, v in blobs.items()])
+    routes = {base+k: v for k, v in blobs.items()}
+    requests = []
+
+    def fetch(url, limit):
+        requests.append(url)
+        return encode(data) if url==release.API+'/latest' else routes[url]
+    return fetch, requests, data, routes
+
+
+def test_next_build_advances_both_and_previous_build_still_works(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    kit = tmp_path/'.onedit'
+    dist = tmp_path/'dist'
+    dist.mkdir()
+    first, requests, _, _ = repository('1.5.1')
+    one = release.sync(kit, fetch=first)
+    assert len(requests)==4
+    assert release.sync(kit, fetch=first)==one
+    assert len(requests)==5  # No repeated downloads of unchanged archives.
+    (dist/'onedit.json').write_bytes((one/'release.json').read_bytes())
+    config = Config('https://chat.test','https://editor.test', kit)
+    first_stamp, before = config.assets()
+    assert b'1.5.1' in before['/ai/editor/']
+    assert '/ai/editor/licenses/note.html' not in before
+    newer, _, _, _ = repository('1.5.2')
+    two = release.sync(kit, fetch=newer)
+    assert (kit/'current').resolve()==two and (two/'sdk/dist/index.js').read_bytes()==b'1.5.2'
+    assert config.assets()==(first_stamp,before)  # Only a completed chat build changes the binding.
+    (dist/'onedit.json').write_bytes((two/'release.json').read_bytes())
+    stamp, after = config.assets()
+    assert b'1.5.2' in after['/ai/editor/'] and stamp!=first_stamp
+    with pytest.raises(ValueError, match="downgrade"):
+        release.sync(kit, fetch=first)
+    assert release.sync(kit, pin='1.5.1', offline=True)==one
+    assert (kit/'current').resolve()==one
+    assert config.assets()==(stamp,after)
+
+
+@pytest.mark.parametrize('kw,reason',[
+    ({'wire':3},'Host API'),
+    ({'omit':'releaseExport'},'permission'),
+    ({'omit':'pinTarget'},'permission'),
+    ({'swapped':True},'mismatched runtime'),
+    ({'sums_ok':False},'SHA256SUMS'),
+])
+def test_bad_update_cannot_displace_good_pair(tmp_path,kw,reason):
+    first = release.sync(tmp_path,fetch=repository('1.5.1')[0])
+    with pytest.raises(ValueError,match=reason):
+        release.sync(tmp_path,fetch=repository('1.5.2',**kw)[0])
+    assert (tmp_path/'current').resolve()==first
+    assert list((tmp_path/'releases').iterdir())==[first]
+
+
+def test_network_fallback_requires_an_intact_cached_pair(tmp_path):
+    def down(*_):
+        raise ConnectionError
+    with pytest.raises(ConnectionError):
+        release.sync(tmp_path,fetch=down)
+    installed = release.sync(tmp_path,fetch=repository('1.5.1')[0])
+    assert release.sync(tmp_path,fetch=down)==installed
+    (installed/'sdk/dist/index.js').write_bytes(b'bad')
+    with pytest.raises(ValueError,match='digest'):
+        release.sync(tmp_path,fetch=down)
+
+
+def test_mutation_untrusted_origin_and_prerelease_rejected(tmp_path):
+    fetch,_,metadata,files = repository('1.5.1')
+    pair = release.sync(tmp_path,fetch=fetch)
+    fetch,requests,metadata,files = repository('1.5.1',swapped=True)
+    with pytest.raises(ValueError,match='replaced'):
+        release.sync(tmp_path,fetch=fetch)
+    metadata['prerelease'] = True
+    with pytest.raises(ValueError,match='untrusted'):
+        release.sync(tmp_path,fetch=fetch)
+    metadata['prerelease'] = False
+    metadata['assets'][0]['browser_download_url'] = 'https://unauthorized.test/a.tgz'
+    with pytest.raises(ValueError,match='unexpected'):
+        release.sync(tmp_path,fetch=fetch)
+    assert requests==[release.API+'/latest']*3
+    assert (tmp_path/'current').resolve()==pair
+
+
+def test_corrupt_archive_and_bad_runtime_rejected(tmp_path,monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fetch,_,_,routes = repository('1.5.1')
+    key = next(k for k in routes if k.endswith(release.RUNTIME))
+    routes[key] = b'bad'
+    with pytest.raises(ValueError,match='digest'):
+        release.sync(tmp_path,fetch=fetch)
+    assert not (tmp_path/'current').exists()
+    path = release.sync(tmp_path,fetch=repository('1.5.1')[0])
+    (tmp_path/'dist').mkdir()
+    stamp = (path/'release.json').read_bytes()
+    (tmp_path/'dist/onedit.json').write_bytes(stamp+b' ')
+    config = Config('https://chat.test','https://editor.test',tmp_path)
+    with pytest.raises(ValueError,match='build_mismatch'):
+        config.assets()
+    (tmp_path/'dist/onedit.json').write_bytes(stamp)
+    (path/'runtime/assets/test.wasm').write_bytes(b'bad')
+    with pytest.raises(ValueError,match='unverified_runtime'):
+        config.assets()
+
+
+def test_archive_paths_and_links(tmp_path):
+    with pytest.raises(ValueError,match='unsafe'):
+        release.unpack(pack('package',{'../out':b'bad'}), tmp_path/'x','package',1024)
+    assert not (tmp_path/'out').exists()
+    buf=BytesIO()
+    with tarfile.open(fileobj=buf,mode='w:gz') as ar:
+        record=tarfile.TarInfo('package/link')
+        record.type=tarfile.SYMTYPE
+        record.linkname='../out'
+        ar.addfile(record)
+    with pytest.raises(ValueError,match='unsafe'):
+        release.unpack(buf.getvalue(),tmp_path/'x','package',1024)
+
+
+def test_check_built_site_compares_bundled_pair_to_public_release(tmp_path):
+    first = repository('1.5.3')[0]
+    second = repository('1.6.0')[0]
+    kit = tmp_path/'.onedit'
+    old = release.sync(kit, fetch=first)
+    stamp = tmp_path/'dist'/'onedit.json'
+    stamp.parent.mkdir()
+    stamp.write_bytes((old/'release.json').read_bytes())
+    assert release.verify_build(tmp_path, fetch=first) == '1.5.3'
+    new = release.sync(kit, fetch=second)
+    # Updating 'current' does not update a previous production bundle.
+    with pytest.raises(ValueError, match='latest public SDK'):
+        release.verify_build(tmp_path, fetch=second)
+    stamp.write_bytes((new/'release.json').read_bytes())
+    assert release.verify_build(tmp_path, fetch=second) == '1.6.0'
+    (new/'runtime/index.html').write_text('stale runtime')
+    with pytest.raises(ValueError, match='digest'):
+        release.verify_build(tmp_path, fetch=second)

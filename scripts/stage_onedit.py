@@ -1,0 +1,285 @@
+"""Resolve and verify one public Onedit release at build time. No network at chat time."""
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tarfile
+import tempfile
+from http.client import HTTPException
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+REPO = 'wavelen-jw/onedit'
+API = f'https://api.github.com/repos/{REPO}/releases'
+DOWNLOAD = f'https://github.com/{REPO}/releases/download'
+RUNTIME = 'onedit-sdk-editor-runtime.tar.gz'
+FLOOR = '1.5.0'
+PINS = ('a052acc8b65842b59773c6d5a3c4c2c396d98a108d7eaf36640102bd7d054ce1',
+        'c30f58037f6128546d0b80ce0afe7fb750c0597dcc98bda1b5318941f6a1d2c6')
+ROOT = Path(__file__).resolve().parents[1]/'.onedit'
+MIB = 1024 * 1024
+METHODS = {
+    'read': 'getCapabilities getState getLayoutReport listTemplates getStyleCatalog captureSelection readSelection releaseSnapshot getOperation',
+    'lifecycle': 'prepareDocument commitPreparedDocument openDocument',
+    'edit': 'previewEdits discardProposal applyProposal cancelOperation undo redo',
+    'save': 'exportDocument acknowledgeSave',
+    'targets-v1': 'listTargets pinTarget',
+    'release-export-v1': 'releaseExport',
+}
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def number(version):
+    require(re.fullmatch(r'1(?:\.(?:0|[1-9][0-9]{0,7})){2}', version), 'not a stable Onedit 1.x release')
+    result = tuple(map(int, version.split('.')))
+    require(result >= (1, 5, 0), 'unsupported release')
+    return result
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class ReleaseRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urlsplit(newurl)
+        require(u.scheme == 'https' and u.netloc in {
+            'release-assets.githubusercontent.com', 'objects.githubusercontent.com'
+        }, 'unexpected release redirect')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download(url, limit):
+    request = Request(url, headers={'User-Agent': 'Galpi-Onedit-Build', 'Accept-Encoding': 'identity'})
+    try:
+        with build_opener(ReleaseRedirect()).open(request, timeout=15) as response:
+            data = response.read(limit+1)
+            require(response.status == 200 and len(data) <= limit, 'invalid download')
+            return data
+    except (OSError, HTTPException) as err:
+        # Do not log a signed redirect URL, or mistake a disk error for an outage.
+        raise ConnectionError('GitHub release unavailable') from err
+
+
+def resolve(fetch, pin, local):
+    if pin:
+        number(pin)
+    route = 'tags/v'+pin if pin else 'latest'
+    release = json.loads(fetch(f'{API}/{route}', MIB))
+    tag = release['tag_name']
+    require(tag.startswith('v') and not release['draft'] and not release['prerelease']
+            and release['html_url'] == f'https://github.com/{REPO}/releases/tag/{tag}', 'untrusted release')
+    version = tag[1:]
+    number(version)
+    require(not pin or version == pin, 'unexpected release version')
+    names = (f'onedit-ai-host-sdk-{version}.tgz', RUNTIME)
+    base = f'{DOWNLOAD}/{tag}/'
+    assets = {}
+    for asset in release['assets']:
+        name = asset['name']
+        if name in (*names, 'SHA256SUMS'):
+            require(name not in assets and asset['state']=='uploaded' and asset['browser_download_url']==base+name
+                    and re.fullmatch('sha256:[0-9a-f]{64}',asset['digest']), 'unexpected release asset')
+            assets[name] = asset
+    require(len(assets)==3, 'missing release asset')
+
+    def read(name, limit):
+        a = assets[name]
+        require(0 < a['size'] <= limit, 'asset size limit')
+        data = fetch(base+name, a['size'])
+        require(len(data)==a['size'] and 'sha256:'+sha(data)==a['digest'], 'release asset digest mismatch')
+        return data
+
+    hashes = tuple(assets[n]['digest'][7:] for n in names)
+    require(version != FLOOR or hashes == PINS, 'bootstrap release changed')
+    if local:
+        require(hashes == PINS, 'offline import requires the pinned public release')
+    return version, hashes, names, read
+
+
+def unpack(data, dest, prefix, budget, expected=None):
+    """Only regular files in the specified subtree. Never materialize tar links or server scripts."""
+    seen = set()
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r|gz') as ar:
+        for i, item in enumerate(ar):
+            path = item.name
+            budget -= item.size
+            require(i < 4096 and 0 <= item.size and budget >= 0 and len(path) <= 512
+                    and re.fullmatch(r'[a-zA-Z0-9_.@+/-]+',path)
+                    and not {'', '.', '..'}.intersection(path.split('/'))
+                    and (item.isfile() or item.isdir()), 'unsafe release archive')
+            if item.isdir() or not path.startswith(prefix+'/'):
+                continue
+            name = path[len(prefix)+1:]
+            require(name not in seen, 'duplicate archive path')
+            seen.add(name)
+            blob = ar.extractfile(item).read()
+            if expected is not None:
+                require(sha(blob)==expected.get(name), 'mismatched runtime asset')
+            target = dest/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with target.open('xb') as f:
+                f.write(blob)
+    if expected is not None:
+        require(seen == expected.keys(), 'missing runtime asset')
+    return seen
+
+
+def verify_files(folder, manifest):
+    for name, expected in manifest.items():
+        path = folder/name
+        require(path.resolve().is_relative_to(folder.resolve()) and not path.is_symlink() and path.is_file()
+                and sha(path.read_bytes()) == expected, 'cached file digest mismatch')
+
+
+def check_sdk(sdk, version):
+    def read(name):
+        return json.loads((sdk/name).read_bytes())
+    pkg, meta, surface = read('package.json'),read('METADATA.json'),read('schema/surface.json')
+    editor = meta['editor']
+    manifest = read('sample/editor-runtime.json')
+    require(pkg['name']==meta['package']=='onedit-ai-host-sdk' and pkg['version']==meta['version']==version
+            and editor['source']==manifest['source']==surface['identity']['source']
+            and editor['app']==manifest['app'] and editor['wasm']==manifest['wasm']
+            and meta['sample']['editor-runtime.json']==sha((sdk/'sample/editor-runtime.json').read_bytes()),
+            'SDK/runtime identity mismatch')
+    contract = dict(protocol='onedit-host', transportVersion=2, apiVersion='1.0', contractVersion='onedit-ai/1.0')
+    require(meta['protocol']==contract['protocol'] and meta['contractVersion']==contract['contractVersion']
+            and all(surface['identity'].get(k)==v for k,v in contract.items())
+            and all(surface['methods'].get(name, {}).get('scope')==scope for scope,names in METHODS.items()
+                    for name in names.split()), 'unsupported Host API or permission')
+    files = manifest['files']
+    require('index.html' in files and 'asset-manifest.json' in files and editor['wasm'] in files.values()
+            and (sdk/'dist/index.js').is_file() and (sdk/'dist/index.d.ts').is_file(),
+            'missing runtime entry')
+    return files
+
+
+def check_pair(path, hashes=None):
+    stamp = json.loads((path/'release.json').read_bytes())
+    version = stamp['version']
+    number(version)
+    actual = (stamp['sdk'], stamp['runtime'])
+    require((not hashes or hashes==actual) and (version != FLOOR or actual==PINS), 'release was replaced')
+    sdk = path/'sdk'
+    # Keep the small original package. Verify cached files against its own
+    # manifest, not against a mutable list beside the extracted code.
+    with (path/'sdk.tgz').open('rb') as f:
+        archive = f.read(4*MIB+1)
+    require(len(archive) <= 4*MIB and sha(archive) == actual[0], 'cached SDK digest mismatch')
+    with tarfile.open(fileobj=io.BytesIO(archive), mode='r:gz') as package:
+        manifest = package.extractfile('package/MANIFEST.json').read()
+    require(sha(manifest)==stamp['sdkManifest'] and manifest==(sdk/'MANIFEST.json').read_bytes(),
+            'SDK manifest mismatch')
+    verify_files(sdk, json.loads(manifest))
+    files = check_sdk(sdk, version)
+    require(sha((sdk/'sample/editor-runtime.json').read_bytes())==stamp['index'], 'runtime manifest mismatch')
+    verify_files(path/'runtime', files)
+    app = json.loads((path/'runtime/asset-manifest.json').read_bytes())
+    require(app['app']==json.loads((sdk/'METADATA.json').read_bytes())['editor']['app'],
+            'unexpected browser build')
+    return version
+
+
+def install(tmp, version, hashes, names, read):
+    sums = read('SHA256SUMS', 65536).decode('ascii').splitlines()
+    for key, val in zip(names,hashes):
+        require([l.split() for l in sums if l.split()[-1:]==[key]]==[[val,key]], 'invalid SHA256SUMS')
+    sdk = tmp/'sdk'
+    package = read(names[0], 4*MIB)
+    (tmp/'sdk.tgz').write_bytes(package)
+    seen = unpack(package,sdk,'package',16*MIB)
+    manifest = (sdk/'MANIFEST.json').read_bytes()
+    index = json.loads(manifest)
+    require(seen == set(index)|{'MANIFEST.json'}, 'unexpected SDK files')
+    verify_files(sdk,index)
+    verify_files(sdk/'dist',json.loads((sdk/'SDK-DIST-SHA256.json').read_bytes()))
+    files = check_sdk(sdk,version)
+    unpack(read(RUNTIME,96*MIB),tmp/'runtime','runtime',192*MIB,files)
+    stamp = dict(version=version,sdk=hashes[0],runtime=hashes[1],sdkManifest=sha(manifest),
+                 index=sha((sdk/'sample/editor-runtime.json').read_bytes()))
+    (tmp/'release.json').write_text(json.dumps(stamp,sort_keys=True)+'\n')
+    require(check_pair(tmp, hashes)==version, 'invalid staged pair')
+
+
+def verify_build(package, *, fetch=download):
+    """Check the exact assembled site against the public release, not a previous site's pin."""
+    version, hashes, _, _ = resolve(fetch, '', False)
+    pair = package/'.onedit'/'releases'/version
+    stamp = (package/'dist'/'onedit.json').read_bytes()
+    require(json.loads(stamp)['version'] == version, 'rebuilt chat bundle requires latest public SDK')
+    require(not pair.is_symlink() and (pair/'release.json').read_bytes() == stamp and
+            check_pair(pair, hashes) == version, 'mismatched packaged editor')
+    return version
+
+
+def sync(root=ROOT, *, pin='', offline=False, directory=None, fetch=download):
+    releases = root/'releases'
+    releases.mkdir(parents=True,exist_ok=True)
+    current = root/'current'
+    previous = current.resolve(strict=True) if current.is_symlink() else None
+    if previous:
+        require(previous.parent==releases.resolve(), 'invalid cache link')
+        number(previous.name)
+    if pin:
+        number(pin)
+    if directory:
+        def fetch(url, limit):
+            name = url.split('/')[-1] if url.startswith(DOWNLOAD+'/') else 'latest.json'
+            with (directory/name).open('rb') as f:
+                return f.read(limit+1)
+    cached = releases/pin if pin else previous
+    target = cached
+    if not offline and not (pin and cached.exists() and not directory):
+        try:
+            version, hashes, names, read = resolve(fetch,pin,directory is not None)
+            if previous and not pin:
+                require(number(version)>=number(previous.name),'refusing automatic downgrade')
+            target = releases/version
+            if target.exists():
+                require(not target.is_symlink() and check_pair(target,hashes)==version,
+                        'release directory mismatch')
+            else:
+                with tempfile.TemporaryDirectory(dir=releases) as td:
+                    install(Path(td), version, hashes, names, read)
+                    Path(td).rename(target)
+        except ConnectionError:
+            if directory or not cached or not cached.exists():
+                raise
+            print('Onedit download unavailable. Checking the local release.',file=sys.stderr)
+            return sync(root, pin=pin, offline=True)
+    else:
+        require(target and target.is_dir() and not target.is_symlink(), 'no verified local release')
+        require(check_pair(target)==target.name, 'wrong cached version')
+    if target.resolve() != previous:
+        with tempfile.TemporaryDirectory(dir=root) as td:
+            link = Path(td)/'current'
+            link.symlink_to(Path('releases')/target.name)
+            link.replace(current)
+    print(f'Onedit SDK + editor {target.name} verified')
+    return target
+
+
+if __name__ == '__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory',nargs='?',type=Path,help='offline bootstrap bundle with latest.json and SHA256SUMS')
+    parser.add_argument('--version',default=os.getenv('GALPI_ONEDIT_VERSION',''))
+    parser.add_argument('--offline',action='store_true',default=os.getenv('GALPI_ONEDIT_OFFLINE')=='1'
+                        or os.getenv('npm_config_offline')=='true')
+    parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
+    args=parser.parse_args()
+    try:
+        if args.verify_build:
+            print('Verified public Onedit build', verify_build(args.verify_build))
+        else:
+            sync(pin=args.version,offline=args.offline and not args.directory,directory=args.directory)
+    except (ValueError, TypeError, KeyError, OSError, tarfile.TarError, EOFError) as e:
+        raise SystemExit('Onedit update stopped: '+(str(e) if type(e) is ValueError else type(e).__name__)) from None
