@@ -88,7 +88,7 @@ def test_bandit_gate_detects_changes_and_scan_errors(tmp_path):
 def test_unfinished_replacement_preserves_visible_text(frames, reason):
     from types import SimpleNamespace
     import time
-    from astra_agent.engine import Run
+    from galpi.core.engine import Run
 
     closed = []
 

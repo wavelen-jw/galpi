@@ -26,7 +26,7 @@ def excerpted_submissions(items, editions):
     """Return one-based positions only. Inspect the current turn's trusted attachment
     envelope, never earlier turns, tool responses or content inside the user's text.
     """
-    from astra_agent.context import BOUNDARY
+    from galpi.core.context import BOUNDARY
     parts = next((item.get("content") for item in reversed(items) if item.get("role") == "user"), None)
     whole = set()
     if isinstance(parts, list) and len(parts) >= 3:

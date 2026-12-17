@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from chatnext.store import digest
 from galpi import writing, workspace
 from galpi.onedit import weekly
@@ -90,7 +90,7 @@ def test_cover_bound_to_turn_and_exact_submissions(api,worker):
 
 
 def test_cover_marks_first_input_gaps_without_trusting_prior_turn_or_body(api):
-    import astra_agent.context as ctx
+    import galpi.core.context as ctx
     # Exceed the shared text budget in just the middle submission. The
     # ordinary Galpi refill may restore a small excerpt when there is room.
     order = sources(api)

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from astra_agent import tools
-from astra_agent.tests.test_context import scene, store, prior, POLICY
+from galpi.core import tools
+from galpi.core.tests.test_context import scene, store, prior, POLICY
 from chatnext.materials import ingest
 from chatnext.store import dump
 

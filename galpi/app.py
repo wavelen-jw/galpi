@@ -4,7 +4,7 @@ from functools import partial, wraps
 
 from fastapi import HTTPException
 
-from astra_agent.app import create_app as private_app
+from galpi.core.app import create_app as private_app
 from chatnext.local import Local
 from chatnext.extraction import MAX_UPLOAD
 from chatnext.materials import ingest

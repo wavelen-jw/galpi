@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 
 import galpi
 from galpi.records import WorkspaceRecords
-from astra_agent.app import create_app as prior_app
-from astra_agent.tests.test_app import Recorder, send
+from galpi.core.app import create_app as prior_app
+from galpi.core.tests.test_app import Recorder, send
 from chatnext import api, runtime
 from chatnext.local import Local
 from chatnext.store import dump

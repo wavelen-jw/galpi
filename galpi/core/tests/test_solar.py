@@ -2,17 +2,30 @@
 import asyncio
 import hashlib
 import json
+from pathlib import Path
 
 import httpx2
 import pytest
 
-from astra_agent import solar
+from galpi.core import solar
 
 
 QUESTION = [{"role": "user", "content": [{"type": "input_text", "text": "자료를 확인해 줘."}]}]
 SEARCH = {"name": "search", "description": "Search", "parameters": {"type": "object"}}
 TOOLS = [dict(SEARCH, type="function", strict=True)]
 MODEL = "solar-mini-4-5-261203"
+
+
+def test_budget_directory_rejects_the_checkout_web_root_from_another_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    web_root = Path(solar.__file__).resolve().parents[2] / "dist"
+
+    def unexpected_mkdir(*args, **kwargs):
+        pytest.fail("the usage ledger must be rejected before creating a directory")
+
+    monkeypatch.setattr(Path, "mkdir", unexpected_mkdir)
+    with pytest.raises(ValueError, match="private_budget_directory_required"):
+        solar.provider(web_root / "usage", api_key="synthetic", limit_usd=1)
 
 
 def _response(*deltas, finish="stop", model=MODEL, usage=True, done=True):

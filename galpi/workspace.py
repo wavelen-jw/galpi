@@ -101,7 +101,7 @@ def visibility(db, owner, turn, home):
 
 def branch_target(db, row, previous):
     """Return just this request's explicit choice. Citations accumulate over the branch."""
-    from astra_agent.context import Exchange, _restore_links
+    from galpi.core.context import Exchange, _restore_links
     frame = Exchange(row["id"], row["question"], None)
     _restore_links(db, row, {t["id"] for t in previous}, frame)
     # A subsequent send still validates the active provider and current permissions.

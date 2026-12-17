@@ -8,7 +8,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 dest="$tmp/galpi"
 mkdir -p "$dest/.onedit/releases"
 git archive HEAD | tar -x -C "$dest"
-git diff --quiet HEAD -- astra_agent chatnext galpi scripts web requirements.lock package.json package-lock.json public vite.config.mjs index.html
+git diff --quiet HEAD -- chatnext galpi scripts web requirements.lock package.json package-lock.json public vite.config.mjs index.html
 cmp dist/onedit.json .onedit/releases/1.7.0/release.json
 cp -r .onedit/releases/1.7.0 "$dest/.onedit/releases/"
 ln -s releases/1.7.0 "$dest/.onedit/current"

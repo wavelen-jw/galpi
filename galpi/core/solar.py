@@ -83,7 +83,7 @@ class _Budget:
             raise ValueError("private_budget_directory_required")
         root = root.resolve()
         if (root.is_relative_to((Path.cwd() / "dist").resolve())
-                or root.is_relative_to((Path(__file__).resolve().parents[1] / "dist").resolve())):
+                or root.is_relative_to((Path(__file__).resolve().parents[2] / "dist").resolve())):
             raise ValueError("private_budget_directory_required")
         root.mkdir(mode=0o700, exist_ok=True, parents=True)
         info = root.stat()

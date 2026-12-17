@@ -8,7 +8,7 @@ from threading import Event
 import pytest
 from fastapi.testclient import TestClient
 
-from astra_agent.app import create_app
+from galpi.core.app import create_app
 from chatnext import api, runtime
 
 
@@ -47,7 +47,7 @@ def send(client, chat, text, **options):
 
 
 def test_private_entry_and_branch(tmp_path, monkeypatch):
-    from astra_agent.engine import generate
+    from galpi.core.engine import generate
 
     provider = Recorder()
     root = tmp_path / "private"

@@ -1,7 +1,7 @@
 """Opt-in methods, isolated uploads and the real one-turn Galpi prompt."""
 import shutil
 
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from galpi import writing
 from galpi.onedit.context import REPORT
 from galpi.tests.test_onedit import api, isolated, post

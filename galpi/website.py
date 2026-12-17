@@ -16,7 +16,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
 
-from astra_agent.nemotron import selected
+from galpi.core.nemotron import selected
 from chatnext.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
 from chatnext.runtime import Luna
 from . import __version__, shared, web_access as access

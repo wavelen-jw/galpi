@@ -3,8 +3,8 @@ from copy import deepcopy
 
 import pytest
 
-from astra_agent.context import Exchange, flatten
-from astra_agent.tests.test_context import prior, store
+from galpi.core.context import Exchange, flatten
+from galpi.core.tests.test_context import prior, store
 from chatnext.runtime import limits
 from chatnext.store import dump
 from galpi.runtime import Run

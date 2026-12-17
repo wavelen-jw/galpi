@@ -1,5 +1,5 @@
 """Only explicit presentation choices affect the active turn and prepared copy."""
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from chatnext.store import digest
 from galpi.onedit.context import INTENT, REPORT, REPORT_STYLE
 from galpi.onedit.policy import fingerprint, ms

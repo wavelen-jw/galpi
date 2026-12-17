@@ -5,7 +5,7 @@ from hashlib import sha256
 
 import pytest
 
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from chatnext.store import dump
 from galpi.onedit.assets import Config
 from galpi.onedit.form_skill import read_plan

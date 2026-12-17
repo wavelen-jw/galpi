@@ -2,7 +2,7 @@
 from xml.sax.saxutils import escape
 
 import pytest
-from astra_agent.tests.test_context import store
+from galpi.core.tests.test_context import store
 from chatnext.materials import parsed_blocks
 from chatnext.runtime import limits
 from chatnext.store import dump

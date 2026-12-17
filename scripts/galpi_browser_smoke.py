@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
 from galpi.models import LUNA, SOLAR
-from astra_agent.tests.test_app import Recorder
+from galpi.core.tests.test_app import Recorder
 from galpi.tests.test_personal import change
 
 SITE = "https://galpi.test"

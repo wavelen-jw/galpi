@@ -5,12 +5,12 @@ from contextlib import closing
 import numpy as np
 from fastapi.testclient import TestClient
 
-from astra_agent.app import create_app
-from astra_agent.indexing import HistoryIndex
-from astra_agent.nemotron import CONTRACT, selected
-from astra_agent.tests.test_app import Recorder, send
-from astra_agent.tests.test_context import prior, store
-from astra_agent.tests.test_indexing import drain
+from galpi.core.app import create_app
+from galpi.core.indexing import HistoryIndex
+from galpi.core.nemotron import CONTRACT, selected
+from galpi.core.tests.test_app import Recorder, send
+from galpi.core.tests.test_context import prior, store
+from galpi.core.tests.test_indexing import drain
 from chatnext import embeddings, materials
 
 

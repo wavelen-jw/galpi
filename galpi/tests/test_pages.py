@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from astra_agent.tests.test_context import prior, read, store
+from galpi.core.tests.test_context import prior, read, store
 from chatnext.runtime import limits
 from chatnext.store import dump
 from galpi.tests.test_library import file, linked, narrower, view

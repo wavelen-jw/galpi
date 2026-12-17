@@ -6,7 +6,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from chatnext.store import digest, dump
 from galpi.onedit.assets import Config
 from galpi.onedit.forms import Scan, validate_grid, valid_text

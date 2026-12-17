@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from astra_agent.app import create_app
-from astra_agent.indexing import HistoryIndex
-from astra_agent.tests.test_app import Recorder, send
-from astra_agent.tests.test_context import prior, scene, store
+from galpi.core.app import create_app
+from galpi.core.indexing import HistoryIndex
+from galpi.core.tests.test_app import Recorder, send
+from galpi.core.tests.test_context import prior, scene, store
 from chatnext import materials
 
 
@@ -192,7 +192,7 @@ def test_closed_worker_and_cancelled_search(store, dense):
 
 
 def test_long_saved_turn_same_offsets_and_no_indexing_failed_response(store, dense):
-    from astra_agent.tests.test_execution import Wire, run
+    from galpi.core.tests.test_execution import Wire, run
     from chatnext.history import records
 
     with closing(HistoryIndex(store)) as worker:

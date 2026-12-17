@@ -2,8 +2,8 @@
 import json
 import pytest
 
-from astra_agent.tests.test_context import store, prior, scene, read, POLICY
-from astra_agent.tests.test_execution import Wire, run, read as call
+from galpi.core.tests.test_context import store, prior, scene, read, POLICY
+from galpi.core.tests.test_execution import Wire, run, read as call
 
 
 @pytest.mark.parametrize("side", ["question", "answer"])

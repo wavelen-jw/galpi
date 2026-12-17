@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from astra_agent.tests.test_context import store
+from galpi.core.tests.test_context import store
 
 from galpi.tests.test_account_continuity import references, say, upload
 from galpi.tests.test_accounts import SECOND, SIDEBAR, browsers, login, register
@@ -10,7 +10,7 @@ from galpi.tests.test_website import LUNA, SOLAR, _thread, site
 
 
 def work(model):
-    from astra_agent.context import BOUNDARY
+    from galpi.core.context import BOUNDARY
     request = next(msg for msg in reversed(model.inputs[-1]) if msg.get("role") == "user")
     return [item for p in request["content"] if p.get("text","").startswith(BOUNDARY)
             for record in json.loads(p["text"][len(BOUNDARY):]) for item in record.get("related_work", ())]

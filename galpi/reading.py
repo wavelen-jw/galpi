@@ -3,7 +3,7 @@ import json
 from collections.abc import Iterator
 from itertools import chain, islice
 
-from astra_agent.context import BOUNDARY
+from galpi.core.context import BOUNDARY
 from chatnext.runtime import limits
 
 

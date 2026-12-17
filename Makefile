@@ -21,10 +21,10 @@ build:
 	GALPI_ONEDIT_VERSION=1.7.0 npm run build -- --base /work/
 
 lint:
-	$(QA)/ruff check galpi astra_agent chatnext scripts tests
+	$(QA)/ruff check galpi chatnext scripts tests
 	node_modules/.bin/eslint web scripts/*.mjs vite.config.mjs
 	$(PY) scripts/inventory.py
-	$(QA)/vulture galpi astra_agent chatnext --exclude '*/tests/*' --min-confidence 90
+	$(QA)/vulture galpi chatnext --exclude '*/tests/*' --min-confidence 90
 
 typecheck:
 	node_modules/.bin/tsc --noEmit
@@ -43,9 +43,9 @@ test-e2e:
 
 security:
 	mkdir -p $(TOOLS)
-	$(QA)/bandit -r galpi astra_agent chatnext scripts -x /tests/ -f json -o $(TOOLS)/bandit.json --exit-zero
+	$(QA)/bandit -r galpi chatnext scripts -x /tests/ -f json -o $(TOOLS)/bandit.json --exit-zero
 	$(PY) scripts/bandit_check.py
-	$(SEM) scan --no-git-ignore --disable-version-check --metrics=off --error --config ci/semgrep.yml --json -o $(TOOLS)/semgrep.json galpi chatnext astra_agent scripts web
+	$(SEM) scan --no-git-ignore --disable-version-check --metrics=off --error --config ci/semgrep.yml --json -o $(TOOLS)/semgrep.json galpi chatnext scripts web
 	gitleaks git --config .gitleaks.toml --no-banner --redact=100 .
 	$(QA)/pip-audit --disable-pip --no-deps -r requirements.lock -f json -o $(TOOLS)/pip-audit.json
 	npm audit --json > $(TOOLS)/npm-audit.json

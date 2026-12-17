@@ -2,7 +2,7 @@
 import re
 from dataclasses import replace
 
-from astra_agent.context import excerpt, fit as fit_originals, flatten
+from galpi.core.context import excerpt, fit as fit_originals, flatten
 from chatnext.runtime import limits
 from chatnext.store import dump
 

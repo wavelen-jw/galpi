@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from astra_agent import context, solar, tools
+from galpi.core import context, solar, tools
 from chatnext.materials import ingest
 from chatnext.runtime import limits
 from chatnext.store import Store, dump

@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 import re
 
-from astra_agent.context import _draft_sources, flatten
+from galpi.core.context import _draft_sources, flatten
 from chatnext.materials import attachment, model_passage, passage_row
 from chatnext.runtime import limits
 from chatnext.store import dump

@@ -2,7 +2,7 @@
 import json
 import pytest
 
-from astra_agent.context import BOUNDARY, Exchange
+from galpi.core.context import BOUNDARY, Exchange
 from chatnext.runtime import limits
 from chatnext.store import dump
 from galpi.continuity import _digest

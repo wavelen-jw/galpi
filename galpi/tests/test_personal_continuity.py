@@ -5,8 +5,8 @@ from threading import Event
 
 import pytest
 
-from astra_agent.context import Exchange, flatten
-from astra_agent.tests.test_app import Recorder, send
+from galpi.core.context import Exchange, flatten
+from galpi.core.tests.test_app import Recorder, send
 from chatnext.runtime import limits
 from chatnext.store import dump
 from galpi import create_app
@@ -212,7 +212,7 @@ def test_overlong_approved_draft_recovers_exact_middle_quote(budget):
 
 
 def test_solar_personal_memory_search_null_is_only_for_unscoped_discovery(tmp_path):
-    from astra_agent import solar
+    from galpi.core import solar
     p = Recorder()
     provider = solar.provider(tmp_path/"meter", api_key="synthetic-only", limit_usd=.1)
     provider.stream = p.stream

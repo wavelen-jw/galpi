@@ -512,7 +512,7 @@ def project(ev, db, row, provider, frames):
 
 def receipt(item):
     """Only the references in the actual post-budget outgoing record."""
-    from astra_agent.context import BOUNDARY
+    from galpi.core.context import BOUNDARY
     refs = []
     def scan(value):
         if not isinstance(value, dict):

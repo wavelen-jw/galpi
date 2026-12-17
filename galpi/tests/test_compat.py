@@ -8,8 +8,8 @@ from zipfile import ZipFile
 import pytest
 from PIL import Image
 
-from astra_agent.tests.test_context import prior, read, store
-from astra_agent.tests.test_execution import Wire, read as call
+from galpi.core.tests.test_context import prior, read, store
+from galpi.core.tests.test_execution import Wire, read as call
 from chatnext.store import dump
 from galpi.tests.test_library import view
 from galpi.tests.test_projection import package, put
@@ -73,7 +73,7 @@ def test_base64_does_not_consume_text_tool_budget(store):
 
 
 def test_unsupported_native_pdf_is_explicit(store, monkeypatch):
-    from astra_agent import context
+    from galpi.core import context
     sid = put(store, "허용된 추출문".encode(), "p.txt")
     original = context.attachment
     def extracted(*a, **kw):

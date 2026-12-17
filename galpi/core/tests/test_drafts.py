@@ -1,7 +1,7 @@
 import json
 import pytest
-from astra_agent import context
-from astra_agent.tests.test_context import scene, prior, store
+from galpi.core import context
+from galpi.core.tests.test_context import scene, prior, store
 from chatnext.materials import ingest
 from chatnext.store import dump
 

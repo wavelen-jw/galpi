@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
-from astra_agent.tests.test_app import Recorder, send
+from galpi.core.tests.test_app import Recorder, send
 from galpi.models import Destinations, Model, LUNA, SOLAR
 from galpi.tests.test_website import HOST, UNLOCK, _thread, login, site
 from galpi.website import Site, private_models

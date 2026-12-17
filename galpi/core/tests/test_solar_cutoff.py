@@ -5,10 +5,10 @@ import json
 import httpx2
 import pytest
 
-from astra_agent import solar
-from astra_agent.tests.test_context import prior, store
-from astra_agent.tests.test_execution import Recover, marker, read, run
-from astra_agent.tests.test_solar import QUESTION, TOOLS, _collect, _response, transport
+from galpi.core import solar
+from galpi.core.tests.test_context import prior, store
+from galpi.core.tests.test_execution import Recover, marker, read, run
+from galpi.core.tests.test_solar import QUESTION, TOOLS, _collect, _response, transport
 
 
 class Long(Recover):

@@ -28,7 +28,7 @@ def initialize(code):
 
 
 def create_site():
-    from astra_agent.solar import provider
+    from galpi.core.solar import provider
     from chatnext.runtime import Luna
     from .models import LUNA, SOLAR
     from .website import create_site as site

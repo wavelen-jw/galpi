@@ -1,6 +1,6 @@
 """Navigation is separate from citation evidence and never relaxes a selected source."""
 import pytest
-from astra_agent.tests.test_context import store,read
+from galpi.core.tests.test_context import store,read
 from chatnext.store import dump
 from galpi.tests.test_library import view, file, search, narrower, linked
 from galpi.tests.test_projection import hits

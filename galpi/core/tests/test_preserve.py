@@ -1,8 +1,8 @@
 """Use unapproved arbitrary tokens only in a local mock."""
 import json
-from astra_agent import context
-from astra_agent.tests.test_context import prior, scene, store
-from astra_agent.tests.test_execution import run, read, Wire
+from galpi.core import context
+from galpi.core.tests.test_context import prior, scene, store
+from galpi.core.tests.test_execution import run, read, Wire
 from chatnext.runtime import limits
 from chatnext.store import dump
 

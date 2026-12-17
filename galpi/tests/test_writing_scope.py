@@ -1,7 +1,7 @@
 """Writing guidance is local to a request and never changes the original user message."""
 import pytest
 
-from astra_agent.tests.test_app import Recorder, send
+from galpi.core.tests.test_app import Recorder, send
 from chatnext.runtime import Luna
 from chatnext.store import digest, dump
 from galpi import writing

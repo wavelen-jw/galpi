@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from chatnext.store import digest
 from galpi import writing
 from galpi.onedit.policy import ms

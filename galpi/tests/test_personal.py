@@ -1,8 +1,8 @@
 """Galpi personal use with a scripted primary model and temporary stores."""
 from fastapi.testclient import TestClient
 
-from astra_agent.tests.test_app import Recorder, send
-from astra_agent.tests.test_indexing import drain, vectors
+from galpi.core.tests.test_app import Recorder, send
+from galpi.core.tests.test_indexing import drain, vectors
 from chatnext.local import Local
 from chatnext.store import dump
 from galpi import create_app

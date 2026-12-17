@@ -1,7 +1,7 @@
 """Signed-in account continuity. Synthetic users and provider recorders only."""
 import json
 import pytest
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from galpi.tests.test_website import site, _thread, LUNA, SOLAR, login as legacy_login
 from galpi.tests.test_accounts import browsers, register, login, SIDEBAR, SECOND
 from galpi.tests.test_application import action, result
@@ -100,7 +100,7 @@ def test_originals_preserved_and_transfer_opt_in(browsers,site):
 
 
 def references(recorder):
-    from astra_agent.context import BOUNDARY
+    from galpi.core.context import BOUNDARY
     parts=recorder.inputs[-1][-1]["content"]
     return [r for p in parts[:-1] if p.get('text','').startswith(BOUNDARY)
             for r in json.loads(p['text'][len(BOUNDARY):])]
@@ -534,7 +534,7 @@ def test_deleted_memory_is_not_recalled_through_earlier_answer_echo(browsers,sit
 
 
 def test_optional_fact_does_not_wait_on_cold_encoder_but_still_falls_back(browsers,site,monkeypatch):
-    from astra_agent.indexing import HistoryIndex
+    from galpi.core.indexing import HistoryIndex
     from galpi import personal
     from galpi.tests.test_personal import change
     pc, phone = browsers(), browsers()

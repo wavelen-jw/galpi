@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from chatnext.preview import ARCHIVE_COOKIE
 from galpi import accounts, web_access
 from galpi.website import Site

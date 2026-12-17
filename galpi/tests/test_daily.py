@@ -461,7 +461,7 @@ def test_excluded_input(text):
 
 
 def test_daily_method_does_not_wake_cold_encoder_on_unrelated_question(browsers,site,monkeypatch):
-    from astra_agent.indexing import HistoryIndex
+    from galpi.core.indexing import HistoryIndex
     from galpi import personal
     c=browsers()
     register(c)

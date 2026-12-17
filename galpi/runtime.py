@@ -5,8 +5,8 @@ from functools import partial
 import json
 import time
 
-from astra_agent import engine, nemotron, tools
-from astra_agent.context import BOUNDARY
+from galpi.core import engine, nemotron, tools
+from galpi.core.context import BOUNDARY
 from chatnext.compaction import policy
 from chatnext.store import digest, dump
 from chatnext.runtime import (schema, solar_nullable_search_source, limits,

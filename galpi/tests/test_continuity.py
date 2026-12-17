@@ -1,7 +1,7 @@
 """Reference numbers belong to the old answer. A reply edge is not automatic acceptance."""
 import pytest
 
-from astra_agent.tests.test_context import POLICY, prior, read, store
+from galpi.core.tests.test_context import POLICY, prior, read, store
 from chatnext.store import dump
 from galpi.tests.test_library import view, file, search, narrower, linked, memo
 

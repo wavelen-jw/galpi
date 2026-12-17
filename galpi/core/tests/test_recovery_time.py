@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from astra_agent import engine, solar
-from astra_agent.tests.test_context import prior, store
-from astra_agent.tests.test_execution import read, run
-from astra_agent.tests.test_solar_cutoff import Long, cut
+from galpi.core import engine, solar
+from galpi.core.tests.test_context import prior, store
+from galpi.core.tests.test_execution import read, run
+from galpi.core.tests.test_solar_cutoff import Long, cut
 
 
 class Timed(Long):

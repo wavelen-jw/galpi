@@ -1,9 +1,9 @@
 """Long conversations, source addresses, and provider caps. No external calls."""
 import pytest
 
-from astra_agent.context import Exchange, flatten
-from astra_agent.tests.test_app import Recorder, send
-from astra_agent.tests.test_context import store, prior
+from galpi.core.context import Exchange, flatten
+from galpi.core.tests.test_app import Recorder, send
+from galpi.core.tests.test_context import store, prior
 from chatnext.compaction import Capabilities
 from chatnext.history import extract_range
 from chatnext.runtime import limits

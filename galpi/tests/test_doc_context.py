@@ -1,7 +1,7 @@
 """Context is supplementary and subordinate to source and range grants."""
 import json
 import pytest
-from astra_agent.tests.test_context import store, read
+from galpi.core.tests.test_context import store, read
 from chatnext.runtime import limits
 from chatnext.store import dump
 from galpi.tests.test_library import view, file, search, narrower

@@ -1,5 +1,5 @@
 [tool.pytest.ini_options]
-testpaths = ["tests", "astra_agent/tests", "galpi/tests"]
+testpaths = ["tests", "galpi/core/tests", "galpi/tests"]
 pythonpath = [".","tests"]
 addopts = "--import-mode=importlib --ignore=tests/test_archive_replay.py"
 
@@ -12,5 +12,5 @@ select = ["E9","F"]
 "**/tests/test_*.py" = ["F401","F811"]
 
 [tool.coverage.run]
-source = ["galpi","chatnext","astra_agent"]
+source = ["galpi","chatnext"]
 omit = ["*/tests/*"]

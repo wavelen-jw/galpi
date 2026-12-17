@@ -3,7 +3,7 @@ from dataclasses import replace
 import json
 
 import pytest
-from astra_agent.tests.test_context import DEST, POLICY, prior, read, store
+from galpi.core.tests.test_context import DEST, POLICY, prior, read, store
 from chatnext.materials import ingest
 from chatnext.store import dump
 

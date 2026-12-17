@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from astra_agent import tools
-from astra_agent.tests.test_context import store, scene, prior
-from astra_agent.tests.test_execution import Wire, run
+from galpi.core import tools
+from galpi.core.tests.test_context import store, scene, prior
+from galpi.core.tests.test_execution import Wire, run
 from chatnext.materials import ingest
 from chatnext.store import dump
 

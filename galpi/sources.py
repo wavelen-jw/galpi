@@ -8,8 +8,8 @@ from pathlib import Path
 import json
 import re
 
-from astra_agent.context import _cited_numbers
-from astra_agent.tools import Sources
+from galpi.core.context import _cited_numbers
+from galpi.core.tools import Sources
 from chatnext.materials import _number_table_cell, document_format, model_passage
 from chatnext.runtime import limits
 from .reading import Reading

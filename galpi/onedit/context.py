@@ -1,5 +1,5 @@
 """The only additions to the model request, for an explicit composer action."""
-from astra_agent.context import Exchange
+from galpi.core.context import Exchange
 from ..writing.profiles import REPORT
 from .form_skill import INSTRUCTION
 from .working import GUIDE

@@ -7,7 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 import pytest
 
-from astra_agent.tests.test_app import Recorder, send
+from galpi.core.tests.test_app import Recorder, send
 from chatnext import api
 from chatnext.preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, ConversationArchive, archive_key
 from chatnext.runtime import Luna

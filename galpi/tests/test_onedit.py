@@ -9,7 +9,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
-from astra_agent.tests.test_app import Recorder, send
+from galpi.core.tests.test_app import Recorder, send
 from chatnext.store import digest
 from galpi import create_app
 from galpi.onedit.assets import Config

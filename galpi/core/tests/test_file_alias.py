@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from astra_agent.tests.test_context import DEST, prior, scene, store
-from astra_agent.tools import Sources
+from galpi.core.tests.test_context import DEST, prior, scene, store
+from galpi.core.tools import Sources
 from chatnext.materials import ingest
 
 

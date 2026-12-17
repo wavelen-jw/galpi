@@ -4,7 +4,6 @@
   "include": [
     "galpi",
     "chatnext",
-    "astra_agent",
     "scripts/stage_onedit.py"
   ],
   "exclude": [

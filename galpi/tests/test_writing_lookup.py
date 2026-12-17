@@ -4,7 +4,7 @@ import shutil
 
 import pytest
 
-from astra_agent.tests.test_app import send
+from galpi.core.tests.test_app import send
 from chatnext.store import dump
 from galpi import writing
 from galpi.tests.test_application import action, result

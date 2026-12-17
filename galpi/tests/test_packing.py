@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from astra_agent import context
-from astra_agent.tests.test_context import prior, store
-from astra_agent.tests.test_execution import Wire
+from galpi.core import context
+from galpi.core.tests.test_context import prior, store
+from galpi.core.tests.test_execution import Wire
 from chatnext.compaction import Capabilities
 from chatnext.runtime import limits
 from chatnext.store import dump
