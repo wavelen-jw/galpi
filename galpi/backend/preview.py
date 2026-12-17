@@ -29,12 +29,13 @@ def archive_key(code, salt):
 def new_access_codes():
     """Create independent credentials with 256 bits of randomness each."""
     codes = {kind: f"galpi-{kind}-{secrets.token_urlsafe(32)}" for kind in ("archive", "invite")}
-    config = {"signing_key": secrets.token_hex(32)}
+    signing_key = secrets.token_hex(32)
+    verifiers: dict[str, dict[str, str]] = {}
     for kind, code in codes.items():
         salt = secrets.token_bytes(16)
-        config[kind] = {"salt": salt.hex(), "verifier": archive_key(code, salt).hex()}
+        verifiers[kind] = {"salt": salt.hex(), "verifier": archive_key(code, salt).hex()}
     # Pinned preview distributions still load these keys to serve signed reads.
-    config.update(config["archive"])
+    config = {"signing_key": signing_key, **verifiers, **verifiers["archive"]}
     return config, codes
 
 
