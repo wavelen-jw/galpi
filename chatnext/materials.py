@@ -416,14 +416,18 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
     # SQLite otherwise picks the owner index first and iterates the JSON
     # array for every block. Drive both joins from the small ranked ID list.
     if len(words) > 1 and primary:
+        start, end = bounds or (None, None)
         exact = {
             r[0]
             for r in db.execute(
-                """select b.id from json_each(?) k cross join blocks b on b.id=k.value
-                   cross join sources s on s.id=b.source where s.owner=? and s.approved=1"""
-                + clause
-                + " and instr(lower(b.body),lower(?))>0",
-                (dump(primary), owner, *scope, query.strip()),
+                """select b.id from json_each(:ids) k cross join blocks b on b.id=k.value
+                   cross join sources s on s.id=b.source
+                   where s.owner=:owner and s.approved=1
+                     and (:source is null or s.id=:source)
+                     and (:bounded=0 or b.n between :start and :end)
+                     and instr(lower(b.body),lower(:phrase))>0""",
+                dict(ids=dump(primary), owner=owner, source=source or None, bounded=int(bool(bounds)),
+                     start=start, end=end, phrase=query.strip()),
             )
         }
         primary.sort(key=lambda k: k not in exact)
