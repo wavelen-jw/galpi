@@ -3,6 +3,7 @@
 This module owns no account or service configuration. The caller supplies one
 server-side credential and a dedicated, persistent spending directory.
 """
+from collections.abc import AsyncGenerator
 from contextlib import aclosing, closing
 from dataclasses import dataclass
 from decimal import Decimal
@@ -304,7 +305,7 @@ class _Provider:
             "cost_usd": cost, "cost_source": "list_price_estimate",
         }
 
-    async def request(self, messages, tools, final, cap):
+    async def request(self, messages, tools, final, cap) -> AsyncGenerator[tuple, None]:
         if type(cap) is not int or not (0 < cap <= OUTPUT or
                                         (cap == self.length_recovery_cap and final and not tools)):
             raise ProviderProblem("invalid_output_cap")

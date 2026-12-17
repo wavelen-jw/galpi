@@ -230,7 +230,7 @@ def stage(access, args):
                 any(m["body"] == quote and m["scope"] == scope and m["kind"] == kind for m in rows)
                 or any(change[2:5] == (scope, kind, quote) for change in access.changes)):
             return {"status": "already_remembered"}
-        if (action == "update" and prior["body"] == quote and prior["kind"] == kind
+        if (action == "update" and prior is not None and prior["body"] == quote and prior["kind"] == kind
                 and scope == prior["scope"]):
             return {"status": "already_remembered"}
     access.changes.append((key, action, scope, kind, quote, prior))
@@ -353,7 +353,7 @@ def remainder(db, row):
                       (row["id"],)).fetchone()
     if not meta:
         return None
-    result = dict(row, access="remainder",refs="[]")
+    result: dict = dict(row, access="remainder",refs="[]")
     for side, bounds in json.loads(meta[0]).items():
         chars = list(row[side])
         for begin,end in bounds:

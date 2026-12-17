@@ -48,10 +48,14 @@ class Bridge(Policy):
                 check_file(db, s.source, getattr(turn_store, "search_spaces", (workspace,)))
             checkpoints.guard(db, s)
             resolved = review.for_model(turn_store or self.store,db,s,rid,params,destination,workspace)
-            if getattr(turn_store,"common",False):
+            if turn_store is not None and getattr(turn_store,"common",False):
+                if not s.active:
+                    raise HTTPException(409, "editor_changed")
                 turn_store.editor_origins.add(s.source or s.active.get("turn"))
             if resolved["mode"] in ("ask", "edit"):
                 # Keep the pin local. Only the verified document data goes to the model.
+                if s.current is None:
+                    raise HTTPException(409, "editor_changed")
                 selected = s.current.copy()
                 until = data["snapshot"]["expiresAt"]
                 edit = s.edit if resolved["mode"] == "edit" else None
@@ -115,7 +119,8 @@ class Bridge(Policy):
             return review.allow_target(s,d)
         if name in ('form-window','form-plan','form-cancel'):
             s.same(d['binding'])
-            check(s.form,'form_stale',409)
+            if s.form is None:
+                raise HTTPException(409, 'form_stale')
             if name=='form-plan':
                 return s.form.issue(db,s,d)
             if name=='form-cancel':
@@ -139,7 +144,8 @@ class Bridge(Policy):
                 else:
                     templates.validate(db, s, s.draft)
             if s.review and s.review['grant'].get('form'):
-                check(s.form,'form_stale',409)
+                if s.form is None:
+                    raise HTTPException(409, 'form_stale')
                 s.form.require_turn(db,s)
             return review.approval(s,d)
         if name=='save-state':
@@ -147,7 +153,9 @@ class Bridge(Policy):
             # verified receipt for exactly the same export can be re-issued.
             exact(d,'sessionId binding exportId sha256')
             r=s.receipt
-            check(r and r['claims']==dict(exportId=ident(d['exportId']),binding=binding(d['binding']),
+            if not r or not s.current:
+                raise HTTPException(409,'editor_save_pending')
+            check(r['claims']==dict(exportId=ident(d['exportId']),binding=binding(d['binding']),
                   sha256=sha(d['sha256']),newVersion=r['claims']['newVersion']),'editor_save_pending',409)
             row=record(db,owner,r['claims']['newVersion'])
             check(row['hash']==d['sha256'] and s.current['documentInstanceId']==d['binding']['documentInstanceId'])
@@ -164,7 +172,8 @@ class Bridge(Policy):
         with self.store.db() as db:
             s=self.get(db,d['sessionId'],owner)
             s.same(d['binding'])
-            check(s.active and 'exportDocument' in s.observed)
+            if not s.active or not s.current or 'exportDocument' not in s.observed:
+                raise HTTPException(403, 'editor_denied')
             check(type(d['exportRevision']) is int and type(d['byteLength']) is int
                   and d['exportRevision']==s.current['mutationRevision'] and len(data)==d['byteLength']
                   and digest(data)==sha(d['sha256']) and data.startswith(b'PK\x03\x04'),

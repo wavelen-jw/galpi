@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from contextvars import ContextVar
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -23,7 +24,7 @@ E5_FILES = {
 _lock = threading.RLock()
 # Private runtimes may supply a verified local encoder in their own context.
 # The default web service never binds this variable.
-local_backend = ContextVar("chatnext_local_embedding_backend", default=None)
+local_backend: ContextVar[tuple["Contract", Callable[[], tuple]] | None] = ContextVar("chatnext_local_embedding_backend", default=None)
 
 
 class EmbeddingError(RuntimeError):
@@ -180,7 +181,7 @@ def encoder():
 encoder.cache_clear = _load.cache_clear
 
 
-def encode(texts, role):
+def encode(texts, role) -> list[np.ndarray] | list[None]:
     c = contract()
     backend = encoder()
     if not backend:
@@ -188,7 +189,7 @@ def encode(texts, role):
     if role not in {"query", "passage"}:
         raise ValueError("invalid_embedding_role")
     tok, net = backend
-    rows = []
+    rows: list[np.ndarray] = []
     try:
         with _lock:
             for i in range(0, len(texts), batch_size()):
@@ -205,13 +206,15 @@ def encode(texts, role):
                     hidden = net.run(
                         None, {k.name: feed[k.name] for k in net.get_inputs()}
                     )[0]
-                    v = (hidden * mask[:, :, None]).sum(1) / mask.sum(1)[:, None]
+                    v = (np.asarray(hidden) * mask[:, :, None]).sum(1) / mask.sum(1)[:, None]
                     result = v / np.maximum(
                         np.linalg.norm(v, axis=1, keepdims=True), 1e-12
                     )
                 else:
                     import torch
 
+                    if not callable(tok) or not callable(net) or not hasattr(net, "device"):
+                        raise EmbeddingError("invalid_torch_backend")
                     with torch.inference_mode():
                         if c.prompt == "query: /passage: ":
                             group = [role + ": " + text for text in group]
@@ -221,9 +224,21 @@ def encode(texts, role):
                             truncation=True,
                             max_length=c.length,
                             return_tensors="pt",
-                        ).to(net.device)
-                        hidden = net(**inputs, use_cache=False).last_hidden_state
-                        mask = inputs.attention_mask.unsqueeze(-1).float()
+                        )
+                        move = getattr(inputs, "to", None)
+                        if not callable(move):
+                            raise EmbeddingError("invalid_tokenizer_output")
+                        inputs = move(net.device)
+                        if not isinstance(inputs, Mapping):
+                            raise EmbeddingError("invalid_tokenizer_output")
+                        attention = inputs.get("attention_mask")
+                        if attention is None:
+                            raise EmbeddingError("missing_attention_mask")
+                        output = net(**inputs, use_cache=False)
+                        hidden = getattr(output, "last_hidden_state", None)
+                        if hidden is None:
+                            raise EmbeddingError("invalid_embedding_output")
+                        mask = attention.unsqueeze(-1).float()
                         pooled = (hidden * mask).sum(1) / mask.sum(1)
                         result = (
                             torch.nn.functional.normalize(pooled[:, : c.dim], dim=-1)

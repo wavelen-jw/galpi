@@ -45,6 +45,8 @@ def run(root, browser):
     luna.key, solar.key = LUNA.destination, SOLAR.destination + "fixture"
     site = create_site(bindings=[(LUNA, luna), (SOLAR, solar)])
     issues = []
+    faults = set()
+    sends = []
     with TestClient(site, base_url=SITE) as client:
 
         def dispatch(route):
@@ -53,6 +55,9 @@ def run(root, browser):
             if u.scheme + "://" + u.netloc not in (SITE, EDITOR):
                 issues.append("unexpected origin")
                 return route.abort()
+            if u.path.endswith("/chats") and u.query and "search" in faults:
+                faults.remove("search")
+                return route.fulfill(status=503, body="{}")
             client.cookies.clear()
             headers = {
                 k: v
@@ -73,7 +78,15 @@ def run(root, browser):
             }
             if "set-cookie" in response:
                 response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
-            route.fulfill(status=res.status_code, headers=response, body=res.content)
+            body = res.content
+            if u.path.endswith("/send"):
+                sends.append(u.path)
+                if "drop" in faults:
+                    faults.remove("drop")
+                    frames = body.rstrip().split(b"\n\n")
+                    assert b'"done"' in frames[-1]
+                    body = b"\n\n".join(frames[:-1]) + b"\n\n"
+            route.fulfill(status=res.status_code, headers=response, body=body)
 
         def visit(mobile=False):
             ctx = browser.new_context(
@@ -105,9 +118,13 @@ def run(root, browser):
         btn(p, "한글 문서로 열기").click()
         expect(p.locator(".draft-paper")).to_contain_text("금요일", timeout=60000)
         btn(p, "승인하고 새 문서 열기").click()
+        expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다")
         frame = p.frame_locator("iframe")
         glyphs = frame.locator("#pages svg text")
-        glyphs.filter(has_text="토").first.click(force=True)
+        sentence = glyphs.filter(has_text="토").first
+        expect(sentence).to_be_visible()
+        sentence.evaluate("el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+        sentence.click(force=True)
         p.keyboard.press("Home")
         p.keyboard.press("Shift+End")
         btn(p, "선택한 글로 대화").click()
@@ -134,6 +151,28 @@ def run(root, browser):
         text = "".join(glyphs.all_text_contents())
         assert "토요일 두 시 책방 모임" in text and "금요일까지" in text
         print("PASS signup, switch, editor preview, apply, save and reopen", flush=True)
+        btn(p, "문서 작업").click()
+        btn(p, "문서 닫기").click()
+        expect(p.locator("iframe")).to_have_count(0)
+        faults.add("drop")
+        before = len(sends)
+        solar.replies = ["연결 복구 시험 완료"]
+        msg.fill("앞의 모임 일정을 확인해 줘")
+        btn(p, "전송").click()
+        expect(p.locator(".error-banner")).to_contain_text("서버에 저장된 답변")
+        expect(p.locator("article .markdown").last).to_contain_text("연결 복구 시험 완료")
+        assert len(sends) == before + 1
+        expect(msg).to_have_value("")
+        faults.add("search")
+        if not btn(p, "대화 검색").is_visible():
+            btn(p, "대화 목록").click()
+        btn(p, "대화 검색").click()
+        p.locator("#chat-search").fill("독서")
+        expect(p.locator("dialog")).to_contain_text("검색하지 못했습니다")
+        btn(p, "다시 검색").click()
+        expect(p.locator("dialog")).to_contain_text("검색 결과 1건")
+        assert not faults
+        print("PASS interrupted stream recovered without replay, search retry", flush=True)
         phone = visit(True)
         phone.locator("#account-email").fill(EMAIL)
         phone.locator("#account-password").fill(password)

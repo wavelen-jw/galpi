@@ -105,6 +105,14 @@ def resolve(fetch, pin, local):
     return version, hashes, names, read
 
 
+def member_bytes(archive, item):
+    stream = archive.extractfile(item)
+    if stream is None:
+        raise ValueError("missing release file")
+    with stream:
+        return stream.read()
+
+
 def unpack(data, dest, prefix, budget, expected=None):
     """Only regular files in the specified subtree. Never materialize tar links or server scripts."""
     seen = set()
@@ -121,7 +129,7 @@ def unpack(data, dest, prefix, budget, expected=None):
             name = path[len(prefix)+1:]
             require(name not in seen, 'duplicate archive path')
             seen.add(name)
-            blob = ar.extractfile(item).read()
+            blob = member_bytes(ar, item)
             if expected is not None:
                 require(sha(blob)==expected.get(name), 'mismatched runtime asset')
             target = dest/name
@@ -176,7 +184,7 @@ def check_pair(path, hashes=None):
         archive = f.read(4*MIB+1)
     require(len(archive) <= 4*MIB and sha(archive) == actual[0], 'cached SDK digest mismatch')
     with tarfile.open(fileobj=io.BytesIO(archive), mode='r:gz') as package:
-        manifest = package.extractfile('package/MANIFEST.json').read()
+        manifest = member_bytes(package, 'package/MANIFEST.json')
     require(sha(manifest)==stamp['sdkManifest'] and manifest==(sdk/'MANIFEST.json').read_bytes(),
             'SDK manifest mismatch')
     verify_files(sdk, json.loads(manifest))
@@ -239,7 +247,7 @@ def sync(root=ROOT, *, pin='', offline=False, directory=None, fetch=download):
         fetch = read_local
     cached = releases/pin if pin else previous
     target = cached
-    if not offline and not (pin and cached.exists() and not directory):
+    if not offline and not (pin and cached is not None and cached.exists() and not directory):
         try:
             version, hashes, names, read = resolve(fetch,pin,directory is not None)
             if previous and not pin:
@@ -258,7 +266,9 @@ def sync(root=ROOT, *, pin='', offline=False, directory=None, fetch=download):
             print('Onedit download unavailable. Checking the local release.',file=sys.stderr)
             return sync(root, pin=pin, offline=True)
     else:
-        require(target and target.is_dir() and not target.is_symlink(), 'no verified local release')
+        if target is None:
+            raise ValueError('no verified local release')
+        require(target.is_dir() and not target.is_symlink(), 'no verified local release')
         require(check_pair(target)==target.name, 'wrong cached version')
     if target.resolve() != previous:
         with tempfile.TemporaryDirectory(dir=root) as td:

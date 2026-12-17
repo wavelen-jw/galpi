@@ -21,10 +21,15 @@ INTENT = {
 }
 
 class DocumentExchange(Exchange):
+    intent: str
+
     def items(self, *, include_media=True):
         for item in super().items(include_media=include_media):
             if item['role'] == 'user':
-                item['content'].insert(-1, dict(type="input_text", text=self.intent))
+                content = item["content"]
+                if not isinstance(content, list):
+                    raise ValueError("invalid_document_context")
+                content.insert(-1, dict(type="input_text", text=self.intent))
             yield item
 
 def document_frame(frame, context, *, lookup=False):

@@ -1,5 +1,6 @@
 """Bind a server-owned plan, the actual SDK review and a separate user action."""
 from pathlib import Path
+from fastapi import HTTPException
 import re
 import secrets
 
@@ -12,7 +13,9 @@ def answer(store, db, s, tid):
     row = db.execute("SELECT head FROM chats WHERE id=? AND owner=?", (s.chat,s.owner)).fetchone()
     check(row and tid, 'editor_no_answer',404)
     turn = next((t for t in store.history(db,s.owner,row[0]) if t['id']==tid),None)
-    check(turn and turn["status"]=='completed' and turn['answer'].strip()
+    if not turn:
+        raise HTTPException(404, "editor_no_answer")
+    check(turn["status"]=='completed' and turn['answer'].strip()
           and not db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn=?",(s.owner,tid)).fetchone(),
           "editor_no_answer",404)
     return turn['answer']
@@ -23,9 +26,9 @@ def plan(store, db, s, data):
     check(kind in ('create','open'))
     dest={'documentId':uid('doc'), 'workingCopyId':uid('work'), 'hostVersion':uid('new')}
     op=uid('op')
-    p=dict(binding=s.current, kind=kind, destination=dest, when=ms(), operationId=op,
+    p: dict = dict(binding=s.current, kind=kind, destination=dest, when=ms(), operationId=op,
            base=None, source=None, turn=None)
-    out={'destination':dest,'operationId':op}
+    out: dict = {'destination':dest,'operationId':op}
     if kind=='open' and 'resume' in data:
         from . import checkpoints
         return checkpoints.plan(db,s,data,p,out)
@@ -50,7 +53,7 @@ def plan(store, db, s, data):
         ext=Path(row['name']).suffix.lower().lstrip('.')
         check(ext in ('hwp','hwpx'),"editor_format",422)
         file=store.root/'files'/row['hash']
-        meta=dict(format=ext,scope='edit',sha256=row['hash'],byteLength=file.stat().st_size,
+        meta: dict = dict(format=ext,scope='edit',sha256=row['hash'],byteLength=file.stat().st_size,
                   fileName=row["name"],destination=dest)
         check(0<meta['byteLength']<=EDITOR_BYTES,'editor_size',413)
         p['source']=dest['hostVersion']=row['id']
@@ -155,7 +158,7 @@ def for_model(store, db, s, rid, params, destination, workspace):
     text=d['text']
     check(type(text) is str and 0<len(text)<=4000 and text.count('\n')<64
           and digest(text.encode())==sha(snap['sourceSha256']), 'editor_selection',409)
-    data=dict(origin,selection=text)
+    data: dict = dict(origin,selection=text)
     if 'adjacent' in d:
         context=exact(d['adjacent'],'before after')
         check(all(type(v) is str and len(v)<=120 for v in context.values()),'editor_selection',422)
@@ -178,7 +181,7 @@ def review(store, db, s, data):
     expiry=preview['expiresAt']
     check(type(expiry) is int and ms()<expiry<=ms()+610000,'editor_preview_expired',409)
     digest_value=sha(preview['previewDigest'])
-    grant=dict(method=WRITE[kind],remaining=1)
+    grant: dict = dict(method=WRITE[kind],remaining=1)
     if form:
         check(s.form,'form_stale',409)
         subject=s.form.review(db,s,preview)

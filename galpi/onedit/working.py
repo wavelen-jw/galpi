@@ -45,7 +45,7 @@ def linked(s, turn, d, origin):
         for n, item in enumerate(rows, start):
             exact(item, 'page cell text bold')
             ref = f'F{len(entries)+1}'
-            row = dict(ref=ref, kind=kind, ordinal=_int(n))
+            row: dict = dict(ref=ref, kind=kind, ordinal=_int(n))
             if item['page'] is not None:
                 row['page'] = _int(item['page'])
             if kind == 'cell':
@@ -92,7 +92,7 @@ def read(context, args):
         if size > 120000:
             break
         items.append(item)
-    page = dict(source='working', entries=items)
+    page: dict = dict(source='working', entries=items)
     if start+len(items) <= len(entries):
         page['next_read'] = dict(source='working', start=start+len(items), count=count)
     # A late tool-budget reduction may replace a result before the model sees it.
@@ -100,7 +100,7 @@ def read(context, args):
     return page
 
 
-def finish(context, text):
+def finish(context, text: str) -> str | None:
     """An answer is ordinary text unless the model proposes a single replacement."""
     raw = text.strip()
     # Providers may put explanatory prose outside one explicit JSON fence.

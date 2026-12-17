@@ -149,11 +149,12 @@ class ThreadView:
             return ()
         # Additional spaces are searchable on demand only. Filter their
         # titles before the ordinary recent-file limit.
-        here = ""
         if len(self.search_spaces) > 1:
-            here = " AND NOT EXISTS (SELECT 1 FROM galpi_work_files w WHERE w.source=sources.id)"
-        return db.execute("SELECT id AS source,name,version FROM sources WHERE owner=? AND approved=1"
-                          + here + " ORDER BY created DESC LIMIT 40", (owner,))
+            return db.execute("""SELECT id AS source,name,version FROM sources WHERE owner=? AND approved=1
+                              AND NOT EXISTS (SELECT 1 FROM galpi_work_files w WHERE w.source=sources.id)
+                              ORDER BY created DESC LIMIT 40""", (owner,))
+        return db.execute("""SELECT id AS source,name,version FROM sources WHERE owner=? AND approved=1
+                          ORDER BY created DESC LIMIT 40""", (owner,))
 
     def admitted(self, db, owner, head, epoch, provider, workspace=None):
         if (owner, head, epoch, provider, workspace) != self.scope:

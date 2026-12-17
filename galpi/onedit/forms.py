@@ -3,6 +3,7 @@
 No HWP parser, target inference, document storage or write-capable model tools.
 """
 from dataclasses import dataclass, field
+from fastapi import HTTPException
 import json
 import re
 
@@ -36,8 +37,8 @@ def check_tables(tables, targets, before, after):
     """The editor attests the layout. Bind one box pair per edited cell, in wire order."""
     require(type(tables) is list and len(tables)==len(targets))
     seen=set()
-    for row in tables:
-        exact(row,'targetId before after cell')
+    for raw in tables:
+        row = exact(raw,'targetId before after cell')
         key=ident(row['targetId'])
         require(key in targets and key not in seen)
         seen.add(key)
@@ -124,7 +125,9 @@ class Scan:
     def append(self, s, page, db=None):
         self.live(s)
         query,self.pending=self.pending,None
-        require(query and binding(page['binding'])==s.current)
+        if not query:
+            raise HTTPException(409, 'form_scan_invalid')
+        require(binding(page['binding'])==s.current)
         exact(page,'binding scanId expiresAt blocks nextCursor sectionCount blockCounts')
         self.size+=len(dump(page).encode())
         check(self.size<MAX_BYTES,'form_too_large',413)
@@ -132,12 +135,16 @@ class Scan:
             self.scan_id=ident(page['scanId'])
             self.expires=number(page['expiresAt'])
             require(ms()<self.expires<=ms()+305_000)
-            self.counts=page['blockCounts']
-            require(type(self.counts) is list and len(self.counts)==len(self.scope))
+            counts = page['blockCounts']
+            if type(counts) is not list or len(counts)!=len(self.scope):
+                raise HTTPException(409,'form_scan_invalid')
+            self.counts=counts
             for item, grant in zip(self.counts,self.scope):
                 exact(item,'section count')
                 require(number(item['section'])==grant['section'])
                 number(item['count'],0)
+        if self.counts is None:
+            raise HTTPException(409, 'form_scan_invalid')
         require(page['scanId']==self.scan_id and page['expiresAt']==self.expires
                 and page['blockCounts']==self.counts and number(page['sectionCount'])==len(self.counts))
         require(type(page['blocks']) is list)
@@ -160,7 +167,7 @@ class Scan:
                 number(block['rows'])
                 number(block['columns'])
                 require(type(block['cells']) is list and 1<=len(block['cells'])<=WINDOW)
-                if continuing:
+                if continuing and prev is not None:
                     require(block['fragment'] in ('middle','last') and
                             all(prev[k]==block[k] for k in ('tableId','rows','columns')))
                     prev['cells'].extend(block['cells'])
@@ -194,6 +201,8 @@ class Scan:
         return {'complete':self.complete}
 
     def finish_scan(self):
+        if self.counts is None:
+            raise HTTPException(409, "form_scan_invalid")
         require(not self.blocks or self.blocks[-1].get('fragment') not in ('first','middle'))
         wanted=[]
         for grant,count in zip(self.scope,self.counts):
@@ -254,6 +263,8 @@ class Scan:
         for b in self.blocks:
             if b['kind']=='unsupported':
                 data.append({k:b[k] for k in ('section','block','kind','reason')})
+        if self.counts is None:
+            raise HTTPException(409, "form_scan_invalid")
         actual=[dict(r,lastBlock=min(r['lastBlock'],size['count'])) for r,size in zip(self.scope,self.counts)]
         return dict(scope=actual,blocks=sorted(data,key=lambda b:(b['section'],b['block'])))
 
@@ -269,6 +280,8 @@ class Scan:
 
     def choices(self):
         """The user may correct an assignment within this scan. No new or held values."""
+        if self.draft is None:
+            raise HTTPException(409, 'form_stale')
         held={i['ref'] for i in self.draft['holds']}
         return [dict(ref=k,place=self.describe(k),before=v['text'])
                 for k,(_,v) in self.targets.items() if v['editable'] and k not in held]
@@ -298,6 +311,8 @@ class Scan:
         s.review=s.permit=s.targeting=None
         self.expected=None
         self.preview_allowed=False
+        if self.draft is None:
+            raise HTTPException(409, 'form_stale')
         original={i['ref']:i['value'] for i in self.draft['items']}
         if values is None:
             values=[{'ref':k,'value':v} for k,v in original.items()]
@@ -333,14 +348,15 @@ class Scan:
         s.targeting=dict(method='previewFormEdits',query=query,binding=self.bound,form=self.scan_id,
                          until=min(self.expires,ms()+15000))
         # The proposal is checked in document order even if the user moved items.
-        request=dict(scanId=self.scan_id,edits=list(edits.values()))
+        request: dict = dict(scanId=self.scan_id,edits=list(edits.values()))
         if self.layout_review:
             request.update(layoutReview=True)
         return dict(self.draft,choices=choices,request=request)
 
     def review(self, db, s, p):
         self.require_turn(db,s)
-        check(self.preview_allowed and self.expected,'form_preview_missing',409)
+        if not self.preview_allowed or not self.expected:
+            raise HTTPException(409, 'form_preview_missing')
         self.preview_allowed=False
         exact(p,'proposalId previewDigest binding scanId expiresAt changes layout')
         require(binding(p['binding'])==self.bound and p['scanId']==self.scan_id)
@@ -373,10 +389,11 @@ def allow_scan(s,d):
         exact(query,'kind scope count')
         cells='cellRanges' in query['scope']
         ranges=exact(query['scope'],'sections cellRanges' if cells else 'sections')['sections']
-        require(type(ranges) is list and 1<=len(ranges)<=MAX_VALUES)
+        if type(ranges) is not list or not 1<=len(ranges)<=MAX_VALUES:
+            raise HTTPException(409, 'form_scan_invalid')
         last=0
         for r in ranges:
-            exact(r,'section firstBlock lastBlock')
+            r=exact(r,'section firstBlock lastBlock')
             require(number(r['section'])>last and number(r['firstBlock'])<=number(r['lastBlock']))
             last=r['section']
         if cells:
@@ -423,13 +440,13 @@ class TableRanges:
             scan.blocks=[dict(b,cells=[],fragment='whole')]
             self.pending=self.pending[:total]
         require(self.identity==key)
-        table=scan.blocks[0]
+        table: dict = scan.blocks[0]
         cells=b['cells']
         first=number(cells[0]['cellIndex'])==1
         last=number(cells[-1]['cellIndex'])==total
         require(b['fragment']==(('whole' if first else 'last') if last else ('first' if first else 'middle')))
         for raw in cells:
-            exact(raw, CELL+' '+VALUE+' cellId cellIndex')
+            raw=exact(raw, CELL+' '+VALUE+' cellId cellIndex')
             ix=number(raw['cellIndex'])
             require(self.pending and ix==self.pending.pop(0) and
                     sha(raw['cellId'])==ordered_hash([key[0],ix-1]))
@@ -475,7 +492,7 @@ class TableRanges:
 
     def finish(self,scan,s,db):
         require(not self.pending and scan.scan_id not in self.used_scans)
-        table=scan.blocks[0]
+        table: dict = scan.blocks[0]
         if self.planned is None:
             start=len(table['cells'])+1
             if start<=table['cellCount']:

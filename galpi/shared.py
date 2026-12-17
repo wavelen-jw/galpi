@@ -59,6 +59,9 @@ def library(uid, model):
 
 class Member(str):
     """SQLite sees one owner id. Routing still uses the authenticated URL."""
+    model: str
+    destinations: dict[str, str]
+
     def __new__(cls, value, model, models):
         item = super().__new__(cls, value)
         item.model = model
@@ -142,9 +145,10 @@ def ensure(db, uid, models):
         permits |= allowed
         denied |= used - allowed
         db.execute("DELETE FROM galpi_discovery WHERE owner=?", (prior,))
-        for table in ("turns", "memories", "sources"):
-            db.execute(f"INSERT INTO galpi_originals SELECT id,?,? FROM {table} WHERE owner=?",
-                       (home, model, prior))
+        db.execute("""INSERT INTO galpi_originals
+            SELECT id,:home,:model FROM turns WHERE owner=:prior
+            UNION ALL SELECT id,:home,:model FROM memories WHERE owner=:prior
+            UNION ALL SELECT id,:home,:model FROM sources WHERE owner=:prior""", dict(home=home, model=model, prior=prior))
         db.execute("""INSERT INTO galpi_editions SELECT id,
             first_value(id) OVER (PARTITION BY name ORDER BY version,rowid),?
             FROM sources WHERE owner=?""", (model, prior))
@@ -152,8 +156,14 @@ def ensure(db, uid, models):
         db.execute("""UPDATE turns SET owner=?,epoch=CASE WHEN epoch=? THEN ? ELSE -1 END,
                     status=CASE WHEN status='running' THEN 'interrupted' ELSE status END WHERE owner=?""",
                    (home, valid, epoch, prior))
-        for table in ("memories", "sources", "chats", "record_vectors", "withheld"):
-            db.execute(f"UPDATE {table} SET owner=? WHERE owner=?", (home, prior))
+        for statement in (
+            "UPDATE memories SET owner=? WHERE owner=?",
+            "UPDATE sources SET owner=? WHERE owner=?",
+            "UPDATE chats SET owner=? WHERE owner=?",
+            "UPDATE record_vectors SET owner=? WHERE owner=?",
+            "UPDATE withheld SET owner=? WHERE owner=?",
+        ):
+            db.execute(statement, (home, prior))
     db.executemany("INSERT INTO galpi_discovery VALUES(?,?)", [(home, x) for x in permits-denied])
 
 
@@ -246,13 +256,16 @@ def catalog(db, owner, query):
     for term in terms:
         # FTS5 trigram has no postings for one- or two-character terms.
         if len(term)>=3:
-            body="SELECT b.source FROM idx JOIN blocks b ON b.id=idx.rowid WHERE idx MATCH ?"
+            statement = """SELECT id FROM sources WHERE owner=? AND
+                (instr(lower(name),lower(?)) OR id IN
+                (SELECT b.source FROM idx JOIN blocks b ON b.id=idx.rowid WHERE idx MATCH ?))"""
             value='"'+term.replace('"','""')+'"'
         else:
-            body="SELECT b.source FROM blocks b WHERE instr(lower(b.body),lower(?))"
+            statement = """SELECT id FROM sources WHERE owner=? AND
+                (instr(lower(name),lower(?)) OR id IN
+                (SELECT b.source FROM blocks b WHERE instr(lower(b.body),lower(?))))"""
             value=term
-        rows=db.execute(f"""SELECT id FROM sources WHERE owner=? AND
-                    (instr(lower(name),lower(?)) OR id IN ({body}))""", (owner,term,value))
+        rows=db.execute(statement, (owner,term,value))
         keys={r[0] for r in rows}
         matches=keys if matches is None else matches & keys
         if not matches:

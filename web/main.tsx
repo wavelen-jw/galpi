@@ -1,3 +1,4 @@
+import { responseNotice, StreamInterrupted, turnEvents } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Brand, WelcomeBook, Icon, Modal, Popover } from "./ui";
@@ -106,6 +107,8 @@ function App() {
   const [newProject, setNewProject] = useState<string>();
   const sidebarEpoch=useRef(0);
   const libraryEpoch=useRef(0);
+  const [searchRetry, retrySearch] = useState(0);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [found, setFound] = useState<Chat[] | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]),
     [mem, setMem] = useState<(Memory|Decision)[]>([]),
@@ -498,6 +501,7 @@ function App() {
     }).finally(() => setSigningIn(false));
   }, [token, demo, gate]);
   useEffect(() => {
+    setSearchFailed(false);
     if (!me || !query) {
       setFound(null);
       return;
@@ -507,10 +511,10 @@ function App() {
     const timer = window.setTimeout(() => {
       chats("?q=" + encodeURIComponent(query))
         .then(rows => { if (valid) setFound(rows); })
-        .catch(e => { if (valid) {setFound([]); E(String(e));} });
+        .catch(() => { if (valid) setSearchFailed(true); });
     }, 160);
     return () => { valid = false; window.clearTimeout(timer); };
-  }, [query, !!me, list]);
+  }, [query, !!me, list, searchRetry]);
 
   const visible = example || chat;
   const work=useDocuments({
@@ -586,7 +590,8 @@ function App() {
       } finally { pending=false; }
     }
     document.addEventListener("visibilitychange", resume);
-    return ()=>{valid=false;document.removeEventListener("visibilitychange",resume);};
+    window.addEventListener("online", resume);
+    return ()=>{valid=false;document.removeEventListener("visibilitychange",resume);window.removeEventListener("online",resume);};
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate]);
   const canPickSkill=work.enabled && !web && !correction && work.canPick;
   const slash=useSkillShortcuts(inputEl, canPickSkill && me && !blocked && !work.chooser ? work.auth : undefined,
@@ -678,6 +683,7 @@ function App() {
     }
     stick.current = true;
     B(true);
+    let started: string | undefined;
     P(text);
     L("");
     G("연결 중");
@@ -729,57 +735,58 @@ function App() {
         throw Error("전송할 수 없습니다 (" + res.status + "). 입력 내용과 대화 설정을 확인해 주세요.");
       }
       work.accepted();
-      const reader = res.body.getReader(),
-        dec = new TextDecoder();
-      let buf = "",
-        proposal: WorkingEdit | undefined,
-        doneSeen = false;
-      while (true) {
-        const v = await reader.read();
-        if (v.done) break;
-        buf += dec.decode(v.value, { stream: true });
-        let p;
-        while ((p = buf.indexOf("\n\n")) >= 0) {
-          const frame = buf.slice(0, p);
-          buf = buf.slice(p + 2);
-          if (!frame.startsWith("data: ")) continue;
-          const e = JSON.parse(frame.slice(6));
-          if (e.type === "start") {
-            R(e.value);
-            G("응답 중");
-          }
-          if (e.type === "tool") G(e.value==="writing_method" ? "작성법 확인 중" : "도구 · " + e.value);
-          if (e.type === "phase" && e.value === "policy_content") G("기획보고서 · 1/2 논리 구성과 초안 작성 중");
-          if (e.type === "phase" && e.value === "policy_format") G("기획보고서 · 2/2 구성과 서식 정리 중");
-          if (e.type === "retry") {
-            L(e.value);
-            G("출력 한도에 도달해 답변을 다시 생성 중");
-          }
-          if (e.type === "delta") {
-            G("응답 중");
-            L((old) => old + e.value);
-          }
-          if (e.type === "done") {
-            doneSeen = true;
-            if (e.value.documentProposal) proposal={turn:e.value.turn,target:e.value.documentProposal};
-            if (e.value.status === "incomplete" && e.value.receipts?.some((r:{operation?:string})=>r.operation==="policy_format"))
-              E("구성과 서식 정리를 완료하지 못했습니다. 1차 원고를 유지했습니다.");
-            else if (e.value.error) E(e.value.error==="editor_changed" || edit.context?.mode==="form" || edit.context?.mode==="working"
-                ? explain(Error(e.value.error)):e.value.error);
-          }
+      let proposal: WorkingEdit | undefined;
+      for await (const e of turnEvents(res.body)) {
+        if (e.type === "start") {
+          started = e.value;
+          R(e.value);
+          G("응답 중");
+        }
+        if (e.type === "tool") G(e.value==="writing_method" ? "작성법 확인 중" : "도구 · " + e.value);
+        if (e.type === "phase" && e.value === "policy_content") G("기획보고서 · 1/2 논리 구성과 초안 작성 중");
+        if (e.type === "phase" && e.value === "policy_format") G("기획보고서 · 2/2 구성과 서식 정리 중");
+        if (e.type === "retry") {
+          L(e.value);
+          G("출력 한도에 도달해 답변을 다시 생성 중");
+        }
+        if (e.type === "delta") {
+          G("응답 중");
+          L((old) => old + e.value);
+        }
+        if (e.type === "done") {
+          if (e.value.documentProposal) proposal={turn:e.value.turn,target:e.value.documentProposal};
+          if (e.value.status === "incomplete" && e.value.receipts?.some((r:{operation?:string})=>r.operation==="policy_format"))
+            E("구성과 서식 정리를 완료하지 못했습니다. 1차 원고를 유지했습니다.");
+          else if (e.value.error) E(/^(editor_|form_)/.test(e.value.error)
+            ? explain(Error(e.value.error)) : responseNotice(e.value.error));
         }
       }
-      if (!doneSeen) throw Error("스트림이 끊겼습니다");
       const latest=await load(id!);
       // A delayed sidebar must not interfere with the current editor proposal.
       void syncList().catch(()=>setListState("failed"));
       try { await refresh(); } catch { E("대화는 저장됐지만 자료를 새로 불러오지 못했습니다."); }
       await work.afterSend(edit,latest.turns.at(-1),proposal);
     } catch (e) {
-      E(work.attached?explain(e):String(e));
+      const interrupted = e instanceof StreamInterrupted;
+      E(interrupted ? "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
+        : e instanceof TypeError && !navigator.onLine ? "인터넷 연결을 확인하고 대화 기록을 다시 열어 주세요."
+        : work.attached ? explain(e) : String(e));
       if (id) {
         try {
-          setChat(await req("/chats/" + id));
+          const restored: Chat = await req("/chats/" + id);
+          setChat(restored);
+          if (interrupted && started && restored.head === started) {
+            const last = restored.turns.at(-1);
+            if (last?.id === started && last.status === "completed") {
+              E("연결이 끊겨 서버에 저장된 답변을 불러왔습니다.");
+              I(current => current === text ? "" : current);
+              select([]);
+              setTarget(null);
+              void syncList().catch(()=>setListState("failed"));
+            } else if (last?.status === "running") {
+              E("서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
+            }
+          }
         } catch { /* Keep the last visible conversation and the original error. */ }
       }
     } finally {
@@ -1293,7 +1300,8 @@ function App() {
             aria-label="대화 검색" placeholder="제목이나 대화 내용 검색" autoComplete="off"
             onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&found?.length&&!blocked)openChat(found[0]);}}/>
         </label>
-        <p role="status">{query?found?found.length?"검색 결과 "+found.length+"건":"일치하는 대화가 없습니다.":"검색 중…":"최근 대화"}</p>
+        {query && searchFailed ? <p role="alert">대화를 검색하지 못했습니다. 연결 상태를 확인하세요. <button onClick={()=>retrySearch(n=>n+1)}>다시 검색</button></p>
+          : <p role="status">{query?found?found.length?"검색 결과 "+found.length+"건":"일치하는 대화가 없습니다.":"검색 중…":"최근 대화"}</p>}
         {(query?found??[]:[...list].sort((a,b)=>(b.updated??0)-(a.updated??0))).map(c=>
           <button key={c.id} disabled={blocked} className="chat-row" onClick={()=>openChat(c)}>
             <Icon name="chat" size={17}/><span>{c.title}</span>

@@ -13,7 +13,7 @@ from .extraction import extract
 from .store import uid, now, dump, digest
 
 
-from .embeddings import E5, batch_size, contract, encode, encoder
+from .embeddings import E5, EmbeddingError, batch_size, contract, encode, encoder
 
 DEFAULT_UPLOAD_LIMIT = 16_000_000
 
@@ -38,7 +38,12 @@ def document_vectors(name, bodies):
     if not with_name or with_name[0] is None:
         return with_name
     plain = embed(bodies, "passage")
-    return [np.concatenate((a, b)).tobytes() for a, b in zip(with_name, plain)]
+    vectors = []
+    for a, b in zip(with_name, plain, strict=True):
+        if a is None or b is None:
+            raise EmbeddingError("missing_document_vector")
+        vectors.append(np.concatenate((a, b)).tobytes())
+    return vectors
 
 
 def structured(name, data):
@@ -218,7 +223,7 @@ def parsed_blocks(name, data):
 
 
 def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
-           upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval=0, defer_vectors=False):
+           upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False):
     if not name or len(name) > 200 or any(c in name for c in "/\\\0\r\n"):
         raise ValueError("invalid_filename")
     if len(data) > upload_limit:
@@ -387,6 +392,8 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
         if check:
             check()
         q = embed([query], "query")[0]
+        if q is None:
+            raise EmbeddingError("missing_query_vector")
         vecs = db.execute(
             "select b.id,b.vec from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1 and b.vec_contract=? and length(b.vec)=?"
             + clause,
@@ -400,7 +407,7 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
                 body_scores.append((float(views[1] @ q), k))
         add([(k,) for score, k in sorted(scores, reverse=True)[:60]])
         body_order = [k for score, k in sorted(body_scores, reverse=True)[:60]]
-    primary = sorted(candidates, key=candidates.get, reverse=True)
+    primary = sorted(candidates, key=candidates.__getitem__, reverse=True)
     # An exact phrase may be a short source lookup. Retain the hybrid ordering of ties.
     if len(words) > 1 and primary:
         exact = {
@@ -485,7 +492,7 @@ def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, seman
     scores = {
         key: sum(w in text.casefold() for w in words) for key, text in bodies.items()
     }
-    lexical = sorted((k for k, v in scores.items() if v), key=scores.get, reverse=True)
+    lexical = sorted((k for k, v in scores.items() if v), key=scores.__getitem__, reverse=True)
     fusion = {k: 1 / (20 + i) for i, k in enumerate(lexical)}
     vectors = {}
     if dense and encoder():
@@ -499,14 +506,14 @@ def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, seman
         similarities = {k: float(v @ q) for k, v in vectors.items()}
         ordered = sorted((k for k in similarities
                           if semantic_floor is None or similarities[k] >= semantic_floor),
-                         key=similarities.get, reverse=True)
+                         key=similarities.__getitem__, reverse=True)
         for i, k in enumerate(ordered[:20]):
             fusion[k] = fusion.get(k, 0) + 1 / (20 + i)
     index = {
         r["id"]: (r if r["id"] in vectors else dict(r, index_status="lexical_only"))
         for r in rows
     }
-    return [index[k] for k in sorted(fusion, key=fusion.get, reverse=True)]
+    return [index[k] for k in sorted(fusion, key=fusion.__getitem__, reverse=True)]
 
 
 def model_passage(row, *, legacy_tables=None, preview=None, rich=True):

@@ -90,7 +90,7 @@ class Library(Sources):
                 else:
                     b.pop("title", None)
                     b.update(edition=doc["edition"], attached_now=doc["attached_now"])
-                if not preview:
+                if width is None:
                     return b
                 if b.get("marks") and limits(b) > max_bytes:
                     del b["marks"]
@@ -206,7 +206,7 @@ class Library(Sources):
                 break
             source = chosen["id"]
             seen.add(source)
-            item = dict(source=source, at=timestamp(chosen["created"]))
+            item: dict = dict(source=source, at=timestamp(chosen["created"]))
             if self._marked(db, chosen):
                 item["user_marked_correction"] = True
             steps.append(item)
@@ -273,7 +273,7 @@ class Library(Sources):
 
     def _card(self, name, rec, *, full=False):
         source = f"G.{name}.{rec.key}.{rec.fingerprint}"
-        item = dict(rec.metadata(), source=source,
+        item: dict = dict(rec.metadata(), source=source,
                     ref=self.cite(source, "passage", rec.title))
         if full or len(rec.body) <= 900:
             item["body"] = rec.body
@@ -514,7 +514,7 @@ class Library(Sources):
                     hit["same_section"] = rows
 
     def _turn_card(self, db, row, relation, branch):
-        card = dict(relation=relation, source=row["id"],
+        card: dict = dict(relation=relation, source=row["id"],
                     **self._turn_info(db, row["id"], branch))
         # Include the author's exact words. Later does not imply applicable or adopted.
         from chatnext.history import segments
@@ -657,7 +657,7 @@ class Library(Sources):
         rows = self.tool("read", args, dense=False, check=check)
         while rows:
             pos = start+len(rows)
-            value = dict(source=raw, edition=doc["version"], start=start, blocks=total, passages=rows)
+            value: dict = dict(source=raw, edition=doc["version"], start=start, blocks=total, passages=rows)
             if pos <= total:
                 value["next_read"] = dict(source=raw, start=pos, count=min(count, total-pos+1))
             if limits(value) <= 125_000:

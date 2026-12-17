@@ -132,7 +132,7 @@ SUGGEST = schema(
 )
 
 
-def solar_nullable_search_source(provider, store, owner, row, target, args, *, scoped_memory=False):
+def solar_nullable_search_source(provider, store, owner, row, target, args: dict, *, scoped_memory=False) -> dict | None:
     """Adapt one unscoped Solar Chat Completions argument without changing the stored tool call."""
     profile = getattr(provider, "profile", None)
     if (
@@ -261,6 +261,8 @@ class Evidence:
                     bounds = None
                     if source and "@" in source:
                         doc, section = scoped_source(db, self.owner, source)
+                        if section is None:
+                            raise ValueError("unknown_section")
                         source = doc["id"]
                         bounds = (section["start"], section["end"])
                     top = 16
@@ -362,6 +364,8 @@ class Evidence:
                 from .sections import scoped_source
 
                 doc, section = scoped_source(db, self.owner, source)
+                if section is None:
+                    raise ValueError("unknown_section")
                 # Section reads use positions relative to the selected range.
                 first = section["start"] + args["start"] - 1
                 count = min(args["count"], section["end"] - first + 1)
@@ -431,17 +435,14 @@ class Luna:
             )
             async with stream:
                 async for e in stream:
-                    if e.type in {
-                        "response.output_text.delta",
-                        "response.refusal.delta",
-                    }:
+                    if e.type == "response.output_text.delta" or e.type == "response.refusal.delta":
                         yield "delta", e.delta
                     elif e.type == "response.output_item.added" and e.item.type in {
                         "web_search_call",
                         "mcp_call",
                     }:
                         yield "tool", e.item.type
-                    elif e.type in {"response.completed", "response.incomplete"}:
+                    elif e.type == "response.completed" or e.type == "response.incomplete":
                         yield (
                             "response",
                             original(e.response)

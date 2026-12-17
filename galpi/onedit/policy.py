@@ -1,4 +1,8 @@
 """Short-lived, per-browser capabilities for the opted-in editor."""
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from .forms import Scan
+
 import hmac
 import json
 import re
@@ -33,11 +37,11 @@ def check(ok, reason="editor_denied", status=403):
     if not ok:
         raise HTTPException(status, reason)
 
-def ident(v):
+def ident(v) -> str:
     check(type(v) is str and re.fullmatch(r'[a-zA-Z0-9_:.-]{1,128}', v), 'editor_id', 422)
     return v
 
-def sha(v):
+def sha(v) -> str:
     check(type(v) is str and re.fullmatch('[0-9a-f]{64}', v), "editor_hash", 422)
     return v
 
@@ -49,11 +53,11 @@ def matches(supplied, expected):
     return bool(expected and type(supplied) is str and supplied.isascii()
                 and hmac.compare_digest(digest(supplied.encode()), expected))
 
-def exact(d, keys):
+def exact(d, keys) -> dict:
     check(type(d) is dict and set(d)==set(keys.split()), "editor_shape",422)
     return d
 
-def binding(v):
+def binding(v) -> dict:
     exact(v,'documentId documentInstanceId workingCopyId mutationRevision hostVersion')
     for k, item in v.items():
         if k == 'mutationRevision':
@@ -103,7 +107,7 @@ class Session:
     edit: dict | None = None
     targeting: dict | None = None
     permissions: tuple = SCOPES
-    form: object | None = None  # One short-lived form scan; never a document store.
+    form: 'Scan | None' = None  # One short-lived form scan; never a document store.
     cell_ranges: bool = False
     layout_review: bool = False
     operations: dict = field(default_factory=dict)
@@ -164,7 +168,9 @@ class Session:
             self.same(b)
             if method in WRITE.values():
                 permit=self.permit
-                check(permit and permit['until']>ms() and permit['remaining']>0
+                if not permit:
+                    raise HTTPException(403, 'editor_denied')
+                check(permit['until']>ms() and permit['remaining']>0
                       and permit['operation']==data.get('operation') and permit['method']==method
                       and permit.get('destination')==data.get('destination'))
                 if method=='openDocument':
@@ -179,13 +185,15 @@ class Session:
                     from .working import require_head
                     require_head(db,self,permit['working'])
                 if permit.get('form'):
-                    check(self.form and self.form.scan_id==permit['form'])
+                    if self.form is None or self.form.scan_id != permit['form']:
+                        raise HTTPException(403, 'editor_denied')
                     self.form.require_turn(db,self)
                 if method=='applyProposal':
                     from . import checkpoints
                     checkpoints.guard(db, self)
                 else:
-                    check(self.draft and self.draft['destination']==permit['destination'])
+                    if not self.draft or self.draft['destination'] != permit['destination']:
+                        raise HTTPException(403, 'editor_denied')
                     if self.draft.get("head"):
                         from . import checkpoints
                         checkpoints.restore_check(db,self,self.draft)
@@ -210,7 +218,9 @@ class Session:
                       and {k:v for k,v in r.items() if k!='proof'}==self.receipt['claims'])
                 row=record(db,self.owner,r['newVersion'])
                 captured=binding(r['binding'])
-                check(row['hash']==r['sha256'] and self.active and
+                if not self.active:
+                    raise HTTPException(403, 'editor_denied')
+                check(row['hash']==r['sha256'] and
                       captured['documentInstanceId']==b['documentInstanceId'] and
                       edition(captured)==edition(b) and captured['mutationRevision']<=b['mutationRevision'])
                 self.active.update(source=row['id'],name=row['name'],base=row['id'])
@@ -226,11 +236,14 @@ class Session:
                 self.observed.clear()
             elif method in ('listTargets','pinTarget','previewFormEdits'):
                 grant=self.targeting
-                check(grant and grant['until']>ms() and grant['method']==method
+                if not grant:
+                    raise HTTPException(403, 'editor_denied')
+                check(grant['until']>ms() and grant['method']==method
                       and grant['binding']==b and grant['query']==data.get('targetRequest'))
                 self.targeting=None
                 if grant.get('form'):
-                    check(self.form and FORM_SCOPE in self.permissions)
+                    if self.form is None or FORM_SCOPE not in self.permissions:
+                        raise HTTPException(403, "editor_denied")
                     self.form.authorized(db,self,method,grant['query'])
                     return  # Only a regular listTargets window enables pinTarget.
             elif method=='prepareDocument':
@@ -245,7 +258,7 @@ class Policy:
     def __init__(self, config, store):
         self.config, self.store = config, store
         self.release,self.assets=config.assets()
-        self.sessions={}
+        self.sessions: dict[str, Session] = {}
 
     def prune(self):
         for k,s in list(self.sessions.items()):
@@ -275,7 +288,8 @@ class Policy:
     def get(self, db, sid, owner):
         self.prune()
         s=self.sessions.get(ident(sid))
-        check(s and s.owner==owner,'editor_session')
+        if s is None or s.owner != owner:
+            raise HTTPException(403, 'editor_session')
         validate_access(db,s)
         return s
 
@@ -295,7 +309,8 @@ class Policy:
     def admit(self, ticket, cookie):
         self.prune()
         s=next((s for s in self.sessions.values() if matches(ticket,s.ticket)),None)
-        check(s)
+        if s is None:
+            raise HTTPException(403, 'editor_denied')
         with self.store.db() as db:
             validate_access(db,s)
         key=cookie if self.has_asset_grant(cookie) else secrets.token_urlsafe(32)
@@ -305,9 +320,13 @@ class Policy:
 
     def authorize(self, data, cookie):
         try:
+            if not isinstance(data, dict):
+                return False
             self.prune()
             s=self.sessions.get(ident(data.get('sessionId')))
-            check(s and matches(cookie,s.cookie) and matches(data.get('sessionProof'),s.proof)
+            if s is None:
+                return False
+            check(matches(cookie,s.cookie) and matches(data.get('sessionProof'),s.proof)
                   and all(data.get(k)==v for k,v in WIRE.items()) and data.get('origin')==self.config.host)
             with self.store.db() as db:
                 validate_access(db,s)

@@ -176,7 +176,10 @@ def _xml(z, path):
 
 
 def _number(path):
-    return int(re.search(r'(\d+)\.xml$', path).group(1))
+    match = re.search(r'(\d+)\.xml$', path)
+    if match is None:
+        raise ValueError('invalid_section_path')
+    return int(match.group(1))
 
 
 def _office(data, ext, blocks):
@@ -633,12 +636,13 @@ def _legacy_hwp(data, blocks):
 
 
 def _pdf(data, blocks):
-    if not shutil.which('pdftotext') or not shutil.which('prlimit'):
+    reader, limit = shutil.which('pdftotext'), shutil.which('prlimit')
+    if not reader or not limit:
         raise ValueError('pdf_reader_unavailable')
     with tempfile.TemporaryFile() as out:
         result = subprocess.run(
-            ['prlimit', '--as=536870912', '--fsize=16000000', '--cpu=12', '--',
-             'pdftotext', '-layout', '-enc', 'UTF-8', '-', '-'],
+            [limit, '--as=536870912', '--fsize=16000000', '--cpu=12', '--',
+             reader, '-layout', '-enc', 'UTF-8', '-', '-'],
             input=data, stdout=out, stderr=subprocess.DEVNULL, timeout=15, check=False)
         if result.returncode:
             raise ValueError('pdf_conversion_failed')

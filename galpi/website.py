@@ -287,6 +287,8 @@ class Site:
             raise HTTPException(400) from None
         peer = req.client.host if req.client else "local"
         action = req.url.path.rsplit("/", 1)[-1]
+        if self.accounts is None:
+            raise HTTPException(404)
         body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
         response = JSONResponse(body, status_code=201 if action == "register" else 200)
         if session:
@@ -332,11 +334,13 @@ def create_site(*, bindings=None, skills=()):
     """Load the pinned preview under its own namespace, with its original static tree."""
     legacy = Path(os.environ["GALPI_PREVIEW_DIR"]).resolve(strict=True)
     spec = importlib.util.spec_from_file_location("_chatnext_preview", legacy / "chatnext/__init__.py")
+    if spec is None or spec.loader is None:
+        raise ValueError("invalid_preview_module")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    from _chatnext_preview import api
-    from _chatnext_preview.preview import ConversationArchive
+    api = importlib.import_module(".api", spec.name)
+    ConversationArchive = importlib.import_module(".preview", spec.name).ConversationArchive
     if not os.getenv("CHATNEXT_PREVIEW_EXAMPLES") or not os.getenv("CHATNEXT_DATA") or not Config.configured():
         raise ValueError("missing_site_configuration")
     # The legacy application only serves the archive and static pages here.
@@ -352,7 +356,7 @@ def create_site(*, bindings=None, skills=()):
     try:
         root = Path(os.environ["GALPI_WORK_DATA"])
         if bindings is None:
-            from _chatnext_preview import web_models
+            web_models = importlib.import_module(".web_models", spec.name)
             work = private(root, Luna(), web_models.mini(), skills=skills)
         else:
             work = private_models(root, bindings, skills=skills)

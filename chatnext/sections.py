@@ -110,7 +110,7 @@ def outline(name, blocks):
     for idx, (level, title, confidence, proof) in sorted(entries.items()):
         while stack and stack[-1]["level"] >= level:
             stack.pop()["end"] = idx
-        item = dict(
+        item: dict = dict(
             start=idx + 1,
             end=len(blocks),
             level=level,

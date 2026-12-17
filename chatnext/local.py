@@ -102,7 +102,7 @@ class Local:
                 async for e in s:
                     if e.type == "response.output_text.delta":
                         yield "delta", e.delta
-                    elif e.type in {"response.completed", "response.incomplete"}:
+                    elif e.type == "response.completed" or e.type == "response.incomplete":
                         yield "response", original(e.response)
                     elif e.type in {"error", "response.failed"}:
                         raise ValueError("local_provider_error")
@@ -195,7 +195,7 @@ def usage(value):
 
 
 def chat_messages(items):
-    messages = [{"role": "system", "content": GUIDE}]
+    messages: list[dict] = [{"role": "system", "content": GUIDE}]
     for i in items:
         kind = i.get("type")
         if kind == "function_call":

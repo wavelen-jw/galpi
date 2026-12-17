@@ -94,7 +94,7 @@ class HistoryIndex:
                     self._document(job[0],job[1])
                 elif job:
                     self._warm(*job)
-                else:
+                elif backlog is not None:
                     next(backlog)
             except StopIteration:
                 backlog = None

@@ -145,6 +145,7 @@ class Access:
 
 
 class Sources(Evidence):
+    policy_id: str
     """Use the same answer visibility policy for lookup as for direct replay."""
 
     def cite(self, source, location, title):
@@ -261,7 +262,7 @@ class Sources(Evidence):
                 raise PermissionError("use_read_for_memory_id")
         index = getattr(self.store, "history_index", None)
         priority = index and dense and name == "search" and args.get("query")
-        with index.foreground(check) if priority else nullcontext():
+        with index.foreground(check) if index is not None and priority else nullcontext():
             value = super().tool(name, args, dense=dense, check=check)
         if name == "search" and args.get("collection") == "memory":
             # A search hit previously dropped kind, scope and time. Preserve each

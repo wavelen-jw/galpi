@@ -180,6 +180,8 @@ def _completed_lookup(items):
 
 
 class Run(engine.Run):
+    access: Access
+    evidence: Library
     refill = staticmethod(refill)
     fit = staticmethod(fit)
 
@@ -233,8 +235,8 @@ class Run(engine.Run):
         if self.form:
             # Incomplete structured results never become chat text or editable suggestions.
             emit = self.emit
-            async def progress(event, value):
-                if event == "done" and self.form["mode"] == "working" and value["status"] == "completed":
+            async def progress(event, value) -> None:
+                if event == "done" and self.form and self.form["mode"] == "working" and value["status"] == "completed":
                     value = dict(value, documentProposal=self.form["_ticket"].get("target"))
                 if event != "delta":
                     await emit(event, value)
@@ -317,7 +319,7 @@ class Run(engine.Run):
                 or self.receipts[-1]["first_delta_seconds"] is not None):
             return result
         profile = getattr(self.provider, "profile", None)
-        if (getattr(profile, "model", None) != "thinkingmachines/inkling-2-small"
+        if (profile is None or getattr(profile, "model", None) != "thinkingmachines/inkling-2-small"
                 or profile.platform != "OpenRouter" or profile.route != "cloudflare"
                 or result.get("model") not in {profile.model, profile.version}
                 or str(result.get("provider")).casefold() != "cloudflare"):
@@ -347,7 +349,7 @@ class Run(engine.Run):
         if not (self.drafting or buffer):
             return await super().attempt(*args, **kwargs)
         send = self.emit
-        async def progress(event, data):
+        async def progress(event, data) -> None:
             if event != "delta":
                 await send(event, data)
         self.emit = progress
@@ -436,8 +438,10 @@ class Run(engine.Run):
             try:
                 if self.form:
                     checkpoints.guard(db, self.form["_session"])
-                else:
+                elif context is not None:
                     context["_check_selection"](db)
+                else:
+                    raise PermissionError("editor_changed")
             except HTTPException:
                 raise PermissionError("editor_changed") from None
         if hasattr(self.store, "correction_at_start"):
@@ -507,7 +511,7 @@ class Run(engine.Run):
                 receipt["documentMode"] = document
             if mode:
                 receipt["writingMode"] = mode
-            if document == "compose":
+            if document == "compose" and context is not None:
                 from .onedit.context import REPORT_STYLE
                 if context.get("style") == REPORT_STYLE:
                     receipt["presentation"] = REPORT_STYLE
@@ -527,7 +531,8 @@ class Run(engine.Run):
                     result = finish(self.form,self.answer)
                 else:
                     result = finalize(self.form, self.turn, self.answer, self.evidence.refs)
-                if result is None:
+                if not isinstance(result, str):
+                    result = ""
                     self.status = "incomplete"
                     self.error = "editor_unknown_target" if self.form['mode']=='working' else "form_invalid_answer"
                 self.answer = result or ""

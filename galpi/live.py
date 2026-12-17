@@ -48,7 +48,7 @@ class LiveSource:
             if self._tools:
                 result = asyncio.run(read_tool(self._url, self._tools[operation], arguments,
                                                auth_headers=self._headers, transport=self._transport))
-                if result.get("isError"):
+                if not isinstance(result, dict) or result.get("isError"):
                     raise ValueError
                 data = result.get("structuredContent")
                 if data is None:

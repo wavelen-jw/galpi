@@ -91,7 +91,7 @@ class Packet:
             lines.append(line)
         notes = []
         for k,n in self.notes.items():
-            item = dict(id=k, kind=n.kind, body=n.body, mode="daily" if n.daily else "protected")
+            item: dict = dict(id=k, kind=n.kind, body=n.body, mode="daily" if n.daily else "protected")
             if n.daily:
                 item["threads"] = sorted({threads.setdefault(root,len(threads)+1) for _,root,_,_ in n.origins})
             notes.append(item)

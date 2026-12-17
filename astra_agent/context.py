@@ -141,7 +141,7 @@ def _cited_numbers(answer, available):
     return numbers
 
 
-def _draft_sources(db, row, evidence, *, maximum=30):
+def _draft_sources(db, row, evidence, *, maximum: int | None=30):
     """Address only real cited blocks. A citation is a link, not proof of a claim."""
     refs = json.loads(row["refs"])
     numbers = _cited_numbers(row["answer"], len(refs))
@@ -281,7 +281,7 @@ def excerpt(frame, side, width=350):
     stop = text.rfind("\n", 1, width+1)
     if stop < 1:
         stop = min(width, len(text))
-    info = dict(field=side, chars=length, omitted=[stop,length])
+    info: dict = dict(field=side, chars=length, omitted=[stop,length])
     if frame.addressable:
         info.update(original=frame.source, read_from=f"{frame.source}@{side}:{stop}-{min(length,stop+900)}")
     frame.shortened[side] = info

@@ -45,23 +45,25 @@ async def read_tool(endpoint, name, arguments, *, transport=None, auth_headers=N
                     else [json.loads(text)]
                 )
                 for v in values:
-                    if v.get("id") == payload["id"] and "result" in v:
+                    if isinstance(v, dict) and v.get("id") == payload["id"] and "result" in v:
                         return v["result"]
                 raise ValueError("mcp_remote_error")
 
-        hello = await rpc(
-            dict(
-                id=1,
-                method="initialize",
-                params=dict(
-                    protocolVersion="2025-03-26",
-                    capabilities={},
-                    clientInfo=dict(name="chat-next", version="0.1"),
-                ),
-            )
-        )
-        headers["Mcp-Protocol-Version"] = hello["protocolVersion"]
         try:
+            hello = await rpc(
+                dict(
+                    id=1,
+                    method="initialize",
+                    params=dict(
+                        protocolVersion="2025-03-26",
+                        capabilities={},
+                        clientInfo=dict(name="chat-next", version="0.1"),
+                    ),
+                )
+            )
+            if not isinstance(hello, dict) or not isinstance(hello.get("protocolVersion"), str):
+                raise ValueError("mcp_remote_error")
+            headers["Mcp-Protocol-Version"] = hello["protocolVersion"]
             await rpc(dict(method="notifications/initialized"))
             return await rpc(
                 dict(

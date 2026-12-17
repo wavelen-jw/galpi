@@ -50,6 +50,8 @@ CREATE INDEX IF NOT EXISTS turn_owner ON turns(owner,epoch);
 
 
 class Store:
+    live_sources: tuple
+
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -211,12 +213,14 @@ class Store:
                 for source, h in expired:
                     db.execute("delete from blocks where source=?", (source,))
                     db.execute("delete from sources where id=?", (source,))
-                for table, col in [("turns", "created"), ("memories", "updated")]:
-                    sql = f"select id from {table} where owner=? and {col}<?"
+                for is_turn, sql, remove in (
+                    (True, "select id from turns where owner=? and created<?", "delete from turns where id=?"),
+                    (False, "select id from memories where owner=? and updated<?", "delete from memories where id=?"),
+                ):
                     ids = [r[0] for r in db.execute(sql, (owner, cutoff))]
                     if ids:
                         changes = True
-                    if table == "turns":
+                    if is_turn:
                         db.executemany(
                             "delete from items where turn=?", [(i,) for i in ids]
                         )
@@ -224,9 +228,7 @@ class Store:
                             "update chats set head=null,title='새 대화' where head=?",
                             [(i,) for i in ids],
                         )
-                    db.executemany(
-                        f"delete from {table} where id=?", [(i,) for i in ids]
-                    )
+                    db.executemany(remove, [(i,) for i in ids])
                 if changes:
                     self.invalidate(db, owner)
         # Serialize file collection with immutable-version creation.

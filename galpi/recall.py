@@ -90,7 +90,7 @@ def _timeline(ev, db, words, past, choices, current):
             path = [a for a,b in takewhile(lambda pair: pair[0]==pair[1], zip(path,chain))]
     if not path:
         return [], None
-    anchor = max(reversed(path), key=scores.get) if best else path[0]
+    anchor = max(reversed(path), key=scores.__getitem__) if best else path[0]
     return [rows[k] for k in path], anchor
 
 
@@ -103,7 +103,7 @@ def _turn(ev, db, key, field, words, width=900):
     begin = max(0,min(len(text)-width,offset-120))
     end = min(len(text),begin+width)
     label = "사용자 원문" if field=="question" else "이전 답변"
-    rec = dict(turn=key, at=timestamp(r["created"]), role="user" if field=="question" else "assistant_draft",
+    rec: dict = dict(turn=key, at=timestamp(r["created"]), role="user" if field=="question" else "assistant_draft",
                excerpt=text[begin:end], _address=(key,f"{field}:{begin}-{end}",label))
     if temporary(r["question"]):
         rec["applies_to"] = "original_request_only"
@@ -155,7 +155,7 @@ def _files(ev, db, words, path, selected, history):
                           dense=False, include_structure=True)
         if not rows:
             rows = excerpt(db,key,1,2,model_view=True)
-        data = dict(source=key,title=file["name"],version=file["version"],
+        data: dict = dict(source=key,title=file["name"],version=file["version"],
                     linked=key in linked,confirmed_applied=key in confirmed,latest_available=newest[file["series"] or file["name"]]==key)
         data["passages"] = []
         for b in rows[:2]:

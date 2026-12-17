@@ -5,11 +5,11 @@ import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Literal, TypeAlias
+from typing import Annotated
 from fastapi import FastAPI, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle
 from .store import Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import MAX_UPLOAD
@@ -17,55 +17,9 @@ from .runtime import Luna, generate
 from .preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, Preview
 
 
-class Send(BaseModel):
-    text: str = Field(min_length=1, max_length=200000)
-    parent: str | None = None
-    files: list[str] = Field(default_factory=list)
-    approve: bool = False
-    history: bool = False
-    web: bool = False
-    correction: bool = False
-    workspace: str | None = Field(default=None, max_length=200)
-    target: str | None = Field(default=None, max_length=40)
-    onedit: dict | None = None
-
-
-class DirectSend(Send):
-    # The authenticated Galpi composer submits the actual selected attachments.
-    # Keep the old API contract for other clients and for the public preview.
-    text: str = Field(min_length=1)
-    use_attached: bool = Field(default=False, strict=True)
-    # The authenticated site's registry validates the id before any side effects.
-    model: str | None = Field(default=None, strict=True)
-    auto_tools: bool = Field(default=False, strict=True)
-    # Opt in per message. Legacy callers and the unauthenticated preview have no menu.
-    writing_mode: Literal["auto", "off"] | None = None
-
-
-class Fork(BaseModel):
-    before: str
-
-
-class Toggle(BaseModel):
-    enabled: bool
-
-
-class ArchiveCode(BaseModel):
-    code: str = Field(min_length=1, max_length=128)
-
-
-class Memory(BaseModel):
-    body: str = Field(min_length=1, max_length=4000)
-    scope: str = Field(max_length=200)
-    kind: Literal["preference", "fact", "method", "experience"] = "preference"
-    confirmed: bool
-    active: bool = True
-
-
 def create_app(root=None, provider=None, *, direct_chat=False):
     preview_file = os.getenv("CHATNEXT_PREVIEW_EXAMPLES")
     direct_chat = direct_chat and not preview_file
-    message_type = DirectSend if direct_chat else Send
     upload_limit = MAX_UPLOAD if direct_chat else DEFAULT_UPLOAD_LIMIT
     if preview_file and not (root or os.getenv("CHATNEXT_DATA")):
         raise ValueError("preview_requires_separate_data_directory")
@@ -128,7 +82,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             return owner
         raise HTTPException(401, "login_required")
 
-    Owner: TypeAlias = Annotated[str, Depends(identity)]
+    authenticated = Depends(identity)
     app.state.identity = identity
 
     @app.get("/api/demo")
@@ -179,10 +133,15 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 return {"ok": True}
 
+    owned_rows = {
+        "chats": "select * from chats where id=? and owner=?",
+        "turns": "select * from turns where id=? and owner=?",
+        "sources": "select * from sources where id=? and owner=?",
+        "memories": "select * from memories where id=? and owner=?",
+    }
+
     def one(db, table, id, owner):
-        r = db.execute(
-            f"select * from {table} where id=? and owner=?", (id, owner)
-        ).fetchone()
+        r = db.execute(owned_rows[table], (id, owner)).fetchone()
         if not r:
             raise HTTPException(404, "not_found")
         return r
@@ -194,7 +153,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 t.cancel()
 
     @app.get("/api/me")
-    def me(o: Owner):
+    def me(o: Annotated[str, authenticated]):
         provider = app.state.provider_for_owner(o)
         with store.db() as db:
             return dict(
@@ -208,7 +167,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 {"workspaces": app.state.work.catalog(db, o), **app.state.work.accounts.options(db, o)} if hasattr(app.state, "work") else {})
 
     @app.get("/api/embedding-index")
-    def embedding_index(o: Owner):
+    def embedding_index(o: Annotated[str, authenticated]):
         from .embeddings import EmbeddingError, encoder
         from .reindex import index_status
 
@@ -223,7 +182,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             return status | {"mode": "error", "error": str(exc)}
 
     @app.get("/api/chats")
-    def chats(o: Owner, q: str = ""):
+    def chats(o: Annotated[str, authenticated], q: str = ""):
         with store.db() as db:
             rows = db.execute(
                 "select * from chats where owner=? order by updated desc,rowid desc",
@@ -240,7 +199,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             ]
 
     @app.post("/api/chats")
-    def new(o: Owner):
+    def new(o: Annotated[str, authenticated]):
         cid = uid("C")
         with store.db() as db:
             if preview:
@@ -251,7 +210,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"id": cid}
 
     @app.get("/api/chats/{cid}")
-    def chat(cid: str, o: Owner):
+    def chat(cid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             c = one(db, "chats", cid, o)
             turns = store.history(db, o, c["head"])
@@ -265,7 +224,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             return dict(c) | {"turns": turns}
 
     @app.delete("/api/chats/{cid}")
-    async def erase_chat(cid: str, o: Owner):
+    async def erase_chat(cid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("begin immediate")
             chat = one(db, "chats", cid, o)
@@ -283,13 +242,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.get("/api/turns/{tid}")
-    def get_turn(tid: str, o: Owner):
+    def get_turn(tid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             r = one(db, "turns", tid, o)
             return {"question": r["question"], "answer": r["answer"]}
 
     @app.get("/api/turns/{tid}/references/{number}")
-    def resolve_reference(tid: str, number: int, o: Owner):
+    def resolve_reference(tid: str, number: int, o: Annotated[str, authenticated]):
         with store.db() as db:
             t = one(db, "turns", tid, o)
             epoch = db.execute("select epoch from users where id=?", (o,)).fetchone()[0]
@@ -336,7 +295,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             return r
 
     @app.post("/api/chats/{cid}/branch")
-    def branch(cid: str, f: Fork, o: Owner):
+    def branch(cid: str, f: Fork, o: Annotated[str, authenticated]):
         with store.db() as db:
             c = one(db, "chats", cid, o)
             turns = store.history(db, o, c["head"])
@@ -355,8 +314,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             )
         return {"id": id, "target": target} if target else {"id": id}
 
-    @app.post("/api/chats/{cid}/send")
-    async def send(cid: str, p: message_type, o: Owner):
+    async def send(cid: str, p: Send, o: str):
         default_provider = provider = app.state.provider_for_owner(o)
         selected = getattr(p, "model", None)
         models = getattr(app.state, "turn_models", None)
@@ -419,6 +377,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                             if automatic else p.history)
                 allowed = work.spaces(db, o, workspace, eligible and not thread_only)
             if common:
+                if work is None or not hasattr(store, "live_sources"):
+                    raise HTTPException(403, "model_unavailable")
                 masked = work.accounts.blocked(db, o, common[provider.key])
                 limited = work.accounts.blocked_live(db,o,store.live_sources,provider.key,workspace)
                 if limited.intersection(p.files) or p.target in limited:
@@ -429,7 +389,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 access = one(db, "sources", sid, o)["approved"]
                 if work:
                     work.attachment(db, sid, workspace, allowed, access is None)
-                if direct_chat and p.use_attached and access is None:
+                if direct_chat and isinstance(p, DirectSend) and p.use_attached and access is None:
                     # Only a new, unsent edition. Never override an explicit denial
                     # (0). This grant rolls back with the turn if any check fails.
                     if not thread_only:
@@ -447,6 +407,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             key = provider.key + f"/history={int(p.history)}/web={int(p.web)}"
             turn_store = store
             if selected is not None or common:
+                if models is None:
+                    raise HTTPException(403, "model_unavailable")
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
             elif work:
                 turn_store = work.view(store, db, o, p, epoch, key, workspace)
@@ -524,8 +486,17 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
+    # Register exactly one request schema. The preview cannot opt into direct uploads.
+    async def standard_send(cid: str, p: Send, o: Annotated[str, authenticated]):
+        return await send(cid, p, o)
+
+    async def direct_send(cid: str, p: DirectSend, o: Annotated[str, authenticated]):
+        return await send(cid, p, o)
+
+    app.post("/api/chats/{cid}/send", name="send")(direct_send if direct_chat else standard_send)
+
     @app.post("/api/runs/{rid}/stop")
-    async def stop(rid: str, o: Owner):
+    async def stop(rid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             one(db, "turns", rid, o)
         if rid in active:
@@ -533,7 +504,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.post("/api/files")
-    async def upload(request: Request, o: Owner):
+    async def upload(request: Request, o: Annotated[str, authenticated]):
         # Stream the raw file without multipart temporary spooling.
         from urllib.parse import unquote
 
@@ -555,7 +526,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"id": sid}
 
     @app.get("/api/files")
-    def files(o: Owner):
+    def files(o: Annotated[str, authenticated]):
         with store.db() as db:
             if hasattr(app.state, "work"):
                 rows = db.execute("""select s.*,case when f.source is null then '' else nullif(f.workspace,'') end workspace
@@ -569,7 +540,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     for r in rows]
 
     @app.put("/api/files/{sid}/permission")
-    async def permission(sid: str, p: Toggle, o: Owner):
+    async def permission(sid: str, p: Toggle, o: Annotated[str, authenticated]):
         with store.db() as db:
             one(db, "sources", sid, o)
             db.execute("update sources set approved=? where id=?", (p.enabled, sid))
@@ -581,7 +552,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.get("/api/files/{sid}/download")
-    def download(sid: str, o: Owner):
+    def download(sid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             s = one(db, "sources", sid, o)
         return FileResponse(
@@ -591,13 +562,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         )
 
     @app.get("/api/files/{sid}/passages")
-    def passages(sid: str, o: Owner, start: int = 1):
+    def passages(sid: str, o: Annotated[str, authenticated], start: int = 1):
         with store.db() as db:
             one(db, "sources", sid, o)
             return excerpt(db, sid, max(1, start), 100)
 
     @app.delete("/api/files/{sid}")
-    async def del_file(sid: str, o: Owner):
+    async def del_file(sid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             s = one(db, "sources", sid, o)
             db.execute("delete from blocks where source=?", (sid,))
@@ -610,7 +581,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.get("/api/memories")
-    def memories(o: Owner):
+    def memories(o: Annotated[str, authenticated]):
         with store.db() as db:
             if hasattr(app.state,"work"):
                 entries = [dict(r) for r in db.execute("""SELECT m.*,d.action,d.side,d.quote,
@@ -644,7 +615,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             ]
 
     @app.put("/api/personalize")
-    async def personalize(p: Toggle, o: Owner):
+    async def personalize(p: Toggle, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("update users set personalize=? where id=?", (p.enabled, o))
             if getattr(o, "destinations", None):
@@ -661,7 +632,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.put("/api/memories/{mid}")
-    async def remember(mid: str, m: Memory, o: Owner):
+    async def remember(mid: str, m: Memory, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("begin immediate")
             m_existing = mid != "new"
@@ -713,7 +684,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"id": mid}
 
     @app.delete("/api/memories/{mid}")
-    async def forget(mid: str, o: Owner):
+    async def forget(mid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("begin immediate")
             m = one(db, "memories", mid, o)

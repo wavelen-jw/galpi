@@ -1,6 +1,7 @@
 """One foreground generation with optional same-provider tool exchanges."""
 
 import asyncio
+from collections.abc import Callable
 import time
 from contextlib import aclosing
 
@@ -20,10 +21,10 @@ class Run:
     fit = staticmethod(fit)
 
     def __init__(self, store, owner, turn, params, provider, emit, *,
-                 sources=Sources, menu=available, access=Access):
+                 sources: Callable[..., Sources]=Sources, menu=available, access=Access):
         self.started = time.monotonic()
         self.deadline = self.started + TURN_SECONDS
-        self.timer = None
+        self.timer: asyncio.Timeout | None = None
         self.store, self.owner, self.turn = store, owner, turn
         self.params, self.provider, self.emit = params, provider, emit
         with store.db() as db:
@@ -42,7 +43,7 @@ class Run:
         self.tools = menu(params.web, personal, collections)
         self.access = access(self.evidence, self.row, params, provider, self.guard,
                              self.deadline - ANSWER_RESERVE_SECONDS)
-        self.receipts = []
+        self.receipts: list[dict] = []
         self.answer, self.status, self.error = "", "failed", None
         self.remaining = 500000
         guide = getattr(provider, "instructions", GUIDE)
@@ -84,25 +85,21 @@ class Run:
             raise ValueError("media_input_count_unavailable")
         return estimate
 
-    async def attempt(self, items, final, cap, count, *, text_recovery=False, replace_partial=False,
-                      omit_tools=False):
-        if omit_tools and (not final or text_recovery or replace_partial):
-            raise ValueError("invalid_terminal_attempt")
-        with self.store.db() as db:
-            self.guard(db)
-        start = time.monotonic()
+    async def consume_stream(self, events, replace_partial):
+        """Keep replacement text private until the complete response passes the run guard."""
         result = first = None
         replacement = []
-        tools = [] if omit_tools else self.request_tools(items)
-        events = (self.provider.recover_tool_only(items, cap) if text_recovery else
-                  self.provider.stream(items, tools, final, cap))
         async with aclosing(events) as stream:
             async for event, value in stream:
                 if result is not None:
                     raise RuntimeError("events_after_end")
                 if event == "response":
+                    if not isinstance(value, dict):
+                        raise RuntimeError("invalid_response")
                     result = value
                 elif event == "delta":
+                    if not isinstance(value, str):
+                        raise RuntimeError("invalid_text_delta")
                     if first is None:
                         first = round(time.monotonic() - self.started, 3)
                     if replace_partial:
@@ -114,6 +111,19 @@ class Run:
                     await self.emit("tool", value)
         if result is None:
             raise RuntimeError("stream_interrupted")
+        return result, first, replacement
+
+    async def attempt(self, items, final, cap, count, *, text_recovery=False, replace_partial=False,
+                      omit_tools=False):
+        if omit_tools and (not final or text_recovery or replace_partial):
+            raise ValueError("invalid_terminal_attempt")
+        with self.store.db() as db:
+            self.guard(db)
+        start = time.monotonic()
+        tools = [] if omit_tools else self.request_tools(items)
+        events = (self.provider.recover_tool_only(items, cap) if text_recovery else
+                  self.provider.stream(items, tools, final, cap))
+        result, first, replacement = await self.consume_stream(events, replace_partial)
         usage = result.get("usage") or {}
         self.remaining -= usage.get("total_tokens") or (count + cap)
         self.receipts.append(dict(
@@ -164,7 +174,10 @@ class Run:
                     or not self.timer or self.timer.expired() or now >= self.deadline):
                 return None
             extra = now - self.started
-            self.timer.reschedule(self.timer.when() + extra)
+            scheduled = self.timer.when()
+            if scheduled is None:
+                return None
+            self.timer.reschedule(scheduled + extra)
             self.deadline += extra
             last["recovery_extension_seconds"] = round(extra, 3)
         return larger, size
@@ -412,7 +425,7 @@ class Run:
                                      seconds=round(time.monotonic()-self.started, 3), receipts=self.receipts))
 
 
-async def generate(store, owner, turn, params, provider, emit, *, run_factory=Run):
+async def generate(store, owner, turn, params, provider, emit, *, run_factory: Callable[..., Run]=Run):
     run = run_factory(store, owner, turn, params, provider, emit)
     try:
         async with asyncio.timeout(TURN_SECONDS) as run.timer:

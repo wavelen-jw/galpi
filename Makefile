@@ -44,7 +44,7 @@ test-e2e:
 security:
 	mkdir -p $(TOOLS)
 	$(QA)/bandit -r galpi astra_agent chatnext scripts -x /tests/ -f json -o $(TOOLS)/bandit.json --exit-zero
-	$(PY) -c "import json; d=json.load(open('$(TOOLS)/bandit.json')); assert not d['errors'] and not any(r['issue_severity']=='HIGH' for r in d['results'])"
+	$(PY) scripts/bandit_check.py
 	$(SEM) scan --no-git-ignore --disable-version-check --metrics=off --error --config ci/semgrep.yml --json -o $(TOOLS)/semgrep.json galpi chatnext astra_agent scripts web
 	gitleaks git --config .gitleaks.toml --no-banner --redact=100 .
 	$(QA)/pip-audit --disable-pip --no-deps -r requirements.lock -f json -o $(TOOLS)/pip-audit.json

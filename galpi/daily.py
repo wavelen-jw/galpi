@@ -125,7 +125,7 @@ class Job:
     slot: int
     epoch: int
     generation: str
-    destination: str
+    destination: str | None
 
 
 def _snapshot(db, job, ids, scope, readers):

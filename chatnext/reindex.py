@@ -1,6 +1,7 @@
 """Rebuild derived vectors for explicitly selected local data without changing originals."""
 
-from contextlib import nullcontext
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from .embeddings import batch_size, contract, encoder, EmbeddingError
@@ -12,9 +13,9 @@ def index_status(db, owner, source=None):
     c = contract()
     total, ready = db.execute(
         """select count(*),coalesce(sum(b.vec_contract=? and length(b.vec)=?),0)
-        from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1"""
-        + (" and s.id=?" if source else ""),
-        (c.key, c.dim * 8, owner, *((source,) if source else ())),
+        from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1
+          and (? is null or s.id=?)""",
+        (c.key, c.dim * 8, owner, source or None, source or None),
     ).fetchone()
     return dict(
         contract=c.key,
@@ -32,7 +33,7 @@ def index_status(db, owner, source=None):
 
 
 def rebuild(store, owner, workspace=None, destination=None, max_batches=None, *,
-            only_source=None, encoding=nullcontext):
+            only_source=None, encoding: Callable[[], AbstractContextManager] = nullcontext):
     c = contract()
     if not encoder():
         raise EmbeddingError("dense_provider_required")

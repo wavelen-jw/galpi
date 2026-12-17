@@ -6,7 +6,7 @@ and history enabled on an otherwise unscoped request to the home model.
 """
 import json
 from . import shared as accounts
-from typing import Annotated, TypeAlias
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -181,11 +181,11 @@ def install(app):
                        SELECT file,CASE WHEN min(workspace)=max(workspace) THEN max(workspace) ELSE '' END
                        FROM (""" + origins + """) GROUP BY file HAVING max(workspace)<>''""")
             db.execute("INSERT INTO settings VALUES('galpi.links.v1','1')")
-    Owner: TypeAlias = Annotated[str, Depends(app.state.identity)]
+    authenticated = Depends(app.state.identity)
     routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
 
     @routes.get("/turns/{tid}/origin")
-    def origin(tid: str, o: Owner):
+    def origin(tid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             row = db.execute("""WITH RECURSIVE paths(chat,turn) AS (
                 SELECT id,head FROM chats WHERE owner=? UNION
@@ -201,12 +201,12 @@ def install(app):
             return dict(row)
 
     @routes.post("/account/library")
-    def account_library(args: CatalogQuery, o: Owner):
+    def account_library(args: CatalogQuery, o: Annotated[str, authenticated]):
         with store.db() as db:
             return accounts.catalog(db, o, args.query)
 
     @routes.put("/account/auto-memory")
-    def automatic(control: Automatic, o: Owner):
+    def automatic(control: Automatic, o: Annotated[str, authenticated]):
         if not isinstance(o, accounts.Member):
             raise HTTPException(404)
         from .personal import changed
@@ -224,32 +224,32 @@ def install(app):
             return accounts.options(db, o)
 
     @routes.post("/account/share-previous")
-    def share_previous(o: Owner):
+    def share_previous(o: Annotated[str, authenticated]):
         with store.db() as db:
             return accounts.share_existing(db, o)
 
     @routes.post("/decisions")
-    def decide(d: decisions.Decision, o: Owner):
+    def decide(d: decisions.Decision, o: Annotated[str, authenticated]):
         with store.db() as db:
             return decisions.mark(db, store, o, app.state.provider_for_owner(o).key, d)
 
     @routes.post("/decisions/{mid}/withdraw")
-    def withdraw(mid:str, o: Owner):
+    def withdraw(mid:str, o: Annotated[str, authenticated]):
         with store.db() as db:
             return decisions.remove(db, store, o, mid, erase=False)
 
     @routes.delete("/decisions/{mid}")
-    def erase(mid:str, o: Owner):
+    def erase(mid:str, o: Annotated[str, authenticated]):
         with store.db() as db:
             return decisions.remove(db, store, o, mid, erase=True)
 
     @routes.get("/workspaces")
-    def list_labels(o: Owner):
+    def list_labels(o: Annotated[str, authenticated]):
         with store.db() as db:
             return catalog(db, o)
 
     @routes.put("/chats/{cid}/workspace")
-    def move_chat(cid: str, change: ChatLink, o: Owner):
+    def move_chat(cid: str, change: ChatLink, o: Annotated[str, authenticated]):
         from chatnext.store import dump
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -290,7 +290,7 @@ def install(app):
             return {"workspace":target}
 
     @routes.put("/files/{sid}/workspace")
-    def move(sid:str, change: Link, o: Owner):
+    def move(sid:str, change: Link, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT approved FROM sources WHERE owner=? AND id=?", (o, sid)).fetchone()
@@ -311,7 +311,7 @@ def install(app):
             return {"id":sid, "workspace":target}
 
     @routes.put("/workspaces/discovery")
-    def discover(change: Discovery, o: Owner):
+    def discover(change: Discovery, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             name = label(change.workspace)

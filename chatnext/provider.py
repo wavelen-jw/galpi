@@ -1,19 +1,43 @@
 """Only this module constructs a provider client. Never inherit a proxy base URL."""
+from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Literal, TypedDict, overload
 import os
 from pathlib import Path
 from openai import AsyncOpenAI, OpenAI
 
+if TYPE_CHECKING:
+    from openai.types.shared_params.reasoning import Reasoning
+    from openai.types.responses.response_includable import ResponseIncludable
+
 MODEL = "gpt-6-luna"
-OPTIONS = dict(
-    model=MODEL,
-    store=False,
-    reasoning={"effort": "xhigh", "mode": "standard"},
-    service_tier="default",
-    include=["reasoning.encrypted_content"],
-)
+
+
+class RequestOptions(TypedDict):
+    model: str
+    store: bool
+    reasoning: Reasoning
+    service_tier: Literal["default"]
+    include: list[ResponseIncludable]
+
+
+OPTIONS: RequestOptions = {
+    "model": MODEL,
+    "store": False,
+    "reasoning": {"effort": "xhigh", "mode": "standard"},
+    "service_tier": "default",
+    "include": ["reasoning.encrypted_content"],
+}
 OFFICIAL = "https://api.openai.com/v1"
+
+
+@overload
+def client(asynchronous: Literal[True]) -> AsyncOpenAI: ...
+
+
+@overload
+def client(asynchronous: Literal[False] = False) -> OpenAI: ...
 
 
 def client(asynchronous=False):
