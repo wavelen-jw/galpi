@@ -189,7 +189,7 @@ class Accounts:
 
     def _register(self, email, display_name, code, device, link, current, buckets):
         try:
-            self.archive.grant(code.strip())  # Invitation only. No archive grant issued to the browser.
+            self.archive.authorize_registration(code.strip())
         except HTTPException:
             raise AccountError(403, "code") from None
         password = generate_password()

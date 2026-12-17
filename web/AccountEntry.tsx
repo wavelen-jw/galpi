@@ -13,7 +13,7 @@ const errors: Record<string,string> = {
   credentials:"이메일 주소와 비밀번호를 확인해 주세요.",
   name:"이름을 1~80자로 입력해 주세요. 공백만 사용할 수 없습니다.",
   email:"올바른 이메일 주소를 입력해 주세요.",
-  code:"가입용 접속 코드를 확인해 주세요.",
+  code:"회원가입 초대 코드를 확인해 주세요.",
   registered:"이미 가입한 이메일입니다. 발급받은 비밀번호로 로그인해 주세요.",
   original_browser:"기존 작업을 확인할 수 없습니다. 가입할 때 사용한 브라우저에서 다시 시도해 주세요.",
   link_pending:"이 브라우저의 기존 작업을 연결하는 가입 절차가 진행 중입니다. 기존 신청 메일을 확인해 주세요.",
@@ -162,10 +162,10 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
             </div>
             <p>코드가 없으면 로그인된 가입 브라우저에서 개인화 → 계정 복구를 열어 발급하세요.</p>
           </> : signup ? <>
-            <label htmlFor="signup-code">가입용 접속 코드</label>
+            <label htmlFor="signup-code">회원가입 초대 코드</label>
             <div className="entry-field"><Icon name="lock" size={18}/>
               <input id="signup-code" type="password" name="code" required autoComplete="one-time-code"
-                placeholder="기존 갈피 접속 코드" maxLength={128} readOnly={busy}/>
+                placeholder="서버에서 발급한 회원가입 초대 코드" maxLength={128} readOnly={busy}/>
             </div>
             {previous && <label className="account-link">
               <input type="checkbox" name="link" disabled={busy}/>

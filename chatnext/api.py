@@ -110,9 +110,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             archive = preview.archive
 
             @app.post("/api/demo/archive/unlock")
-            def unlock(p: ArchiveCode, response: Response):
+            def unlock(p: ArchiveCode, request: Request, response: Response):
+                peer = request.client.host if request.client else "local"
                 response.set_cookie(
-                    ARCHIVE_COOKIE, archive.grant(p.code.strip()), max_age=ARCHIVE_AGE,
+                    ARCHIVE_COOKIE, preview.unlock_archive(peer, p.code.strip()), max_age=ARCHIVE_AGE,
                     secure=True, httponly=True, samesite="strict",
                 )
                 return {"ok": True}

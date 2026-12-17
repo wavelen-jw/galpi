@@ -1,7 +1,6 @@
 """Local HTTPS origins intercepted by Playwright. No listener or live provider."""
 
 import os
-import secrets
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -28,7 +27,6 @@ def btn(p, name):
 
 
 def run(root, browser):
-    code = secrets.token_urlsafe(16)
     os.environ.update(
         GALPI_HOME=str(root),
         GALPI_PREVIEW_DIR=str(Path.cwd()),
@@ -41,7 +39,7 @@ def run(root, browser):
         GALPI_ONEDIT_HOST_ORIGIN=SITE,
         GALPI_ONEDIT_EDITOR_ORIGIN=EDITOR,
     )
-    initialize(code)
+    _, code = initialize()
     luna, solar = Recorder(), Recorder()
     luna.key, solar.key = LUNA.destination, SOLAR.destination + "fixture"
     site = create_site(bindings=[(LUNA, luna), (SOLAR, solar)])

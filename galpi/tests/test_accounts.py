@@ -36,7 +36,8 @@ def browsers(site,monkeypatch):
             c=TestClient(host,base_url=HOST,headers={"Origin":HOST})
             close.callback(c.close)
             c.web=host
-            c.code=site.code
+            c.code=site.registration_code
+            c.archive_code=site.code
             return c
         yield browser
 
@@ -117,8 +118,10 @@ def test_registration_and_auth_boundaries(browsers,site):
     assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"password":"pick","code":c.code}).status_code==400
     assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"link":True,"code":c.code}).status_code==409
     assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"code":"wrong"}).status_code==403
+    assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"code":c.archive_code}).status_code==403
     assert c.post(REGISTER,json={"name":NAME,"email":EMAIL,"workspace":"0"*32,"code":c.code}).status_code==400
-    assert c.post(UNLOCK,json={"code":c.code}).status_code==200
+    assert c.post(UNLOCK,json={"code":c.code}).status_code==401
+    assert c.post(UNLOCK,json={"code":c.archive_code}).status_code==200
     assert c.get(SESSION).json()["archiveOpen"] and not c.get(SESSION).json()["workspace"]
     assert c.get(ARCHIVE).is_success
     assert c.get(SOLAR+"/chats",headers={"x-galpi-workspace":"0"*32}).status_code==401
@@ -272,7 +275,7 @@ def test_signout_and_session_expiration_reach_editor(browsers):
     grant=c.post(SOLAR+"/onedit/session",json={"chat":cid,"release":STAMP}).json()
     assert c.post(FRAME+'/galpi-connect',headers={"Origin":FRAME},json={'ticket':grant['ticket']}).status_code==204
     assert c.get(FRAME+'/ai/editor/').is_success
-    assert c.post(UNLOCK,json={"code":c.code}).is_success
+    assert c.post(UNLOCK,json={"code":c.archive_code}).is_success
     assert c.get(ARCHIVE).is_success
     assert c.delete(SESSION).is_success
     assert c.get(FRAME+'/ai/editor/').status_code==403
@@ -458,7 +461,8 @@ def test_hosted_factory_requires_personal_account(site,tmp_path,monkeypatch):
     bindings=list(zip((website.LUNA,website.SOLAR),site.models))
     app=website.create_site(bindings=bindings)
     with TestClient(app,base_url=HOST,headers={'Origin':HOST}) as c:
-        c.code=site.code
+        c.code=site.registration_code
+        c.archive_code=site.code
         assert c.get(SESSION).json()['accountLogin']
         assert c.post(UNLOCK,json=dict(code=site.code)).is_success
         assert c.get(ARCHIVE).is_success
@@ -482,7 +486,7 @@ def test_cleared_browser_cannot_recover_a_session_with_only_an_invitation(browse
     uid=c.headers['X-Galpi-Workspace']
     data=example_data(c)
     c.cookies.clear()
-    assert c.post(UNLOCK,json={'code':c.code}).is_success
+    assert c.post(UNLOCK,json={'code':c.archive_code}).is_success
     assert c.get(SESSION).json()['workspace'] is None
     assert c.get(SIDEBAR).status_code==401
     assert c.post(REGISTER,json=dict(name=NAME,email=EMAIL,code=c.code)).status_code==409

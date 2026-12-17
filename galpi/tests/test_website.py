@@ -35,10 +35,15 @@ def site(tmp_path, monkeypatch):
     one.key,two.key=Luna.key,"comparison/solar-mini-4-5-261203/fixture"
     work = private(tmp_path/"work",one,two)
     salt=secrets.token_bytes(16)
-    code=secrets.token_urlsafe(12)
+    registration_salt=secrets.token_bytes(16)
+    code=secrets.token_urlsafe(24)
+    registration_code=secrets.token_urlsafe(24)
     auth=tmp_path/"access.json"
-    auth.write_text(json.dumps(dict(salt=salt.hex(), verifier=archive_key(code,salt).hex(),
-                                    signing_key=secrets.token_hex(32))))
+    auth.write_text(json.dumps(dict(
+        version=2, salt=salt.hex(), verifier=archive_key(code,salt).hex(),
+        registration_salt=registration_salt.hex(),
+        registration_verifier=archive_key(registration_code,registration_salt).hex(),
+        signing_key=secrets.token_hex(32))))
     data=tmp_path/"archive.json"
     data.write_text(json.dumps([{"kind":"reference", "turns":[{"archive_files":[{"id":STAMP,"name":"test.hwpx"}]}]}]))
     (tmp_path/"files").mkdir()
@@ -52,6 +57,7 @@ def site(tmp_path, monkeypatch):
         c.models=one,two
         c.web=web
         c.code=code
+        c.registration_code=registration_code
         yield c
 
 
