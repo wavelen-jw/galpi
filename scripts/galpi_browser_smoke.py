@@ -1,7 +1,6 @@
 """Local HTTPS origins intercepted by Playwright. No listener or live provider."""
 
 import os
-import secrets
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -29,7 +28,6 @@ def btn(p, name):
 
 
 def run(root, browser):
-    code = secrets.token_urlsafe(16)
     os.environ.update(
         GALPI_HOME=str(root),
         GALPI_PREVIEW_DIR=str(Path.cwd()),
@@ -42,7 +40,7 @@ def run(root, browser):
         GALPI_ONEDIT_HOST_ORIGIN=SITE,
         GALPI_ONEDIT_EDITOR_ORIGIN=EDITOR,
     )
-    initialize(code)
+    invite_code = initialize()["invite"]
     luna, solar = Recorder(), Recorder()
     luna.key, solar.key = LUNA.destination, SOLAR.destination + "fixture"
     site = create_site(bindings=[(LUNA, luna), (SOLAR, solar)])
@@ -118,7 +116,7 @@ def run(root, browser):
         expect(p.locator("#account-name")).to_have_count(0)
         btn(p, "회원가입").click()
         p.locator("#account-email").fill(EMAIL)
-        p.locator("#signup-code").fill(code)
+        p.locator("#signup-code").fill(invite_code)
         btn(p, "가입하고 비밀번호 받기").click()
         expect(p.locator("#account-name:invalid")).to_have_count(1)
         p.get_by_label("이름", exact=True).fill(name)
