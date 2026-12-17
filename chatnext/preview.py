@@ -3,9 +3,11 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +19,12 @@ from starlette.responses import JSONResponse
 COOKIE = "__Host-chatnext-preview"
 ARCHIVE_COOKIE = "__Host-chatnext-archive"
 ARCHIVE_AGE = 8 * 3600
+_ACCESS_CODE = re.compile(r"[A-Za-z0-9_-]{32}")
+_ARCHIVE_HASH_SLOTS = threading.BoundedSemaphore(2)
+_ARCHIVE_LIMIT_SECONDS = 300
+_ARCHIVE_PEER_LIMIT = 8
+_ARCHIVE_GLOBAL_LIMIT = 120
+_LOG = logging.getLogger(__name__)
 
 
 def archive_key(code, salt):
@@ -27,9 +35,21 @@ class ConversationArchive:
     def __init__(self, data, access):
         self.path = Path(data)
         config = json.loads(Path(access).read_text(encoding="utf-8"))
-        self.salt = bytes.fromhex(config["salt"])
-        self.verifier = bytes.fromhex(config["verifier"])
-        self.signing_key = bytes.fromhex(config["signing_key"])
+        try:
+            if config["version"] != 2:
+                raise ValueError
+            self.salt = bytes.fromhex(config["salt"])
+            self.verifier = bytes.fromhex(config["verifier"])
+            self.registration_salt = bytes.fromhex(config["registration_salt"])
+            self.registration_verifier = bytes.fromhex(config["registration_verifier"])
+            self.signing_key = bytes.fromhex(config["signing_key"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("archive_access_credentials_must_be_rotated") from None
+        if any(len(value) != size for value, size in (
+                (self.salt, 16), (self.verifier, 64),
+                (self.registration_salt, 16), (self.registration_verifier, 64),
+                (self.signing_key, 32))):
+            raise ValueError("invalid_archive_access_credentials")
 
     def read(self):
         return json.loads(self.path.read_text(encoding="utf-8"))
@@ -51,11 +71,21 @@ class ConversationArchive:
     def sign(self, claims):
         return hmac.new(self.signing_key, claims.encode(), hashlib.sha256).hexdigest()
 
+    @staticmethod
+    def _matches(code, salt, verifier):
+        return bool(_ACCESS_CODE.fullmatch(code)) and hmac.compare_digest(
+            archive_key(code, salt), verifier
+        )
+
     def grant(self, code):
-        if not hmac.compare_digest(archive_key(code, self.salt), self.verifier):
+        if not self._matches(code, self.salt, self.verifier):
             raise HTTPException(401, "archive_code_invalid")
         claims = f"{int(time.time())}.{secrets.token_hex(16)}"
         return claims + "." + self.sign(claims)
+
+    def authorize_registration(self, code):
+        if not self._matches(code, self.registration_salt, self.registration_verifier):
+            raise HTTPException(403, "registration_code_invalid")
 
     def check(self, cookie):
         claims, _, signature = cookie.rpartition(".")
@@ -69,10 +99,71 @@ class ConversationArchive:
 class Preview:
     def __init__(self, store, file):
         archive = os.getenv("CHATNEXT_PREVIEW_ARCHIVE")
+        self.db = store.db
         self.archive = ConversationArchive(archive, os.environ["CHATNEXT_ARCHIVE_ACCESS_FILE"]) if archive else None
         self.examples = [] if self.archive else json.loads(Path(file).read_text(encoding="utf-8"))
         with store.db() as db:
             db.execute("create table if not exists preview_quota(key text primary key, used integer not null)")
+            db.execute("""create table if not exists preview_archive_attempts(
+                id integer primary key, peer text not null, attempted integer not null,
+                failed integer not null default 0)""")
+            db.execute("""create index if not exists preview_archive_attempts_time
+                on preview_archive_attempts(attempted)""")
+            db.execute("""create index if not exists preview_archive_attempts_peer_time
+                on preview_archive_attempts(peer, attempted)""")
+
+    @staticmethod
+    def _peer_key(peer):
+        return hashlib.sha256(peer.encode("utf-8", "surrogatepass")).hexdigest()
+
+    def _reserve_archive_attempt(self, peer):
+        now = int(time.time())
+        peer_key = self._peer_key(peer)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM preview_archive_attempts WHERE attempted<=?",
+                       (now - _ARCHIVE_LIMIT_SECONDS,))
+            global_count = db.execute(
+                "SELECT count(*) FROM preview_archive_attempts"
+            ).fetchone()[0]
+            peer_count, failures, last_failure = db.execute(
+                """SELECT count(*), coalesce(sum(failed),0),
+                    coalesce(max(CASE WHEN failed=1 THEN attempted END),0)
+                    FROM preview_archive_attempts WHERE peer=?""", (peer_key,)
+            ).fetchone()
+            delay = min(60, 1 << (failures - 3)) if failures >= 3 else 0
+            if (global_count >= _ARCHIVE_GLOBAL_LIMIT or peer_count >= _ARCHIVE_PEER_LIMIT
+                    or last_failure + delay > now):
+                _LOG.warning("archive unlock throttled for source %s", peer_key[:12])
+                raise HTTPException(429, "archive_unlock_limited")
+            attempt = db.execute(
+                "INSERT INTO preview_archive_attempts(peer,attempted) VALUES(?,?)",
+                (peer_key, now),
+            ).lastrowid
+        return attempt, peer_key
+
+    def _finish_archive_attempt(self, attempt, peer, success):
+        with self.db() as db:
+            if success:
+                db.execute("DELETE FROM preview_archive_attempts WHERE peer=?", (peer,))
+            else:
+                db.execute("UPDATE preview_archive_attempts SET failed=1 WHERE id=?", (attempt,))
+
+    def unlock_archive(self, peer, code):
+        if not _ARCHIVE_HASH_SLOTS.acquire(blocking=False):
+            _LOG.warning("archive unlock verifier capacity reached")
+            raise HTTPException(429, "archive_unlock_limited")
+        try:
+            attempt, peer_key = self._reserve_archive_attempt(peer)
+            try:
+                grant = self.archive.grant(code)
+            except HTTPException:
+                self._finish_archive_attempt(attempt, peer_key, False)
+                raise
+            self._finish_archive_attempt(attempt, peer_key, True)
+            return grant
+        finally:
+            _ARCHIVE_HASH_SLOTS.release()
 
     @staticmethod
     def use(db, key, limit):
