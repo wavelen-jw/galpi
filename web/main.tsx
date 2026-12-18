@@ -51,6 +51,16 @@ function modelName(provider?: string) {
 }
 
 const mobileWidth = window.matchMedia("(max-width: 760px)");
+const welcomeMessages = [
+  "오늘은 어떤 보고서를 작성할까요?",
+  "업무자료를 보고서로 정리해 볼까요?",
+  "보고서의 핵심을 함께 다듬어 볼까요?",
+  "어떤 정책을 함께 기획할까요?",
+  "한글 문서를 함께 수정해 볼까요?",
+  "공유할 업무자료를 함께 준비할까요?",
+  "함께 검토할 문서가 있나요?",
+  "부서별 업무자료를 하나로 모아 볼까요?",
+];
 function initialDark() {
   const preference = localStorage.getItem("galpi-theme");
   return preference ? preference === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -76,6 +86,7 @@ function Progress({step}:{step:string}) {
 }
 function App() {
   const [demo, setDemo] = useState<Demo | null>(null);
+  const [welcomeIndex, setWelcomeIndex] = useState(()=>Math.floor(Math.random()*welcomeMessages.length));
   const canRead = reader && !!(demo?.accountLogin ? demo.archiveOpen : demo?.workspace);
   const catalog = demo?.modelCatalog ?? [];
   const info = (id?: Model | null) => catalog.find(m => m.id === id);
@@ -977,6 +988,7 @@ function App() {
   }
   async function startChat(project?:{id:string;title:string}) {
     if(!await work.departure())return;
+    setWelcomeIndex(index=>(index+1)%welcomeMessages.length);
     setMobileOpen(false);
     Q("");
     E("");
@@ -1144,7 +1156,7 @@ function App() {
         <div className="column">
           {empty && <div className="welcome">
             <WelcomeBook/>
-            <h1>무엇을 도와드릴까요?</h1>
+            <h1>{welcomeMessages[welcomeIndex]}</h1>
           </div>}
           {!settings && notice}
           <div className={"composer" + (dropping ? " drag-over" : "")}
@@ -1275,7 +1287,7 @@ function App() {
       </div>}
       {!example && <footer className="bottom-note">
         {demo.enabled ? <><Icon name="shield" size={15}/>공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.</>
-          : "행정망 업무환경에 맞춰 자료를 안전하게 관리하도록 설계되었습니다. 업무자료를 첨부해 활용하세요."}
+          : "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하세요."}
       </footer>}
     </main>
     {work.visible && work.frame && <DocumentDivider/>}

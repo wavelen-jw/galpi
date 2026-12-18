@@ -21,7 +21,7 @@ SITE = "https://galpi.test"
 EDITOR = "https://edit.galpi.test"
 EMAIL = "member@example.org"
 DOC = "# 독서 모임\n\n토요일 오후 두 시에 책방에서 만납니다.\n\n참여 신청은 금요일까지 받습니다."
-WORK_NOTE = "행정망 업무환경에 맞춰 자료를 안전하게 관리하도록 설계되었습니다. 업무자료를 첨부해 활용하세요."
+WORK_NOTE = "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하세요."
 
 
 def btn(p, name):
@@ -131,6 +131,15 @@ def run(root, browser):
         expect(p.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
         expect(p.locator(".topbar .page-title")).to_have_text("새 대화")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
+        greeting = p.locator(".welcome h1")
+        expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
+        first_greeting = greeting.inner_text()
+        btn(p, "새 대화").click()
+        expect(greeting).not_to_have_text(first_greeting)
+        current_greeting = greeting.inner_text()
+        p.get_by_label("메시지", exact=True).fill("보고서 작성")
+        expect(greeting).to_have_text(current_greeting)
+        p.get_by_label("메시지", exact=True).fill("")
         btn(p,"내 파일").click()
         expect(p.locator(".files-empty")).to_be_visible()
         expect(p.locator(".workspace-field")).to_be_hidden()
