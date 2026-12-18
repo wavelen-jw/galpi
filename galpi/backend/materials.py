@@ -692,30 +692,43 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
                 if i.filename.lower().startswith(
                     ("ppt/media/", "word/media/", "bindata/")
                 )
-                and Path(i.filename).suffix.lower() in {".png", ".jpg", ".jpeg"}
+                and (
+                    Path(i.filename).suffix.lower() in {".png", ".jpg", ".jpeg"}
+                    or (ext == ".hwpx" and Path(i.filename).suffix.lower() == ".bmp")
+                )
             ]
             included = []
             for item in images[:4]:
-                if item.file_size > 500000:
+                bitmap = ext == ".hwpx" and Path(item.filename).suffix.lower() == ".bmp"
+                # BMP can be much larger than its lossless PNG representation.
+                # Bound the source, pixels and encoded image independently.
+                if item.file_size > (DEFAULT_UPLOAD_LIMIT if bitmap else 500000):
                     continue
-                raw = archive.read(item)
                 try:
+                    raw = archive.read(item)
                     with Image.open(io.BytesIO(raw)) as im:
-                        if im.width * im.height > 16000000 or im.format not in {
-                            "JPEG",
-                            "PNG",
-                        }:
+                        if im.width * im.height > 16000000:
                             continue
-                        mime = Image.MIME[im.format]
-                        im.verify()
-                except (OSError, ValueError):
+                        if bitmap and im.format == "BMP":
+                            converted = io.BytesIO()
+                            im.save(converted, format="PNG")
+                            raw = converted.getvalue()
+                            mime = "image/png"
+                        elif not bitmap and im.format in {"JPEG", "PNG"}:
+                            mime = Image.MIME[im.format]
+                            im.verify()
+                        else:
+                            continue
+                except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, Image.DecompressionBombError):
+                    continue
+                if len(raw) > 500000:
                     continue
                 included.append(item.filename)
                 parts.extend(
                     [
                         dict(
                             type="input_text",
-                            text="Embedded image, package location: " + item.filename,
+                            text=f"Embedded image, source: {sid}, package location: {item.filename}",
                         ),
                         dict(
                             type="input_image",

@@ -1,5 +1,6 @@
 """In-process compatibility checks. No provider access or real accounts."""
 import asyncio
+import base64
 import json
 from io import BytesIO
 from types import SimpleNamespace
@@ -36,6 +37,54 @@ def media_file(st):
     with ZipFile(doc, "a") as z:
         z.writestr("BinData/p.png", img.getvalue())
     return put(st, doc.getvalue())
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_hwpx_bitmap_uses_lossless_png_for_supported_models(store, native):
+    doc = BytesIO(package("<p><run><t>그림 앞 원문</t><pic><img binaryItemIDRef='image1'/></pic>"
+                          "<t>그림 뒤 원문</t></run></p>"))
+    original = Image.new("RGB", (1385, 665), (20, 90, 170))
+    original.putpixel((42, 66), (255, 120, 0))
+    bitmap = BytesIO()
+    original.save(bitmap, format="BMP")
+    assert len(bitmap.getvalue()) > 500000
+    with ZipFile(doc, "a") as z:
+        z.writestr("BinData/image1.BMP", bitmap.getvalue())
+    sid = put(store, doc.getvalue())
+    w = Wire(["확인"])
+    w.native_media = native
+    w.media_input_estimate = lambda items: (10000, 1)
+    run, frames = make(store, ids=[sid], wire=w)
+    info = next(r for r in frames[-1].records if r.get("source") == sid and "blocks" in r)
+    assert info["passages"][0]["body"] == "그림 앞 원문그림 뒤 원문"
+    assert info["embedded_media"]["raster_count"] == 1
+    assert info["embedded_media"]["included"] == (["BinData/image1.BMP"] if native else [])
+    result = emit_run(run)
+    assert result["status"] == "completed"
+    images = [part for part in w.calls[0][0][-1]["content"] if part["type"] == "input_image"]
+    if native:
+        url, = [part["image_url"] for part in images]
+        assert url.startswith("data:image/png;base64,")
+        with Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))) as converted:
+            assert converted.format == "PNG" and converted.size == original.size
+            assert converted.convert("RGB").tobytes() == original.tobytes()
+    else:
+        assert not images and "media_not_sent_capability_or_byte_budget" in info["warnings"]
+
+
+def test_hwpx_unreadable_bitmap_preserves_body_and_reports_omitted_media(store):
+    doc = BytesIO(package("<p><run><t>본문</t><pic/></run></p>"))
+    with ZipFile(doc, "a") as z:
+        z.writestr("BinData/damaged.bmp", b"invalid image")
+    sid = put(store, doc.getvalue())
+    w = Wire([])
+    w.native_media = True
+    _, frames = make(store, ids=[sid], wire=w)
+    info = next(r for r in frames[-1].records if r.get("source") == sid and "blocks" in r)
+    assert info["status"] == "partial" and "visual_content_not_extracted" in info["warnings"]
+    assert info["passages"][0]["body"] == "본문"
+    assert info["embedded_media"] == {"included": [], "raster_count": 1, "layout": "unverified"}
+    assert not frames[-1].media
 
 
 @pytest.mark.parametrize("value", [None, (3000, 2), (True, 1), (2, 1), (-10, 1), (3000, True), (3000, 1)])

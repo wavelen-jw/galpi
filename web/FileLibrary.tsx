@@ -3,13 +3,25 @@ import type { Doc, FileIndex } from "./chatTypes";
 import { Icon } from "./ui";
 import { FileScope, type Space } from "./workspace";
 
-export const fileStatus: Record<string, string> = {
+const statusLabels: Record<string, string> = {
   extracted: "본문 추출 완료",
   empty: "빈 문서",
   visual: "이미지",
   partial: "일부만 추출됨",
   failed: "본문 추출 실패",
 };
+
+export function fileStatus(doc: Doc) {
+  const warnings: string[] = JSON.parse(doc.warnings);
+  const visualOnly = doc.status === "partial" && /\.hwpx$/i.test(doc.name)
+    && warnings.includes("visual_content_not_extracted")
+    && warnings.every(w => ["visual_content_not_extracted", "preview_incomplete_body_used", "hwpx_detected_by_content"].includes(w));
+  if (visualOnly) return {
+    label: "본문 완료 · 그림 포함", state: "visual",
+    detail: "본문과 표는 추출되었습니다. 그림·도형 등은 별도 시각자료이며, 지원되는 그림은 이미지 인식 모델에서 참고합니다.",
+  };
+  return {label: statusLabels[doc.status] ?? doc.status, state: doc.status, detail: warnings.join(", ")};
+}
 
 type Props = {
   docs: Doc[];
@@ -113,7 +125,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, index, inspect}: Row) {
   const [visited, setVisited] = useState(false);
   const attached = p.selected.includes(d.id);
   const label = attached ? "첨부됨" : "대화에 첨부";
-  const status = fileStatus[d.status] ?? d.status;
+  const {label:status, detail} = fileStatus(d);
   const subtitle = p.search && !d.approved && !d.pending ? "모델 사용 차단됨" :
     d.status !== "extracted" ? status : d.pending ? "첨부 시 사용" : d.approved ? "자동 참조 허용" : status;
   return <div className="data-row file-entry">
@@ -153,7 +165,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, index, inspect}: Row) {
           </>}
           {d.pending ? "첨부 시 사용" : d.approved ? "자동 참조 허용" : "모델 사용 차단"}
         </small>}
-        <small className="warnings">{JSON.parse(d.warnings).join(", ")}</small>
+        <small className="warnings">{detail}</small>
         {p.spaces && <FileScope key={d.workspace} doc={d} save={p.saveLink} disabled={p.blocked || p.editorOpen}/>}
         <div className="data-actions">
           {p.search && d.pending && <button disabled={p.blocked} onClick={()=>p.permit(d.id,true)}>자동 참조 허용</button>}

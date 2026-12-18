@@ -1181,11 +1181,12 @@ function App() {
               {(!!outgoing.length || uploading || !!failedFiles.length) && <div className="uploads" aria-label="선택한 첨부 자료">
               {outgoing.map(id => {
                 const d = filesById.get(id);
+                const extraction = d && fileStatus(d);
                 return <div className="upload" key={id}>
                   <Icon name="file" size={18}/>
                   {d ? <>
                     <span title={d.name + " · v" + d.version}>{d.name}</span>
-                    <small className={"state " + d.status}>{fileStatus[d.status] ?? d.status}</small>
+                    {extraction && <small className={"state " + extraction.state} title={extraction.detail}>{extraction.label}</small>}
                     {directChat ? unavailable(id) &&
                       <button className="needs-approval" disabled={blocked} onClick={() => showSettings("library")}>
                         사용 차단됨

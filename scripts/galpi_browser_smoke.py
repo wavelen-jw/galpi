@@ -1,14 +1,17 @@
 """Local HTTPS origins intercepted by Playwright. No listener or live provider."""
 
 import os
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
+from zipfile import ZipFile
 
 for key in tuple(os.environ):
     if key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
         del os.environ[key]
 from fastapi.testclient import TestClient
+from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
@@ -16,6 +19,7 @@ from galpi.models import LUNA, SOLAR, Model
 from tests.core.test_app import Recorder
 from tests.galpi.test_application import action
 from tests.galpi.test_personal import change
+from tests.galpi.test_projection import package
 
 SITE = "https://galpi.test"
 EDITOR = "https://edit.galpi.test"
@@ -335,6 +339,21 @@ def run(root, browser):
             btn(p,"제외").first.click()
         expect(p.locator(".uploads")).to_have_count(0)
         print("PASS incremental turn and nine uploads with single failure retry",flush=True)
+        picture = BytesIO(package("<p><run><t>그림 설명</t><pic/></run></p>"))
+        bitmap = BytesIO()
+        Image.new("RGB", (40, 20)).save(bitmap, format="BMP")
+        with ZipFile(picture, "a") as z:
+            z.writestr("BinData/image1.BMP", bitmap.getvalue())
+        incomplete = package("<p><run><t>본문</t><pic/><fieldBegin type='MEMO'/></run></p>")
+        p.locator('input[type=file][multiple]').first.set_input_files([
+            {"name": "그림 포함.hwpx", "mimeType":"application/octet-stream", "buffer":picture.getvalue()},
+            {"name": "메모 불완전.hwpx", "mimeType":"application/octet-stream", "buffer":incomplete},
+        ])
+        expect(p.locator(".upload .state.visual")).to_have_text("본문 완료 · 그림 포함")
+        expect(p.locator(".upload .state.partial")).to_have_text("일부만 추출됨")
+        for _ in range(2):
+            btn(p,"제외").first.click()
+        print("PASS visual-only HWPX distinguished from incomplete review extraction",flush=True)
         combo.select_option("solar")
         original = "파도마을 강좌는 10월 개강으로 결정했어."
         solar.replies = [change(original, kind="adopt"), "결정을 기록했어요."]
@@ -354,6 +373,12 @@ def run(root, browser):
         expect(phone.get_by_label("메시지", exact=True)).to_be_enabled()
         expect(phone.locator(".topbar .page-title")).to_have_text("모바일 행정AI")
         expect(phone.locator(".bottom-note")).to_have_text(WORK_NOTE)
+        phone.locator('input[type=file][multiple]').first.set_input_files(
+            {"name": "그림 포함.hwpx", "mimeType":"application/octet-stream", "buffer":picture.getvalue()})
+        expect(phone.locator(".upload .state.visual")).to_be_visible()
+        expect(phone.locator(".upload .state.visual")).to_have_text("본문 완료 · 그림 포함")
+        assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        btn(phone,"제외").click()
         btn(phone, "대화 목록").click()
         expect(phone.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
         expect(phone.locator("#chat-sidebar .identity")).to_have_text(name)
