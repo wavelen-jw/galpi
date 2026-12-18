@@ -53,13 +53,13 @@ function modelName(provider?: string) {
 const mobileWidth = window.matchMedia("(max-width: 760px)");
 const welcomeMessages = [
   "오늘은 어떤 보고서를 작성할까요?",
-  "업무자료를 보고서로 정리해 볼까요?",
-  "보고서의 핵심을 함께 다듬어 볼까요?",
-  "어떤 정책을 함께 기획할까요?",
-  "한글 문서를 함께 수정해 볼까요?",
-  "공유할 업무자료를 함께 준비할까요?",
-  "함께 검토할 문서가 있나요?",
-  "부서별 업무자료를 하나로 모아 볼까요?",
+  "정책 아이디어를 보고서로 구체화할까요?",
+  "기존 보고서를 함께 보완해 볼까요?",
+  "한글 문서의 내용과 서식을 정비할까요?",
+  "동료와 공유할 보고서를 준비할까요?",
+  "여러 의견을 모아 보고서를 완성해 볼까요?",
+  "업무자료를 한글 보고서로 만들어 볼까요?",
+  "여러 부서의 제출자료를 취합해 볼까요?",
 ];
 function initialDark() {
   const preference = localStorage.getItem("galpi-theme");
