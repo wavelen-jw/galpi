@@ -148,7 +148,7 @@ async def read_sse(response):
         yield None
 
 
-def chat_messages(items, guide, binding):
+def chat_messages(items, guide, binding, *, clean_solar=True, media=False):
     """Bridge complete tool exchanges and provider-bound reasoning in original order."""
     messages = [{"role": "system", "content": guide}]
     pending = {}
@@ -196,10 +196,12 @@ def chat_messages(items, guide, binding):
                     t = part["type"]
                     if t in {"input_text", "output_text", "refusal"}:
                         parts.append({"type": "text", "text": part.get("text", part.get("refusal", ""))})
+                    elif t=="input_image" and media and part["image_url"].startswith("data:image/"):
+                        parts.append({"type":"image_url","image_url":{"url":part["image_url"]}})
                     else:
                         raise ProviderProblem("input_media_not_supported")
-                content = "\n".join(p["text"] for p in parts)
-            if role == "assistant" and isinstance(content, str):
+                content = "\n".join(p["text"] for p in parts) if all(p["type"]=="text" for p in parts) else parts
+            if clean_solar and role == "assistant" and isinstance(content, str):
                 content, removed = clean_tool_text(content)
                 if removed:
                     pending = {}
@@ -253,6 +255,26 @@ def solar_recovery_messages(messages):
     return recovered
 
 
+def chat_usage(raw, prices):
+    keys = ("prompt_tokens", "completion_tokens", "total_tokens")
+    if not isinstance(raw, dict) or any(type(raw.get(k)) is not int or raw[k] < 0 for k in keys):
+        return {}
+    a, b, total = (raw[k] for k in keys)
+    if total != a + b or not total or not a:
+        return {}
+    p = raw.get("prompt_tokens_details") or {}
+    c = raw.get("completion_tokens_details") or {}
+    return {
+        "input_tokens": a, "output_tokens": b, "total_tokens": total,
+        "input_tokens_details": {
+            "cached_tokens": p.get("cached_tokens"), "cache_write_tokens": p.get("cache_write_tokens")
+        },
+        "output_tokens_details": {"reasoning_tokens": c.get("reasoning_tokens")},
+        "cost_usd": (a * prices[0] + b * prices[1]) / 1_000_000,
+        "cost_source": "list_price_estimate",
+    }
+
+
 class _Provider:
     profile = _Solar()
     effort = "high"
@@ -285,25 +307,7 @@ class _Provider:
         )
 
     def normalize_usage(self, raw):
-        keys = ("prompt_tokens", "completion_tokens", "total_tokens")
-        if not isinstance(raw, dict) or any(type(raw.get(k)) is not int or raw[k] < 0 for k in keys):
-            return {}
-        a, b, total = (raw[k] for k in keys)
-        p = raw.get("prompt_tokens_details") or {}
-        c = raw.get("completion_tokens_details") or {}
-        if total != a + b or not total or not a:
-            return {}
-        cost = (
-            a * self.profile.prices[0] + b * self.profile.prices[1]
-        ) / 1_000_000
-        return {
-            "input_tokens": a, "output_tokens": b, "total_tokens": total,
-            "input_tokens_details": {
-                "cached_tokens": p.get("cached_tokens"), "cache_write_tokens": p.get("cache_write_tokens")
-            },
-            "output_tokens_details": {"reasoning_tokens": c.get("reasoning_tokens")},
-            "cost_usd": cost, "cost_source": "list_price_estimate",
-        }
+        return chat_usage(raw, self.profile.prices)
 
     async def request(self, messages, tools, final, cap) -> AsyncGenerator[tuple, None]:
         if type(cap) is not int or not (0 < cap <= OUTPUT or

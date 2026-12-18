@@ -255,6 +255,22 @@ def _office(data, ext, blocks):
         _OFFICE_SLOTS.release()
 
 
+def valid_empty_hwpx(data):
+    """Recognize the structural parts of a successfully parsed blank HWPX."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if z.getinfo('mimetype').file_size>64 or z.read('mimetype').strip()!=b'application/hwp+zip':
+                return False
+            budget = _XmlBudget()
+            head = _xml(z,'Contents/header.xml',budget)
+            package = _xml(z,'Contents/content.hpf',budget)
+            section = _xml(z,'Contents/section0.xml',budget)
+            return (_tag(head) in ('head','header') and _tag(package)=='package'
+                    and _tag(section) in ('sec','section') and any(_tag(el)=='p' for el in section.iter()))
+    except (DefusedXmlException,ElementTree.ParseError,ValueError,KeyError,OSError,zipfile.BadZipFile):
+        return False
+
+
 def _office_content(data, ext, blocks):
     budget = _XmlBudget()
     with zipfile.ZipFile(io.BytesIO(data)) as z:

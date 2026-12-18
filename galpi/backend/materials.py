@@ -9,7 +9,7 @@ from bisect import bisect_right
 from pathlib import Path
 from PIL import Image
 from openpyxl import load_workbook
-from .extraction import extract
+from .extraction import extract, valid_empty_hwpx
 from .store import uid, now, dump, digest
 
 
@@ -223,7 +223,8 @@ def parsed_blocks(name, data):
 
 
 def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
-           upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False):
+           upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False,
+           allow_empty_hwpx=False):
     if not name or len(name) > 200 or any(c in name for c in "/\\\0\r\n"):
         raise ValueError("invalid_filename")
     if len(data) > upload_limit:
@@ -246,6 +247,12 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
 
     sid = uid("D")
     result, blocks = parsed_blocks(name, data)
+    # A checked editor export can be a valid document with no extractable text.
+    # Keep its bytes and distinguish it from malformed or protected uploads.
+    if (allow_empty_hwpx and Path(name).suffix.lower()==".hwpx" and not blocks
+            and result["status"]=="failed" and result["warnings"]==["no_extractable_text"]
+            and valid_empty_hwpx(data)):
+        result["status"] = "empty"
     # The ordinary FTS triggers still publish all blocks atomically. A signed
     # Galpi account can let the existing history worker fill vectors later.
     vectors = ([None] * len(blocks) if defer_vectors else

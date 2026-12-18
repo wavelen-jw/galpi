@@ -1275,12 +1275,8 @@ function App() {
       </div>}
       {!example && <footer className="bottom-note">
         {demo.enabled ? <><Icon name="shield" size={15}/>공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.</>
-          : hosted ? <>{info(model)!.service}에 {threadOnly
-            ? "이번 대화와 첨부만 보냅니다. 다른 대화와 개인 기억은 제외됩니다."
-            : common ? "다음 전송 시 대화와 허용한 자료·기억만 전달합니다."
-            : chat?.head && chat.turns.at(-1)?.model !== model
-              ? "다음 전송부터 이 대화와 허용된 첨부가 전달됩니다."
-              : "전송 가능한 자료만 사용하세요."}</>
+          : hosted ? threadOnly ? "이번 대화와 첨부만 사용합니다. 다른 대화와 개인 기억은 제외됩니다."
+            : "행정망 업무환경에 맞춰 자료를 안전하게 관리하도록 설계되었습니다. 업무자료를 첨부해 활용하세요."
           : directChat && (outgoing.length || work.intent==="file") ? "함께 보낸 파일은 내 다른 대화에서도 검색할 수 있습니다."
           : <>{!directChat && <span>{currentModel} · </span>}중요한 내용은 원문과 함께 확인하세요.</>}
       </footer>}
@@ -1311,9 +1307,10 @@ function App() {
           <b>이전 모델별 자료</b>
           <p>통합 전 대화·자료·기억은 기존 모델에서만 사용합니다. 공동 사용을 허용해도 차단한 파일과 철회한 기억은 제외됩니다.</p>
           <button className="secondary" disabled={blocked} onClick={()=>{
-            if(confirm("기존에 허용한 대화·자료·기억을 다음 질문부터 Solar Mini와 GPT-6 Luna가 함께 사용하도록 할까요?"))
+            if(confirm("기존에 허용한 대화·자료·기억을 다음 질문부터 "+
+              (me.commonModels?.map(id=>info(id)?.name??id).join(", ")||"현재 모델")+"에서 함께 사용하도록 할까요?"))
               void navigate(async()=>{await req("/account/share-previous","POST"); await refresh();});
-          }}>두 모델에서 함께 사용</button>
+          }}>{me.commonModels?.length===2?"두 모델에서 함께 사용":"허용 모델에서 함께 사용"}</button>
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
@@ -1334,7 +1331,7 @@ function App() {
             await refresh();
           })}>
           <details className="file-options scope-options"><summary>자동 검색 범위{workspace && " · "+workspace}</summary>
-          {common && <p>두 모델은 사용을 허용한 파일만 자동으로 참고합니다.</p>}
+          {common && <p>사용을 허용한 파일을 계정의 선택 가능한 모델에서 자동으로 참고합니다.</p>}
           {me.workspaces && <Discovery disabled={blocked} spaces={me.workspaces} save={saveLink}/>}
           {!chat?.head && !web ? <details className="work-detail"><summary>현재 업무 범위 · {workspace||"기본 자료함"}</summary><label className="workspace-field">업무 범위
             <input list="work-spaces" disabled={blocked} value={workspace} onChange={e => setWorkspace(e.currentTarget.value)} placeholder="기본 범위"/>

@@ -1,6 +1,6 @@
 # 갈피 2.1.0
 
-갈피 프로젝트의 웹서비스 이름은 **모두의 행정AI**입니다. 채팅으로 업무자료를 찾고 작성한 답변을 온편집에서 한글 문서로 열어 편집할 수 있습니다. 사이드바 등 좁은 영역에서는 **모행AI**로 표시합니다. [운영 웹](https://chat.govpress.cloud/)
+갈피 프로젝트의 웹서비스 이름은 **모두의 행정AI**입니다. 채팅으로 업무자료를 찾고 작성한 답변을 온편집에서 한글 문서로 열어 편집할 수 있습니다. 좌측 로고에 전체 명칭을 표시하고, 답변 작성자 표시 등 좁은 영역에서는 **모행AI**로 표시합니다. [운영 웹](https://chat.govpress.cloud/)
 
 - **대화와 자료**　GPT-6 Luna와 Solar Mini 4.5를 대화 중에 전환할 수 있습니다. 허용된 자료·이전 대화·판본을 검색하고, 답변의 출처에서 원문을 확인할 수 있습니다. 섹션은 대화목록 정리에 사용합니다.
 - **여러 문서 검토**　첨부의 목차와 표를 참고해 여러 파일에 입력을 배분합니다. 전체 검토 요청에서는 추가 자료를 우선 확보하며, 들어가지 않은 파일이나 구간을 답변 아래에서 확인할 수 있습니다.
@@ -45,6 +45,8 @@ GALPI_ONEDIT_VERSION=1.7.0 npm run build -- --base /work/
 ```
 
 빌드는 [온편집 1.7.0 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v1.7.0)의 SDK와 편집기 런타임을 다운로드하고 지문을 확인합니다. 서빙에는 빌드 결과 `dist/`와 같은 릴리스의 `.onedit/releases/1.7.0/`이 필요합니다. 이미 준비된 세트로 오프라인 빌드를 할 수 있습니다.
+
+모바일 열기 버튼 겹침을 수정한 온편집 1.7.0 연계 개발 키트는 별도로 검증했다. SDK SHA-256은 `3dc8da8c1a43a4739e72f371e75cadd468d8bad8ecd19d2013e633b5fba295a5`, 런타임 SHA-256은 `639fe434d37262caa34773f243a6f8ce368267fc0dc6c1866226e043a414cd5e`이다. 해당 키트를 적용할 때는 공개 1.7.0 세트와 별개의 검증된 릴리스 디렉터리에서 빌드하고, `dist/onedit.json`과 SDK·런타임의 지문이 일치하는지 확인한다.
 
 ```bash
 GALPI_ONEDIT_VERSION=1.7.0 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
@@ -129,6 +131,10 @@ chat.example.org, editor.example.org {
 ### 웹 검색 설정
 
 GPT-6 Luna는 대화 도중 필요하면 웹을 검색합니다. 폐쇄망에서는 서버에 `GALPI_WEB_SEARCH_URL`과 필요 시 `GALPI_WEB_SEARCH_TOKEN`을 설정하면 두 모델이 설정된 API로 웹을 검색합니다. [요청·응답 형식과 사용 범위](galpi/README.md#폐쇄망-웹-검색-연결)
+
+### 계정별 선택 모델
+
+Inkling 2 Small은 OpenRouter의 Cloudflare 경로로 선택적으로 연계합니다. 서버에서 `GALPI_INKLING_ACCOUNTS`에 사용을 허용할 계정의 이메일을 쉼표로 구분해 설정하고 `OPENROUTER_API_KEY` 또는 `GALPI_INKLING_KEY_FILE`로 기존 공급자 키를 지정합니다. 허용 계정에서만 모델이 표시되며, 서버도 매 요청에서 선택 권한을 검사합니다. 허용 목록이 비어 있거나 키가 없으면 모델은 등록되지 않습니다. 이메일 및 키는 서버의 비공개 설정에서 관리합니다. 기존 Solar·Luna 계정의 자료는 같은 계정에서 허용된 모델의 기존 자료 사용 설정을 따릅니다.
 
 ### 의미 검색 설정
 

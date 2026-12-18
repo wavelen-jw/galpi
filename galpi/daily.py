@@ -299,7 +299,7 @@ class Daily:
             # Failed pages stay pending. No duplicate inference on the same date.
             db.execute("""UPDATE galpi_daily SET slot=?,state='running',added=0,merged=0,skipped=0,calls=0
                           WHERE owner=?""",(boundary,row["owner"]))
-            owner=shared.principal(row["workspace"],row["model"],self.models.allowed)
+            owner=shared.principal(row["workspace"],row["model"],self.models.for_workspace(db,row["workspace"]))
             key=next((d for d,m in owner.destinations.items() if m==owner.model and
                       digest(d.encode())==row["destination"]), None)
             return Job(owner,boundary,row["epoch"],row["generation"],key)

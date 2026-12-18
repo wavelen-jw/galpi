@@ -197,7 +197,7 @@ class Bridge(Policy):
             validate_access(db,s)
             s.same(d['binding'])
             check(s.expires>ms() and self.sessions.get(s.sid) is s and not s.receipt and s.active==doc)
-            check(status in ('extracted','partial'),'editor_export',422)
+            check(status in ('extracted','partial','empty'),'editor_export',422)
             from ..shared import Member, latest, series
             check(latest(db,owner,doc['name'],doc['base'])==doc['base'],'editor_save_conflict',409)
             checkpoints.saved(db,s,doc,sid)
@@ -219,7 +219,8 @@ class Bridge(Policy):
         try:
             sid=ingest(self.store,owner,doc['name'],data,reserve_version=reserve,
                        defer_vectors=isinstance(owner,Member) and bool(getattr(self.store,"history_index",None)),
-                       upload_limit=review.EDITOR_BYTES, initial_approval=0 if blocked else None)
+                       upload_limit=review.EDITOR_BYTES, initial_approval=0 if blocked else None,
+                       allow_empty_hwpx=True)
         except EmbeddingError:
             raise HTTPException(503,'editor_index_failed') from None
         except ValueError:

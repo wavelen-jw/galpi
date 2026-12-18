@@ -223,6 +223,31 @@ def test_save_requires_verified_bytes_and_one_receipt(api):
     assert not gate("getState",binding=dict(live,hostVersion=r["hostVersion"]))
 
 
+def test_save_blank_hwpx_but_reject_unreadable_export(api):
+    c = api
+    sid,gate,binding = create(c)
+    assert gate("exportDocument",binding=binding)
+    def save(section):
+        out = BytesIO()
+        with ZipFile(out,"w") as z:
+            z.writestr("mimetype","application/hwp+zip")
+            z.writestr("Contents/header.xml","<head/>")
+            z.writestr("Contents/content.hpf","<package/>")
+            z.writestr("Contents/section0.xml",section)
+        data = out.getvalue()
+        meta = dict(sessionId=sid,binding=binding,sha256=digest(data),byteLength=len(data),
+                    exportId="blank",exportRevision=binding["mutationRevision"])
+        return c.post("/api/onedit/save",content=data,headers={"content-type":"application/octet-stream",
+                      "x-onedit-export":json.dumps(meta)}),data
+    assert save("<sec/>")[0].status_code==422
+    assert save("<sec><p>")[0].status_code==422
+    response,raw = save("<sec><p><run><t/></run></p></sec>")
+    assert response.is_success
+    source = response.json()["hostVersion"]
+    assert c.get("/api/files/"+source+"/download").content==raw
+    assert c.get("/api/files").json()[0]["status"]=="empty"
+
+
 def test_large_save_and_selected_text_do_not_publish_the_whole_file(api):
     c = api
     sid, gate, binding = create(c)

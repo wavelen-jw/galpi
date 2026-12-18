@@ -5,6 +5,7 @@ import { FileScope, type Space } from "./workspace";
 
 export const fileStatus: Record<string, string> = {
   extracted: "본문 추출 완료",
+  empty: "빈 문서",
   visual: "이미지",
   partial: "일부만 추출됨",
   failed: "본문 추출 실패",

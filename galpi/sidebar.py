@@ -127,7 +127,7 @@ def sidebar(store, session, browser, expected, models, op=None):
             raise HTTPException(401)
         member = session.startswith("work.account-session.")
         owners = {(shared.library(uid,m) if member else m+"-"+uid): m for m in models}
-        destinations = {p.key: k for k,p in models.items() if k in shared.PAIR} if member else {}
+        destinations = {p.key: k for k,p in models.items() if k in shared.ACCOUNT_MODELS} if member else {}
         key = web_access.key("sidebar", uid)
         record = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
         state: dict = json.loads(record[0]) if record else dict(version=0, projects=[], pinned=[], order={}, members={})
@@ -151,7 +151,7 @@ def sidebar(store, session, browser, expected, models, op=None):
             row = chats[cid]
             storage = owners[row.pop("owner")]
             last = (row.pop("last") or "").partition("/history=")[0]
-            if storage in shared.PAIR:
+            if storage in shared.ACCOUNT_MODELS:
                 storage = destinations.get(last, storage)
             result.append(dict(row, storage=storage, pinned=cid in pinned,
                                project=state["members"].get(cid)))

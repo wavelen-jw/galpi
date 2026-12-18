@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
-import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
+import { SERVICE_NAME } from "./serviceName";
 import { Brand, Icon, Modal, Popover, useAction } from "./ui";
 import type { Chat, Demo, Example, Me } from "./chatTypes";
 
@@ -195,10 +195,12 @@ const SidebarView = memo(function SidebarView(p: Props) {
     return <div key={c.id} className="thread-item" data-anchor={c.id} data-group={group(c)} {...dnd.row(item)}>
       <button className="chat-row" disabled={p.blocked} aria-current={c.id===p.visible?"page":undefined}
         title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
-        {c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
+        {!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
       </button>
-      {hosted && !c.pinned && <button className="icon-btn row-pin" aria-label={c.title+" 고정"} title="고정된 스레드로 이동"
-        disabled={p.blocked} onClick={()=>change({action:"move",id:c.id,to:"pinned"})}><Icon name="pin" size={16}/></button>}
+      {hosted && <button className="icon-btn row-pin" aria-pressed={!!c.pinned}
+        aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정된 스레드로 이동"}
+        disabled={p.blocked} onClick={()=>change(c.pinned?{action:"unpin",id:c.id}:{action:"move",id:c.id,to:"pinned"})}>
+        <Icon name="pin" size={16}/></button>}
       <button className="icon-btn row-more" aria-label={c.title+" 메뉴"} disabled={p.blocked} title="대화 관리"
         aria-expanded={menu?.type==="chat" && menu.row.id===c.id} {...dnd.handle(item)}
         onClick={e=>option(e,{type:"chat",anchor:e.currentTarget,row:c})}><Icon name="dots" size={17}/></button>
@@ -279,7 +281,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0]?.focus();}
   }}>
     <header className="side-head">
-      <div className="wordmark" title={SERVICE_NAME}><Brand size={27}/>{SERVICE_SHORT_NAME}</div>
+      <div className="wordmark" title={SERVICE_NAME}><Brand size={27}/>{SERVICE_NAME}</div>
       <button className="icon-btn" aria-label="대화 목록 닫기" title="대화 목록 닫기" onClick={p.close}>
         <Icon name={p.mobile?"cross":"panel"}/></button>
     </header>

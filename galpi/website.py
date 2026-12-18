@@ -60,7 +60,7 @@ def private_models(root, bindings, *, skills=()):
 class Site:
     @classmethod
     def members(cls, preview, work, archive):
-        accounts = Accounts(work.state.store.db, archive, work.state.turn_models.allowed,
+        accounts = Accounts(work.state.store.db, archive, work.state.turn_models,
                             mailer=MailDelivery.configured())
         return cls(preview, work, archive, accounts=accounts)
 
@@ -113,7 +113,7 @@ class Site:
             headers = {"Cache-Control": "private, no-store"}
             if path == "/api/demo" and req.method == "GET":
                 return await JSONResponse(dict(enabled=False, archive=True, examples=[],
-                                               models=list(self.models.allowed)), headers=headers)(scope, receive, send)
+                                               models=list(self.models.available())), headers=headers)(scope, receive, send)
             status = 401 if path == "/api/me" else 403
             return await JSONResponse({"detail": "login_required"}, status_code=status,
                                       headers=headers)(scope, receive, send)
@@ -203,9 +203,10 @@ class Site:
                     else:
                         uid, device = (await asyncio.to_thread(self.bind, name, browser, expiry)
                                        if grant else (None, None))
+                    allowed = self.models.available(details.get("email"))
                     response = JSONResponse(dict(enabled=False, archive=True, examples=[],
-                                                 workspace=uid, version=__version__, models=list(self.models.allowed),
-                                                 modelCatalog=[m.public() for m in self.models.profiles] if uid else [],
+                                                 workspace=uid, version=__version__, models=list(allowed),
+                                                 modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],
                                                  **details))
                     if renew:
                         self.member_cookies(response, account_token, browser, REGISTERED_AGE)
@@ -247,8 +248,9 @@ class Site:
                             raise HTTPException(400)
                         if not isinstance(change, dict):
                             raise HTTPException(400)
+                    allowed = await asyncio.to_thread(self.account_models, workspace)
                     response = JSONResponse(await asyncio.to_thread(
-                        sidebar, self.db, name, browser, workspace, self.models.allowed, change))
+                        sidebar, self.db, name, browser, workspace, allowed, change))
                 elif archive_path:
                     if not grant or not await asyncio.to_thread(self.archive_allowed, archive_name, browser):
                         raise HTTPException(401)
@@ -261,7 +263,8 @@ class Site:
                     if not uid or req.headers.get("x-galpi-workspace") != uid:
                         raise HTTPException(401)
                     inner = dict(scope, path=match[2], raw_path=match[2].encode())
-                    inner["galpi.owner"] = (shared.principal(uid, match[1], self.models.allowed) if self.accounts
+                    allowed = await asyncio.to_thread(self.account_models, uid)
+                    inner["galpi.owner"] = (shared.principal(uid, match[1], allowed) if self.accounts
                                             else match[1] + "-" + uid)
                     inner["galpi.session"] = name
                     return await self.work(inner, receive, protect)
@@ -326,7 +329,11 @@ class Site:
 
     def bind(self, name, browser, expiry):
         with self.db() as db:
-            return access.connect(db, name, browser, expiry, self.models.allowed)
+            return access.connect(db, name, browser, expiry, self.models.available())
+
+    def account_models(self, uid):
+        with self.db() as db:
+            return self.models.for_workspace(db,uid) if self.accounts else self.models.available()
 
     def who(self, name, browser, model=None):
         with self.db() as db:
@@ -334,6 +341,9 @@ class Site:
             # An old tab might address a model installed since its last
             # authenticated /work/session. Only the latter creates libraries.
             if uid and model:
+                allowed = self.models.for_workspace(db,uid) if self.accounts else self.models.available()
+                if model not in allowed:
+                    return None
                 library = shared.library(uid, model) if self.accounts else model + "-" + uid
                 if not db.execute("SELECT 1 FROM users WHERE id=?", (library,)).fetchone():
                     return None
@@ -387,7 +397,8 @@ def create_site(*, bindings=None, skills=()):
             from .core import solar
             setattr(module, "solar", solar)
             web_models = importlib.import_module(".web_models", spec.name)
-            work = private(root, Luna(), web_models.mini(), skills=skills)
+            from .core.inkling import configured as inkling
+            work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills)
         else:
             work = private_models(root, bindings, skills=skills)
     finally:

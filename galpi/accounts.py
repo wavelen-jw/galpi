@@ -108,7 +108,7 @@ class Accounts:
                                  (name, uid)).fetchone()
                 if row:
                     email = row["email"]
-                    shared.ensure(db, uid, self.models)
+                    shared.ensure(db, uid, self.models.available(email))
                     now = int(time.time())
                     expires = int(row["value"].partition(":")[2])
                     if (row["signup_browser"] == access.key("signup", device)
@@ -266,7 +266,7 @@ class Accounts:
         db.execute("""UPDATE galpi_accounts SET workspace=?, first_login=coalesce(first_login,?),
                       claim=NULL,temporary_until=NULL,verifier=? WHERE email=?""",
                    (uid, now, replacement or verifier, email))
-        shared.ensure(db, uid, self.models)
+        shared.ensure(db, uid, self.models.available(email))
         db.execute("""DELETE FROM settings WHERE name GLOB 'work.account-session.*'
                       AND (name=? OR CAST(substr(value,34) AS INTEGER)<=?)""", (current, now))
         token = secrets.token_urlsafe(32)

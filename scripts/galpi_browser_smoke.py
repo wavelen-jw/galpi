@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
-from galpi.models import LUNA, SOLAR
+from galpi.models import LUNA, SOLAR, Model
 from tests.core.test_app import Recorder
 from tests.galpi.test_application import action
 from tests.galpi.test_personal import change
@@ -43,7 +43,10 @@ def run(root, browser):
     invite_code = initialize()["invite"]
     luna, solar = Recorder(), Recorder()
     luna.key, solar.key = LUNA.destination, SOLAR.destination + "fixture"
-    site = create_site(bindings=[(LUNA, luna), (SOLAR, solar)])
+    inkling = Recorder()
+    inkling.key = "fixture/inkling-account"
+    private_inkling = Model("inkling","Inkling 2 Small","OpenRouter",inkling.key,accounts=frozenset({EMAIL}))
+    site = create_site(bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
     issues = []
     faults = set()
     sends = []
@@ -124,7 +127,8 @@ def run(root, browser):
         password = p.locator("#issued-password").input_value()
         btn(p, "보관했어요. 시작하기").click()
         expect(p.locator("#chat-sidebar .identity")).to_have_text(name)
-        expect(p.locator("#chat-sidebar .wordmark")).to_have_text("모행AI")
+        expect(p.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
+        expect(p.locator(".bottom-note")).to_contain_text("업무자료를 첨부해 활용하세요")
         btn(p,"내 파일").click()
         expect(p.locator(".files-empty")).to_be_visible()
         expect(p.locator(".workspace-field")).to_be_hidden()
@@ -168,6 +172,8 @@ def run(root, browser):
         divider.dblclick()
         assert abs(chat.bounding_box()["width"] - before) < 1
         print("PASS resize chat and editor while keeping sidebar width, keyboard limits and saved split", flush=True)
+        btn(p,"저장").click()
+        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         blank=p.frame_locator("iframe").locator("#pages svg").first
         blank.click(position={"x":140,"y":130},force=True)
         p.keyboard.type("Galpi memo")
@@ -206,6 +212,7 @@ def run(root, browser):
         btn(p, "선택한 글로 대화").click()
         expect(p.locator(".doc-selection p")).to_contain_text("토요일")
         combo.select_option("solar")
+        expect(p.locator(".bottom-note")).to_contain_text("업무자료를 첨부해 활용하세요")
         assert not solar.inputs
         solar.replies = ["토요일 두 시 책방 모임"]
         msg.fill("이 문장만 줄여줘")
@@ -262,6 +269,11 @@ def run(root, browser):
         btn(p,"만들기").click()
         expect(btn(p,"독서회")).to_be_visible()
         row=p.locator(".thread-item[data-anchor]").filter(has_text="독서 모임").first
+        row.locator(".row-pin").click()
+        expect(row).to_have_attribute("data-group","pinned")
+        expect(row.locator(".row-pin")).to_have_attribute("aria-pressed","true")
+        row.locator(".row-pin").click()
+        expect(row).to_have_attribute("data-group","recent")
         row.locator(".row-pin").click()
         expect(row).to_have_attribute("data-group","pinned")
         row.hover()
@@ -326,8 +338,9 @@ def run(root, browser):
         phone.locator("#account-password").fill(password)
         btn(phone, "로그인").click()
         expect(phone.get_by_label("메시지", exact=True)).to_be_enabled()
+        expect(phone.locator(".bottom-note")).to_contain_text("업무자료를 첨부해 활용하세요")
         btn(phone, "대화 목록").click()
-        expect(phone.locator("#chat-sidebar .wordmark")).to_have_text("모행AI")
+        expect(phone.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
         expect(phone.locator("#chat-sidebar .identity")).to_have_text(name)
         phone.locator("#chat-sidebar .identity").click()
         expect(phone.locator(".context-menu .account-email")).to_have_text(EMAIL)
@@ -398,6 +411,27 @@ def run(root, browser):
         expect(p.locator(".doc-review")).to_have_count(0)
         assert not issues, issues
         print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
+        combo.select_option("inkling")
+        expect(combo).to_have_value("inkling")
+        inkling.replies = ["잉클링 연결 확인"]
+        msg.fill("이 대화의 내용을 한 줄로 요약해줘")
+        btn(p,"전송").click()
+        expect(p.locator("article .markdown").last).to_contain_text("잉클링 연결 확인")
+        assert len(inkling.inputs)==1
+        denied=visit(True)
+        btn(denied,"회원가입").click()
+        denied.get_by_label("이름",exact=True).fill("다른 시험자")
+        denied.locator("#account-email").fill("other@example.org")
+        denied.locator("#signup-code").fill(invite_code)
+        btn(denied,"가입하고 비밀번호 받기").click()
+        btn(denied,"보관했어요. 시작하기").click()
+        expect(denied.get_by_role("combobox",name="대화 모델").locator("option[value=inkling]")).to_have_count(0)
+        print("PASS account-specific Inkling selection and same-thread reply",flush=True)
+        btn(denied,"온편집 열기").click()
+        expect(denied.locator("iframe")).to_be_visible()
+        btn(denied,"저장").click()
+        expect(denied.locator(".editor-status")).to_contain_text("저장했습니다")
+        print("PASS mobile pristine HWPX save",flush=True)
 
 
 if __name__ == "__main__":

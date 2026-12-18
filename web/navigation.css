@@ -24,6 +24,7 @@ button.thread-hint:hover {background:var(--hover);color:var(--strong)}
 .thread-item:has(.row-pin) .chat-row {padding-right:65px}
 .thread-item .row-pin {position:absolute;top:50%;transform:translateY(-50%);right:32px;height:30px;width:30px;color:var(--sub)}
 .thread-item .row-pin:hover {color:var(--strong)}
+.thread-item .row-pin[aria-pressed=true] {color:var(--brand)}
 [data-drop=in] {background:var(--tint);border-radius:10px;outline:1px dashed var(--brand);outline-offset:-2px}
 [data-drop=before]::before,[data-drop=after]::after {
   content:'';position:absolute;left:5px;right:5px;height:3px;border-radius:3px;background:var(--brand);z-index:1;pointer-events:none

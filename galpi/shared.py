@@ -1,4 +1,4 @@
-"""Identity of the two personal chat models. An adapter is never an ACL.
+"""Identity of the personal account models. An adapter is never an ACL.
 
 Only the signed site creates Member instances. Old browser grants and registered
 third-party adapters retain their isolated identities. Provider transcripts are
@@ -13,6 +13,7 @@ from . import web_access as access
 
 
 PAIR = ("solar", "luna")
+ACCOUNT_MODELS = (*PAIR, "inkling")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS galpi_memory_basis(
     memory TEXT NOT NULL, turn TEXT NOT NULL, location TEXT, PRIMARY KEY(memory,turn));
@@ -54,7 +55,7 @@ END;
 
 def library(uid, model):
     # The @ prefix cannot be an adapter id.
-    return ("@account" if model in PAIR else model) + "-" + uid
+    return ("@account" if model in ACCOUNT_MODELS else model) + "-" + uid
 
 
 class Member(str):
@@ -65,12 +66,12 @@ class Member(str):
     def __new__(cls, value, model, models):
         item = super().__new__(cls, value)
         item.model = model
-        item.destinations = {models[k].key: k for k in PAIR if k in models}
+        item.destinations = {models[k].key: k for k in ACCOUNT_MODELS if k in models}
         return item
 
 
 def principal(uid, model, models):
-    if model not in PAIR:
+    if model not in ACCOUNT_MODELS:
         return library(uid, model)
     return Member(library(uid, model), model, models)
 
@@ -117,8 +118,8 @@ def ensure(db, uid, models):
     are visible to their owner on both screens, but only the original model can
     use them until the member explicitly enables historical sharing.
     """
-    access.ensure_libraries(db, uid, [m for m in models if m not in PAIR])
-    if not any(m in PAIR for m in models):
+    access.ensure_libraries(db, uid, [m for m in models if m not in ACCOUNT_MODELS])
+    if not any(m in ACCOUNT_MODELS for m in models):
         return
     home = library(uid, PAIR[0])
     if db.execute("SELECT 1 FROM users WHERE id=?", (home,)).fetchone():
@@ -207,7 +208,7 @@ def inherit_turn(db, run):
 
 
 def share_existing(db, owner):
-    if not isinstance(owner, Member) or set(owner.destinations.values()) != set(PAIR):
+    if not isinstance(owner, Member) or not set(PAIR)<=set(owner.destinations.values()):
         raise HTTPException(403, "account_library_unavailable")
     db.execute("BEGIN IMMEDIATE")
     # No approved flag, withheld turn or workspace permission changes here.

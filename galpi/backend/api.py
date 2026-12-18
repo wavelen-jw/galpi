@@ -342,7 +342,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         if selected is not None:
             if models is None:
                 raise HTTPException(403, "model_unavailable")
-            provider = models.resolve(selected)
+            provider = models.resolve(selected, o)
         common = getattr(o, "destinations", {})
         if common and provider.key not in common:
             raise HTTPException(403, "model_unavailable")

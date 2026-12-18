@@ -21,6 +21,7 @@ class Model:
     destination: str
     scoped_writing: bool = False
     public_web: bool = False
+    accounts: frozenset[str] | None = None
 
     def __post_init__(self):
         if (not all(isinstance(s, str) and s.strip() for s in (self.id, self.name, self.service, self.destination))
@@ -28,6 +29,15 @@ class Model:
                 or "/history=" in self.destination
                 or type(self.scoped_writing) is not bool or type(self.public_web) is not bool):
             raise ValueError("invalid_model_profile")
+        if self.id == "inkling" and self.accounts is None:
+            raise ValueError("invalid_model_accounts")
+        if self.accounts is not None:
+            from .account_mail import AccountError, address
+            try:
+                if type(self.accounts) is not frozenset or any(address(email)!=email for email in self.accounts):
+                    raise ValueError("invalid_model_accounts")
+            except AccountError:
+                raise ValueError("invalid_model_accounts") from None
 
     def matches(self, key):
         if not isinstance(key, str):
@@ -78,6 +88,7 @@ class Destinations:
         if not specs:
             raise ValueError("empty_work_destinations")
         self.profiles = tuple(specs.values())
+        self._specs = specs
         self.allowed = MappingProxyType(providers)
         self._keys = {name: provider.key for name, provider in providers.items()}
 
@@ -94,16 +105,34 @@ class Destinations:
                 if db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()[0] != pin:
                     raise ValueError("changed_work_destination")
         store.model_profiles = self.profiles
+        self._db = store.db
+
+    def available(self, email=None):
+        return {m.id:self.allowed[m.id] for m in self.profiles
+                if m.accounts is None or email in m.accounts}
+
+    def for_workspace(self, db, uid):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_accounts'").fetchone():
+            return self.available()
+        row = db.execute("SELECT email FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL",
+                         (uid,)).fetchone()
+        return self.available(row[0] if row else None)
 
     def get(self, owner):
         model = getattr(owner, "model", None) or owner.partition("-")[0]
         if model not in self.allowed:
             raise HTTPException(403)
-        return self.resolve(model)
+        return self.resolve(model, owner)
 
-    def resolve(self, model):
+    def resolve(self, model, owner=None):
         if model not in self.allowed:
             raise HTTPException(422, "model_unavailable")
+        if self._specs[model].accounts is not None:
+            if owner is None:
+                raise HTTPException(403, "model_unavailable")
+            with self._db() as db:
+                if model not in self.for_workspace(db, str(owner).rsplit("-",1)[-1]):
+                    raise HTTPException(403, "model_unavailable")
         provider = self.allowed[model]
         if provider.key != self._keys[model]:
             raise HTTPException(409, "model_binding_changed")

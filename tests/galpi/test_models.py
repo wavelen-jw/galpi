@@ -45,6 +45,46 @@ def test_default_catalog_and_switch_contract(site):
     assert site.get(URL + "/me").status_code == 404
 
 
+def test_restricted_inkling_account_can_switch_and_others_cannot(site,monkeypatch,tmp_path):
+    from tests.galpi.test_accounts import EMAIL,SECOND,register
+    monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES")
+    ink = Model("inkling","Inkling 2 Small","OpenRouter","fixture/inkling",accounts=frozenset({EMAIL}))
+    luna,solar,extra = wire(LUNA.destination),wire(SOLAR.destination+"fixture"),wire(ink.destination)
+    original = [(LUNA,luna),(SOLAR,solar)]
+    root = tmp_path/"restricted"
+    def web(profile):
+        return Site.members(site.web.legacy,private_models(root,original+[(profile,extra)]),site.web.archive)
+    app = web(ink)
+    with TestClient(app,base_url=HOST,headers={"Origin":HOST}) as allowed:
+        denied = TestClient(app,base_url=HOST,headers={"Origin":HOST})
+        allowed.invite = denied.invite = site.invite
+        assert allowed.get("/work/session").json()["models"]==["luna","solar"]
+        register(allowed,EMAIL)
+        register(denied,SECOND)
+        assert allowed.get("/work/session").json()["modelCatalog"][-1]==ink.public()
+        assert denied.get("/work/session").json()["models"]==["luna","solar"]
+        assert denied.get("/work/inkling/api/me").status_code==401
+        assert denied.get("/work/inkling/api/chats").status_code==401
+        assert allowed.get("/work/inkling/api/me").json()["commonModels"]==["solar","luna","inkling"]
+        t = _thread(allowed)
+        send(allowed,t,"첫 질문",model="solar")
+        send(allowed,t,"잉클링으로 이어서",model="inkling")
+        send(allowed,t,"루나로 이어서",model="luna")
+        assert [r["model"] for r in allowed.get(t).json()["turns"]]==["solar","inkling","luna"]
+        d = _thread(denied)
+        assert denied.post(d+"/send",json=dict(text="직접 호출",approve=True,model="inkling")).status_code==403
+        assert len(extra.inputs)==1
+        assert denied.get(t).status_code==404
+        denied.close()
+        cookies = allowed.cookies
+    with TestClient(web(replace(ink,accounts=frozenset())),base_url=HOST,headers={"Origin":HOST},cookies=cookies) as revoked:
+        cfg = revoked.get("/work/session").json()
+        assert cfg["models"]==["luna","solar"]
+        revoked.headers["x-galpi-workspace"]=cfg["workspace"]
+        assert revoked.get("/work/inkling/api/chats").status_code==401
+        assert len(revoked.get(t).json()["turns"])==3
+
+
 def test_provider_rebinding_cannot_redirect_a_pending_send(site):
     login(site)
     thread = _thread(site)

@@ -1,0 +1,67 @@
+import asyncio
+import json
+
+import httpx2
+import pytest
+
+from galpi.core.inkling import Inkling, configured
+from galpi.core.solar import ProviderProblem
+
+
+def test_configured_account_only(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY","fictional-key")
+    monkeypatch.delenv("GALPI_INKLING_KEY_FILE",raising=False)
+    monkeypatch.delenv("GALPI_INKLING_ACCOUNTS",raising=False)
+    assert configured()==()
+    monkeypatch.setenv("GALPI_INKLING_ACCOUNTS","Allowed@Example.org")
+    ((spec,adapter),) = configured()
+    assert spec.accounts==frozenset({"allowed@example.org"})
+    assert spec.matches(adapter.key) and "fictional-key" not in adapter.key
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert configured()==()
+
+
+@pytest.mark.parametrize("provider",["Cloudflare","unexpected"])
+def test_pinned_inkling_wire_and_tool_continuation(provider):
+    seen = []
+    model = Inkling.profile.model
+    def handler(request):
+        if request.url.path.endswith("endpoints/zdr"):
+            assert "authorization" not in request.headers
+            return httpx2.Response(200,json={"data":[{"model_id":model,"tag":"cloudflare","safety_retention":False}]})
+        if request.url.path.endswith("/endpoints"):
+            return httpx2.Response(200,json={"data":{"endpoints":[{"tag":"cloudflare",
+                "supported_parameters":["reasoning","tools","tool_choice","max_tokens"],
+                "supports_tool_choice":{"auto":True,"none":True},
+                "pricing":{"prompt":"0.00000015","completion":"0.00000050"},
+                "context_length":1048576,"max_completion_tokens":16384}]}})
+        body = json.loads(request.content)
+        seen.append(body)
+        assert body["model"]==model and body["provider"]["only"]==["cloudflare"]
+        assert body["provider"]["allow_fallbacks"] is False and body["reasoning"]=={"effort":"high"}
+        if len(seen)==1:
+            delta = {"reasoning_details":[{"type":"reasoning.text","index":0,"text":"lookup"}],
+                     "tool_calls":[{"index":0,"id":"call1","function":{"name":"search","arguments":"{}"}}]}
+            finish = "tool_calls"
+        else:
+            assert body["messages"][-2]["reasoning_details"][0]["text"]=="lookup"
+            assert body["messages"][-1]["tool_call_id"]=="call1"
+            delta,finish = {"content":"확인 결과"},"stop"
+        event = {"model":model,"provider":provider,"id":"response1",
+                 "choices":[{"index":0,"finish_reason":finish,"delta":delta}],
+                 "usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25,"cost":0.001}}
+        return httpx2.Response(200,content=("data: "+json.dumps(event)+"\n\ndata: [DONE]\n\n").encode())
+    adapter = Inkling("fictional",transport=httpx2.MockTransport(handler))
+    async def run():
+        inputs = [{"role":"user","content":"질문"}]
+        tools = [{"type":"function","name":"search","description":"search fixture","parameters":{"type":"object"}}]
+        first = [v async for k,v in adapter.stream(inputs,tools,False,1024) if k=="response"][0]
+        inputs += first["output"] + [{"type":"function_call_output","call_id":"call1","output":"근거"}]
+        second = [v async for k,v in adapter.stream(inputs,tools,True,1024) if k=="response"][0]
+        assert second["output"][0]["content"][0]["text"]=="확인 결과"
+        assert second["usage"]["cost_usd"]==0.001
+    if provider=="unexpected":
+        with pytest.raises(ProviderProblem,match="provider_route_mismatch"):
+            asyncio.run(run())
+    else:
+        asyncio.run(run())
