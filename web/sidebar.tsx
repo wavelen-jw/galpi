@@ -196,6 +196,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button className="chat-row" disabled={p.blocked} aria-current={c.id===p.visible?"page":undefined}
         title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
         {!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
+        {c.head_status === "running" && <small>작성 중</small>}
       </button>
       {hosted && <button className="icon-btn row-pin" aria-pressed={!!c.pinned}
         aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정된 스레드로 이동"}

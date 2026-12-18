@@ -53,7 +53,7 @@ export type Turn = {
   attachments: string[];
   archive_files?: { id: string; name: string; provenance: string }[];
 };
-export type Chat = { id: string; title: string; head: string | null; turns: Turn[]; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
+export type Chat = { id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
 export type Example = Chat & {
   subtitle: string;
   documents: { name: string; text: string }[];

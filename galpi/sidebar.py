@@ -131,7 +131,11 @@ def sidebar(store, session, browser, expected, models, op=None):
         key = web_access.key("sidebar", uid)
         record = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
         state: dict = json.loads(record[0]) if record else dict(version=0, projects=[], pinned=[], order={}, members={})
-        rows = db.execute("SELECT id,owner,title,updated,head,(SELECT provider FROM turns WHERE id=chats.head AND owner=chats.owner) AS last FROM chats WHERE owner IN (SELECT value FROM json_each(?)) ORDER BY updated DESC,rowid DESC", (json.dumps(list(owners)),))
+        rows = db.execute("""SELECT id,owner,title,updated,head,
+                          (SELECT provider FROM turns WHERE id=chats.head AND owner=chats.owner) AS last,
+                          (SELECT status FROM turns WHERE id=chats.head AND owner=chats.owner) AS head_status
+                          FROM chats WHERE owner IN (SELECT value FROM json_each(?))
+                          ORDER BY updated DESC,rowid DESC""", (json.dumps(list(owners)),))
         chats = {r["id"]: dict(r) for r in rows}
         # Forget deleted identifiers. Never return metadata for an unavailable library.
         state["pinned"] = [c for c in state["pinned"] if c in chats]

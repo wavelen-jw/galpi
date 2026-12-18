@@ -18,7 +18,7 @@ const statusText: Record<string, string> = {
   incomplete: "일부만 생성됨",
   cancelled: "중지됨",
   interrupted: "실행이 끊김",
-  running: "응답 중",
+  running: "서버에서 답변 작성 중",
   reference_missing: "제공된 기록에 답변 없음",
 };
 
@@ -139,7 +139,7 @@ function Message(p: Props) {
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
       {full ? <Body text={preview ?? answer}/> : <PlainBody text={preview ?? answer}/>}
-      {t.status !== "completed" && <span className="notice">{statusText[t.status] ?? t.status}</span>}
+      {t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{statusText[t.status] ?? t.status}</span>}
       {!!usedSkills.length && <p className="applied-writing">
         <Icon name="file" size={14}/><span>사용한 스킬 · {usedSkills.join(" · ")}</span>
       </p>}

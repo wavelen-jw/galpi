@@ -3,7 +3,7 @@ import { readChat, onAccountResume } from "./chatSync";
 import { postTurn, responseNotice, StreamInterrupted, readReply } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Brand, WelcomeBook, Icon, Modal, Popover } from "./ui";
+import { Brand, WelcomeBook, Icon, Modal, Popover, useAction } from "./ui";
 import { Entry } from "./entry";
 import { AccountEntry, RecoveryCode } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
@@ -590,6 +590,42 @@ function App() {
   },[session,!!me,me?.onedit,gate]);
   const empty = !example && !visible?.turns.length && !busy;
   const blocked = busy || navigating || signingIn || work.blocked;
+  const lastTurn = chat?.turns.at(-1);
+  const backgroundTurn = !busy && directChat && !example && lastTurn?.status==="running" ? lastTurn : undefined;
+  const hasBackground = !!backgroundTurn || list.some(row=>row.head_status==="running");
+  const pollChatList = useAction(syncList);
+  // The server owns accepted turns. While visible, poll only the lightweight
+  // navigation list and reload a selected transcript once its head finishes.
+  useEffect(()=>{
+    if (!directChat || !session || !hasBackground || busy || navigating || gate || example) return;
+    let alive=true;
+    let timer:ReturnType<typeof setTimeout>;
+    const id=chat?.id, turn=backgroundTurn?.id;
+    async function check() {
+      try {
+        if (document.visibilityState!=="visible" || !navigator.onLine) return;
+        const rows=await pollChatList();
+        if (!alive || !id || !turn) return;
+        const row=rows.find(r=>r.id===id);
+        if (!row) {
+          setChat(old=>old?.id===id && old.head===turn ? null : old);
+          E("다른 기기에서 이 대화가 삭제되었습니다. 입력 중인 내용은 남아 있습니다.");
+          return;
+        }
+        if (row.head===turn && row.head_status==="running") return;
+        const [update,memories,files]=await Promise.all([
+          req("/chats/"+id),req("/memories").catch(()=>null),req("/files").catch(()=>null),
+        ]);
+        if (!alive) return;
+        setChat(old=>old?.id===id && old.head===turn ? update : old);
+        if (memories) setMem(memories);
+        if (files) setDocs(old=>sameFiles(old,files) ? old : files);
+      } catch { /* Transient connectivity: the next poll or account resume retries. */ }
+      finally { if (alive) timer=setTimeout(check,4000); }
+    }
+    timer=setTimeout(check,1000);
+    return ()=>{alive=false;clearTimeout(timer);};
+  },[directChat,session,hasBackground,busy,navigating,gate,example,chat?.id,backgroundTurn?.id,req,pollChatList]);
   // Returning to this device can reveal a later turn from another browser.
   // Refresh data only. Never replay a send or reset the open editor/composer,
   // file chips, unsent draft or chosen model.
@@ -639,7 +675,7 @@ function App() {
   const linked = work.writing?.fromLibrary;
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
   const awaitingPermission = outgoing.some(unavailable);
-  const canSend = !blocked && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
+  const canSend = !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
 
   function closeSidebar() {
     if (mobile) setMobileOpen(false);
@@ -711,7 +747,7 @@ function App() {
     retry?: Turn,
     retryTarget: string | null = null,
   ) {
-    if (!approvedForSend || !me || !text.trim() || busy || navigating) return;
+    if (!approvedForSend || !me || !text.trim() || busy || navigating || backgroundTurn) return;
     if (files.some(unavailable)) {
       E(directChat ? "사용이 차단됐거나 삭제된 자료입니다. 내 파일에서 확인해 주세요." :
         "첨부한 자료의 전송을 먼저 허용해 주세요.");
@@ -780,26 +816,34 @@ function App() {
       await work.afterSend(edit,saved,proposal);
     } catch (e) {
       const interrupted = e instanceof StreamInterrupted;
-      E(interrupted ? "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
+      E(interrupted ? directChat ? "연결이 끊겼습니다. 전송된 작업은 서버에서 계속 처리됩니다. 대화 목록에서 확인하세요."
+        : "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
         : e instanceof TypeError && !navigator.onLine ? "인터넷 연결을 확인하고 대화 기록을 다시 열어 주세요."
         : work.attached ? explain(e) : String(e));
       if (id) {
         try {
           const restored: Chat = await req("/chats/" + id);
           setChat(restored);
-          if (interrupted && started && restored.head === started) {
+          if (interrupted && restored.head && (restored.head === started || (directChat && !started &&
+            restored.turns.at(-1)?.parent===parent && restored.turns.at(-1)?.question===text))) {
             const last = restored.turns.at(-1);
-            if (last?.id === started && last.status === "completed") {
+            if (last?.id === restored.head && last.status === "completed") {
               E("연결이 끊겨 서버에 저장된 답변을 불러왔습니다.");
               I(current => current === text ? "" : current);
               select([]);
               void syncList().catch(()=>setListState("failed"));
             } else if (last?.status === "running") {
-              E("서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
+              E(directChat ? "서버에서 답변을 계속 작성하고 있습니다. 완료되면 이 대화에 표시됩니다."
+                : "서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
+              if (directChat) {
+                I(current => current === text ? "" : current);
+                select([]);
+                void syncList().catch(()=>setListState("failed"));
+              }
             }
           }
         } catch { /* Keep the last visible conversation and the original error. */ }
-      }
+      } else if (directChat) void syncList().catch(()=>setListState("failed"));
     } finally {
       B(false);
       if (!mobile) requestAnimationFrame(() => {
@@ -1116,7 +1160,7 @@ function App() {
             {visible && <Transcript turns={visible.turns} files={filesById}
               label={label}
               readOnly={!!example} archiveFiles={example?.kind==="reference"}
-              copied={copied} blocked={blocked} web={web}
+              copied={copied} blocked={blocked || !!backgroundTurn} web={web}
               documents={work.enabled && !example ? documentActions : undefined}
               personal={directChat && !example && !threadOnly} memories={()=>openSettings("memories")}
               download={(d,archive)=>act(()=>fileDownload(d, archive))}
@@ -1227,7 +1271,7 @@ function App() {
             {slash.menu}
             <textarea disabled={blocked || !me} ref={inputEl} aria-label="메시지" rows={1} {...slash.aria}
               value={busy ? "" : input} onChange={e => slash.update(e.target.value)}
-              placeholder={busy ? "답변을 작성하고 있습니다…" : work.editor?.pin?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
+              placeholder={busy ? "답변을 작성하고 있습니다…" : backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : work.editor?.pin?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 work.editor?.pin?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
                 work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" : empty ? "무엇을 물어보고 싶으세요?" : "이어서 질문하세요"}
@@ -1271,8 +1315,8 @@ function App() {
               {!demo.enabled && !directChat && <label className="consent"><input type="checkbox" disabled={blocked}
                 checked={approve} onChange={e => A(e.target.checked)}/>모델 전송 승인</label>}
               {demo.enabled && input.length > 6400 && <small className="counter">{input.length.toLocaleString()} / 8,000</small>}
-              {busy ? <button className="send stop" aria-label="중지" title="중지" disabled={!rid}
-                onClick={() => act(() => req("/runs/" + rid + "/stop", "POST"))}><Icon name="stop" size={18}/></button>
+              {busy || backgroundTurn ? <button className="send stop" aria-label="중지" title="중지" disabled={!(rid || backgroundTurn?.id) || navigating}
+                onClick={() => act(() => req("/runs/" + (rid || backgroundTurn?.id) + "/stop", "POST"))}><Icon name="stop" size={18}/></button>
               : <button className="send primary" disabled={!canSend} aria-label="전송"
                 title={awaitingPermission ? directChat ? "차단된 자료를 확인하세요" : "첨부 전송을 허용해 주세요" :
                   !approvedForSend ? "모델 전송 승인이 필요합니다" : "전송"}

@@ -187,7 +187,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     def chats(o: Annotated[str, authenticated], q: str = ""):
         with store.db() as db:
             rows = db.execute(
-                "select * from chats where owner=? order by updated desc,rowid desc",
+                "select chats.*, (select status from turns where id=chats.head and owner=chats.owner) as head_status "
+                "from chats where owner=? order by updated desc,rowid desc",
                 (o,),
             )
             ordered = [dict(r) for r in rows]
@@ -476,9 +477,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             for source in p.files:
                 index.submit_file(o,source)
         events = asyncio.Queue()
+        listening = True
 
         async def emit(kind, data):
-            events.put_nowait((kind, data))
+            if listening:
+                events.put_nowait((kind, data))
 
         job = asyncio.create_task(generate(turn_store, o, rid, p, provider, emit))
         active[rid] = (o, job)
@@ -491,12 +494,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     "update turns set status='interrupted' where id=? and status='running'",
                     (rid,),
                 ).rowcount
-            if changed:
+            if changed and listening:
                 events.put_nowait(("done", {"status": "interrupted", "turn": rid}))
 
         job.add_done_callback(completed)
 
         async def stream():
+            nonlocal listening
             try:
                 yield "data: " + dump({"type": "start", "value": rid}) + "\n\n"
                 while True:
@@ -505,7 +509,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     if kind == "done":
                         break
             finally:
-                if not job.done():
+                listening = False
+                # The private Galpi job still owns its normal turn deadline,
+                # token budget and DB commit. No disconnected-client buffer.
+                while not events.empty():
+                    events.get_nowait()
+                if not direct_chat and not job.done():
                     job.cancel()
 
         return StreamingResponse(

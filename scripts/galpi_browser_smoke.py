@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
 from galpi.models import LUNA, SOLAR, Model
+from galpi.backend.store import uid, now, dump
 from tests.core.test_app import Recorder
 from tests.galpi.test_application import action
 from tests.galpi.test_personal import change
@@ -509,6 +510,35 @@ def run(root, browser):
         btn(denied,"저장").click()
         expect(denied.locator(".editor-status")).to_contain_text("저장했습니다")
         print("PASS mobile pristine HWPX save",flush=True)
+        # Seed a turn as if its original device disconnected during generation.
+        # The ASGI disconnect test exercises the job itself; this browser checks
+        # the fresh-device list, live status, and automatic terminal refresh.
+        cid, tid = uid("C"), uid("T")
+        title="백그라운드 답변 시험"
+        with site.work.state.store.db() as db:
+            workspace=db.execute("select workspace from galpi_accounts where email=?",(EMAIL,)).fetchone()[0]
+            owner="@account-"+workspace
+            epoch=db.execute("select epoch from users where id=?",(owner,)).fetchone()[0]
+            db.execute("insert into chats values(?,?,?,?,?)",(cid,owner,title,tid,now()))
+            db.execute("""insert into turns(id,owner,parent,question,status,attachments,epoch,provider,created,workspace)
+                       values(?,?,null,?,'running',?,?,?,?, '')""",(tid,owner,title,dump([]),epoch,solar.key+"/history=1/web=0",now()))
+        phone.reload()
+        expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
+        btn(phone,"대화 목록").click()
+        row=phone.locator(".thread-item").filter(has_text=title)
+        expect(row).to_contain_text("작성 중")
+        row.locator(".chat-row").click()
+        expect(phone.locator("article .notice").last).to_have_text("서버에서 답변 작성 중")
+        expect(btn(phone,"중지")).to_be_enabled()
+        phone.get_by_label("메시지",exact=True).fill("다음 질문 초안")
+        offset=len(sends)
+        with site.work.state.store.db() as db:
+            db.execute("update turns set answer=?,status='completed' where id=?",("서버에 저장한 최종 답변",tid))
+        expect(phone.locator("article .markdown").last).to_have_text("서버에 저장한 최종 답변",timeout=15000)
+        expect(phone.get_by_label("메시지",exact=True)).to_have_value("다음 질문 초안")
+        expect(btn(phone,"전송")).to_be_enabled()
+        assert len(sends)==offset
+        print("PASS fresh mobile device resumes a running turn and displays stored answer without resending",flush=True)
 
 
 if __name__ == "__main__":
