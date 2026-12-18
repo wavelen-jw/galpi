@@ -43,7 +43,6 @@ export function DocumentActions({ turn, docs: d, disabled }: {
      r.writingSkill.style === "public-report" && r.writingSkill.delivery !== "revision"));
   const writing = turn.receipts?.find(r=>r.writingSkill)?.writingSkill;
   const methods = turn.receipts?.flatMap(r=>r.writingSkills || (r.writingSkill?.version ? [r.writingSkill] : [])) || [];
-  const missing = turn.receipts?.some(r=>r.writingUnavailable);
   const press = writing?.key==="press-release" && writing.delivery!=="revision";
   const templates = d.current.filter(f=>methods.some(m=>m.delivery!=="revision" && m.key===f.method));
   function draft() {
@@ -56,27 +55,14 @@ export function DocumentActions({ turn, docs: d, disabled }: {
     }
     return paper;
   }
-  const usage = (missing || !!methods.length) && <details className="writing-use">
-    <summary>{methods.length ? "작성 스킬 세부 정보" : "작성법 확인 불가"}</summary>
-    {methods.map(m=><p key={m.key}>{m.delivery==="revision" ? "자동 조회 · 부분 수정 공통 원칙만" :
-      <>{m.selection==="auto"?"자동 조회":"직접 지정"} · {m.title} v{m.version} · {m.styleTitle}</>}</p>)}
-    {missing && <p>일부 작성법을 확인할 수 없어 적용하지 못했습니다.</p>}
-    {weeklyParts(turn) && <p>요약을 검토한 뒤 한글 문서에서 요약 저장·취합을 누르면 제출본이 두 번째 쪽부터 이어집니다.</p>}
-    {staged && <p>초안을 작성한 뒤 같은 모델로 구성과 서식을 정리했습니다.</p>}
-    {methods.length>0 && <p>이번 응답에 전달된 작성법입니다. 다음 요청에는 자동으로 다시 판단합니다.</p>}
-    <button className="to-document" disabled={disabled || !d.canPick} onClick={d.pickSkill}>다음 요청의 작성법 선택</button>
-  </details>;
   if (writing?.kind==="draft") return <SkillDraft key={turn.id} turn={turn} disabled={disabled} download={d.saveMarkdown}
     auth={d.auth} home={d.home} refresh={d.refreshFiles}/>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
-  const card = !!pending || !!saved || active || d.composed === turn.id || report || !!writing && writing.selection!=="auto";
+  const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
+    turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(m=>m.delivery!=="revision");
   const copies = templates.map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
     onClick={()=>d.openTemplate(f,turn)}>사본 열기 · {f.name} v{f.version}</button>);
   const format = !active && <>
-    {report && !saved && !pending && <button className="to-document" disabled={disabled}
-      onClick={()=>void d.open({...turn,report:reportPreview(turn)})}>공공보고서 미리보기</button>}
-    {press && <button className="to-document press-open" disabled={disabled} onClick={()=>void d.open({...turn,press:draft()})}>
-      <Icon name="file" size={16}/>보도자료 서식</button>}
     {copies.length>1 ? <details className="template-picker">
       <summary>저장된 문서 사본 열기 · {copies.length}개</summary>
       {copies}
@@ -94,7 +80,7 @@ export function DocumentActions({ turn, docs: d, disabled }: {
         <Icon name="file" size={16} />
         한글 문서로 열기
       </button>
-      {format}{usage}</>
+      {format}</>
     );
   return (
     <>
@@ -102,7 +88,8 @@ export function DocumentActions({ turn, docs: d, disabled }: {
       className="doc-card"
       disabled={disabled}
       onClick={() => (active ? d.show(true) : pending ? void d.resume(pending) :
-        void d.open(saved || {...turn,report:report ? reportPreview(turn) : undefined,openDirect:true}))}
+        void d.open(saved ? {...saved,openDirect:true} : {...turn,
+          report:report ? reportPreview(turn) : undefined,press:press && !report ? draft() : undefined,openDirect:true}))}
     >
       <span className="doc-icon">
         <Icon name="file" size={21} />
@@ -116,7 +103,7 @@ export function DocumentActions({ turn, docs: d, disabled }: {
       </span>
       <Icon name="external" size={17} />
     </button>
-    {format}{usage}</>
+    {format}</>
   );
 }
 
@@ -130,7 +117,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   };
   if (r.kind==="reportDraft") return <ReportEditor key={r.report.id} report={r.report} focus={r.focus} d={d} e={e} close={cancel}/>;
   if (r.kind==="pressDraft") return <PressEditor key={r.turn} draft={r.press} templates={d.shelf.current} close={cancel} busy={e.working} error={e.invalid} mergeRejected={r.mergeRejected}
-    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,press}))}/>;
+    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,press,openDirect:true}))}/>;
   const report = r.kind==="create" ? r.report : undefined;
   const press = r.kind==="create" ? r.press : undefined;
   const source = r.kind==="create" ? d.turn(r.turn) : undefined;
@@ -267,7 +254,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
           </>
         )}
         {!edit && e.name && (
-          <p>현재 편집기를 새 문서로 전환합니다. 저장된 이전 판본은 내 파일에 그대로 남습니다.</p>
+          <p>현재 편집기를 새 문서로 전환합니다. 저장된 이전 판본은 업무공간에 그대로 남습니다.</p>
         )}
         {e.invalid && (
           <div className="doc-warning" role="alert">
@@ -321,7 +308,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
     <div className="doc-foot">
       <button className="secondary" disabled={e.working} onClick={close}>취소</button>
       <button className="primary" disabled={e.working || !!issue}
-        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,markdown:text.trim()}}))}>다시 미리보기</button>
+        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,markdown:text.trim()},openDirect:true}))}>한글 문서 열기</button>
     </div>
   </Modal>;
 }

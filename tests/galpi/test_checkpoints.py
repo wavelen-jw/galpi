@@ -131,6 +131,11 @@ def test_exact_retries_only_and_delete_chat_clears_backup(draft,browsers):
     assert c.delete(LUNA+"/chats/"+s.chat).is_success
     assert not put(c,m2,later).is_success
     with c.web.db() as db:
+        assert db.execute("SELECT content FROM galpi_desk").fetchone()[0]==later
+        assert not desk.list_work(db,s.owner,s.chat)
+        deleted=db.execute("SELECT deleted FROM chat_trash WHERE chat=?",(s.chat,)).fetchone()[0]
+    c.web.work.state.store.purge_trash(deleted+604800)
+    with c.web.db() as db:
         assert not db.execute("SELECT 1 FROM galpi_desk").fetchone()
 
 

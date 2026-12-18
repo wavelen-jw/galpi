@@ -1,23 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readChat } from "../web/chatSync.ts";
+import { readChat, readOlder } from "../web/chatSync.ts";
 
 test("append exactly one saved child, reload on branch, scope or identity mismatch",async()=>{
   const parent={id:"p",status:"completed",workspace:"w"};
-  const prev={id:"chat",head:"p",turns:[parent]};
+  const prev={id:"chat",head:"p",turns:[parent],has_older:true};
   const child={id:"c",parent:"p",workspace:"w",model:"solar",refs:[1]};
   const delta={id:"chat",after:"p",head:"c",turns:[child]};
   const full={id:"chat",head:"later",turns:[parent,child,{id:"later"}]};
   let paths=[];
   const get=result=>async path=>{
     paths.push(path);
-    return path.includes("?")?result:full;
+    return path.includes("after=")?result:full;
   };
   const next=await readChat(get(delta),"chat",prev,"c");
   assert.deepEqual(next.turns,[parent,child]);
   assert.equal(next.turns[0],parent);
   assert.equal(prev.turns.length,1);
-  assert.deepEqual(paths,["/chats/chat?after=p"]);
+  assert.equal(next.has_older,true);
+  assert.deepEqual(paths,["/chats/chat?after=p&limit=12"]);
   for (const patch of [{id:"other"},{after:"p2"},{head:"later"},{turns:[]},
       {turns:[{...child,parent:"other"}]},{turns:[{...child,workspace:"other"}]}]) {
     paths=[];
@@ -30,7 +31,17 @@ test("append exactly one saved child, reload on branch, scope or identity mismat
   paths=[];
   await readChat(get(delta),"chat",prev);
   await readChat(get(delta),"branch",prev,"c");
-  assert.deepEqual(paths,["/chats/chat","/chats/branch"]);
+  assert.deepEqual(paths,["/chats/chat?limit=12","/chats/branch?limit=12"]);
+});
+
+test("older transcript page belongs to the current head and direct predecessor", async()=>{
+  const chat={id:"chat",head:"head",has_older:true,turns:[{id:"first",parent:"old"}]};
+  const page={id:"chat",head:"head",before:"first",has_older:false,turns:[{id:"old"}]};
+  const paths=[];
+  assert.equal(await readOlder(async path=>{paths.push(path);return page;},chat),page);
+  assert.deepEqual(paths,["/chats/chat?limit=12&before=first&snapshot=head"]);
+  await assert.rejects(readOlder(async()=>({...page,head:"changed"}),chat));
+  await assert.rejects(readOlder(async()=>({...page,turns:[{id:"wrong"}]}),chat));
 });
 
 import {uploadFiles} from "../web/uploadQueue.ts";

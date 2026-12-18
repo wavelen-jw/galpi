@@ -95,14 +95,14 @@ class Bridge(Policy):
         if name=='list':
             return [dict(row) for row in db.execute(
                 """SELECT s.id,s.version,s.name,l.turn FROM sources s JOIN galpi_file_links l
-                   ON s.id=l.source JOIN chats c ON c.id=l.chat WHERE s.owner=? AND c.owner=?
+                   ON s.id=l.source JOIN active_chats c ON c.id=l.chat WHERE s.owner=? AND c.owner=?
                    AND l.chat=? ORDER BY s.created DESC,s.rowid DESC""",(owner,owner,ident(d['chat'])))]
         s=self.get(db,d['sessionId'],owner)
         if name == "bind-chat":
             exact(d, "sessionId chat")
             check(not s.chat and s.connected and s.current and not s.active)
             cid = ident(d["chat"])
-            check(db.execute("SELECT 1 FROM chats WHERE owner=? AND id=?", (owner,cid)).fetchone(),
+            check(db.execute("SELECT 1 FROM active_chats WHERE owner=? AND id=?", (owner,cid)).fetchone(),
                   "editor_access_changed")
             s.chat = cid
             return {"ok": True}
@@ -181,7 +181,8 @@ class Bridge(Policy):
         raise HTTPException(404)
 
     def persist(self,owner,d,data):
-        exact(d,'sessionId binding exportId exportRevision sha256 byteLength')
+        fields='sessionId binding exportId exportRevision sha256 byteLength'
+        exact(d,fields+' fileName' if isinstance(d,dict) and 'fileName' in d else fields)
         export=ident(d['exportId'])
         with self.store.db() as db:
             s=self.get(db,d['sessionId'],owner)
@@ -194,6 +195,16 @@ class Bridge(Policy):
                   'editor_export',422)
             check(not s.receipt,'editor_save_pending',409)
             doc=s.active.copy()
+            name=doc['name']
+            if 'fileName' in d:
+                name=d['fileName']
+                check(type(name) is str,'editor_filename',422)
+                name=name.strip()
+                if name.lower().endswith(('.hwp','.hwpx')):
+                    name=name.rsplit('.',1)[0].rstrip()
+                check(bool(name) and name not in ('.','..') and len(name)<=195 and
+                      not any(c in '/\\<>:"|?*' or ord(c)<32 for c in name), 'editor_filename',422)
+                name += '.hwpx'
             blocked=bool(s.source and record(db,owner,s.source)['approved']==0)
         def reserve(db,sid,status):
             # Extraction/embedding may have taken time. Compare again under BEGIN IMMEDIATE.
@@ -203,9 +214,11 @@ class Bridge(Policy):
             check(status in ('extracted','partial','empty'),'editor_export',422)
             from ..shared import Member, latest, series
             check(latest(db,owner,doc['name'],doc['base'])==doc['base'],'editor_save_conflict',409)
-            checkpoints.saved(db,s,doc,sid)
+            if name!=doc['name']:
+                check(latest(db,owner,name,None) is None,'editor_name_exists',409)
+            checkpoints.saved(db,s,doc,sid,name)
             if isinstance(owner, Member):
-                group,origin=series(db,doc['base'])
+                group,origin=series(db,doc['base'] if name==doc['name'] else None)
                 db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,group or sid,origin))
                 from ..shared import inherit
                 inherit(db,owner,sid,(s.source,doc.get("turn")))
@@ -220,18 +233,21 @@ class Bridge(Policy):
             db.execute('INSERT INTO galpi_file_links VALUES(?,?,?)',(sid,s.chat,doc['turn']))
         from ..shared import Member
         try:
-            sid=ingest(self.store,owner,doc['name'],data,reserve_version=reserve,
+            sid=ingest(self.store,owner,name,data,reserve_version=reserve,
                        defer_vectors=isinstance(owner,Member) and bool(getattr(self.store,"history_index",None)),
-                       upload_limit=review.EDITOR_BYTES, initial_approval=0 if blocked else None,
+                       upload_limit=review.EDITOR_BYTES, initial_approval=0 if blocked else (1 if isinstance(owner,Member) else None),
                        allow_empty_hwpx=True)
         except EmbeddingError:
             raise HTTPException(503,'editor_index_failed') from None
         except ValueError:
             raise HTTPException(422,'editor_export') from None
+        index=getattr(self.store,"history_index",None)
+        if isinstance(owner,Member) and index and not blocked:
+            index.submit_file(owner,sid)
         # No receipt until both the committed source and the actual stored bytes match.
         with self.store.db() as db:
             self.get(db,s.sid,owner)
-            row=db.execute('SELECT hash,version FROM sources WHERE id=? AND owner=?',(sid,owner)).fetchone()
+            row=db.execute('SELECT hash,version,name FROM sources WHERE id=? AND owner=?',(sid,owner)).fetchone()
             check(row and row['hash']==d['sha256'] and
                   digest((self.store.root/'files'/row['hash']).read_bytes())==row['hash'],'editor_save_verify',409)
         claims=dict(exportId=export,binding=d['binding'],sha256=d['sha256'],newVersion=sid)
@@ -242,7 +258,7 @@ class Bridge(Policy):
         proof=secrets.token_urlsafe(32)
         s.receipt=dict(proof=digest(proof.encode()),claims=claims,until=ms()+120000)
         return dict(hostVersion=claims['newVersion'],sha256=row['hash'],proof=proof,
-                    name=s.active['name'],version=row['version'])
+                    name=row['name'],version=row['version'])
 
 def install(app):
     config=Config.configured()

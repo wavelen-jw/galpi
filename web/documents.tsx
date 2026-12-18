@@ -31,6 +31,13 @@ export function DocumentActions(props:React.ComponentProps<typeof import("./Docu
 
 type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice | null;
 type Send = { context?: ModelSelection; pin?: Pin; editor?: Editor; writingMode?:"off"|"auto"; layoutPin?:string };
+type WarmEditor = {
+  frame?:Editor;
+  ready:Promise<Editor>;
+  begin:()=>void;
+  attach:(element:HTMLIFrameElement)=>void;
+  cancel:()=>void;
+};
 type Options = {
   enabled: boolean;
   common?: boolean;
@@ -68,31 +75,52 @@ export function useDocuments(o: Options) {
   const [composed, mark] = useState("");
   const waiting = useRef<Choice | "blank" | null>(null);
   const [standby, setStandby] = useState<Editor|null>(null);
-  const preloaded = useRef("");
-  const warm = useRef<{frame:Editor; ready?:Promise<void>}|null>(null);
+  const warm = useRef<WarmEditor|null>(null);
+  const opening=useRef(false);
   const available = o.enabled;
   const e = editor;
+  const owner=o.auth.headers["X-Galpi-Workspace"]??o.auth.headers.Authorization;
   // Load the real frame only after the chat has painted. Keep it unbound until
   // the user opens it. No empty thread, file or draft is created at sign-in.
   useEffect(()=>{
-    if (!available || e || preloaded.current===o.auth.apiRoot) return;
-    let stopped=false;
-    const timer=window.setTimeout(()=>{
-      preloaded.current=o.auth.apiRoot;
-      void Editor.start(o.auth,"",redraw).then(frame=>{
-        if (stopped) return frame.close();
-        warm.current={frame};
-        setStandby(frame);
-      }).catch(()=>{}); // A normal click can still initialize a cold editor.
-    },350);
-    return ()=>{
+    if (!available || e || opening.current) return;
+    let stopped=false,begun=false,connecting=false;
+    let resolveReady!:(frame:Editor)=>void, rejectReady!:(err:unknown)=>void;
+    const ready=new Promise<Editor>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
+    // Observe background failures even when the user never opens the editor.
+    void ready.catch(()=>{});
+    const fail=(err:unknown)=>{
       stopped=true;
-      window.clearTimeout(timer);
-      warm.current?.frame.close();
-      warm.current=null;
-      setStandby(null);
+      slot.frame?.close();
+      rejectReady(err);
+      if(warm.current===slot){warm.current=null;setStandby(null);}
     };
-  },[available,e,o.auth.apiRoot]);
+    const slot:WarmEditor={
+      ready,
+      begin:()=>{
+        if(stopped||begun)return;
+        begun=true;
+        void Editor.start(o.auth,"",redraw).then(frame=>{
+          if(stopped)return frame.close();
+          slot.frame=frame;
+          setStandby(frame);
+        }).catch(fail);
+      },
+      attach:element=>{
+        const frame=slot.frame;
+        if(stopped||connecting||!frame)return;
+        connecting=true;
+        void frame.connect(element).then(()=>resolveReady(frame)).catch(fail);
+      },
+      cancel:()=>fail(Error("편집 연결이 취소됐습니다.")),
+    };
+    warm.current=slot;
+    const timer=window.setTimeout(slot.begin,350);
+    return ()=>{
+      window.clearTimeout(timer);
+      if(warm.current===slot)slot.cancel();
+    };
+  },[available,e,o.auth.apiRoot,owner]);
   const scope=o.writingFiles.workspace;
   const [templates,listTemplates]=useState<TemplateFile[]>([]);
   const [layoutSource,rememberLayout]=useState<{turn:string;handle:string}>();
@@ -244,25 +272,29 @@ export function useDocuments(o: Options) {
       await work(() => e.prepare(choice));
       return;
     }
+    opening.current=true;
     start(true);
     try {
       const id = o.chat?.id || (await o.ensureChat());
       const cached=warm.current;
-      if (cached?.ready) {
+      if (cached) {
         try {
-          await cached.ready;
-          if (cached.frame.connected && !cached.frame.closed) {
-            await cached.frame.bindChat(id);
+          // If the click arrives before the handshake, reuse the same work in
+          // progress instead of requesting a second editor session and frame.
+          cached.begin();
+          const frame=await cached.ready;
+          if (frame.connected && !frame.closed) {
+            await frame.bindChat(id);
             warm.current=null;
-            setEditor(cached.frame);
+            setEditor(frame);
+            setStandby(null);
             setIntent(null);
             reveal();
-            await initialize(cached.frame,choice);
+            await initialize(frame,choice);
             return;
           }
-        } catch {
-          cached.frame.close();
-        }
+        } catch { /* Fall back to a fresh authenticated session. */ }
+        cached.cancel();
       }
       const fresh = await Editor.start(o.auth, id, redraw);
       waiting.current = choice;
@@ -270,6 +302,7 @@ export function useDocuments(o: Options) {
       reveal();
       setEditor(fresh);
     } catch (err) {
+      opening.current=false;
       start(false);
       o.issue(explain(err));
     }
@@ -284,23 +317,19 @@ export function useDocuments(o: Options) {
         show(false);
         o.issue(explain(err));
       } else if (narrow()) o.issue(explain(err));
-    } finally { start(false); }
+    } finally { opening.current=false;start(false); }
   }
   function attach(frame: HTMLIFrameElement) {
     if (!e) {
       const slot=warm.current;
-      if (slot && !slot.ready && slot.frame===standby) {
-        slot.ready=slot.frame.connect(frame).catch(()=>{
-          slot.frame.close();
-          if (slot===warm.current) { warm.current=null; setStandby(null); }
-        });
-      }
+      if (slot && slot.frame===standby)slot.attach(frame);
       return;
     }
     if (e.closed || !waiting.current) return;
     const choice = waiting.current;
     waiting.current = null;
     e.connect(frame).then(()=>initialize(e,choice)).catch((err) => {
+      opening.current=false;
       start(false);
       if (!e.closed) {
         o.issue(explain(err));
@@ -366,15 +395,18 @@ export function useDocuments(o: Options) {
       setIntent(mode);
     });
   }
-  async function save() {
-    if (!e) return;
+  async function save(fileName?: string) {
+    if (!e) return false;
+    let saved=false;
     await work(async () => {
       try {
-        await e.save();
+        await e.save(fileName);
+        saved=true;
       } finally {
         await o.refresh();
       }
     });
+    return saved;
   }
   const linkedTurn = e?.sourceTurn ?? (e?.source ? links.find(l=>l.id===e.source)?.turn : null);
   const weeklyTurn = o.chat?.turns.find(t=>t.id===linkedTurn && weeklyParts(t));
@@ -411,7 +443,7 @@ export function useDocuments(o: Options) {
       const x = await e.export();
       try {
         o.download(new Blob([x.bytes], { type: "application/hwp+zip" }), e.name);
-        e.message = "HWPX 다운로드를 시작했습니다. 내 파일에 저장하려면 저장을 누르세요.";
+        e.message = "HWPX 다운로드를 시작했습니다. 업무공간에 저장하려면 저장을 누르세요.";
       } finally {
         await e.releaseExport(x);
       }
@@ -588,20 +620,19 @@ export type Control = ReturnType<typeof useDocuments>;
 // Isolate the small subset of editor state displayed alongside past answers.
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
-  const {auth, canPick, composed, links, desk, show, saveMarkdown} = d;
+  const {auth, composed, links, desk, show, saveMarkdown} = d;
   const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
   const {current, layoutSource} = d.shelf;
   const home = d.writingFiles.home;
   const open = useAction(d.open);
   const resume = useAction(d.resume);
   const openTemplate = useAction(d.shelf.open);
-  const pickSkill = useAction(d.pickSkill);
   const refreshFiles = useAction(d.refreshFiles);
   return useMemo(() => ({
-    auth, canPick, composed, links, desk, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, pickSkill, refreshFiles,
-  }), [auth, canPick, composed, links, desk, show, saveMarkdown, source, sourceTurn,
-       current, layoutSource, home, open, resume, openTemplate, pickSkill, refreshFiles]);
+    auth, composed, links, desk, show, saveMarkdown, source, sourceTurn,
+    current, layoutSource, home, open, resume, openTemplate, refreshFiles,
+  }), [auth, composed, links, desk, show, saveMarkdown, source, sourceTurn,
+       current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
 }
 
 export function SelectionCard({
@@ -717,7 +748,7 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
           <span><b>작성 스킬</b><small>문서에 맞는 작성법을 고르거나 부서별 주간업무보고를 합칩니다.</small></span>
           <Icon name="arrow" size={16}/>
         </button>
-        <h3>내 파일에서 열기</h3>
+        <h3>업무공간에서 열기</h3>
         {choices.length === 0 && <p>대화창에 HWP 또는 HWPX 파일을 첨부해 주세요.</p>}
         {choices.map((f) => (
           <button className="doc-line" key={f.id} onClick={() => void d.open(f)}>
@@ -804,6 +835,7 @@ function Find({ d, e }: { d: Control; e: Editor }) {
 
 function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const [saveName,setSaveName]=useState<string>();
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // A click inside the separate editor frame doesn't bubble to the host.
@@ -826,6 +858,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
     <>
       <aside
         className={"onedit-pane" + (d.visible ? "" : " tucked")}
+        data-editor-ready={e.connected?"true":"false"}
         aria-label="한글 문서 편집기"
         aria-hidden={!d.visible}
         inert={!d.visible}
@@ -833,6 +866,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
         <div className="frame-stage">
           <iframe
             title="온편집"
+            loading="eager"
             ref={frame}
             referrerPolicy="no-referrer"
             sandbox="allow-scripts allow-same-origin"
@@ -850,7 +884,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
               </b>
               {!d.starting && !e.working && (
                 <button className="secondary" onClick={() => d.choose(true)}>
-                  내 파일에서 열기
+                  업무공간에서 열기
                 </button>
               )}
             </div>
@@ -893,7 +927,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
             disabled={
               locked || (!e.pendingSave && !e.unsaved && !!e.source && !state?.source?.conversionRequired)
             }
-            onClick={() => void d.save()}
+            onClick={() => e.pendingSave ? void d.save() : setSaveName(e.name)}
           >
             {e.pendingSave && !e.working ? "저장 확인" : "저장"}
           </button>
@@ -906,7 +940,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
             onClick={(ev) => {
               if ((ev.target as Element).closest("button:enabled")) ev.currentTarget.hidePopover();
             }}>
-            <button disabled={locked} onClick={()=>d.choose(true)}><Icon name="folder" size={16}/>내 파일에서 열기</button>
+            <button disabled={locked} onClick={()=>d.choose(true)}><Icon name="folder" size={16}/>업무공간에서 열기</button>
             {e.canFillForm && <button disabled={locked || state?.readonly || !!e.pendingSave} onClick={()=>d.linkScope("form")}>
               <Icon name="pen" size={16}/>서식 채우기
             </button>}
@@ -940,7 +974,22 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
           </button>
         </div>
       </aside>
-      {e.review && <Review d={d} e={e} />}
+      {saveName!==undefined && <Modal title="문서 저장" variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
+        <form className="panel-body" onSubmit={async ev=>{
+          ev.preventDefault();
+          if(await d.save(saveName))setSaveName(undefined);
+        }}>
+          <label>파일명<input data-initial-focus required maxLength={200} value={saveName}
+            disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
+            onFocus={ev=>ev.target.select()}/></label>
+          {e.invalid && <p role="alert">{e.invalid}</p>}
+          <div className="organize-actions">
+            <button className="secondary" type="button" disabled={e.working} onClick={()=>setSaveName(undefined)}>취소</button>
+            <button className="primary" type="submit" disabled={e.working || !saveName.trim()}>{e.pendingSave?"저장 확인":"저장"}</button>
+          </div>
+        </form>
+      </Modal>}
+      {e.review && !(e.working && e.openingDirect) && <Review d={d} e={e} />}
       {e.window && !e.review && <Find d={d} e={e} />}
     </>
   );

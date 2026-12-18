@@ -240,7 +240,7 @@ def test_same_thread_can_change_models_and_switch_back(site,base,home,other):
     assert c.get(alternate+'/chats').json()==[]
     assert c.get(alternate+'/chats/'+path.split('/')[-1]).status_code==404
     assert c.post(path+'/send',json=dict(text='stale',approve=True,model=two,parent=b)).status_code==409
-    fork=c.post(path+'/branch',json={'before':b}).json()['id']
+    fork=c.post(path+'/branch',json={'before':b,"explicit":True}).json()['id']
     fork_path=base+'/chats/'+fork
     assert c.post(fork_path+'/send',json=dict(text='stale',approve=True,model=two,parent=a,target=b)).status_code==409
     send(c,fork_path,"다른 분기",model=two)

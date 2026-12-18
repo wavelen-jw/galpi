@@ -178,7 +178,7 @@ def _snapshot(db, job, ids, scope, readers):
                 key,root,text,new,datetime.fromtimestamp(row["created"],ZONE).isoformat(),decision,offset)
     notes = {}
     # Only active relevant memories, never a model proposal or an unrelated scope.
-    existing = db.execute("""SELECT m.*,d.location,m.kind AS title,c.action FROM memories m
+    existing = db.execute("""SELECT m.*,d.location,m.kind AS title,c.action FROM active_memories m
         LEFT JOIN galpi_daily_memory d ON m.id=d.memory
         LEFT JOIN galpi_decisions c ON m.id=c.memory
         WHERE m.owner=? AND ((m.scope=? AND m.kind IN
@@ -198,7 +198,7 @@ def _snapshot(db, job, ids, scope, readers):
                 "SELECT turn,location FROM galpi_memory_basis WHERE memory=? ORDER BY turn",(m["id"],))]
             for turn,loc in members:
                 row = db.execute("""SELECT question FROM turns t WHERE t.owner=? AND t.id=? AND t.epoch=?
-                       AND t.workspace=? AND t.provider IN (SELECT value FROM json_each(?))
+                       AND t.status<>'trashed' AND t.workspace=? AND t.provider IN (SELECT value FROM json_each(?))
                        AND NOT EXISTS(SELECT 1 FROM withheld WHERE owner=t.owner AND turn=t.id)""",
                                  (owner,turn,job.epoch,scope,dump(grants))).fetchone()
                 if not row or turn in blocked or not (root:=_root(db,owner,turn)):
@@ -289,8 +289,8 @@ class Daily:
             row = db.execute("""SELECT a.workspace,u.epoch,d.* FROM galpi_daily d JOIN users u ON u.id=d.owner
                 JOIN galpi_accounts a ON d.owner='@account-'||a.workspace
                 WHERE u.personalize=1 AND a.first_login IS NOT NULL AND NOT a.delivering
-                AND d.slot<? AND EXISTS (SELECT 1 FROM galpi_daily_input i
-                    WHERE i.owner=d.owner AND NOT i.done AND i.ready<?)
+                AND d.slot<? AND EXISTS (SELECT 1 FROM galpi_daily_input i JOIN turns t ON t.id=i.turn AND t.owner=i.owner
+                    WHERE i.owner=d.owner AND NOT i.done AND i.ready<? AND t.status<>'trashed')
                 AND NOT EXISTS(SELECT 1 FROM turns WHERE owner=d.owner AND status='running')
                 ORDER BY d.slot,d.owner LIMIT 1""",(boundary,boundary)).fetchone()
             if not row:
@@ -321,7 +321,7 @@ class Daily:
             self._guard(db,job)
             rows = db.execute("""SELECT i.turn,t.workspace FROM galpi_daily_input i
                 JOIN turns t ON t.id=i.turn AND t.owner=i.owner
-                WHERE i.owner=? AND i.ready<? AND i.done=0
+                WHERE i.owner=? AND i.ready<? AND i.done=0 AND t.status<>'trashed'
                 ORDER BY i.ready,i.rowid LIMIT ?""", (job.owner,job.slot,PAGE)).fetchall()
             if not rows:
                 return

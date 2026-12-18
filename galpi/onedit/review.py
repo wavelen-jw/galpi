@@ -10,7 +10,7 @@ from .policy import WRITE, check, exact, fingerprint, ident, ms, record, sha
 EDITOR_BYTES = 30 * 1024 * 1024  # Host API 1.0 file transfer limit
 
 def answer(store, db, s, tid):
-    row = db.execute("SELECT head FROM chats WHERE id=? AND owner=?", (s.chat,s.owner)).fetchone()
+    row = db.execute("SELECT head FROM active_chats WHERE id=? AND owner=?", (s.chat,s.owner)).fetchone()
     check(row and tid, 'editor_no_answer',404)
     turn = next((t for t in store.history(db,s.owner,row[0]) if t['id']==tid),None)
     if not turn:

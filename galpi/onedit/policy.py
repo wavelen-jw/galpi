@@ -84,7 +84,7 @@ def validate_access(db, s):
         user = db.execute("SELECT epoch FROM users WHERE id=?", (s.owner,)).fetchone()
         check(user and user["epoch"] == s.epoch, "editor_access_changed")
         return
-    row = db.execute('''SELECT u.epoch FROM users u JOIN chats c ON c.owner=u.id
+    row = db.execute('''SELECT u.epoch FROM users u JOIN active_chats c ON c.owner=u.id
                         WHERE u.id=? AND c.id=?''',(s.owner,s.chat)).fetchone()
     check(row and row["epoch"] == s.epoch, "editor_access_changed")
     if s.source:

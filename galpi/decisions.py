@@ -48,7 +48,7 @@ def revise(db, owner, mid, edit):
     """New user wording, not a quote attributed to the original author."""
     db.execute("BEGIN IMMEDIATE")
     prior = db.execute("""SELECT m.*,d.action,d.reusable,d.quote,d.reason,d.ended,d.applied
-        FROM memories m JOIN galpi_decisions d ON m.id=d.memory
+        FROM active_memories m JOIN galpi_decisions d ON m.id=d.memory
         JOIN turns t ON t.id=m.source AND t.owner=m.owner AND t.workspace=m.scope
         WHERE m.owner=? AND m.id=? AND m.confirmed AND NOT EXISTS (
           SELECT 1 FROM withheld WHERE owner=m.owner AND turn=t.id)""", (owner,mid)).fetchone()
@@ -76,7 +76,7 @@ def correction(db, owner, scopes):
     # Only a supersession in the visible scope can change an in-flight decision.
     # Memory withdrawals have their own revision. File grants use the store epoch.
     from galpi.backend.store import dump
-    row = db.execute("""SELECT m.id FROM memories m JOIN galpi_decisions d ON m.id=d.memory
+    row = db.execute("""SELECT m.id FROM active_memories m JOIN galpi_decisions d ON m.id=d.memory
                        WHERE m.owner=? AND m.scope IN (SELECT value FROM json_each(?))
                        AND d.previous IS NOT NULL ORDER BY m.rowid DESC LIMIT 1""",
                      (owner,dump(scopes))).fetchone()
@@ -87,7 +87,7 @@ def mark(db, store, owner, home, d):
     db.execute("BEGIN IMMEDIATE")
     if not d.confirmed or not d.quote.strip():
         raise HTTPException(422, "confirmation_required")
-    chat = db.execute("""SELECT c.head,u.personalize,u.epoch FROM chats c JOIN users u ON c.owner=u.id
+    chat = db.execute("""SELECT c.head,u.personalize,u.epoch FROM active_chats c JOIN users u ON c.owner=u.id
                          WHERE c.owner=? AND c.id=?""",(owner,d.chat)).fetchone()
     if not chat or not chat["personalize"]:
         raise HTTPException(403, "personalization_unavailable")

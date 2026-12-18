@@ -166,7 +166,7 @@ class Inkling:
                 async with client.stream("POST","chat/completions",json=body) as response:
                     if response.status_code==404:
                         raise ProviderProblem("provider_route_or_model_unavailable")
-                    check_http(response.status_code)
+                    check_http(response.status_code, response.headers.get("Retry-After"))
                     request_id = response.headers.get("x-request-id")
                     async for event in read_sse(response):
                         if event is None:

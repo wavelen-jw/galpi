@@ -231,7 +231,8 @@ class Evidence:
         return [
             dict(r)
             for r in db.execute(
-                "select * from memories where owner=? and confirmed and active order by updated desc,rowid desc",
+                "select m.* from memories m where owner=? and confirmed and active and id in "
+                "(select id from active_memories where owner=m.owner) order by updated desc,rowid desc",
                 (self.owner,),
             )
             if r["scope"].casefold() in {"global", self.workspace}

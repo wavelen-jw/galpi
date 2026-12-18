@@ -18,6 +18,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS galpi_memory_basis(
     memory TEXT NOT NULL, turn TEXT NOT NULL, location TEXT, PRIMARY KEY(memory,turn));
 CREATE INDEX IF NOT EXISTS galpi_basis_turn ON galpi_memory_basis(turn);
+DROP VIEW IF EXISTS active_memories;
+CREATE VIEW active_memories AS SELECT m.*,m.rowid AS rowid FROM memories m
+ WHERE NOT EXISTS(SELECT 1 FROM trash_turns x WHERE x.turn=m.source)
+ AND NOT EXISTS(SELECT 1 FROM galpi_memory_basis b JOIN trash_turns x ON x.turn=b.turn WHERE b.memory=m.id);
 CREATE TRIGGER IF NOT EXISTS galpi_retire_last_basis BEFORE DELETE ON turns BEGIN
  DELETE FROM memories WHERE owner=old.owner AND id IN (
    SELECT b.memory FROM galpi_memory_basis b WHERE b.turn=old.id AND NOT EXISTS (
@@ -114,7 +118,7 @@ def ensure(db, uid, models):
     """Claim old stores once in the login transaction, including live sessions.
 
     Preserve ids, versions, edit links, hashes, search vectors, historical raw
-    items and per-file approval. New writes use the shared id. Existing records
+    items and explicit file blocks. New writes use the shared id. Existing records
     are visible to their owner on both screens, but only the original model can
     use them until the member explicitly enables historical sharing.
     """
@@ -146,6 +150,8 @@ def ensure(db, uid, models):
         permits |= allowed
         denied |= used - allowed
         db.execute("DELETE FROM galpi_discovery WHERE owner=?", (prior,))
+        db.execute("INSERT OR IGNORE INTO galpi_workspaces SELECT ?,name,title FROM galpi_workspaces WHERE owner=?",(home,prior))
+        db.execute("DELETE FROM galpi_workspaces WHERE owner=?", (prior,))
         db.execute("""INSERT INTO galpi_originals
             SELECT id,:home,:model FROM turns WHERE owner=:prior
             UNION ALL SELECT id,:home,:model FROM memories WHERE owner=:prior
@@ -159,7 +165,7 @@ def ensure(db, uid, models):
                    (home, valid, epoch, prior))
         for statement in (
             "UPDATE memories SET owner=? WHERE owner=?",
-            "UPDATE sources SET owner=? WHERE owner=?",
+            "UPDATE sources SET owner=?,approved=coalesce(approved,1) WHERE owner=?",
             "UPDATE chats SET owner=? WHERE owner=?",
             "UPDATE record_vectors SET owner=? WHERE owner=?",
             "UPDATE withheld SET owner=? WHERE owner=?",
@@ -234,15 +240,23 @@ def latest(db, owner, name, base):
     return row[0] if row else None
 
 
-def register_upload(db, owner, sid, name):
+def register_upload(db, owner, sid, name, workspace=None):
     """A name alone must not conflate old per-provider families.
 
     New ordinary uploads with the same name share the account's lineage.
+    An explicit workspace upload only follows a family in that workspace.
     An edit of an explicit prior edition follows that edition's own lineage.
     """
-    prev = db.execute("""SELECT e.series FROM sources s JOIN galpi_editions e ON e.source=s.id
-             WHERE s.owner=? AND s.name=? AND e.origin='' ORDER BY s.version DESC,s.rowid DESC LIMIT 1""",
-             (owner,name)).fetchone()
+    if workspace is None:
+        prev = db.execute("""SELECT e.series FROM sources s JOIN galpi_editions e ON e.source=s.id
+                 WHERE s.owner=? AND s.name=? AND e.origin='' ORDER BY s.version DESC,s.rowid DESC LIMIT 1""",
+                 (owner,name)).fetchone()
+    else:
+        prev = db.execute("""SELECT e.series FROM sources s JOIN galpi_editions e ON e.source=s.id
+                 LEFT JOIN galpi_work_files f ON f.source=s.id
+                 WHERE s.owner=? AND s.name=? AND e.origin=''
+                   AND (CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END)=?
+                 ORDER BY s.version DESC,s.rowid DESC LIMIT 1""", (owner,name,workspace)).fetchone()
     db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,prev[0] if prev else sid))
 
 

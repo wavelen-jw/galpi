@@ -112,14 +112,14 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
         if(items.length)void add(items);
       }}/>
       <button className="secondary" disabled={busy} onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>HWPX 여러 개 추가</button>
-      <label>내 파일에서 추가
+      <label>업무공간에서 추가
         <select disabled={busy} value="" onChange={e=>{if(e.target.value)change([...order,e.target.value]);}}>
           <option value="">제출본 선택</option>
           {files.originals.filter(f=>!order.includes(f.id)).map(f=><option key={f.id} value={f.id}>{f.name} · v{f.version}</option>)}
         </select>
       </label>
     </div>
-    <p className="writing-aside">원본은 내 파일에 저장됩니다. 첫 쪽 요약을 요청할 때만 모델에 제출본을 보냅니다.</p>
+    <p className="writing-aside">원본은 업무공간에 저장됩니다. 첫 쪽 요약을 요청할 때만 모델에 제출본을 보냅니다.</p>
     {order.length>0 && <h4>취합 순서 · {order.length}개</h4>}
     <ol className="weekly-list" aria-label="취합 순서">
       {order.map((id,i)=>{
@@ -160,10 +160,10 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
             files:order,hint:order.length+"개 제출본에서 전체 요약 한 쪽만 작성합니다. 원문은 그대로 뒤에 붙입니다."});
         }}>첫 쪽 요약 추가</button>
         <button className="secondary" disabled={busy} onClick={()=>download(output,output.name)}>취합본 받기</button>
-        <button className="secondary" disabled={busy} onClick={()=>void keep(output)}>내 파일에 저장하고 열기</button>
+        <button className="secondary" disabled={busy} onClick={()=>void keep(output)}>업무공간에 저장하고 열기</button>
       </div>
       <p className="writing-aside">{partial ? "일부만 추출된 제출본이 있어 원문 취합만 가능합니다." :
-        "요약을 선택하고 채팅에서 전송하면 선택한 모델이 첫 장을 작성합니다. 취합본 받기와 내 파일 저장은 원본만 포함합니다."}</p>
+        "요약을 선택하고 채팅에서 전송하면 선택한 모델이 첫 장을 작성합니다. 취합본 받기와 업무공간 저장은 원본만 포함합니다."}</p>
     </> : <>
       <button className="primary" disabled={busy || !!skipped.length || order.length<2 || missing} onClick={()=>void compile()}>서식·쪽 확인 및 취합</button>
       <p className="writing-aside">글꼴·문단 간격·줄간격과 용지를 확인합니다. 한 쪽을 넘어도 원문과 서식을 그대로 유지합니다.</p>

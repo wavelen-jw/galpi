@@ -7,6 +7,7 @@ import time
 
 from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
+from galpi.core.solar import ProviderProblem
 from galpi.backend.compaction import policy
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
@@ -506,6 +507,33 @@ class Run(engine.Run):
             kind = "writing_draft"
         super().save(kind, items)
 
+    async def _format_with_recovery(self, items, cap, size, window, info):
+        try:
+            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
+        except ProviderProblem as exc:
+            # Only transport/service failures qualify. No new search, draft,
+            # provider or quality review. An interrupted response may be billed.
+            transient = (exc.code in {"provider_rate_limit", "provider_stream_error", "incomplete_provider_stream"}
+                         or (exc.code == "provider_network_or_status" and
+                             (exc.http_status is None or exc.http_status == 408 or exc.http_status >= 500)))
+            if not transient:
+                raise
+            if exc.code != "provider_rate_limit":
+                self.remaining -= size + cap
+            delay = exc.retry_after if exc.retry_after is not None else (10 if exc.code == "provider_rate_limit" else 3)
+            if (size + cap > min(self.remaining, window) or
+                    time.monotonic() + delay + 5 >= self.deadline or
+                    (self.timer and self.timer.expired())):
+                raise
+            info["retryError"] = exc.code
+            if exc.http_status is not None:
+                info["retryHttpStatus"] = exc.http_status
+            info["retryDelaySeconds"] = round(delay, 3)
+            self.answer = ""
+            await self.emit("phase", "policy_format_retry")
+            await asyncio.sleep(delay)
+            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
+
     async def execute(self):
         await super().execute()
         if not self.drafting or self.status != "completed":
@@ -520,7 +548,7 @@ class Run(engine.Run):
             dict(role="assistant", content=draft),
             dict(role="user", content=[dict(type="input_text", text=instructions)]),
         ]
-        info = dict(operation="policy_format", draftSha256=digest(draft.encode()),
+        info:dict[str,str|int|float] = dict(operation="policy_format", draftSha256=digest(draft.encode()),
                     draftChars=len(draft), instructionsSha256=digest(instructions.encode()),
                     result="not_started")
         self.receipts.append(info)
@@ -530,18 +558,22 @@ class Run(engine.Run):
         available = min(self.remaining, caps.window) - cap
         now = time.monotonic()
         if available <= 0 or now >= self.deadline:
+            self.error = "token_budget" if available <= 0 else "time_budget"
             info["result"] = "budget"
             return
+        format_started = None
         try:
             size = await self.measure(items, caps, available)
             if size > available:
+                self.error = "token_budget"
                 info["result"] = "budget"
                 return
             # A long first pass can consume nearly the full turn. Reserve at
             # most one normal window for the already selected, tool-free pass.
-            # No additional tokens, calls, tool access or revival of timed-out work.
+            # The same time/token budget also bounds any technical recovery.
             now = time.monotonic()
             if now >= self.deadline or (self.timer and self.timer.expired()):
+                self.error = "time_budget"
                 info["result"] = "budget"
                 return
             extra = min(now + engine.TURN_SECONDS, self.started + 2 * engine.TURN_SECONDS) - self.deadline
@@ -551,10 +583,10 @@ class Run(engine.Run):
                 info["format_extension_ms"] = round(extra * 1000)
             await self.emit("phase", "policy_format")
             self.answer = ""
-            result = await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
-            # Same exception as the main loop: only a measured length exit,
-            # never a quality retry or another search. No partial text in SSE.
-            retry = self.length_retry(result, cap, items, False, caps.window)
+            format_started = time.monotonic()
+            result = await self._format_with_recovery(items, cap, size, caps.window, info)
+            # At most one recovery in this stage, including a measured length exit.
+            retry = None if "retryError" in info else self.length_retry(result, cap, items, False, caps.window)
             if retry:
                 self.save("incomplete_output", result["output"])
                 larger, size = retry
@@ -568,12 +600,26 @@ class Run(engine.Run):
                     or any(x["type"] not in {"message", "reasoning", "lab_reasoning"} for x in output)):
                 self.save("incomplete_output", output)
                 info["result"] = "incomplete"
+                if result.get("status") != "completed":
+                    reason = (result.get("incomplete_details") or {}).get("reason")
+                    self.error = (reason if isinstance(reason, str) and reason.isidentifier()
+                                  and len(reason) < 64 else "provider_incomplete")
+                elif any(x["type"] == "function_call" for x in output):
+                    self.error = "unexpected_tool_call"
+                else:
+                    self.error = "empty_body"
                 return
             self.save("output", output)
             info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))
             self.status, self.error = "completed", None
             await self.emit("delta", self.answer)
+        except ProviderProblem as exc:
+            if exc.http_status is not None:
+                info["httpStatus"] = exc.http_status
+            raise
         finally:
+            if format_started is not None:
+                info["seconds"] = round(time.monotonic() - format_started, 3)
             if self.status != "completed":
                 self.answer = draft
                 if info["result"] == "not_started":
@@ -647,6 +693,9 @@ class Run(engine.Run):
             enqueue(db, self)
 
     async def finish(self):
+        for receipt in self.receipts:
+            if receipt.get("operation") == "policy_format" and receipt.get("result") != "completed":
+                receipt["error"] = "cancelled" if self.status == "cancelled" else self.error or "policy_format_unavailable"
         if self.status == "cancelled" and (self.drafting or any(
                 r.get("operation") == "policy_format" for r in self.receipts)):
             # Neither buffered pass has been accepted as a visible answer.

@@ -71,7 +71,7 @@ def test_repeated_style_in_current_thread_or_sibling_is_not_a_global_default(bro
     path=_thread(c,SOLAR)
     say(c,path,"solar","회의 기록을 정리해 줘")
     edit=say(c,path,"solar",STYLE)
-    fork=c.post(path+"/branch",json={"before":edit}).json()["id"]
+    fork=c.post(path+"/branch",json={"before":edit,"explicit":True}).json()["id"]
     say(c,SOLAR+"/chats/"+fork,"solar",STYLE)
     assert saved(c)==[]
     say(c,path,"solar",STYLE)

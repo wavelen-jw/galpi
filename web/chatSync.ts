@@ -1,5 +1,8 @@
 import type { Chat } from "./chatTypes";
 
+const PAGE_SIZE=12;
+export function recentChatPath(id:string) {return "/chats/"+encodeURIComponent(id)+"?limit="+PAGE_SIZE;}
+
 // A full response is also the protocol for older servers and diverged branches.
 export async function readChat(
   fetchChat: (path: string) => Promise<Chat & { after?: string }>,
@@ -8,15 +11,24 @@ export async function readChat(
   const url = "/chats/" + id;
   const parent = previous?.turns.at(-1);
   if (!expected || previous?.id !== id || !parent || parent.status !== "completed" ||
-      previous.head !== parent.id) return fetchChat(url);
+      previous.head !== parent.id) return fetchChat(recentChatPath(id));
 
-  const { after, ...chat } = await fetchChat(url + "?after=" + encodeURIComponent(parent.id));
+  const { after, ...chat } = await fetchChat(url + "?after=" + encodeURIComponent(parent.id)+"&limit="+PAGE_SIZE);
   if (after === undefined) return chat;
   const [child] = chat.turns;
   if (chat.id !== id || after !== parent.id || chat.turns.length !== 1 ||
       chat.head !== expected || child.id !== expected || child.parent !== parent.id ||
-      child.workspace !== parent.workspace) return fetchChat(url);
-  return { ...chat, turns: [...previous.turns, child] };
+      child.workspace !== parent.workspace) return fetchChat(recentChatPath(id));
+  return { ...chat, has_older:previous.has_older, turns: [...previous.turns, child] };
+}
+
+export async function readOlder(fetchChat:(path:string)=>Promise<Chat & {before?:string}>, chat:Chat) {
+  const first=chat.turns[0];
+  if(!chat.has_older||!first||!chat.head)return null;
+  const page=await fetchChat(recentChatPath(chat.id)+"&before="+encodeURIComponent(first.id)+"&snapshot="+encodeURIComponent(chat.head));
+  if(page.id!==chat.id||page.head!==chat.head||page.before!==first.id||page.turns.at(-1)?.id!==first.parent)
+    throw Error("대화가 변경되었습니다. 다시 열어 주세요.");
+  return page;
 }
 
 // Ignore overlapping online/visibility notifications and late results after cleanup.

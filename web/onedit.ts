@@ -40,7 +40,7 @@ type OpenPlan = Plan & { recovered?:Pick<DeskItem,"version"|"slot"|"source"|"tur
 type Grant = { operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Link = { id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
-export type Source = { resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string} };
+export type Source = { resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
 export type Pin = { snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
@@ -213,6 +213,7 @@ export class Editor {
   message = "";
   invalid = "";
   working = false;
+  openingDirect = false;
   connected = false;
   closed = false;
   private unlisten?: () => void;
@@ -424,6 +425,7 @@ export class Editor {
       throw error;
     } finally {
       this.working = false;
+      this.openingDirect = false;
       this.changed();
     }
   }
@@ -442,6 +444,7 @@ export class Editor {
       report:{...report,onePage:report.onePage ? undefined : "requested"}});
   }
   async prepare(choice: Choice) {
+    this.openingDirect=!!choice.openDirect;
     if (this.operation) throw Error("먼저 이전 적용 결과를 확인하세요.");
     if (this.pendingSave) throw Error("editor_save_pending");
     const draft=this.review?.kind==="reportDraft" ? this.review : undefined;
@@ -462,7 +465,7 @@ export class Editor {
       if (press && report) throw Error("INVALID_SPEC");
       if (press) {
         this.review={kind:"pressDraft",press,turn:choice.id,answer:choice.answer,binding};
-        if (!pressDraft) return;
+        if (!pressDraft && !choice.openDirect) return;
       }
       const pressTools = press ? await import("./pressRelease") : undefined;
       const spec = press && pressTools?.pressSpec(press);
@@ -569,7 +572,7 @@ export class Editor {
       };
       // The user chose to open this answer as a new document. Keep a review
       // when layout needs attention or a fallback changes the representation.
-      if (choice.openDirect && !press && !basic && !literalRules &&
+      if (choice.openDirect && !basic && !literalRules &&
           prepared.layout.overflow === false && !this.creationProblem(this.review)) {
         await this.commit(this.review);
         return;
@@ -620,6 +623,7 @@ export class Editor {
         preview: { previewDigest, expiresAt: plan.expiresAt },
       });
       this.review = { kind: "open", plan, bytes, grant, binding, turn:from?.id ?? plan.recovered?.turn ?? undefined };
+      if (choice.openDirect && !template && !resume?.version) await this.commit(this.review);
     }
     this.changed();
   }
@@ -957,7 +961,7 @@ export class Editor {
         return this.rolledBack(item);
       await this.release();
       if (item.kind==="open" && item.plan.template && (e as {code?:string}).code==="UNSUPPORTED_UNSAFE_FILE")
-        throw Error(explain(e) + " 내 파일에서 원본을 받거나 보도시점 배치만 사용하세요.", {cause: e});
+        throw Error(explain(e) + " 업무공간에서 원본을 받거나 보도시점 배치만 사용하세요.", {cause: e});
       throw e;
     }
     await this.confirm(item);
@@ -1015,7 +1019,7 @@ export class Editor {
       : item.kind === "edit"
         ? "선택한 부분을 수정했습니다."
         : item.kind === "open"
-          ? this.needsSave ? "저장하면 내 파일에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : "저장한 원본을 열었습니다."
+          ? this.needsSave ? "저장하면 업무공간에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : "저장한 원본을 열었습니다."
           : "새 문서를 만들었습니다.";
   }
   async recover() {
@@ -1075,16 +1079,16 @@ export class Editor {
     await this.client.request("releaseExport", { exportId }, { binding });
     this.unusedExport = undefined;
   }
-  async save(): Promise<Saved> {
+  async save(fileName?: string): Promise<Saved> {
     // Do not let a background export consume the receipt for the manual save.
     await this.pause();
     try {
-      return await this.saveEdition();
+      return await this.saveEdition(fileName);
     } finally {
       if (!this.pendingSave) await this.watch();
     }
   }
-  private async saveEdition(): Promise<Saved> {
+  private async saveEdition(fileName?: string): Promise<Saved> {
     if (this.pendingSave) return this.checkSave(this.pendingSave);
     const x = await this.export();
     const { bytes, exportId, binding, sha256, exportRevision, byteLength } = x;
@@ -1092,7 +1096,7 @@ export class Editor {
       await this.releaseExport(x);
       throw Error("editor_size");
     }
-    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength };
+    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName };
     this.pendingSave = { exportId, binding, sha256, exportRevision };
     let response: Response;
     try {
@@ -1104,7 +1108,7 @@ export class Editor {
         headers: {
           ...this.auth.headers,
           "Content-Type": "application/octet-stream",
-          "X-Onedit-Export": JSON.stringify(meta),
+          "X-Onedit-Export": JSON.stringify(meta).replace(/[\u0080-\uffff]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4,"0")),
         },
       });
     } catch {
@@ -1115,9 +1119,9 @@ export class Editor {
       // return even a 4xx after persistence, so keep the ticket and look it up.
       const detail = (await response.json().catch(() => null))?.detail;
       const rejected =
-        (response.status === 409 && (detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed")) ||
+        (response.status === 409 && (detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed" || detail === "editor_name_exists")) ||
         (response.status === 413 && detail === "editor_size") ||
-        (response.status === 422 && detail === "editor_export") ||
+        (response.status === 422 && (detail === "editor_export" || detail === "editor_filename")) ||
         (response.status === 503 && detail === "editor_index_failed");
       if (!rejected) return this.checkSave(this.pendingSave);
       this.pendingSave = undefined;
@@ -1165,10 +1169,10 @@ export class Editor {
       this.clearSelection();
       this.message = after.dirty
         ? "저장 중 추가한 변경은 아직 저장되지 않았습니다."
-        : "내 파일에 v" + saved.version + "으로 저장했습니다.";
+        : "업무공간에 v" + saved.version + "으로 저장했습니다.";
     } catch {
       throw Error(
-        "내 파일에 저장됐으나 편집기 확인에 실패했습니다. 현재 변경 내용을 보관하고 저장본을 확인하세요.",
+        "업무공간에 저장됐으나 편집기 확인에 실패했습니다. 현재 변경 내용을 보관하고 저장본을 확인하세요.",
       );
     }
     return saved;

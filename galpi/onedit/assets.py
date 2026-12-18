@@ -143,11 +143,30 @@ if (window !== parent && location.pathname === '/galpi-connect') {
   addEventListener('message', receive);
   signal('galpi-pending');
 } else if (window !== parent) {
+  // Select the editor's existing view command once, inside the editor origin.
+  // This keeps its own resize handling and leaves later user zoom choices alone.
+  function initialWidth() {
+    const status = document.getElementById('view-status');
+    const button = document.querySelector('button[data-view-action="width"]');
+    if (!status || !button) return;
+    const watch = new MutationObserver(apply);
+    function apply() {
+      if (status.dataset.viewMode === 'width') { watch.disconnect(); return; }
+      if (!button.disabled && status.dataset.viewBusy !== 'true' && Number(status.dataset.viewPages) > 0) {
+        watch.disconnect();
+        button.click();
+      }
+    }
+    watch.observe(status, {attributes:true});
+    watch.observe(button, {attributes:true, attributeFilter:['disabled']});
+    apply();
+  }
   const observer = new MutationObserver(check);
   function check() {
     const s = document.documentElement.dataset.workspaceStartup;
     if (s === 'loading') return;
     observer.disconnect();
+    if (!s) initialWidth();
     signal(s ? 'galpi-denied' : 'galpi-ready');
   }
   observer.observe(document.documentElement, {attributes:true,attributeFilter:['data-workspace-startup']});

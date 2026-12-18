@@ -28,8 +28,15 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, org TEXT NOT NULL, token TEXT UNIQUE NOT NULL, epoch INTEGER DEFAULT 0, personalize INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, owner TEXT, title TEXT, head TEXT, updated INTEGER);
+CREATE TABLE IF NOT EXISTS chat_trash(chat TEXT PRIMARY KEY, deleted INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS chat_trash_deleted ON chat_trash(deleted);
+CREATE TRIGGER IF NOT EXISTS chat_trash_removed AFTER DELETE ON chats BEGIN DELETE FROM chat_trash WHERE chat=old.id; END;
+CREATE VIEW IF NOT EXISTS active_chats AS SELECT c.*,c.rowid AS rowid FROM chats c
+    WHERE NOT EXISTS(SELECT 1 FROM chat_trash x WHERE x.chat=c.id);
 CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY, owner TEXT, parent TEXT, question TEXT, answer TEXT DEFAULT '', status TEXT,
     attachments TEXT, epoch INTEGER, provider TEXT, created INTEGER, refs TEXT DEFAULT '[]', receipts TEXT DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS trash_turns(turn TEXT PRIMARY KEY, status TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS trash_turn_removed AFTER DELETE ON turns BEGIN DELETE FROM trash_turns WHERE turn=old.id; END;
 CREATE TABLE IF NOT EXISTS items(turn TEXT, seq INTEGER, kind TEXT, body TEXT, PRIMARY KEY(turn,seq));
 CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,owner TEXT,name TEXT,hash TEXT,version INTEGER,approved INTEGER,status TEXT,warnings TEXT,created INTEGER);
 CREATE TABLE IF NOT EXISTS blocks(id INTEGER PRIMARY KEY,source TEXT,n INTEGER,loc TEXT,body TEXT,structure TEXT,vec BLOB, UNIQUE(source,n));
@@ -38,6 +45,8 @@ CREATE TRIGGER IF NOT EXISTS block_insert AFTER INSERT ON blocks BEGIN INSERT IN
 CREATE TRIGGER IF NOT EXISTS block_delete AFTER DELETE ON blocks BEGIN INSERT INTO idx(idx,rowid,body) VALUES('delete',old.id,old.body); END;
 CREATE TABLE IF NOT EXISTS withheld(owner TEXT,turn TEXT,PRIMARY KEY(owner,turn));
 CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY,owner TEXT,body TEXT,scope TEXT,source TEXT,confirmed INTEGER,active INTEGER,updated INTEGER);
+CREATE VIEW IF NOT EXISTS active_memories AS SELECT m.*,m.rowid AS rowid FROM memories m
+    WHERE NOT EXISTS(SELECT 1 FROM trash_turns x WHERE x.turn=m.source);
 CREATE TABLE IF NOT EXISTS record_vectors(owner TEXT,record TEXT,fingerprint TEXT,vec BLOB,PRIMARY KEY(owner,record));
 CREATE TABLE IF NOT EXISTS document_outlines(source TEXT PRIMARY KEY, hash TEXT, parser TEXT, payload TEXT);
 CREATE TABLE IF NOT EXISTS source_media(source TEXT, name TEXT, loc TEXT, mime TEXT, data BLOB, PRIMARY KEY(source,name));
@@ -108,9 +117,9 @@ class Store:
             )
         return token
 
-    def history(self, db, owner, head):
+    def history(self, db, owner, head, limit=None):
         rows = []
-        while head:
+        while head and (limit is None or len(rows)<limit):
             row = db.execute(
                 "select * from turns where owner=? and id=?", (owner, head)
             ).fetchone()
@@ -119,6 +128,54 @@ class Store:
             rows.append(dict(row))
             head = row["parent"]
         return rows[::-1]
+
+    @staticmethod
+    def reachable(db, owner, heads):
+        return {r[0] for r in db.execute("""WITH RECURSIVE path(id) AS (
+            SELECT value FROM json_each(?) UNION
+            SELECT t.parent FROM path p JOIN turns t ON t.id=p.id
+              WHERE t.owner=? AND t.parent IS NOT NULL
+            ) SELECT id FROM path WHERE id IS NOT NULL""", (dump(heads),owner))}
+
+    def head_ids(self, db, owner, *, active=False, trash=False):
+        table = "active_chats" if active else "chats"
+        query = f"SELECT head FROM {table} WHERE owner=? AND head IS NOT NULL"
+        if trash:
+            query += " AND id IN (SELECT chat FROM chat_trash)"
+        return [r[0] for r in db.execute(query,(owner,))]
+
+    def trash_chat(self, db, owner, chat):
+        db.execute("INSERT INTO chat_trash VALUES (?,?)",(chat["id"],now()))
+        hidden = self.reachable(db,owner,[chat["head"]]) - self.reachable(db,owner,self.head_ids(db,owner,active=True))
+        for tid in hidden:
+            db.execute("INSERT OR IGNORE INTO trash_turns SELECT id,status FROM turns WHERE owner=? AND id=?",(owner,tid))
+            db.execute("UPDATE turns SET status='trashed' WHERE owner=? AND id=?",(owner,tid))
+            db.execute("DELETE FROM record_vectors WHERE owner=? AND (record=? OR record GLOB ?)",(owner,tid,tid+"@*"))
+
+    def restore_chat(self, db, owner, chat):
+        db.execute("DELETE FROM chat_trash WHERE chat=?",(chat["id"],))
+        for tid in self.reachable(db,owner,[chat["head"]]):
+            db.execute("UPDATE turns SET status=(SELECT status FROM trash_turns WHERE turn=?) "
+                       "WHERE owner=? AND id=? AND EXISTS(SELECT 1 FROM trash_turns WHERE turn=?)",(tid,owner,tid,tid))
+            db.execute("DELETE FROM trash_turns WHERE turn=?",(tid,))
+
+    def purge_trash(self, stamp=None):
+        cutoff = (now() if stamp is None else stamp) - 7*86400
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            expired = db.execute("""SELECT c.id,c.owner,c.head FROM chats c JOIN chat_trash x ON x.chat=c.id
+                                    WHERE x.deleted<=?""",(cutoff,)).fetchall()
+            for c in expired:
+                removed = self.reachable(db,c["owner"],[c["head"]])
+                db.execute("DELETE FROM chats WHERE id=?",(c["id"],))
+                removed -= self.reachable(db,c["owner"],self.head_ids(db,c["owner"]))
+                for tid in removed:
+                    db.execute("DELETE FROM items WHERE turn=?",(tid,))
+                    db.execute("DELETE FROM turns WHERE id=? AND owner=?",(tid,c["owner"]))
+                    db.execute("DELETE FROM memories WHERE source=? AND owner=?",(tid,c["owner"]))
+                    db.execute("DELETE FROM withheld WHERE turn=? AND owner=?",(tid,c["owner"]))
+                    db.execute("DELETE FROM record_vectors WHERE owner=? AND (record=? OR record GLOB ?)",
+                               (c["owner"],tid,tid+"@*"))
 
     @staticmethod
     def matching_heads(db, owner, heads, needle):
@@ -235,22 +292,32 @@ class Store:
         return self.replay_rows(db, self.admitted(db, owner, head, epoch, provider))
 
     def prune(self, days):
+        self.purge_trash()
         cutoff = now() - days * 86400
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             for (owner,) in db.execute("select id from users").fetchall():
+                protected = self.reachable(db,owner,self.head_ids(db,owner,trash=True))
+                protected_ids = dump(list(protected))
                 expired = db.execute(
-                    "select id,hash from sources where owner=? and created<?",
-                    (owner, cutoff),
+                    """select id,hash from sources where owner=? and created<? AND id NOT IN (
+                        SELECT a.value FROM turns t,json_each(t.attachments) a
+                        WHERE t.owner=? AND t.id IN (SELECT value FROM json_each(?)))""",
+                    (owner, cutoff,owner,protected_ids),
                 ).fetchall()
+                if expired and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_file_links'").fetchone():
+                    linked = {r[0] for r in db.execute("""SELECT l.source FROM galpi_file_links l JOIN chats c ON c.id=l.chat
+                         JOIN chat_trash x ON x.chat=c.id WHERE c.owner=?""",(owner,))}
+                    expired=[r for r in expired if r["id"] not in linked]
                 changes = bool(expired)
                 for source, h in expired:
                     db.execute("delete from blocks where source=?", (source,))
                     db.execute("delete from sources where id=?", (source,))
                 for is_turn, sql, remove in (
-                    (True, "select id from turns where owner=? and created<?", "delete from turns where id=?"),
-                    (False, "select id from memories where owner=? and updated<?", "delete from memories where id=?"),
+                    (True, "select id from turns where owner=? and created<? AND id NOT IN (SELECT value FROM json_each(?))", "delete from turns where id=?"),
+                    (False, "select id from memories where owner=? and updated<? AND coalesce(source,'') NOT IN (SELECT value FROM json_each(?))", "delete from memories where id=?"),
                 ):
-                    ids = [r[0] for r in db.execute(sql, (owner, cutoff))]
+                    ids = [r[0] for r in db.execute(sql, (owner, cutoff,protected_ids))]
                     if ids:
                         changes = True
                     if is_turn:

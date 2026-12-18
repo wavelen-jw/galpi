@@ -119,6 +119,10 @@ def test_erasure_and_optout(tmp_path):
         assert c.delete(path).is_success
         assert not c.get("/api/memories").json()
         with st.db() as db:
+            assert db.execute("SELECT 1 FROM galpi_decisions WHERE memory=?",(m,)).fetchone()
+            deleted=db.execute("SELECT deleted FROM chat_trash WHERE chat=?",(path.rsplit('/',1)[-1],)).fetchone()[0]
+        st.purge_trash(deleted+604800)
+        with st.db() as db:
             assert not db.execute("SELECT 1 FROM galpi_decisions").fetchone()
 
 

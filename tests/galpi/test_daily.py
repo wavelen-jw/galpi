@@ -166,7 +166,7 @@ def test_sibling_and_same_thread_are_not_independent(browsers,site):
     p=_thread(c)
     say(c,p,"luna",FIRST)
     t=say(c,p,"luna",SECONDARY)
-    fork=c.post(p+"/branch",json={"before":t}).json()["id"]
+    fork=c.post(p+"/branch",json={"before":t,"explicit":True}).json()["id"]
     say(c,LUNA+"/chats/"+fork,"luna",SECONDARY)
     assert run(c)==1 and last(c)["calls"]==0
     assert not saved(c) and not site.models[1].inputs
@@ -331,6 +331,14 @@ def test_delete_either_source_drops_summary_and_vector(browsers,site,idx):
         db.execute("INSERT INTO record_vectors(owner,record) SELECT owner,id FROM memories WHERE id=?",(m["id"],))
     assert c.delete(paths[idx]).is_success
     assert not saved(c) and c.get(paths[1-idx]).json()["turns"]
+    with c.web.db() as db:
+        assert db.execute("SELECT 1 FROM galpi_daily_memory WHERE memory=?",(m["id"],)).fetchone()
+    assert c.post(paths[idx]+"/restore").is_success
+    assert [r["id"] for r in saved(c)]==[m["id"]]
+    assert c.delete(paths[idx]).is_success
+    with c.web.db() as db:
+        deleted=db.execute("SELECT deleted FROM chat_trash WHERE chat=?",(paths[idx].rsplit('/',1)[-1],)).fetchone()[0]
+    c.web.work.state.store.purge_trash(deleted+604800)
     with c.web.db() as db:
         for table in ("galpi_daily_memory","galpi_memory_basis","record_vectors"):
             assert not db.execute(f"SELECT 1 FROM {table}").fetchall()

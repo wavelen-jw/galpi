@@ -61,6 +61,152 @@ def test_member_continuity(browsers,site,a,b,first,second):
     assert 'districts orchard 32' not in str(two.inputs[-1])
 
 
+def test_account_files_are_available_without_attachment_and_preserve_blocks(browsers,site,monkeypatch):
+    pc,other=browsers(),browsers()
+    register(pc)
+    register(other,SECOND)
+    store=pc.web.work.state.store
+    index=store.history_index
+    queued=[]
+    original=index.submit_file
+    def submit(owner,source):
+        queued.append(source)
+        original(owner,source)
+    monkeypatch.setattr(index,"submit_file",submit)
+    fresh=upload(pc,SOLAR,"orchard automatic file","searchable.txt")
+    old=upload(pc,LUNA,"orchard existing file","previous.txt")
+    blocked=upload(pc,SOLAR,"orchard blocked file","blocked.txt")
+    assert fresh in queued and old in queued
+    assert all(row['approved']==1 and not row.get('pending') for row in pc.get(LUNA+'/files').json())
+    assert all(not model.inputs for model in site.models)
+    assert pc.put(SOLAR+'/files/'+blocked+'/permission',json={'enabled':False}).is_success
+    # Recreate a pre-upgrade unclassified upload and load the account migration.
+    with pc.web.db() as db:
+        db.execute("UPDATE sources SET approved=NULL WHERE id=?",(old,))
+    from galpi.accounts import Accounts
+    Accounts(pc.web.db,pc.web.archive,pc.web.models)
+    rows={r['id']:r for r in pc.get(LUNA+'/files').json()}
+    assert rows[old]['approved']==1 and rows[fresh]['approved']==1
+    assert rows[blocked]['approved']==0 and not rows[blocked].get('pending')
+    for home,model_name,provider in ((LUNA,'luna',site.models[0]),(SOLAR,'solar',site.models[1])):
+        provider.replies=[action('search','f',query='orchard'),action('read','old',source=old,start=1,count=1),
+                          action('read','blocked',source=blocked,start=1,count=1),'done']
+        say(pc,_thread(pc,home),model_name,'orchard 자료를 찾아 줘')
+        assert 'orchard automatic file' in str(result(provider,'f'))
+        assert 'orchard existing file' in str(result(provider,'old'))
+        assert 'error' in result(provider,'blocked')
+        assert 'orchard blocked file' not in str(provider.inputs)
+    assert other.get(LUNA+'/files').json()==[]
+    assert other.get(LUNA+'/files/'+fresh+'/download').status_code==404
+
+
+def test_named_workspaces_create_rename_scoped_upload_move_and_delete(browsers,site):
+    pc,other=browsers(),browsers()
+    register(pc)
+    register(other,SECOND)
+    base=LUNA+'/workspaces'
+    created=pc.post(base,json={'title':'자료 검토'}).json()
+    key=created['name']
+    assert created=={'name':key,'title':'자료 검토','discoverable':False}
+    assert created in pc.get(base).json() and other.get(base).json()==[]
+    assert pc.post(base,json={'title':'자료 검토'}).status_code==409
+    headers={'x-filename':'공통.txt','X-Reuse-Identical':'1'}
+    # HTTP header filenames follow the browser's URL-encoded contract.
+    from urllib.parse import quote
+    headers['x-filename']=quote(headers['x-filename'])
+    def put_file(client,scope,text=b'workspace orchard'):
+        return client.post(LUNA+'/files',params={'workspace':scope},headers=headers,content=text)
+    default=put_file(pc,'').json()['id']
+    assigned=put_file(pc,key).json()['id']
+    assert assigned!=default and put_file(pc,key).json()['id']==assigned
+    assert put_file(other,key).status_code==404
+    rows={r['id']:r for r in pc.get(LUNA+'/files').json()}
+    assert rows[default]['workspace']=='' and rows[assigned]['workspace']==key
+    assert rows[assigned]['approved']==1
+    index={r['id']:r for r in pc.post(LUNA+'/account/library',json={'query':''}).json()}
+    assert index[default]['newest']==default and index[assigned]['newest']==assigned
+    renamed=pc.put(base,json={'workspace':key,'title':'사업 검토'}).json()
+    assert renamed['name']==key and renamed['title']=='사업 검토'
+    assert pc.get(LUNA+'/files').json()[0]['workspace']==key
+    assert pc.request('DELETE',base,json={'workspace':key}).status_code==409
+    assert pc.put(LUNA+'/files/'+default+'/workspace',json={'workspace':key,'previous':''}).is_success
+    assert pc.put(LUNA+'/files/'+default+'/workspace',json={'workspace':'','previous':''}).status_code==409
+    provider=site.models[0]
+    provider.replies=[action('read','scoped',source=assigned,start=1,count=1),'done']
+    say(pc,_thread(pc,LUNA),'luna','자료 확인',workspace=key)
+    assert 'workspace orchard' in str(result(provider,'scoped'))
+    provider.replies=[action('read','default',source=assigned,start=1,count=1),'done']
+    say(pc,_thread(pc,LUNA),'luna','기본 대화에서 확인')
+    assert 'error' in result(provider,'default')
+    empty=pc.post(base,json={'title':'빈 업무공간'}).json()['name']
+    assert pc.request('DELETE',base,json={'workspace':empty}).is_success
+    assert all(s['name']!=empty for s in pc.get(base).json())
+    # A renamed workspace keeps its existing key even when the old title is reused.
+    replacement=pc.post(base,json={'title':'자료 검토'}).json()
+    assert replacement['name']!=key
+    assert pc.get(LUNA+'/files/'+assigned+'/download').content==b'workspace orchard'
+
+
+def test_recent_pages_trash_restore_and_expiration_preserve_shared_branches(browsers,site):
+    from galpi.backend.store import uid, now, dump
+    pc,other=browsers(),browsers()
+    register(pc);register(other,SECOND)
+    cid=pc.post(LUNA+'/chats').json()['id']
+    sibling=pc.post(LUNA+'/chats').json()['id']
+    owner='@account-'+pc.headers['X-Galpi-Workspace']
+    turns=[uid('T') for _ in range(29)]
+    mid=uid('M')
+    store=pc.web.work.state.store
+    with store.db() as db:
+        epoch=db.execute('SELECT epoch FROM users WHERE id=?',(owner,)).fetchone()[0]
+        for i,tid in enumerate(turns):
+            db.execute('''INSERT INTO turns(id,owner,parent,question,answer,status,attachments,epoch,provider,created)
+                VALUES(?,?,?,?,?,'completed',?,?,?,?)''',(tid,owner,turns[i-1] if i else None,
+                f'page marker {i}',f'answer {i}',dump([]),epoch,site.models[0].key+'/history=1/web=0',now()+i))
+        db.execute('UPDATE chats SET head=?,title=? WHERE id=?',(turns[-1],'긴 대화',cid))
+        db.execute('UPDATE chats SET head=?,title=? WHERE id=?',(turns[9],'공유 앞부분',sibling))
+        db.execute('INSERT INTO memories(id,owner,body,scope,source,confirmed,active,updated) VALUES(?,?,?,?,?,1,1,?)',
+                   (mid,owner,'exclusive memory','global',turns[-1],now()))
+    path=LUNA+'/chats/'+cid
+    page=pc.get(path,params={'limit':12}).json()
+    assert page['has_older'] and [t['id'] for t in page['turns']]==turns[-12:]
+    next_page=pc.get(path,params={'limit':12,'before':turns[-12],'snapshot':turns[-1]}).json()
+    assert next_page['has_older'] and [t['id'] for t in next_page['turns']]==turns[5:17]
+    oldest=pc.get(path,params={'limit':12,'before':turns[5],'snapshot':turns[-1]}).json()
+    assert not oldest['has_older'] and [t['id'] for t in oldest['turns']]==turns[:5]
+    assert pc.get(path,params={'limit':12,'before':turns[5],'snapshot':'wrong'}).status_code==409
+    assert other.get(path,params={'limit':12}).status_code==404
+    assert pc.delete(path).is_success
+    assert pc.get(path).status_code==404 and pc.get(LUNA+'/turns/'+turns[-1]).status_code==404
+    assert pc.get(LUNA+'/turns/'+turns[9]).is_success
+    assert pc.get(LUNA+'/turns/'+turns[-1]+'/origin').status_code==404
+    assert not pc.get(LUNA+'/chats',params={'q':'marker 28'}).json()
+    assert all(m['id']!=mid for m in pc.get(LUNA+'/memories').json())
+    provider=site.models[0]
+    provider.replies=[action('search_in','deleted-history',collection='conversations',source=None,query='marker 28'),'done']
+    say(pc,_thread(pc,LUNA),'luna','이전 대화 확인')
+    assert 'page marker 28' not in str(result(provider,'deleted-history'))
+    assert 'exclusive memory' not in str(provider.inputs)
+    trash=pc.get(SOLAR+'/chats/trash').json()
+    assert [r['id'] for r in trash]==[cid] and not other.get(LUNA+'/chats/trash').json()
+    assert other.post(path+'/restore').status_code==404
+    assert pc.post(path+'/restore').is_success
+    assert [t['id'] for t in pc.get(path).json()['turns']]==turns
+    assert any(m['id']==mid for m in pc.get(LUNA+'/memories').json())
+    assert pc.delete(path).is_success
+    deleted=pc.get(LUNA+'/chats/trash').json()[0]['deleted']
+    store.purge_trash(deleted+604800-1)
+    with store.db() as db:
+        assert db.execute('SELECT 1 FROM chats WHERE id=?',(cid,)).fetchone()
+    store.purge_trash(deleted+604800)
+    with store.db() as db:
+        assert not db.execute('SELECT 1 FROM chats WHERE id=?',(cid,)).fetchone()
+        assert not db.execute('SELECT 1 FROM turns WHERE id=?',(turns[-1],)).fetchone()
+        assert not db.execute('SELECT 1 FROM memories WHERE id=?',(mid,)).fetchone()
+    assert pc.post(path+'/restore').status_code==404
+    assert [t['id'] for t in pc.get(LUNA+'/chats/'+sibling).json()['turns']]==turns[:10]
+
+
 def test_originals_preserved_and_transfer_opt_in(browsers,site):
     uid=legacy_login(site)
     paths,docs={},{}
@@ -144,13 +290,44 @@ def test_inferred_prior_work_adoption_followup_and_reopen(browsers,site):
     assert '8월 19일' not in str(luna.inputs[-1]) and 'D-71' not in str(luna.inputs[-1])
 
 
+def test_repeating_questions_appends_to_same_chat_and_blocks_implicit_branches(browsers,site):
+    c=browsers()
+    register(c)
+    p=_thread(c,SOLAR)
+    first=say(c,p,'solar','원래 질문')
+    second=say(c,p,'solar','다음 질문',target=first)
+    before=c.get(SIDEBAR).json()['chats']
+    # Older browser bundles cannot create a branch while retrying or editing.
+    response=c.post(p+'/branch',json={'before':second})
+    assert response.status_code==409 and response.json()['detail']=='explicit_branch_required'
+    assert c.get(SIDEBAR).json()['chats']==before
+    root=site.models[0]
+    root.replies=['같은 대화에서 다시 답변']
+    third=say(c,p,'luna','다음 질문',retry_of=second)
+    record=c.get(p).json()
+    assert [t['id'] for t in record['turns']]==[first,second,third]
+    assert record['head']==third and record['turns'][-1]['parent']==second
+    assert record['turns'][-1]['question']==record['turns'][1]['question']
+    assert len(c.get(SIDEBAR).json()['chats'])==len(before)
+    assert c.get(SIDEBAR).json()['chats'][0]['title']==before[0]['title']
+    assert any(r['source']==first for r in record['turns'][-1]['refs'])
+    # A retry cannot refer to a question in another chat or silently change the request.
+    other=_thread(c,LUNA)
+    foreign=say(c,other,'luna','다른 대화 질문')
+    for payload in ({'retry_of':foreign,'text':'다른 대화 질문'},
+                    {'retry_of':second,'text':'변경된 질문'}):
+        response=c.post(p+'/send',json=dict(parent=third,approve=True,model='luna',auto_tools=True)|payload)
+        assert response.status_code==409 and response.json()['detail']=='retry_unavailable'
+    assert c.get(p).json()['head']==third
+
+
 def test_sibling_changes_not_grafted_onto_original(browsers,site):
     c=browsers()
     register(c)
     path=_thread(c,SOLAR)
     say(c,path,'solar','오리온 항만 확장 방안 수립')
     t=say(c,path,'solar','북항 일정 수정')
-    fork=c.post(path+'/branch',json=dict(before=t)).json()['id']
+    fork=c.post(path+'/branch',json=dict(before=t,explicit=True)).json()['id']
     say(c,SOLAR+'/chats/'+fork,'solar','남항 착수일은 22일')
     say(c,_thread(c,LUNA),'luna','지난번 오리온 방안을 설명해')
     payload=str(references(site.models[0]))

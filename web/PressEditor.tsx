@@ -78,7 +78,7 @@ export function PressEditor({draft,close,busy,error,preview,templates,mergeRejec
       <button disabled={busy} className="secondary" onClick={close}>취소</button>
       <button disabled={busy || !!stale || !!conflict || !value.title.trim() || !value.body.trim()} className="primary"
         onClick={()=>preview(canMerge && !value.simpleTables && mergeRejected ? {...value,simpleTables:true} : value)}>
-        {busy?"조판 중…":canMerge && !value.simpleTables && mergeRejected?"일반 표로 미리보기":"한글 미리보기"}
+        {busy?"조판 중…":canMerge && !value.simpleTables && mergeRejected?"일반 표로 열기":"한글 문서 열기"}
       </button>
     </div>
   </Modal>;

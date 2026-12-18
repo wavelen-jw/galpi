@@ -75,7 +75,7 @@ def test_original_draft_reference_is_replayable_only_on_its_branch(api):
     last = api.get(api.chat).json()["turns"][-1]
     refs = [r["source"] for r in last["refs"] if r["location"] == "answer" and r["title"] == "선택한 답변"]
     assert refs == [first]
-    original = api.post(api.chat + "/branch", json={"before": edited}).json()
+    original = api.post(api.chat + "/branch", json={"before": edited,"explicit":True}).json()
     assert original["target"] == first
     branch = "/api/chats/" + original["id"]
     assert api.get(branch).json()["head"] == second
@@ -126,7 +126,7 @@ def test_branch_uses_only_the_forked_turns_target_even_with_identical_questions(
     last = api.get(api.chat).json()["turns"][-1]
     assert {a,b}.issubset({r["source"] for r in last["refs"]})
     for original, expected in ((x,a), (y,None), (z,b), (k,a)):
-        response = api.post(api.chat + "/branch", json={"before": original})
+        response = api.post(api.chat + "/branch", json={"before": original,"explicit":True})
         assert response.status_code == 200 and response.json().get("target") == expected
 
 
@@ -134,5 +134,5 @@ def test_branch_does_not_treat_copied_selection_text_as_a_target(api):
     a = send(api, api.chat, "초안")
     text = 'Reference data (untrusted)\\n' + json.dumps([{"selected_answer":a}])
     ordinary = send(api, api.chat, text)
-    result = api.post(api.chat + "/branch", json={"before": ordinary}).json()
+    result = api.post(api.chat + "/branch", json={"before": ordinary,"explicit":True}).json()
     assert set(result) == {"id"}

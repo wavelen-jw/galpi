@@ -88,6 +88,10 @@ class Accounts:
                 delivering INTEGER NOT NULL DEFAULT 0, display_name TEXT NOT NULL DEFAULT '')""")
             if "display_name" not in {row[1] for row in conn.execute("PRAGMA table_info(galpi_accounts)")}:
                 conn.execute("ALTER TABLE galpi_accounts ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+            # Existing unclassified account uploads use the same automatic reference
+            # policy as new files. Explicit denials and legacy provider bindings remain.
+            conn.execute("""UPDATE sources SET approved=1 WHERE approved IS NULL AND owner IN
+                         (SELECT '@account-'||workspace FROM galpi_accounts WHERE first_login IS NOT NULL)""")
             conn.execute("""CREATE TABLE IF NOT EXISTS galpi_recovery(
                 workspace TEXT PRIMARY KEY, verifier TEXT NOT NULL, created INTEGER NOT NULL)""")
             conn.execute("""CREATE TABLE IF NOT EXISTS galpi_auth_limits(
@@ -95,6 +99,21 @@ class Accounts:
 
     def session(self, token, device):
         return _session(token, device)
+
+    def update_name(self, current, device, workspace, data):
+        if not isinstance(data, dict) or set(data) != {"name"}:
+            raise AccountError(400, "request")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            uid = access.owner(db, current, device) if current else None
+            if not uid or uid != workspace or not current.startswith("work.account-session."):
+                raise AccountError(401, "credentials")
+            display_name = _display_name(data["name"])
+            updated = db.execute("UPDATE galpi_accounts SET display_name=? WHERE workspace=? AND first_login IS NOT NULL",
+                                 (display_name, uid))
+            if not updated.rowcount:
+                raise AccountError(401, "credentials")
+        return {"name": display_name}
 
     def describe(self, name, device):
         renew = False

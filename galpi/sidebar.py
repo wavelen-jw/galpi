@@ -132,15 +132,17 @@ def sidebar(store, session, browser, expected, models, op=None):
         record = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
         state: dict = json.loads(record[0]) if record else dict(version=0, projects=[], pinned=[], order={}, members={})
         rows = db.execute("""SELECT id,owner,title,updated,head,
-                          (SELECT provider FROM turns WHERE id=chats.head AND owner=chats.owner) AS last,
-                          (SELECT status FROM turns WHERE id=chats.head AND owner=chats.owner) AS head_status
-                          FROM chats WHERE owner IN (SELECT value FROM json_each(?))
+                          (SELECT provider FROM turns WHERE id=c.head AND owner=c.owner) AS last,
+                          (SELECT status FROM turns WHERE id=c.head AND owner=c.owner) AS head_status
+                          FROM active_chats c WHERE owner IN (SELECT value FROM json_each(?))
                           ORDER BY updated DESC,rowid DESC""", (json.dumps(list(owners)),))
         chats = {r["id"]: dict(r) for r in rows}
         # Forget deleted identifiers. Never return metadata for an unavailable library.
-        state["pinned"] = [c for c in state["pinned"] if c in chats]
-        state["members"] = {c: p for c, p in state["members"].items() if c in chats}
-        state["order"] = {g: [c for c in ids if c in chats] for g, ids in state["order"].items()}
+        known = set(chats) | {r[0] for r in db.execute("""SELECT c.id FROM chats c JOIN chat_trash t ON t.chat=c.id
+            WHERE c.owner IN (SELECT value FROM json_each(?))""",(json.dumps(list(owners)),))}
+        state["pinned"] = [c for c in state["pinned"] if c in known]
+        state["members"] = {c: p for c, p in state["members"].items() if c in known}
+        state["order"] = {g: [c for c in ids if c in known] for g, ids in state["order"].items()}
         if op is not None:
             _change(db, state, chats, op)
             state["version"] += 1

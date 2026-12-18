@@ -208,7 +208,7 @@ def test_chat_relink_preserves_originals_and_will_not_move_shared_turns(tmp_path
         for t in c.get(path).json()['turns']:
             assert t['workspace']=="event" and "TODAY-" in t['question']
         assert change("event","").is_success
-        branch=c.post(path+"/branch",json=dict(before=last)).json()['id']
+        branch=c.post(path+"/branch",json=dict(before=last,explicit=True)).json()['id']
         assert change("","test").status_code==409
         send(c,"/api/chats/"+branch,"another turn")
         assert change("","test").status_code==409

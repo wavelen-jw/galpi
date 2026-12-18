@@ -18,6 +18,8 @@ CREATE TRIGGER IF NOT EXISTS galpi_unlink_file AFTER DELETE ON sources
     BEGIN DELETE FROM galpi_work_files WHERE source=old.id; END;
 CREATE TABLE IF NOT EXISTS galpi_discovery(
     owner TEXT, workspace TEXT, PRIMARY KEY(owner,workspace));
+CREATE TABLE IF NOT EXISTS galpi_workspaces(
+    owner TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(owner,name));
 """
 
 
@@ -39,6 +41,20 @@ class ChatLink(Link):
 class Automatic(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool
+
+
+class WorkspaceTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+
+
+class WorkspaceKey(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workspace: str = Field(min_length=1, max_length=200)
+
+
+class WorkspaceRename(WorkspaceTitle, WorkspaceKey):
+    pass
 
 
 class Discovery(BaseModel):
@@ -84,7 +100,7 @@ def attachment(db, sid, workspace, allowed, pending):
 
 
 def save_scope(db, chat, owner, source, new_id):
-    row = db.execute("""SELECT t.workspace FROM chats c JOIN turns t ON c.head=t.id
+    row = db.execute("""SELECT t.workspace FROM active_chats c JOIN turns t ON c.head=t.id
         WHERE c.id=? AND t.owner=? AND c.owner=?""", (chat, owner, owner)).fetchone()
     target = row[0] if row else ""
     prior = linked(db, source) if source else ""
@@ -124,14 +140,14 @@ def reference(db, store, owner, turn, ref, home):
             return True
         return name in (None, "", scope) and any(src in json.loads(t["attachments"]) for t in lineage())
     if src.startswith("T"):
-        row = db.execute("SELECT workspace,provider FROM turns WHERE id=? AND owner=?", (src,owner)).fetchone()
+        row = db.execute("SELECT workspace,provider FROM turns WHERE id=? AND owner=? AND status<>'trashed'", (src,owner)).fetchone()
         return bool(row and row[0] in allowed and
                     ((history and (accounts.same(owner, row[1].partition("/history=")[0], home)
                                       if isinstance(owner, accounts.Member) else
                                       row[1].partition("/history=")[0].rsplit("/",1)[0] == home.rsplit("/",1)[0]))
                      or any(t["id"] == src for t in lineage())))
     if src.startswith("M"):
-        m = db.execute("""SELECT m.scope,m.source FROM memories m JOIN users u ON m.owner=u.id
+        m = db.execute("""SELECT m.scope,m.source FROM active_memories m JOIN users u ON m.owner=u.id
                          WHERE m.id=? AND m.owner=? AND u.personalize=1""",(src,owner)).fetchone()
         if not local or not m or m[0].casefold() not in ("global", *allowed):
             return False
@@ -153,13 +169,30 @@ def reference(db, store, owner, turn, ref, home):
 
 
 def catalog(db, owner):
+    titles = dict(db.execute("SELECT name,title FROM galpi_workspaces WHERE owner=?", (owner,)))
     names = db.execute("""SELECT workspace FROM turns WHERE owner=? AND workspace<>''
               UNION SELECT f.workspace FROM galpi_work_files f JOIN sources s ON f.source=s.id
                     WHERE s.owner=? AND f.workspace<>''
-              UNION SELECT workspace FROM galpi_discovery WHERE owner=? ORDER BY 1""",
-                       (owner, owner, owner))
+              UNION SELECT workspace FROM galpi_discovery WHERE owner=?
+              UNION SELECT name FROM galpi_workspaces WHERE owner=? ORDER BY 1""",
+                       (owner, owner, owner, owner))
     shared = {r[0] for r in db.execute("SELECT workspace FROM galpi_discovery WHERE owner=?", (owner,))}
-    return [dict(name=n, discoverable=n in shared) for n, in names]
+    return [dict(name=n, discoverable=n in shared, **({"title":titles[n]} if n in titles else {})) for n, in names]
+
+
+def require_workspace(db, owner, name):
+    if name and not any(s["name"] == name for s in catalog(db, owner)):
+        raise HTTPException(404, "work_scope_unavailable")
+
+
+def workspace_title(db, owner, title, *, existing=None):
+    value = title.strip()
+    if not value or any(ord(c) < 32 for c in value) or label(value) in {"기본 업무공간", "전체 파일", "global"}:
+        raise HTTPException(422, "invalid_workspace_title")
+    entries = catalog(db, owner)
+    if any(s["name"] != existing and label(s.get("title", s["name"])) == label(value) for s in entries):
+        raise HTTPException(409, "workspace_name_exists")
+    return value, entries
 
 
 def install(app):
@@ -188,10 +221,10 @@ def install(app):
     def origin(tid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             row = db.execute("""WITH RECURSIVE paths(chat,turn) AS (
-                SELECT id,head FROM chats WHERE owner=? UNION
+                SELECT id,head FROM active_chats WHERE owner=? UNION
                 SELECT p.chat,t.parent FROM paths p JOIN turns t ON t.id=p.turn
                 WHERE t.owner=? AND t.parent IS NOT NULL)
-                SELECT c.id,c.title FROM paths p JOIN chats c ON c.id=p.chat
+                SELECT c.id,c.title FROM paths p JOIN active_chats c ON c.id=p.chat
                 JOIN turns t ON t.id=p.turn AND c.owner=t.owner
                 WHERE t.id=? AND c.owner=? AND t.status='completed'
                 AND NOT EXISTS(SELECT 1 FROM withheld WHERE turn=t.id AND owner=c.owner)
@@ -255,12 +288,57 @@ def install(app):
         with store.db() as db:
             return catalog(db, o)
 
+    @routes.post("/workspaces")
+    def create_workspace(change: WorkspaceTitle, o: Annotated[str, authenticated]):
+        from galpi.backend.store import uid
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            title, entries = workspace_title(db, o, change.title)
+            name = label(title)
+            if any(s["name"] == name for s in entries):
+                name = uid("w")
+            db.execute("INSERT INTO galpi_workspaces VALUES (?,?,?)", (o, name, title))
+            return dict(name=name, title=title, discoverable=False)
+
+    @routes.put("/workspaces")
+    def rename_workspace(change: WorkspaceRename, o: Annotated[str, authenticated]):
+        # Display names can change without relabeling any historical turn or
+        # document, invalidating a citation, or changing the search scope.
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            name = label(change.workspace)
+            require_workspace(db, o, name)
+            if not name:
+                raise HTTPException(422, "invalid_workspace_title")
+            title, _ = workspace_title(db, o, change.title, existing=name)
+            db.execute("""INSERT INTO galpi_workspaces VALUES (?,?,?)
+                       ON CONFLICT(owner,name) DO UPDATE SET title=excluded.title""", (o, name, title))
+            return next(s for s in catalog(db, o) if s["name"] == name)
+
+    @routes.delete("/workspaces")
+    def delete_workspace(change: WorkspaceKey, o: Annotated[str, authenticated]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            name = label(change.workspace)
+            require_workspace(db, o, name)
+            if not name:
+                raise HTTPException(422, "invalid_workspace_title")
+            if (db.execute("SELECT 1 FROM turns WHERE owner=? AND workspace=? LIMIT 1", (o,name)).fetchone()
+                or db.execute("SELECT 1 FROM memories WHERE owner=? AND scope=? LIMIT 1", (o,name)).fetchone()
+                or db.execute("""SELECT 1 FROM galpi_work_files f JOIN sources s ON s.id=f.source
+                             WHERE s.owner=? AND f.workspace=? LIMIT 1""", (o,name)).fetchone()
+                or any(getattr(r,"_scope",())[:2] == (o,name) for r in getattr(store,"live_sources",()))):
+                raise HTTPException(409, "workspace_not_empty")
+            db.execute("DELETE FROM galpi_workspaces WHERE owner=? AND name=?", (o,name))
+            db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?", (o,name))
+            return {"ok":True}
+
     @routes.put("/chats/{cid}/workspace")
     def move_chat(cid: str, change: ChatLink, o: Annotated[str, authenticated]):
         from galpi.backend.store import dump
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT head FROM chats WHERE id=? AND owner=?", (cid,o)).fetchone()
+            row = db.execute("SELECT head FROM active_chats WHERE id=? AND owner=?", (cid,o)).fetchone()
             if not row:
                 raise HTTPException(404, "chat_unavailable")
             if not row[0] or change.head != row[0] or change.previous is None:

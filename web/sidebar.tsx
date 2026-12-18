@@ -31,9 +31,11 @@ export type Change =
   | {action:"moveProject"; id:string; anchor:string; after:boolean}
   | {action:"move"; id:string; to:string; anchor?:string; after?:boolean};
 type Props = {
-  demo: Demo; me: Me | null; list: Chat[]; visible?: string; blocked: boolean;
+  demo: Demo; me: Me | null; list: Chat[]; visible?: string; blocked: boolean; listBusy:boolean; listError:string;
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
+  updateName: (name:string) => Promise<void>;
+  trash?:()=>void;
   settings: (page:"library"|"memories") => void;
   close: () => void; mobile: boolean; search:()=>void;
   dark:boolean; theme:()=>void;
@@ -144,13 +146,16 @@ export function Sidebar(p: Props) {
     show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
     settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
     theme={useAction(p.theme)} reload={useAction(p.reload)}
-    change={useAction(p.change)} remove={useAction(p.remove)}/>;
+    change={useAction(p.change)} remove={useAction(p.remove)} updateName={useAction(p.updateName)}/>;
 }
 
 const SidebarView = memo(function SidebarView(p: Props) {
   const aside=useRef<HTMLElement>(null);
   const [menu, popup]=useState<Menu|null>(null);
   const [form, edit]=useState<Form|null>(null);
+  const [editingName,setEditingName]=useState(false);
+  const [savingName,setSavingName]=useState(false);
+  const [nameError,setNameError]=useState("");
   const [folded, fold]=useState<Set<string>>(new Set());
   const {projects,manual}=p.navigation;
   const groups=new Map<string,Chat[]>();
@@ -226,22 +231,15 @@ const SidebarView = memo(function SidebarView(p: Props) {
       </div>}
     </div>;
   }
-  function position(list:Project[],row:Project,isProject:boolean){
-    const i=list.findIndex(c=>c.id===row.id);
-    if(i<0 || list.length<2)return;
-    function step(after:boolean){
-      const anchor=list[i+(after?1:-1)].id;
-      change(isProject ? {action:"moveProject",id:row.id,anchor,after}
-        : {action:"move",id:row.id,to:group(row as Chat),anchor,after});
-    }
-    return <><button disabled={i===0} onClick={()=>step(false)}><Icon name="up"/>위로 이동</button>
-      <button disabled={i===list.length-1} onClick={()=>step(true)}><Icon name="down"/>아래로 이동</button></>;
-  }
   function actions(m:Menu){
     if(m.type==="account")return <>
       {!p.demo.enabled && <>
-        {p.demo.name && p.demo.email && <p className="account-email">{p.demo.email}</p>}
+        {!!p.demo.email && <>
+          <p className="account-email">{p.demo.email}</p>
+          <button disabled={p.blocked} onClick={()=>{popup(null);setNameError("");setEditingName(true);}}><Icon name="pen"/>{p.demo.name?"이름 변경":"이름 설정"}</button>
+        </>}
         <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
+        {p.trash&&<button onClick={()=>{popup(null);p.trash?.();}}><Icon name="trash"/>휴지통</button>}
         <hr/>
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
@@ -253,7 +251,6 @@ const SidebarView = memo(function SidebarView(p: Props) {
       return <>
         <button onClick={()=>p.start(row)}><Icon name="compose"/>섹션에서 새 대화</button>
         <button onClick={()=>edit({type:"renameProject",row})}><Icon name="pen"/>이름 변경</button>
-        {position(projects,row,true)}
         {manual.includes(row.id)&&<button onClick={()=>change({action:"resetOrder",id:row.id})}><Icon name="clock"/>최신순으로 복원</button>}
         <hr/><button className="danger" onClick={()=>edit({type:"deleteProject",row})}><Icon name="trash"/>섹션 삭제</button>
       </>;
@@ -265,7 +262,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
           <Icon name="pin"/>{row.pinned?"고정 해제":"고정하기"}</button>
         <button onClick={()=>edit({type:"rename",row})}><Icon name="pen"/>이름 변경</button>
         <button onClick={()=>edit({type:"move",row})}><Icon name="folder"/>섹션으로 이동</button>
-        {position(rows(group(row)),row,false)}
+        <button disabled title="준비 중"><Icon name="external"/>공유</button>
+        <button disabled title="준비 중"><Icon name="copy"/>복사</button>
         <hr/>
       </>}
       <button className="danger" onClick={()=>p.remove(row)}><Icon name="trash"/>대화 삭제</button>
@@ -282,7 +280,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0]?.focus();}
   }}>
     <header className="side-head">
-      <div className="wordmark" title={SERVICE_NAME}><Brand size={27}/>{SERVICE_NAME}</div>
+      <button type="button" className="wordmark" title="초기 화면" disabled={p.blocked} onClick={()=>p.start()}><Brand size={27}/>{SERVICE_NAME}</button>
       <button className="icon-btn" aria-label="대화 목록 닫기" title="대화 목록 닫기" onClick={p.close}>
         <Icon name={p.mobile?"cross":"panel"}/></button>
     </header>
@@ -295,11 +293,12 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
     {!p.demo.enabled && <div className="side-library">
-      <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>내 파일</button>
+      <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
       {hosted && <button className="side-item" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>
         <Icon name="plus" size={18}/>새 섹션</button>}
     </div>}
-    <nav aria-label="대화 목록" {...dnd.container}>
+    <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container}>
+      {p.listError && <p role="alert" className="thread-hint">{p.listError}</p>}
       {!hosted && !!examples.length && <><h2>예시 대화</h2>{examples.map(c=>
         <button className="chat-row" key={c.id} onClick={()=>p.show(c)}><span>{exampleTitle(c)}</span></button>)}</>}
       {p.listState==="loading"?<p className="thread-hint" role="status">대화 목록을 불러오는 중…</p>:
@@ -321,12 +320,29 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button className="identity" aria-expanded={menu?.type==="account"}
         onClick={e=>option(e,{type:"account",anchor:e.currentTarget})}>
         <span className="avatar"><Icon name="user" size={16}/></span>
-        <span title={p.demo.email||undefined}>{p.demo.enabled?"체험 사용자":p.demo.name||p.demo.email||p.me?.org||"내 대화"}</span><Icon name="dots" size={18}/>
+        <span title={p.demo.name||undefined}>{p.demo.enabled?"체험 사용자":p.demo.name||(p.demo.email?"이름 설정":p.me?.org||"내 대화")}</span><Icon name="dots" size={18}/>
       </button>
     </footer>
     {menu && <Popover label={menu.type==="account"?"내 대화 메뉴":"목록 관리"} anchor={menu.anchor} close={()=>popup(null)}>
       {actions(menu)}
     </Popover>}
+    {editingName && <Modal title="내 이름" variant="organize" close={()=>{if(!savingName)setEditingName(false);}}>
+      <div className="panel-body"><form onSubmit={async e=>{
+        e.preventDefault();
+        if(savingName)return;
+        const name=(e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
+        if(!name)return;
+        setNameError("");setSavingName(true);
+        try {await p.updateName(name);setEditingName(false);}
+        catch(error){setNameError(error instanceof Error?error.message:"이름을 저장하지 못했습니다.");}
+        finally {setSavingName(false);}
+      }}>
+        <label>이름<input data-initial-focus name="name" required maxLength={80} autoComplete="name" defaultValue={p.demo.name||""} disabled={savingName}/></label>
+        {nameError && <p role="alert">{nameError}</p>}
+        <div className="organize-actions"><button className="secondary" type="button" disabled={savingName} onClick={()=>setEditingName(false)}>취소</button>
+          <button className="primary" type="submit" disabled={savingName}>저장</button></div>
+      </form></div>
+    </Modal>}
     {form && <Modal key={form.type} variant="organize" title={form.type==="move"?"섹션으로 이동":form.type==="addProject"?
       "새 섹션":form.type==="deleteProject"?"섹션 삭제":"이름 변경"} close={()=>edit(null)}>
       <div className="panel-body">

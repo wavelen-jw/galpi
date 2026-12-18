@@ -105,7 +105,7 @@ class Scan:
 
     def require_turn(self, db, s):
         self.live(s)
-        row=db.execute("""SELECT t.answer,t.status FROM chats c JOIN turns t ON t.id=c.head
+        row=db.execute("""SELECT t.answer,t.status FROM active_chats c JOIN turns t ON t.id=c.head
                           WHERE c.id=? AND c.owner=? AND t.owner=? AND t.id=?
                           AND NOT EXISTS(SELECT 1 FROM withheld w WHERE w.turn=t.id AND w.owner=t.owner)""",
                        (s.chat,s.owner,s.owner,self.turn)).fetchone()

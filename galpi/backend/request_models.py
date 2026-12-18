@@ -27,10 +27,13 @@ class DirectSend(Send):
     auto_tools: bool = Field(default=False, strict=True)
     # Opt in per message. Legacy callers and the unauthenticated preview have no menu.
     writing_mode: Literal["auto", "off"] | None = None
+    # Reuse a visible request in the same chat without creating a new chat.
+    retry_of: str | None = Field(default=None, max_length=40)
 
 
 class Fork(BaseModel):
     before: str
+    explicit: bool = Field(default=False, strict=True)
 
 
 class Toggle(BaseModel):

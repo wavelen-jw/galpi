@@ -57,17 +57,35 @@ def _references(app, provider, skills):
 def build(root, provider, *, skills=()):
     readers = registered(skills)
     handler = partial(generate, skills=readers) if readers else generate
-    # Only the existing loopback-only Local client, never a network provider with a
-    # similar display name, uses local indexing without per-file transmission grants.
+    # Outside signed-in accounts, the loopback-only Local client also enables
+    # uploaded files immediately. Do not identify it by its display name.
     local = type(provider) is Local
-    # Network uploads stay private until actually sent. Explicitly revoked
-    # editions keep their 0, including when selected again by hash.
-    def upload(store, owner, name, data, **options):
+    # Signed-in account files enter the searchable library at upload.
+    # Preserve explicit blocks, including when selecting the same bytes again.
+    def upload(store, owner, name, data, *, workspace=None, **options):
         from .shared import Member, register_upload
-        if isinstance(owner, Member):
-            options["defer_vectors"]=bool(getattr(store,"history_index",None))
-            options.setdefault("reserve_version", lambda db,sid,status:register_upload(db,owner,sid,name))
-        return ingest(store,owner,name,data,upload_limit=MAX_UPLOAD,initial_approval=1 if local else None,**options)
+        from .workspace import label, require_workspace, connect
+        account=isinstance(owner, Member)
+        index=getattr(store,"history_index",None)
+        if account:
+            options["defer_vectors"]=bool(index)
+        scope=label(workspace) if workspace is not None else None
+        if scope is not None:
+            with store.db() as db:
+                require_workspace(db,owner,scope)
+            options["reuse_workspace"]=scope
+        if account or scope is not None:
+            def reserve(db,sid,status):
+                if account:
+                    register_upload(db,owner,sid,name,scope)
+                if scope is not None:
+                    require_workspace(db,owner,scope)
+                    connect(db,sid,scope)
+            options["reserve_version"]=reserve
+        sid=ingest(store,owner,name,data,upload_limit=MAX_UPLOAD,initial_approval=1 if local or account else None,**options)
+        if account and index:
+            index.submit_file(owner,sid)
+        return sid
     app = private_app(root, provider, generator=handler, marker=".galpi", upload=upload)
     app.title = "Galpi"
     app.version = __version__

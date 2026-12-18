@@ -224,7 +224,7 @@ def parsed_blocks(name, data):
 
 def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
            upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False,
-           allow_empty_hwpx=False):
+           allow_empty_hwpx=False, reuse_workspace=None):
     if not name or len(name) > 200 or any(c in name for c in "/\\\0\r\n"):
         raise ValueError("invalid_filename")
     if len(data) > upload_limit:
@@ -233,10 +233,14 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
     path = store.root / "files" / h
 
     def identical_latest(db):
-        row = db.execute(
-            "select id,hash from sources where owner=? and name=? order by version desc limit 1",
-            (owner, name),
-        ).fetchone()
+        if reuse_workspace is None:
+            row = db.execute(
+                "select id,hash from sources where owner=? and name=? order by version desc limit 1", (owner,name)
+            ).fetchone()
+        else:
+            row = db.execute("""SELECT s.id,s.hash FROM sources s LEFT JOIN galpi_work_files f ON f.source=s.id
+                WHERE s.owner=? AND s.name=? AND (CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END)=?
+                ORDER BY s.version DESC LIMIT 1""",(owner,name,reuse_workspace)).fetchone()
         return row["id"] if row and row["hash"] == h and path.is_file() else None
 
     if reuse_latest:
@@ -279,6 +283,11 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
             "select coalesce(max(version),0)+1 from sources where owner=? and name=?",
             (owner, name),
         ).fetchone()[0]
+        if reuse_workspace is not None and initial_approval == 1 and db.execute(
+            "SELECT 1 FROM sources WHERE owner=? AND name=? AND hash=? AND approved=0 LIMIT 1",
+            (owner,name,h),
+        ).fetchone():
+            initial_approval=0
         db.execute(
             "insert into sources values(?,?,?,?,?,?,?,?,?)",
             (sid, owner, name, h, v, initial_approval, result["status"], dump(result["warnings"]), now()),

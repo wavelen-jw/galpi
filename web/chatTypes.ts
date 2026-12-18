@@ -36,7 +36,7 @@ export type Turn = {
   parent?: string | null;
   id: string;
   receipts?: {documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
-    operation?:string; result?:string; reportMethodSha256?:string;
+    operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
     attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];
     memoryActions?: ("save"|"update"|"forget")[];
@@ -53,7 +53,7 @@ export type Turn = {
   attachments: string[];
   archive_files?: { id: string; name: string; provenance: string }[];
 };
-export type Chat = { id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
+export type Chat = { id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
 export type Example = Chat & {
   subtitle: string;
   documents: { name: string; text: string }[];

@@ -40,7 +40,7 @@ def list_work(db, owner, chat):
     # In addition to the last open or saved file, never hide another unsaved copy.
     rows = db.execute("""SELECT d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
                s.version AS edition FROM galpi_desk d LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
-               JOIN chats c ON c.id=d.chat AND c.owner=d.owner WHERE d.owner=? AND d.chat=?
+               JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner WHERE d.owner=? AND d.chat=?
                AND (d.head IS NOT NULL OR s.id IS NOT NULL) ORDER BY d.touched DESC,d.rowid DESC""",
                       (owner, ident(chat)))
     return [dict(row) for i, row in enumerate(rows) if i == 0 or row['version']]
@@ -199,7 +199,7 @@ def _other(db,s,doc):
                 AND head IS NOT NULL AND slot<>?""", (doc["base"],s.owner,doc.get("slot",""))).fetchone())
 
 
-def saved(db, s, doc, sid):
+def saved(db, s, doc, sid, name):
     """Run within the formal source/edition transaction. Other windows cannot silently rebase."""
     if not isinstance(s.owner,Member):
         return
@@ -207,7 +207,7 @@ def saved(db, s, doc, sid):
     if not doc.get("slot"):
         return
     verify(db, s, doc)
-    changed=db.execute("""UPDATE galpi_desk SET source=?,base=?,head=NULL,content=NULL,sha=NULL,
+    changed=db.execute("""UPDATE galpi_desk SET source=?,base=?,name=?,head=NULL,content=NULL,sha=NULL,
            write_id=NULL,touched=? WHERE slot=? AND owner=? AND chat=? AND head IS ?""",
-           (sid,sid,ms(),doc['slot'],s.owner,s.chat,doc['head']))
+           (sid,sid,name,ms(),doc['slot'],s.owner,s.chat,doc['head']))
     _check(changed.rowcount==1)

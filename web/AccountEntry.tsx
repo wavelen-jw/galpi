@@ -23,7 +23,7 @@ const errors: Record<string,string> = {
   delivery:"메일을 보내지 못했습니다. 잠시 후 회원가입을 다시 시도해 주세요.",
 };
 
-async function request(mode:"login"|"register"|"recover"|"recovery-code", body:Record<string,string|boolean>) {
+async function request(mode:"login"|"register"|"recover", body:Record<string,string|boolean>) {
   const response=await fetch("/work/account/"+mode,{
     method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify(body), cache:"no-store", redirect:"error",
@@ -48,8 +48,8 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
 
   const emailMode=delivery==="email";
   const title=issued?(recovery?"계정을 복구했습니다":"가입이 완료됐습니다"):recovery?"계정 복구":signup?"회원가입":"로그인";
-  const hint=issued && recovery ? "기존 비밀번호와 다른 기기의 로그인이 해제됐습니다. 이 브라우저에 자동 로그인됩니다. 새 비밀번호를 보관하고 개인화에서 복구 코드를 다시 발급하세요." :
-    recovery ? "개인화에서 발급한 일회용 복구 코드를 입력하세요. 이 브라우저가 새 자동 로그인 기기가 되며 다른 기기에서는 로그아웃됩니다." :
+  const hint=issued && recovery ? "기존 비밀번호와 다른 기기의 로그인이 해제됐습니다. 이 브라우저에 자동 로그인됩니다. 새 비밀번호를 보관하세요." :
+    recovery ? "기존에 발급받은 일회용 복구 코드를 입력하세요. 이 브라우저가 새 자동 로그인 기기가 되며 다른 기기에서는 로그아웃됩니다." :
     issued?(issued.persistent?"이 브라우저에서는 자동 로그인됩니다. 다른 기기나 브라우저에서 사용할 비밀번호를 보관해 주세요.":
     "로그인했습니다. 다음에 사용할 새 비밀번호를 보관해 주세요."):
     signup?(emailMode?"가입하면 이메일로 임시 비밀번호를 보내 드립니다.":"가입하면 이 브라우저에서 자동 로그인됩니다. 다른 기기에서 쓸 비밀번호도 함께 발급됩니다."):
@@ -162,7 +162,7 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
               <input id="recovery-key" type="password" name="recovery" required readOnly={busy} autoComplete="one-time-code"
                 maxLength={128} placeholder="RK-로 시작하는 복구 코드"/>
             </div>
-            <p>코드가 없으면 로그인된 가입 브라우저에서 개인화 → 계정 복구를 열어 발급하세요.</p>
+            <p>기존에 발급받은 복구 코드가 필요합니다.</p>
           </> : signup ? <>
             <label htmlFor="signup-code">가입용 접속 코드</label>
             <div className="entry-field"><Icon name="lock" size={18}/>
@@ -200,32 +200,4 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
       <a className="intro-link" href="/about/" target="_blank" rel="noopener noreferrer">서비스 소개<Icon name="external" size={15}/></a>
     </div></div>
   </main>;
-}
-
-export function RecoveryCode({email,workspace,trusted}:{email:string;workspace:string;trusted:boolean}) {
-  const [secret,setSecret]=useState("");
-  const [error,fail]=useState("");
-  const [busy,wait]=useState(false);
-  async function issue() {
-    if (!trusted || busy || !window.confirm("새 복구 코드를 발급하면 이전 복구 코드는 만료됩니다. 계속할까요?")) return;
-    wait(true); fail("");
-    try {
-      const reply=await request("recovery-code",{email,workspace});
-      setSecret(reply.recovery);
-    } catch { fail("로그인을 확인하고 가입 브라우저에서 다시 시도하세요."); }
-    finally { wait(false); }
-  }
-  return <details className="work-detail" onToggle={e=>{if(!e.currentTarget.open)setSecret("");}}>
-    <summary>계정 복구</summary>
-    {trusted ? <>
-      <p>비밀번호를 잊거나 기기를 바꾸면 이 코드로 새 비밀번호를 받을 수 있습니다. 비밀번호와 따로 보관하세요.</p>
-      {secret ? <div className="data-actions">
-        <input aria-label="발급된 복구 코드" value={secret} readOnly autoComplete="off" spellCheck={false}
-          style={{minWidth:0,width:"min(25em,100%)"}} onFocus={e=>e.currentTarget.select()}/>
-        <button type="button" onClick={()=>setSecret("")}>보관했어요</button>
-        <small>화면을 닫으면 다시 볼 수 없습니다.</small>
-      </div> : <button type="button" className="secondary" disabled={busy} onClick={()=>void issue()}>일회용 복구 코드 발급</button>}
-      {error && <p role="alert">{error}</p>}
-    </>:<p>가입하거나 마지막으로 계정을 복구한 브라우저에서 일회용 복구 코드를 발급할 수 있습니다.</p>}
-  </details>;
 }

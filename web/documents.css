@@ -65,9 +65,6 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .writing-detail { margin-top:16px; padding:12px 3px; border-top:1px solid var(--line); }
 .writing-detail summary { cursor:pointer; font-size:14px; font-weight:600; }
 .writing-detail p { white-space:pre-line; }
-.writing-use { flex-basis:100%; padding:5px 8px; color:var(--sub); font-size:12px; line-height:1.6; }
-.writing-use summary { width:fit-content; cursor:pointer; }
-.writing-use p { margin:5px 0; }
 .applied-writing { display:flex; align-items:baseline; gap:6px; margin-top:10px; color:var(--sub); font-size:13px; }
 .applied-writing svg { flex:none; align-self:center; color:var(--brand); }
 .actions .template-open { max-width:100%; height:auto; min-height:32px; overflow-wrap:anywhere; text-align:left; }

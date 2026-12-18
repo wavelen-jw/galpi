@@ -131,7 +131,7 @@ def finish(context, text: str) -> str | None:
 
 
 def require_head(db,s,turn):
-    head = db.execute('''SELECT t.id FROM chats c JOIN turns t ON c.head=t.id
+    head = db.execute('''SELECT t.id FROM active_chats c JOIN turns t ON c.head=t.id
                          WHERE c.owner=? AND c.id=? AND t.owner=? AND t.id=? AND t.status='completed'
                          AND NOT EXISTS(SELECT 1 FROM withheld w WHERE w.owner=t.owner AND w.turn=t.id)''',
                       (s.owner,s.chat,s.owner,turn)).fetchone()

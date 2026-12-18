@@ -65,3 +65,19 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
             asyncio.run(run())
     else:
         asyncio.run(run())
+
+
+@pytest.mark.parametrize("header,delay",[("7",7),("invalid",None)])
+def test_inkling_http_rate_limit_keeps_safe_retry_after(header,delay):
+    def handler(request):
+        return httpx2.Response(429,headers={"Retry-After":header},json={"error":"private body"})
+    adapter=Inkling("fictional",transport=httpx2.MockTransport(handler))
+    adapter.route_checked=True
+    async def run():
+        with pytest.raises(ProviderProblem) as failure:
+            async for _ in adapter.stream([{"role":"user","content":"synthetic"}],[],True,1024):
+                pass
+        assert failure.value.code=="provider_rate_limit"
+        assert failure.value.http_status==429 and failure.value.retry_after==delay
+        assert "private body" not in str(failure.value)
+    asyncio.run(run())

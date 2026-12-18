@@ -5,8 +5,8 @@ import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
-from fastapi import FastAPI, Depends, Header, HTTPException, Request
+from typing import Annotated, Any
+from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle
@@ -136,10 +136,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 return {"ok": True}
 
     owned_rows = {
-        "chats": "select * from chats where id=? and owner=?",
-        "turns": "select * from turns where id=? and owner=?",
+        "chats": "select id,owner,title,head,updated from active_chats where id=? and owner=?",
+        "turns": "select * from turns where id=? and owner=? and status<>'trashed'",
         "sources": "select * from sources where id=? and owner=?",
-        "memories": "select * from memories where id=? and owner=?",
+        "memories": "select * from active_memories where id=? and owner=?",
     }
 
     def one(db, table, id, owner):
@@ -187,8 +187,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     def chats(o: Annotated[str, authenticated], q: str = ""):
         with store.db() as db:
             rows = db.execute(
-                "select chats.*, (select status from turns where id=chats.head and owner=chats.owner) as head_status "
-                "from chats where owner=? order by updated desc,rowid desc",
+                "select id,owner,title,head,updated, (select status from turns where id=c.head and owner=c.owner) as head_status "
+                "from active_chats c where owner=? order by updated desc,rowid desc",
                 (o,),
             )
             ordered = [dict(r) for r in rows]
@@ -211,10 +211,27 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             )
         return {"id": cid}
 
-    @app.get("/api/chats/{cid}")
-    def chat(cid: str, o: Annotated[str, authenticated], after: str | None = None):
+    @app.get("/api/chats/trash")
+    def trash(o: Annotated[str, authenticated]):
+        if not direct_chat:
+            raise HTTPException(404,"not_found")
         with store.db() as db:
+            return [dict(r) for r in db.execute("""SELECT c.id,c.title,c.head,c.updated,x.deleted,
+                x.deleted+604800 AS expires FROM chats c JOIN chat_trash x ON x.chat=c.id
+                WHERE c.owner=? AND x.deleted>? ORDER BY x.deleted DESC,c.rowid DESC""",(o,now()-604800))]
+
+    @app.get("/api/chats/{cid}")
+    def chat(cid: str, o: Annotated[str, authenticated], after: str | None = None,
+             before: str | None = None, snapshot: str | None = None,
+             limit: Annotated[int | None, Query(ge=1,le=100)] = None):
+        with store.db() as db:
+            db.execute("BEGIN")
             c = one(db, "chats", cid, o)
+            head = c["head"]
+            if before:
+                if not limit or after or snapshot != head or before not in store.reachable(db,o,[head]):
+                    raise HTTPException(409,"refresh_chat")
+                head = one(db,"turns",before,o)["parent"]
             # Only the direct successor of the known, completed branch is
             # incremental. A stale cursor gets the usual authoritative snapshot.
             child = None
@@ -224,7 +241,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                        where t.owner=? and t.id=? and p.id=? and p.status='completed'
                        and t.status!='running'""", (o, c["head"], after)
                 ).fetchone()
-            turns = [dict(child)] if child else store.history(db, o, c["head"])
+            turns = [dict(child)] if child else store.history(db, o, head, limit+1 if limit else None)
+            has_older = bool(limit and len(turns)>limit)
+            if limit is not None and has_older:
+                turns = turns[-limit:]
             models = getattr(app.state, "turn_models", None)
             for t in turns:
                 if models is not None:
@@ -235,6 +255,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             result = dict(c) | {"turns": turns}
             if child:
                 result["after"] = after
+            elif limit:
+                result["has_older"] = has_older
+            if before:
+                result["before"] = before
             return result
 
     @app.delete("/api/chats/{cid}")
@@ -242,6 +266,16 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         with store.db() as db:
             db.execute("begin immediate")
             chat = one(db, "chats", cid, o)
+            if direct_chat:
+                if chat["head"] and one(db,"turns",chat["head"],o)["status"]=="running":
+                    raise HTTPException(409,"chat_running")
+                store.trash_chat(db,o,chat)
+                if personal := getattr(app.state,"personal",None):
+                    personal.changed(db,o)
+                for u,t in list(active.values()):
+                    if u==o:
+                        t.cancel()
+                return {"ok":True}
             removed = {r["id"] for r in store.history(db, o, chat["head"])}
             db.execute("delete from chats where id=?", (cid,))
             for r in db.execute("select head from chats where owner=?", (o,)):
@@ -254,6 +288,21 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 db.execute("delete from turns where id=?", (tid,))
                 db.execute("delete from memories where source=? and owner=?", (tid, o))
         return {"ok": True}
+
+    @app.post("/api/chats/{cid}/restore")
+    def restore_chat(cid: str, o: Annotated[str, authenticated]):
+        if not direct_chat:
+            raise HTTPException(404,"not_found")
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            chat = db.execute("""SELECT c.* FROM chats c JOIN chat_trash x ON x.chat=c.id
+                WHERE c.id=? AND c.owner=? AND x.deleted>?""",(cid,o,now()-604800)).fetchone()
+            if not chat:
+                raise HTTPException(404,"not_found")
+            store.restore_chat(db,o,chat)
+            if personal := getattr(app.state,"personal",None):
+                personal.changed(db,o)
+        return {"ok":True}
 
     @app.get("/api/turns/{tid}")
     def get_turn(tid: str, o: Annotated[str, authenticated]):
@@ -318,6 +367,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
     @app.post("/api/chats/{cid}/branch")
     def branch(cid: str, f: Fork, o: Annotated[str, authenticated]):
+        # Reject the old composer's automatic branch request, including stale tabs.
+        if direct_chat and not f.explicit:
+            raise HTTPException(409, "explicit_branch_required")
         with store.db() as db:
             c = one(db, "chats", cid, o)
             turns = store.history(db, o, c["head"])
@@ -349,6 +401,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(403, "model_unavailable")
         thread_only = provider is not default_provider and not common
         automatic = getattr(p, "auto_tools", False)
+        retry_of = getattr(p, "retry_of", None)
+        if retry_of and (p.target or p.web or p.correction):
+            raise HTTPException(400, "incompatible_retry_options")
         if automatic and (selected is None or p.web or p.history or p.correction):
             raise HTTPException(400, "incompatible_tool_options")
         if not p.approve:
@@ -380,7 +435,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             # Account-only first send. A rejected turn rolls back the chat too.
             create = cid == "new" and common and not preview
             if create:
-                if p.parent or p.target:
+                if p.parent or p.target or retry_of:
                     raise HTTPException(409, "refresh_chat")
                 cid = uid("C")
                 db.execute("insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now()))
@@ -389,6 +444,16 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 p.parent and one(db, "turns", p.parent, o)["status"] == "running"
             ):
                 raise HTTPException(409, "refresh_chat")
+            if retry_of:
+                turns = store.history(db, o, c["head"])
+                pos = next((i for i, t in enumerate(turns) if t["id"] == retry_of), None)
+                if pos is None or turns[pos]["question"] != p.text:
+                    raise HTTPException(409, "retry_unavailable")
+                work = getattr(app.state, "work", None)
+                if work:
+                    p.target = work.branch_target(db, turns[pos], turns[:pos])
+                if p.onedit is not None and p.target and not guide_target:
+                    raise HTTPException(403, "editor_unavailable")
             workspace = (p.workspace or "").strip().casefold()
             if p.parent:
                 parent_scope = one(db, "turns", p.parent, o)["workspace"]
@@ -542,20 +607,25 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.post("/api/files")
-    async def upload(request: Request, o: Annotated[str, authenticated]):
+    async def upload(request: Request, o: Annotated[str, authenticated], workspace: str | None = None):
         # Stream the raw file without multipart temporary spooling.
         from urllib.parse import unquote
 
         name = unquote(request.headers.get("x-filename", ""))
+        if workspace is not None and (len(workspace)>200 or not direct_chat or not hasattr(app.state,"work")):
+            raise HTTPException(422,"work_scope_unavailable")
         buf = bytearray()
         async for chunk in request.stream():
             if len(buf) + len(chunk) > upload_limit:
                 raise HTTPException(413)
             buf.extend(chunk)
         try:
+            options:dict[str,Any]={"reuse_latest":request.headers.get("X-Reuse-Identical") == "1"}
+            if workspace is not None:
+                options["workspace"]=workspace
             sid = await asyncio.to_thread(
                 ingest, store, o, name, bytes(buf),
-                reuse_latest=request.headers.get("X-Reuse-Identical") == "1",
+                **options,
             )
         except EmbeddingError as exc:
             raise HTTPException(503, str(exc)) from None
@@ -630,6 +700,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     AS unavailable FROM memories m LEFT JOIN galpi_decisions d ON m.id=d.memory
                     JOIN users u ON u.id=m.owner LEFT JOIN turns t ON t.id=m.source AND t.owner=m.owner
                     LEFT JOIN withheld w ON w.owner=m.owner AND w.turn=m.source WHERE m.owner=?
+                    AND m.id IN (SELECT id FROM active_memories WHERE owner=m.owner)
                     ORDER BY m.updated DESC,m.rowid DESC""", (o,))]
                 if getattr(o, "destinations", None):
                     basis = {}
@@ -637,7 +708,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                         FROM galpi_daily_memory d JOIN memories m ON m.id=d.memory WHERE m.owner=?""",(o,))}
                     for mid, tid in db.execute("""SELECT b.memory,b.turn FROM galpi_memory_basis b
                         JOIN memories m ON m.id=b.memory JOIN turns t ON t.id=b.turn AND t.owner=m.owner
-                        WHERE m.owner=? AND NOT EXISTS (SELECT 1 FROM withheld WHERE owner=m.owner AND turn=t.id)
+                        WHERE m.owner=? AND t.status<>'trashed' AND NOT EXISTS (SELECT 1 FROM withheld WHERE owner=m.owner AND turn=t.id)
                         ORDER BY t.created DESC,t.rowid DESC""",(o,)):
                         basis.setdefault(mid, []).append(tid)
                     for entry in entries:
@@ -652,7 +723,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             return [
                 dict(r)
                 for r in db.execute(
-                    "select * from memories where owner=? order by updated desc", (o,)
+                    "select m.* from memories m where owner=? and id in (select id from active_memories where owner=m.owner) order by updated desc", (o,)
                 )
             ]
 

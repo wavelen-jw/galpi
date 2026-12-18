@@ -190,7 +190,7 @@ class Site:
                 name = (self.accounts.session(account_token, browser)
                         if self.accounts else archive_name if grant else "")
                 if self.accounts and path in ("/work/account/register", "/work/account/login",
-                                              "/work/account/recovery-code", "/work/account/recover"):
+                                              "/work/account/recovery-code", "/work/account/recover", "/work/account/name"):
                     response = await self.account_request(req, name, browser)
                 elif path == "/work/session" and req.method == "GET":
                     details, device, renew = {}, None, False
@@ -314,6 +314,10 @@ class Site:
         action = req.url.path.rsplit("/", 1)[-1]
         if self.accounts is None:
             raise HTTPException(404)
+        if action == "name":
+            body = await asyncio.to_thread(self.accounts.update_name, name, browser,
+                                           req.headers.get("x-galpi-workspace"), data)
+            return JSONResponse(body)
         body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
         response = JSONResponse(body, status_code=201 if action == "register" else 200)
         if session:

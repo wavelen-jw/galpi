@@ -6,6 +6,7 @@ import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
 import { DocumentActions, type useDocumentActions } from "./documents";
 import { SERVICE_SHORT_NAME } from "./serviceName";
+import { policyFormatNotice } from "./turnStream";
 
 function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
@@ -43,7 +44,7 @@ type Props = {
   copied: boolean; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
   source: (n: number) => void; showText: (value: string) => void;
-  save: (answer: string) => void; copy: (answer: string) => void; fork: (regen: boolean) => void;
+  save: (answer: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
 };
 
 type TranscriptProps = Pick<Props,"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
@@ -56,7 +57,7 @@ type TranscriptProps = Pick<Props,"files"|"download"|"save"|"showText"|"blocked"
   memories: () => void;
   copy: (id: string, answer: string) => void;
   source: (turn: Turn, index: number) => void;
-  fork: (turn: Turn, regenerate: boolean) => void;
+  repeat: (turn: Turn, regenerate: boolean) => void;
 };
 
 // Stream chunks and composer keystrokes should update the active message
@@ -64,7 +65,7 @@ type TranscriptProps = Pick<Props,"files"|"download"|"save"|"showText"|"blocked"
 export function Transcript(p: TranscriptProps) {
   return <SavedMessages {...p} download={useAction(p.download)} save={useAction(p.save)}
     showText={useAction(p.showText)} memories={useAction(p.memories)} copy={useAction(p.copy)}
-    source={useAction(p.source)} fork={useAction(p.fork)}/>;
+    source={useAction(p.source)} repeat={useAction(p.repeat)}/>;
 }
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
@@ -76,7 +77,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
     download={p.download} source={i=>p.source(t,i)} showText={p.showText}
-    save={p.save} copy={answer=>p.copy(t.id,answer)} fork={regen=>p.fork(t,regen)}/>);
+    save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>);
 });
 
 function Message(p: Props) {
@@ -94,6 +95,7 @@ function Message(p: Props) {
   }, [ready,p.earlier]);
   const full=ready || !p.earlier;
   const t = p.turn;
+  const formatFailure = t.status==="incomplete" && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
@@ -109,6 +111,10 @@ function Message(p: Props) {
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
     return {answer, preview, cited: citedNumbers(preview ?? answer, t.refs.length)};
   }, [t.answer,t.refs.length,t.receipts]);
+  const references=t.refs.flatMap((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web") ? [
+    <button className="ref" key={i} title={r.title + " · " + r.location} onClick={()=>p.source(i)}>
+      <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
+    </button>] : []);
   return (
     <article id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
@@ -134,12 +140,12 @@ function Message(p: Props) {
             <Icon name="file" size={17}/>{doc.name}<Icon name="download" size={16}/>
           </button>;
         })}
-        {!p.readOnly && <button className="edit-question icon-btn" title="수정·분기" aria-label="수정·분기"
-          disabled={p.blocked} onClick={() => p.fork(false)}><Icon name="pen" size={16}/></button>}
+        {!p.readOnly && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
+          disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
       {full ? <Body text={preview ?? answer}/> : <PlainBody text={preview ?? answer}/>}
-      {t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{statusText[t.status] ?? t.status}</span>}
+      {t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : statusText[t.status] ?? t.status}</span>}
       {!!usedSkills.length && <p className="applied-writing">
         <Icon name="file" size={14}/><span>사용한 스킬 · {usedSkills.join(" · ")}</span>
       </p>}
@@ -166,10 +172,10 @@ function Message(p: Props) {
             <strong>S{i+1}</strong> · {referenceLabel(r,p.files.get(r.source))}
           </button>)}
         </details>}
-        {t.refs.map((r,i) => ((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location === "web") &&
-          <button className="ref" key={i} title={r.title + " · " + r.location} onClick={() => p.source(i)}>
-            <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
-          </button>)}
+        {references.length>0 && (p.readOnly ? references : <details className="context-sources">
+          <summary>근거 출처 {references.length}건</summary>
+          {references}
+        </details>)}
       </div>
       {full ? <div className="actions">
         {answer && <>
@@ -179,10 +185,10 @@ function Message(p: Props) {
             <Icon name="download" size={18}/>
           </button>
         </>}
-        {!p.readOnly && <button title="재생성" aria-label="재생성" disabled={p.blocked} onClick={() => p.fork(true)}>
+        {!p.readOnly && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
           <Icon name="refresh" size={17}/>
         </button>}
-        {preview && <button onClick={() => p.showText(preview)}>GFM 원문 보기</button>}
+        {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}
         {p.documentActions}
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
     </article>

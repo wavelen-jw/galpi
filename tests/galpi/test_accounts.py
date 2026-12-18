@@ -213,6 +213,15 @@ def test_previous_accounts_keep_sessions_and_data_after_name_migration(site,brow
     other = browsers(upgraded)
     register(other, SECOND)
     assert other.get(SESSION).json()["name"] == NAME
+    path="/work/account/name"
+    assert browsers(upgraded).post(path,json={"name":"새 이름"}).status_code==401
+    assert other.post(path,json={"name":"다른 사람"},headers={"X-Galpi-Workspace":uid}).status_code==401
+    assert phone.post(path,json={"name":""}).status_code==400
+    assert phone.post(path,json={"name":"  복원 사용자  "}).json()=={"name":"복원 사용자"}
+    assert phone.get(SESSION).json()["name"]=="복원 사용자"
+    assert pc.get(SESSION).json()["name"]=="복원 사용자"
+    assert other.get(SESSION).json()["name"]==NAME
+    check_data(phone,data)
 
 
 def test_two_browsers_and_another_owner(browsers,site):

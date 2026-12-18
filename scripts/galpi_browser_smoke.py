@@ -26,11 +26,41 @@ SITE = "https://galpi.test"
 EDITOR = "https://edit.galpi.test"
 EMAIL = "member@example.org"
 DOC = "# 독서 모임\n\n토요일 오후 두 시에 책방에서 만납니다.\n\n참여 신청은 금요일까지 받습니다."
-WORK_NOTE = "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하세요."
+WORK_NOTE = "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."
 
 
 def btn(p, name):
     return p.get_by_role("button", name=name, exact=True)
+
+
+def save_doc(page, name=None):
+    btn(page,"저장").click()
+    dialog=page.get_by_role("dialog",name="문서 저장")
+    expect(dialog).to_be_visible()
+    if name is not None:
+        dialog.get_by_label("파일명").fill(name)
+    btn(dialog,"저장").click()
+    expect(dialog).to_have_count(0)
+
+
+def watch_document_previews(page):
+    page.evaluate("""() => {
+      window.previewProbe?.disconnect();
+      window.previewHits = 0;
+      window.previewProbe = new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches('dialog.doc-review,dialog.press-panel') ||
+              node.querySelector('dialog.doc-review,dialog.press-panel'))) window.previewHits++;
+        }
+      });
+      window.previewProbe.observe(document.body,{childList:true,subtree:true});
+    }""")
+
+
+def expect_no_document_previews(page):
+    assert page.evaluate("window.previewHits") == 0
+    page.evaluate("window.previewProbe.disconnect()")
+    expect(page.locator(".doc-review,.press-panel")).to_have_count(0)
 
 
 def run(root, browser):
@@ -55,6 +85,8 @@ def run(root, browser):
     site = create_site(bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
     issues = []
     faults = set()
+    held_sidebar = []
+    held_preload = []
     sends = []
     increments = []
     visits = []
@@ -67,6 +99,14 @@ def run(root, browser):
             if u.scheme + "://" + u.netloc not in (SITE, EDITOR):
                 issues.append("unexpected origin")
                 return route.abort()
+            if u.path=="/work/sidebar" and req.method=="POST" and "hold_sidebar" in faults:
+                faults.remove("hold_sidebar")
+                held_sidebar.append(route)
+                return
+            if u.path.endswith("/onedit/session") and "hold_preload" in faults and req.frame.page==early:
+                faults.remove("hold_preload")
+                held_preload.append(route)
+                return
             if u.path.endswith("/chats") and u.query and "search" in faults:
                 faults.remove("search")
                 return route.fulfill(status=503, body="{}")
@@ -145,16 +185,18 @@ def run(root, browser):
         p.get_by_label("메시지", exact=True).fill("보고서 작성")
         expect(greeting).to_have_text(current_greeting)
         p.get_by_label("메시지", exact=True).fill("")
-        btn(p,"내 파일").click()
+        btn(p,"업무공간").click()
         expect(p.locator(".files-empty")).to_be_visible()
         expect(p.locator(".workspace-field")).to_be_hidden()
         p.keyboard.press("Escape")
         expect(p.frame_locator("iframe").locator("#pages")).to_be_attached(timeout=60000)
+        expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready","true",timeout=60000)
         expect(p.locator("iframe")).to_be_hidden()
         assert not any(m=="POST" and url.endswith("/chats") for m,url in visits)
         btn(p,"첨부").click()
         btn(p,"한글 문서 열기").click()
         expect(p.locator("iframe")).to_be_visible()
+        expect(p.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
         expect(p.get_by_role("dialog",name="한글 문서")).to_have_count(0)
         expect(p.locator(".editor-placeholder")).to_have_count(0)
         expect(btn(p,"저장")).to_be_enabled()
@@ -191,6 +233,12 @@ def run(root, browser):
         assert abs(chat.bounding_box()["width"] - before) < 1
         print("PASS resize chat and editor while keeping sidebar width, keyboard limits and saved split", flush=True)
         btn(p,"저장").click()
+        dialog=p.get_by_role("dialog",name="문서 저장")
+        dialog.get_by_label("파일명").fill("취소한 파일")
+        btn(dialog,"취소").click()
+        expect(dialog).to_have_count(0)
+        expect(btn(p,"저장")).to_be_enabled()
+        save_doc(p,"한글 파일명 시험")
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         blank=p.frame_locator("iframe").locator("#pages svg").first
         blank.click(position={"x":140,"y":130},force=True)
@@ -211,10 +259,11 @@ def run(root, browser):
         expect(p.locator(".editor-status")).to_contain_text("먼저 작업 중인 문서를 저장하세요")
         expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
         expect(p.locator(".doc-review")).to_have_count(0)
-        btn(p,"저장").click()
+        save_doc(p)
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         btn(p,"문서 작업").click()
         btn(p,"문서 닫기").click()
+        expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready","true",timeout=60000)
         print("PASS private preload, no idle chat, reuse, blank editor and persistent sidebar",flush=True)
         btn(p, "한글 문서로 열기").click()
         expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
@@ -255,15 +304,16 @@ def run(root, browser):
         expect(p.locator("article")).to_have_count(2)
         btn(p, "선택 부분에 적용").click()
         expect(p.locator(".editor-status")).to_contain_text("수정했습니다")
-        btn(p, "저장").click()
+        save_doc(p)
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         print("PASS working-copy chat and save after editor session handoff",flush=True)
         btn(p, "문서 작업").click()
         btn(p, "문서 닫기").click()
         expect(p.locator("iframe:visible")).to_have_count(0)
+        watch_document_previews(p)
         p.locator(".doc-card").first.click()
-        btn(p, "승인하고 열기").click()
         expect(p.locator(".editor-status")).to_contain_text("열었습니다")
+        expect_no_document_previews(p)
         expect(glyphs.filter(has_text="금").first).to_be_attached()
         text = "".join(glyphs.all_text_contents())
         assert "토요일 두 시 책방 모임" in text and "금요일까지" in text
@@ -272,8 +322,9 @@ def run(root, browser):
         btn(p, "문서 닫기").click()
         expect(p.locator("iframe:visible")).to_have_count(0)
         before_library = len(visits)
-        btn(p,"내 파일").click()
+        btn(p,"업무공간").click()
         expect(p.locator("#library .data-row").first).to_contain_text(".hwpx")
+        expect(p.locator("#library")).to_contain_text("한글 파일명 시험.hwpx")
         library = p.locator("#library")
         assert library.evaluate("el => el.scrollWidth <= el.clientWidth")
         assert not any(path.endswith(("/account/library", "/api/memories")) for _, path in visits[before_library:])
@@ -282,6 +333,8 @@ def run(root, browser):
         details.click()
         expect(library.locator(".file-inspector").first).to_be_visible()
         expect(library.locator(".account-index").first).to_contain_text("개 구간")
+        expect(library.locator(".account-index").first).to_contain_text("자동 참조")
+        expect(btn(library,"자동 참조 허용")).to_have_count(0)
         details.click()
         latest = library.get_by_role("checkbox", name="최신 판본만")
         latest.check()
@@ -300,8 +353,17 @@ def run(root, browser):
         btn(p,"만들기").click()
         expect(btn(p,"독서회")).to_be_visible()
         row=p.locator(".thread-item[data-anchor]").filter(has_text="독서 모임").first
+        faults.add("hold_sidebar")
         row.locator(".row-pin").click()
+        expect(p.get_by_role("navigation",name="대화 목록")).to_have_attribute("aria-busy","true")
+        expect(row.locator(".row-pin")).to_be_disabled()
+        expect(msg).to_be_enabled()
+        assert len(held_sidebar)==1
+        msg.fill("목록 변경 중에도 입력 유지")
+        dispatch(held_sidebar.pop())
         expect(row).to_have_attribute("data-group","pinned")
+        expect(msg).to_have_value("목록 변경 중에도 입력 유지")
+        msg.fill("")
         expect(row.locator(".row-pin")).to_have_attribute("aria-pressed","true")
         row.locator(".row-pin").click()
         expect(row).to_have_attribute("data-group","recent")
@@ -309,14 +371,23 @@ def run(root, browser):
         expect(row).to_have_attribute("data-group","pinned")
         row.hover()
         row.locator(".row-more").click()
+        expect(btn(p,"공유")).to_be_disabled()
+        expect(btn(p,"복사")).to_be_disabled()
+        expect(btn(p,"위로 이동")).to_have_count(0)
+        expect(btn(p,"아래로 이동")).to_have_count(0)
         btn(p,"섹션으로 이동").click()
         p.locator("dialog .move-to").filter(has_text="독서회").click()
         expect(p.locator(".section-threads .chat-row")).to_contain_text("독서 모임")
+        faults.add("hold_sidebar")
         btn(p,"독서회").click()
+        expect(p.get_by_role("navigation",name="대화 목록")).to_have_attribute("aria-busy","true")
+        expect(msg).to_be_enabled()
+        assert len(held_sidebar)==1
+        dispatch(held_sidebar.pop())
         expect(p.locator(".section-threads")).to_have_count(0)
         btn(p,"독서회").click()
         expect(p.locator(".section-threads .chat-row")).to_be_visible()
-        print("PASS library reuse, pin, section move and fold",flush=True)
+        print("PASS library reuse, pin, section move and fold without disabling composer; disabled future actions",flush=True)
         faults.add("drop")
         before = len(sends)
         solar.replies = ["연결 복구 시험 완료"]
@@ -384,7 +455,7 @@ def run(root, browser):
         phone.locator("#account-password").fill(password)
         btn(phone, "로그인").click()
         expect(phone.get_by_label("메시지", exact=True)).to_be_enabled()
-        expect(phone.locator(".topbar .page-title")).to_have_text("모바일 행정AI")
+        expect(phone.locator(".topbar .page-title")).to_have_text("모두의 행정AI")
         expect(phone.locator(".bottom-note")).to_have_text(WORK_NOTE)
         phone.locator('input[type=file][multiple]').first.set_input_files(
             {"name": "그림 포함.hwpx", "mimeType":"application/octet-stream", "buffer":picture.getvalue()})
@@ -393,6 +464,13 @@ def run(root, browser):
         assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
         btn(phone,"제외").click()
         btn(phone, "대화 목록").click()
+        phone.locator("#chat-sidebar .thread-item[data-anchor] .chat-row").first.click()
+        expect(phone.locator("article").first).to_be_visible()
+        btn(phone,"대화 목록").click()
+        btn(phone,"모두의 행정AI").click()
+        expect(phone.locator(".topbar .page-title")).to_have_text("모두의 행정AI")
+        expect(phone.locator(".welcome")).to_be_visible()
+        btn(phone,"대화 목록").click()
         expect(phone.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
         expect(phone.locator("#chat-sidebar .identity")).to_have_text(name)
         phone.locator("#chat-sidebar .identity").click()
@@ -400,7 +478,15 @@ def run(root, browser):
         expect(btn(phone,"사용 안내")).to_have_count(0)
         assert name not in str(luna.inputs) and name not in str(solar.inputs)
         print("PASS required signup name, signed-in desktop and mobile identity, no automatic model disclosure")
+        btn(phone,"이름 변경").click()
+        profile=phone.get_by_role("dialog",name="내 이름")
+        profile.get_by_label("이름",exact=True).fill("별빛 새이름")
+        btn(profile,"저장").click()
+        expect(phone.locator("#chat-sidebar .identity")).to_have_text("별빛 새이름")
+        expect(phone.locator("#chat-sidebar .identity")).not_to_contain_text(EMAIL)
+        phone.locator("#chat-sidebar .identity").click()
         btn(phone, "개인화").click()
+        expect(phone.locator("#memories").get_by_text("계정 복구",exact=True)).to_have_count(0)
         history = phone.locator(".work-history")
         history.locator("summary").click()
         expect(history).to_contain_text(original)
@@ -427,7 +513,7 @@ def run(root, browser):
         assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
         phone.keyboard.press("Escape")
         btn(phone, "대화 목록").click()
-        btn(phone, "내 파일").click()
+        btn(phone, "업무공간").click()
         library = phone.locator("#library")
         saved_file = library.locator(".file-entry").filter(has_text=".hwpx").first
         expect(saved_file).to_be_visible()
@@ -441,6 +527,7 @@ def run(root, browser):
         btn(phone, "첨부").click()
         btn(phone, "한글 문서 열기").click()
         expect(phone.locator("iframe")).to_be_visible()
+        expect(phone.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
         expect(phone.get_by_role("dialog",name="한글 문서")).to_have_count(0)
         expect(phone.get_by_role("separator", name="채팅과 온편집 너비 조절")).to_be_hidden()
         expect(btn(phone, "저장")).to_be_enabled()
@@ -461,9 +548,11 @@ def run(root, browser):
         expect(p.locator("article .applied-writing").last).to_have_text("사용한 스킬 · 기획보고서")
         expect(p.locator("article .author").last).to_have_text("모행AI")
         assert "‘함’·‘됨’을 반복해서 붙이지 않는다" in str(solar.inputs[-1])
+        expect(btn(p,"공공보고서 미리보기")).to_have_count(0)
+        watch_document_previews(p)
         p.locator(".doc-card").last.click()
         expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
-        expect(p.locator(".doc-review")).to_have_count(0)
+        expect_no_document_previews(p)
         expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
         # An unclean stop or an expired connection still has a verified draft.
         # Exercise the same old iframe, then reopen the stored copy explicitly.
@@ -478,8 +567,8 @@ def run(root, browser):
         p.once("dialog",lambda dialog:dialog.accept())
         pending.click()
         btn(p,"승인하고 복원").click()
-        expect(p.locator(".editor-status")).to_contain_text("저장하면 내 파일에 새 판본이 생깁니다")
-        btn(p,"저장").click()
+        expect(p.locator(".editor-status")).to_contain_text("저장하면 업무공간에 새 판본이 생깁니다")
+        save_doc(p)
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         btn(p,"대화로 돌아가기").click()
         p.set_viewport_size({"width":1440,"height":900})
@@ -505,9 +594,29 @@ def run(root, browser):
         btn(denied,"보관했어요. 시작하기").click()
         expect(denied.get_by_role("combobox",name="대화 모델").locator("option[value=inkling]")).to_have_count(0)
         print("PASS account-specific Inkling selection and same-thread reply",flush=True)
+        for model_id,provider in (("solar",solar),("luna",luna),("inkling",inkling)):
+            p.locator("#chat-sidebar .new-chat").click()
+            combo.select_option(model_id)
+            p.locator('input[type=file][multiple]').first.set_input_files({
+                "name":"출처 시험.txt","mimeType":"text/plain","buffer":"공개 시험 자료의 일정은 금요일입니다.".encode()})
+            expect(p.locator(".uploads")).to_contain_text("출처 시험.txt")
+            provider.replies=["```markdown\n일정은 금요일입니다. [S1]\n```"]
+            msg.fill("첨부자료의 일정을 알려줘")
+            btn(p,"전송").click()
+            answer=p.locator("article").last
+            citation=answer.locator("details.context-sources").filter(has_text="근거 출처")
+            expect(citation).to_be_visible()
+            expect(citation.locator("button").first).to_be_hidden()
+            citation.locator("summary").click()
+            expect(citation.locator("button").first).to_be_visible()
+            citation.locator("summary").click()
+            expect(citation.locator("button").first).to_be_hidden()
+            expect(btn(answer,"마크다운 보기")).to_be_visible()
+            expect(answer.get_by_text("작성 스킬 세부 정보")).to_have_count(0)
+        print("PASS collapsed citations and Markdown label across all three models",flush=True)
         btn(denied,"온편집 열기").click()
         expect(denied.locator("iframe")).to_be_visible()
-        btn(denied,"저장").click()
+        save_doc(denied,"모바일 저장 파일")
         expect(denied.locator(".editor-status")).to_contain_text("저장했습니다")
         print("PASS mobile pristine HWPX save",flush=True)
         # Seed a turn as if its original device disconnected during generation.
@@ -539,6 +648,210 @@ def run(root, browser):
         expect(btn(phone,"전송")).to_be_enabled()
         assert len(sends)==offset
         print("PASS fresh mobile device resumes a running turn and displays stored answer without resending",flush=True)
+        # The preserved draft and precise failure reason survive a browser reload.
+        from galpi.core.solar import ProviderProblem
+        from galpi.writing.profiles import POLICY_FORMAT
+        p.locator("#chat-sidebar .new-chat").click()
+        combo.select_option("solar")
+        original=solar.stream
+        async def refused(items,tools,final,cap):
+            if final and not tools and POLICY_FORMAT in items[-1]["content"][0]["text"]:
+                raise ProviderProblem("provider_key_rejected",http_status=401)
+            async for event,value in original(items,tools,final,cap):
+                yield event,value
+        solar.stream=refused
+        case="서식 오류 원인 표시 시험 보고서"
+        solar.replies=[action("writing_method","format-test",method="policy-report",scope="document"),"복구할 수 있는 1차 원고"]
+        try:
+            msg.fill(case)
+            btn(p,"전송").click()
+            expect(p.locator("article .markdown").last).to_have_text("복구할 수 있는 1차 원고")
+            expect(p.locator("article .notice").last).to_contain_text("모델 인증이 거부됐습니다")
+            expect(p.locator(".error-banner")).to_contain_text("모델 인증이 거부됐습니다")
+        finally:
+            solar.stream=original
+        p.reload()
+        expect(msg).to_be_enabled()
+        p.locator("#chat-sidebar .chat-row").filter(has_text=case).click()
+        expect(p.locator("article .notice").last).to_contain_text("모델 인증이 거부됐습니다")
+        print("PASS actual cause and preserved draft remain visible after reopening",flush=True)
+        p.locator("#chat-sidebar .new-chat").click()
+        combo.select_option("luna")
+        press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
+        luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),press]
+        msg.fill("도서관 프로그램 확대 보도자료 작성")
+        btn(p,"전송").click()
+        expect(p.locator("article .applied-writing").last).to_have_text("사용한 스킬 · 보도자료")
+        expect(btn(p,"보도자료 서식")).to_have_count(0)
+        watch_document_previews(p)
+        p.locator(".doc-card").last.click()
+        expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다",timeout=60000)
+        expect_no_document_previews(p)
+        expect(p.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
+        save_doc(p,"보도자료 직접 열기")
+        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
+        print("PASS press-release template opens and saves directly without either preview",flush=True)
+        btn(p,"문서 작업").click()
+        btn(p,"문서 닫기").click()
+        p.locator("#chat-sidebar .new-chat").click()
+        combo.select_option("luna")
+        first_question="기존 대화 유지 확인"
+        luna.replies=["첫 답변","둘째 답변","다시 답변","수정 후 답변"]
+        msg.fill(first_question)
+        btn(p,"전송").click()
+        expect(p.locator("article .markdown").last).to_have_text("첫 답변")
+        msg.fill("이어서 확인")
+        btn(p,"전송").click()
+        expect(p.locator("article .markdown").last).to_have_text("둘째 답변")
+        expect(p.locator("article")).to_have_count(2)
+        title=p.locator(".topbar .page-title").inner_text()
+        rows=p.locator("#chat-sidebar .thread-item[data-anchor]")
+        expect(rows.filter(has_text=title)).to_have_count(1)
+        count=rows.count()
+        offset=len(visits)
+        btn(p.locator("article").first,"재생성").click()
+        expect(p.locator("article .markdown").last).to_have_text("다시 답변")
+        expect(p.locator("article")).to_have_count(3)
+        expect(p.locator("article .question").last).to_have_text(first_question)
+        expect(p.locator("article .markdown").first).to_have_text("첫 답변")
+        expect(p.locator(".topbar .page-title")).to_have_text(title)
+        expect(rows).to_have_count(count)
+        btn(p.locator("article").first,"질문 다시 쓰기").click()
+        expect(msg).to_have_value(first_question)
+        expect(rows).to_have_count(count)
+        msg.fill("수정한 이전 질문")
+        btn(p,"전송").click()
+        expect(p.locator("article .markdown").last).to_have_text("수정 후 답변")
+        expect(p.locator("article")).to_have_count(4)
+        expect(rows).to_have_count(count)
+        assert not any(method=="POST" and path.endswith("/branch") for method,path in visits[offset:])
+        print("PASS repeat and edit earlier questions in the same chat without creating a branch",flush=True)
+        offset=len(visits)
+        btn(p,"모두의 행정AI").click()
+        expect(p.locator(".topbar .page-title")).to_have_text("새 대화")
+        expect(p.locator(".welcome")).to_be_visible()
+        expect(rows).to_have_count(count)
+        assert not any(method=="POST" and path.endswith(("/chats","/branch")) for method,path in visits[offset:])
+        print("PASS wordmark returns to the start screen without creating or deleting a chat",flush=True)
+        btn(p,"업무공간").click()
+        library=p.locator("#library")
+        expect(library.get_by_role("navigation",name="업무공간 관리")).to_be_visible()
+        for name in ("업무공간 시험","검토 공간"):
+            btn(library,"새 업무공간").click()
+            library.get_by_label("업무공간 이름",exact=True).fill(name)
+            btn(library,"만들기").click()
+            expect(library.get_by_role("heading",name=name,exact=True)).to_be_visible()
+        first=library.locator(".workspace-folder").filter(has_text="업무공간 시험")
+        second=library.locator(".workspace-folder").filter(has_text="검토 공간")
+        transfer=p.evaluate_handle("""() => {
+          const d=new DataTransfer();
+          d.items.add(new File(['synthetic workspace evidence'], '업무공간시험.txt', {type:'text/plain'}));
+          return d;
+        }""")
+        first.dispatch_event("dragover",{"dataTransfer":transfer})
+        first.dispatch_event("drop",{"dataTransfer":transfer})
+        first.click()
+        file=library.locator(".file-entry").filter(has_text="업무공간시험.txt")
+        expect(file).to_be_visible()
+        expect(file).to_contain_text("업무공간 시험")
+        expect(p.locator(".uploads")).to_have_count(0)
+        file.locator(".file-line").drag_to(second)
+        expect(file).to_have_count(0)
+        second.click()
+        expect(file).to_be_visible()
+        btn(library,"업무공간 이름 변경").click()
+        library.get_by_label("업무공간 이름",exact=True).fill("새 검토 공간")
+        btn(library,"저장").click()
+        expect(library.get_by_role("heading",name="새 검토 공간",exact=True)).to_be_visible()
+        expect(file).to_contain_text("새 검토 공간")
+        p.set_viewport_size({"width":390,"height":844})
+        assert library.evaluate("el => el.scrollWidth <= el.clientWidth")
+        file.locator("summary").click()
+        file.get_by_label("업무공간시험.txt 업무공간 이동",exact=True).select_option("")
+        expect(file).to_have_count(0)
+        library.locator(".workspace-folder").filter(has_text="기본 업무공간").click()
+        expect(file).to_be_visible()
+        first.click()
+        p.once("dialog",lambda dialog:dialog.accept())
+        btn(library,"업무공간 삭제").click()
+        expect(first).to_have_count(0)
+        p.keyboard.press("Escape")
+        expect(library).to_have_count(0)
+        print("PASS workspace management, desktop file drop and move, mobile file move and empty deletion",flush=True)
+        # Seed a long but synthetic transcript without model calls. On reopening,
+        # only the most recent page should cross the network and be rendered.
+        long_id=uid("C")
+        long_title="긴 대화 페이지 검증"
+        long_turns=[uid("T") for _ in range(29)]
+        with site.work.state.store.db() as db:
+            workspace=db.execute("select workspace from galpi_accounts where email=?",(EMAIL,)).fetchone()[0]
+            owner="@account-"+workspace
+            epoch=db.execute("select epoch from users where id=?",(owner,)).fetchone()[0]
+            for i,tid in enumerate(long_turns):
+                db.execute("""insert into turns(id,owner,parent,question,answer,status,attachments,epoch,provider,created)
+                  values(?,?,?,?,?,'completed',?,?,?,?)""",(tid,owner,long_turns[i-1] if i else None,
+                  "페이지 질문 "+str(i),("문단 확인용 내용입니다.\n\n"*18)+str(i),dump([]),epoch,luna.key+"/history=1/web=0",now()+i))
+            db.execute("insert into chats values(?,?,?,?,?)",(long_id,owner,long_title,long_turns[-1],now()+30))
+        p.set_viewport_size({"width":1440,"height":900})
+        p.reload()
+        expect(p.get_by_label("메시지",exact=True)).to_be_enabled()
+        row=p.locator(".thread-item[data-anchor]").filter(has_text=long_title)
+        row.locator(".chat-row").click()
+        expect(p.locator("article")).to_have_count(12)
+        expect(p.locator("article .question").first).to_have_text("페이지 질문 17")
+        pane=p.locator(".transcript")
+        pane.hover()
+        p.mouse.wheel(0,-100000)
+        expect(p.locator("article")).to_have_count(24)
+        expect(p.locator("article .question").first).to_have_text("페이지 질문 5")
+        assert pane.evaluate("el=>el.scrollTop>0")
+        p.mouse.wheel(0,-100000)
+        expect(p.locator("article")).to_have_count(29)
+        expect(p.locator("article .question").first).to_have_text("페이지 질문 0")
+        row.locator(".row-more").click()
+        p.once("dialog",lambda dialog:dialog.accept())
+        btn(p,"대화 삭제").click()
+        expect(row).to_have_count(0)
+        p.locator("#chat-sidebar .identity").click()
+        btn(p,"휴지통").click()
+        trash=p.get_by_role("dialog",name="휴지통")
+        recover=trash.locator(".trash-row").filter(has_text=long_title)
+        expect(recover).to_be_visible()
+        btn(recover,"복구").click()
+        expect(recover).to_have_count(0)
+        p.keyboard.press("Escape")
+        expect(row).to_be_visible()
+        phone.reload()
+        expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
+        btn(phone,"대화 목록").click()
+        phone.locator(".thread-item[data-anchor]").filter(has_text=long_title).locator(".chat-row").click()
+        expect(phone.locator("article")).to_have_count(12)
+        expect(phone.locator("article .question").last).to_have_text("페이지 질문 28")
+        # Let the asynchronous linked-document metadata requests finish before
+        # disposing the mocked browser route handlers.
+        phone.wait_for_timeout(500)
+        print("PASS recent transcript page, scroll-back anchoring, trash restoration and mobile reopening",flush=True)
+        # Hold the unbound session response so the first editor click races
+        # startup. The existing preload must be reused even on mobile.
+        early=visit(True)
+        faults.add("hold_preload")
+        editor_requests=[]
+        early.on("request",lambda request:editor_requests.append(request.url) if urlsplit(request.url).path.endswith("/onedit/session") else None)
+        early.locator("#account-email").fill(EMAIL)
+        early.locator("#account-password").fill(password)
+        with early.expect_request(lambda request:urlsplit(request.url).path.endswith("/onedit/session"),timeout=30000):
+            btn(early,"로그인").click()
+        expect(early.get_by_label("메시지",exact=True)).to_be_enabled()
+        assert len(held_preload)==1
+        btn(early,"온편집 열기").click()
+        expect(early.locator(".editor-toggle .progress")).to_be_visible()
+        dispatch(held_preload.pop())
+        expect(early.locator(".onedit-pane")).to_have_attribute("data-editor-ready","true",timeout=60000)
+        expect(early.locator(".editor-placeholder")).to_have_count(0,timeout=60000)
+        expect(early.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
+        expect(early.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
+        assert len(editor_requests)==1
+        print("PASS mobile opening during preload uses one editor session and frame",flush=True)
 
 
 if __name__ == "__main__":

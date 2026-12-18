@@ -140,6 +140,65 @@ def test_broken_or_cancelled_formatter_cannot_publish_a_fake_final(api,mode):
     assert "반쯤 바뀐 문안" not in str(observed)
 
 
+@pytest.mark.parametrize("code,http_status,partial",[
+    ("provider_rate_limit",429,False),
+    ("provider_network_or_status",503,False),
+    ("incomplete_provider_stream",None,True),
+])
+def test_formatter_recovers_same_draft_once_without_replaying_tools(api,code,http_status,partial):
+    from galpi.core.solar import ProviderProblem
+    stream=api.model.stream
+    attempts=[]
+    async def interrupted(items,tools,final,cap):
+        if final:
+            assert not tools
+            attempts.append((items,cap))
+            if len(attempts)==1:
+                if partial:
+                    yield "delta","전송 중 끊긴 문안"
+                raise ProviderProblem(code,http_status=http_status,retry_after=0)
+        async for pair in stream(items,tools,final,cap):
+            yield pair
+    api.model.stream=interrupted
+    api.model.replies=["초안 내용", "## 완성 문서\n\n### 개선방안\n\n○ 실행계획 마련"]
+    observed=events(api,"대목차를 다시 정리해 줘",onedit=selected())
+    turn=last(api)
+    info=next(r for r in turn["receipts"] if r.get("operation")=="policy_format")
+    assert turn['status']=='completed' and info['result']=='completed'
+    assert info['retryError']==code and info['retryDelaySeconds']==0
+    assert len(attempts)==2 and attempts[0]==attempts[1]
+    assert len(api.model.inputs)==2 and "초안 내용" in str(attempts[0][0])
+    assert "전송 중 끊긴 문안" not in str(observed) and "초안 내용" not in str(observed)
+    assert "완성 문서" in turn['answer']
+
+
+@pytest.mark.parametrize("code,http_status,delay,expected",[
+    ("provider_key_rejected",401,0,1),
+    ("provider_rate_limit",429,600,1),
+    ("provider_rate_limit",429,0,2),
+])
+def test_formatter_failure_records_actual_reason_and_does_not_retry_indefinitely(api,code,http_status,delay,expected):
+    from galpi.core.solar import ProviderProblem
+    stream=api.model.stream
+    attempts=[]
+    async def refused(items,tools,final,cap):
+        if final:
+            attempts.append(items)
+            raise ProviderProblem(code,http_status=http_status,retry_after=delay)
+        async for pair in stream(items,tools,final,cap):
+            yield pair
+    api.model.stream=refused
+    api.model.replies=["보존해야 하는 초안"]
+    observed=events(api,onedit=selected())
+    turn=last(api)
+    info=next(r for r in turn['receipts'] if r.get('operation')=='policy_format')
+    assert len(attempts)==expected
+    assert turn['answer']=='보존해야 하는 초안' and turn['status']=='incomplete'
+    assert info['error']==code and info['httpStatus']==http_status
+    assert observed[-1]['value']['error']==code
+    assert not any(m['type']=='delta' for m in observed)
+
+
 def test_report_convention_follows_only_the_source_turn(luna):
     from galpi.writing.profiles import POLICY_FOLLOWUP
 

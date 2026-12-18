@@ -122,7 +122,7 @@ def validate(db, session, plan):
         return
     row=db.execute(LIST+" AND t.source=? AND t.handle=?",(session.owner,plan["source"],pin)).fetchone()
     check(row and row["workspace"]==plan["scope"],"editor_template_gone",409)
-    turn=db.execute("""SELECT c.head,t.workspace FROM chats c LEFT JOIN turns t
+    turn=db.execute("""SELECT c.head,t.workspace FROM active_chats c LEFT JOIN turns t
         ON t.id=c.head AND t.owner=c.owner WHERE c.owner=? AND c.id=?""",
         (session.owner,session.chat)).fetchone()
     check(turn and (not turn["head"] or turn["workspace"]==plan["scope"]),"different_work_scope")

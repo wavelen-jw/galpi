@@ -223,6 +223,36 @@ def test_save_requires_verified_bytes_and_one_receipt(api):
     assert not gate("getState",binding=dict(live,hostVersion=r["hostVersion"]))
 
 
+def test_named_save_preserves_existing_versions_and_rejects_collisions(api):
+    c=api
+    sid,gate,b=create(c)
+    data,raw,save=fake_export(c,sid,b)
+    assert gate("exportDocument",binding=b)
+    for name in (None, "", "../other", ".hwpx", "bad\nname"):
+        response=save(fileName=name)
+        assert response.status_code==422
+        assert response.json()["detail"]=="editor_filename"
+    first=save(fileName="기존 문서").json()
+    assert first["name"]=="기존 문서.hwpx"
+    ref={k:data[k] for k in ('sessionId','binding','exportId','sha256')}
+    restored=post(c,"save-state",**ref).json()
+    assert restored["name"]==first["name"] and restored["hostVersion"]==first["hostVersion"]
+    receipt=dict(exportId=data['exportId'],binding=b,sha256=data['sha256'],
+                 newVersion=first['hostVersion'],proof=restored['proof'])
+    assert gate("acknowledgeSaved",binding=b,receipt=receipt)
+    live=dict(b,hostVersion=first["hostVersion"])
+    assert gate("getState",binding=live) and gate("exportDocument",binding=live)
+    _,_,rename=fake_export(c,sid,live,"second")
+    existing=c.post("/api/files",headers={"x-filename":"existing.hwpx"},content=raw).json()
+    conflict=rename(fileName="existing.hwpx")
+    assert conflict.status_code==409 and conflict.json()["detail"]=="editor_name_exists"
+    second=rename(fileName="새 이름.hwpx").json()
+    assert second["name"]=="새 이름.hwpx" and second["version"]==1
+    assert c.get('/api/files/'+first['hostVersion']+'/download').content==raw
+    assert c.get('/api/files/'+existing['id']+'/download').content==raw
+    assert c.get('/api/files/'+second['hostVersion']+'/download').content==raw
+
+
 def test_save_blank_hwpx_but_reject_unreadable_export(api):
     c = api
     sid,gate,binding = create(c)

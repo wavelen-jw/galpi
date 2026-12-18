@@ -46,20 +46,27 @@ const notices: Record<string, string> = {
   solar_45_snapshot_unavailable: "현재 Solar 모델을 사용할 수 없습니다. 다른 모델을 선택하세요.",
   empty_body: "모델이 답변 본문을 보내지 않았습니다. 재생성을 눌러 다시 시도하세요.",
   time_budget: "응답 시간이 초과됐습니다. 생성된 부분을 확인한 뒤 이어서 요청하세요.",
+  provider_rejected_model_tools_or_effort: "모델 서비스에서 요청 형식을 거부했습니다.",
+  unexpected_tool_call: "모델이 서식 정리 대신 도구를 요청했습니다.",
   token_budget: "이번 요청의 처리 한도에 도달했습니다. 작업을 나누어 요청하세요.",
   max_output_tokens: "답변 길이 한도에 도달했습니다. 이어서 작성을 요청하세요.",
   source_recovery_budget: "원문을 모두 읽지 못했습니다. 필요한 자료나 범위를 좁혀 주세요.",
-  permissions_changed: "자료 접근 설정이 바뀌었습니다. 내 파일에서 권한을 확인하세요.",
+  permissions_changed: "자료 접근 설정이 바뀌었습니다. 업무공간에서 권한을 확인하세요.",
   memory_changed: "기억이 변경되어 응답을 중단했습니다. 변경 내용을 확인하고 다시 요청하세요.",
-  EmbeddingError: "자료 색인에 문제가 생겼습니다. 내 파일에서 색인 상태를 확인하세요.",
+  EmbeddingError: "자료 색인에 문제가 생겼습니다. 업무공간에서 색인 상태를 확인하세요.",
 };
 
 export function responseNotice(reason: string) {
   if (Object.hasOwn(notices, reason)) return notices[reason];
-  if (["stream_interrupted", "invalid_response", "invalid_text_delta", "provider_stream_error",
+  if (["stream_interrupted", "invalid_response", "invalid_text_delta", "provider_stream_error", "incomplete_provider_stream",
        "events_after_end"].includes(reason))
     return "모델 응답을 끝까지 받지 못했습니다. 저장된 내용을 확인하고 필요하면 재생성하세요.";
   return "답변을 완료하지 못했습니다. 대화 기록을 확인한 뒤 다시 요청하세요.";
+}
+
+export function policyFormatNotice(reason?:string) {
+  const message="구성과 서식 정리를 완료하지 못해 1차 원고를 표시합니다.";
+  return reason && reason!=="policy_format_unavailable" ? message+" "+responseNotice(reason) : message;
 }
 
 const toolLabel:Record<string,string>={
@@ -102,6 +109,7 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
         case "phase":
           if (value==="policy_content") writing="기획보고서 · 1/2 논리 구성과 초안 작성 중";
           if (value==="policy_format") writing="기획보고서 · 2/2 구성과 서식 정리 중";
+          if (value==="policy_format_retry") writing="기획보고서 · 2/2 서식 정리 다시 연결 중";
           view.progress(writing || "생각 중");
           break;
         case "retry":
@@ -142,9 +150,10 @@ export async function postTurn(
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
     if (failure.detail==="connected_source_unavailable") throw Error("현재 모델에서 이 자료의 외부 연결을 사용할 수 없습니다. 원래 모델과 업무를 확인하세요.");
-    if (failure.detail==="previous_private") throw Error("이전 자료의 전송 범위가 다릅니다. 내 파일에서 두 모델의 공동 사용을 허용하거나 원래 모델을 선택하세요.");
+    if (failure.detail==="previous_private") throw Error("이전 자료의 전송 범위가 다릅니다. 업무공간에서 두 모델의 공동 사용을 허용하거나 원래 모델을 선택하세요.");
+    if (failure.detail==="retry_unavailable") throw Error("다시 답변받을 질문을 확인할 수 없습니다. 대화를 다시 열어 주세요.");
     if (failure.detail==="target_unavailable") throw Error("참조할 답변을 사용할 수 없습니다. 현재 대화에서 다시 선택하세요.");
-    if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 내 파일에서 해당 판본의 연결을 확인하세요.");
+    if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 업무공간에서 해당 판본의 연결을 확인하세요.");
     if(payload.onedit) {
       if(typeof failure.detail==="string" && /^(editor_|form_)/.test(failure.detail))throw Error(failure.detail);
     }

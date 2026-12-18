@@ -197,7 +197,9 @@ def save(store, owner, turn, markdown):
         connect(db, sid, workspace)
 
     try:
-        sid = ingest(store, owner, name, data, reserve_version=reserve, initial_approval=None)
+        from ..shared import Member
+        sid = ingest(store, owner, name, data, reserve_version=reserve,
+                     initial_approval=1 if isinstance(owner, Member) else None)
     except EmbeddingError:
         raise HTTPException(503, "editor_index_failed") from None
     return {"id": sid, "name": name}

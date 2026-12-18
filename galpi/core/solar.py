@@ -7,12 +7,14 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing, closing
 from dataclasses import dataclass
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import sqlite3
+import time
 
 import httpx2
 
@@ -50,12 +52,27 @@ class _Solar:
 
 
 class ProviderProblem(RuntimeError):
-    def __init__(self, code):
+    def __init__(self, code, *, http_status=None, retry_after=None):
         super().__init__(code)
         self.code = code
+        self.http_status = http_status
+        self.retry_after = retry_after
 
 
-def check_http(status):
+def _retry_delay(value):
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    return max(0, seconds) if math.isfinite(seconds) else None
+
+
+def check_http(status, retry_after=None):
     if status == 200:
         return
     label = {
@@ -67,7 +84,7 @@ def check_http(status):
         422: "provider_rejected_model_tools_or_effort",
         429: "provider_rate_limit",
     }.get(status, "provider_network_or_status")
-    raise ProviderProblem(label)
+    raise ProviderProblem(label, http_status=status, retry_after=_retry_delay(retry_after))
 
 
 class _Budget:
@@ -330,7 +347,7 @@ class _Provider:
         try:
             async with self.client() as client:
                 async with client.stream("POST", "chat/completions", json=body) as response:
-                    check_http(response.status_code)
+                    check_http(response.status_code, response.headers.get("Retry-After"))
                     request_id = response.headers.get("x-request-id")
                     async for event in read_sse(response):
                         if event is None:
