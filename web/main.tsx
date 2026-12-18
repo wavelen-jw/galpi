@@ -1068,7 +1068,7 @@ function App() {
         {reader ? <button className="to-summary" onClick={()=>showExample(null)}>← {example?.kind==="reference"?"정답지 대화":"답변 비교"}</button> : (!sidebar || mobile) && toggleList}
         {!reader && !sidebar && !empty && <button className="icon-btn quick-new" title="새 대화" aria-label="새 대화" disabled={blocked} onClick={()=>startChat()}><Icon name="compose"/></button>}
         <div className="page-title">
-          <span title={example ? exampleTitle(example) : visible?.title}>{example ? exampleTitle(example) : empty ? navigation.projects.find(f=>f.id===newProject)?.title ?? (sidebar && !mobile ? "새 대화" : SERVICE_SHORT_NAME) : visible?.title || "새 대화"}</span>
+          <span title={example ? exampleTitle(example) : visible?.title}>{example ? exampleTitle(example) : empty ? navigation.projects.find(f=>f.id===newProject)?.title ?? (mobile ? "모바일 행정AI" : sidebar ? "새 대화" : SERVICE_SHORT_NAME) : visible?.title || "새 대화"}</span>
           {demo.enabled && empty && <small className="preview-tag">체험판</small>}
         </div>
         {example && example.turns.length > 1 && <select className="turn-picker" aria-label="대화 턴으로 이동" key={example.id}
