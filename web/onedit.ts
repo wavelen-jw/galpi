@@ -272,6 +272,10 @@ export class Editor {
   private call<T>(method: string, body: object = {}) {
     return hostApi<T>(this.auth, method, { sessionId: this.session.sessionId, ...body });
   }
+  private connectionLost(error: unknown) {
+    const code = (error as {code?:string;message?:string})?.code || (error as Error)?.message || "";
+    return ["editor_session", "editor_access_changed", "login_required"].includes(code);
+  }
   connect(frame: HTMLIFrameElement) {
     const { editorOrigin, permissions, sessionId } = this.session;
     return new Promise<void>((resolve, reject) => {
@@ -337,6 +341,7 @@ export class Editor {
           this.clock = window.setInterval(() => {
             if (!this.closed && this.connected && document.visibilityState === "visible")
               void this.call("renew").catch((e) => {
+                if (this.connectionLost(e)) this.connected = false;
                 this.invalid = explain(e);
                 this.changed();
               });
@@ -405,10 +410,18 @@ export class Editor {
     try {
       return await action();
     } catch (e) {
-      if ((e as {code?:string}).code === "RECOVERY_REQUIRED" ||
-          (e as Error).message === "RECOVERY_REQUIRED") this.recoveryRequired=true;
-      this.invalid = explain(e);
-      throw e;
+      let error = e;
+      if ((e as {code?:string}).code === "PERMISSION_DENIED" || (e as Error).message === "PERMISSION_DENIED") {
+        // Distinguish a revoked/expired host session from a denied editor operation.
+        // Never repeat the denied operation or replace the current working copy.
+        try { await this.call("renew"); }
+        catch (failure) { if (this.connectionLost(failure)) error=failure; }
+      }
+      if (this.connectionLost(error)) this.connected=false;
+      if ((error as {code?:string}).code === "RECOVERY_REQUIRED" ||
+          (error as Error).message === "RECOVERY_REQUIRED") this.recoveryRequired=true;
+      this.invalid = explain(error);
+      throw error;
     } finally {
       this.working = false;
       this.changed();

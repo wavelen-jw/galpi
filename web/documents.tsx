@@ -145,6 +145,9 @@ export function useDocuments(o: Options) {
     document.addEventListener("visibilitychange",recheck);
     return ()=>document.removeEventListener("visibilitychange",recheck);
   },[e,o.common,o.chat?.id]);
+  useEffect(()=>{
+    if (e && !e.connected && !starting && o.common && o.chat) refreshDesk();
+  },[e,e?.connected,starting,o.common,o.chat?.id]);
   useEffect(() => {
     if (!e) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -192,6 +195,7 @@ export function useDocuments(o: Options) {
     try {
       await e.run(action);
     } catch (err) {
+      if (!e.connected) setIntent(null);
       if (!visible || narrow()) o.issue(explain(err));
     }
   }
@@ -208,9 +212,14 @@ export function useDocuments(o: Options) {
       return;
     }
     if (e && !e.connected) {
-      reveal();
-      o.issue("편집 연결이 끝났습니다. 현재 문서를 닫은 후 다시 여세요.");
-      return;
+      if (choice==="blank" || !("resume" in choice) || !choice.resume?.version || e.pendingSave) {
+        reveal();
+        o.issue("편집 연결이 끝났습니다. 대화에 남은 임시본 또는 저장본을 확인하세요.");
+        return;
+      }
+      if (!window.confirm("마지막 자동 저장본을 다시 열까요? 자동 저장 이후의 변경은 복구되지 않을 수 있습니다.")) return;
+      e.close();
+      setEditor(null);
     }
     if (e?.connected && e.untouched && choice!=="blank" && !e.pendingSave && !e.review) {
       try {
@@ -418,13 +427,13 @@ export function useDocuments(o: Options) {
   const openId=e?.state?.binding.documentInstanceId;
   // A visible, removable link; only the working window is read at send time.
   useEffect(()=>{
-    if(!e || !openId || !o.common || !e.canLink || !e.name || e.working || e.review || pin || intent ||
+    if(!e || !e.connected || !openId || !o.common || !e.canLink || !e.name || e.working || e.review || pin || intent ||
        detached.current===openId || !(e.edited || e.needsSave || (e.source && current?.approved)) ||
        (e.source && !current?.pending && !current?.approved)) return;
     instance.current=openId;
     setRange("1");
     setIntent("working");
-  },[e,openId,e?.edited,e?.needsSave,e?.working,e?.review,e?.name,current?.approved,current?.pending,pin,intent,o.common]);
+  },[e,e?.connected,openId,e?.edited,e?.needsSave,e?.working,e?.review,e?.name,current?.approved,current?.pending,pin,intent,o.common]);
   const attached = !!(pin || intent);
   const writing = intent && typeof intent === "object" ? intent : null;
   const missingFile = !!writing?.weekly && (writing.files.length!==o.writingFiles.files.length ||
@@ -580,7 +589,7 @@ export type Control = ReturnType<typeof useDocuments>;
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
   const {auth, canPick, composed, links, desk, show, saveMarkdown} = d;
-  const {source, sourceTurn} = d.editor ?? {};
+  const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
   const {current, layoutSource} = d.shelf;
   const home = d.writingFiles.home;
   const open = useAction(d.open);
@@ -668,7 +677,7 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
     mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;
   const content=(
       <div className="panel-body">
-        {e?.name && (
+        {e?.connected && e.name && (
           <button
             className="doc-line"
             onClick={() => {
@@ -683,7 +692,7 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
             </span>
           </button>
         )}
-        {!e?.name && d.desk.map((item,i)=><button key={item.slot} className="doc-line resume-edit"
+        {(!e?.connected || !e.name) && d.desk.map((item,i)=><button key={item.slot} className="doc-line resume-edit"
           onClick={()=>void d.resume(item)}>
           <Icon name="pen"/>
           <span><b>{item.version ? "임시본 이어서 편집" : "마지막 문서 열기"}</b>

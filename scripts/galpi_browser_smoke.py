@@ -219,6 +219,17 @@ def run(root, browser):
         expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
         expect(p.locator(".doc-review")).to_have_count(0)
         expect(p.locator("article .applied-writing")).to_have_count(0)
+        expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+        bridge = site.work.state.onedit
+        active = next(s for s in bridge.sessions.values() if s.active and s.active.get("turn"))
+        active_id = active.sid
+        bridge.suspend()
+        bridge.sessions.clear()
+        bridge.resume(site.models)
+        assert active_id in bridge.sessions and bridge.sessions[active_id] is not active
+        btn(p,"작업본과 대화").click()
+        expect(p.locator(".doc-selection strong")).to_contain_text("작업본 연결")
+        btn(p,"문서 연결 해제").click()
         frame = p.frame_locator("iframe")
         glyphs = frame.locator("#pages svg text")
         sentence = glyphs.filter(has_text="토").first
@@ -245,6 +256,7 @@ def run(root, browser):
         expect(p.locator(".editor-status")).to_contain_text("수정했습니다")
         btn(p, "저장").click()
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
+        print("PASS working-copy chat and save after editor session handoff",flush=True)
         btn(p, "문서 작업").click()
         btn(p, "문서 닫기").click()
         expect(p.locator("iframe:visible")).to_have_count(0)
@@ -451,6 +463,28 @@ def run(root, browser):
         p.locator(".doc-card").last.click()
         expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
         expect(p.locator(".doc-review")).to_have_count(0)
+        expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+        # An unclean stop or an expired connection still has a verified draft.
+        # Exercise the same old iframe, then reopen the stored copy explicitly.
+        p.set_viewport_size({"width":390,"height":900})
+        lost = next(s for s in bridge.sessions.values() if s.active and s.active.get("turn"))
+        bridge.sessions.pop(lost.sid)
+        btn(p,"작업본과 대화").click()
+        expect(p.locator(".editor-status")).to_contain_text("편집 연결이 종료됐습니다")
+        btn(p,"대화로 돌아가기").click()
+        pending = p.locator(".doc-card").filter(has_text="임시본 이어서 편집").last
+        expect(pending).to_be_visible()
+        p.once("dialog",lambda dialog:dialog.accept())
+        pending.click()
+        btn(p,"승인하고 복원").click()
+        expect(p.locator(".editor-status")).to_contain_text("저장하면 내 파일에 새 판본이 생깁니다")
+        btn(p,"저장").click()
+        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
+        btn(p,"대화로 돌아가기").click()
+        p.set_viewport_size({"width":1440,"height":900})
+        if btn(p,"문서 연결 해제").count():
+            btn(p,"문서 연결 해제").click()
+        print("PASS disconnected mobile working copy recovered from verified checkpoint and saved",flush=True)
         assert not issues, issues
         print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
         combo.select_option("inkling")

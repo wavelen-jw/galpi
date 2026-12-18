@@ -70,7 +70,8 @@ export const friendly: Record<string, string> = {
   editor_save_pending: "이전 저장 결과를 확인해야 합니다. 자료에서 저장본을 확인하세요.",
   editor_size: "온편집에서 한 번에 주고받을 수 있는 문서 크기는 30MiB입니다.",
   editor_too_long: "온편집 문서 생성 한도인 512KiB를 넘습니다. 내용을 나누어 주세요.",
-  editor_session: "편집 연결이 만료됐습니다. 이 화면에서 원문을 보존한 뒤 최신 저장본을 다시 여세요.",
+  editor_session: "편집 연결이 종료됐습니다. 대화로 돌아가 ‘임시본 이어서 편집’에서 마지막 자동 저장본을 복구하세요.",
+  login_required: "로그인이 만료됐습니다. 다시 로그인한 뒤 마지막 저장본이나 임시본을 복구하세요.",
   editor_export: "저장 파일의 길이, 해시 또는 HWPX 내용을 확인하지 못했습니다.",
   editor_index_failed: "자료 색인을 완료하지 못했습니다. 편집 내용을 보존한 채로 다시 시도하세요.",
   UNSUPPORTED_UNSAFE_FILE:

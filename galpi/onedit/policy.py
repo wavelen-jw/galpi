@@ -29,6 +29,7 @@ METHODS = {
 SCOPE = {name: scope for scope, names in METHODS.items() for name in names.split()}
 WRITE = {'create': 'commitPreparedDocument', 'open': 'openDocument', 'edit': 'applyProposal'}
 TTL = 15 * 60_000
+RESTART_KEY = 'editor.restart.v1'
 
 def ms():
     return int(time.time() * 1000)
@@ -265,6 +266,74 @@ class Policy:
         self.config, self.store = config, store
         self.release,self.assets=config.assets()
         self.sessions: dict[str, Session] = {}
+
+    def suspend(self):
+        """Keep only stable, authenticated working-copy bindings across a clean stop."""
+        from ..shared import Member
+        from . import checkpoints
+
+        self.prune()
+        entries=[]
+        with self.store.db() as db:
+            for s in self.sessions.values():
+                if not (isinstance(s.owner, Member) and s.web_session and s.connected and
+                        s.current and s.active and s.cookie and not s.incoming and not s.receipt):
+                    continue
+                try:
+                    validate_access(db,s)
+                    checkpoints.guard(db,s)
+                except HTTPException:
+                    continue
+                # Proof and cookie are hashes. Pending approvals, form scans and
+                # operation receipts are deliberately never restored.
+                entries.append(dict(owner=str(s.owner),model=s.owner.model,chat=s.chat,epoch=s.epoch,
+                    sid=s.sid,proof=s.proof,cookie=s.cookie,web_session=s.web_session,expires=s.expires,
+                    current=s.current,active=s.active,permissions=s.permissions))
+            if entries:
+                db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (RESTART_KEY,json.dumps(dict(
+                    release=self.release,host=self.config.host,editor=self.config.editor,entries=entries),ensure_ascii=False)))
+            else:
+                db.execute('DELETE FROM settings WHERE name=?',(RESTART_KEY,))
+
+    def resume(self, models):
+        """Consume a shutdown handoff once, under the same release and current ACL."""
+        from ..shared import Member
+        from . import checkpoints
+
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT value FROM settings WHERE name=?',(RESTART_KEY,)).fetchone()
+            db.execute('DELETE FROM settings WHERE name=?',(RESTART_KEY,))
+            if not row or models is None:
+                return
+            try:
+                state=json.loads(row[0])
+                if (state['release'],state['host'],state['editor']) != (self.release,self.config.host,self.config.editor):
+                    return
+                entries=state['entries']
+                if not isinstance(entries,list):
+                    return
+            except (ValueError,TypeError,KeyError):
+                return
+            for data in entries:
+                try:
+                    check(data['expires']>ms() and data['owner'].startswith('@account-'))
+                    allowed=models.for_workspace(db,data['owner'].partition('-')[2])
+                    check(data['model'] in allowed)
+                    owner=Member(data['owner'],data['model'],allowed)
+                    scopes=tuple(data['permissions'])
+                    check(scopes==SCOPES or (scopes==(*SCOPES,FORM_SCOPE) and self.config.supports_forms(self.release)))
+                    s=Session(owner,ident(data['chat']),data['epoch'],sha(data['proof']),'',
+                        sid=ident(data['sid']),expires=data['expires'],cookie=sha(data['cookie']),connected=True,
+                        web_session=data['web_session'],current=binding(data['current']),active=data['active'],
+                        permissions=scopes,cell_ranges=FORM_SCOPE in scopes and self.config.supports_cell_ranges(self.release),
+                        layout_review=FORM_SCOPE in scopes and self.config.supports_layout_review(self.release))
+                    check(s.web_session and s.active and edition(s.current)==s.active['destination'])
+                    validate_access(db,s)
+                    checkpoints.guard(db,s)
+                    self.sessions[s.sid]=s
+                except (HTTPException,ValueError,TypeError,KeyError,AttributeError):
+                    continue
 
     def prune(self):
         for k,s in list(self.sessions.items()):

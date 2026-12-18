@@ -1,7 +1,10 @@
 """Opt-in Galpi integration. No listeners, editor credentials or document DB of its own."""
 import asyncio
+from contextlib import asynccontextmanager
 import json
+import logging
 import secrets
+import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from galpi.backend.embeddings import EmbeddingError
@@ -251,6 +254,21 @@ def install(app):
     app.state.onedit=bridge
     bridge.store.editor_links=True
     app.add_middleware(FrameBoundary,bridge=bridge)
+    lifespan=app.router.lifespan_context
+
+    @asynccontextmanager
+    async def editor_lifespan(app):
+        async with lifespan(app) as state:
+            bridge.resume(getattr(app.state,"turn_models",None))
+            try:
+                yield state
+            finally:
+                try:
+                    bridge.suspend()
+                except sqlite3.Error:
+                    logging.getLogger(__name__).warning("Editor restart handoff unavailable; existing checkpoints retained")
+
+    app.router.lifespan_context=editor_lifespan
     api=APIRouter(prefix="/api/onedit")
 
     @api.post("/{action}")

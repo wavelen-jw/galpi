@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from galpi.backend.store import digest, uid
 from galpi import shared
 from galpi.onedit import checkpoints as desk
-from galpi.onedit.policy import Session, ms
+from galpi.onedit.policy import Session, WIRE, RESTART_KEY, edition, ms
 from tests.galpi.test_accounts import browsers, register, SECOND
 from tests.galpi.test_website import site, _thread, SOLAR, LUNA
 
@@ -47,6 +47,58 @@ def meta(s,blob):
 def put(c,m,blob):
     return c.post(SOLAR+'/onedit/checkpoint',content=blob,headers={
         'Content-Type':'application/octet-stream','x-onedit-export':json.dumps(m)})
+
+
+@pytest.mark.parametrize("change", ["none", "expired", "revoked", "pending", "release"])
+def test_editor_restart_preserves_only_live_stable_bindings(draft, change):
+    c,bridge,s=draft
+    proof,cookie="fixture-editor-proof","fixture-editor-cookie"
+    s.proof,s.cookie=digest(proof.encode()),digest(cookie.encode())
+    s.active['destination']=edition(s.current)
+    with c.web.db() as db:
+        s.web_session=db.execute("SELECT name FROM settings WHERE name GLOB 'work.account-session.*' AND value LIKE ?",
+                                 (str(s.owner).partition('-')[2]+':%',)).fetchone()[0]
+    blob=transport('preserved draft')
+    s.released=s.current
+    assert put(c,meta(s,blob),blob).is_success
+    saved_head=s.active['head']
+    s.edit={'unrestored':'selection'}
+    if change=='pending':
+        s.receipt={'unconfirmed':True}
+    bridge.suspend()
+    bridge.sessions.clear()
+    with c.web.db() as db:
+        item=db.execute('SELECT value FROM settings WHERE name=?',(RESTART_KEY,)).fetchone()
+        if change=='pending':
+            assert item is None
+        else:
+            assert proof not in item[0] and cookie not in item[0] and 'unrestored' not in item[0]
+            if change=='expired':
+                state=json.loads(item[0]); state['entries'][0]['expires']=ms()-1
+                db.execute('UPDATE settings SET value=? WHERE name=?',(json.dumps(state),RESTART_KEY))
+            elif change=='revoked':
+                db.execute('DELETE FROM settings WHERE name=?',(s.web_session,))
+            elif change=='release':
+                bridge.release='a'*64
+    bridge.resume(c.web.models)
+    with c.web.db() as db:
+        assert not db.execute('SELECT 1 FROM settings WHERE name=?',(RESTART_KEY,)).fetchone()
+        assert db.execute('SELECT content FROM galpi_desk WHERE slot=?',(s.active['slot'],)).fetchone()[0]==blob
+    if change!='none':
+        assert s.sid not in bridge.sessions
+        return
+    restored=bridge.sessions[s.sid]
+    assert restored is not s and restored.active['head']==saved_head and restored.edit is None
+    request={**WIRE,'origin':bridge.config.host,'sessionId':s.sid,'sessionProof':proof,'method':'getState','binding':s.current}
+    assert not bridge.authorize(request,'wrong-cookie')
+    assert not bridge.authorize(dict(request,sessionProof='wrong-proof'),cookie)
+    assert not bridge.authorize(dict(request,binding=dict(s.current,documentInstanceId='different')),cookie)
+    assert bridge.authorize(request,cookie)
+    assert c.post(SOLAR+'/onedit/renew',json={'sessionId':s.sid}).is_success
+    assert bridge.authorize(dict(request,method='exportDocument'),cookie)
+    assert bridge.authorize(dict(request,method='releaseExport',exportId='new-export'),cookie)
+    newer=transport('edited after restart')
+    assert put(c,meta(restored,newer),newer).is_success
 
 
 def test_exact_retries_only_and_delete_chat_clears_backup(draft,browsers):
