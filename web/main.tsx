@@ -1239,7 +1239,7 @@ function App() {
                 {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료">
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library")}><Icon name="folder"/>내 파일에서 선택</button>
-                  {work.enabled && <button onClick={()=>work.choose(true)}><Icon name="editor"/>한글 문서 열기</button>}
+                  {work.enabled && <button disabled={work.blocked} onClick={()=>void work.open("blank")}><Icon name="editor"/>한글 문서 열기</button>}
                 </Popover>}
               </>}
               {canPickSkill &&
@@ -1275,10 +1275,7 @@ function App() {
       </div>}
       {!example && <footer className="bottom-note">
         {demo.enabled ? <><Icon name="shield" size={15}/>공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.</>
-          : hosted ? threadOnly ? "이번 대화와 첨부만 사용합니다. 다른 대화와 개인 기억은 제외됩니다."
-            : "행정망 업무환경에 맞춰 자료를 안전하게 관리하도록 설계되었습니다. 업무자료를 첨부해 활용하세요."
-          : directChat && (outgoing.length || work.intent==="file") ? "함께 보낸 파일은 내 다른 대화에서도 검색할 수 있습니다."
-          : <>{!directChat && <span>{currentModel} · </span>}중요한 내용은 원문과 함께 확인하세요.</>}
+          : "행정망 업무환경에 맞춰 자료를 안전하게 관리하도록 설계되었습니다. 업무자료를 첨부해 활용하세요."}
       </footer>}
     </main>
     {work.visible && work.frame && <DocumentDivider/>}

@@ -21,6 +21,7 @@ SITE = "https://galpi.test"
 EDITOR = "https://edit.galpi.test"
 EMAIL = "member@example.org"
 DOC = "# 독서 모임\n\n토요일 오후 두 시에 책방에서 만납니다.\n\n참여 신청은 금요일까지 받습니다."
+WORK_NOTE = "행정망 업무환경에 맞춰 자료를 안전하게 관리하도록 설계되었습니다. 업무자료를 첨부해 활용하세요."
 
 
 def btn(p, name):
@@ -128,7 +129,7 @@ def run(root, browser):
         btn(p, "보관했어요. 시작하기").click()
         expect(p.locator("#chat-sidebar .identity")).to_have_text(name)
         expect(p.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
-        expect(p.locator(".bottom-note")).to_contain_text("업무자료를 첨부해 활용하세요")
+        expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
         btn(p,"내 파일").click()
         expect(p.locator(".files-empty")).to_be_visible()
         expect(p.locator(".workspace-field")).to_be_hidden()
@@ -136,8 +137,10 @@ def run(root, browser):
         expect(p.frame_locator("iframe").locator("#pages")).to_be_attached(timeout=60000)
         expect(p.locator("iframe")).to_be_hidden()
         assert not any(m=="POST" and url.endswith("/chats") for m,url in visits)
-        btn(p,"온편집 열기").click()
+        btn(p,"첨부").click()
+        btn(p,"한글 문서 열기").click()
         expect(p.locator("iframe")).to_be_visible()
+        expect(p.get_by_role("dialog",name="한글 문서")).to_have_count(0)
         expect(p.locator(".editor-placeholder")).to_have_count(0)
         expect(btn(p,"저장")).to_be_enabled()
         expect(p.locator("#chat-sidebar")).to_be_visible()
@@ -182,6 +185,7 @@ def run(root, browser):
         expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
         combo = p.get_by_role("combobox", name="대화 모델")
         combo.select_option("luna")
+        expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
         luna.replies = [DOC]
         msg = p.get_by_label("메시지", exact=True)
         msg.fill("독서 모임 한글 문서 만들어줘")
@@ -212,7 +216,7 @@ def run(root, browser):
         btn(p, "선택한 글로 대화").click()
         expect(p.locator(".doc-selection p")).to_contain_text("토요일")
         combo.select_option("solar")
-        expect(p.locator(".bottom-note")).to_contain_text("업무자료를 첨부해 활용하세요")
+        expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
         assert not solar.inputs
         solar.replies = ["토요일 두 시 책방 모임"]
         msg.fill("이 문장만 줄여줘")
@@ -338,7 +342,7 @@ def run(root, browser):
         phone.locator("#account-password").fill(password)
         btn(phone, "로그인").click()
         expect(phone.get_by_label("메시지", exact=True)).to_be_enabled()
-        expect(phone.locator(".bottom-note")).to_contain_text("업무자료를 첨부해 활용하세요")
+        expect(phone.locator(".bottom-note")).to_have_text(WORK_NOTE)
         btn(phone, "대화 목록").click()
         expect(phone.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
         expect(phone.locator("#chat-sidebar .identity")).to_have_text(name)
@@ -385,8 +389,10 @@ def run(root, browser):
         expect(btn(phone, "원본 다운로드").first).to_be_visible()
         details.click()
         phone.keyboard.press("Escape")
-        btn(phone, "온편집 열기").click()
+        btn(phone, "첨부").click()
+        btn(phone, "한글 문서 열기").click()
         expect(phone.locator("iframe")).to_be_visible()
+        expect(phone.get_by_role("dialog",name="한글 문서")).to_have_count(0)
         expect(phone.get_by_role("separator", name="채팅과 온편집 너비 조절")).to_be_hidden()
         expect(btn(phone, "저장")).to_be_enabled()
         btn(phone, "대화로 돌아가기").click()
@@ -413,6 +419,7 @@ def run(root, browser):
         print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
         combo.select_option("inkling")
         expect(combo).to_have_value("inkling")
+        expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
         inkling.replies = ["잉클링 연결 확인"]
         msg.fill("이 대화의 내용을 한 줄로 요약해줘")
         btn(p,"전송").click()
