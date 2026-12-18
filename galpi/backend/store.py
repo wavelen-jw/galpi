@@ -138,10 +138,14 @@ class Store:
             ) SELECT id FROM path WHERE id IS NOT NULL""", (dump(heads),owner))}
 
     def head_ids(self, db, owner, *, active=False, trash=False):
-        table = "active_chats" if active else "chats"
-        query = f"SELECT head FROM {table} WHERE owner=? AND head IS NOT NULL"
-        if trash:
-            query += " AND id IN (SELECT chat FROM chat_trash)"
+        if active:
+            if trash:
+                return []
+            query = "SELECT head FROM active_chats WHERE owner=? AND head IS NOT NULL"
+        elif trash:
+            query = "SELECT c.head FROM chats c JOIN chat_trash x ON x.chat=c.id WHERE c.owner=? AND c.head IS NOT NULL"
+        else:
+            query = "SELECT head FROM chats WHERE owner=? AND head IS NOT NULL"
         return [r[0] for r in db.execute(query,(owner,))]
 
     def trash_chat(self, db, owner, chat):
