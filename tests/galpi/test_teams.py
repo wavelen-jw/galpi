@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
+import pytest
+
 from tests.galpi.test_accounts import (
     browsers,
     register,
@@ -354,7 +356,18 @@ def test_join_race_ticket_and_failed_checkpoint(browsers, monkeypatch):
     assert a.get(FRAME + "/link/?room=" + room).status_code == 403
 
 
-def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
+@pytest.mark.parametrize(
+    "delivery,code,outcome",
+    [
+        ("no_connection", 503, "not_sent"),
+        ("stale", 409, "rejected"),
+        ("receipt", 200, "committed"),
+        ("lost_response", 502, "unknown"),
+    ],
+)
+def test_panel_account_edit_and_export_contract(
+    browsers, site, monkeypatch, delivery, code, outcome
+):
     """Exercise Galpi over HTTP. Only the partner's private Link transport is simulated."""
     import json
     from pathlib import Path
@@ -365,8 +378,6 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
     from galpi.onedit.policy import ms
     from tests.galpi.test_projection import package
     from tests.galpi.test_website import FRAME, HOST
-
-    import pytest
 
     html = b"<html><head></head></html>"
     a, b, c, path = group(browsers)
@@ -387,7 +398,7 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
         closed=False,
     )
     calls = []
-    failures = {"header": "room", "finish": True}
+    failures = {"header": "room", "finish": True, "receipt": "unknown"}
 
     def partner(req):
         kind = req.url.path.split("/")[-1]
@@ -396,10 +407,14 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
             return httpx.Response(200, content=html)
         if kind == "apply":
             assert req.headers["authorization"] == "Bearer ws-key"
-            return httpx.Response(502)
+            if delivery == "no_connection":
+                raise httpx.ConnectError("offline")
+            if delivery == "receipt":
+                return httpx.Response(200, json={"status": "committed", "revision": 4})
+            return httpx.Response(code)
         if kind == "lookup":
             assert req.headers["authorization"] == "Bearer owner-key"
-            return httpx.Response(200, json={"status": "committed"})
+            return httpx.Response(200, json={"status": failures["receipt"]})
         if kind == "new":
             return httpx.Response(200, json=dict(id=room, owner="owner-key"))
         if kind == "start":
@@ -587,9 +602,37 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
     assert b.post(approve, json=approval).is_success
     assert b.post(approve, json=approval).status_code == 409
     assert calls.count("approve") == 1
+    settle = doc + "/panel/reconcile"
+    retired = {**choice, "sessionId": "s"}
+    assert a.post(settle, json=retired).status_code == 403
+    assert b.post(settle, json={**retired, "operationId": "bad"}).status_code == 409
+    for _ in range(2):
+        assert b.post(settle, json=retired).json()["status"] == "not_sent"
+    late = {**choice, "proposalId": "p"}
+    assert b.post(url + "apply", headers=head, json=late).status_code == 409
+    assert b.post(approve, json=approval).status_code == 409
+    new = {**p, "proposalId": "p2", "previewDigest": "a" * 64}
+    assert b.post(url + "preview", headers=head, json=new).is_success
+    choice = b.post(review, json={**body, "proposal": new}).json()
+    assert choice["operationId"] != retired["operationId"]
+    current = {**choice, "sessionId": "s"}
+    edit = {**choice, "proposalId": "p2"}
+    assert b.post(url + "apply", headers=head, json=edit).status_code == 409
+    assert b.post(
+        approve, json={**current, "previewDigest": new["previewDigest"]}
+    ).is_success
+    assert b.post(settle, json=retired).status_code == 409
+    assert b.post(url + "apply", headers=head, json=late).status_code == 409
+    assert "apply" not in calls
     # An interrupted reply must be reconciled without re-applying the edit.
-    edit = {**choice, "proposalId": "p"}
-    assert b.post(url + "apply", headers=head, json=edit).status_code == 502
+    assert b.post(url + "apply", headers=head, json=edit).status_code == code
+    assert b.post(settle, json=current).json()["status"] == outcome
+    assert b.post(url + "apply", headers=head, json=edit).status_code == 409
+    assert calls.count("apply") == 1
+    if outcome != "unknown":
+        assert "lookup" not in calls
+        return
+    failures["receipt"] = "committed"
     lookup = b.post(doc + "/panel/lookup", json={**choice, "sessionId": "s"})
     assert lookup.json()["status"] == "committed"
     assert join(b, "resume").json()["previousApply"] == "committed"
@@ -629,7 +672,6 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
 
 def test_live_rich_ranges_and_review_signature():
     from galpi.team_panel import live_text, preview_key
-    import pytest
     from starlette.exceptions import HTTPException
 
     assert live_text("가\n나", True) and not live_text("가\n나")
@@ -693,3 +735,67 @@ def check_relay(client, link, room):
         assert ws.receive_json()["type"] == "cursor"
         ws.send_json([])
         assert ws.receive()["code"] == 4003
+
+
+def test_team_blank_document_is_owned_by_team_and_isolated(browsers):
+    from hashlib import sha256
+
+    a, b, c, path = group(browsers)
+    body = {"title": "우리팀.hwpx"}
+    assert c.post(path + "/blank", json=body).status_code == 403
+    for name in (" ", ".hwpx", "../새 문서"):
+        assert a.post(path + "/blank", json={"title": name}).status_code == 422
+    x = b.post(path + "/blank", json=body).json()
+    y = a.post(path + "/blank", json=body).json()
+    assert x["doc"] != y["doc"] and x["source"] != y["source"]
+    download = path + "/docs/" + x["doc"] + "/" + x["source"] + "/download"
+    assert sha256(c.get(download).content).hexdigest() == (
+        "2ef577f1c10c0148af1cc9517d0aa72edfcdfe52011b7e499d086782a7ed5027"
+    )
+    assert b.get(LUNA + "/files").json() == []
+    assert len(a.get(path).json()["docs"]) == 2
+
+
+def test_expired_workspace_has_no_export_position():
+    from fastapi import HTTPException
+    from galpi.team_panel import position
+
+    state = {"room": "a", "source": "doc", "closed": True}
+    with pytest.raises(HTTPException) as exc:
+        position(state, "a", "doc")
+    assert exc.value.status_code == 410
+    with pytest.raises(HTTPException) as exc:
+        position(state, "b", "doc")
+    assert exc.value.status_code == 409
+
+
+def test_panel_extensions_require_kit_and_capability():
+    from galpi.team_panel import Panel
+
+    panel = Panel.__new__(Panel)
+    flags = ["resolve-approval-v1", "recover-final-v1"]
+    for flag in flags:
+        assert not panel.supports({"extensions": flags}, flag)
+    panel.extended = True
+    for flag in flags:
+        assert not panel.supports({}, flag)
+        assert not panel.supports({"extensions": flag}, flag)
+        assert panel.supports({"extensions": flags}, flag)
+
+
+def test_checkpoint_binding_requires_exact_origin_and_edition():
+    import sqlite3
+    from contextlib import closing
+    from fastapi import HTTPException
+    from galpi.team_panel import Panel
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("CREATE TABLE team_live_binding(room,source,generation,edition)")
+        db.execute("INSERT INTO team_live_binding VALUES('room','original',1,2)")
+        stamp = dict(source="original", generation=1, edition=2)
+        assert Panel.bound(db, "room", stamp)["edition"] == 2
+        for change in (dict(source="other"), dict(generation=2), dict(edition=1)):
+            with pytest.raises(HTTPException) as exc:
+                Panel.bound(db, "room", stamp | change)
+            assert exc.value.status_code == 409

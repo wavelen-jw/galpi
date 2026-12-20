@@ -44,3 +44,10 @@ b.team-section {display:block;}
   .shared-pane .editor-status>span{order:-1;flex-basis:100%;text-align:center}
   .shared-pane .mobile-back{margin-right:auto}
 }
+.team-entry{display:flex;align-items:center;gap:6px}
+.team-entry .side-item{flex:1;min-width:0}
+.team-entry .team-badge{flex:none;background:var(--tint);color:var(--brand);padding:6px 10px;border-radius:20px;font-size:13px;font-weight:600}
+.team-sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.team-panel #team-name-error{color:var(--bad);flex-basis:100%;font-size:13px}
+.team-panel [aria-invalid=true]{outline:1px solid var(--bad)}
+.team-version button,.team-section button,.team-comment button{min-height:32px;padding-inline:4px}

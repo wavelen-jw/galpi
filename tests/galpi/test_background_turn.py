@@ -10,7 +10,7 @@ from galpi.core.app import create_app as legacy_app
 from tests.core.test_app import Recorder
 
 
-@pytest.mark.parametrize("outcome", ["complete", "stop", "legacy"])
+@pytest.mark.parametrize("outcome", ["complete", "stop", "legacy", "other_node"])
 def test_disconnect_turn_lifecycle(tmp_path, monkeypatch, outcome):
     monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
     monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES", raising=False)
@@ -66,11 +66,18 @@ def test_disconnect_turn_lifecycle(tmp_path, monkeypatch, outcome):
                 # A reconnect can inspect or stop the turn but cannot duplicate it.
                 assert (await client.post(path+"/send", json={"text":"중복","approve":True,"parent":rid})).status_code == 409
                 assert (await client.post(f"/api/runs/{rid}/stop", headers={"Authorization":"Bearer "+other})).status_code == 404
-                if outcome == "stop":
+                if outcome == "other_node":
+                    node = galpi.create_app(tmp_path / "work", provider)
+                    async with node.router.lifespan_context(node), httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=node), base_url="http://peer", headers=auth
+                    ) as peer:
+                        assert (await peer.get(path)).json()["turns"][-1]["status"] == "running"
+                        assert (await peer.post(f"/api/runs/{rid}/stop")).is_success
+                elif outcome == "stop":
                     assert (await client.post(f"/api/runs/{rid}/stop")).is_success
                 else:
                     release.set()
-            for _ in range(100):
+            for _ in range(180):
                 saved = (await client.get(path)).json()["turns"][-1]
                 if saved["status"] != "running":
                     break

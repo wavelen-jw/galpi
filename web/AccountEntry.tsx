@@ -144,7 +144,6 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
   const header = busy || issued ? <div className="wordmark">{wordmark}</div> :
     <a href="#home" className="wordmark" aria-label="첫 화면으로">{wordmark}</a>;
   if (institution) return <main className="entry account-entry">
-    <div className="entry-art" aria-hidden="true" />
     {header}
     <div className="entry-body"><div className="entry-content">
       <h1>기관 계정으로 로그인</h1>
@@ -157,7 +156,6 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
     </div></div>
   </main>;
   return <main className="entry account-entry">
-    <div className="entry-art" aria-hidden="true" />
     {header}
     <div className="entry-body"><div className="entry-content">
       <h1>{title}</h1>

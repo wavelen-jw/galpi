@@ -1,8 +1,12 @@
 """Warm the existing local history index after commit. Search remains authoritative."""
+
 from collections import deque
 from contextlib import contextmanager
-from itertools import batched
+from dataclasses import dataclass
+from itertools import islice
 from threading import Condition, Thread
+
+from . import block_index, index_resources
 
 from galpi.backend import history, materials
 from galpi.backend.embeddings import local_backend
@@ -12,30 +16,95 @@ class _Stale(Exception):
     pass
 
 
+CURRENT, UPLOAD, RECENT, BACKFILL = range(4)
+
+
+@dataclass
+class Job:
+    owner: str
+    kind: str
+    key: str
+    epoch: int | None
+    priority: int
+    offset: int = 0
+
+
 class HistoryIndex:
-    """One bounded, store-local queue of IDs. Lost work falls back to lazy search."""
+    """One store-local writer. Durable originals also serve as the recovery queue."""
 
     def __init__(self, store, *, recover=False):
         self.store = store
-        self.pending = deque(maxlen=128)
+        self.pending = deque(maxlen=512 if recover else 128)
+        self.batch = index_resources.quantum(False)
+        self.cpus = []
+        self.last_served = {}
+        self.sequence = 0
+        self.committed = self.reused = 0
         self.condition = Condition()
         self.closed = self.busy = self.encoding = False
         self.readers = self.dropped = self.errors = 0
         self.recover = recover
         self.scan = recover and bool(materials.contract().dim)
         self.busy = self.scan
-        self.worker = Thread(target=self._run, args=(local_backend.get(),),
-                             name="astra-history", daemon=True)
+        self.worker = Thread(
+            target=self._run,
+            args=(local_backend.get(),),
+            name="astra-history",
+            daemon=True,
+        )
         self.worker.start()
 
-    def submit(self, owner, turn, epoch):
+    def _enqueue(self, job):
         with self.condition:
-            if not self.closed:
-                if len(self.pending) == self.pending.maxlen:
-                    self.dropped += 1
-                    self.scan = self.recover
-                self.pending.append((owner, turn, epoch))
-                self.condition.notify_all()
+            if self.closed:
+                return
+            if self.recover:
+                for old in self.pending:
+                    if (old.owner, old.kind, old.key) == (job.owner, job.kind, job.key):
+                        old.priority = min(old.priority, job.priority)
+                        if (
+                            job.kind == "memory"
+                            and job.priority == RECENT
+                            and not job.offset
+                        ):
+                            old.offset = 0
+                        elif job.offset > old.offset and job.kind != "memory":
+                            old.offset, old.epoch = job.offset, job.epoch
+                        return
+            if len(self.pending) == self.pending.maxlen:
+                self.dropped += 1
+                self.scan = self.recover
+                if self.recover:
+                    # Keep the most urgent work. Rescan the durable IDs after the burst.
+                    worst = max(self.pending, key=lambda x: x.priority)
+                    if job.priority > worst.priority:
+                        return
+                    self.pending.remove(worst)
+            self.pending.append(job)
+            self.condition.notify_all()
+
+    def _take(self):
+        # Oldest service time first within a priority. Stable ties give
+        # each account FIFO order; unfinished files return to the tail.
+        job = min(
+            self.pending, key=lambda x: (x.priority, self.last_served.get(x.owner, 0))
+        )
+        self.pending.remove(job)
+        self.sequence += 1
+        self.last_served[job.owner] = self.sequence
+        if len(self.last_served) > (self.pending.maxlen or 512):
+            active = {j.owner for j in self.pending}
+            self.last_served = {
+                k: v for k, v in self.last_served.items() if k in active
+            }
+        return job
+
+    def submit(self, owner, turn, epoch):
+        self._enqueue(Job(str(owner), "turn", turn, epoch, RECENT))
+
+    def submit_memories(self, owner):
+        if self.recover and materials.contract().dim:
+            self._enqueue(Job(str(owner), "memory", "", None, RECENT))
 
     @property
     def cold_encoder(self):
@@ -44,11 +113,13 @@ class HistoryIndex:
         stats = getattr(backend[1], "cache_info", None) if backend else None
         return bool(stats and not stats().currsize)
 
-    def submit_file(self, owner, source):
+    def submit_file(self, owner, source, *, current=False):
         # None is not a turn epoch. Queue only immutable local identifiers,
         # never an uploaded body, session object or provider credential.
         if self.recover and materials.contract().dim:
-            self.submit(str(owner), source, None)
+            self._enqueue(
+                Job(str(owner), "file", source, None, CURRENT if current else UPLOAD)
+            )
 
     def close(self):
         with self.condition:
@@ -68,7 +139,7 @@ class HistoryIndex:
                 while self.encoding:
                     if check:
                         check()
-                    self.condition.wait(.1)
+                    self.condition.wait(0.1)
             yield
         finally:
             with self.condition:
@@ -78,30 +149,77 @@ class HistoryIndex:
     def _run(self, backend):
         # Thread inherits only the embedding contract, never request credentials.
         local_backend.set(backend)
+        if self.recover and backend:
+            from .nemotron import CONTRACT
+
+            if backend[0] == CONTRACT:
+                try:
+                    self.cpus = index_resources.configure()
+                    loaded = materials.encoder()
+                    if loaded is None:
+                        raise RuntimeError("missing_nemotron")
+                    device = (
+                        getattr(loaded[1], "device", None)
+                        if isinstance(loaded, tuple)
+                        else None
+                    )
+                    self.batch = index_resources.quantum(
+                        getattr(device, "type", None) == "cuda"
+                    )
+                except Exception:
+                    # Keep text access available, never run an unrestricted
+                    # worker after an affinity or model initialization failure.
+                    with self.condition:
+                        self.errors += 1
+                        self.closed = True
+                        self.pending.clear()
+                        self.busy = False
+                        self.condition.notify_all()
+                    return
         backlog = None
         while True:
             with self.condition:
-                self.condition.wait_for(lambda: self.pending or self.closed or self.scan or backlog)
+                self.condition.wait_for(
+                    lambda: self.pending or self.closed or self.scan or backlog
+                )
                 if self.closed:
                     return
-                job = self.pending.popleft() if self.pending else None
                 self.busy = True
-                if not job and backlog is None:
+                if self.scan and backlog is None:
                     self.scan = False
                     backlog = self._recover()
+                # Keep a small rotating page of interrupted work, never a list
+                # of the whole library. New interactive work jumps ahead.
+                fill = (
+                    backlog is not None
+                    and len(self.pending) < 16
+                    and all(j.priority == BACKFILL for j in self.pending)
+                )
+                job = None if fill else self._take()
             try:
-                if job and job[2] is None:
-                    self._document(job[0],job[1])
-                elif job:
-                    self._warm(*job)
-                elif backlog is not None:
-                    next(backlog)
+                if job is None:
+                    assert backlog is not None
+                    self._enqueue(next(backlog))
+                elif job.kind == "file":
+                    cursor = block_index.step(
+                        self, job.owner, job.key, (job.offset, job.epoch)
+                    )
+                    if cursor:
+                        # Expedite the first useful page. Don't let a large
+                        # current document monopolise all subsequent uploads.
+                        if job.priority == CURRENT:
+                            job.priority = UPLOAD
+                        job.offset, job.epoch = cursor
+                        self._enqueue(job)
+                elif job.kind == "memory":
+                    self._memories(job)
+                else:
+                    self._warm(job)
             except StopIteration:
                 backlog = None
             except _Stale:
                 pass
             except Exception:
-                # Do not log text, exception payloads or credentials.
                 self.errors += 1
             finally:
                 with self.condition:
@@ -109,59 +227,76 @@ class HistoryIndex:
                     self.condition.notify_all()
 
     def _recover(self):
-        """Recover interrupted work from originals. ID pages never hold a lock during inference."""
-        contract = materials.contract()
-        if not contract.dim:
-            return
-        cursor = 0
-        while not self.closed:
-            with self.store.db() as db:
-                jobs = db.execute("""SELECT t.rowid,t.owner,t.id,t.epoch
+        c = materials.contract()
+        for kind, sql, args in (
+            (
+                "file",
+                """SELECT s.rowid,s.owner,s.id,NULL FROM sources s WHERE s.rowid>? AND s.approved=1
+                AND EXISTS (SELECT 1 FROM blocks b WHERE b.source=s.id AND
+                 (b.vec_contract<>? OR b.vec IS NULL OR length(b.vec)<>?))
+                 ORDER BY s.rowid LIMIT 64""",
+                (c.key, 8 * c.dim),
+            ),
+            (
+                "turn",
+                """SELECT t.rowid,t.owner,t.id,t.epoch
                     FROM turns t JOIN users u ON u.id=t.owner AND u.epoch=t.epoch
                     WHERE t.rowid>? AND t.status='completed' AND t.provider LIKE '%/web=0'
                     AND NOT EXISTS (SELECT 1 FROM withheld w WHERE w.owner=t.owner AND w.turn=t.id)
-                    ORDER BY t.rowid LIMIT 64""", (cursor,)).fetchall()
-            if not jobs:
-                break
-            for cursor, owner, turn, epoch in jobs:
-                try:
-                    self._warm(owner, turn, epoch)
-                except _Stale:
-                    pass
-                except (RuntimeError, OSError, ValueError):
-                    # One bad record must not end the scan of other originals.
-                    self.errors += 1
-                yield
-        # Resume missing document work, including interrupted deferred uploads.
-        # Only approved versions can enter the shared semantic search index.
-        with self.store.db() as db:
-            docs = db.execute("""SELECT s.owner,s.id FROM sources s WHERE s.approved=1
-                AND EXISTS (SELECT 1 FROM blocks b WHERE b.source=s.id AND
-                 (b.vec_contract<>? OR b.vec IS NULL OR length(b.vec)<>?))""",
-                              (contract.key, contract.dim * 8)).fetchall()
-        for owner, source in docs:
-            if self.closed:
-                return
-            try:
-                self._document(owner,source)
-            except (RuntimeError, ValueError, OSError):
-                self.errors += 1
-            yield
+                    ORDER BY t.rowid LIMIT 64""",
+                (),
+            ),
+            (
+                "memory",
+                """SELECT rowid,id,'',epoch FROM users WHERE rowid>? AND personalize=1
+                        AND EXISTS (SELECT 1 FROM memories m WHERE m.owner=users.id AND active AND confirmed)
+                        ORDER BY rowid LIMIT 64""",
+                (),
+            ),
+        ):
+            cursor = 0
+            while not self.closed:
+                with self.store.db() as db:
+                    jobs = db.execute(sql, (cursor, *args)).fetchall()
+                if not jobs:
+                    break
+                for cursor, owner, key, epoch in jobs:
+                    yield Job(owner, kind, key, epoch, BACKFILL)
 
-    def _document(self,owner,source):
-        from galpi.backend.reindex import rebuild
-        c=materials.contract()
+    def _memories(self, job):
         with self.store.db() as db:
-            if not db.execute("""SELECT 1 FROM blocks b JOIN sources s ON b.source=s.id
-                    WHERE s.id=? AND s.owner=? AND s.approved=1
-                    AND (b.vec IS NULL OR b.vec_contract<>? OR length(b.vec)<>?) LIMIT 1""",
-                    (source,owner,c.key,8*c.dim)).fetchone():
+            rows = db.execute(
+                """SELECT m.id,m.body,m.scope||' · '||m.kind title,u.epoch
+                 FROM active_memories m JOIN users u ON u.id=m.owner
+                 WHERE m.owner=? AND u.personalize AND m.active AND m.confirmed
+                 ORDER BY m.updated DESC,m.id LIMIT ? OFFSET ?""",
+                (job.owner, self.batch + 1, job.offset),
+            ).fetchall()
+            if not rows:
                 return
-        try:
-            rebuild(self.store, owner, only_source=source, encoding=self._encoding)
-        except PermissionError:
-            # A deletion or access change while encoding cancels this write.
-            return
+            batch = [dict(r) for r in rows[: self.batch]]
+
+            def check():
+                for r in batch:
+                    if (
+                        self.closed
+                        or not db.execute(
+                            """SELECT 1 FROM active_memories m JOIN users u ON u.id=m.owner
+                         WHERE m.id=? AND m.owner=? AND m.active AND m.confirmed AND m.body=?
+                         AND m.scope||' · '||m.kind=? AND u.personalize AND u.epoch=?""",
+                            (r["id"], job.owner, r["body"], r["title"], r["epoch"]),
+                        ).fetchone()
+                    ):
+                        raise _Stale
+
+            with self._encoding():
+                materials.record_vectors(
+                    db, job.owner, rows[0]["epoch"], batch, check=check
+                )
+                check()
+        if len(rows) > self.batch:
+            job.offset += self.batch
+            self._enqueue(job)
 
     @contextmanager
     def _encoding(self):
@@ -170,6 +305,7 @@ class HistoryIndex:
             if self.closed:
                 raise _Stale
             self.encoding = True
+            self.condition.notify_all()
         try:
             yield
         finally:
@@ -177,20 +313,30 @@ class HistoryIndex:
                 self.encoding = False
                 self.condition.notify_all()
 
-    def _warm(self, owner, turn, epoch):
+    def _warm(self, job):
+        owner, turn, epoch = job.owner, job.key, job.epoch
         where = """ from turns t join users u on t.owner=u.id
                     where t.owner=? and t.id=? and t.epoch=? and t.epoch=u.epoch
                     and t.status='completed' and not exists (
                       select 1 from withheld w where w.owner=t.owner and w.turn=t.id)"""
         args = (owner, turn, epoch)
         with self.store.db() as db:
-            row = db.execute("select t.id,t.question,t.answer,t.created" + where, args).fetchone()
+            row = db.execute(
+                "select t.id,t.question,t.answer,t.created" + where, args
+            ).fetchone()
         if not row or not materials.contract().dim:
             return
-        for batch in batched(history.records([row]), 2):
+        size = min(self.batch, 2)
+        parts = list(islice(history.records([row]), job.offset, job.offset + size + 1))
+        batch = parts[:size]
+        if batch:
             with self._encoding(), self.store.db() as db:
+
                 def check():
-                    if self.closed or not db.execute("select 1" + where, args).fetchone():
+                    if (
+                        self.closed
+                        or not db.execute("select 1" + where, args).fetchone()
+                    ):
                         raise _Stale
 
                 check()
@@ -198,3 +344,6 @@ class HistoryIndex:
                 # before loading the encoder. A partial final turn is recoverable.
                 materials.record_vectors(db, owner, epoch, batch, check=check)
                 check()  # Recheck while holding the write transaction, or roll back.
+        if len(parts) > size:
+            job.offset += size
+            self._enqueue(job)

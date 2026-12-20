@@ -9,6 +9,7 @@ from bisect import bisect_right
 from pathlib import Path
 from PIL import Image
 from openpyxl import load_workbook
+from .objects import staged
 from .extraction import extract, valid_empty_hwpx
 from .store import uid, now, dump, digest
 
@@ -27,6 +28,15 @@ def embed(texts, role=None):
         role = roles.pop()
         texts = [t.partition(": ")[2] for t in texts]
     return encode(texts, role)
+
+
+def embedding_input(block):
+    # The displayed GFM may differ from the exact plain text sent to the
+    # encoder. Empty plain text is represented by the nonempty sentinel prefix.
+    text = block["text"]
+    return digest(text.encode()), (
+        "=" + text if block.get("gfm", text) != text else ""
+    )
 
 
 def document_vectors(name, bodies):
@@ -230,7 +240,7 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
     if len(data) > upload_limit:
         raise ValueError("file_too_large")
     h = digest(data)
-    path = store.root / "files" / h
+    path = store.file_dir / h
 
     def identical_latest(db):
         if reuse_lookup is not None:
@@ -264,7 +274,15 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
     vectors = ([None] * len(blocks) if defer_vectors else
                document_vectors(name, [b["text"] for b in blocks]) if blocks else [])
     key = contract().key
-    with store.db() as db:
+    # Serialization and fingerprints are CPU work. Keep the database write
+    # transaction limited to version checks and atomic publication.
+    prepared = [
+        (sid, n, b["locator"], b.get("gfm", b["text"]),
+         dump(block_structure(b, n, name, result["warnings"])), vec,
+         key if vec is not None else "", *embedding_input(b))
+        for n, (b, vec) in enumerate(zip(blocks, vectors), 1)
+    ]
+    with staged(path, data) as publish, store.db() as db:
         db.execute("begin immediate")
         # Another upload can finish during extraction and embedding.
         if reuse_latest:
@@ -274,13 +292,6 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
         if reserve_version is not None:
             # A trusted host may reserve a revision and its chat link under this write lock.
             reserve_version(db, sid, result["status"])
-        if not path.exists():
-            tmp = path.with_name(uid("upload"))
-            try:
-                tmp.write_bytes(data)
-                os.replace(tmp, path)
-            finally:
-                tmp.unlink(missing_ok=True)
         v = db.execute(
             "select coalesce(max(version),0)+1 from sources where owner=? and name=?",
             (owner, name),
@@ -297,20 +308,10 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
         if index_file := getattr(store, "index_file", None):
             index_file(db, sid, name)
         db.executemany(
-            "insert into blocks(source,n,loc,body,structure,vec,vec_contract) values(?,?,?,?,?,?,?)",
-            (
-                (
-                    sid,
-                    n,
-                    b["locator"],
-                    b.get("gfm", b["text"]),
-                    dump(block_structure(b, n, name, result["warnings"])),
-                    vec,
-                    key if vec is not None else "",
-                )
-                for n, (b, vec) in enumerate(zip(blocks, vectors), 1)
-            ),
+            "insert into blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) values(?,?,?,?,?,?,?,?,?)",
+            prepared,
         )
+        publish()
     return sid
 
 
@@ -369,8 +370,50 @@ def excerpt(db, sid, start, limit, *, model_view=False):
     ]
 
 
+def _query_embedding(query, cache):
+    # A single combined search can visit documents, conversations and memories.
+    # Cache only inside this lookup. No shared cache of users' questions.
+    if cache is None:
+        return embed([query], "query")[0]
+    key = (contract().key, query)
+    if key not in cache:
+        cache[key] = embed([query], "query")[0]
+    return cache[key]
+
+
+def _pending_match(db, owner, words, query, candidates, source, bounds):
+    """Look for all query terms in one pending block, preserving phrase priority."""
+    token = max(words, key=len)
+    c = contract()
+    if not source and not bounds and len(token) >= 3:
+        # Common terms can have thousands of hits. Bound the authorized set
+        # before touching body/vector payloads. Use the caller's sources view.
+        ids = [r[0] for r in db.execute(
+            """SELECT b.id FROM idx CROSS JOIN blocks b ON b.id=idx.rowid
+               CROSS JOIN sources s ON s.id=b.source
+               WHERE idx MATCH ? AND s.owner=? AND s.approved=1
+               ORDER BY idx.rowid DESC LIMIT 60""", ('"'+token+'"', owner))]
+    else:
+        ids = list(candidates)
+    phrase = query.strip().casefold()
+    tokens = [w.casefold() for w in words]
+    first = None
+    for k, body in db.execute(
+        """SELECT b.id,b.body FROM json_each(?) k CROSS JOIN blocks b ON b.id=k.value
+           CROSS JOIN sources s ON s.id=b.source
+           WHERE s.owner=? AND s.approved=1 AND
+           (b.vec IS NULL OR b.vec_contract<>? OR length(b.vec)<>?) ORDER BY b.id DESC""",
+        (dump(ids), owner, c.key, c.dim*8)):
+        text = body.casefold()
+        if phrase in text:
+            return k
+        if first is None and all(w in text for w in tokens):
+            first = k
+    return first
+
+
 def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, check=None,
-           include_structure=False, query_vector=None, similarities=None):
+           include_structure=False, query_vector=None, similarities=None, query_cache=None):
     import numpy as np
 
     words = re.findall(r"[^\W_]+", query, re.UNICODE)[:30]
@@ -407,14 +450,29 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
                 (owner, *scope, *words),
             )
         )
+    pending = None
+    if dense and contract().dim and candidates:
+        pending = _pending_match(db, owner, words, query, candidates, source, bounds)
+        if pending is not None:
+            candidates.setdefault(pending, 0)
     body_order = []
     semantic = {}
     if dense and (query_vector is not None or encoder()):
         if check:
             check()
-        q = query_vector if query_vector is not None else embed([query], "query")[0]
+        q = query_vector if query_vector is not None else _query_embedding(query, query_cache)
         if q is None:
             raise EmbeddingError("missing_query_vector")
+        if not clause and os.environ.get("GALPI_PG_SEARCH") and similarities is None:
+            from ..pg_search import candidates as shortlist
+            ids = shortlist(db, owner, q)
+            if ids:
+                permitted = db.execute("""SELECT count(*) FROM blocks b JOIN sources s ON b.source=s.id
+                    WHERE s.owner=? AND s.approved=1 AND b.id IN (SELECT value FROM json_each(?))""",
+                    (owner,dump(ids))).fetchone()[0]
+                if permitted == len(ids):
+                    clause = " and b.id in (select value from json_each(?))"
+                    scope = (dump(ids),)
         vecs = db.execute(
             "select b.id,b.vec from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1 and b.vec_contract=? and length(b.vec)=?"
             + clause,
@@ -452,6 +510,11 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
             )
         }
         primary.sort(key=lambda k: k not in exact)
+    # Reserve a lexical slot for a pending all-term match. Keep all original
+    # addresses and allow the edition resolver to order confirmed versions.
+    if pending is not None and body_order:
+        primary.remove(pending)
+        primary.insert(0 if pending in exact else len(exact), pending)
     first = primary[:8]
     more = [k for k in body_order if k not in first][:8]
     order = list(dict.fromkeys(first + more + primary[8:] + body_order))
@@ -531,7 +594,7 @@ def record_vectors(db, owner, epoch, rows, *, check=None, cached_only=False):
 
 
 def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, semantic_floor=None,
-                 query_vector=None):
+                 query_vector=None, cached_only=False, query_cache=None):
     """Rank only records already authorized by the caller. Lazy local indexing for the active contract."""
     if not rows:
         return []
@@ -548,14 +611,18 @@ def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, seman
     lexical = sorted((k for k, v in scores.items() if v), key=scores.__getitem__, reverse=True)
     fusion = {k: 1 / (20 + i) for i, k in enumerate(lexical)}
     vectors = {}
-    if dense and encoder():
+    if dense and cached_only:
+        vectors = record_vectors(db, owner, epoch, rows, check=check, cached_only=True)
+        dense = bool(vectors)
+    if dense and (query_vector is not None or encoder()):
         # Lexical hits receive the first lazy indexing slots; subsequent searches fill pending records.
-        pending_order = sorted(rows, key=lambda r: -scores[r["id"]])
         # Inference must finish before the first derived-index write takes the SQLite writer.
         if check:
             check()
-        q = query_vector if query_vector is not None else embed([query], "query")[0]
-        vectors = record_vectors(db, owner, epoch, pending_order, check=check)
+        q = query_vector if query_vector is not None else _query_embedding(query, query_cache)
+        if not cached_only:
+            pending_order = sorted(rows, key=lambda r: -scores[r["id"]])
+            vectors = record_vectors(db, owner, epoch, pending_order, check=check)
         similarities = {k: float(v @ q) for k, v in vectors.items()}
         ordered = sorted((k for k in similarities
                           if semantic_floor is None or similarities[k] >= semantic_floor),
@@ -623,7 +690,7 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
     if not s:
         raise PermissionError("attachment_not_approved")
     ext = Path(s["name"]).suffix.lower()
-    path = store.root / "files" / s["hash"]
+    path = store.file_dir / s["hash"]
     (count,) = db.execute(
         "select count(*) from blocks where source=?",
         (sid,),

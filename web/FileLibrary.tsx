@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { Doc, FileIndex } from "./chatTypes";
-import {Teams,type TeamClient,type TeamLink,useInvitationCount} from "./Teams";
+import {Teams,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
 import { Icon } from "./ui";
 import { WorkspaceOptions, workspaceTitle, type Space } from "./workspace";
 import { VersionTools, VersionHints, Comparison, type Hint, type VersionActions } from "./Versions";
@@ -28,8 +28,15 @@ export function fileStatus(doc: Doc) {
 }
 
 export type LibraryFilters={query:string;latest:boolean;space?:WorkspaceSelection};
+type WorkspaceDraft=import("./onedit").DeskItem & {chat:string};
 type Props = {
+  resumeDraft?:(item:WorkspaceDraft)=>void;
   teams?:TeamClient;
+  invites:boolean;
+  invitations:ReturnType<typeof useInvitationCount>;
+  conversationScope:string;
+  discover:boolean;
+  model:string;
   link?:TeamLink;
   share?:(d:Doc)=>void;
   filters: {current:LibraryFilters};
@@ -73,9 +80,9 @@ const fileWorkspace = (doc:Doc) => doc.workspace===undefined ? "" : doc.workspac
 type WorkspaceSelection = string | null | undefined;
 
 export function FileLibrary(p: Props) {
-  const [team,showTeam]=useState<Doc|true|undefined>(p.link&&p.teams?true:undefined);
+  const [team,showTeam]=useState<Doc|true|undefined>((p.link||p.invites)&&p.teams?true:undefined);
   const [link,clearLink]=useState(p.link);
-  const invitations=useInvitationCount(team?undefined:p.teams);
+  const invitations=p.invitations.count;
   const { paged, spaces } = p;
   const [query, setQuery] = useState(p.filters.current.query);
   const [latest, setLatest] = useState(p.filters.current.latest);
@@ -105,6 +112,16 @@ export function FileLibrary(p: Props) {
     return paged?page.total(space):histories(space===undefined?docs:docs.filter(d=>fileWorkspace(d)===space)).size;
   }
   const uploadScope=scope ?? "";
+  const [drafts,setDrafts]=useState<WorkspaceDraft[]>([]);
+  const recovery=!!p.resumeDraft&&!team;
+  useEffect(()=>{
+    if(!recovery)return;
+    let active=true;
+    p.read("/onedit/workspace-drafts","POST",{}).then(rows=>{
+      if(active)setDrafts(rows as WorkspaceDraft[]);
+    }).catch(()=>{if(active)setNotice("문서 임시본을 확인하지 못했습니다.");});
+    return ()=>{active=false;};
+  },[recovery,p.read,p.revision]);
   const blocked=p.blocked || busy;
   const canMove=!!spaces && !blocked && !p.editorOpen;
   const canUpload=!blocked && !p.web;
@@ -243,22 +260,22 @@ export function FileLibrary(p: Props) {
           <button className="primary" type="submit" disabled={blocked||!title.trim()}> {editing==="create"?"만들기":"저장"}</button></div>
       </form>}
       <div className="workspace-folders">
-        {folder(undefined,"전체 파일",total())}
+        {folder(undefined,"내 파일 전체",total())}
         {folder("","기본 업무공간",total(""))}
         {spaces.map(s=>folder(s.name,s.title||s.name,total(s.name)))}
         {total(null)>0 && folder(null,"원래 대화만",total(null))}
       </div>
       {p.teams&&<button className={"workspace-folder team-nav"+(team?" selected":"")} aria-pressed={!!team}
         onClick={()=>{setEditing(undefined);showTeam(true);}}><Icon name="user" size={17}/>공유 업무공간
-        {!team&&invitations>0&&<small>초대 {invitations}</small>}</button>}
+        {!team&&invitations>0&&<small aria-hidden="true">초대 {invitations}</small>}</button>}
       {!team&&<p className="workspace-rail-tip">파일을 다른 업무공간으로 끌어 이동할 수 있습니다.</p>}
     </nav>}
-    {team&&p.teams?<Teams client={p.teams} link={link} publish={team===true?undefined:team} close={()=>{showTeam(undefined);clearLink(undefined);}}/>:
+    {team&&p.teams?<Teams client={p.teams} invitations={p.invitations} link={link} publish={team===true?undefined:team} close={()=>{showTeam(undefined);clearLink(undefined);}}/>:
     <div className="workspace-files" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))dragOver(e,scope===null?null:uploadScope,"files");}}
       onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(undefined);}}
       onDrop={e=>{if(e.dataTransfer.types.includes("Files"))drop(e,scope===null?null:uploadScope);}} data-drag-over={dropTarget==="files"?"true":undefined}>
       {spaces && <div className="workspace-heading">
-        <h3>{scope===undefined?"전체 파일":workspaceTitle(spaces,scope)}</h3>
+        <h3>{scope===undefined?"내 파일 전체":workspaceTitle(spaces,scope)}</h3>
         {active && <div className="workspace-heading-actions">
           <button className="icon-btn" aria-label="업무공간 이름 변경" title="업무공간 이름 변경" disabled={blocked} onClick={()=>editWorkspace("rename")}><Icon name="pen" size={17}/></button>
           <button className="icon-btn" aria-label="업무공간 삭제" title="업무공간 삭제" disabled={blocked} onClick={deleteWorkspace}><Icon name="trash" size={17}/></button>
@@ -268,6 +285,12 @@ export function FileLibrary(p: Props) {
         onChange={e=>{const enabled=e.target.checked;void perform(async()=>{await p.manage("/workspaces/discovery","PUT",{workspace:active.name,enabled});});}}/>기본 대화에서도 참조</label>}
       {!!error && <p className="workspace-feedback" role="alert">{error}</p>}
       {!!notice && <p className="workspace-feedback" role="status">{notice}</p>}
+      {scope===undefined && drafts.length>0 && <details className="workspace-drafts">
+        <summary>저장하지 않은 문서 {drafts.length}개</summary>
+        {drafts.map(d=><button className="doc-line" key={d.slot} disabled={blocked} onClick={()=>p.resumeDraft?.(d)}>
+          <Icon name="editor"/><span>{d.name}<small>{new Date(d.touched).toLocaleString("ko-KR")} · 임시본 복원</small></span>
+        </button>)}
+      </details>}
       <div className="file-toolbar">
         <div className="file-tools">
           {(!!total() || !!term) && paged && <div className="file-finder"><Icon name="search" size={18}/>
@@ -293,7 +316,7 @@ export function FileLibrary(p: Props) {
         <strong>저장된 파일이 없습니다</strong><span>파일을 끌어 놓거나 첨부하세요.</span></div>}
       {failed && <p role="alert">검색에 실패했습니다. 검색어와 최신 버전 필터는 유지합니다. <button onClick={()=>page.next()}>다시 검색</button></p>}
       {!!term && !failed && !loading && !scoped.length && <div className="files-empty"><Icon name="search" size={32}/>
-        <strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
+        <strong>일치하는 파일이 없습니다</strong>{p.teams&&<span>팀 파일은 공유 업무공간에서 검색하세요.</span>}<button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} versions={versions}
@@ -360,6 +383,18 @@ function FileHistory({history:initial,...props}:Row & {history:Doc[]}){
   </div>;
 }
 
+function referenceHint(p:Props,d:Doc,index?:FileIndex){
+  if(p.web||(!d.approved&&!d.pending)||(index?.model&&index.model!==p.model))
+    return "현재 대화에서는 이 파일을 참조할 수 없습니다.";
+  if(p.selected.includes(d.id))return "이번 질문에 첨부한 파일입니다.";
+  if(d.workspace===null)return "처음 첨부한 대화에서만 참조할 수 있습니다.";
+  if(d.pending)return "이 파일을 질문에 첨부하면 사용할 수 있습니다.";
+  if(!["extracted","partial"].includes(d.status))return "검색할 본문이 없습니다.";
+  const space=fileWorkspace(d);
+  const allowed=space===p.conversationScope||(!p.conversationScope&&p.discover&&p.spaces?.some(s=>s.name===space&&s.discoverable));
+  return allowed?"현재 대화에서 필요할 때 검색할 수 있습니다.":"현재 대화의 자동 검색 범위에 포함되지 않습니다.";
+}
+
 const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStart, dragEnd, history, children, versions}:
     Row & {history:Doc[];children?:ReactNode}) {
   // Load index details only when opened.
@@ -421,7 +456,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
               index.ready ? "의미 색인 "+index.ready+"/"+index.total : "키워드 검색"} · {index.total}개 구간
             {index.model && " · "+p.modelName(index.model)+"만 허용"}{" · "}
           </>}
-          {d.pending ? "첨부 시 사용" : d.approved ? "자동 참조" : "모델 사용 차단"}
+          {referenceHint(p,d,index)}
         </small>}
         <small className="warnings">{detail}</small>
         {d.historyToken && d.workspace!==null && <VersionTools doc={d} history={history}

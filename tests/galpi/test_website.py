@@ -334,7 +334,7 @@ def test_intro_is_public_read_only_no_login_or_external_content(site):
     download=c.get('/about/?download=html')
     assert download.status_code==200 and download.content==content
     assert download.headers["content-type"]=="application/octet-stream"
-    assert download.headers["content-disposition"]=='attachment; filename="galpi-1.7-guide.html"'
+    assert download.headers["content-disposition"]=='attachment; filename="galpi-guide.html"'
     assert not c.cookies and "set-cookie" not in download.headers
     assert c.head('/about/?download=html').content==b''
     assert c.post('/about/?download=html').status_code==405

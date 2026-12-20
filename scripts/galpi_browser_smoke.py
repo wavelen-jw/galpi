@@ -130,6 +130,7 @@ def run(root, browser):
         CHATNEXT_PREVIEW_ARCHIVE=str(root / "empty.json"),
         CHATNEXT_ARCHIVE_ACCESS_FILE=str(root / "access.json"),
         CHATNEXT_DATA=str(root / "preview"),
+        GALPI_WORK_DB="sqlite",
         GALPI_WORK_DATA=str(root / "work"),
         CHATNEXT_EMBEDDING="lexical",
         GALPI_ONEDIT_HOST_ORIGIN=SITE,
@@ -445,7 +446,7 @@ def run(root, browser):
         details.click()
         expect(library.locator(".file-inspector").first).to_be_visible()
         expect(library.locator(".account-index").first).to_contain_text("개 구간")
-        expect(library.locator(".account-index").first).to_contain_text("자동 참조")
+        expect(library.locator(".account-index").first).to_contain_text("현재 대화에서 필요할 때 검색할 수 있습니다.")
         expect(btn(library,"자동 참조 허용")).to_have_count(0)
         details.click()
         library.get_by_role("searchbox").fill("hwpx")

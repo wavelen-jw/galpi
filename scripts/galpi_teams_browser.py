@@ -41,17 +41,25 @@ for env_key in tuple(os.environ):
 @contextmanager
 def init(tmp):
     if KIT.is_dir():
-        meta = json.loads((KIT / "READY.json").read_bytes())
-        path = KIT / "link-workspace.tar.gz"
-        key = hashlib.sha256(path.read_bytes()).hexdigest()
-        assert key in {
-            "b05af523fe64acf350c5586726f6183206d652a2dfc713d4c24493b714e21d3a",
-            "8212c8cc576ecac77397269460929f79a24e2b332ced3863479c2676b007cbce",
-            "606e81915bbed15b2aae4832a2f689af301da472bee0ba446c5914bf05a13471",
-        }
-        assert key == meta["artifacts"][path.name]
+        path = KIT / "onedit-link-workspace.tar.gz"
+        public = path.is_file()
+        if public:
+            assert hashlib.sha256(path.read_bytes()).hexdigest() in (
+                "a2277ecfe9209bec0bdf1ddfba986fc7c5bc1fd06fc92f4e83a2126b364bbf54",
+                "63536b412cafc8f12bb03a8ca45412e9d873b72e51a95184b8fa553307bcdfdf",
+            )
+        else:
+            meta = json.loads((KIT / "READY.json").read_bytes())
+            path = KIT / "link-workspace.tar.gz"
+            key = hashlib.sha256(path.read_bytes()).hexdigest()
+            assert key in {
+                "b05af523fe64acf350c5586726f6183206d652a2dfc713d4c24493b714e21d3a",
+                "8212c8cc576ecac77397269460929f79a24e2b332ced3863479c2676b007cbce",
+                "606e81915bbed15b2aae4832a2f689af301da472bee0ba446c5914bf05a13471",
+            }
+            assert key == meta["artifacts"][path.name]
         with tarfile.open(path) as archive:
-            archive.extractall(tmp, filter="data")
+            archive.extractall(tmp / "server" if public else tmp, filter="data")
         kit = tmp / "server"
         subprocess.run(
             ["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True
@@ -75,17 +83,30 @@ for await (const line of createInterface({input:process.stdin})){
   if(line!=='restart')process.exit(0);
   s=await open(true);console.log('resumed')
 }""")
-    proc = subprocess.Popen(
-        ["node", str(js)], cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    dev = (
+        KIT.is_dir()
+        and public
+        and hashlib.sha256(path.read_bytes()).hexdigest().startswith("a2277ecfe920")
     )
+    if dev:
+        from galpi_panel_181 import workspace
+
+        runner = workspace(kit)
+        private_file, restart_link = next(runner)
+    else:
+        proc = subprocess.Popen(
+            ["node", str(js)], cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+        private_file = kit / "local-runs/private.json"
     try:
-        assert proc.stdout and proc.stdout.readline() == b"started\n"
+        if not dev:
+            assert proc.stdout and proc.stdout.readline() == b"started\n"
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         host = "https://galpi.test:" + str(port)
         os.environ.update(
-            GALPI_LINK_PRIVATE=str(kit / "local-runs/private.json"),
+            GALPI_LINK_PRIVATE=str(private_file),
             GALPI_LINK_RUNTIME=str(kit / "runtime"),
             GALPI_ONEDIT_HOST_ORIGIN=host,
             GALPI_ONEDIT_EDITOR_ORIGIN="https://editor.galpi.test:" + str(port),
@@ -146,7 +167,7 @@ for await (const line of createInterface({input:process.stdin})){
                 and proc.stdout.readline() == b"resumed\n"
             )
 
-        site.restart = restart
+        site.restart = restart_link if dev else restart
         server = uvicorn.Server(
             uvicorn.Config(
                 site,
@@ -175,7 +196,9 @@ for await (const line of createInterface({input:process.stdin})){
             server.should_exit = True
             thr.join(6)
     finally:
-        if proc.poll() is None:
+        if dev:
+            runner.close()
+        elif proc.poll() is None:
             proc.communicate(b"q\n", timeout=8)
 
 
@@ -239,11 +262,21 @@ def run(kit, host, code, site, browser):
     def user(i):
         c = browser.new_context(
             ignore_https_errors=True,
-            viewport={"width": 1340, "height": 860},
+            viewport={"width": 390, "height": 844}
+            if "--mobile-save" in sys.argv
+            else {"width": 1340, "height": 860},
             accept_downloads=True,
         )
         c.on("page", watch)
         p = c.new_page()
+        if (
+            (KIT / "READY.json").is_file()
+            and json.loads((KIT / "READY.json").read_bytes()).get("version") == "1.8.1"
+            and i == "a"
+        ):
+            from galpi_panel_181 import inventory
+
+            inventory(p, OUT, KIT)
         p.goto(host + "/", wait_until="domcontentloaded")
         r = p.evaluate(
             """async data=>(await fetch('/work/account/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})).status""",
@@ -255,13 +288,45 @@ def run(kit, host, code, site, browser):
         )
         assert r == 201, r
         p.goto(host + "/", wait_until="domcontentloaded")
-        btn(p, "업무공간").click()
+        if "--mobile-save" in sys.argv:
+            return p
+        launcher = btn(p, "업무공간")
+        launcher.press("Enter")
+        if i == "a":
+            expect(btn(p, "공유 업무공간")).to_be_visible()
+            p.keyboard.press("Escape")
+            expect(launcher).to_be_focused()
+            launcher.press("Enter")
         btn(p, "공유 업무공간").click()
         return p
 
+    if "--mobile-save" in sys.argv:
+        from galpi_panel_181 import personal_save
+
+        page = user("a")
+        try:
+            return personal_save(page, OUT, site)
+        except Exception:
+            page.screenshot(path=OUT / "error.png")
+            raise
+    if "--personal" in sys.argv:
+        from galpi_documents_browser import personal
+
+        page = user("a")
+        try:
+            return personal(page, OUT)
+        except Exception:
+            page.screenshot(path=OUT / "personal-error.png")
+            print(page.locator("body").inner_text()[-440:])
+            raise
     a, b, c = user("a"), user("b"), user("c")
     btn(a, "＋ 새 공유 공간").click()
-    a.get_by_label("공유 공간 이름").fill("행정혁신팀")
+    name = a.get_by_label("공유 공간 이름")
+    name.fill("   ")
+    btn(a, "만들기").click()
+    expect(name).to_be_focused()
+    expect(name).to_have_accessible_description("공유 공간 이름을 입력해 주세요.")
+    name.fill("행정혁신팀")
     btn(a, "만들기").click()
     a.get_by_role("button", name="구성원", exact=False).click()
     for email, role in [("b", "edit"), ("c", "read")]:
@@ -270,17 +335,40 @@ def run(kit, host, code, site, browser):
         btn(a, "초대").click()
         expect(a.get_by_text(email + "@example.org", exact=True)).to_be_visible()
     a.get_by_role("button", name="구성원", exact=False).click()
+    if "--joint" in sys.argv:
+        from galpi_documents_browser import joint
+
+        try:
+            return joint(a, b, c, OUT)
+        except Exception:
+            a.screenshot(path=OUT / "joint-error.png")
+            print(a.locator("body").inner_text()[-440:])
+            raise
     a.get_by_label("팀 파일 선택").set_input_files(str(kit / "공동작성.hwpx"))
     expect(a.get_by_text("공동작성.hwpx", exact=True)).to_be_visible()
+    a.get_by_text("공동작성.hwpx", exact=True).click()
+    expect(btn(a, "v1 본문 보기")).to_be_visible()
+    btn(a, "공동작성.hwpx 저장본 다운로드").press("Tab")
+    expect(btn(a, "새 버전 올리기")).to_be_focused()
+    a.get_by_text("공동작성.hwpx", exact=True).click()
     print("created + invited + file")
-    b.get_by_label("공유 업무공간 새로고침").click()
+    b.bring_to_front()
+    b.reload()
+    btn(b, "공유 초대 1건 보기").press("Enter")
+    expect(btn(b, "수락")).to_have_accessible_description(
+        "수락하면 미확정 이전 버전까지 내려받고 기존 검토 의견을 읽을 수 있습니다."
+    )
     btn(b, "수락").click()
+    expect(b.locator(".team-badge")).to_have_count(0)
     expect(btn(b, "공동편집")).to_be_visible()
     c.get_by_label("공유 업무공간 새로고침").click()
     btn(c, "수락").click()
     c.get_by_text("공동작성.hwpx", exact=True).click()
     assert not btn(c, "공동편집").count()
     c.get_by_label("검토 의견").fill("추진일정을 확인해 주세요.")
+    for _ in range(2):
+        c.get_by_text("공동작성.hwpx", exact=True).click()
+    expect(c.get_by_label("검토 의견")).to_have_value("추진일정을 확인해 주세요.")
     btn(c, "등록").click()
     expect(c.get_by_text("추진일정을 확인해 주세요.", exact=True)).to_be_visible()
     c.set_viewport_size({"width": 390, "height": 844})
@@ -380,11 +468,11 @@ def run(kit, host, code, site, browser):
     expect(btn(a, "버전 저장")).to_have_count(0)
     a.get_by_text("공동작성.hwpx", exact=True).click()
     expect(a.get_by_text("추진일정을 확인해 주세요.", exact=True)).to_be_visible()
-    btn(a, "확정본 지정").nth(1).click()
+    btn(a, "v2 확정본 지정").click()
     expect(a.get_by_text("저장본 v3 · 확정 v2", exact=False)).to_be_visible()
     a.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)
     a.bring_to_front()
-    btn(a, "링크 복사").nth(1).click()
+    btn(a, "v2 링크 복사").click()
     expect(a.get_by_text("v2 링크를 복사했습니다.", exact=False)).to_be_visible()
     link = a.evaluate("navigator.clipboard.readText()")
     assert link.startswith(host + "/#team=")
@@ -399,7 +487,7 @@ def run(kit, host, code, site, browser):
     target.screenshot(path=OUT / "shared-version.png")
     target.close()
     print("recipient opened v2 while latest was v3")
-    btn(a, "새 버전으로 복원").first.click()
+    btn(a, "v2 새 버전으로 복원").click()
     expect(a.get_by_text("저장본 v4 · 확정 v2", exact=False)).to_be_visible()
     assert download(4) == downloaded_second
     assert (OUT / "team-v4.hwpx").read_bytes() == (OUT / "team-v2.hwpx").read_bytes()

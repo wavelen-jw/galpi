@@ -36,3 +36,6 @@ dist/
 *.hwp
 *.hwpx
 *.zip
+
+# Verified empty export for first-party shared documents only
+!/galpi/onedit/blank-1.8.0.hwpx

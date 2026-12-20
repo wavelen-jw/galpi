@@ -335,3 +335,16 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
   .skill-mode-line .writing-modes button {padding:7px 11px}
   .writing-panel .doc-foot>small {max-width:125px;word-break:keep-all}
 }
+
+/* Keep the same frame and message port when switching between document and chat. */
+.document-only #chat-sidebar, .document-only #chat-workspace,
+.document-only .document-divider, .document-only .mobile-back, .document-only .tuck {display:none}
+.document-only .onedit-pane {border:0}
+.document-bar {display:flex;align-items:center;justify-content:space-between;padding:5px 12px;
+  border-bottom:1px solid var(--line);background:var(--canvas);gap:8px;flex:none}
+.document-bar button {padding:7px 10px;gap:7px;border-radius:9px;font-size:14px;color:var(--body)}
+.document-bar button:last-child {margin-left:auto;background:var(--tint);color:var(--strong);font-weight:600}
+.document-bar button:hover {background:var(--hover)}
+.workspace-drafts {margin:6px 0 12px;color:var(--strong);font-size:14px}
+.workspace-drafts summary {cursor:pointer;padding:6px 0}
+.workspace-drafts button {text-align:left;justify-content:flex-start;overflow-wrap:anywhere}

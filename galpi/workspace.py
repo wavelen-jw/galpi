@@ -213,7 +213,7 @@ def install(app):
         db.executescript(SCHEMA + decisions.SCHEMA + editions.SCHEMA + edition_review.SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM settings WHERE name='galpi.links.v1'").fetchone():
-            origins = """SELECT a.value AS file,t.workspace FROM turns t JOIN json_each(t.attachments) a
+            origins = """SELECT a.value AS file,t.workspace FROM turns t CROSS JOIN json_each(t.attachments) a
                        JOIN sources s ON s.id=a.value AND s.owner=t.owner"""
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_file_links'").fetchone():
                 origins += """ UNION SELECT l.source,t.workspace FROM galpi_file_links l
@@ -326,7 +326,10 @@ def install(app):
     @routes.post("/decisions")
     def decide(d: decisions.Decision, o: Annotated[str, authenticated]):
         with store.db() as db:
-            return decisions.mark(db, store, o, app.state.provider_for_owner(o).key, d)
+            result = decisions.mark(db, store, o, app.state.provider_for_owner(o).key, d)
+        if index := getattr(store,"history_index",None):
+            index.submit_memories(o)
+        return result
 
     @routes.post("/decisions/{mid}/withdraw")
     def withdraw(mid:str, o: Annotated[str, authenticated]):
@@ -338,7 +341,10 @@ def install(app):
         if not isinstance(o, accounts.Member):
             raise HTTPException(404)
         with store.db() as db:
-            return decisions.revise(db,o,mid,edit)
+            result = decisions.revise(db,o,mid,edit)
+        if index := getattr(store,"history_index",None):
+            index.submit_memories(o)
+        return result
 
     @routes.delete("/decisions/{mid}")
     def erase(mid:str, o: Annotated[str, authenticated]):

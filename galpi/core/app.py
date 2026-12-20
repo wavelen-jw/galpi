@@ -75,7 +75,11 @@ def create_app(root: str | Path, provider, *, generator=None, upload=None, marke
 
         async with lifespan(app) as state:
             store = app.state.store
-            store.history_index = HistoryIndex(store, recover=marker == ".galpi")
+            if marker == ".galpi" and os.getenv("GALPI_INDEX_MODE") == "worker":
+                from .worker import Jobs
+                store.history_index = Jobs(store)
+            else:
+                store.history_index = HistoryIndex(store, recover=marker == ".galpi")
             try:
                 yield state
             finally:

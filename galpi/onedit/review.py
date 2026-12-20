@@ -58,7 +58,7 @@ def plan(store, db, s, data):
         row=record(db,s.owner,ident(data['source']))
         ext=Path(row['name']).suffix.lower().lstrip('.')
         check(ext in ('hwp','hwpx'),"editor_format",422)
-        file=store.root/'files'/row['hash']
+        file=store.file_dir/row['hash']
         meta: dict = dict(format=ext,scope='edit',sha256=row['hash'],byteLength=file.stat().st_size,
                   fileName=row["name"],destination=dest)
         check(0<meta['byteLength']<=EDITOR_BYTES,'editor_size',413)

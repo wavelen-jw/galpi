@@ -1,3 +1,4 @@
+import {useHostSave} from "./useHostSave";
 import { deferredModule } from "./deferred";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Chat, Doc, Turn } from "./chatTypes";
@@ -9,7 +10,7 @@ import { REPORT_STYLE } from "./publicReport";
 import { SkillLibrary, type WritingChoice, type WritingFiles } from "./WritingSkills";
 import type { TemplateFile } from "./onedit";
 import {SharedEditor,TeamPanel} from "./TeamPanel";
-import type {PanelTarget} from "./Teams";
+import type {PanelTarget,ReviewDrafts} from "./Teams";
 
 declare const __ONEDIT_REPORT__: boolean;
 
@@ -53,7 +54,8 @@ type Options = {
   focus: () => void;
   prepare: () => void;
   refresh: () => Promise<void>;
-  ensureChat: () => Promise<string>;
+  ensureChat: (standalone?:boolean, resume?:string) => Promise<string>;
+  library: (shared:boolean)=>void;
   download: (b: Blob, name: string) => void;
 };
 const narrow = () => matchMedia("(max-width:960px)").matches;
@@ -64,6 +66,7 @@ export function useDocuments(o: Options) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [shared, setShared] = useState<SharedEditor>();
   const [visible, show] = useState(false);
+  const [solo, setSolo] = useState(false);
   const [chooser, choose] = useState<boolean|"skill"|"weekly">(false);
   const [off, setOff] = useState(false);
   const [starting, start] = useState(false);
@@ -239,6 +242,7 @@ export function useDocuments(o: Options) {
     e?.close();
     requestedMode.current=undefined;
     setEditor(null);
+    setSolo(false);
     show(false);
     setOff(false);
     setIntent(null);
@@ -261,14 +265,29 @@ export function useDocuments(o: Options) {
   }
   const openPanel=useAction(async (target:PanelTarget)=>{
     if(!available||!o.common||starting||opening.current)return;
-    if(shared?.target.doc.id===target.doc.id&&!shared.closing && shared.live?.status==="online")return reveal();
+    if(shared?.target.doc.id===target.doc.id&&!shared.closing && shared.live?.status==="online"){
+      setSolo(true);
+      return reveal();
+    }
     if(!await departure())return;
+    setSolo(true);
     setShared(new SharedEditor(target,o.auth,redraw));
     reveal();
   });
-  const teamClient=useMemo(()=>({...o.auth,openPanel:available?openPanel:undefined}),[o.auth,openPanel,available]);
+  const drafts=useMemo<ReviewDrafts>(()=>new Map(),[o.auth.headers]);
+  const teamClient=useMemo(()=>({...o.auth,drafts,openPanel:available?openPanel:undefined}),[o.auth,drafts,openPanel,available]);
+  async function openWorkspace(choice: Choice | "blank", resumeChat?:string) {
+    if (starting || opening.current || e?.working) return;
+    if (choice!=="blank" && !("answer" in choice) && !choice.resume && e?.connected && e.source===choice.id) {
+      setSolo(true);
+      return reveal();
+    }
+    if ((e||shared) && !await departure()) return;
+    o.issue("");
+    return startEditor(choice,true,resumeChat);
+  }
   async function open(choice: Choice | "blank") {
-    if (starting || e?.working) return;
+    if (starting || opening.current || e?.working) return;
     if (shared) {
       if(choice==="blank")return reveal();
       if(!await departure())return;
@@ -310,10 +329,14 @@ export function useDocuments(o: Options) {
       await work(() => e.prepare(choice));
       return;
     }
+    return startEditor(choice,false);
+  }
+  async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string) {
+    setSolo(standalone);
     opening.current=true;
     start(true);
     try {
-      const id = o.chat?.id || (await o.ensureChat());
+      const id = standalone && o.common ? await o.ensureChat(true,resumeChat) : o.chat?.id || await o.ensureChat();
       const cached=warm.current;
       if (cached) {
         try {
@@ -400,6 +423,7 @@ export function useDocuments(o: Options) {
     if (!e || narrow()) show(false);
   }
   function useChat() {
+    setSolo(false);
     setIntent(null);
     setOff(false);
     if (narrow()) show(false);
@@ -634,6 +658,8 @@ export function useDocuments(o: Options) {
     enabled: available,
     editor: e,
     shared, teamClient,
+    solo: available && visible && solo && !!(e||shared),
+    setSolo, library:o.library,
     focusShared:useChat,
     frame: e ?? standby,
     visible: available && visible,
@@ -648,12 +674,13 @@ export function useDocuments(o: Options) {
     links, desk, resume:(item:DeskItem)=>open({id:item.source ?? item.slot,name:item.name,resume:item}),
     docs: useMemo(()=>o.docs.filter(d=>isFile(d.name)), [o.docs]),
     compose,
-    open,
+    open, openWorkspace,
     departure,
     attach,
     work,
     approve,
     toggle: () => {
+      setSolo(false);
       if (visible) return show(false);
       if (shared) return reveal();
       if (!e) return void open("blank");
@@ -964,6 +991,14 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
   const selected = state?.hasSelection && !state.composition && !e.operation && !e.pendingSave &&
     (!e.pin || e.pin.snapshot.selectionRevision !== state.selectionRevision);
   const weekly = d.weeklyTurn;
+  const saveDisabled = locked || (!e.pendingSave && !e.unsaved && !!e.source && !state?.source?.conversionRequired);
+  function requestSave(){
+    setSeparate(false);
+    if(e.pendingSave)void d.save();
+    else setSaveName(e.name);
+  }
+  useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
+    d.visible && !saveDisabled && saveName===undefined ? requestSave : undefined);
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
   return (
     <>
@@ -974,6 +1009,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
         aria-hidden={!d.visible}
         inert={!d.visible}
       >
+        <DocumentBar d={d}/>
         <div className="frame-stage">
           <iframe
             title="온편집"
@@ -1035,10 +1071,8 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
           )}
           <button
             className="primary"
-            disabled={
-              locked || (!e.pendingSave && !e.unsaved && !!e.source && !state?.source?.conversionRequired)
-            }
-            onClick={() => {setSeparate(false);if(e.pendingSave)void d.save();else setSaveName(e.name);}}
+            disabled={saveDisabled}
+            onClick={requestSave}
           >
             {e.pendingSave && !e.working ? "저장 확인" : "저장"}
           </button>
@@ -1109,13 +1143,21 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
     </>
   );
 }
+function DocumentBar({d}:{d:Control}) {
+  if (!d.solo) return null;
+  return <div className="document-bar">
+    {!d.shared&&<button className="icon-btn" aria-label="편집 종료" title="편집 종료" disabled={d.blocked} onClick={()=>void d.departure()}><Icon name="cross" size={18}/></button>}
+    <button onClick={()=>d.library(!!d.shared)}><Icon name="folder" size={17}/>{d.shared?"공동작업":"업무공간"}</button>
+    <button onClick={()=>{d.setSolo(false);if(narrow())d.show(false);}}><Icon name="chat" size={17}/>AI와 대화</button>
+  </div>;
+}
 export function Documents({ d, busy }: { d: Control; busy: boolean }) {
   if (!d.enabled) return null;
   return (
     <>
       {d.chooser && <DocumentChooser d={d} />}
       {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d} inline/>}
-      {d.shared ? <TeamPanel key={d.shared.sessionId} editor={d.shared} visible={d.visible} busy={busy}
+      {d.shared ? <TeamPanel key={d.shared.sessionId} editor={d.shared} bar={<DocumentBar d={d}/>} visible={d.visible} busy={busy}
         hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.departure()}/> :
         d.frame && <WorkPanel key={d.frame.session.sessionId} e={d.frame} d={d} busy={busy} />}
     </>

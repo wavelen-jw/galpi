@@ -44,7 +44,7 @@ def private_models(root, bindings, *, skills=()):
     models.bind(app.state.store)
     app.state.provider_for_owner = models.get
     app.state.turn_models = models
-    app.state.retention_days = 90  # Do not inherit anonymous preview's two-day retention.
+    app.state.retention_days = 90  # Incomplete execution payloads only.
     if not hasattr(app.state, "onedit"):
         raise ValueError("editor_pair_required")
 
@@ -188,7 +188,7 @@ class Site:
                 if path == "/about/" and req.query_params.get("download") == "html":
                     # Preserve the script-free file through HTML-rewriting proxies.
                     response.headers["Content-Type"] = "application/octet-stream"
-                    response.headers["Content-Disposition"] = 'attachment; filename="galpi-1.7-guide.html"'
+                    response.headers["Content-Disposition"] = 'attachment; filename="galpi-guide.html"'
             elif path in {"/work", "/work/"} or path in {f"/work/{m}/" for m in self.models.allowed}:
                 # Existing bookmarks all lead to the same application.
                 response = RedirectResponse("/?model=" + path.split("/")[2] if path.count("/") == 3 else "/")
@@ -406,6 +406,8 @@ class Site:
 
 def create_site(*, bindings=None, skills=()):
     """Load the pinned preview under its own namespace, with its original static tree."""
+    from .pg_primary import check_work_store
+    check_work_store(Path(os.environ["GALPI_WORK_DATA"]))
     legacy = Path(os.environ["GALPI_PREVIEW_DIR"]).resolve(strict=True)
     # Keep the archived distribution's original layout. A standalone install
     # uses the same read-only routes from the backend bundled with this checkout.

@@ -10,7 +10,10 @@ if (devKit && !/^\d+\.\d+\.\d+$/.test(devKit)) throw Error("Invalid Onedit devel
 const kit = realpathSync(devKit ? join(".onedit/releases",devKit) : ".onedit/current");
 const sdk = join(kit, "sdk/dist/index.js");
 // An optional second, isolated SDK. Never substitute it for the personal editor.
-const liveDir = process.env.GALPI_LINK_SDK;
+const stamp = readFileSync(join(kit, "release.json"));
+// The public 1.8.0 SDK covers both personal and shared sessions.
+const liveDir = devKit === "1.8.1" ? join(kit, "sdk") : process.env.GALPI_LINK_SDK ||
+  (JSON.parse(stamp).version === "1.8.0" ? join(kit, "sdk") : undefined);
 const liveSdk = liveDir ? realpathSync(join(liveDir, "dist/index.js")) : sdk;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const liveManifest = liveDir && join(liveDir, "SDK-DIST-SHA256.json");
@@ -19,7 +22,6 @@ if (liveManifest) {
   if (!contents["index.js"] || Object.entries(contents).some(([file, sha]) =>
     hash(join(liveDir, "dist", file)) !== sha)) throw Error("Invalid live editor SDK");
 }
-const stamp = readFileSync(join(kit, "release.json"));
 if (devKit && (JSON.parse(stamp).version !== devKit || kit !== join(realpathSync(".onedit/releases"),devKit)))
   throw Error("Mismatched Onedit development pair");
 const release = createHash("sha256").update(stamp).digest("hex");

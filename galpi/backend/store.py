@@ -1,10 +1,10 @@
 import hashlib
+import os
 import json
 import secrets
-import sqlite3
+from .connections import Local
 import time
 import unicodedata
-from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -58,6 +58,13 @@ CREATE TABLE IF NOT EXISTS source_media(source TEXT, name TEXT, loc TEXT, mime T
 CREATE TRIGGER IF NOT EXISTS media_delete AFTER DELETE ON sources BEGIN DELETE FROM source_media WHERE source=old.id; END;
 CREATE TRIGGER IF NOT EXISTS outline_delete AFTER DELETE ON sources BEGIN DELETE FROM document_outlines WHERE source=old.id; END;
 CREATE TRIGGER IF NOT EXISTS outline_revoke AFTER UPDATE OF approved ON sources WHEN new.approved=0 BEGIN DELETE FROM document_outlines WHERE source=new.id; END;
+CREATE INDEX IF NOT EXISTS source_digest ON sources(hash);
+CREATE INDEX IF NOT EXISTS chat_owner_recent ON chats(owner,updated DESC);
+CREATE INDEX IF NOT EXISTS turn_running ON turns(owner,id) WHERE status='running';
+CREATE INDEX IF NOT EXISTS transient_items ON items(turn) WHERE kind='incomplete_output';
+CREATE TABLE IF NOT EXISTS retired_objects(area TEXT, key TEXT, PRIMARY KEY(area,key));
+CREATE TRIGGER IF NOT EXISTS retire_file AFTER DELETE ON sources WHEN old.hash IS NOT NULL BEGIN
+ INSERT OR IGNORE INTO retired_objects VALUES('files',old.hash); END;
 CREATE INDEX IF NOT EXISTS source_owner ON sources(owner,approved);
 CREATE INDEX IF NOT EXISTS turn_owner ON turns(owner,epoch);
 """
@@ -69,14 +76,34 @@ class Store:
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        (self.root / "files").mkdir(mode=0o700, exist_ok=True)
+        marker = self.root / ".galpi-primary"
+        if marker.is_symlink() or (os.getenv("GALPI_REQUIRE_PRIMARY") == "1" and
+                (self.root / ".galpi").exists() and not marker.is_file()):
+            raise RuntimeError("missing_or_invalid_primary")
+        if marker.exists():
+            from .postgres import Primary
+            self.connections = Primary(json.loads(marker.read_text()))
+        else:
+            self.connections = Local(self.root / "chat.sqlite")
         with self.db() as db:
-            db.executescript(SCHEMA)
-            db.execute("begin immediate")
+            from .objects import root_for
+            from .runs import SCHEMA as RUN_SCHEMA
+            db.executescript(SCHEMA + RUN_SCHEMA)
+            from .navigation import initialize
+            initialize(db)
+            self.objects = root_for(db)
+            self.file_dir = self.objects / "files"
+            if self.objects.resolve() != self.root.resolve() and not all(
+                    (self.objects / area).is_dir() for area in ("files", "drafts")):
+                raise RuntimeError("object_storage_unavailable")
+            for path in (self.file_dir, self.objects / "drafts"):
+                path.mkdir(mode=0o700, exist_ok=True)
             for table, column, default in (
                 ("turns", "workspace", ""),
                 ("memories", "kind", "preference"),
                 ("blocks", "vec_contract", ""),
+                ("blocks", "vec_digest", ""),
+                ("blocks", "vec_plain", ""),
                 ("record_vectors", "contract", ""),
             ):
                 if column not in {
@@ -86,16 +113,16 @@ class Store:
                         f"alter table {table} add column {column} text not null default '{default}'"
                     )
 
-    @contextmanager
+            db.execute("""CREATE INDEX IF NOT EXISTS block_embedding_input ON blocks(vec_digest)
+                         WHERE vec_digest<>'' AND vec IS NOT NULL""")
+
     def db(self):
-        conn = sqlite3.connect(self.root / "chat.sqlite", timeout=10)
-        conn.row_factory = sqlite3.Row
-        conn.execute("pragma secure_delete=ON")
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        return self.connections.connect()
+
+    def file_db(self):
+        if isinstance(self.connections, Local):
+            return self.db()
+        return self.connections.connect(file_lookup=True)
 
     def bind_destination(self, destination):
         with self.db() as db:
@@ -169,11 +196,17 @@ class Store:
             db.execute("DELETE FROM trash_turns WHERE turn=?",(tid,))
 
     def purge_trash(self, stamp=None):
+        from .objects import collect
+        while self._purge_batch(stamp):
+            pass
+        collect(self)
+
+    def _purge_batch(self, stamp):
         cutoff = (now() if stamp is None else stamp) - 7*86400
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             expired = db.execute("""SELECT c.id,c.owner,c.head FROM chats c JOIN chat_trash x ON x.chat=c.id
-                                    WHERE x.deleted<=?""",(cutoff,)).fetchall()
+                                    WHERE x.deleted<=? LIMIT 8""",(cutoff,)).fetchall()
             for c in expired:
                 removed = self.reachable(db,c["owner"],[c["head"]])
                 db.execute("DELETE FROM chats WHERE id=?",(c["id"],))
@@ -185,6 +218,8 @@ class Store:
                     db.execute("DELETE FROM withheld WHERE turn=? AND owner=?",(tid,c["owner"]))
                     db.execute("DELETE FROM record_vectors WHERE owner=? AND (record=? OR record GLOB ?)",
                                (c["owner"],tid,tid+"@*"))
+
+            return len(expired) == 8
 
     @staticmethod
     def matching_heads(db, owner, heads, needle):
@@ -300,9 +335,26 @@ class Store:
     def replay(self, db, owner, head, epoch, provider):
         return self.replay_rows(db, self.admitted(db, owner, head, epoch, provider))
 
-    def prune(self, days):
+    def prune(self, days, *, transient=False):
+        """Only isolated preview data has a business-content TTL."""
+        if days < 1:
+            raise ValueError("positive_retention_required")
         self.purge_trash()
         cutoff = now() - days * 86400
+        with self.db() as db:
+            db.execute("""DELETE FROM items WHERE rowid IN (
+                SELECT i.rowid FROM items i JOIN turns t ON i.turn=t.id
+                WHERE i.kind='incomplete_output' AND t.status<>'running' AND t.created<? LIMIT 256)""",(cutoff,))
+            for kind in ("account-session", "browser", "session"):
+                db.execute("""DELETE FROM settings WHERE name IN (
+                    SELECT name FROM settings WHERE name GLOB ? AND substr(value,33,1)=':'
+                    AND length(value)>33 AND substr(value,34) NOT GLOB '*[^0-9]*'
+                    AND cast(substr(value,34) AS INTEGER)<=? LIMIT 512)""",("work."+kind+".*",now()))
+            if not transient or db.execute("""SELECT 1 FROM sqlite_master WHERE name='galpi_accounts'""").fetchone():
+                return
+        self._expire_preview(cutoff)
+
+    def _expire_preview(self, cutoff):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             for (owner,) in db.execute("select id from users").fetchall():
@@ -340,10 +392,5 @@ class Store:
                     db.executemany(remove, [(i,) for i in ids])
                 if changes:
                     self.invalidate(db, owner)
-        # Serialize file collection with immutable-version creation.
-        with self.db() as db:
-            db.execute("begin immediate")
-            keep = {r[0] for r in db.execute("select hash from sources")}
-            for path in (self.root / "files").iterdir():
-                if path.is_file() and path.name not in keep:
-                    path.unlink()
+        from .objects import collect
+        collect(self)

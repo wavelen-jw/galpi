@@ -1,3 +1,4 @@
+from . import runs
 from .compaction import context_settings
 from .embeddings import EmbeddingError
 import asyncio
@@ -48,27 +49,47 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     provider = provider or Luna()
     store.bind_destination(provider.key.rsplit("/", 1)[0])
     active = {}
+    worker = uid("web")
 
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal worker
+        worker = uid("web")
         days = int(getattr(app.state, "retention_days", os.getenv("CHATNEXT_RETENTION_DAYS", "90")))
         if days < 1:
             raise ValueError("positive_retention_required")
-        store.prune(days)
+        store.prune(days, transient=bool(preview))
 
+        import sqlite3
         async def expire():
             while True:
                 await asyncio.sleep(3600)
-                await asyncio.to_thread(store.prune, days)
+                try:
+                    await asyncio.to_thread(store.prune, days, transient=bool(preview))
+                except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+                    continue
 
+        async def monitor():
+            while True:
+                await asyncio.sleep(2)
+                try:
+                    cancelled = await asyncio.to_thread(runs.heartbeat, store, worker)
+                except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+                    continue
+                for rid in cancelled:
+                    if rid in active:
+                        active[rid][1].cancel()
+
+        runs.heartbeat(store, worker)
         maintenance = asyncio.create_task(expire())
-        with store.db() as db:
-            db.execute("update turns set status='interrupted' where status='running'")
-        yield
-        tasks = [maintenance] + [job for _, job in active.values()]
-        for job in tasks:
-            job.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        watcher = asyncio.create_task(monitor())
+        try:
+            yield
+        finally:
+            tasks = [maintenance, watcher] + [job for _, job in active.values()]
+            for job in tasks:
+                job.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(title="Chat Next", lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None if preview else "/openapi.json")
@@ -191,6 +212,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         try:
             with store.db() as db:
                 status = index_status(db, o)
+            index = getattr(store, "history_index", None)
+            if index and index.recover and status["dimension"]:
+                if index.closed:
+                    return status | {"mode": "error", "error": "embedding_worker_unavailable"}
+                if index.cold_encoder:
+                    return status | {"mode": "lexical", "warming": True}
             if not encoder():
                 status["mode"] = "lexical"
             return status
@@ -202,7 +229,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         with store.db() as db:
             rows = db.execute(
                 "select id,owner,title,head,updated, (select status from turns where id=c.head and owner=c.owner) as head_status "
-                "from active_chats c where owner=? order by updated desc,rowid desc",
+                "from active_chats c where owner=? and (title<>'' or head is not null) order by updated desc,rowid desc",
                 (o,),
             )
             ordered = [dict(r) for r in rows]
@@ -215,13 +242,17 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             return [r for r in ordered if r["id"] in titles or r["head"] in matched]
 
     @app.post("/api/chats")
-    def new(o: Annotated[str, authenticated]):
+    def new(o: Annotated[str, authenticated], document: bool = False):
+        # A document needs an owner-bound recovery key before the first AI turn.
+        # Leave it unlisted until the user actually sends a message.
+        if document and not (direct_chat and hasattr(app.state, "onedit")):
+            raise HTTPException(404, "not_found")
         cid = uid("C")
         with store.db() as db:
             if preview:
                 preview.use(db, f"chats:{o}", 32)
             db.execute(
-                "insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now())
+                "insert into chats values(?,?,?,null,?)", (cid, o, "" if document else "새 대화", now())
             )
         return {"id": cid}
 
@@ -541,11 +572,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             values(?,?,?,?,'running',?,?,?,?,?)""",
                 (rid, o, p.parent, p.text, dump(p.files), epoch, key, now(), workspace),
             )
+            runs.start(db, rid, worker)
             db.execute(
                 "update chats set head=?,title=?,updated=? where id=?",
                 (
                     rid,
-                    conversation_title(p.text) if c["title"] == "새 대화" else c["title"],
+                    conversation_title(p.text) if c["title"] in ("", "새 대화") else c["title"],
                     now(),
                     cid,
                 ),
@@ -554,7 +586,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         index=getattr(store,"history_index",None)
         if common and index:
             for source in p.files:
-                index.submit_file(o,source)
+                index.submit_file(o,source,current=True)
         events = asyncio.Queue()
         listening = True
 
@@ -616,6 +648,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     async def stop(rid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             one(db, "turns", rid, o)
+            db.execute("UPDATE run_leases SET cancelled=1 WHERE turn=?", (rid,))
         if rid in active:
             active[rid][1].cancel()
         return {"ok": True}
@@ -687,10 +720,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
     @app.get("/api/files/{sid}/download")
     def download(sid: str, o: Annotated[str, authenticated]):
-        with store.db() as db:
+        with store.file_db() as db:
             s = one(db, "sources", sid, o)
         return FileResponse(
-            store.root / "files" / s["hash"],
+            store.file_dir / s["hash"],
             filename=s["name"],
             media_type="application/octet-stream",
         )
@@ -714,7 +747,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if not db.execute(
                 "select 1 from sources where hash=?", (s["hash"],)
             ).fetchone():
-                (store.root / "files" / s["hash"]).unlink(missing_ok=True)
+                (store.file_dir / s["hash"]).unlink(missing_ok=True)
         return {"ok": True}
 
     @app.get("/api/memories")
@@ -823,6 +856,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             # It must not discard previous replies, attachment links or the history index.
             if not direct_chat or (m_existing and not personal):
                 invalidate(db, o)
+        if m.confirmed and m.active and (index := getattr(store,"history_index",None)):
+            index.submit_memories(o)
         return {"id": mid}
 
     @app.delete("/api/memories/{mid}")

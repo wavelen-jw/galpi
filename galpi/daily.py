@@ -54,7 +54,7 @@ CREATE TRIGGER IF NOT EXISTS galpi_daily_withdraw AFTER INSERT ON withheld BEGIN
  AND (source=new.turn OR id IN (SELECT memory FROM galpi_memory_basis WHERE turn=new.turn));
 END;
 CREATE TRIGGER IF NOT EXISTS galpi_daily_superseded AFTER UPDATE OF active ON memories
- WHEN old.kind='decision' AND NOT new.active BEGIN
+ WHEN old.kind='decision' AND new.active=0 BEGIN
  DELETE FROM galpi_daily_input WHERE owner=old.owner AND turn=old.source;
  DELETE FROM memories WHERE owner=old.owner AND kind='experience'
  AND id IN (SELECT memory FROM galpi_daily_memory)
@@ -288,9 +288,9 @@ class Daily:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT a.workspace,u.epoch,d.* FROM galpi_daily d JOIN users u ON u.id=d.owner
                 JOIN galpi_accounts a ON d.owner='@account-'||a.workspace
-                WHERE u.personalize=1 AND a.first_login IS NOT NULL AND NOT a.delivering
+                WHERE u.personalize=1 AND a.first_login IS NOT NULL AND a.delivering=0
                 AND d.slot<? AND EXISTS (SELECT 1 FROM galpi_daily_input i JOIN turns t ON t.id=i.turn AND t.owner=i.owner
-                    WHERE i.owner=d.owner AND NOT i.done AND i.ready<? AND t.status<>'trashed')
+                    WHERE i.owner=d.owner AND i.done=0 AND i.ready<? AND t.status<>'trashed')
                 AND NOT EXISTS(SELECT 1 FROM turns WHERE owner=d.owner AND status='running')
                 ORDER BY d.slot,d.owner LIMIT 1""",(boundary,boundary)).fetchone()
             if not row:
@@ -308,7 +308,7 @@ class Daily:
         config = db.execute("""SELECT u.epoch,u.personalize FROM users u JOIN galpi_daily d ON d.owner=u.id
                       JOIN galpi_accounts a ON d.owner='@account-'||a.workspace
                       WHERE u.id=? AND d.generation=? AND d.slot=? AND d.state='running'
-                      AND a.first_login IS NOT NULL AND NOT a.delivering""",
+                      AND a.first_login IS NOT NULL AND a.delivering=0""",
                             (job.owner,job.generation,job.slot)).fetchone()
         if (not config or tuple(config)!=(job.epoch,1) or not job.destination
                 or not shared.options(db,job.owner)["autoMemory"]
@@ -347,6 +347,9 @@ class Daily:
             db.executemany("UPDATE galpi_daily_input SET done=1 WHERE turn=? AND owner=?",[(k,job.owner) for k in ids])
             db.execute("""UPDATE galpi_daily SET added=added+?,merged=merged+?,skipped=skipped+?
                      WHERE owner=?""",(added,merged,skipped,job.owner))
+
+        if (added or merged) and (index := getattr(self.store,"history_index",None)):
+            index.submit_memories(job.owner)
 
     def _finish(self,job,state):
         with self.store.db() as db:

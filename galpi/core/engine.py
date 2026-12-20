@@ -409,6 +409,14 @@ class Run:
         with self.store.db() as db:
             db.execute("begin immediate")
             try:
+                current = db.execute("""SELECT status, cancelled FROM turns LEFT JOIN run_leases
+                        ON run_leases.turn=turns.id WHERE id=? AND owner=?""",(self.turn,self.owner)).fetchone()
+                if not current or current["status"]!="running":
+                    db.rollback()
+                    await self.emit("done",dict(turn=self.turn,status="interrupted"))
+                    return
+                if current["cancelled"]:
+                    self.status="cancelled"
                 self.guard(db)
                 if self.status == "completed":
                     self.commit(db)
@@ -427,6 +435,8 @@ class Run:
         index = getattr(self.store, "history_index", None)
         if index and self.status == "completed" and not self.params.web:
             index.submit(self.owner, self.turn, self.row["epoch"])
+            if getattr(self.access, "changes", None):
+                index.submit_memories(self.owner)
         await self.emit("done", dict(turn=self.turn, status=self.status, error=self.error,
                                      seconds=round(time.monotonic()-self.started, 3), receipts=self.receipts))
 

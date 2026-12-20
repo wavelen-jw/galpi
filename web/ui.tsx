@@ -15,6 +15,7 @@ const paths = {
   pin:"M8 3h8l-1 7 4 4v1H5v-1l4-4-1-7ZM12 15v6",
   clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l4 2",
   personalize:"M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm5 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+  expand:"M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   editor:"M9 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v3M9 4v16m3 1 1-4 6.6-6.6a1.95 1.95 0 0 1 2.8 2.8L16 20Z",
   right:"m9 5 7 7-7 7",
   up:"m6 15 6-6 6 6",
@@ -30,6 +31,7 @@ const paths = {
   report: "M4 4v16h16M9 15v-4m5 4V5m5 10V8",
   book: "M12 6C9 4 6 4 2 4.5v14C6 18 9 18 12 20c3-2 6-2 10-1.5v-14C18 4 15 4 12 6Zm0 0v14",
   external: "M6 18 18 6M7 6h11v11",
+  people:"M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM16 4a3.5 3.5 0 0 1 0 7M18 14a5 5 0 0 1 4 5v1",
   user: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4.5 20c.6-7 14.4-7 15 0",
   mail: "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 7l9 6 9-6",
   logout: "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m6-13 5 5-5 5m5-5H9",
@@ -80,7 +82,7 @@ export function Modal({ title, close, children, variant = "", closeLabel = "ë‹«ê
 }) {
   const el = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const current = el.current!;
     current.showModal();
     current.querySelector<HTMLElement>("[data-initial-focus]")?.focus();

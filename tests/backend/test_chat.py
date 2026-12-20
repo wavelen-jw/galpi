@@ -220,6 +220,8 @@ def test_provider_swap_and_retention(env):
     with s.db() as db:
         db.execute("update turns set created=0")
     s.prune(1)
+    assert c.get("/api/chats/" + cid).json()["turns"]
+    s.prune(1, transient=True)
     assert not c.get("/api/chats/" + cid).json()["turns"]
 
 

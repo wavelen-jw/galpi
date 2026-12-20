@@ -52,7 +52,12 @@ def verify(a, b, c, site, out):
     print("reviewer connected")
     assert not btn(c, "선택 수정").count() and not btn(c, "버전 저장").count()
     title(a, f)
+    if site.team_link.phase >= 2:
+        btn(a, "선택 수정").click()
+        expect(a.locator(".shared-pane footer")).to_contain_text("먼저 선택")
+        title(a, f)
     a.keyboard.type("Alpha", delay=28)
+    expect(a.locator(".shared-pane footer")).not_to_contain_text("먼저 선택")
     find(b, g, "Alpha")
     find(c, h, "Alpha")
     title(b, g)
@@ -69,10 +74,14 @@ def verify(a, b, c, site, out):
     a.screenshot(path=out / "pair.png")
     c.screenshot(path=out / "viewer.png")
     print("three views synchronized")
+    expect(a.locator("#chat-workspace")).to_be_hidden()
+    btn(a, "AI와 대화").click()
+    expect(a.locator("#chat-workspace")).to_be_visible()
+    find(a, f, "Beta")
     btn(a, "온편집 숨기기").click()
     btn(a, "온편집 열기").click()
     find(a, f, "Beta")
-    btn(c, "대화").click()
+    btn(c, "AI와 대화").click()
     btn(c, "온편집 열기").click()
     find(c, h, "Beta")
     print("desktop/mobile hide and resume")
@@ -85,6 +94,12 @@ def verify(a, b, c, site, out):
     print("Undo/Redo preserved peer")
     import sys
 
+    if "--expiry" in sys.argv:
+        from galpi_panel_181 import expiry
+
+        return expiry(a, b, c, f, g, site, out, "--resume" in sys.argv)
+    if "--lost-send" in sys.argv or "--receipts" in sys.argv:
+        return changes(a, b, c, f, g, h, site, out)
     if "--finish-race" in sys.argv:
         return finish_race(a, b, c, g, h, site, out)
     if "--join-only" in sys.argv:
@@ -101,7 +116,9 @@ def verify(a, b, c, site, out):
     a.get_by_role("button", name="구성원", exact=False).click()
     a.get_by_label("이강민 권한").select_option("read")
     expect(b.locator(".shared-pane footer")).to_contain_text("권한 변경", timeout=8500)
-    print("role revoked")
+    expect(btn(b, "버전 저장")).to_have_count(0)
+    expect(b.locator(".shared-pane iframe")).to_have_count(0)
+    print("role revoked, frame and save access removed")
     if site.team_link.phase >= 3:
         saved(a, out, before)
         private_switch(a)
@@ -159,6 +176,120 @@ def changes(a, b, c, f, g, h, site, out):
         assert not btn(b, "적용").count() and not btn(c, "적용").count()
         find(b, g, result, False)
 
+    import sys
+
+    if "--receipts" in sys.argv:
+        from galpi_panel_181 import receipts
+
+        return receipts(a, b, f, g, site, out, propose)
+    if "--lost-send" in sys.argv:
+        import asyncio
+        import httpx
+        from starlette.exceptions import HTTPException
+
+        count = len(recorder.inputs)
+        propose("Alpha", "안건")
+        # A delayed request reaches the relay after the iframe's four-second
+        # deadline. Reconciliation must invalidate it, even after reapproval.
+        http = site.team_link.http
+        late = []
+
+        async def slow_first(req):
+            if req.url.path.endswith("/shared/apply") and not late:
+                await req.body()
+                late.append("delayed")
+                await asyncio.sleep(6)
+                try:
+                    return await http(req)
+                except HTTPException as e:
+                    late.append(e.status_code)
+                    raise
+            return await http(req)
+
+        site.team_link.http = slow_first
+        btn(a, "적용").click()
+        retry = btn(a, "다시 승인하고 적용")
+        expect(retry).to_be_enabled(timeout=19000)
+        assert a.locator(".team-change p").all_text_contents() == ["Alpha", "안건"]
+        find(b, g, "Alpha")
+        find(b, g, "안건", False)
+        assert len(sent) == 1 and len(recorder.inputs) == count + 1
+        a.screenshot(path=out / "renewed.png")
+        retry.click()
+        expect(a.locator(".team-change")).to_have_count(0, timeout=16000)
+        find(b, g, "안건")
+        find(c, h, "안건")
+        for _ in range(100):
+            if len(late) > 1:
+                break
+            a.wait_for_timeout(50)
+        site.team_link.http = http
+        assert late == ["delayed", 409]
+        assert len(sent) == 2 and len(recorder.inputs) == count + 1
+        print("PASS lost send, exact same answer, fresh review and explicit approval")
+
+        # Lose the receipt after a real commit. Simulate delayed visibility on
+        # the read paths, including a temporary outage on the first lookup.
+        post = site.team_link.post
+        writes, lookups = [], []
+
+        async def delayed(path, *args, **kwargs):
+            if path.endswith("/shared/operation"):
+                return httpx.Response(200, json={"status": "unknown"})
+            if path.endswith("/shared/lookup"):
+                lookups.append(1)
+                if len(lookups) == 1:
+                    raise httpx.ReadTimeout("temporary")
+            response = await post(path, *args, **kwargs)
+            if path.endswith("/shared/apply"):
+                assert response.is_success
+                writes.append(1)
+                return httpx.Response(502)
+            return response
+
+        propose("안건", "결재")
+        site.team_link.post = delayed
+        try:
+            btn(a, "적용").click()
+            expect(a.locator(".shared-pane footer")).to_contain_text(
+                "공동 문서에 반영됨", timeout=19000
+            )
+        finally:
+            site.team_link.post = post
+        assert len(writes) == 1 and len(lookups) == 2 and len(sent) == 3
+        find(b, g, "결재")
+        find(c, h, "결재")
+        title(a, f)
+        a.keyboard.press("Control+z")
+        find(b, g, "안건")
+        a.keyboard.press("Control+y")
+        find(b, g, "결재")
+        btn(a, "버전 저장").click()
+        expect(a.locator(".shared-pane footer")).to_contain_text(
+            "v2 저장됨", timeout=18000
+        )
+        a.screenshot(path=out / "saved.png")
+        print(
+            "PASS committed with receipt loss, lookup retry, one write, undo/redo, save"
+        )
+        propose("결재", "취소예정")
+        a.route("**/shared/apply", lambda route: route.abort("failed"), times=1)
+        a.route("**/panel/reconcile", lambda route: route.abort("failed"), times=3)
+        btn(a, "적용").click()
+        expect(btn(a, "결과 확인")).to_be_enabled(timeout=18000)
+        expect(btn(a, "버전 저장")).to_be_disabled()
+        btn(a, "결과 확인").click()
+        expect(retry).to_be_enabled(timeout=18000)
+        btn(a, "취소").click()
+        expect(btn(a, "버전 저장")).to_be_enabled()
+        find(b, g, "결재")
+        find(c, h, "취소예정", False)
+        assert len(sent) == 4 and len(recorder.inputs) == count + 3
+        print(
+            "PASS unresolved while offline, manual recovery, cancellation without resend"
+        )
+        return
+
     propose("Alpha", "취소시험")
     a.screenshot(path=out / "review.png")
     btn(a, "취소").click()
@@ -215,6 +346,10 @@ def changes(a, b, c, f, g, h, site, out):
         # The Link server decides whether the pinned paragraph survived.
         btn(a, "적용").click()
         expect(a.locator(".team-change")).to_have_count(0)
+        if site.team_link.extended and btn(a, "미반영 요청 취소").count():
+            expect(btn(a, "버전 저장")).to_be_disabled()
+            btn(a, "미반영 요청 취소").click()
+            expect(a.locator(".shared-pane footer")).to_contain_text("미반영 확정")
         expect(a.locator(".shared-pane footer")).to_contain_text("다시")
         a.screenshot(path=out / "stale.png")
     else:
@@ -548,11 +683,25 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
             assert release.is_set()
         return response
 
+    import sys
+
+    hosted = "--host-save" in sys.argv
+    requests = []
+    if hosted:
+        a.on(
+            "request", lambda r: requests.append(1) if "action=save" in r.url else None
+        )
+        expect(h.locator("#save")).to_be_hidden()
+        expect(f.locator("#save")).to_be_visible()
+        title(c, h)
+        c.keyboard.press("Control+s")
+        c.wait_for_timeout(350)
+        assert not btn(c, "버전 저장").count()
     site.team_link.post = interrupt
     try:
         a.bring_to_front()
         with a.expect_response(lambda r: "action=save" in r.url) as failed:
-            btn(a, "버전 저장").click()
+            (f.locator("#save") if hosted else btn(a, "버전 저장")).click()
         assert failed.value.status == 503
         expect(a.locator(".shared-pane footer")).to_contain_text("다시")
         a.screenshot(path=out / "save-failed.png")
@@ -560,7 +709,11 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
         with a.expect_response(
             lambda r: "action=save" in r.url, timeout=30000
         ) as saved_n:
-            btn(a, "버전 저장").click()
+            if hosted:
+                title(a, f)
+                a.keyboard.press("Control+s")
+            else:
+                btn(a, "버전 저장").click()
             for _ in range(160):
                 if len(captured) == 2:
                     break
@@ -573,6 +726,11 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
         assert saved_n.value.json()["number"] == 2
         expect(a.locator(".shared-pane footer")).to_contain_text("이후 변경 있음")
         a.screenshot(path=out / "race.png")
+        if hosted:
+            assert len(requests) == 2
+            print(
+                "PASS viewer save hidden, toolbar failed, shortcut v2, exactly 2 requests"
+            )
         print("N saved v2, N+1 retained")
     finally:
         release.set()
@@ -592,14 +750,26 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
 
     library()
     f = enter(a)
-    expect(a.locator(".shared-pane footer")).to_contain_text("이전 수정이 반영")
-    print("server lookup confirmed pending operation after restart")
+    if site.team_link.extended:
+        with site.team_link.store.db() as db:
+            assert not db.execute("SELECT 1 FROM team_unconfirmed").fetchone()
+    else:
+        expect(a.locator(".shared-pane footer")).to_contain_text("이전 수정이 반영")
+    print("no unresolved write after restart")
     for token in ("NYQGamma", "ABCD", "신청대상"):
         find(a, f, token)
     find(a, f, "보류문구", False)
     assert not btn(a, "적용").count()
-    btn(a, "버전 저장").click()
+    if hosted:
+        expect(a.locator(".shared-pane footer")).to_contain_text(
+            "v2 저장됨 · 이후 변경 있음"
+        )
+        f.locator("#save").click()
+    else:
+        btn(a, "버전 저장").click()
     expect(a.locator(".shared-pane footer")).to_contain_text("v3 저장됨")
+    if hosted:
+        assert len(requests) == 3
     a.screenshot(path=out / "resumed.png")
     print("v3 after restart, pending review gone")
     btn(a, "공동편집 나가기").click()
@@ -611,7 +781,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     def download(number, contains):
         row = a.locator(".team-version").filter(has_text="v" + str(number))
         with a.expect_download() as dl:
-            btn(row, "다운로드").click()
+            btn(row, f"v{number} 원본 다운로드").click()
         path = out / f"rich-v{number}.hwpx"
         dl.value.save_as(str(path))
         with zipfile.ZipFile(path) as z:
@@ -629,10 +799,17 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
 
     prior = download(2, False)
     assert prior == captured[1] and prior != download(3, True)
-    btn(a.locator(".team-version").filter(has_text="v2"), "새 버전으로 복원").click()
+    btn(a.locator(".team-version").filter(has_text="v2"), "v2 새 버전으로 복원").click()
     expect(a.get_by_text("저장본 v4", exact=False).first).to_be_visible()
     assert download(4, False) == prior
     a.screenshot(path=out / "restored.png")
+    btn(a, "v2 본문 보기").click()
+    target = a.get_by_label("의견 대상 버전")
+    version = target.input_value()
+    a.get_by_label("검토 의견", exact=True).fill("이전 판본 의견")
+    btn(a, "등록").click()
+    expect(a.get_by_text("이전 판본 의견", exact=True)).to_be_visible()
+    expect(target).to_have_value(version)
     independent = enter(a)
     find(a, independent, "YQGamma")
     find(a, independent, "NYQGamma", False)
@@ -651,6 +828,9 @@ def finish_race(a, b, c, g, h, site, out):
     btn(a, "공유 업무공간").click()
     a.get_by_text("행정혁신팀", exact=True).first.click()
     post = site.team_link.post
+    from galpi_panel_181 import room_row, closed_checks, sync
+
+    old = room_row(site.team_link)
     reached, release = threading.Event(), threading.Event()
 
     async def late_finish(path, *args, **kwargs):
@@ -693,3 +873,5 @@ def finish_race(a, b, c, g, h, site, out):
     print(
         "PASS P3 stale finish 409, explicit save-and-finish retained peer input in v3"
     )
+    if site.team_link.extended:
+        sync(closed_checks(site.team_link, old))

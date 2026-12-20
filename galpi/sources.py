@@ -431,11 +431,13 @@ class Library(Sources):
         for name in live:
             kinds.pop(name)
         results, failed, more = {}, [], []
+        query_cache = {}
         for kind in kinds:
             if check:
                 check()
             # Publish handles only for displayed hits, with no renumbering of older references.
             probe = copy(self)
+            probe.query_cache = query_cache
             probe.refs = self.refs.copy()
             space = 78000 // max(1, len(kinds))
             try:

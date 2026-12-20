@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -14,11 +15,13 @@ from starlette.responses import Response
 from .backend.store import digest, now
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
-from .teams import document, member, require, save, source_row
+from .teams import document, member, original, require, save, source_row
 from .web_access import identify
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 RICH_APP = "07f286e93baa8fdd7d054dfb26e28f7d0866b66c35303184e11a8fa6d0e5e231"
+PUBLIC_180 = "527b9aff07f64ab2f94dc3d6ff575553ef6fed5e9fc533df8a4e9c632454a0f9"
+DEV_181 = "6513194eeb9f05b2944478eeb2f915085c07f1faff3e767c98a182e576bbf163"
 KITS: dict[tuple[str, str], tuple[str, int]] = {
     (
         RICH_APP,
@@ -32,9 +35,26 @@ KITS: dict[tuple[str, str], tuple[str, int]] = {
         "a1b22f39019847ede12830d64e9e3b328621738504ae3744a191a462cd98f5aa",
         "ed669a0bde040cdd3ddf6ac8e43b5269163ecad5cb88478731c5749a94b17963",
     ): ("d8e9a12bf0262b6fd221a941329d4c0037350d8c9b451f31552893bad208f2a0", 1),
+    (
+        DEV_181,
+        "4a516fff0b2ac4c0cb51b0c8b227cef6ff22f4d6ac6330a0d3102b37c85afb2b",
+    ): ("be8db75762133485752d8a7b4ba61dd2773b189e80ea30d7c13817df5f7794e7", 3),
+    (
+        PUBLIC_180,
+        "59f87282a9c80edb1bb928ad165c0f827e2f6863d40d22e8e8e019fb1601bf40",
+    ): ("be8db75762133485752d8a7b4ba61dd2773b189e80ea30d7c13817df5f7794e7", 3),
 }
 ROUTE = re.compile(r"/r/([0-9a-f]{36})/shared/(redeem|preview|apply|operation)")
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS team_live_binding(
+ room TEXT PRIMARY KEY, source TEXT NOT NULL, generation INTEGER NOT NULL, edition INTEGER NOT NULL,
+ saved TEXT, revision INTEGER, head INTEGER, finishing TEXT);
+CREATE TABLE IF NOT EXISTS team_live_approvals(
+ operation TEXT PRIMARY KEY, room TEXT, seat TEXT, identity TEXT, sid TEXT, proposal TEXT,
+ preview TEXT, source TEXT, generation INTEGER, edition INTEGER, outcome TEXT, revision INTEGER);
+CREATE TRIGGER IF NOT EXISTS team_live_cleanup AFTER DELETE ON team_rooms BEGIN
+ DELETE FROM team_live_binding WHERE room=old.room;
+ DELETE FROM team_live_approvals WHERE room=old.room; END;
 CREATE TABLE IF NOT EXISTS team_unconfirmed(
  seat TEXT PRIMARY KEY, edition INTEGER NOT NULL, operation TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS team_drop_unconfirmed AFTER DELETE ON team_seats BEGIN
@@ -46,12 +66,16 @@ CREATE TABLE IF NOT EXISTS team_panels(
 CREATE TRIGGER IF NOT EXISTS team_drop_panel AFTER DELETE ON team_seats BEGIN
  DELETE FROM team_panels WHERE seat=old.id; END;
 """
-PANEL = """SELECT p.*,s.room,s.identity,r.owner_key,r.doc,d.team,m.role,m.account
+PANEL = """SELECT p.*,s.room,s.identity,r.owner_key,r.doc,r.base,d.team,m.role,m.account
  FROM team_panels p JOIN team_seats s ON s.id=p.seat
  JOIN team_rooms r ON r.room=s.room JOIN team_docs d ON d.id=r.doc
  JOIN team_members m ON m.grant_id=s.grant_id AND m.team=d.team
  WHERE m.joined=1 AND p.expires>? """
 EDIT = ("owner", "edit")
+# team_panels.approved used to be a boolean. Legacy 1 may already have
+# reached Link, so never treat it as evidence that a write was not sent.
+WAITING_FOR_APPLY, RELAYED, RETIRED, COMMITTED, REJECTED = 2, 3, 4, 5, 6
+log = logging.getLogger(__name__)
 
 
 def live_text(value, rich=False):
@@ -86,10 +110,9 @@ def active(db, sid, account):
     return row
 
 
-def position(state, room, sha):
-    require(
-        state["room"] == room and state["source"] == sha and not state["closed"], 409
-    )
+def position(state, room, sha, *, closed=False):
+    require(state["room"] == room and state["source"] == sha, 409)
+    require(state["closed"] is closed, 410)
     point = {
         k: state[k] for k in ("source", "generation", "edition", "revision", "head")
     }
@@ -114,18 +137,26 @@ class Panel(Link):
         pin = KITS.get((state["pin"]["app"], inventory))
         if not pin or Path("dist/onedit-live.sha256").read_text().strip() != pin[0]:
             raise ValueError("link_panel_kit_mismatch")
-        self.rich = state["pin"]["app"] == RICH_APP
+        self.rich = state["pin"]["app"] in (RICH_APP, PUBLIC_180, DEV_181)
         app_stamp = Path("dist/onedit-live.app")
         if (self.rich or app_stamp.exists()) and app_stamp.read_text().strip() != state[
             "pin"
         ]["app"]:
             raise ValueError("link_panel_app_mismatch")
+        self.extended = state["pin"]["app"] == DEV_181
+        if (
+            self.extended
+            and json.loads(Path("dist/onedit.json").read_bytes()).get("version")
+            != "1.8.1"
+        ):
+            raise ValueError("link_personal_editor_mismatch")
         self.phase = pin[1]
         super().__init__(site, state["port"], state["token"])
         self.panel = {
             "origin": self.config.editor,
             "phase": self.phase,
             "rich": self.rich,
+            "extended": self.extended,
         }
         with self.store.db() as db:
             db.executescript(SCHEMA)
@@ -147,6 +178,57 @@ class Panel(Link):
             return False
         return True
 
+    async def resolve_receipt(self, row, operation, finalize):
+        with self.store.db() as db:
+            recorded = db.execute(
+                """SELECT * FROM team_live_approvals WHERE room=? AND seat=?
+                  AND identity=? AND edition=? AND generation=? AND operation=?""",
+                (
+                    row["room"],
+                    row["seat"],
+                    row["identity"],
+                    row["edition"],
+                    row["generation"],
+                    operation,
+                ),
+            ).fetchone()
+            require(recorded, 409)
+            if recorded["outcome"]:
+                return dict(status=recorded["outcome"], revision=recorded["revision"])
+        args = dict(
+            userId=row["identity"], operationId=operation, edition=row["edition"]
+        )
+        result = (await self.rpc(row, "lookup", **args)).json()
+        if finalize and result.get("status") == "unknown":
+            status = (await self.rpc(row, "status")).json()
+            if not self.supports(status, "resolve-approval-v1"):
+                return {"status": "unknown"}
+            stamp = {
+                k: recorded[k] for k in ("room", "source", "generation", "edition")
+            }
+            require(all(status.get(k) == v for k, v in stamp.items()), 409)
+            with self.store.db() as db:
+                require(active(db, row["sid"], row["account"])["role"] in EDIT, 403)
+            result = (
+                await self.rpc(
+                    row,
+                    "lookup",
+                    **stamp,
+                    userId=row["identity"],
+                    operationId=operation,
+                    finalize=True,
+                )
+            ).json()
+        outcome = result.get("status")
+        if outcome == "committed":
+            require(type(result.get("revision")) is int, 502)
+            self.finish_relay(row["seat"], operation, COMMITTED, result["revision"])
+        elif outcome == "cancelled" and finalize:
+            self.finish_relay(row["seat"], operation, RETIRED)
+        else:
+            return {"status": "unknown"}
+        return result
+
     async def command(self, team, doc, user, login, action, data):
         try:
             sid = identifier(data["sessionId"])
@@ -154,6 +236,20 @@ class Panel(Link):
                 return await self.join(
                     team, doc, user, login, sid, identifier(data["base"])
                 )
+            if self.extended and action in ("reconcile", "lookup", "finalize"):
+                with self.store.db() as db:
+                    row = active(db, sid, user)
+                    require(
+                        row["login"] == login
+                        and row["team"] == team
+                        and row["doc"] == doc
+                        and row["role"] in EDIT,
+                        403,
+                    )
+                return await self.resolve_receipt(
+                    row, identifier(data["operationId"]), action == "finalize"
+                )
+            require(action != "finalize", 409)
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 row = active(db, sid, user)
@@ -174,6 +270,24 @@ class Panel(Link):
                         row["operation"] and row["operation"] == data["operationId"],
                         409,
                     )
+                    if action == "reconcile":
+                        state = row["approved"]
+                        log.warning("Live edit receipt check, relay state=%s", state)
+                        if state in (WAITING_FOR_APPLY, RETIRED):
+                            # BEGIN IMMEDIATE serializes this with the relay reservation.
+                            # Even a late iframe request cannot use this approval.
+                            db.execute(
+                                """UPDATE team_panels SET approved=?,proposal=NULL,preview=NULL
+                                   WHERE sid=?""",
+                                (RETIRED, sid),
+                            )
+                            return {"status": "not_sent"}
+                        if state in (COMMITTED, REJECTED):
+                            return {
+                                "status": "committed"
+                                if state == COMMITTED
+                                else "rejected"
+                            }
                     if action == "approve":
                         require(
                             row["until"] > ms()
@@ -182,27 +296,62 @@ class Panel(Link):
                             409,
                         )
                         self.answer(db, row)
+                        if self.extended:
+                            sha = source_row(db, doc, row["base"])["hash"]
+                            origin = self.bound(db, row["room"], dict(row, source=sha))
+                            require(
+                                not db.execute(
+                                    "SELECT 1 FROM team_unconfirmed WHERE seat=?",
+                                    (row["seat"],),
+                                ).fetchone(),
+                                409,
+                            )
+                            db.execute(
+                                """INSERT INTO team_live_approvals VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL)""",
+                                (
+                                    row["operation"],
+                                    row["room"],
+                                    row["seat"],
+                                    row["identity"],
+                                    sid,
+                                    row["proposal"],
+                                    row["preview"],
+                                    origin["source"],
+                                    row["generation"],
+                                    row["edition"],
+                                ),
+                            )
+                            db.execute(
+                                "INSERT INTO team_unconfirmed VALUES(?,?,?)",
+                                (row["seat"], row["edition"], row["operation"]),
+                            )
                         db.execute(
-                            "UPDATE team_panels SET approved=1 WHERE sid=?", (sid,)
+                            "UPDATE team_panels SET approved=? WHERE sid=?",
+                            (WAITING_FOR_APPLY, sid),
                         )
             if action == "leave":
                 await self.revoke(row)
                 return {}
             args = dict(userId=row["identity"], operationId=row["operation"])
-            if action == "lookup":
+            if action in ("lookup", "reconcile"):
                 return (
                     await self.rpc(row, "lookup", **args, edition=row["edition"])
                 ).json()
-            approval = (
-                await self.rpc(
-                    row,
-                    "approve",
-                    **args,
-                    sessionId=sid,
-                    proposalId=row["proposal"],
-                    previewDigest=row["preview"],
-                )
-            ).json()
+            try:
+                approval = (
+                    await self.rpc(
+                        row,
+                        "approve",
+                        **args,
+                        sessionId=sid,
+                        proposalId=row["proposal"],
+                        previewDigest=row["preview"],
+                    )
+                ).json()
+            except HTTPException as exc:
+                if self.extended and exc.status_code in (409, 410, 422):
+                    self.finish_relay(row["seat"], row["operation"], REJECTED)
+                raise
             with self.store.db() as db:
                 require(active(db, sid, user)["operation"] == row["operation"], 409)
             return approval
@@ -249,7 +398,22 @@ class Panel(Link):
                 ).fetchone(),
                 409,
             )
-        state = position((await self.rpc(room, "status")).json(), room["room"], sha)
+        status = (await self.rpc(room, "status")).json()
+        state = position(status, room["room"], sha)
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            require(
+                db.execute(
+                    "SELECT 1 FROM team_rooms WHERE doc=? AND room=?",
+                    (doc, room["room"]),
+                ).fetchone(),
+                409,
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO team_live_binding(room,source,generation,edition) VALUES(?,?,?,?)",
+                (room["room"], sha, state["generation"], state["edition"]),
+            )
+            checkpoint = self.bound(db, room["room"], state)
         # Recover only an operation receipt. A fresh admission never inherits a proposal.
         last = None
         with self.store.db() as db:
@@ -267,9 +431,16 @@ class Panel(Link):
                     operationId=previous[0],
                     edition=state["edition"],
                 )
-                if lookup.json().get("status") == "committed":
+                if lookup.json().get("status") == "committed" and (
+                    not self.extended or type(lookup.json().get("revision")) is int
+                ):
                     last = "committed"
-                    self.confirmed(seat["id"], previous[0])
+                    self.finish_relay(
+                        seat["id"],
+                        previous[0],
+                        COMMITTED,
+                        lookup.json().get("revision"),
+                    )
             except (httpx.HTTPError, HTTPException, ValueError, OSError):
                 pass
         role = "editor" if m["role"] in EDIT else "viewer"
@@ -330,6 +501,14 @@ class Panel(Link):
             )
         return dict(
             previousApply=last,
+            previousOperation=previous[0]
+            if self.extended and previous and last == "unknown"
+            else None,
+            canFinalize=self.supports(status, "resolve-approval-v1"),
+            savedPoint=checkpoint["head"] if checkpoint["saved"] == base else None,
+            savedRevision=checkpoint["revision"]
+            if checkpoint["saved"] == base
+            else None,
             ticket=ticket,
             role=role,
             room=room["room"],
@@ -338,8 +517,25 @@ class Panel(Link):
             **{"edition": state["edition"], "linkGeneration": state["generation"]},
         )
 
-    def confirmed(self, seat, operation):
+    def finish_relay(self, seat, operation, state, revision=None):
         with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self.extended:
+                outcome = {
+                    RETIRED: "cancelled",
+                    COMMITTED: "committed",
+                    REJECTED: "rejected",
+                }[state]
+                db.execute(
+                    """UPDATE team_live_approvals SET outcome=?,revision=?
+                    WHERE seat=? AND operation=? AND outcome IS NULL""",
+                    (outcome, revision, seat, operation),
+                )
+            db.execute(
+                """UPDATE team_panels SET approved=?
+                   WHERE seat=? AND operation=? AND approved IN (?,?)""",
+                (state, seat, operation, RELAYED, WAITING_FOR_APPLY),
+            )
             db.execute(
                 "DELETE FROM team_unconfirmed WHERE seat=? AND operation=?",
                 (seat, operation),
@@ -351,56 +547,164 @@ class Panel(Link):
             team, doc, user, base, action, session, generation
         )
 
+    @staticmethod
+    def bound(db, room, point):
+        row = db.execute(
+            "SELECT * FROM team_live_binding WHERE room=?", (room,)
+        ).fetchone()
+        require(
+            row
+            and all(row[k] == point[k] for k in ("source", "generation", "edition")),
+            409,
+        )
+        return row
+
+    def supports(self, status, name):
+        return (
+            self.extended
+            and isinstance(status.get("extensions"), list)
+            and name in status["extensions"]
+        )
+
+    async def recovery(self, team, doc, user, d, state, sha, session, action):
+        require(self.extended, 409)
+        return await self.checkpoint(
+            team, doc, user, d, state, sha, True, session, action
+        )
+
     async def snapshot(self, team, doc, user, d, state, sha, end, session):
+        return await self.checkpoint(team, doc, user, d, state, sha, end, session, None)
+
+    async def checkpoint(self, team, doc, user, d, state, sha, end, session, action):
         room = state["room"]
-        point = position((await self.rpc(state, "status")).json(), room, sha)
+        status = (await self.rpc(state, "status")).json()
+        recovering = action == "recover"
+        reason = status.get("reason")
+        closed = status.get("closed") is True
+        point = position(status, room, sha, closed=closed)
         head = point["head"]
-        with self.store.db() as db:
+
+        def check(db, expected):
             require(identify(db, session) == user, 403)
             member(db, team, user, ("owner",) if end else EDIT)
+            require(
+                document(db, team, doc)["head"] == expected
+                and db.execute(
+                    "SELECT 1 FROM team_rooms WHERE doc=? AND room=? AND reservation=?",
+                    (doc, room, state["reservation"]),
+                ).fetchone(),
+                409,
+            )
+            return self.bound(db, room, point) if self.extended else None
+
+        with self.store.db() as db:
+            binding = check(db, d["head"])
+            if binding and binding["revision"] is not None:
+                require(point["revision"] >= binding["revision"], 409)
             stored = db.execute(
-                "SELECT source FROM team_versions WHERE room=? AND point=?",
-                (room, head),
+                "SELECT source FROM team_versions WHERE room=? AND point=? AND doc=?",
+                (room, head, doc),
             ).fetchone()
+        stamp = {"room": room, **point}
+        if action:
+            require(self.supports(status, "recover-final-v1"), 409)
+            until = status.get("recoverUntil")
+            expires = status.get("expiresAt")
+            allowed = (
+                closed
+                and reason == "expired"
+                and status.get("recoverable") is True
+                and type(until) is int
+                and type(expires) is int
+                and expires <= ms() < until
+            )
+            # A lost finish reply can only close the matching, reread Galpi version.
+            resumed = bool(
+                closed
+                and reason == "recovered"
+                and binding
+                and binding["finishing"] == "recover"
+                and binding["head"] == head
+                and binding["revision"] == point["revision"]
+                and stored
+                and stored[0] == binding["saved"] == d["head"]
+            )
+            if action == "status":
+                return dict(
+                    closed=closed,
+                    expiresAt=expires,
+                    recoverUntil=until,
+                    recoverable=bool(allowed or resumed),
+                    reason=reason,
+                )
+            require(allowed or resumed, 410)
+            stamp["recover"] = True
+        else:
+            require(not closed, 410)
         sid = stored[0] if stored else d["head"]
-        if head and not stored:
-            copy = await self.rpc(state, "export", **point)
+        exported = None
+        if (recovering and not resumed) or (not recovering and head and not stored):
+            copy = await self.rpc(state, "export", **stamp)
+            exported = digest(copy.content)
             expected = {"room": room, "original": 1, **point}
             require(
                 all(copy.headers.get("x-" + k) == str(v) for k, v in expected.items())
                 and copy.headers.get("content-type", "").split(";")[0]
                 == "application/octet-stream"
                 and copy.headers.get("content-length") == str(len(copy.content))
-                and copy.headers.get("x-sha") == digest(copy.content),
+                and copy.headers.get("x-sha") == exported,
                 502,
             )
-            sid = (
-                await asyncio.to_thread(
-                    save,
-                    self.store,
-                    user,
-                    team,
-                    d["name"],
-                    copy.content,
-                    doc,
-                    d["head"],
-                    room=room,
-                    point=head,
-                    login=session,
-                )
-            )["source"]
+            if not stored:
+                sid = (
+                    await asyncio.to_thread(
+                        save,
+                        self.store,
+                        user,
+                        team,
+                        d["name"],
+                        copy.content,
+                        doc,
+                        d["head"],
+                        room=room,
+                        point=head,
+                        login=session,
+                        recovery=recovering,
+                    )
+                )["source"]
         with self.store.db() as db:
-            require(identify(db, session) == user, 403)
-            member(db, team, user, ("owner",) if end else EDIT)
-            require(document(db, team, doc)["head"] == sid, 409)
-            number = source_row(db, doc, sid)["number"]
+            check(db, sid)
+            saved = source_row(db, doc, sid)
+            require(not exported or saved["hash"] == exported, 409)
+        await asyncio.to_thread(original, self.store, saved)
+        if self.extended and end:
+            fresh = (await self.rpc(state, "status")).json()
+            require(position(fresh, room, sha, closed=closed) == point, 409)
+            if recovering:
+                require(
+                    self.supports(fresh, "recover-final-v1")
+                    and fresh.get("reason") == reason
+                    and (resumed or fresh.get("recoverable") is True),
+                    409,
+                )
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            check(db, sid)
+            db.execute(
+                "UPDATE team_live_binding SET saved=?,head=?,revision=?,finishing=? WHERE room=?",
+                (sid, head, point["revision"], "recover" if recovering else None, room),
+            )
         if end:
             require(
-                (await self.rpc(state, "finish", **point)).json()["closed"] is True, 409
+                (await self.rpc(state, "finish", **stamp)).json()["closed"] is True, 409
             )
             with self.store.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                check(db, sid)
                 db.execute("DELETE FROM team_rooms WHERE doc=? AND room=?", (doc, room))
-        return dict(source=sid, number=number, point=head)
+        return dict(
+            source=sid, number=saved["number"], point=head, revision=point["revision"]
+        )
 
     def access(self, req, room):
         browser = digest(req.cookies.get(COOKIE, "").encode())
@@ -455,10 +759,11 @@ class Panel(Link):
             )
         if method in ("preview", "apply"):
             with self.store.db() as db:
+                db.execute("BEGIN IMMEDIATE")
                 row = active(db, grant["sid"], identify(db, grant["session"]))
                 if method == "apply":
                     require(
-                        row["approved"]
+                        row["approved"] == WAITING_FOR_APPLY
                         and row["operation"] == data.get("operationId")
                         and row["proposal"] == data.get("proposalId")
                         and row["until"] > ms(),
@@ -466,13 +771,17 @@ class Panel(Link):
                     )
                     self.answer(db, row)
                     db.execute(
+                        "UPDATE team_panels SET approved=? WHERE sid=?",
+                        (RELAYED, grant["sid"]),
+                    )
+                    db.execute(
                         "INSERT OR REPLACE INTO team_unconfirmed VALUES(?,?,?)",
                         (row["seat"], row["edition"], row["operation"]),
                     )
                 elif "discard" not in data:
                     require(
                         row["turn"]
-                        and not row["operation"]
+                        and (not row["operation"] or row["approved"] == RETIRED)
                         and row["until"] > ms()
                         and isinstance(data.get("before"), str)
                         and digest(data["before"].encode()) == row["original"]
@@ -481,16 +790,52 @@ class Panel(Link):
                         and data["before"].count("\n") == data["after"].count("\n"),
                         409,
                     )
-        response = await self.post(
-            path,
-            token[7:],
-            payload,
-            relay=True,
-            **{"Content-Type": req.headers.get("content-type", "application/json")},
-        )
+        try:
+            response = await self.post(
+                path,
+                token[7:],
+                payload,
+                relay=True,
+                **{"Content-Type": req.headers.get("content-type", "application/json")},
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            # No connection, hence no write. A read/write timeout is ambiguous.
+            if method == "apply" and not self.extended:
+                self.finish_relay(row["seat"], row["operation"], RETIRED)
+            raise
+        if method == "apply":
+            if response.is_success:
+                receipt = response.json()
+                if isinstance(receipt, dict) and receipt.get("status") == "committed":
+                    if not self.extended or type(receipt.get("revision")) is int:
+                        self.finish_relay(
+                            row["seat"],
+                            row["operation"],
+                            COMMITTED,
+                            receipt.get("revision"),
+                        )
+            elif response.status_code in (400, 403, 409, 410, 422):
+                self.finish_relay(row["seat"], row["operation"], REJECTED)
         require(self.access(req, room)["sid"] == grant["sid"], 403)
-        if method == "apply" and (response.is_success or response.status_code == 409):
-            self.confirmed(grant["seat"], data["operationId"])
+        if self.extended and response.is_success and method == "operation":
+            receipt = response.json()
+            if (
+                receipt.get("status") == "committed"
+                and type(receipt.get("revision")) is int
+            ):
+                with self.store.db() as db:
+                    row = active(db, grant["sid"], identify(db, grant["session"]))
+                    pending = db.execute(
+                        "SELECT operation FROM team_unconfirmed WHERE seat=? AND edition=?",
+                        (row["seat"], row["edition"]),
+                    ).fetchone()
+                if pending and pending["operation"] == data.get("operationId"):
+                    self.finish_relay(
+                        row["seat"],
+                        pending["operation"],
+                        COMMITTED,
+                        receipt["revision"],
+                    )
         if response.is_success and method == "preview":
             with self.store.db() as db:
                 if "discard" in data:
@@ -502,13 +847,15 @@ class Panel(Link):
                     # Match the authenticated editor's receipt, not just the later host POST.
                     require(
                         db.execute(
-                            """UPDATE team_panels SET proposal=?,preview=?
-                           WHERE sid=? AND turn=? AND operation IS NULL""",
+                            """UPDATE team_panels SET proposal=?,preview=?,operation=NULL,approved=0
+                           WHERE sid=? AND turn=? AND operation IS ? AND approved IS ?""",
                             (
                                 data["proposalId"],
                                 preview_key(data, self.rich),
                                 grant["sid"],
                                 row["turn"],
+                                row["operation"],
+                                row["approved"],
                             ),
                         ).rowcount,
                         409,

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>모두의 행정AI 소개 · 주요 기능과 폐쇄망 채팅 에이전트 기술 문서</title>
-<meta name="description" content="모두의 행정AI의 대화·검색·한글 문서 편집 기능과 폐쇄망 채팅 에이전트를 위한 참조 구조, 도구 호출 예제, 구축 검증 방법을 살펴봅니다.">
+<title>모두의 행정AI 이용 안내 · 보고서 작성과 한글 공동편집</title>
+<meta name="description" content="자료로 보고서를 만들고, 한글 문서에서 필요한 부분을 고치고, 동료와 실시간으로 공동편집하는 방법을 안내합니다.">
 <style>
 :root{
   color-scheme:light dark;
@@ -40,7 +40,7 @@ header .wrap,footer .wrap{justify-content:space-between;gap:24px}
 header .wrap{min-height:75px}
 .brand{font-size:23px;color:var(--ink);font-weight:750;gap:8px;letter-spacing:-.05em}
 .brand:hover,.enter:hover{text-decoration:none}
-nav{gap:clamp(18px,3vw,40px);font-size:15px;font-weight:550}
+nav{gap:clamp(14px,2.2vw,36px);font-size:15px;font-weight:550}
 nav a{padding:9px 0}
 .enter{background:#5a45c5;color:#fff;gap:13px;padding:10px 18px;font-size:14px;
   border-radius:11px;font-weight:600;line-height:1.6}
@@ -48,6 +48,7 @@ nav a{padding:9px 0}
 .eyebrow{font-size:14px;display:flex;align-items:center;gap:9px;color:var(--purple);font-weight:700;letter-spacing:-.01em}
 .eyebrow::before{content:"";background:#ffad6f;border-radius:2px 2px 0 0;width:10px;height:16px;clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%)}
 .hero{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:5%;padding-block:clamp(46px,6vw,82px)}
+.hero h1{font-size:clamp(36px,4.05vw,54px)}
 .hero .lead{font-size:clamp(16px,1.45vw,19px);max-width:25em;line-height:1.78}
 .hero .caption{margin-top:24px;font-size:14px;color:var(--muted)}
 /* An illustrative change, represented as text in the same reading order on small screens. */
@@ -72,10 +73,14 @@ ins{color:#13634c;background:#dbf6ea;font-weight:650;text-decoration:none;paddin
 section{padding-block:clamp(52px,6vw,78px)}
 #structure{background:var(--quiet);border-block:1px solid var(--line)}
 .intro{font-size:17px;max-width:47em}
-.flow{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:42px;list-style:none;padding:0;margin:34px 0 25px}
+.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;list-style:none;padding:0;margin:34px 0 25px}
 .flow li{position:relative;border:1px solid var(--line);padding:26px 24px 24px;border-radius:18px;background:var(--paper)}
-.flow .model{background:var(--wash);border-color:color-mix(in srgb,var(--purple) 35%,transparent)}
-.flow li:not(:last-child)::after{content:"→";position:absolute;top:calc(50% - 20px);right:-34px;font:24px/40px system-ui;color:var(--muted)}
+.flow a::after{content:"";position:absolute;inset:0;border-radius:18px}
+.flow li:is(:hover,:focus-within){border-color:var(--purple);background:var(--wash)}
+.quick,.side a{display:inline-block;color:var(--purple);font-weight:650;text-decoration:underline}
+.quick{margin-top:18px;padding-block:6px}
+#together{border-bottom:1px solid var(--line)}
+
 .flow svg{width:29px;height:29px;color:var(--purple);fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .flow h3{margin:18px 0 10px}
 .flow p{font-size:15px}
@@ -114,7 +119,7 @@ footer .wrap{padding:28px 0}
 .links{flex-wrap:wrap;gap:12px 24px;font-size:14px}
 .links a{padding:6px 0}
 @media(max-width:1000px){
-  .flow{gap:30px}.flow li{padding:23px 18px}.flow li:not(:last-child)::after{right:-25px;font-size:19px}
+  .flow{gap:30px}.flow li{padding:23px 18px}
   .split{grid-template-columns:31% 1fr;gap:5%}.entries>div{grid-template-columns:130px 1fr}
   .sheet{padding:20px}.sheet small{display:block;line-height:1.5}.demo .spark{width:30px;left:6%}
 }
@@ -126,8 +131,8 @@ footer .wrap{padding:28px 0}
   .demo{width:100%;max-width:550px}.sheet{max-width:94%}.sheet small{display:inline-block}
   .demo .spark{width:36px;left:8%}
   .flow,.split{display:block}.flow{margin:24px 0 16px}
-  .flow li{padding:18px 22px}.flow li+li{margin-top:29px}
-  .flow li:not(:last-child)::after{content:"↓";bottom:-34px;left:24px;right:auto;top:auto}
+  .flow li{padding:18px 22px}.flow li+li{margin-top:14px}
+
   .flow svg{position:absolute;width:22px;height:22px;left:20px;top:19px}
   .flow h3{margin:0 0 8px;padding-left:32px;font-size:18px}
   .flow small{margin-top:7px}.side p{max-width:none}
@@ -238,7 +243,7 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
   .toc a{gap:6px}.toc a::before{font-size:11px}
 }
 @media(max-width:350px){
-  nav{gap:4px}nav a{font-size:12px;letter-spacing:-.04em}
+  .brand{font-size:17px}.enter{gap:4px;padding:8px 10px}nav{gap:4px}nav a{font-size:12px;letter-spacing:-.04em}
   .toc{grid-template-columns:1fr}.blueprint{padding:16px}
 }
 @media print{
@@ -262,27 +267,27 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
   <path fill="#7362DF" d="M36 5.5Q36 4 34.5 4C29 4 24 6 21 9.3V32C25 29 30 28 36 28.5Z"/>
   <path fill="#F2EEFF" d="M19 9.3 20 10.3 21 9.3V32L20 32.8 19 32Z"/>
   <path fill="#FFAC73" d="M26 5.8Q29 4.3 32 4.2V21L29 19 26 22Z"/>
-</svg>모행AI</a>
+</svg>모두의 행정AI</a>
     <nav aria-label="소개 목차">
-      <a href="#structure">작동 구조</a><a href="#features">주요 기능</a><a href="#edit">한글 편집</a><a href="#help">이용 안내</a><a href="#architecture">기술 문서</a>
+      <a href="#structure">빠른 시작</a><a href="#edit">문서 편집</a><a href="#together">공동작업</a><a href="#help">도움말</a><a href="#architecture">기술 문서</a>
     </nav>
-    <a class="enter" href="/">모행AI 열기<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
+    <a class="enter" href="/">서비스 열기<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
   </div>
 </header>
 <main>
   <div class="wrap hero">
     <div>
-      <div class="eyebrow">모두의 행정AI</div>
-      <h1>자료를 찾는 대화에서<br><span>한글 문서 편집까지</span></h1>
-      <p class="lead">모두의 행정AI는 갈피 프로젝트에서 만든 업무용 AI 채팅 서비스입니다. 답변의 근거를 원문에서 확인하고, 바로 옆에서 한글 문서를 열어 필요한 부분을 고칠 수 있습니다.</p>
-      <p class="caption">GPT-6 Luna · Solar Mini 4.5 · 온편집 1.7.0</p>
+      <div class="eyebrow">서비스 이용 안내</div>
+      <h1>보고서 초안부터<br><span>동료와 공동편집까지</span></h1>
+      <p class="lead">회의록을 올려 보고서를 쓰거나, 기존 한글 문서를 바로 여세요. 고칠 문장만 AI에 맡기고 동료와 같은 문서에서 마무리할 수 있습니다.</p>
+      <a class="quick" href="#structure">시작 방법 보기 ↓</a>
     </div>
     <div class="demo">
       <svg class="spark" aria-hidden="true" viewBox="0 0 44 48" fill="none"><path d="M15 7Q15 21 29 22 15 24 15 38 13 24 0 22 13 21 15 7" fill="currentColor"/><path d="M33 1v12m-6-6h12M34 34v8m-4-4h8" stroke="#ed925d" stroke-linecap="round" stroke-width="3"/></svg>
-      <p class="request">날짜와 시간은 그대로 두고<br>장소만 별관으로 바꿔 줘.</p>
+      <p class="request">일시는 그대로 두고<br>장소만 별관 2층으로 바꿔 줘.</p>
       <figure class="sheet">
         <figcaption>한글 문서 · 수정 예시</figcaption>
-        <b>주말 독서 모임 안내</b>
+        <b>시설 안전점검 회의 안내</b>
         <p><small>일시</small>5월 16일 오전 10시</p>
         <p><small>장소</small><del>본관 2층</del> &nbsp;→&nbsp; <ins>별관 2층</ins></p>
       </figure>
@@ -291,114 +296,121 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
   </div>
   <section id="structure">
     <div class="wrap">
-      <div class="eyebrow">작동 구조</div>
-      <h2>질문 하나가 답변이 되기까지</h2>
-      <p class="intro">사용자가 선택한 AI 모델 하나가 질문을 읽고 답합니다. 근거가 더 필요하면 같은 모델이 갈피의 검색 기능으로 자료를 찾고 원문을 확인합니다.</p>
-      <ol class="flow">
+      <div class="eyebrow">빠른 시작</div>
+      <h2>지금 하려는 일을 고르세요</h2>
+      <ul class="flow">
         <li>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 2h11l5 5v15H4zM14 2v6h6M8 12h8m-8 4h6"/></svg>
-          <h3>질문과 맥락</h3>
-          <p>현재 요청을 중심으로 앞선 문답, 참조한 답변, 첨부 자료와 연결한 문서의 내용을 모읍니다.</p>
-          <small>채팅 · 첨부 · 작업본</small>
-        </li>
-        <li class="model">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.3"/><path d="m16 16 5 5M8 11h5m-2.5-2.5v5"/></svg>
-          <h3>모델의 판단과 검색</h3>
-          <p>간단한 질문에는 바로 답합니다. 자료가 필요하면 허용된 범위에서 문서와 대화 기록을 검색하고 필요한 구간을 더 읽습니다.</p>
-          <small>GPT-6 Luna 또는 Solar Mini 4.5</small>
+          <h3><a href="#features">자료로 보고서 쓰기</a></h3>
+          <p><strong>새 대화</strong>에 회의록과 업무자료를 첨부하고 누구에게 어떤 내용을 보고할지 알려 주세요.</p>
+          <small>작성 요청 예시 보기 ↓</small>
         </li>
         <li>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h12v13H8l-5 4zM7 8h4m-4 4h2m5 1 6-6 2 2-6 6-3 1z"/></svg>
-          <h3>확인과 편집</h3>
-          <p>답변의 출처를 열어 사용한 원문을 대조합니다. 문서로 만들거나 수정할 때는 온편집에서 변경할 내용을 먼저 보여 줍니다.</p>
-          <small>답변 · 출처 · HWPX</small>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 4H4v16h16v-9M9 15l1-4 9-9 3 3-9 9zM17 4l3 3"/></svg>
+          <h3><a href="#edit">한글 문서 편집하기</a></h3>
+          <p>빈 문서는 <strong>새 한글 문서</strong>에서, 기존 파일은 <strong>업무공간</strong>에서 여세요. 채팅을 먼저 할 필요가 없습니다.</p>
+          <small>부분 수정과 저장 방법 보기 ↓</small>
         </li>
-      </ol>
-      <details>
-        <summary>문서 검색은 어떻게 작동하나요?</summary>
-        <p>갈피는 문서를 문단과 표 단위로 나누고 원문 위치와 판본을 기록합니다. HWP·HWPX에서는 표의 행과 열, 셀 병합 정보도 함께 읽습니다.</p>
-        <p>검색어가 일치하는 곳을 찾는 키워드 검색과 뜻이 가까운 대목을 찾는 의미 검색을 결합합니다. 예를 들어 ‘참여 인원’을 물었을 때 ‘신청자 수’라고 적힌 자료도 찾을 수 있습니다. 의미 검색에는 Nemotron 3 Embed 1B를 사용합니다. 두 표현이 실제로 같은 대상을 뜻하는지는 원문에서 확인해야 합니다.</p>
-        <p>문서, 대화 기록, 확인한 기억은 각각 검색할 수 있는 자료원입니다. 새 자료원도 같은 검색 방식에 연결할 수 있도록 설계했습니다. 개인 드라이브나 메일까지 자동으로 읽지는 않습니다.</p>
-      </details>
-      <details>
-        <summary>대화가 길어지면 어떤 내용을 참고하나요?</summary>
-        <p>갈피는 사용자 요청과 AI 답변을 구분하고, 파일을 첨부한 시점과 출처를 함께 관리합니다. 모델이 한 번에 읽을 수 있는 분량 안에서 최근 문답, 사용자가 참조한 답변과 그 근거를 우선 담습니다.</p>
-        <p>일부 내용을 줄여 전달할 때는 원문 위치를 남깁니다. 필요한 경우 모델이 그 위치에서 이전 답변이나 문서의 다음 구간을 이어 읽을 수 있습니다. 사용자가 직접 고친 작업본은 온편집에서 연결해야 최신 내용이 반영됩니다.</p>
-      </details>
+        <li>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 5 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8m2 3q4 1 4 6"/></svg>
+          <h3><a href="#together">동료와 함께 쓰기</a></h3>
+          <p><strong>공동작업</strong>에서 공유 공간을 만들고 동료를 초대하세요. 같은 한글 문서에 함께 쓰거나 검토 의견을 남길 수 있습니다.</p>
+          <small>초대와 공동편집 방법 보기 ↓</small>
+        </li>
+      </ul>
     </div>
   </section>
   <section class="wrap split" id="features">
     <div class="side">
-      <div class="eyebrow">주요 기능</div>
-      <h2>근거를 확인하고<br>대화를 이어 가세요</h2>
-      <p>파일명이 기억나지 않아도 찾고 싶은 내용과 업무를 말해 보세요.</p>
+      <div class="eyebrow">보고서 작성</div>
+      <h2>회의록 한 장으로<br>보고서 시작하기</h2>
+      <p>입력창의 <strong>스킬</strong>을 자동으로 두면 AI가 필요한 작성법을 찾아봅니다. 형식이 정해져 있다면 직접 선택하세요.</p>
     </div>
-    <dl class="entries">
-      <div><dt>여러 자료 비교</dt><dd>HWP, HWPX, PDF, DOCX 등 여러 파일을 한꺼번에 첨부할 수 있습니다. “두 계획에서 일정이 달라진 부분만 표로 정리해 줘”처럼 요청해 보세요.</dd></div>
-      <div><dt>원문과 출처</dt><dd>답변에 표시된 출처 번호를 누르면 근거를 확인할 수 있습니다. 문서가 길면 일부만 먼저 전달되고, 모델이 필요한 구간을 추가로 읽을 수 있습니다. 출처가 있어도 해석이나 수치는 원문과 대조하세요.</dd></div>
-      <div><dt>이전 답변 수정</dt><dd>고치고 싶은 답변에서 <strong>답변 참조</strong>를 누르고 바꿀 부분을 말하세요. 이전 질문을 수정해 새 대화로 이어 가면 원래 대화도 남습니다.</dd></div>
-      <div><dt>대화 검색과 기억</dt><dd>업무명을 알려 주면 새 대화에서도 관련 문답, 첨부 자료와 판본, 사용자가 정정한 내용을 함께 찾습니다. <strong>내 대화 → 개인화</strong>에서 담당 업무와 진행 상황, 선호와 결정의 근거를 확인하고 수정·삭제할 수 있습니다. 업무별 작성 방식은 관련된 요청에만 참고합니다.</dd></div>
-    </dl>
+    <ol class="steps">
+      <li><h3>자료와 보고 목적을 함께 알려 주세요</h3>
+        <p>새 대화에 회의록과 점검표를 첨부하세요. 이미 올린 자료라면 업무 이름과 찾고 싶은 내용을 말해 보세요.</p>
+        <p class="example">“국장님께 보고할 시설 안전점검 계획을 써 줘. 시급한 곳부터 정리하고, 담당 부서와 완료 예정일은 표로 만들어 줘.”</p></li>
+      <li><h3>수치와 일정은 근거에서 확인하세요</h3>
+        <p>답변 아래 <strong>근거 출처</strong>를 펼치면 사용한 자료의 해당 부분을 볼 수 있습니다. 빠진 구간이 표시되면 파일이나 표를 지정해 다시 확인하세요.</p>
+        <p class="example">“회의록과 점검표의 완료일이 다른 항목을 찾아 줘. 어느 날짜가 확정됐는지 알 수 없으면 두 날짜를 모두 보여 줘.”</p></li>
+      <li><h3>같은 자료로 다른 문서도 작성하세요</h3>
+        <p>기획보고서에서 이어서 주민에게 알릴 <strong>보도자료</strong>, 기관장의 <strong>말씀자료</strong>, 현장 방문 <strong>행사계획</strong>을 요청할 수 있습니다.</p>
+        <p class="example">“주민이 언제부터 어떤 시설을 다시 이용할 수 있는지 중심으로 보도자료를 써 줘.”</p></li>
+    </ol>
   </section>
   <section class="wrap split" id="edit">
     <div class="side">
       <div class="eyebrow">한글 문서 편집</div>
-      <h2>채팅에서 묻고<br>온편집에서 고치기</h2>
-      <p>채팅과 편집기를 오가며 초안을 만들거나 기존 문서의 일부를 수정할 수 있습니다.</p>
+      <h2>고칠 부분만<br>선택하세요</h2>
+      <p>온편집에서 직접 쓰다가 <strong>AI와 대화</strong>를 누르면 같은 문서를 보면서 질문할 수 있습니다.</p>
+    </div>
+    <dl class="entries">
+      <div><dt>문서 열기</dt><dd><strong>업무공간</strong>에 HWP·HWPX 파일을 끌어 놓고 <strong>온편집에서 열기</strong>를 누르세요. 채팅에서 만든 초안은 답변 아래 <strong>한글 문서로 열기</strong>로 이어서 편집합니다.</dd></div>
+      <div><dt>직접 고친 내용 반영</dt><dd><strong>작업본과 대화</strong>를 누르면 아직 저장하지 않은 내용도 질문에 활용할 수 있습니다. 예를 들어 “지금 표의 일정과 본문에서 날짜가 다른 곳을 찾아 줘”라고 요청하세요.</dd></div>
+      <div><dt>선택한 문장 수정</dt><dd>편집기에서 문장을 선택하고 <strong>선택한 글로 대화</strong>를 누르세요. “신청 기간은 그대로 두고 두 문장으로 줄여 줘”처럼 요청한 뒤 수정안을 확인하고 <strong>선택 부분에 적용</strong>을 누릅니다. 표에서는 한 셀 안의 글을 선택하세요.</dd></div>
+      <div><dt>저장과 다운로드</dt><dd><strong>저장</strong>을 누르고 파일명을 입력하면 업무공간에서 다시 열 수 있습니다. HWP 원본은 유지됩니다. <strong>문서 작업 → HWPX 다운로드</strong>는 기기에 사본만 받습니다.</dd></div>
+      <div><dt>버전 비교와 복원</dt><dd>업무공간에서 문서의 버전 목록을 열고 두 버전의 본문을 비교하세요. 확정한 버전을 표시할 수 있고, 이전 내용을 복원하면 새 버전으로 추가됩니다.</dd></div>
+    </dl>
+  </section>
+  <section class="wrap split" id="together">
+    <div class="side">
+      <div class="eyebrow">공동작업</div>
+      <h2>한 문서에서<br>함께 마무리하세요</h2>
+      <p>여럿이 같은 파일을 고칠 때는 <strong>공동편집</strong>을, 부서별로 이미 작성한 파일을 모을 때는 <a href="#weekly">주간업무보고 취합</a>을 이용하세요.</p>
     </div>
     <ol class="steps">
-      <li><h3>문서를 열거나 새로 만듭니다</h3>
-        <p><strong>한글 문서</strong>에서 첨부한 HWP·HWPX를 열거나 <strong>대화로 문서 작성</strong>을 선택하세요. 이미 받은 답변은 <strong>한글 문서로 열기</strong>를 눌러 편집기에 바로 띄울 수 있습니다.</p></li>
-      <li><h3>현재 작업본이나 선택한 글을 연결합니다</h3>
-        <p><strong>작업본과 대화</strong>를 누르면 저장하기 전에 직접 고친 내용도 참조할 수 있습니다. 특정 부분만 바꿀 때는 편집기에서 글을 선택하고 <strong>선택한 글로 대화</strong>를 누르세요.</p>
-        <p class="example">“선택한 문단을 두 문장으로 줄여 줘. 신청 기간과 담당 부서는 그대로 남겨 줘.”</p></li>
-      <li><h3>미리보기에서 검토한 뒤 적용합니다</h3>
-        <p>수정 전후를 확인한 뒤 <strong>선택 부분에 적용</strong>을 누르세요. 선택 후 원문이 바뀌면 다시 선택해야 합니다. 복잡한 표나 서식을 유지하기 어려운 부분은 직접 편집해야 할 수 있습니다.</p></li>
-      <li><h3>저장하거나 HWPX로 내려받습니다</h3>
-        <p><strong>저장</strong>을 누르면 내 자료에 새 판본이 남습니다. HWP 원본은 유지됩니다. 기기에 파일을 받으려면 <strong>문서 작업</strong>에서 <strong>HWPX 다운로드</strong>를 선택하세요. 다운로드만 하면 내 자료에는 저장되지 않습니다.</p></li>
+      <li><h3>공유 공간에 동료를 초대하세요</h3>
+        <p><strong>공동작업 → 새 공유 공간</strong>에서 팀 이름을 정하세요. <strong>구성원 · 초대</strong>에서 동료의 가입 이메일과 역할을 지정합니다. 동료는 서비스 안에서 초대를 수락합니다. 초대 메일은 따로 발송되지 않습니다.</p></li>
+      <li><h3>함께 쓸 문서를 정하세요</h3>
+        <p><strong>새 공동 문서</strong>로 시작하거나 개인 문서에서 <strong>팀에 공유</strong>를 누르세요. 선택한 버전의 사본만 팀에 올라갑니다. 개인 파일을 나중에 고쳐도 공유 사본은 바뀌지 않습니다.</p></li>
+      <li><h3>동료와 문장을 고치고 검토하세요</h3>
+        <p>관리자와 편집자는 같은 HWPX의 <strong>공동편집</strong>을 누릅니다. AI가 필요하면 문장을 선택하고 <strong>선택 수정</strong>으로 요청하세요. 수정안은 요청자만 검토하며 <strong>적용</strong>한 내용이 동료에게 보입니다. 검토자는 저장본에 의견을 남길 수 있습니다.</p></li>
+      <li><h3>팀에 남길 버전을 저장하세요</h3>
+        <p>동료의 입력은 실시간으로 보입니다. <strong>버전 저장</strong>을 눌러 그 시점의 파일을 이력에 남기세요. 모두 동기화를 마치면 관리자가 <strong>저장 후 종료</strong>를 누릅니다.</p></li>
     </ol>
   </section>
   <section class="wrap split" id="help">
-    <div class="side"><div class="eyebrow">이용 안내</div><h2>시작하기 전에</h2></div>
+    <div class="side"><div class="eyebrow">자주 묻는 질문</div><h2>이어서 일할 때</h2></div>
     <div class="faq">
-      <details open><summary>누가 대화와 자료를 볼 수 있나요?</summary>
-        <p>이 소개 페이지는 공개되어 있습니다. 대화·자료·기억과 섹션은 개인 계정에 연결됩니다. 섹션은 대화 목록을 정리하는 용도로만 쓰입니다. 가입한 브라우저에서는 자동 로그인됩니다. 다른 기기나 브라우저에서는 이메일과 발급 비밀번호로 작업을 이어갈 수 있습니다. 로그아웃하거나 쿠키를 지우면 다시 로그인해야 합니다. 보관된 평가 대화는 별도 열람 코드로 보호합니다.</p></details>
-      <details><summary>처음 가입할 때 기존 작업을 가져오려면 어떻게 하나요?</summary>
-        <p>이전 작업이 있는 브라우저에서 회원가입을 선택하고 이름과 이메일, 기존 접속 코드를 입력하세요. 본인의 자료가 맞으면 ‘이 브라우저의 기존 작업 연결’을 선택하세요. 발급된 비밀번호는 한 번만 표시되므로 안전한 곳에 보관하세요. 공용 기기에서는 사용 후 꼭 로그아웃하세요.</p></details>
-      <details><summary>모델을 바꾸면 이전 자료도 쓸 수 있나요?</summary>
-        <p>새로 올린 자료와 대화는 두 모델이 공유합니다. 통합 전에 사용한 자료는 원래 쓰던 모델에서만 참조합니다. 두 공급자 모두에게 전송해도 되는 경우에만 <strong>내 대화 → 내 자료 → 두 모델에서 함께 사용</strong>을 선택하세요. 사용을 차단한 파일은 제외됩니다.</p></details>
-      <details><summary>다른 기기에서 문서와 대화를 어떻게 이어가나요?</summary>
-        <p>같은 계정으로 로그인하고 작업하던 대화를 여세요. 온편집에서 수정했다면 임시 저장이 끝난 뒤 기기를 바꾸세요. 저장 전 임시본과 내 자료에 직접 저장한 판본은 구분됩니다. <strong>내 대화 → 개인화</strong>에서 기억의 근거를 확인하거나 자동 기억을 끌 수 있습니다.</p></details>
-      <details><summary>비밀번호를 잊어버리면 어떻게 하나요?</summary>
-        <p>가입한 브라우저에서 <strong>내 대화 → 개인화 → 계정 복구</strong>를 열어 일회용 복구 코드를 미리 발급하고 안전하게 보관하세요. 복구하면 기존 비밀번호와 다른 기기의 로그인이 해제됩니다.</p></details>
-      <details><summary>두 모델과 공개 웹 검색은 어떻게 이용하나요?</summary>
-        <p>입력창에서 GPT-6 Luna 또는 Solar Mini 4.5를 선택할 수 있습니다. 공개 웹 검색은 GPT-6 Luna에서 첨부나 개인 자료가 섞이지 않은 새 질문에 사용할 수 있습니다. Solar Mini에서는 저장한 자료와 대화를 검색할 수 있습니다.</p></details>
-      <details><summary>파일과 대화는 어디에 전달되나요?</summary>
-        <p>전송하면 질문과 대화 맥락, 첨부 및 검색으로 확인한 자료가 선택한 모델의 공급자에 전달될 수 있습니다. GPT-6 Luna는 OpenAI, Solar Mini는 Upstage를 이용합니다. 외부 전송이 허용된 자료만 사용하세요. <strong>내 대화 → 내 자료</strong>에서 파일별 사용을 차단하거나 삭제할 수 있습니다.</p></details>
-      <details><summary>모든 자료를 빠짐없이 확인하나요?</summary>
-        <p>문서에서 글을 추출하기 어렵거나 대화가 길면 일부가 빠질 수 있습니다. 첨부 상태와 답변의 출처를 확인하세요. 중요한 조건은 문서의 판본이나 대상 문단을 지정해 다시 물어보고, 제출 전에는 숫자·날짜·역할을 직접 확인하세요.</p></details>
+      <details id="weekly" open><summary>여러 부서의 주간업무보고를 한 파일로 합치려면요?</summary>
+        <p><strong>스킬 → 주간업무보고 취합</strong>에서 HWPX 제출본을 2개 이상 추가하고 순서와 서식을 확인하세요. 원문을 순서대로 이어 붙이며 첫 장 요약은 선택할 수 있습니다. 그림·쪽 번호·머리말이 있는 파일은 취합이 제한될 수 있습니다.</p></details>
+      <details><summary>저장 전에 창을 닫았다면 어디에서 찾나요?</summary>
+        <p>개인 문서의 임시 저장이 끝났다면 같은 계정으로 로그인하고 <strong>업무공간 → 내 파일 전체 → 저장하지 않은 문서</strong>를 여세요. 내용을 확인한 뒤 <strong>승인하고 복원</strong>을 누르세요. 정식 파일로 남기려면 복원 후 저장하세요.</p></details>
+      <details><summary>새 대화에서 지난 업무를 이어갈 수 있나요?</summary>
+        <p>“지난 시설 점검 계획에서 확정한 일정은 유지하고 오늘 회의에서 바뀐 내용만 반영해 줘”처럼 요청하세요. AI가 접근 가능한 대화와 자료를 검색할 수 있습니다. <strong>섹션</strong>은 목록 정리용입니다. 사용한 버전은 답변의 근거와 대조하세요.</p></details>
+      <details><summary>AI가 기억한 내용을 고치거나 지우려면요?</summary>
+        <p>왼쪽 아래 계정 메뉴에서 <strong>개인화</strong>를 여세요. 기억의 근거를 확인하고 정정·삭제하거나 자동 기억을 끌 수 있습니다. 자동 기억을 켜면 반복해서 요청한 작성 방식과 업무별 결정 등을 정리합니다.</p></details>
+      <details><summary>모델을 바꾸면 자료를 다시 올려야 하나요?</summary>
+        <p>입력창에서 Solar Mini 4.5와 GPT-6 Luna를 전환할 수 있습니다. 허용된 계정에는 Inkling 2 Small도 표시됩니다. 같은 계정에서 사용이 허용된 대화와 파일은 이어서 쓸 수 있습니다. 이전에 모델별로 저장한 자료는 원래의 사용 설정을 따릅니다.</p></details>
+      <details><summary>웹 검색은 언제 사용하나요?</summary>
+        <p>GPT-6 Luna는 대화 도중에도 필요에 따라 웹을 검색할 수 있습니다. 기관 설치 환경에서는 관리자가 연결한 검색 서비스와 모델 설정에 따라 사용 범위가 달라집니다.</p></details>
+      <details><summary>개인 자료와 팀 자료는 어디까지 공유되나요?</summary>
+        <p>팀에 공유해도 개인 대화와 기억은 동료에게 공개되지 않습니다. 공유 공간에 참여한 구성원은 이전 저장본과 검토 의견도 볼 수 있습니다. 초대 전에 공유 범위를 확인하세요.</p>
+        <p>공개 웹에서 AI에 요청하면 질문과 대화 맥락, 첨부·검색 자료 일부가 선택한 모델의 외부 공급자에게 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요.</p></details>
+      <details><summary>다른 기기에서도 로그인할 수 있나요?</summary>
+        <p>이메일 가입 시 발급받은 비밀번호를 안전하게 보관하세요. 다른 기기에서는 같은 이메일과 비밀번호로 로그인하면 됩니다. 공용 기기에서는 작업을 마친 뒤 로그아웃하세요.</p></details>
     </div>
   </section>
   <section class="guide" id="architecture" aria-labelledby="guide-title">
     <div class="wrap">
-      <div class="eyebrow">기술 문서 · 갈피 1.7 기본 구조</div>
+      <div class="eyebrow">기술 문서 · 갈피와 온편집 1.8.0</div>
       <div class="guide-head">
         <h2 id="guide-title">폐쇄망 채팅 에이전트 참조 구조</h2>
-        <a class="save-guide" href="/about/?download=html" download="galpi-1.7-guide.html">
+        <a class="save-guide" href="/about/?download=html" download="galpi-guide.html">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
           HTML로 저장
         </a>
       </div>
-      <p class="intro">갈피는 한 모델이 질문에 답하고 필요할 때 원문을 더 읽는 구조입니다. 어떤 자료를 읽을 수 있는지는 서버가 정하고, 실제 문서 변경은 사용자가 승인합니다.</p>
+      <p class="intro">갈피는 사용자와 문서의 권한, 대화 기록, 저장한 버전을 관리합니다. 온편집은 문서 편집과 동기화를 담당합니다. 직접 작성할 때는 모델을 호출하지 않으며, AI에 요청하면 선택한 모델이 필요한 자료를 찾아 답합니다.</p>
       <figure class="blueprint" aria-labelledby="diagram-title">
         <figcaption id="diagram-title">현재 구현 · 요청과 결과가 오가는 경로</figcaption>
         <div class="bus">
-          <div class="node"><strong>채팅 화면</strong><span>질문 · 파일 · 선택한 문장<br>답변 표시와 출처 확인</span></div>
+          <div class="node"><strong>갈피 웹 화면</strong><span>질문 · 파일 · 선택한 문장<br>답변 표시와 출처 확인</span></div>
           <div class="node core"><strong>갈피 실행부</strong><span>권한 확인 · 입력 구성<br>도구 실행과 결과 전달</span></div>
-          <div class="node"><strong>선택한 주 모델</strong><span>답변 생성 · 도구 요청<br>GPT-6 Luna 또는 Solar Mini</span></div>
+          <div class="node"><strong>선택한 주 모델</strong><span>답변 생성 · 도구 요청<br>Solar Mini · GPT-6 Luna · Inkling</span></div>
         </div>
         <div class="ports">
-          <div><b>대화와 자료 저장</b><span>대화 분기, 문서 판본, 원문 위치, 확인한 기억을 관리합니다.</span></div>
+          <div><b>대화와 자료 저장</b><span>대화 기록, 문서 판본, 원문 위치, 개인 기억을 관리합니다.</span></div>
           <div><b>읽기 전용 검색</b><span>자료원별로 허용된 근거를 찾아 모델이 다시 읽을 참조를 줍니다.</span></div>
           <div><b>온편집 연동</b><span>현재 작업본을 읽고 수정안을 미리 보여 준 뒤 승인된 변경을 적용합니다.</span></div>
         </div>
@@ -422,7 +434,7 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
             <ol>
               <li><strong>범위를 정합니다.</strong> 서버가 세션에서 사용자와 작업공간을 확인합니다. 대화 분기, 전송 목적지, 과거 대화와 개인화 설정에 따라 사용할 수 있는 자료원과 도구를 정합니다.</li>
               <li><strong>입력을 만듭니다.</strong> 대화 원문, 참조한 답변, 연결된 자료와 현재 질문을 순서대로 구성합니다. 파일과 검색 결과는 출처가 있는 자료로 구분하고, 현재 요청을 마지막 사용자 메시지에 둡니다.</li>
-              <li><strong>같은 모델로 이어갑니다.</strong> 모델이 바로 답하면 생성은 한 번입니다. 도구를 요청하면 실행부가 이름·인자·권한을 확인하고, 결과를 원래 호출 ID와 연결해 같은 모델에 돌려줍니다. 도구를 사용할 수 있는 차례는 최대 네 번이며 남은 시간과 토큰에 따라 일찍 마칩니다.</li>
+              <li><strong>같은 모델로 이어갑니다.</strong> 모델이 바로 답하면 생성은 한 번입니다. 도구를 요청하면 실행부가 이름·인자·권한을 확인하고, 결과를 원래 호출 ID와 연결해 같은 모델에 돌려줍니다. 기획보고서를 새로 작성하거나 전체를 보강할 때는 같은 모델이 초안을 쓴 뒤 구성과 서식을 정리합니다. 부분 수정은 지정한 원문과 요청 범위를 우선합니다.</li>
               <li><strong>본문과 실행 상태를 구분합니다.</strong> 생성 중인 본문을 화면에 보내고 최종 결과와 근거를 저장합니다. 사용자가 취소했거나 도구 호출 뒤 최종 본문이 없으면 정상 답변으로 처리하지 않습니다.</li>
             </ol>
             <p class="callout"><strong>흐름 예시</strong>　“지난 안내문에서 장소만 변경해 줘”라는 요청에는 자료를 찾는 단계와 문서를 바꾸는 단계가 있습니다. 검색 결과로 일시와 장소를 확인해도 편집 중인 문서가 어느 판본인지는 별도로 확인해야 합니다.</p>
@@ -432,12 +444,12 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
             <h3><span>02</span>대화와 입력 예산</h3>
             <p>서버에는 다시 열 수 있는 원문을 보관하고, 각 요청에는 모델이 이번에 읽을 부분을 구성합니다. 다음 세 가지를 따로 관리하면 긴 대화에서 사용자가 고친 조건과 모델이 예전에 제안한 내용을 구분할 수 있습니다.</p>
             <dl class="spec">
-              <div><dt>대화 기록</dt><dd>턴과 부모 턴, 사용자 발화, 모델 답변, 그때의 첨부와 인용, 완료 상태를 연결합니다. 이전 질문을 고쳐 분기하면 새 대화는 해당 지점까지의 경로를 따릅니다.</dd></div>
+              <div><dt>대화 기록</dt><dd>턴과 부모 턴, 사용자 발화, 모델 답변, 그때의 첨부와 인용, 완료 상태를 연결합니다. 섹션을 옮겨도 검색과 자료 사용 범위는 바뀌지 않습니다.</dd></div>
               <div><dt>자료와 기억</dt><dd>문서 원본과 판본별 블록, 원문 위치, 사용 권한을 관리합니다. 다른 대화의 답변은 당시 발화자로 표시하고, 사용자가 확인한 기억은 적용 범위를 함께 확인합니다.</dd></div>
               <div><dt>실행 기록</dt><dd>모델별 호출 항목과 도구 결과는 사용자에게 보이는 대화 원문과 구분합니다. 공급자나 권한 범위가 달라지면 해당 조건에 묶인 내부 상태를 그대로 재사용하지 않습니다.</dd></div>
             </dl>
             <h4>이전 결정을 어떻게 추적하는가</h4>
-            <p>과거 문답을 조회하면 같은 분기에서 이어진 문답의 주소를 최대 네 단계까지 연결합니다. 명시적으로 정정 표시가 있는 턴은 구분합니다. 경로가 갈려 다음 턴을 하나로 정할 수 없으면 연결을 멈춥니다. “당시 계획을 보여 줘”와 “지금 기준으로 고쳐 줘”에서 어느 판본을 쓸지는 현재 요청을 읽은 모델이 판단합니다.</p>
+            <p>과거 문답과 후속 변경은 원문 참조를 따라 확인합니다. 명시적으로 정정 표시가 있는 턴은 구분합니다. 경로가 갈려 다음 턴을 하나로 정할 수 없으면 연결을 멈춥니다. “당시 계획을 보여 줘”와 “지금 기준으로 고쳐 줘”에서 어느 판본을 쓸지는 현재 요청을 읽은 모델이 판단합니다.</p>
             <h4>얼마나 전달할 것인가</h4>
             <p>먼저 모델의 컨텍스트 한도와 이번 턴의 잔여량 중 작은 값을 택합니다. 출력과 도구 결과를 받을 공간을 남기고 시스템 지침, 도구 규격, 대화와 자료가 들어갈 수 있는지 계산합니다. 정확한 계수 기능을 쓸 수 없을 때는 보수적인 상한을 씁니다.</p>
             <p>갈피의 초기 첨부 본문 예산은 메시지당 <strong>160,000바이트</strong>입니다. 같은 메시지의 파일이 이 예산을 나눠 씁니다. 여유가 생기면 줄였던 문답과 인용 근거, 적게 전달된 파일의 원문을 보충합니다. 이 수치는 파일 개수나 저장 가능한 원본 크기를 뜻하지 않습니다.</p>
@@ -449,7 +461,7 @@ nav a[href="#architecture"]{font-weight:700;color:var(--purple)}
             <p>첨부 파일은 원본을 보존하고 문단·표 등 검색할 수 있는 단위로 나눕니다. HWP·HWPX는 Python 파서가 표의 행·열과 병합 범위를 추출합니다. 검색 결과와 다시 읽은 원문이 같은 위치를 가리키도록 문서와 판본, 블록 번호를 함께 유지합니다.</p>
             <h4>문서 검색의 두 경로</h4>
             <p>SQLite FTS5의 세 글자 단위 색인으로 명칭과 문구를 찾고, Nemotron 3 Embed 1B로 의미가 가까운 후보를 찾습니다. 두 후보 목록에서 각 블록의 순위에 따라 점수를 더합니다. 첫 순위를 0으로 두면 경로별 기여도는 <code>1 / (20 + 순위)</code>입니다. 이 값은 후보를 찾기 위한 순위 점수입니다.</p>
-            <p>완료된 대화의 임베딩은 백그라운드에서 준비합니다. 의미 검색이 제한 시간을 넘기면 키워드 검색으로 전환해 그 상태를 결과에 표시합니다. 개별 자료원의 장애와 실제 검색 결과가 없는 경우를 구분합니다.</p>
+            <p>첨부 원문과 키워드 검색은 의미 검색 준비를 기다리지 않고 사용할 수 있습니다. 문서와 완료된 대화의 임베딩은 백그라운드에서 준비합니다. 의미 검색이 제한 시간을 넘기면 키워드 검색으로 전환해 그 상태를 결과에 표시합니다. 개별 자료원의 장애와 실제 검색 결과가 없는 경우를 구분합니다.</p>
             <dl class="spec">
               <div><dt><code>search</code></dt><dd>질의 하나로 허용된 자료원을 함께 검색합니다. 자료원별 일치 구간과 사용할 수 없는 자료원을 구분해 돌려줍니다.</dd></div>
               <div><dt><code>search_in</code></dt><dd>문서·대화·기억 등 한 자료원에서 찾습니다. <code>source</code>에 정확한 대상을 주거나, 해당 자료원 전체를 허용할 때 JSON <code>null</code>을 사용합니다. <code>outline</code>으로 문서의 구획과 판본을 확인할 수 있습니다.</dd></div>
@@ -492,7 +504,7 @@ related(scope, key)  → Iterable[str]</code></pre>
           <article class="part" id="working-copy">
             <h3><span>05</span>문서 수정과 저장</h3>
             <p>저장 자료를 검색할 때는 파서가 추출한 원문을 씁니다. 실제 편집 위치와 최신 문안은 온편집에서 열린 작업본을 기준으로 확인합니다. 저장 전에 사용자가 직접 바꾼 문장도 이 경로에서 읽습니다.</p>
-            <h4>“장소만 별관으로 바꿔 줘”를 처리하는 과정</h4>
+            <h4>개인 문서에서 “장소만 별관으로 바꿔 줘”를 처리하는 과정</h4>
             <ol>
               <li><strong>작업본 연결.</strong> <code>listTargets</code>로 본문과 셀의 문단 목록을 가져와 이번 요청에서만 쓰는 번호를 붙입니다. 사용자가 직접 선택했다면 채팅으로 초점이 옮겨가기 전에 <code>captureSelection</code>으로 고정하고 <code>readSelection</code>으로 읽습니다.</li>
               <li><strong>수정안 작성.</strong> 작업본 목록에서 장소 문단이 <code>F2</code>라면 모델은 아래와 같이 원문을 확인하고 그 문단의 새 문안을 제안할 수 있습니다. 검색한 안내문의 <code>S4</code>와 편집할 문단의 <code>F2</code>는 서로 다른 참조입니다.</li>
@@ -505,13 +517,16 @@ related(scope, key)  → Iterable[str]</code></pre>
               <li><strong>저장 확인.</strong> <code>exportDocument</code>의 HWPX 크기와 SHA-256을 확인하고 저장 기준 판본이 일치할 때 새 판본을 기록합니다. 저장이 성공해야 <code>acknowledgeSave</code>를 호출합니다. 다운로드만 한 경우에는 <code>releaseExport</code>로 내보내기 핸들을 해제합니다.</li>
             </ol>
             <p class="micro">모델에는 대상 번호와 문안만 맡깁니다. 문서 내부 좌표, 판본 변경, 승인 증명은 호스트와 편집기가 관리합니다. 처리 도중 응답이 끊기면 작업 결과를 먼저 확인해 같은 내용을 이중 적용하지 않도록 합니다.</p>
+            <h4>공동 문서의 동기화와 버전 저장</h4>
+            <p>갈피는 공유 공간의 구성원과 역할을 확인하고 온편집 Link 서버에 참여를 요청합니다. 편집기는 실시간 변경을 동기화하며 갈피는 사용자가 버전 저장을 요청한 시점의 HWPX를 팀 이력에 남깁니다. 종료 전에 동료가 새로 입력했다면 최신 상태를 다시 저장해야 합니다.</p>
+            <p>선택 수정은 승인할 때 대상이 여전히 유효한지 확인합니다. 응답이 끊겼다면 같은 작업의 처리 결과를 먼저 조회합니다. 반영 여부를 확인할 수 없는 작업을 자동으로 다시 적용하지 않습니다.</p>
             <a class="toc-return" href="#technical-contents">기술 문서 목차로 ↑</a>
           </article>
           <article class="part" id="offline">
             <h3><span>06</span>폐쇄망 전환 설계</h3>
             <p>기관 내부에서 운용할 때는 인증, 추론, 임베딩, 검색, 저장, 문서 편집이 모두 내부 자원만으로 동작하도록 구성합니다. 아래는 갈피를 참조해 새 환경을 설계할 때의 권장안입니다.</p>
             <dl class="spec">
-              <div><dt>접속과 권한</dt><dd>기관 인증으로 사용자와 소속을 확인하고 자료별 열람·편집 권한을 연결합니다. 자료함과 과거 대화의 권한이 바뀌면 검색, 원문 조회, 인용 열기, 다운로드에서 모두 재확인합니다.</dd></div>
+              <div><dt>접속과 권한</dt><dd>기관 인증으로 사용자와 소속을 확인하고 자료별 열람·편집 권한을 연결합니다. 업무공간과 과거 대화의 권한이 바뀌면 검색, 원문 조회, 인용 열기, 다운로드에서 모두 재확인합니다.</dd></div>
               <div><dt>모델 연결</dt><dd>웹서비스가 사용하는 OpenAI Responses와 Upstage Chat Completions 어댑터 자리에 내부 추론 서버용 어댑터를 연결합니다. 모델별 입력 길이, 출력 여유, 스트리밍, 도구 호출 ID와 결과 연결, 취소와 종료 사유를 시험합니다. 미지원 기능은 표시하고 외부 모델로 자동 전환하지 않습니다.</dd></div>
               <div><dt>검색과 색인</dt><dd>임베딩 가중치와 토크나이저를 검증해 반입하고 로컬에서 로드합니다. 갈피의 Nemotron 구성은 2,048차원, 입력 512토큰입니다. 질의와 본문에 각각 <code>query: </code>와 <code>passage: </code>를 붙입니다. 모델이나 전처리를 바꾸면 색인을 분리하고 동일한 질의로 다시 검증합니다.</dd></div>
               <div><dt>문서와 편집기</dt><dd>원본, 판본, 검색용 블록과 권한 정보를 함께 백업합니다. 호스트 SDK와 편집기 런타임은 같은 배포판으로 고정합니다. 글꼴·편집기 자산도 내부에서 제공하고 허용한 호스트와 편집기 사이에서만 메시지를 교환합니다.</dd></div>
@@ -538,7 +553,7 @@ cancel(request_id) → 실행 중단</code></pre>
               <div><dt>외부망 차단</dt><dd>외부 통신을 막고 빈 캐시에서 시작합니다. 로그인부터 첨부, 추론, 검색, 문서 저장까지 내부에서 완료되고 외부 요청 시도가 없는지 확인합니다.</dd></div>
               <div><dt>권한 변경</dt><dd>두 사용자의 동명 파일을 등록합니다. 한쪽 자료가 다른 쪽 결과에 나타나지 않는지 확인하고, 발급된 참조를 철회한 뒤 재조회와 다운로드가 차단되는지 봅니다.</dd></div>
               <div><dt>장문과 판본</dt><dd>제목이 같은 구판과 신판을 두고 구판을 지정합니다. 여러 번 이어 읽어도 판본이 같고 블록이 중복되거나 빠지지 않는지, 표의 수치와 단위를 함께 찾는지 확인합니다.</dd></div>
-              <div><dt>대화와 기억</dt><dd>모델이 제안한 수치를 사용자가 정정하고 다른 대화로 분기합니다. 현재 지시, 과거 시점의 값, 채택되지 않은 제안이 뒤섞이지 않는지 확인합니다.</dd></div>
+              <div><dt>대화와 기억</dt><dd>모델이 제안한 수치를 사용자가 정정하고 새 대화에서 같은 업무를 요청합니다. 현재 지시, 과거 시점의 값, 채택되지 않은 제안이 뒤섞이지 않는지 확인합니다.</dd></div>
               <div><dt>편집과 복구</dt><dd>미리보기 후 직접 편집하고 이전 제안을 적용해 봅니다. 낡은 제안은 거부되고, 새로 승인한 부분만 바뀌며 실행 취소와 저장·재열기 후에도 다른 영역이 유지되어야 합니다.</dd></div>
               <div><dt>장애 처리</dt><dd>검색 시간 초과, 잘못된 참조, 취소, 본문 없는 종료, 저장 응답 유실을 각각 재현합니다. 오류가 정상 완료로 표시되거나 도구 작업이 중복되지 않는지 확인합니다.</dd></div>
             </dl>
@@ -551,14 +566,9 @@ cancel(request_id) → 실행 중단</code></pre>
     </div>
   </section>
 </main>
-        </div>
-      </div>
-    </div>
-  </section>
-</main>
 <footer><div class="wrap">
   <div class="links"><a href="/">모두의 행정AI 홈</a><a href="/model-assessment/">모델 종합평가</a></div>
-  <a href="#structure">작동 구조로 돌아가기 ↑</a>
+  <a href="#structure">빠른 시작으로 돌아가기 ↑</a>
 </div></footer>
 </body>
 </html>

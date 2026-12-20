@@ -12,6 +12,12 @@ CREATE TABLE IF NOT EXISTS galpi_desk(
  slot TEXT PRIMARY KEY, owner TEXT NOT NULL, chat TEXT NOT NULL, source TEXT, base TEXT, turn TEXT,
  name TEXT NOT NULL, touched INTEGER NOT NULL, head TEXT, write_id TEXT, sha TEXT, content BLOB,
  CHECK ((head IS NULL) = (content IS NULL)));
+CREATE INDEX IF NOT EXISTS draft_digest ON galpi_desk(sha);
+CREATE TRIGGER IF NOT EXISTS draft_removed AFTER DELETE ON galpi_desk WHEN old.sha IS NOT NULL BEGIN
+ INSERT OR IGNORE INTO retired_objects VALUES ('drafts',old.sha); END;
+CREATE TRIGGER IF NOT EXISTS draft_replaced AFTER UPDATE OF sha ON galpi_desk
+ WHEN old.sha IS NOT NULL AND new.sha IS NOT old.sha BEGIN
+ INSERT OR IGNORE INTO retired_objects VALUES ('drafts',old.sha); END;
 CREATE INDEX IF NOT EXISTS galpi_resume ON galpi_desk(owner,chat,touched DESC);
 CREATE INDEX IF NOT EXISTS galpi_base ON galpi_desk(owner,base);
 CREATE TRIGGER IF NOT EXISTS galpi_drop_desk AFTER DELETE ON chats BEGIN
@@ -34,6 +40,21 @@ def _lock(db):
         db.execute('BEGIN IMMEDIATE')
 
 
+def workspace_drafts(db, owner):
+    if not isinstance(owner, Member):
+        return []
+    # No bytes or handles. Download still requires the matching session,
+    # working copy, revision and current access to the original.
+    return [dict(row) for row in db.execute("""
+        SELECT d.chat,d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
+               s.version AS edition FROM galpi_desk d
+        JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner
+        LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
+        WHERE d.owner=? AND d.head IS NOT NULL AND c.head IS NULL AND c.title=''
+          AND (d.source IS NULL OR s.id IS NOT NULL)
+        ORDER BY d.touched DESC,d.rowid DESC""", (owner,))]
+
+
 def list_work(db, owner, chat):
     if not isinstance(owner, Member):
         return []
@@ -48,7 +69,7 @@ def list_work(db, owner, chat):
 
 def _found(db, s, slot):
     check(isinstance(s.owner, Member))
-    return db.execute("""SELECT slot,head,name,source,base,turn,write_id,sha,length(content) AS size
+    return db.execute("""SELECT slot,head,name,source,base,turn,write_id,sha,CASE typeof(content) WHEN 'integer' THEN content ELSE length(content) END AS size
                  FROM galpi_desk WHERE slot=? AND owner=? AND chat=?""",
                       (ident(slot), s.owner, s.chat)).fetchone()
 
@@ -147,8 +168,14 @@ def download(db, s, data):
     restore_check(db, s, doc)
     row=db.execute("SELECT content FROM galpi_desk WHERE slot=? AND owner=? AND head=?",
                    (doc['slot'], s.owner, doc['head'])).fetchone()
-    _check(row and digest(row[0])==doc['file']['sha256'])
-    return Response(row[0], media_type="application/octet-stream",
+    from ..backend.objects import draft_bytes
+    _check(row)
+    try:
+        raw = draft_bytes(db, row[0], doc['file']['sha256'])
+    except (ValueError, OSError):
+        _check(False)
+        raise
+    return Response(raw, media_type="application/octet-stream",
                     headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
 
 
@@ -169,7 +196,9 @@ def write(bridge, owner, data, raw):
     value=digest(raw)
     check(type(data["byteLength"]) is int and len(raw)==data["byteLength"]
           and value==sha(data['sha256']) and _hwpx(raw), 'editor_export',422)
-    with bridge.store.db() as db:
+    from ..backend.objects import object_path, staged
+    path = object_path(bridge.store.objects, 'drafts', value)
+    with staged(path, raw) as publish, bridge.store.db() as db:
         _lock(db)
         s=bridge.get(db, data['sessionId'], owner)
         s.same(data['binding'])
@@ -184,12 +213,14 @@ def write(bridge, owner, data, raw):
         check(s.released == s.current, 'editor_export', 409)
         _base(db,s,doc)
         _other(db,s,doc)
+        publish()
         new=uid("checkpoint")
         changed=db.execute("""UPDATE galpi_desk SET content=?,sha=?,head=?,write_id=?,touched=?
                    WHERE slot=? AND owner=? AND chat=? AND head IS ?""",
-                   (raw,value,new,nonce,ms(),row["slot"],owner,s.chat,data['ifMatch']))
+                   (len(raw),value,new,nonce,ms(),row["slot"],owner,s.chat,data['ifMatch']))
         _check(changed.rowcount==1)
-        db.commit()
+        if not getattr(bridge,'distributed',False):
+            db.commit()
         doc['head']=new
         s.released=None
         return dict(version=new, sha256=value, writeId=nonce)

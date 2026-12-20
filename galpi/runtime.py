@@ -9,6 +9,7 @@ from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
 from galpi.core.solar import ProviderProblem
 from galpi.backend.compaction import policy
+from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
@@ -77,6 +78,7 @@ class Access(tools.Access):
         super().__init__(*args, **kwargs)
         self.changes = []
         self.known_reads = {}
+        self.embedding_failed = False
         self.pending_read = None
         self.live_connection = None
         self.live_reads = set()
@@ -272,8 +274,12 @@ class Access(tools.Access):
                 return await self._read(name, args, True, min(DENSE_SEARCH_SECONDS, left-LEXICAL_SEARCH_SECONDS))
             except TimeoutError:
                 self.dense = False
+            except EmbeddingError:
+                self.dense = False
+                self.embedding_failed = True
         value = await self._read(name, args, False, min(LEXICAL_SEARCH_SECONDS, self.until-time.monotonic()))
-        return dict(search_mode="lexical_only_after_timeout", results=value)
+        mode = "lexical_only_after_embedding_error" if self.embedding_failed else "lexical_only_after_timeout"
+        return dict(search_mode=mode, results=value)
 
 
 class MediaCountError(ValueError):
@@ -685,6 +691,9 @@ class Run(engine.Run):
                     raise PermissionError("source_changed") from None
 
     def commit(self, db):
+        if self.form and self.form["mode"]=="working" and self.status=="completed" and hasattr(db,"before_commit"):
+            from .onedit.transient import working_result
+            working_result(db,self.form["_session"])
         if getattr(self.store,"common",False) and self.receipts and (
                 not self.evidence.personal or not self.evidence.history or not self.store.auto_memory
                 or self.params.web or self.access.public_only or not self.store.auto_tools

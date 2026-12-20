@@ -266,12 +266,16 @@ class Policy:
         self.config, self.store = config, store
         self.release,self.assets=config.assets()
         self.sessions: dict[str, Session] = {}
+        self.distributed=hasattr(getattr(store,"connections",None),"marker")
+        self.models=None
 
     def suspend(self):
         """Keep only stable, authenticated working-copy bindings across a clean stop."""
         from ..shared import Member
         from . import checkpoints
 
+        if self.distributed:
+            return
         self.prune()
         entries=[]
         with self.store.db() as db:
@@ -300,6 +304,9 @@ class Policy:
         from ..shared import Member
         from . import checkpoints
 
+        self.models=models
+        if self.distributed:
+            return
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT value FROM settings WHERE name=?',(RESTART_KEY,)).fetchone()
@@ -354,6 +361,11 @@ class Policy:
             s.permissions = (*SCOPES,FORM_SCOPE)
             s.cell_ranges = self.config.supports_cell_ranges(release)
             s.layout_review = self.config.supports_layout_review(release)
+        if self.distributed:
+            from .transient import track
+            db._write()
+            db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms(),))
+            track(self,db,s)
         self.sessions[s.sid]=s
         from ..shared import Member
         return dict(sessionId=s.sid,sessionProof=token,ticket=ticket,release=self.release,
@@ -362,13 +374,21 @@ class Policy:
 
     def get(self, db, sid, owner):
         self.prune()
-        s=self.sessions.get(ident(sid))
+        if self.distributed:
+            from .transient import load
+            s=load(self,db,ident(sid))
+        else:
+            s=self.sessions.get(ident(sid))
         if s is None or s.owner != owner:
             raise HTTPException(403, 'editor_session')
         validate_access(db,s)
         return s
 
     def has_asset_grant(self, cookie):
+        if self.distributed:
+            from .transient import asset
+            with self.store.db() as db:
+                return asset(self,db,cookie)
         self.prune()
         with self.store.db() as db:
             for s in self.sessions.values():
@@ -382,6 +402,9 @@ class Policy:
         return False
 
     def admit(self, ticket, cookie):
+        if self.distributed:
+            from .transient import admit
+            return admit(self,ticket,cookie)
         self.prune()
         s=next((s for s in self.sessions.values() if matches(ticket,s.ticket)),None)
         if s is None:
@@ -398,12 +421,19 @@ class Policy:
             if not isinstance(data, dict):
                 return False
             self.prune()
-            s=self.sessions.get(ident(data.get('sessionId')))
-            if s is None:
+            sid=ident(data.get('sessionId'))
+            if not self.distributed and sid not in self.sessions:
                 return False
-            check(matches(cookie,s.cookie) and matches(data.get('sessionProof'),s.proof)
-                  and all(data.get(k)==v for k,v in WIRE.items()) and data.get('origin')==self.config.host)
             with self.store.db() as db:
+                if self.distributed:
+                    from .transient import load
+                    s=load(self,db,sid)
+                else:
+                    s=self.sessions.get(sid)
+                if s is None:
+                    return False
+                check(matches(cookie,s.cookie) and matches(data.get('sessionProof'),s.proof)
+                    and all(data.get(k)==v for k,v in WIRE.items()) and data.get('origin')==self.config.host)
                 validate_access(db,s)
                 s.decide(db,data)
             return True

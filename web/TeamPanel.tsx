@@ -1,3 +1,4 @@
+import {useHostSave} from "./useHostSave";
 import {useLayoutEffect,useRef} from "react";
 import type {OneditHostClient,State,Proposal,Approval,Capabilities} from "onedit-live-sdk";
 import {request, type TeamClient, type PanelTarget} from "./Teams";
@@ -11,10 +12,11 @@ type Live = {
   peers:{actor:string;name:string;cursor:boolean}[];
 };
 type Admission = Pick<Live,"role"|"room"|"edition"> & {
+  canFinalize?:boolean; previousOperation?:string; savedPoint?:number; savedRevision?:number;
   previousApply?:"committed"|"unknown";
   generation:string;linkGeneration:number;ticket:string;sessionProof:string;
 };
-type Change = {proposal:Proposal;operationId:string};
+type Change = {proposal:Proposal;operationId:string;turn:string;renewed:boolean};
 const labels = {connecting:"연결 중",online:"동기화됨",reconnecting:"재연결 중",revoked:"권한 변경",ended:"공동편집 종료",restored:"버전 변경",error:"연결 끊김"};
 const staleMessage="문서 또는 선택이 바뀌었습니다. 최신 원문을 다시 선택해 주세요.";
 function checkText(text:string,rich:boolean,original?:string){
@@ -47,6 +49,14 @@ export class SharedEditor {
   private loaded=false;
   private admission?:Pick<Admission,"room"|"role"|"generation"|"edition"|"linkGeneration">;
   private version:string;
+  private checkpoint?:{point:number;revision:number;number:number};
+  get versionStatus(){
+    const saved=this.checkpoint, live=this.live;
+    if(!live||this.ended||!this.target.extended)return "";
+    if(!saved)return "기준 v"+this.target.doc.number;
+    const changed=live.pending||live.head!==saved.point||live.revision!==saved.revision;
+    return "v"+saved.number+" 저장됨"+(changed?" · 이후 변경 있음":"");
+  }
   private head?:number;
   private stale=false;
   live?:Live;
@@ -54,12 +64,15 @@ export class SharedEditor {
   closing=false;
   error="";
   notice="";
+  selectionHint=false;
   canEdit=false;
   rich=false;
   canSave=false;
+  canFinalize=false;
+  previousOperation?:string;
   pin?:Pin;
   review?:Change;
-  unknown?:string;
+  unknown?:{pin:Pin;review:Change};
   constructor(readonly target:PanelTarget,private access:TeamClient,private redraw:()=>void){
     this.path="/"+target.team+"/docs/"+target.doc.id;
     this.version=target.doc.head;
@@ -89,6 +102,7 @@ export class SharedEditor {
       this.error="공동 작업본이 바뀌었습니다. 창을 닫고 다시 열어 주세요.";
       this.client?.close();
     }else{
+      if(state.hasSelection||v.pending||v.revision!==this.live?.revision||v.status!=="online")this.selectionHint=false;
       if(v.head!==this.live?.head||v.status!=="online")this.notice="";
       this.live=v;
       if(this.ended){
@@ -104,9 +118,12 @@ export class SharedEditor {
   }
   private async job(fn:()=>Promise<void>){
     if(this.busy||this.closing)return;
-    this.busy=true;this.error="";this.notice="";this.redraw();
+    this.busy=true;this.error="";this.notice="";this.selectionHint=false;this.redraw();
     try{await fn();}
-    catch(e){this.error=detail(e,this.rich);}
+    catch(e){
+      if((e as {code?:string})?.code==="NO_SELECTION")this.selectionHint=true;
+      else this.error=detail(e,this.rich);
+    }
     finally{this.busy=false;if(!this.closing)this.redraw();}
   }
   async connect(frame:HTMLIFrameElement){
@@ -119,6 +136,10 @@ export class SharedEditor {
       const {ticket,sessionProof,...info}:Admission=await this.rpc("join",{base:this.version});
       this.joined=true;
       this.admission=info;
+      if(info.savedPoint!=null&&info.savedRevision!=null)
+        this.checkpoint={point:info.savedPoint,revision:info.savedRevision,number:this.target.doc.number};
+      this.canFinalize=!!info.canFinalize;
+      this.previousOperation=info.previousOperation;
       if(this.closing)return this.release();
       const res=await fetch(origin+"/link/open",{method:"POST",credentials:"include",redirect:"error",body:new URLSearchParams({ticket})});
       if(!res.ok)throw Error("공동편집에 입장할 수 없습니다. 다시 열어 주세요.");
@@ -164,7 +185,7 @@ export class SharedEditor {
     return true;
   }
   async save(){
-    if(!this.ready||!this.canSave||!this.admission)return;
+    if(!this.ready||!this.canSave||!this.admission||this.unknown||this.previousOperation)return;
     await this.job(async()=>{
       const result=await request(this.access,this.path+"/live?base="+this.version+"&action=save&generation="+this.admission!.generation,"POST")
         .catch(async error=>{
@@ -173,12 +194,14 @@ export class SharedEditor {
           const row=current?.docs?.[0];
           if(row && row.generation===this.admission?.generation && row.head!==this.version){
             this.version=row.head;
+            this.checkpoint=undefined;
             throw Error("이미 v"+row.number+"까지 저장됐습니다. 이후 편집을 남기려면 버전 저장을 다시 누르세요.",{cause:error});
           }
           throw error;
         });
       this.version=result.source;
-      this.notice="v"+result.number+" 저장됨"+(this.live?.head===result.point?"":" · 이후 변경 있음");
+      this.checkpoint={number:result.number,point:result.point,revision:result.revision};
+      if(!this.target.extended)this.notice="v"+result.number+" 저장됨"+(this.live?.head===result.point?"":" · 이후 변경 있음");
     });
   }
   async clear(){
@@ -191,12 +214,13 @@ export class SharedEditor {
   }
   async capture(focus:()=>void){
     const client=this.client;
-    if(!this.canEdit||!client||!this.ready||this.unknown)return;
+    if(!this.canEdit||!client||!this.ready||this.unknown||this.previousOperation)return;
     await this.job(async()=>{
       if(this.pin)await this.clear();
       const state=await client.request("getState",{});
       this.update(state);
       if(!this.ready || state.composition)throw Error("입력과 동기화가 끝난 뒤 다시 선택해 주세요.");
+      if(state.hasSelection===false){this.selectionHint=true;return;}
       const head=this.live!.head;
       const snapshot=await client.request("captureSelection",{includeCellInfo:true},{binding:state.binding});
       try{
@@ -220,34 +244,79 @@ export class SharedEditor {
     return {mode:"edit" as const,panel:this.sessionId,snapshot,text:read.text,transfer:true as const,adjacent};
   }
   async propose(pin:Pin,turn:string,replacement:string){
-    const client=this.client;
-    if(!client||pin!==this.pin)return;
+    if(!this.client||pin!==this.pin)return;
+    await this.job(()=>this.preview(pin,turn,replacement,false));
+  }
+  private async preview(pin:Pin,turn:string,replacement:string,renewed:boolean){
+    const client=this.client!;
+    const {snapshotId,targetId,binding}=pin.snapshot;
+    if(this.invalid)throw Error("공동 문서가 변경됐습니다. 최신 원문을 다시 선택해 주세요.");
+    checkText(replacement,this.rich,pin.read.text);
+    const proposal=await client.request("previewEdits",{snapshotId,targetId,replacement},{binding});
+    try{
+      if(proposal.before!==pin.read.text||proposal.after!==replacement||this.invalid)throw Error("최신 원문과 수정안을 다시 확인해 주세요.");
+      const {operationId}=await this.rpc("review",{turn,proposal});
+      if(this.ended||this.closing||pin!==this.pin)throw Error(staleMessage);
+      this.review={operationId,proposal,turn,renewed};
+    }catch(e){
+      await client.request("discardProposal",{proposalId:proposal.proposalId},{binding}).catch(()=>{});
+      throw e;
+    }
+  }
+  private async reconcile(operationId:string){
+    const op=await this.client!.request("getOperation",{operationId}).catch(()=>undefined);
+    if(op&&("code" in op?op.code==="ALREADY_COMMITTED"&&op.receipt.ok:
+      op.operationId===operationId&&op.status==="committed"))return "committed";
+    // Retire only a write that has never crossed the Galpi relay. Never retry apply.
+    for(const delay of [0,450,1200]){
+      if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+      if(this.closing||this.ended)break;
+      const result=await this.rpc("reconcile",{operationId}).catch(()=>null);
+      if(result?.status==="committed")return "committed";
+      if(result?.status==="not_sent")return "not_sent";
+      if(result?.status==="rejected")return "rejected";
+    }
+    return "unknown";
+  }
+  private async recover(pin:Pin,review:Change){
+    const status=await this.reconcile(review.operationId);
+    if(status==="unknown"){
+      this.unknown={pin,review};
+      this.review=undefined;
+      this.pin=undefined;
+      throw Error("반영 여부가 확인되지 않았습니다. 잠시 후 결과를 확인해 주세요.");
+    }
+    this.unknown=undefined;
+    if(status==="committed"){
+      this.notice="공동 문서에 반영됨";
+      return;
+    }
+    if(status==="rejected")throw Error("수정이 거절됐습니다. 최신 문서를 확인하고 다시 선택해 주세요.");
+    // Only an atomically retired, unsent operation can reuse its model answer.
+    const {proposal,turn}=review;
+    await this.client!.request("discardProposal",{proposalId:proposal.proposalId},
+      {binding:pin.snapshot.binding}).catch(()=>{});
+    if(this.closing||this.ended||this.pin!==pin||this.invalid)throw Error(staleMessage);
+    await this.preview(pin,turn,proposal.after,true);
+  }
+  async settle(finalize:boolean){
+    const operationId=this.previousOperation??this.unknown?.review.operationId;
+    if(!operationId||this.busy||!this.canFinalize)return;
+    if(finalize&&!confirm("이미 반영된 수정은 유지합니다. 미반영 요청은 취소하고 늦게 도착해도 반영되지 않도록 할까요?"))return;
     await this.job(async()=>{
-      const {snapshotId,targetId,binding}=pin.snapshot;
-      if(this.invalid)throw Error("공동 문서가 변경됐습니다. 최신 원문을 다시 선택해 주세요.");
-      checkText(replacement,this.rich,pin.read.text);
-      const proposal=await client.request("previewEdits",{snapshotId,targetId,replacement},{binding});
-      try{
-        if(proposal.before!==pin.read.text||proposal.after!==replacement||this.invalid)throw Error("최신 원문과 수정안을 다시 확인해 주세요.");
-        const {operationId}=await this.rpc("review",{turn,proposal});
-        if(this.ended||this.closing||pin!==this.pin)throw Error(staleMessage);
-        this.review={operationId,proposal};
-      }catch(e){
-        await client.request("discardProposal",{proposalId:proposal.proposalId},{binding}).catch(()=>{});
-        throw e;
-      }
+      const r=await this.rpc(finalize?"finalize":"lookup",{operationId});
+      if(!["committed","cancelled","rejected"].includes(r.status))throw Error("결과가 아직 확인되지 않았습니다. 잠시 후 다시 확인하세요.");
+      this.previousOperation=undefined;
+      this.unknown=undefined;
+      this.notice=r.status==="committed"?"공동 문서에 반영됨":"미반영 확정 · 다시 수정하려면 원문을 선택하세요.";
     });
   }
-  private async lookup(operationId:string){
-    const op=await this.client!.request("getOperation",{operationId}).catch(()=>undefined);
-    if(op&&("code" in op?op.code==="ALREADY_COMMITTED"&&op.receipt.ok:op.status==="committed"))return true;
-    return (await this.rpc("lookup",{operationId})).status==="committed";
-  }
   async resolve(){
-    const operationId=this.unknown;
-    if(operationId)await this.job(async()=>{
-      if(!await this.lookup(operationId))throw Error("반영 여부가 확인되지 않았습니다. 공동 이력을 확인해 주세요.");
-      this.unknown=undefined;this.notice="공동 문서에 반영됨";
+    const pending=this.unknown;
+    if(pending)await this.job(async()=>{
+      this.pin=pending.pin;
+      try{await this.recover(pending.pin,pending.review);}
+      finally{if(!this.review&&this.pin)await this.clear();}
     });
   }
   async apply(){
@@ -258,34 +327,35 @@ export class SharedEditor {
       try{
         const approval:Approval=await this.rpc("approve",{operationId,previewDigest:proposal.previewDigest});
         if(this.invalid||this.review!==review)throw Error("공동 문서가 바뀌었습니다. 다시 선택해 주세요.");
-        try{
-          const result=await client.request("applyProposal",{proposalId:proposal.proposalId,approval},
+        const result=await client.request("applyProposal",{proposalId:proposal.proposalId,approval},
             {binding:pin.snapshot.binding,operationId});
-          if(!result.applied)throw Error("반영되지 않았습니다. 최신 원문을 확인해 주세요.");
-        }catch(e){
-          if((e as {code?:string}).code!=="OUTCOME_UNKNOWN")throw e;
-          if(!await this.lookup(operationId).catch(()=>false)){
-            this.unknown=operationId;
-            throw Error("반영 여부가 확인되지 않았습니다. 결과를 확인해 주세요.",{cause:e});
-          }
-        }
+        if(!result.applied)throw Error("반영되지 않았습니다. 최신 원문을 확인해 주세요.");
         this.notice="공동 문서에 반영됨";
+      }catch(e){
+        if(this.canFinalize||(e as {code?:string}).code==="OUTCOME_UNKNOWN")await this.recover(pin,review);
+        else throw e;
       }finally{
-        this.review=undefined;
-        await this.clear();
+        if(this.review===review){
+          this.review=undefined;
+          await this.clear();
+        }
       }
     });
   }
 }
 
-export function TeamPanel({editor:e,visible,busy,hide,focus,leave}:{
-  editor:SharedEditor;visible:boolean;busy:boolean;hide:()=>void;focus:()=>void;leave:()=>void;
+export function TeamPanel({editor:e,bar,visible,busy,hide,focus,leave}:{
+  editor:SharedEditor;bar:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:()=>void;leave:()=>void;
 }){
   const status=e.live?labels[e.live.status]:"공동 작업본을 여는 중";
   const others=e.live?.peers.map(p=>p.name).join(", ");
   const text=e.error||(e.live?.pending?"입력 동기화 중":e.notice?status+" · "+e.notice:status);
   const locked=e.busy||busy;
   const frame=useRef<HTMLIFrameElement>(null);
+  const saveDisabled=locked||!e.ready||!!e.unknown||!!e.previousOperation;
+  const save=()=>void e.save();
+  useHostSave(frame,e.target.origin,e.sessionId,
+    visible && e.target.extended && e.canSave && !saveDisabled ? save : undefined);
   const deadline=e.deadline;
   useLayoutEffect(()=>{
     if(!deadline||deadline<=Date.now())return;
@@ -312,6 +382,7 @@ export function TeamPanel({editor:e,visible,busy,hide,focus,leave}:{
   },[e]);
   return <>
     <aside className={"onedit-pane shared-pane"+(visible?"":" tucked")} aria-label="공동편집기" inert={!visible} aria-hidden={!visible}>
+      {bar}
       <div className="frame-stage">
         {!e.ended&&<iframe title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox="allow-scripts allow-same-origin"
           referrerPolicy="no-referrer" allow="clipboard-read 'none'; clipboard-write 'none'"
@@ -322,12 +393,16 @@ export function TeamPanel({editor:e,visible,busy,hide,focus,leave}:{
       <footer className={"editor-status"+(e.error?" warn":"")}>
         <button className="mobile-back" onClick={hide}><Icon name="chat"/>대화</button>
         <span aria-live="polite" title={others}>{e.live?.role==="viewer"?"읽기 전용 · ":""}{text}
-          {!!others&&!e.error&&<small> · {others}</small>}</span>
-        {!e.ended&&(e.unknown?<button onClick={()=>void e.resolve()} disabled={locked}>결과 확인</button>:
+          {!e.error && e.versionStatus && <> · {e.versionStatus}</>}
+          {e.selectionHint&&<small> · 수정할 글을 먼저 선택한 뒤 ‘선택 수정’을 누르세요.</small>}
+          {!!others&&!e.error&&!e.selectionHint&&<small> · {others}</small>}</span>
+        {!e.ended&&((e.unknown||e.previousOperation)?<>
+          <button onClick={()=>void (e.canFinalize?e.settle(false):e.resolve())} disabled={locked}>결과 확인</button>
+          {e.canFinalize&&<button onClick={()=>void e.settle(true)} disabled={locked}>미반영 요청 취소</button>}</>:
         e.canEdit&&<button className="use-selection" onPointerDown={ev=>ev.preventDefault()}
            onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}>선택 수정</button>)}
-        {!e.ended&&e.canSave&&<button className="primary" disabled={locked||!e.ready||!!e.unknown} onClick={()=>void e.save()}>버전 저장</button>}
-        <button className="icon-btn" aria-label="공동편집 나가기" title="공동편집 나가기" disabled={locked||(!e.ended&&!!e.live?.pending)} onClick={leave}><Icon name="cross"/></button>
+        {!e.ended&&e.canSave&&<button className="primary" disabled={saveDisabled} onClick={save}>버전 저장</button>}
+        <button className="icon-btn" aria-label="공동편집 나가기" title="나만 나가기 · 다른 참여자는 계속 편집할 수 있습니다" disabled={locked||(!e.ended&&!!e.live?.pending)} onClick={leave}><Icon name="cross"/></button>
       </footer>
     </aside>
     {e.review&&<Modal title="공동 문서 수정" close={()=>{if(!locked)void e.clear();}} variant="team-review">
@@ -335,9 +410,10 @@ export function TeamPanel({editor:e,visible,busy,hide,focus,leave}:{
         <small>수정안</small><p>{e.review.proposal.after}</p>
         <small>문서 분량 {e.review.proposal.layout.beforePages}쪽 → {e.review.proposal.layout.afterPages}쪽</small>
         {e.invalid?<div role="alert">선택이 만료되었거나 공동 문서가 바뀌었습니다. 최신 원문을 다시 선택하세요.</div>:
+          e.review.renewed?<span role="alert">이전 수정은 전달되지 않아 반영되지 않았습니다. 원문과 수정안을 다시 확인해 주세요.</span>:
           <span>적용하면 다른 참여자에게도 변경 내용이 보입니다.</span>}
         <div className="team-bar"><button className="secondary" disabled={locked} onClick={()=>void e.clear()}>취소</button>
-          <button className="primary" disabled={locked||e.invalid} onClick={()=>void e.apply()}>적용</button></div>
+          <button className="primary" disabled={locked||e.invalid} onClick={()=>void e.apply()}>{e.review.renewed?"다시 승인하고 적용":"적용"}</button></div>
       </div>
     </Modal>}
   </>;

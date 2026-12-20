@@ -124,14 +124,16 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
         # startup solely to check an optional daily writing convention.
         # Explicit searches always have access to the full authorized index.
         cold = getattr(evidence.store, "common", False) and index and index.cold_encoder
-        if cold:
+        immediate = bool(getattr(evidence,"current_files",()) and query_vector is None)
+        if cold or immediate:
             matches = record_order(db, evidence.owner, evidence.epoch, query, facts,
                                    dense=False, semantic_floor=PROFILE_FLOOR)
-        if not matches and not (cold and all(m.get("matchingWork") for m in facts)):
+        if not immediate and not matches and not (cold and all(m.get("matchingWork") for m in facts)):
             with index.foreground(None) if index else nullcontext():
                 try:
                     matches = record_order(db, evidence.owner, evidence.epoch, query, facts,
-                                           semantic_floor=PROFILE_FLOOR, query_vector=query_vector)
+                                           semantic_floor=PROFILE_FLOOR, query_vector=query_vector,
+                                           cached_only=bool(index and index.recover))
                 except EmbeddingError:
                     matches = record_order(db, evidence.owner, evidence.epoch, query, facts,
                                            dense=False, semantic_floor=PROFILE_FLOOR)

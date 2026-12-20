@@ -69,11 +69,11 @@ class Reading:
         todo = sorted(self.docs, key=lambda s: len(self.docs[s]["seen"]) / max(1, self.docs[s]["total"]))
         missing: dict[str, Iterator[tuple[int, int]]] = {s: iter(gaps(self.docs[s]["total"], self.docs[s]["seen"])) for s in todo}
         room, pages = 121_000, []
-        for _ in range(30):
+        for lap in range(30):
             if not todo or len(pages) >= 30:
                 break
             again = []
-            for sid in todo:
+            for pos_in_round, sid in enumerate(todo):
                 if len(pages) >= 30 or room < 500:
                     break
                 if check:
@@ -82,6 +82,9 @@ class Reading:
                 if not interval:
                     continue
                 start, end = interval
+                # Reserve a first visit for large and small attachments alike.
+                # Recycle spare bytes in the next round. Never split a block.
+                share = room // min(30-len(pages),len(todo)-pos_in_round) if not lap else room
                 count = min(args["count"], end-start+1)
                 while count:
                     before = len(library.refs)
@@ -90,7 +93,7 @@ class Reading:
                     if page.get("error"):
                         return page if not pages else {"pages": pages, "remaining": True}
                     size = limits(page)+1
-                    if size <= room:
+                    if size <= share or (count == 1 and size <= room):
                         pages.append(page)
                         room -= size
                         pos = start+len(page["passages"])

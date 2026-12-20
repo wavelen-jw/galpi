@@ -489,6 +489,7 @@ def test_hosted_factory_requires_personal_account(site,tmp_path,monkeypatch):
     (tmp_path/'chatnext').symlink_to(Path(__file__).resolve().parents[2]/'galpi/backend',target_is_directory=True)
     monkeypatch.setenv('GALPI_PREVIEW_DIR',str(tmp_path))
     monkeypatch.setenv('CHATNEXT_DATA',str(tmp_path/'example-guest'))
+    monkeypatch.setenv('GALPI_WORK_DB','sqlite')
     monkeypatch.setenv('GALPI_WORK_DATA',str(tmp_path/'example-members'))
     monkeypatch.delenv('GALPI_ACCOUNT_DELIVERY',raising=False)
     monkeypatch.delenv('CHATNEXT_LOCAL_URL',raising=False)
@@ -560,3 +561,16 @@ def test_first_question_creates_thread_atomically(browsers):
     assert len(first["turns"])==1 and first["turns"][0]["question"]==question["text"]
     assert c.post(path,json=dict(question, parent=first["head"])).status_code==409
     assert len(c.get(SIDEBAR).json()["chats"])==1
+
+
+def test_private_document_becomes_listed_only_after_first_message(browsers):
+    c, other = browsers(), browsers()
+    register(c)
+    register(other, SECOND)
+    cid = c.post(LUNA + "/chats?document=true").json()["id"]
+    assert c.get(SIDEBAR).json()["chats"] == []
+    assert c.get(SOLAR + "/chats").json() == []
+    assert other.get(LUNA + "/chats/" + cid).status_code == 404
+    send(c, SOLAR + "/chats/" + cid, "문서의 배경을 검토해 줘")
+    row, = c.get(SIDEBAR).json()["chats"]
+    assert row["id"] == cid and "배경" in row["title"]

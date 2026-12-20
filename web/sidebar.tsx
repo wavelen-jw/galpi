@@ -35,8 +35,9 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
+  startDocument?:()=>void; joint?:boolean;
   more:()=>void; trash?:()=>void;
-  settings: (page:"library"|"memories") => void;
+  invitations:number; settings: (page:"library"|"memories",invites?:boolean) => void;
   close: () => void; mobile: boolean; search:()=>void;
   dark:boolean; theme:()=>void;
   listState:"loading"|"ready"|"failed"; reload:()=>void;
@@ -152,7 +153,8 @@ function useReorder(commit:Props["change"],enabled:boolean) {
 }
 
 export function Sidebar(p: Props) {
-  return <SidebarView {...p}
+  const start=useAction(()=>p.startDocument?.());
+  return <SidebarView {...p} startDocument={p.startDocument?start:undefined}
     logout={useAction(p.logout)} unlock={useAction(p.unlock)} lock={useAction(p.lock)}
     show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
     settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
@@ -309,7 +311,16 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
     {!p.demo.enabled && <div className="side-library">
-      <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
+      {p.startDocument&&<button className="side-item" disabled={p.blocked} onClick={p.startDocument}>
+        <Icon name="editor" size={18}/>새 한글 문서</button>}
+      <div className="team-entry">
+        <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
+        <span className="team-sr" role="status" aria-atomic="true">대기 중인 공유 초대 {p.invitations}건</span>
+        {p.invitations>0&&<button className="team-badge" aria-label={`공유 초대 ${p.invitations}건 보기`}
+          onClick={()=>p.settings("library",true)}>초대 {p.invitations}</button>}
+      </div>
+      {p.joint&&<button className="side-item" onClick={()=>p.settings("library",true)}>
+        <Icon name="people" size={18}/>공동작업</button>}
       {hosted && <button className="side-item" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>
         <Icon name="plus" size={18}/>새 섹션</button>}
     </div>}

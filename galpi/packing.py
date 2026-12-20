@@ -79,15 +79,22 @@ def _standalone(run, row):
 def _units(run, db, rec, original, multi, cited, extra_room=0):
     """Use the original projection. Reconsider a partial equal share only within the pool."""
     source = rec["source"]
-    if "access" in original and (multi or extra_room):
+    selector = getattr(run.evidence, "select_passages", None)
+    refreshed = "access" in original and (multi or extra_room)
+    if refreshed:
         original, _ = attachment(run.store, db, run.owner, source, FILE_BYTES + extra_room, model_view=True,
-                                 select=getattr(run.evidence, "select_passages", None))
+                                 select=selector)
     rows = original.get("passages", ())
     if len(rows) == original["blocks"]:
         for group in ([rows] if "verbatim" in original else _groups(rows)):
-            yield original, group
+            if extra_room and multi and ("cells" in group[0] or "cell" in group[0]):
+                for band in _table_bands(group):
+                    yield original, band
+            else:
+                yield original, group
         return
-    # The file itself exceeds the pool. Never introduce incomplete tables or fragments.
+    # The file itself exceeds the pool. Reuse complete bands selected from
+    # the original rows; never reconstruct a band by guessing across gaps.
     for loc in sorted(cited):
         hits = db.execute("select n,loc,body,structure from blocks where source=? and loc=? limit 2",
                           (source, loc)).fetchall()
@@ -99,6 +106,14 @@ def _units(run, db, rec, original, multi, cited, extra_room=0):
         for row in rows:
             if _standalone(run, row) and _location(run, row) not in cited:
                 yield original, [row]
+        if extra_room:
+            # The selector emits whole merged bands, including nested cells.
+            # Never promote a legacy partial sample from a different selector.
+            if refreshed and getattr(selector, "func", selector) is select_passages:
+                for group in _groups(rows):
+                    if "cell" in group[0] or "cells" in group[0]:
+                        for band in _table_bands(group):
+                            yield original, band
 
 
 def _reopen(frames, history, room):

@@ -132,7 +132,7 @@ def restore(store, db, owner, group, row):
         raise HTTPException(409, "history_changed")
     guard_drafts(db,owner,[group[0]["id"]])
     src = db.execute("SELECT * FROM sources WHERE owner=? AND id=?", (owner,sid)).fetchone()
-    path = store.root/"files"/src["hash"]
+    path = store.file_dir/src["hash"]
     if not path.is_file() or digest(path.read_bytes()) != src["hash"]:
         raise HTTPException(409, "original_unavailable")
     new = uid("D")
@@ -140,8 +140,8 @@ def restore(store, db, owner, group, row):
         SELECT ?,owner,name,hash,(SELECT max(version)+1 FROM sources WHERE owner=? AND name=?),
         approved,status,warnings,? FROM sources WHERE id=? AND owner=?""",
         (new,owner,src["name"],now(),sid,owner))
-    db.execute("""INSERT INTO blocks(source,n,loc,body,structure,vec,vec_contract)
-        SELECT ?,n,loc,body,structure,vec,vec_contract FROM blocks WHERE source=?""",(new,sid))
+    db.execute("""INSERT INTO blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain)
+        SELECT ?,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain FROM blocks WHERE source=?""",(new,sid))
     db.execute("""INSERT INTO source_media SELECT ?,name,loc,mime,data
         FROM source_media WHERE source=?""",(new,sid))
     db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(new,row["series"],row["origin"]))

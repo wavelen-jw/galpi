@@ -18,7 +18,7 @@ install:
 	$(PY) -m playwright install chromium --only-shell
 
 build:
-	GALPI_ONEDIT_VERSION=1.7.0 npm run build -- --base /work/
+	GALPI_ONEDIT_VERSION=1.8.0 npm run build -- --base /work/
 
 lint:
 	$(QA)/ruff check galpi scripts tests
@@ -33,7 +33,7 @@ typecheck:
 test:
 	test -f dist/onedit.json
 	mkdir -p $(TOOLS)
-	$(CHECK) COVERAGE_FILE=$(TOOLS)/.coverage $(PY) -m coverage run -m pytest -q -rs
+	$(CHECK) COVERAGE_FILE=$(TOOLS)/.coverage $(TEST_DB) $(PY) -m coverage run -m pytest -q -rs
 	COVERAGE_FILE=$(TOOLS)/.coverage $(PY) -m coverage json -o $(TOOLS)/coverage.json
 	COVERAGE_FILE=$(TOOLS)/.coverage $(PY) -m coverage report --format=total --fail-under=89
 	node --test scripts/*_check.mjs scripts/reference_markdown.mjs

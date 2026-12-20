@@ -22,7 +22,7 @@ import "./navigation.css";
 
 import { mergeDocs } from "./libraryPages";
 import { FileLibrary, fileStatus, sameFiles } from "./FileLibrary";
-import {teamLocation} from "./Teams";
+import {teamLocation,useInvitationCount} from "./Teams";
 import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
 type TrashChat=Chat & {deleted:number;expires:number};
 
@@ -183,6 +183,7 @@ function App() {
   const approvedForSend = demo?.enabled || directChat || approve;
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
+  const [showInvites,setShowInvites]=useState(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
   const [busy, B] = useState(false),
@@ -421,7 +422,8 @@ function App() {
     refreshPages(n=>n+1);
     setMem(memories);
   };
-  function openSettings(page: "library" | "memories") {
+  function openSettings(page: "library" | "memories",invites=false) {
+    setShowInvites(invites);
     if (mobile) setMobileOpen(false);
     showSettings(page);
 
@@ -659,7 +661,16 @@ function App() {
     suggestDraft:()=>I(prev=>prev.trim() ? prev : "서식과 제출본을 비교해 다음 업무에도 쓸 작성 스킬을 만들어 줘."),
     auth:editorAuth, docs, issue:E, refresh,
     source:(turn,id)=>act(()=>see(turn,id)),
-    ensureChat:async()=>{
+    library:shared=>openSettings("library",shared),
+    ensureChat:async(standalone,resume)=>{
+      if(standalone){
+        const id=resume ?? (await req("/chats?document=true","POST")).id;
+        if(chat?.id!==id){
+          stashDraft();
+          await load(id);
+        }
+        return id;
+      }
       // Opening a document in a new thread should leave draft text and attachments intact.
       const c=await createChat();
       void syncList().catch(()=>setListState("failed"));
@@ -672,6 +683,8 @@ function App() {
       W(false);C(false);showSettings(null);
     },
   });
+  const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
+  const invitations=useInvitationCount(teams);
   const documentActions = useDocumentActions(work);
   // Do not delay the login screen on the Markdown or editor review bundles.
   // Warm them after the chat shell appears, before a long thread is opened.
@@ -741,6 +754,7 @@ function App() {
         refreshPages(n=>n+1);setMe(user); setDocs(old=>sameFiles(old,files) ? old : files); setMem(memories); setLibraryState("ready");
         const remote=rows.find((r:Chat)=>r.id===chat?.id);
         if(!chat) return;
+        if(!remote && !chat.head && !chat.title)return;
         if(!remote){
           if(!work.editor)setChat(old=>old?.id===chat.id?null:old);
           E("다른 기기에서 이 대화가 삭제되었습니다. 입력 중인 내용은 남아 있습니다.");
@@ -1299,9 +1313,10 @@ function App() {
   const toggleList = <button ref={sidebarButton} className="icon-btn list-open"
       aria-label="대화 목록" title="대화 목록" aria-controls="chat-sidebar" aria-expanded={sidebar}
       onClick={() => { if (mobile) setMobileOpen(true); else setCollapsed(false); }}><Icon name="panel" size={21}/></button>;
-  return <div className={demo.enabled ? "shell preview" : work.visible ? "shell with-document" : "shell"}>
+  return <div className={demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar
+      startDocument={work.enabled?()=>void work.openWorkspace("blank"):undefined} joint={!!teams?.openPanel}
       demo={demo} me={me} list={list} visible={visible?.id} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
       navigation={navigation} more={moreChats} listState={listState} reload={fetchList}
@@ -1313,7 +1328,7 @@ function App() {
         returnToEntry();
       })}
       show={async item => { if (await work.departure()) showExample(item); }}
-      load={openChat} start={startChat} settings={openSettings} close={closeSidebar} trash={directChat?openTrash:undefined}
+      load={openChat} start={startChat} settings={openSettings} invitations={invitations.count} close={closeSidebar} trash={directChat?openTrash:undefined}
       mobile={mobile}
     />}
     <div className="work-panes">
@@ -1332,6 +1347,8 @@ function App() {
           {example.turns.map((t,i) => <option key={t.id} value={t.id}>{i + 1}. {t.question.split("\n")[0].slice(0,72)}</option>)}
         </select>}
         <div className="top-actions">
+          {work.visible && !mobile && (work.shared||work.editor) && <button className="icon-btn"
+            onClick={()=>work.setSolo(true)} title="문서만 보기" aria-label="문서만 보기"><Icon name="expand"/></button>}
           {work.enabled&&<button className="icon-btn editor-toggle" disabled={blocked||web}
             aria-expanded={work.visible} onClick={work.toggle} aria-label={work.visible?"온편집 숨기기":"온편집 열기"}
             title={work.visible?"온편집 숨기기":"온편집 열기"}>
@@ -1571,7 +1588,7 @@ function App() {
       </div>
     </Modal>}
     {settings && me && !demo.enabled && <Modal title={settings==="library"?"업무공간":"개인화"}
-      close={()=>{resetMemory();setSharedVersion(undefined);showSettings(null);}} variant={"settings "+settings}>
+      close={()=>{resetMemory();setSharedVersion(undefined);setShowInvites(false);showSettings(null);}} variant={"settings "+settings}>
       <div className="panel-body" key={settings}>
         {notice}
         {me.previousPrivate && <div className="data-row">
@@ -1585,11 +1602,13 @@ function App() {
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
-        : settings === "library" ? <FileLibrary teams={common&&hosted?work.teamClient:undefined} link={sharedVersion} filters={filters} key={storage} docs={docs} selected={selected}
+        : settings === "library" ? <FileLibrary teams={teams} invites={showInvites} invitations={invitations} link={sharedVersion} filters={filters} key={storage} docs={docs} selected={selected}
           blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
+          conversationScope={chatScope??workspace} discover={!!me.personalize&&!threadOnly} model={model}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}
           modelName={id=>info(id)?.name} permit={permit}
-          upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.open(doc) : undefined}
+          upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.openWorkspace({id:doc.id,name:doc.name,openDirect:true}) : undefined}
+          resumeDraft={common&&work.enabled?(item)=>void work.openWorkspace({id:item.source??item.slot,name:item.name,resume:item},item.chat):undefined}
           download={doc=>act(()=>fileDownload(doc))}
           attach={id=>{
             showSettings(null);

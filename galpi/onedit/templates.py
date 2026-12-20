@@ -103,7 +103,7 @@ def action(store, db, owner, name, data):
     # Do not trust an extension, or open untrusted content here. Onedit's own
     # checked-open and the API's immutable file hash remain required at use time.
     try:
-        with ZipFile(store.root/"files"/file["hash"]) as z:
+        with ZipFile(store.file_dir/file["hash"]) as z:
             keys=z.namelist()
             check(all(keys.count(k)==1 for k in ("Contents/header.xml","Contents/section0.xml")),
                   "editor_template",422)

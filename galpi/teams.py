@@ -110,7 +110,7 @@ def source_row(db, doc, source):
 
 
 def original(store, row):
-    path = store.root / "files" / row["hash"]
+    path = store.file_dir / row["hash"]
     require(path.is_file(), 409)
     data = path.read_bytes()
     require(digest(data) == row["hash"], 409)
@@ -146,6 +146,7 @@ def save(
     room=None,
     point=None,
     login=None,
+    recovery=False,
 ):
     """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
     key = doc or uid("T")
@@ -155,7 +156,9 @@ def save(
         pass
 
     def reserve(db, sid, status):
-        member(db, team, account, ("owner",) if restored else ("owner", "edit"))
+        member(
+            db, team, account, ("owner",) if restored or recovery else ("owner", "edit")
+        )
         if personal:
             require(
                 db.execute(
@@ -398,6 +401,28 @@ def install(app, routes):
             personal=change.source,
         )
 
+    @routes.post("/teams/{team}/blank")
+    def blank(team: str, user: Annotated[str, user_auth], change: Title):
+        with store.db() as db:
+            member(db, team, user, ("owner", "edit"))
+        stem = change.title
+        if stem.lower().endswith(".hwpx"):
+            stem = stem[:-5].strip()
+        require(
+            stem.strip(". ")
+            and not any(ord(ch) < 32 or ch in '<>:"/\\|?*' for ch in stem),
+            422,
+        )
+        # Exact empty useBlank() export from the 1.8.0 editor. Do not copy a
+        # user's open frame, drafts, or other versions into the shared space.
+        data = (Path(__file__).parent / "onedit" / "blank-1.8.0.hwpx").read_bytes()
+        require(
+            digest(data)
+            == "2ef577f1c10c0148af1cc9517d0aa72edfcdfe52011b7e499d086782a7ed5027",
+            503,
+        )
+        return save(store, user, team, stem + ".hwpx", data)
+
     @routes.post("/teams/{team}/upload")
     async def upload(
         team: str,
@@ -475,19 +500,20 @@ def install(app, routes):
 
     @routes.get("/teams/{team}/docs/{doc}/{source}/download")
     def download(team: str, doc: str, source: str, user: Annotated[str, user_auth]):
-        with store.db() as db:
+        with store.file_db() as db:
             db.execute("BEGIN")
             member(db, team, user)
             d = document(db, team, doc)
-            data = original(store, source_row(db, doc, source))
-            return Response(
-                data,
-                media_type="application/octet-stream",
-                headers={
-                    "Content-Disposition": "attachment; filename*=UTF-8''"
-                    + quote(d["name"], safe="")
-                },
-            )
+            version = source_row(db, doc, source)
+        data = original(store, version)
+        return Response(
+            data,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": "attachment; filename*=UTF-8''"
+                + quote(d["name"], safe="")
+            },
+        )
 
     @routes.post("/teams/{team}/docs/{doc}/versions")
     def version(team: str, doc: str, user: Annotated[str, user_auth], change: Version):
@@ -546,7 +572,7 @@ def install(app, routes):
         base: str,
         user: Annotated[str, user_auth],
         request: Request,
-        action: Literal["join", "save", "end"] = "join",
+        action: Literal["join", "save", "end", "status", "recover"] = "join",
         generation: str = "",
     ):
         link = getattr(app.state, "team_link", None)
@@ -560,7 +586,9 @@ def install(app, routes):
     async def panel(
         team: str,
         doc: str,
-        action: Literal["join", "leave", "review", "approve", "lookup"],
+        action: Literal[
+            "join", "leave", "review", "approve", "lookup", "reconcile", "finalize"
+        ],
         data: dict,
         user: Annotated[str, user_auth],
         request: Request,

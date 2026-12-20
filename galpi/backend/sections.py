@@ -169,8 +169,8 @@ def for_source(db, source):
         from .materials import parsed_blocks
         from .store import digest
 
-        filename = db.execute("pragma database_list").fetchone()[2]
-        path = Path(filename).parent / "files" / source["hash"]
+        from .objects import root_for
+        path = root_for(db) / "files" / source["hash"]
         if path.is_file():
             raw = path.read_bytes()
             if digest(raw) != source["hash"]:

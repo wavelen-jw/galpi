@@ -71,7 +71,10 @@ class Bridge(Policy):
 
                 def check_selection(current_db):
                     checkpoints.guard(current_db, s)
-                    if (self.sessions.get(s.sid) is not s or s.current != selected
+                    if self.distributed:
+                        from .transient import validate_selection
+                        validate_selection(current_db,s)
+                    if ((not self.distributed and self.sessions.get(s.sid) is not s) or s.current != selected
                             or ms() >= min(until, s.expires)
                             or (edit is not None and edit is not s.edit)):
                         raise PermissionError("editor_changed")
@@ -95,6 +98,9 @@ class Bridge(Policy):
         if name=='session':
             return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False),
                             warm=d.get("preload") is True and d['chat'] == "")
+        if name == "workspace-drafts":
+            exact(d, "")
+            return checkpoints.workspace_drafts(db, owner)
         if name=='resume-list':
             return checkpoints.list_work(db,owner,d["chat"])
         if name=='list':
@@ -119,6 +125,8 @@ class Bridge(Policy):
         if name=='close':
             s.clear_form()
             s.edit=None
+            if self.distributed:
+                setattr(s,"retired",True)
             self.sessions.pop(s.sid,None)
             return {'closed':True}
         if name=='renew':
@@ -230,7 +238,11 @@ class Bridge(Policy):
             # Extraction/embedding may have taken time. Compare again under BEGIN IMMEDIATE.
             validate_access(db,s)
             s.same(d['binding'])
-            check(s.expires>ms() and self.sessions.get(s.sid) is s and not s.receipt and s.active==doc)
+            if self.distributed:
+                fresh=self.get(db,s.sid,owner)
+                check(fresh.current==s.current and fresh.active==doc and not fresh.receipt,"editor_changed",409)
+                fresh.observed.discard("exportDocument")
+            check(s.expires>ms() and (self.distributed or self.sessions.get(s.sid) is s) and not s.receipt and s.active==doc)
             check(status in ('extracted','partial','empty'),'editor_export',422)
             from ..shared import Member, latest, series
             keep = d.get('keepHistory',False)
@@ -287,12 +299,17 @@ class Bridge(Policy):
             s.active.pop("head",None)
         # No receipt until both the committed source and the actual stored bytes match.
         with self.store.db() as db:
-            self.get(db,s.sid,owner)
+            latest_session=self.get(db,s.sid,owner)
+            if self.distributed:
+                check(latest_session.current==s.current and not latest_session.receipt,"editor_changed",409)
+                if forked and latest_session.active:
+                    latest_session.active.pop("slot",None)
+                    latest_session.active.pop("head",None)
             row=db.execute('SELECT hash,version,name FROM sources WHERE id=? AND owner=?',(sid,owner)).fetchone()
             check(row and row['hash']==d['sha256'] and
-                  digest((self.store.root/'files'/row['hash']).read_bytes())==row['hash'],'editor_save_verify',409)
-        claims=dict(exportId=export,binding=d['binding'],sha256=d['sha256'],newVersion=sid)
-        return self.issue_receipt(s,row,claims)
+                  digest((self.store.file_dir/row['hash']).read_bytes())==row['hash'],'editor_save_verify',409)
+            claims=dict(exportId=export,binding=d['binding'],sha256=d['sha256'],newVersion=sid)
+            return self.issue_receipt(latest_session,row,claims)
 
     @staticmethod
     def issue_receipt(s,row,claims):
@@ -346,9 +363,13 @@ def install(app):
                 from .weekly import compile_weekly
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))
             with bridge.store.db() as db:
+                if bridge.distributed:
+                    bridge.models=app.state.turn_models
                 result = bridge.action(db,owner,action,d)
                 if action == "session":
                     bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
+                    if bridge.distributed:
+                        bridge.sessions.pop(result["sessionId"])
                 return result
         except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
             raise HTTPException(422,'editor_input') from None

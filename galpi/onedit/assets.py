@@ -119,6 +119,8 @@ class Config:
                 f'<meta name="onedit-host-checked-open" content="{self.editor}">'
                 '<meta name="onedit-embed-chrome" content="modern-v1">'
                 '<script defer src="/galpi-frame.js"></script>')
+        if version == '1.8.1':
+            tags += '<meta name="onedit-host-save" content="request-v1">'
         files['/ai/editor/'] = files.pop('/ai/editor/index.html').replace(b'</head>', tags.encode()+b'</head>', 1)
         if tags.encode() not in files['/ai/editor/']:
             raise ValueError("onedit_missing_head")

@@ -155,7 +155,7 @@ class Accounts:
             db.execute("DELETE FROM galpi_auth_limits WHERE until<=?", (now,))
             for bucket, limit in zip(buckets, (8, 60)):
                 updated = db.execute("""INSERT INTO galpi_auth_limits VALUES (?,1,?)
-                    ON CONFLICT(bucket) DO UPDATE SET count=count+1 WHERE count<?""",
+                    ON CONFLICT(bucket) DO UPDATE SET count=galpi_auth_limits.count+1 WHERE galpi_auth_limits.count<?""",
                                      (bucket, now + 300, limit))
                 if not updated.rowcount:
                     raise AccountError(429, "too_many")

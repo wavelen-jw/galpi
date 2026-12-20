@@ -198,3 +198,15 @@ def test_check_built_site_compares_bundled_pair_to_public_release(tmp_path):
     (new/'runtime/index.html').write_text('stale runtime')
     with pytest.raises(ValueError, match='digest'):
         release.verify_build(tmp_path, fetch=second)
+
+
+def test_pinned_180_offline_import_refuses_mixed_pair(tmp_path):
+    names = ("onedit-ai-host-sdk-1.8.0.tgz", release.RUNTIME)
+    (tmp_path / "SHA256SUMS").write_text("".join(
+        f"{h}  {n}\n" for h, n in zip(release.PUBLIC["1.8.0"], names)
+    ))
+    (tmp_path / names[0]).write_bytes(b"same version but not the published SDK")
+    root = tmp_path / "kit"
+    with pytest.raises(ValueError, match="digest mismatch"):
+        release.sync(root, pin="1.8.0", directory=tmp_path)
+    assert not (root / "current").exists()

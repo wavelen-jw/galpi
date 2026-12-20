@@ -162,7 +162,7 @@ def compile_weekly(bridge, owner, data, session=""):
             size = expanded = 0
             expected = []
             for i, (_, fp, _, _) in enumerate(snapshot[1]):
-                path = bridge.store.root/"files"/fp
+                path = bridge.store.file_dir/fp
                 size += path.stat().st_size
                 check(size <= MAX_UPLOAD, "editor_weekly_size", 413)
                 raw = path.read_bytes()

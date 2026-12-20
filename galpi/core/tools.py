@@ -261,9 +261,28 @@ class Sources(Evidence):
             if kind == "memory" and (not self.personal or source is not None):
                 raise PermissionError("use_read_for_memory_id")
         index = getattr(self.store, "history_index", None)
+        if index and index.recover and dense and name == "search" and index.cold_encoder:
+            dense = False
+        if (index and index.recover and dense and name == "search"
+                and args.get("collection") == "documents"):
+            from galpi.backend.embeddings import contract
+            sid = (args.get("source") or "").partition("@")[0]
+            c = contract()
+            with self.store.db() as db:
+                ready = c.dim and db.execute("""SELECT 1 FROM sources s JOIN blocks b ON b.source=s.id
+                    WHERE s.owner=? AND s.approved=1 AND (?='' OR s.id=?)
+                    AND b.vec_contract=? AND length(b.vec)=? LIMIT 1""",
+                    (self.owner,sid,sid,c.key,8*c.dim)).fetchone()
+            # No usable vectors yet: do not wait for a batch or a cold loader.
+            dense = bool(ready)
         priority = index and dense and name == "search" and args.get("query")
         with index.foreground(check) if index is not None and priority else nullcontext():
             value = super().tool(name, args, dense=dense, check=check)
+        if (index and index.recover and name == "search" and args.get("collection") == "documents"
+                and isinstance(value,dict) and value.get("index",{}).get("dimension")
+                and value["index"].get("pending_blocks")):
+            for sid in dict.fromkeys(hit["source"] for hit in value["passages"]):
+                index.submit_file(self.owner,sid,current=True)
         if name == "search" and args.get("collection") == "memory":
             # A search hit previously dropped kind, scope and time. Preserve each
             # approved record separately; the latest hit is not necessarily current.

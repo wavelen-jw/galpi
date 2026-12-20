@@ -88,6 +88,7 @@ class ThreadView:
         self.store = store
         self.model_profiles = getattr(store, "model_profiles", DEFAULTS)
         self.root = store.root
+        self.file_dir = store.file_dir
         self.add_items = store.add_items
         self.history_index = getattr(store, "history_index", None)
         self.thread_only = thread_only
@@ -169,23 +170,29 @@ class ThreadView:
         # No persistent ACL, copy of a file or process-global model is changed.
         with self.store.db() as db:
             if self.thread_only or self.shared or self.workspace_links:
-                db.create_function("in_thread", 1, self.files.__contains__)
                 conditions = ["in_thread(s.id)"] if self.thread_only else []
                 if self.blocked:
-                    db.create_function("previous_private", 1, self.blocked.__contains__)
                     conditions.append("NOT previous_private(s.id)")
                 join = ""
                 if self.workspace_links:
-                    db.create_function("in_space", 1, self.search_spaces.__contains__)
                     join = " LEFT JOIN galpi_work_files w ON w.source=s.id"
                     conditions.append("""((w.source IS NULL AND in_space('')) OR
                                        (w.workspace<>'' AND in_space(w.workspace)) OR
                                        (coalesce(w.workspace,'')='' AND in_thread(s.id)))""")
                 condition = " WHERE " + " AND ".join(conditions) if conditions else ""
-                grant = "in_thread(s.id)" if self.thread_only or self.shared else "0"
-                db.execute("""CREATE TEMP VIEW sources AS
+                grant = "in_thread(s.id)" if self.thread_only or self.shared else "1=0"
+                view = "".join(("""CREATE TEMP VIEW sources AS
                     SELECT s.rowid AS rowid,s.id,s.owner,s.name,s.hash,s.version,
-                           CASE WHEN s.approved IS NULL AND """ + grant + """ THEN 1
+                           CASE WHEN s.approved IS NULL AND """,grant,""" THEN 1
                                 ELSE s.approved END AS approved,s.status,s.warnings,s.created
-                    FROM main.sources s""" + join + condition)
+                    FROM main.sources s""",join,condition))
+                if hasattr(db,"scope"):
+                    db.scope(view,self.files,self.blocked,self.search_spaces if self.workspace_links else ())
+                else:
+                    db.create_function("in_thread", 1, self.files.__contains__)
+                    if self.blocked:
+                        db.create_function("previous_private", 1, self.blocked.__contains__)
+                    if self.workspace_links:
+                        db.create_function("in_space", 1, self.search_spaces.__contains__)
+                    db.execute(view)
             yield db

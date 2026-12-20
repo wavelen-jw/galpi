@@ -50,7 +50,7 @@ def _reserve_access(db, kind, peer):
         conn.execute("DELETE FROM access_attempts WHERE expires<=?", (now,))
         for bucket, limit in ((f"{kind}:{peer_key}", 12), (kind, 80)):
             changed = conn.execute("""INSERT INTO access_attempts VALUES (?,1,?)
-                ON CONFLICT(bucket) DO UPDATE SET count=count+1 WHERE count<?""", (bucket, now + _WINDOW, limit))
+                ON CONFLICT(bucket) DO UPDATE SET count=access_attempts.count+1 WHERE access_attempts.count<?""", (bucket, now + _WINDOW, limit))
             if not changed.rowcount:
                 raise HTTPException(429, "access_attempt_limit")
 

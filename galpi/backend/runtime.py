@@ -175,6 +175,7 @@ def solar_nullable_search_source(provider, store, owner, row, target, args: dict
 
 class Evidence:
     structured_documents = False
+    query_cache: dict | None = None
 
     def __init__(
         self,
@@ -270,6 +271,7 @@ class Evidence:
                     hits = ranked(
                         db, self.owner, q, limit=top, source=source, bounds=bounds,
                         dense=dense, check=check, include_structure=self.structured_documents,
+                        query_cache=self.query_cache,
                     )
                     passages = []
                     for b in hits:
@@ -327,7 +329,9 @@ class Evidence:
                 else:
                     raise PermissionError()
                 hits = record_order(
-                    db, self.owner, self.epoch, q, list(rows), dense=dense, check=check
+                    db, self.owner, self.epoch, q, list(rows), dense=dense, check=check,
+                    cached_only=bool(getattr(getattr(self.store,"history_index",None),"recover",False)),
+                    query_cache=self.query_cache,
                 )
                 return [
                     dict(

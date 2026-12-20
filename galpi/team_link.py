@@ -29,6 +29,9 @@ INVENTORY = "aed649c792a88ac072f892015725a0f2577437d55bbaa75a365673945a1abd05"
 COOKIE = "__Host-galpi-link"
 ROUTE = re.compile(r"/r/([0-9a-f]{36})/(live|shared/document|shared/save)")
 ACCESS = """
+CREATE TABLE IF NOT EXISTS team_routes(room TEXT PRIMARY KEY, node TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS team_forget_route AFTER DELETE ON team_rooms
+ BEGIN DELETE FROM team_routes WHERE room=old.room; END;
 CREATE TABLE IF NOT EXISTS team_entries(
  proof TEXT PRIMARY KEY,seat TEXT,session TEXT,expires INTEGER);
 CREATE TABLE IF NOT EXISTS team_connections(
@@ -60,12 +63,28 @@ def configured(site):
         raise ValueError("link_runtime_mismatch")
     else:
         link = Link(site, state["port"], state["token"])
+    for location in filter(None, os.getenv("GALPI_LINK_PEERS", "").split(os.pathsep)):
+        peer = Path(location)
+        if peer.stat().st_mode & 0o077 or peer.resolve().is_relative_to(
+            Path("dist").resolve()
+        ):
+            raise ValueError("link_config_must_be_private")
+        extra = json.loads(peer.read_bytes())
+        if (
+            extra["listenHost"] != "127.0.0.1"
+            or extra["publicOrigin"]
+            or extra["tls"]
+            or extra["pin"] != state["pin"]
+        ):
+            raise ValueError("link_peer_mismatch")
+        link.add_node(extra["port"], extra["token"])
     link.inventory = json.loads(manifest)
     return link
 
 
 class Link:
     embedded = False
+    extended = False
 
     def __init__(self, site, port, token):
         self.connect = import_module("websockets.asyncio.client").connect
@@ -74,27 +93,56 @@ class Link:
         self.config = site.config
         self.url = "http://127.0.0.1:" + str(int(port))
         self.token = token
+        self.nodes = {}
+        self.primary = self.add_node(port, token)
         self.inventory = {}
         with self.store.db() as db:
             db.executescript(ACCESS)
+            db.execute(
+                """INSERT OR IGNORE INTO team_routes SELECT room,? FROM team_rooms
+                           WHERE room IS NOT NULL""",
+                (self.primary,),
+            )
+
+    def add_node(self, port, token):
+        if type(port) is not int or not (0 < port < 65536) or not token:
+            raise ValueError("invalid_link_peer")
+        key = digest(token.encode())
+        url = f"http://127.0.0.1:{port}"
+        if key in self.nodes or any(v[0] == url for v in self.nodes.values()):
+            raise ValueError("duplicate_link_peer")
+        self.nodes[key] = (url, token)
+        return key
+
+    def endpoint(self, room):
+        with self.store.db() as db:
+            row = db.execute(
+                "SELECT node FROM team_routes WHERE room=?", (room,)
+            ).fetchone()
+        key = row[0] if row else self.primary
+        if key not in self.nodes:
+            raise HTTPException(503, "link_peer_unavailable")
+        return self.nodes[key][0]
 
     def socket(self, room):
+        endpoint = self.endpoint(room)
         return self.connect(
-            self.url.replace("http:", "ws:") + "/r/" + room + "/live",
-            origin=self.url,
+            endpoint.replace("http:", "ws:") + "/r/" + room + "/live",
+            origin=endpoint,
             proxy=None,
             max_size=64 << 20,
             compression=None,
             close_timeout=2,
         )
 
-    async def post(self, path, token, data=b"", *, relay=False, **headers):
+    async def post(self, path, token, data=b"", *, relay=False, node=None, **headers):
+        endpoint = self.nodes[node][0] if node else self.endpoint(path.split("/")[2])
         async with httpx.AsyncClient(trust_env=False, timeout=90) as client:
             r = await client.post(
-                self.url + path,
+                endpoint + path,
                 content=data,
                 headers={
-                    "Origin": self.url,
+                    "Origin": endpoint,
                     "Authorization": "Bearer " + token,
                     "X-Onedit-Room": "1",
                     **headers,
@@ -161,11 +209,18 @@ class Link:
             raise HTTPException(409, "room_starting")
         try:
             data = await asyncio.to_thread(original, self.store, row)
-            room = (await self.post("/workspace/new", self.token)).json()
+            # Rendezvous hashing affects new rooms only. Never redirect a live
+            # document to an empty replica if the original server disappears.
+            node = max(self.nodes, key=lambda k: digest((doc + k).encode()))
+            room = (
+                await self.post("/workspace/new", self.nodes[node][1], node=node)
+            ).json()
+            require(re.fullmatch("[a-f0-9]{36}", room["id"]), 502)
             invite = await self.post(
                 "/r/" + room["id"] + "/shared/start",
                 room["owner"],
                 data,
+                node=node,
                 **{"X-Name": quote(d["name"], safe=""), "X-Sha": row["hash"]},
             )
             require(re.fullmatch("[a-f0-9]{36}", invite.text), 502)
@@ -180,6 +235,7 @@ class Link:
                     ).rowcount,
                     409,
                 )
+                db.execute("INSERT INTO team_routes VALUES(?,?)", (room["id"], node))
         finally:
             with self.store.db() as db:
                 db.execute(
@@ -189,13 +245,19 @@ class Link:
 
     async def operation(self, team, doc, user, base, action, session, generation):
         try:
+            require(action in ("join", "save", "end") or self.embedded, 409)
             if action == "join":
                 await self.start(team, doc, user, base)
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 require(identify(db, session) == user, 403)
                 m = member(
-                    db, team, user, ("owner",) if action == "end" else ("owner", "edit")
+                    db,
+                    team,
+                    user,
+                    ("owner",)
+                    if action in ("end", "recover", "status")
+                    else ("owner", "edit"),
                 )
                 d = document(db, team, doc)
                 require(d["head"] == base, 409)
@@ -229,6 +291,10 @@ class Link:
                     return {"ticket": ticket, "url": self.config.editor + "/link/open"}
                 require(state["reservation"] == generation, 409)
                 sha = source_row(db, doc, state["base"])["hash"]
+            if action in ("recover", "status"):
+                return await self.recovery(
+                    team, doc, user, d, state, sha, session, action
+                )
             return await self.snapshot(
                 team, doc, user, d, state, sha, action == "end", session
             )
@@ -240,6 +306,9 @@ class Link:
             ValueError,
         ) as exc:
             raise HTTPException(503, "link_offline") from exc
+
+    async def recovery(self, team, doc, user, d, state, sha, session, action):
+        raise HTTPException(409, "unsupported")
 
     async def snapshot(self, team, doc, user, d, state, sha, end, session):
         room = state["room"]
@@ -402,6 +471,8 @@ class Link:
                 '<meta name="onedit-embed-chrome" content="modern-v1">'
                 '<script defer src="/galpi-frame.js"></script>'
             )
+            if self.extended:
+                tags += '<meta name="onedit-host-save" content="request-v1">'
             require(b"</head>" in data, 502)
             data = data.replace(b"</head>", tags.encode() + b"</head>", 1)
         return Response(

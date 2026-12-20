@@ -403,7 +403,10 @@ def project(ev, db, row, provider, frames):
         return profile(ev, db, row, provider, frames, memories=memories)
     choices = [m for m in memories if m.get("decision") or m["kind"] in ("role", "background", "progress", "fact")]
     previous.update(m["source"] for m in choices if m["id"] in previous and m.get("source"))
-    vector = _vector(ev, db, q[:700]) if words else None
+    # Current originals and their authorized ranges are already available.
+    # Do not stall their first delivery behind unrelated background work.
+    local = bool(ev.current_files and not (past or previous))
+    vector = _vector(ev, db, q[:700]) if words and not local else None
     files, scores, dense, hits = _documents(ev, db, words, vector)
     rows, offsets = _matches(ev, db, row, frames, words, past, choices, vector, files, scores, dense)
     ranks = _rank(scores, dense, past, previous)

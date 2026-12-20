@@ -22,6 +22,7 @@ def test_init_once(tmp_path, monkeypatch):
 def test_built_site(tmp_path, monkeypatch):
     import re
     from pathlib import Path
+    monkeypatch.setenv("GALPI_WORK_DB","sqlite")
     from fastapi.testclient import TestClient
     from galpi.standalone import create_site
     if not Path("dist/onedit.json").is_file():
@@ -53,6 +54,7 @@ def test_built_site(tmp_path, monkeypatch):
 
 def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypatch):
     from pathlib import Path
+    monkeypatch.setenv("GALPI_WORK_DB","sqlite")
     from fastapi.testclient import TestClient
     from galpi.website import create_site
 

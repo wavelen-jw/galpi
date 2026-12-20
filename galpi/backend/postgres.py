@@ -1,0 +1,421 @@
+"""PostgreSQL execution for Galpi's existing, server-authored statement set.
+
+Only an offline-promoted work root may opt in. Server roles, secrets, TLS and
+connection addresses are libpq settings, never supplied by browser requests.
+"""
+
+from contextlib import contextmanager
+from functools import lru_cache
+from importlib import import_module
+from queue import LifoQueue, Empty, Full
+from threading import Event, Lock
+from collections import deque
+from contextvars import ContextVar
+import os
+import re
+import json
+from ..pg_primary import VERSION
+from ..pg_transfer import ident, postgres
+
+
+def select_schema(pg, marker):
+    ns = marker["schema"]
+    if not re.fullmatch(r"galpi_[a-z0-9_]{1,48}", ns) or marker["version"] != VERSION:
+        raise RuntimeError("wrong_store_version")
+    pg.execute("SET search_path=" + ident(ns) + ",pg_temp")
+    if pg.execute("SELECT token,version FROM _galpi_primary").fetchone() != (
+        marker["token"],
+        VERSION,
+    ):
+        raise RuntimeError("wrong_work_store")
+
+
+class Row(tuple):
+    columns: dict[str, int]
+
+    def keys(self):
+        return self.columns.keys()
+
+    def __getitem__(self, k):
+        return super().__getitem__(self.columns[k] if isinstance(k, str) else k)
+
+
+def records(cur):
+    desc = cur.description
+    if not desc:
+        return tuple
+    names = {c.name: i for i, c in enumerate(desc)}
+
+    def build(data):
+        row = Row(data)
+        row.columns = names
+        return row
+
+    return build
+
+
+_REPLACE = {
+    "settings": ("name", "value"),
+    "galpi_recovery": ("workspace", "verifier created"),
+    "team_connections": ("browser,seat", "session credential"),
+    "team_unconfirmed": ("seat", "edition operation"),
+    "items": ("turn,seq", "kind body"),
+    "galpi_file_keys": ("source", "owner space title created seq"),
+    "record_vectors": ("owner,record", "fingerprint vec contract"),
+    "index_service": ("owner", "served"),
+    "document_outlines": ("source", "hash parser payload"),
+    "memories": ("id", "owner body scope source confirmed active updated kind"),
+}
+_PARAM = re.compile(r"'(?:''|[^'])*'|\?|(?<!:):[a-zA-Z_]\w*")
+
+
+@lru_cache(maxsize=512)
+def adapt(sql):
+    # No values are ever interpolated. Translate fixed SQL idioms before binding.
+    sql = sql.strip().rstrip(";")
+    rep = re.match(r"INSERT OR REPLACE INTO (\w+)", sql, re.I)
+    if rep:
+        keys, fields = _REPLACE[rep[1].lower()]
+        driver = import_module("psycopg.sql")
+        conflict = driver.SQL(",").join(driver.Identifier(k) for k in keys.split(","))
+        updates = driver.SQL(",").join(
+            driver.SQL("{0}=excluded.{0}").format(driver.Identifier(k))
+            for k in fields.split()
+        )
+        sql = (
+            driver.SQL("INSERT INTO {} ON CONFLICT ({}) DO UPDATE SET {}")
+            .format(driver.SQL(sql[rep.start(1) :]), conflict, updates)
+            .as_string()
+        )
+    if re.match("INSERT OR IGNORE ", sql, re.I):
+        sql = "INSERT " + sql[17:] + " ON CONFLICT DO NOTHING"
+    sql = re.sub(r"\bIS NOT (?=\?|[01]\b|:\w)", "IS DISTINCT FROM ", sql, flags=re.I)
+    sql = re.sub(r"\bIS (?=\?|[01]\b|:\w)", "IS NOT DISTINCT FROM ", sql, flags=re.I)
+    sql = re.sub(r"\bCROSS JOIN (\w+ \w+)\s+ON\b", r"JOIN \1 ON", sql, flags=re.I)
+    sql = sql.replace("NOT GLOB '*[^0-9]*'", "!~ '[^0-9]'")
+    sql = re.sub(
+        r"cast\(substr\(value,34\) AS INTEGER\)",
+        "CASE WHEN substr(value,34) ~ '^[0-9]{1,18}$' THEN substr(value,34)::bigint END",
+        sql,
+        flags=re.I,
+    )
+    sql = re.sub(
+        r"\b([a-z]+) GLOB (\?|'.+?')",
+        r"\1 LIKE replace(replace(\2,'_','\\_'),'*','%')",
+        sql,
+        flags=re.I,
+    )
+    sql = sql.replace("count=max(0,count-1)", "count=greatest(0,count-1)").replace(
+        "min(until,?)", "least(until,?)"
+    )
+    sql = sql.replace(
+        "min(priority,excluded.priority)",
+        "least(index_jobs.priority,excluded.priority)",
+    ).replace(
+        "WHEN lease IS NULL THEN 0 ELSE until",
+        "WHEN index_jobs.lease IS NULL THEN 0 ELSE index_jobs.until",
+    )
+    sql = re.sub(
+        r"json_extract\(([\w.]+),'\$\[#-1\].learningOff'\)",
+        r"(\1::jsonb->-1->>'learningOff'='true')::int",
+        sql,
+    )
+    sql = sql.replace(
+        "json_extract(receipts,'$[#-1].contextReferences')",
+        "(receipts::jsonb->-1->'contextReferences')::text",
+    )
+    sql = sql.replace(
+        "json_extract(value,'$.operation')", "(value::jsonb->>'operation')"
+    )
+    sql = re.sub(
+        r"json_insert\(receipts,'\$\[#\]',\s*json_object\('operation','edit_discarded'\)\)",
+        """(receipts::jsonb || '[{"operation":"edit_discarded"}]'::jsonb)::text""",
+        sql,
+    )
+    sql = re.sub(r"\bb\.id=k\.value", "b.id=k.value::bigint", sql, flags=re.I)
+    sql = re.sub(
+        r"b.id in \(select value from json_each",
+        "b.id IN (SELECT value::bigint FROM json_each",
+        sql,
+        flags=re.I,
+    )
+    sql = re.sub(
+        r"\binstr\(lower\(([\w.]+)\),lower\((\?|:\w+)\)\)(?![=>])",
+        r"instr(lower(\1),lower(\2))>0",
+        sql,
+        flags=re.I,
+    )
+    sql = re.sub(
+        r"(?i)(\b(?:and|where|or|when|not)\s+|\()((?:\w+\.)?(?:active|confirmed|joined|done|reusable|personalize))(?=\s+(?:AND|OR|ORDER|LIMIT|THEN)\b|\)|$)",
+        r"\1\2<>0",
+        sql,
+    )
+    sql = sql.replace(":deleting AND", ":deleting<>0 AND")
+    sql = sql.replace("AS grantId", 'AS "grantId"')
+    if "index_jobs" in sql:
+        sql = re.sub(r"\boffset\b", '"offset"', sql)
+    sql = sql.replace(
+        "CASE typeof(content) WHEN 'integer' THEN content ELSE length(content) END",
+        "content",
+    )
+    sql = sql.replace("+s.owner=", "s.owner=")
+    sql = sql.replace("typeof(content)='blob'", "false")
+    sql = re.sub(r"\bidx match \?", "idx.body ILIKE ANY(?)", sql, flags=re.I)
+    sql = re.sub(
+        r"order by rank limit", "ORDER BY idx.rowid DESC LIMIT", sql, flags=re.I
+    )
+
+    sql = sql.replace("%", "%%")
+    return _PARAM.sub(
+        lambda m: (
+            m[0]
+            if m[0].startswith("'")
+            else "%s"
+            if m[0] == "?"
+            else "%(" + m[0][1:] + ")s"
+        ),
+        sql,
+    )
+
+
+def patterns(expr):
+    words = re.findall(r'"((?:[^"]|"")*)"', expr)
+    return [
+        "%" + re.sub(r"([\\_%])", r"\\\1", w.replace('""', '"')) + "%"
+        for w in words or [expr]
+    ]
+
+
+def parameters(p):
+    def cast(x):
+        if isinstance(x, bool):
+            return int(x)
+        return str(x) if isinstance(x, str) and type(x) != str else x
+
+    return (
+        {k: cast(x) for k, x in p.items()}
+        if isinstance(p, dict)
+        else tuple(map(cast, p))
+    )
+
+
+class Session:
+    def __init__(self, conn, ns):
+        self.pg = conn
+        self.namespace = ns
+        self.locked = False
+        self.scoped = False
+        self.before_commit = []
+
+    @property
+    def in_transaction(self):
+        return bool(self.pg.info.transaction_status)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, typ, value, _trace):
+        self.rollback() if typ else self.commit()
+
+    def commit(self):
+        callbacks, self.before_commit = self.before_commit, []
+        for callback in callbacks:
+            callback()
+        self.pg.commit()
+        self.locked = False
+
+    def rollback(self):
+        self.before_commit.clear()
+        self.pg.rollback()
+        self.locked = False
+
+    def _write(self):
+        if not self.locked:
+            if not self.in_transaction:
+                self.pg.execute("BEGIN")
+            self.pg.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                (self.namespace,),
+            )
+            self.locked = True
+
+    def executescript(self, ddl):
+        # Immutable schema installed at promotion, no request-time DDL.
+        for table in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", ddl, re.I):
+            if (
+                self.pg.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0]
+                is None
+            ):
+                raise RuntimeError("upgrade_schema_required:" + table)
+
+    def scope(self, view, files, blocked, spaces):
+        self.scoped = True
+        view = view.replace("main.sources", ident(self.namespace) + ".sources")
+        for fn, values in (
+            ("in_thread", files),
+            ("previous_private", blocked),
+            ("in_space", spaces),
+        ):
+            if fn + "(" in view:
+                self.pg.execute(
+                    "SELECT set_config(%s,%s,false)",
+                    ("galpi." + fn, json.dumps(list(values))),
+                )
+                view = re.sub(
+                    fn + r"\(([^)]+)\)",
+                    r"(current_setting('galpi." + fn + r"')::jsonb ? \1)",
+                    view,
+                )
+        self.pg.execute(view)
+        self.pg.execute("SET search_path=" + ident(self.namespace))
+
+    def cursor(self):
+        return import_module("psycopg").ClientCursor(self.pg, row_factory=records)
+
+    def execute(self, statement, params=()):
+        s = statement.strip()
+        upper = s.upper()
+        if upper == "BEGIN IMMEDIATE":
+            self._write()
+            return self.cursor()
+        if upper == "BEGIN":
+            return self.pg.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        if upper.startswith("PRAGMA TABLE_INFO"):
+            table = s.split("(")[1].split(")")[0]
+            return self.cursor().execute(
+                "SELECT ordinal_position-1 AS cid,column_name AS name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s",
+                (self.namespace, table),
+            )
+        if upper.startswith("PRAGMA BUSY_TIMEOUT"):
+            return self.cursor()
+        if upper.startswith("CREATE TABLE IF NOT EXISTS") or upper.startswith(
+            "CREATE INDEX IF NOT EXISTS"
+        ):
+            self.executescript(s)
+            return self.cursor()
+        if not upper.startswith(("SELECT", "WITH", "EXPLAIN")) or (
+            upper.startswith("WITH") and re.search(r"\b(UPDATE|DELETE|INSERT)\b", upper)
+        ):
+            self._write()
+        if upper.endswith("LIMIT ?") and params[-1] == -1:
+            s = s[:-1] + "ALL"
+            params = params[:-1]
+        sql = adapt(s)
+        if "idx.body ILIKE ANY" in sql:
+            values = list(params)
+            index = sql.partition("idx.body ILIKE ANY")[0].count("%s")
+            values[index] = patterns(values[index])
+            if "order by rank limit" in s.lower() and len(values[index]) > 1:
+                # Prefer matches covering multiple terms. Each term is still a bound
+                # parameter and the same scoped source view is used for the hit.
+                sql = sql.replace(
+                    "ORDER BY idx.rowid DESC LIMIT",
+                    "ORDER BY (SELECT count(*) FROM unnest(%s::text[]) p(term) WHERE idx.body ILIKE p.term) DESC, idx.rowid DESC LIMIT",
+                )
+                values.append(values[index])
+            params = values
+        return self.cursor().execute(sql, parameters(params))
+
+    def executemany(self, sql, params):
+        self._write()
+        cur = self.cursor()
+        cur.executemany(adapt(sql), map(parameters, params))
+        return cur
+
+
+class Admission:
+    """FIFO per class. Alternate short file lookups and regular leases if both wait."""
+
+    def __init__(self, size):
+        self.available = size
+        self.queue = deque()
+        self.files = deque()
+        self.last_file = False
+        self.lock = Lock()
+
+    def acquire(self, timeout, *, file_lookup=False):
+        queue = self.files if file_lookup else self.queue
+        with self.lock:
+            if self.available:
+                self.available -= 1
+                return True
+            waiter = Event()
+            queue.append(waiter)
+        if waiter.wait(timeout):
+            return True
+        with self.lock:
+            if waiter.is_set():
+                return True
+            queue.remove(waiter)
+            return False
+
+    def release(self):
+        with self.lock:
+            if self.files and (not self.queue or not self.last_file):
+                self.last_file = True
+                self.files.popleft().set()
+            elif self.queue:
+                self.last_file = False
+                self.queue.popleft().set()
+            else:
+                self.available += 1
+
+
+class Primary:
+    def __init__(self, marker):
+        self.marker = marker
+        self.pid = os.getpid()
+        self.capacity = int(os.getenv("GALPI_PG_POOL", "12"))
+        if not 1 <= self.capacity <= 128:
+            raise ValueError("invalid_pool_size")
+        self.idle = LifoQueue(self.capacity)
+        self.slots = Admission(self.capacity)
+        self.depth = ContextVar("db_depth", default=0)
+
+    @contextmanager
+    def connect(self, *, file_lookup=False):
+        nested = self.depth.get()
+        if not nested and not self.slots.acquire(timeout=10, file_lookup=file_lookup):
+            raise TimeoutError("pg_pool_timeout")
+        token = self.depth.set(nested + 1)
+        try:
+            with self._lease(nested) as session:
+                yield session
+        except import_module("psycopg").OperationalError as error:
+            # Let maintenance loops retry on their next tick. A write may have
+            # committed already, so never replay an interrupted request here.
+            raise ConnectionError("postgres_unavailable") from error
+        finally:
+            self.depth.reset(token)
+            if not nested:
+                self.slots.release()
+
+    @contextmanager
+    def _lease(self, nested):
+        if self.pid != os.getpid():
+            raise RuntimeError("start_pg_store_after_fork")
+        try:
+            conn = self.idle.get_nowait()
+        except Empty:
+            conn = postgres()
+            conn.autocommit = True
+            try:
+                select_schema(conn, self.marker)
+                conn.execute("SET lock_timeout='10s'")
+            except BaseException:
+                conn.close()
+                raise
+        lease = Session(conn, self.marker["schema"])
+        try:
+            yield lease
+            lease.commit()
+        except BaseException:
+            conn.close()
+            raise
+        if lease.scoped or nested:
+            conn.close()
+        else:
+            try:
+                self.idle.put_nowait(conn)
+            except Full:
+                conn.close()

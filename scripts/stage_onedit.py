@@ -20,6 +20,10 @@ RUNTIME = 'onedit-sdk-editor-runtime.tar.gz'
 FLOOR = '1.5.0'
 PINS = ('a052acc8b65842b59773c6d5a3c4c2c396d98a108d7eaf36640102bd7d054ce1',
         'c30f58037f6128546d0b80ce0afe7fb750c0597dcc98bda1b5318941f6a1d2c6')
+PUBLIC = {FLOOR: PINS, '1.8.0': (
+    '07d02883a778d6581789b7dbe35da117069ae3197de848219472b2f16962a63a',
+    'e00bf691442a375424acabb1dbbec67d36b944dc0dead694baa475e7ebbd0cde',
+)}
 ROOT = Path(__file__).resolve().parents[1]/'.onedit'
 MIB = 1024 * 1024
 METHODS = {
@@ -72,6 +76,15 @@ def download(url, limit):
 def resolve(fetch, pin, local):
     if pin:
         number(pin)
+    if local and pin == '1.8.0':
+        names = (f'onedit-ai-host-sdk-{pin}.tgz', RUNTIME)
+        def pinned(name, limit):
+            data = fetch(f'{DOWNLOAD}/v{pin}/{name}', limit)
+            require(0 < len(data) <= limit, 'asset size limit')
+            if name in names:
+                require(sha(data) == PUBLIC[pin][names.index(name)], 'release asset digest mismatch')
+            return data
+        return pin, PUBLIC[pin], names, pinned
     route = 'tags/v'+pin if pin else 'latest'
     release = json.loads(fetch(f'{API}/{route}', MIB))
     tag = release['tag_name']
@@ -99,7 +112,7 @@ def resolve(fetch, pin, local):
         return data
 
     hashes = tuple(assets[n]['digest'][7:] for n in names)
-    require(version != FLOOR or hashes == PINS, 'bootstrap release changed')
+    require(version not in PUBLIC or hashes == PUBLIC[version], 'bootstrap release changed')
     if local:
         require(hashes == PINS, 'offline import requires the pinned public release')
     return version, hashes, names, read
@@ -176,7 +189,7 @@ def check_pair(path, hashes=None):
     version = stamp['version']
     number(version)
     actual = (stamp['sdk'], stamp['runtime'])
-    require((not hashes or hashes==actual) and (version != FLOOR or actual==PINS), 'release was replaced')
+    require((not hashes or hashes==actual) and (version not in PUBLIC or actual==PUBLIC[version]), 'release was replaced')
     sdk = path/'sdk'
     # Keep the small original package. Verify cached files against its own
     # manifest, not against a mutable list beside the extracted code.
@@ -281,7 +294,7 @@ def sync(root=ROOT, *, pin='', offline=False, directory=None, fetch=download):
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory',nargs='?',type=Path,help='offline bootstrap bundle with latest.json and SHA256SUMS')
+    parser.add_argument('directory',nargs='?',type=Path,help='offline bootstrap bundle with SHA256SUMS (latest.json also required unless pinned to 1.8.0)')
     parser.add_argument('--version',default=os.getenv('GALPI_ONEDIT_VERSION',''))
     parser.add_argument('--offline',action='store_true',default=os.getenv('GALPI_ONEDIT_OFFLINE')=='1'
                         or os.getenv('npm_config_offline')=='true')

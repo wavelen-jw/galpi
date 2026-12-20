@@ -83,7 +83,9 @@ def test_editor_restart_preserves_only_live_stable_bindings(draft, change):
     bridge.resume(c.web.models)
     with c.web.db() as db:
         assert not db.execute('SELECT 1 FROM settings WHERE name=?',(RESTART_KEY,)).fetchone()
-        assert db.execute('SELECT content FROM galpi_desk WHERE slot=?',(s.active['slot'],)).fetchone()[0]==blob
+        from galpi.backend.objects import draft_bytes
+        item = db.execute('SELECT content,sha FROM galpi_desk WHERE slot=?',(s.active['slot'],)).fetchone()
+        assert item[0] == len(blob) and draft_bytes(db, *item) == blob
     if change!='none':
         assert s.sid not in bridge.sessions
         return
@@ -124,14 +126,16 @@ def test_exact_retries_only_and_delete_chat_clears_backup(draft,browsers):
     assert put(c,m,one).status_code==409
     with c.web.db() as db:
         assert len(desk.list_work(db,s.owner,s.chat))==1
-        assert db.execute("SELECT content FROM galpi_desk").fetchone()[0]==later
+        from galpi.backend.objects import draft_bytes
+        assert draft_bytes(db, *db.execute("SELECT content,sha FROM galpi_desk").fetchone()) == later
         assert not db.execute("SELECT 1 FROM sources").fetchone()
         assert not db.execute("SELECT 1 FROM blocks").fetchone()
         assert not db.execute("SELECT 1 FROM record_vectors").fetchone()
     assert c.delete(LUNA+"/chats/"+s.chat).is_success
     assert not put(c,m2,later).is_success
     with c.web.db() as db:
-        assert db.execute("SELECT content FROM galpi_desk").fetchone()[0]==later
+        from galpi.backend.objects import draft_bytes
+        assert draft_bytes(db, *db.execute("SELECT content,sha FROM galpi_desk").fetchone()) == later
         assert not desk.list_work(db,s.owner,s.chat)
         deleted=db.execute("SELECT deleted FROM chat_trash WHERE chat=?",(s.chat,)).fetchone()[0]
     c.web.work.state.store.purge_trash(deleted+604800)
