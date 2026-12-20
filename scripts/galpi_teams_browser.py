@@ -11,6 +11,7 @@ import zipfile
 import hashlib
 import threading
 import socket
+import shutil
 from pathlib import Path
 from contextlib import contextmanager
 from urllib.parse import urlsplit
@@ -184,7 +185,17 @@ def legacy(tmp):
         == "91524c6f8689e03163e19570368e26e2e552df45651c54ae1d4c802027c36b53"
     )
     with zipfile.ZipFile(KIT) as z:
-        z.extractall(tmp)
+        root = tmp.resolve()
+        for entry in z.infolist():
+            target = (root / entry.filename).resolve()
+            if not target.is_relative_to(root):
+                raise ValueError("invalid_kit_path")
+            if entry.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(entry) as src, target.open("xb") as dest:
+                    shutil.copyfileobj(src, dest)
     kit = tmp / "Onedit-Link-Lab-1.7.16"
     return kit
 

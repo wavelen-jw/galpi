@@ -34,7 +34,8 @@ class Bridge(Policy):
         data=params.onedit
         if data.get("mode") == "edit" and "panel" in data:
             panel = getattr(self, "team_panel", None)
-            check(panel is not None, "editor_unavailable", 403)
+            if panel is None:
+                raise HTTPException(403, "editor_unavailable")
             return panel.for_model(db, owner, cid, rid, data)
         if data in ({'mode':'compose'}, {'mode':'compose','style':REPORT_STYLE}):
             return data

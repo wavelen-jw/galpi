@@ -259,7 +259,7 @@ def geometry(frame):
 def saved(a, out, before):
     import json
     import zipfile
-    from xml.etree import ElementTree as ET
+    from defusedxml import ElementTree as ET
 
     a.get_by_role("button", name="구성원", exact=False).click()
     btn(a, "저장 후 종료").click()
@@ -293,7 +293,7 @@ def check_copy(out, before, after):
     import hashlib
     import json
     import zipfile
-    from xml.etree import ElementTree as ET
+    from defusedxml import ElementTree as ET
 
     def read(number):
         path = out / f"공동작성-v{number}.hwpx"
@@ -616,7 +616,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
         dl.value.save_as(str(path))
         with zipfile.ZipFile(path) as z:
             assert z.testzip() is None
-            from xml.etree import ElementTree as ET
+            from defusedxml import ElementTree as ET
 
             txt = "".join(ET.fromstring(z.read("Contents/section0.xml")).itertext())
             assert (
