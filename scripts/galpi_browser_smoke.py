@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
 from galpi.models import LUNA, SOLAR, Model
+from galpi.backend import runs
 from galpi.backend.store import uid, now, dump
 from tests.core.test_app import Recorder
 from tests.galpi.test_application import action
@@ -753,6 +754,7 @@ def run(root, browser):
             db.execute("insert into chats values(?,?,?,?,?)",(cid,owner,title,tid,now()))
             db.execute("""insert into turns(id,owner,parent,question,status,attachments,epoch,provider,created,workspace)
                        values(?,?,null,?,'running',?,?,?,?, '')""",(tid,owner,title,dump([]),epoch,solar.key+"/history=1/web=0",now()))
+            runs.start(db, tid, "browser-test-worker")
         phone.reload()
         expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
         btn(phone,"대화 목록").click()
