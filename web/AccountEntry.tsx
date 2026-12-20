@@ -1,5 +1,6 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Brand, Icon } from "./ui";
+import { LandingPage } from "./LandingPage";
 import { SERVICE_NAME } from "./serviceName";
 
 type Props = {
@@ -38,7 +39,8 @@ async function request(mode:"institution"|"login"|"register"|"recover", body:Rec
 // A server session already exists when the one-time credential is displayed.
 // Never replay the password or copy it to URLs, storage or the chat model.
 export function AccountEntry({institution,previous,delivery,initialError,connected}:Props) {
-  const [signup,signingUp]=useState(false);
+  const [home,showHome]=useState(!initialError && !["#login","#signup","#new"].includes(location.hash));
+  const [signup,signingUp]=useState(!institution && location.hash==="#signup");
   const [recovery,reset]=useState(false);
   const [email,setEmail]=useState("");
   const [issued,setIssued]=useState<Issued|null>(null);
@@ -47,6 +49,22 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
   const [error,report]=useState(initialError);
   const [copyStatus,feedback]=useState("");
   const password=useRef<HTMLInputElement>(null);
+
+  useEffect(()=>{
+    function followLink() {
+      // Do not dismiss an in-flight request or the only copy of a new password.
+      if (busy || issued) return;
+      const hash=location.hash;
+      showHome(hash!=="#login" && hash!=="#signup");
+      signingUp(!institution && hash==="#signup");
+      reset(false);
+      report("");
+      notice(false);
+      setEmail("");
+    }
+    window.addEventListener("hashchange",followLink);
+    return ()=>window.removeEventListener("hashchange",followLink);
+  },[institution,busy,issued]);
 
   const emailMode=delivery==="email";
   const title=issued?(recovery?"계정을 복구했습니다":"가입이 완료됐습니다"):recovery?"계정 복구":signup?"회원가입":"로그인";
@@ -58,6 +76,7 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
     mailed?"메일로 보낸 임시 비밀번호를 30분 안에 입력해 주세요.":"내 대화와 자료를 다른 기기에서도 이어서 이용하세요.";
 
   function changeMode(next:boolean,restore=false) {
+    window.history.replaceState(null,"",next?"#signup":"#login");
     reset(restore);
     signingUp(next);
     report("");
@@ -120,9 +139,13 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
       }
     });
   }
+  if (home) return <LandingPage institution={institution}/>;
+  const wordmark = <><Brand size={33}/>{SERVICE_NAME}</>;
+  const header = busy || issued ? <div className="wordmark">{wordmark}</div> :
+    <a href="#home" className="wordmark" aria-label="첫 화면으로">{wordmark}</a>;
   if (institution) return <main className="entry account-entry">
     <div className="entry-art" aria-hidden="true" />
-    <div className="wordmark"><Brand size={33}/>{SERVICE_NAME}</div>
+    {header}
     <div className="entry-body"><div className="entry-content">
       <h1>기관 계정으로 로그인</h1>
       <p>기관 포털에서 로그인한 계정으로 기존 대화와 자료를 이어서 이용하세요.</p>
@@ -135,7 +158,7 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
   </main>;
   return <main className="entry account-entry">
     <div className="entry-art" aria-hidden="true" />
-    <div className="wordmark"><Brand size={33}/>{SERVICE_NAME}</div>
+    {header}
     <div className="entry-body"><div className="entry-content">
       <h1>{title}</h1>
       <p>{hint}</p>

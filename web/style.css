@@ -489,6 +489,7 @@ article+article { margin-top:42px; }
 
 /* Galpi membership shares the existing entry illustration, palette and controls. */
 .account-entry .entry-content {min-width:0}
+.account-entry a.wordmark {text-decoration:none}
 .account-entry p {margin-bottom:26px}
 .account-entry .entry-field {margin-bottom:19px}
 .account-entry .primary {margin-top:3px}

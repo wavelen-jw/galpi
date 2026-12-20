@@ -549,7 +549,8 @@ function App() {
         // A new visit opens an empty composer. Don't let late list or library
         // responses clear a draft, replace an uploaded file or change providers.
         const user:Me=await req("/me");
-        if(location.hash==="#new")window.history.replaceState(null,"",location.pathname);
+        if(["#new","#login","#signup","#home","#features"].includes(location.hash))
+          window.history.replaceState(null,"",location.pathname + location.search);
         setMe(user);
         fetchList();
         fetchLibrary();
