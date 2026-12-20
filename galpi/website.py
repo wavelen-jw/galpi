@@ -21,6 +21,7 @@ from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
 from galpi.backend.request_models import ArchiveCode
 from galpi.backend.runtime import Luna
 from . import __version__, shared, web_access as access
+from .institution import Institution
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
 from .app import build
 from .models import Destinations, LUNA, SOLAR
@@ -60,11 +61,16 @@ def private_models(root, bindings, *, skills=()):
 class Site:
     @classmethod
     def members(cls, preview, work, archive):
+        institution = Institution.configured()
         accounts = Accounts(work.state.store.db, archive, work.state.turn_models,
-                            mailer=MailDelivery.configured())
-        return cls(preview, work, archive, accounts=accounts)
+                            mailer=None if institution else MailDelivery.configured())
+        if institution:
+            with accounts.db() as db:
+                institution.validate(db)
+        return cls(preview, work, archive, accounts=accounts, institution=institution)
 
-    def __init__(self, preview, work, archive, *, accounts=None):
+    def __init__(self, preview, work, archive, *, accounts=None, institution=None):
+        self.institution = institution
         # The three-argument form is the original code-only site used by offline
         # replays. The hosted factory always uses members(), with no code fallback.
         self.accounts = accounts
@@ -187,9 +193,14 @@ class Site:
                 archive_name = access.key("session", grant)
                 expiry = int(grant.partition(".")[0]) + ARCHIVE_AGE if grant else 0
                 account_token = req.cookies.get(ACCOUNT_COOKIE, "")
-                name = (self.accounts.session(account_token, browser)
-                        if self.accounts else archive_name if grant else "")
-                if self.accounts and path in ("/work/account/register", "/work/account/login",
+                if self.accounts and self.institution:
+                    link = self.institution.resolve(scope)
+                    name = self.accounts.session(account_token, browser, link[1]) if link else ""
+                elif self.accounts:
+                    name = self.accounts.session(account_token, browser)
+                else:
+                    name = archive_name if grant else ""
+                if self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",
                                               "/work/account/recovery-code", "/work/account/recover", "/work/account/name"):
                     response = await self.account_request(req, name, browser)
                 elif path == "/work/session" and req.method == "GET":
@@ -198,6 +209,9 @@ class Site:
                         details, renew = await asyncio.to_thread(self.accounts.describe, name, browser)
                         uid = details.pop("workspace")
                         details["accountLogin"] = True
+                        if self.institution:
+                            details.update(institutionLogin=True, previous=False, signupDevice=False)
+                            renew = False
                         details["archiveOpen"] = bool(grant and await asyncio.to_thread(
                             self.archive_allowed, archive_name, browser))
                     else:
@@ -263,6 +277,7 @@ class Site:
                     if not uid or req.headers.get("x-galpi-workspace") != uid:
                         raise HTTPException(401)
                     inner = dict(scope, path=match[2], raw_path=match[2].encode())
+                    inner.pop("galpi.verified_identity", None)
                     allowed = await asyncio.to_thread(self.account_models, uid)
                     inner["galpi.owner"] = (shared.principal(uid, match[1], allowed) if self.accounts
                                             else match[1] + "-" + uid)
@@ -314,6 +329,15 @@ class Site:
         action = req.url.path.rsplit("/", 1)[-1]
         if self.accounts is None:
             raise HTTPException(404)
+        if self.institution and action != "institution":
+            raise HTTPException(403)
+        if action == "institution":
+            if not self.institution:
+                raise HTTPException(404)
+            body, session = await asyncio.to_thread(self.institution.login, self.accounts, req.scope, data, name)
+            response = JSONResponse(body)
+            self.member_cookies(response, *session)
+            return response
         if action == "name":
             body = await asyncio.to_thread(self.accounts.update_name, name, browser,
                                            req.headers.get("x-galpi-workspace"), data)

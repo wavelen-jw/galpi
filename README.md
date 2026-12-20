@@ -149,6 +149,49 @@ unset CHATNEXT_EMBEDDING
 
 `ASTRA_NEMOTRON_DIR`는 기존 서버 설정과 호환되는 환경 변수 이름입니다.
 
+## 폐쇄망 기관 로그인 연동
+
+기본값은 기존 회원가입과 비밀번호 로그인입니다. 기관 전용 모드는 기관 인증을 완료한 이용자를 기존 갈피 계정에 연결합니다. 실제 인증 서버 규격에 맞춘 로그인 처리와 세션 검증은 기관 측 연동 모듈에서 구현해야 합니다. 이 설정만으로 GPKI·OIDC·SAML 인증이 수행되지는 않습니다.
+
+1. 이관할 업무 DB와 파일을 백업하고, 관리자가 기존 계정의 `galpi_accounts.workspace`와 기관의 변경되지 않는 개인 식별자를 대조합니다. workspace는 계정 내부 ID입니다. 화면에서 만드는 섹션·업무공간 이름과 구분합니다. 이메일·이름을 이용한 자동 연결과 자동 가입은 지원하지 않습니다.
+2. 아래와 같은 JSON을 저장소와 웹 공개 경로 밖에 두고 서비스 계정만 읽도록 설정합니다. 실제 연결 정보는 Git에 넣지 않습니다. 연결은 일대일이며 중복·미등록 계정은 시작 단계에서 거부됩니다.
+
+```json
+{
+  "issuer": "https://login.example.org",
+  "links": [
+    {"subject": "example-member-01", "workspace": "0123456789abcdef0123456789abcdef"}
+  ]
+}
+```
+
+3. 기관 인증 모듈이 기존 앱을 감싸도록 구성합니다. 요청별 인증을 검증한 뒤 ASGI 요청 범위의 사본에 아래 객체를 넣습니다. 브라우저가 보낸 사용자명·헤더·JSON을 신뢰하지 않습니다. 로그인 세션 ID는 인증 때마다 달라지는 불투명한 식별자를 사용하며 비밀번호나 원본 토큰을 넣지 않습니다.
+
+```python
+from galpi.institution import VerifiedIdentity
+
+# 기관 인증 모듈이 검증을 마친 요청에만 설정
+scope = dict(scope)
+scope["galpi.verified_identity"] = VerifiedIdentity(
+    issuer=verified.issuer,
+    subject=verified.subject,
+    session_id=verified.session_id,
+    expires_at=verified.expires_at,  # Unix 초, 정수
+)
+await app(scope, receive, send)
+```
+
+4. 이관본에서만 아래 설정으로 기관 인증 모듈을 포함한 앱을 시작합니다. 연결표를 수정하면 재시작합니다.
+
+```bash
+export GALPI_AUTH_MODE=institution
+export GALPI_INSTITUTION_LINKS=/etc/galpi/institution-links.json
+```
+
+기관 포털 로그인 후 **기관 계정으로 계속**을 누르면 기존 갈피 세션과 같은 방식으로 쿠키가 발급됩니다. 기관 세션 잔여 시간과 8시간 중 짧은 시간을 적용합니다. 기관 전용 모드에서는 기존 회원가입·비밀번호 로그인·복구·이름 변경 API를 차단합니다. 기관 세션이 달라지거나 인증 확인이 없으면 기존 쿠키로 업무자료를 열 수 없습니다. 갈피 로그아웃은 해당 갈피 세션만 종료합니다. 기관 통합 로그아웃과 퇴직·전보 시 권한 회수는 기관 인증 모듈과 연계해야 합니다.
+
+실제 전환 전에는 승인된 계정 두 개로 본인 대화·첨부·기억·섹션 복원, 다른 계정 차단, 기관 로그아웃과 만료를 확인하세요. 기존 모드로 되돌릴 때는 두 환경 변수를 모두 해제하고 기존 앱으로 재시작합니다. 이전 로그인 세션이 아직 유효할 수 있으므로 이관 때는 기존 세션을 정리하세요. 모델·메일·온편집·보관 대화 접근 코드는 별도 설정입니다.
+
 ## 검증
 
 깨끗한 Git 복제본에서 GNU Make와 Gitleaks 8.30.1을 준비합니다. 검사 도구 버전과 설치 절차는 [GitHub Actions](.github/workflows/verify.yml)에 있습니다.

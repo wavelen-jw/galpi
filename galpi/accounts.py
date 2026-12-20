@@ -48,9 +48,9 @@ def _matches(value, password):
     return hmac.compare_digest(_verifier(password, salt), value or "")
 
 
-def _session(token, device):
+def _session(token, device, binding=""):
     if _TOKEN.fullmatch(token) and _TOKEN.fullmatch(device):
-        return access.key("account-session", token + ":" + device)
+        return access.key("account-session", token + ":" + device + binding)
     return ""
 
 
@@ -97,8 +97,25 @@ class Accounts:
             conn.execute("""CREATE TABLE IF NOT EXISTS galpi_auth_limits(
                 bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL)""")
 
-    def session(self, token, device):
-        return _session(token, device)
+    def session(self, token, device, binding=""):
+        return _session(token, device, binding)
+
+    def institution_session(self, uid, binding, expires_at, current):
+        # A separate device marker prevents local signup's sliding expiry.
+        token, device = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT email FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL
+                              AND delivering=0 AND claim IS NULL AND temporary_until IS NULL""", (uid,)).fetchone()
+            if not row:
+                raise AccountError(401, "institution_unavailable")
+            shared.ensure(db, uid, self.models.available(row["email"]))
+            now = int(time.time())
+            age = min(LOGIN_AGE, expires_at - now)
+            if age <= 0:
+                raise AccountError(401, "institution_unavailable")
+            self._issue(db, current, token, device, uid, now, age, binding)
+        return {"ok": True}, (token, device, age)
 
     def update_name(self, current, device, workspace, data):
         if not isinstance(data, dict) or set(data) != {"name"}:
@@ -286,13 +303,17 @@ class Accounts:
                       claim=NULL,temporary_until=NULL,verifier=? WHERE email=?""",
                    (uid, now, replacement or verifier, email))
         shared.ensure(db, uid, self.models.available(email))
-        db.execute("""DELETE FROM settings WHERE name GLOB 'work.account-session.*'
-                      AND (name=? OR CAST(substr(value,34) AS INTEGER)<=?)""", (current, now))
         token = secrets.token_urlsafe(32)
         age = REGISTERED_AGE if match["signup_browser"] == access.key("signup", device) else LOGIN_AGE
-        db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
-                   (_session(token, device), f"{uid}:{now + age}"))
+        self._issue(db, current, token, device, uid, now, age)
         return token, device, age
+
+    @staticmethod
+    def _issue(db, current, token, device, uid, now, age, binding=""):
+        db.execute("""DELETE FROM settings WHERE name GLOB 'work.account-session.*'
+                      AND (name=? OR CAST(substr(value,34) AS INTEGER)<=?)""", (current, now))
+        db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
+                   (_session(token, device, binding), f"{uid}:{now + age}"))
 
     def _provision(self, email, workspace, device, current, buckets):
         # A live session on the registration device is required. Possession

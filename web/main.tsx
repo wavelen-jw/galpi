@@ -1110,7 +1110,7 @@ function App() {
       {error && <button className="secondary" onClick={() => location.reload()}>다시 연결</button>}
     </main>;
   if (hosted && demo.accountLogin && !reader && (gate || !me))
-    return <AccountEntry previous={demo.previous} delivery={demo.delivery} initialError={archiveError}
+    return <AccountEntry institution={demo.institutionLogin} previous={demo.previous} delivery={demo.delivery} initialError={archiveError}
       connected={async()=>{
         if (!(await configure()).workspace) throw Error();
         localStorage.setItem("galpi-lock", String(Date.now()));

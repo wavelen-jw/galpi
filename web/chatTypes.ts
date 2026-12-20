@@ -60,7 +60,7 @@ export type Example = Chat & {
   kind?: "reference" | "chatnext" | "direct" | "gemma" | "inkling" | "solar";
 };
 export type Demo = { enabled: boolean; examples: Example[]; archive?: boolean; workspace?: string | null;
-  accountLogin?: boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
+  accountLogin?: boolean; institutionLogin?:boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
   modelCatalog?: ModelInfo[] };
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;
   commonModels?:Model[]; previousPrivate?:boolean; autoMemory?:boolean;

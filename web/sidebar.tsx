@@ -239,7 +239,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       {!p.demo.enabled && <>
         {!!p.demo.email && <>
           <p className="account-email">{p.demo.email}</p>
-          <button disabled={p.blocked} onClick={()=>{popup(null);setNameError("");setEditingName(true);}}><Icon name="pen"/>{p.demo.name?"이름 변경":"이름 설정"}</button>
+          {!p.demo.institutionLogin && <button disabled={p.blocked} onClick={()=>{popup(null);setNameError("");setEditingName(true);}}><Icon name="pen"/>{p.demo.name?"이름 변경":"이름 설정"}</button>}
         </>}
         <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
         {p.trash&&<button onClick={()=>{popup(null);p.trash?.();}}><Icon name="trash"/>휴지통</button>}

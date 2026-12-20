@@ -3,6 +3,7 @@ import { Brand, Icon } from "./ui";
 import { SERVICE_NAME } from "./serviceName";
 
 type Props = {
+  institution?:boolean;
   previous?:boolean;
   delivery?:"email"|"screen";
   initialError:string;
@@ -11,6 +12,7 @@ type Props = {
 type Issued = {email:string; password:string; persistent:boolean};
 const errors: Record<string,string> = {
   recovery:"이메일과 복구 코드를 확인해 주세요. 이미 사용한 복구 코드는 다시 쓸 수 없습니다.",
+  institution_unavailable:"기관 로그인 상태와 계정 연결을 확인해 주세요.",
   credentials:"이메일 주소와 비밀번호를 확인해 주세요.",
   name:"이름을 1~80자로 입력해 주세요. 공백만 사용할 수 없습니다.",
   email:"올바른 이메일 주소를 입력해 주세요.",
@@ -23,7 +25,7 @@ const errors: Record<string,string> = {
   delivery:"메일을 보내지 못했습니다. 잠시 후 회원가입을 다시 시도해 주세요.",
 };
 
-async function request(mode:"login"|"register"|"recover", body:Record<string,string|boolean>) {
+async function request(mode:"institution"|"login"|"register"|"recover", body:Record<string,string|boolean>) {
   const response=await fetch("/work/account/"+mode,{
     method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify(body), cache:"no-store", redirect:"error",
@@ -35,7 +37,7 @@ async function request(mode:"login"|"register"|"recover", body:Record<string,str
 
 // A server session already exists when the one-time credential is displayed.
 // Never replay the password or copy it to URLs, storage or the chat model.
-export function AccountEntry({previous,delivery,initialError,connected}:Props) {
+export function AccountEntry({institution,previous,delivery,initialError,connected}:Props) {
   const [signup,signingUp]=useState(false);
   const [recovery,reset]=useState(false);
   const [email,setEmail]=useState("");
@@ -118,6 +120,19 @@ export function AccountEntry({previous,delivery,initialError,connected}:Props) {
       }
     });
   }
+  if (institution) return <main className="entry account-entry">
+    <div className="entry-art" aria-hidden="true" />
+    <div className="wordmark"><Brand size={33}/>{SERVICE_NAME}</div>
+    <div className="entry-body"><div className="entry-content">
+      <h1>기관 계정으로 로그인</h1>
+      <p>기관 포털에서 로그인한 계정으로 기존 대화와 자료를 이어서 이용하세요.</p>
+      {error && <div role="alert">{error}</div>}
+      <button className="primary full" disabled={busy} onClick={()=>void perform(async()=>{
+        await request("institution",{});
+        await connected();
+      })}>{busy?"확인 중…":"기관 계정으로 계속"}</button>
+    </div></div>
+  </main>;
   return <main className="entry account-entry">
     <div className="entry-art" aria-hidden="true" />
     <div className="wordmark"><Brand size={33}/>{SERVICE_NAME}</div>
