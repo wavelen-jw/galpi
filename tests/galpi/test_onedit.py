@@ -242,7 +242,8 @@ def test_named_save_preserves_existing_versions_and_rejects_collisions(api):
     assert gate("acknowledgeSaved",binding=b,receipt=receipt)
     live=dict(b,hostVersion=first["hostVersion"])
     assert gate("getState",binding=live) and gate("exportDocument",binding=live)
-    _,_,rename=fake_export(c,sid,live,"second")
+    _,second_raw,rename=fake_export(c,sid,live,"second",padding=1)
+    assert second_raw != raw
     existing=c.post("/api/files",headers={"x-filename":"existing.hwpx"},content=raw).json()
     conflict=rename(fileName="existing.hwpx")
     assert conflict.status_code==409 and conflict.json()["detail"]=="editor_name_exists"
@@ -250,7 +251,7 @@ def test_named_save_preserves_existing_versions_and_rejects_collisions(api):
     assert second["name"]=="새 이름.hwpx" and second["version"]==1
     assert c.get('/api/files/'+first['hostVersion']+'/download').content==raw
     assert c.get('/api/files/'+existing['id']+'/download').content==raw
-    assert c.get('/api/files/'+second['hostVersion']+'/download').content==raw
+    assert c.get('/api/files/'+second['hostVersion']+'/download').content==second_raw
 
 
 def test_save_blank_hwpx_but_reject_unreadable_export(api):

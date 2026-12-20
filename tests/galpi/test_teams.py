@@ -229,9 +229,20 @@ def test_join_race_ticket_and_failed_checkpoint(browsers, monkeypatch):
     requests = []
     state = {"hash": "bad", "collision": True}
 
+    html = b"<html><head></head></html>"
+
     def server(req):
         url = req.url.path
         requests.append(url)
+        if url == "/index.html":
+            return httpx.Response(200, content=html)
+        if url.endswith("/document"):
+            assert req.headers["x-member"]
+            return httpx.Response(
+                200,
+                content=first,
+                headers={"X-Sha": digest(first), "X-Ticket": "private"},
+            )
         if url == "/workspace/new":
             return httpx.Response(201, json={"id": room, "owner": "owner-secret"})
         if url.endswith("/start"):
@@ -297,7 +308,26 @@ def test_join_race_ticket_and_failed_checkpoint(browsers, monkeypatch):
     assert requests.count("/workspace/new") == 1
     assert c.post(root, params=start).status_code == 403
     ticket = results[0].json()["ticket"]
-    assert a.post(FRAME + "/link/open", data={"ticket": ticket}).is_success
+    opened = a.post(FRAME + "/link/open", data={"ticket": ticket})
+    assert opened.is_success
+    link, seat = opened.json()["path"].split("#share=")
+    adapter.inventory = {"index.html": digest(html)}
+    page = a.get(FRAME + link)
+    assert page.content == html
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    adapter.inventory["index.html"] = digest(b"changed")
+    assert a.get(FRAME + link).status_code == 502
+    url = FRAME + "/r/" + room + "/shared/"
+    head = {"origin": FRAME, "authorization": "Bearer " + seat}
+    assert a.post(url + "save", headers=head).status_code == 403
+    received = a.post(url + "document", headers=head)
+    assert received.content == first and received.headers["x-ticket"] == seat
+    state["hash"] = digest(output)
+    copied = a.post(url + "save", headers=head)
+    assert copied.content == output and copied.headers["x-sha"] == digest(output)
+    assert "x-ticket" not in copied.headers
+    assert a.get(doc).json()["head"] == item["source"]
+    state["hash"] = "bad"
     assert a.post(FRAME + "/link/open", data={"ticket": ticket}).status_code == 403
     entry = b.get(API).json()[0]["grantId"]
     assert a.put(path + "/members/" + entry, json={"action": "remove"}).is_success
@@ -336,6 +366,9 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
     from tests.galpi.test_projection import package
     from tests.galpi.test_website import FRAME, HOST
 
+    import pytest
+
+    html = b"<html><head></head></html>"
     a, b, c, path = group(browsers)
     first = package("<p><run><t>원문</t></run></p>")
     other = package("<p><run><t>새 글</t></run></p>")
@@ -359,6 +392,14 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
     def partner(req):
         kind = req.url.path.split("/")[-1]
         calls.append(kind)
+        if kind == "index.html":
+            return httpx.Response(200, content=html)
+        if kind == "apply":
+            assert req.headers["authorization"] == "Bearer ws-key"
+            return httpx.Response(502)
+        if kind == "lookup":
+            assert req.headers["authorization"] == "Bearer owner-key"
+            return httpx.Response(200, json={"status": "committed"})
         if kind == "new":
             return httpx.Response(200, json=dict(id=room, owner="owner-key"))
         if kind == "start":
@@ -423,11 +464,34 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
         "import_module",
         lambda name: SimpleNamespace(connect=None, WebSocketException=ConnectionError),
     )
-    monkeypatch.setattr(team_panel, "KITS", {("app", "assets"): ("sdk", 3)})
-    Path("dist/onedit-live.sha256").write_text("sdk")
-    link = team_panel.Panel(
-        a.web, dict(pin=dict(app="app"), port=1, token="server-only"), "assets"
+    config = Path("test-private.json")
+    config.write_text(
+        json.dumps(
+            dict(
+                pin=dict(app="app"),
+                port=1,
+                token="server-only",
+                listenHost="127.0.0.1",
+                publicOrigin="",
+                tls=False,
+            )
+        )
     )
+    config.chmod(0o600)
+    manifest = json.dumps({"index.html": digest(html)})
+    Path("runtime-files.json").write_text(manifest)
+    monkeypatch.setenv("GALPI_LINK_PRIVATE", str(config))
+    monkeypatch.setenv("GALPI_LINK_RUNTIME", ".")
+    monkeypatch.setattr(
+        team_panel, "KITS", {("app", digest(manifest.encode())): ("sdk", 3)}
+    )
+    Path("dist/onedit-live.sha256").write_text("sdk")
+    stamp = Path("dist/onedit-live.app")
+    stamp.write_text("wrong")
+    with pytest.raises(ValueError, match="link_panel_app_mismatch"):
+        team_link.configured(a.web)
+    stamp.write_text("app")
+    link = team_link.configured(a.web)
     a.web.team_link = a.web.work.state.team_link = (
         a.web.work.state.onedit.team_panel
     ) = link
@@ -448,6 +512,10 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
     assert b.post(
         url + "redeem", headers=head, json=dict(origin=HOST, sessionId="s")
     ).is_success
+    page = b.get(FRAME + "/ai/live/")
+    assert "onedit-host-origins" in page.text and "server-only" not in page.text
+    assert "frame-ancestors " + HOST in page.headers["content-security-policy"]
+    check_relay(b, link, room)
     head["authorization"] = "Bearer ws-key"
     assert b.post(url + "export", headers=head, json={}).status_code == 404
     snap = dict(
@@ -519,6 +587,15 @@ def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
     assert b.post(approve, json=approval).is_success
     assert b.post(approve, json=approval).status_code == 409
     assert calls.count("approve") == 1
+    # An interrupted reply must be reconciled without re-applying the edit.
+    edit = {**choice, "proposalId": "p"}
+    assert b.post(url + "apply", headers=head, json=edit).status_code == 502
+    lookup = b.post(doc + "/panel/lookup", json={**choice, "sessionId": "s"})
+    assert lookup.json()["status"] == "committed"
+    assert join(b, "resume").json()["previousApply"] == "committed"
+    assert b.post(doc + "/panel/leave", json={"sessionId": "resume"}).is_success
+    assert join(b, "next").json()["previousApply"] != "committed"
+    assert calls.count("apply") == 1
     assert a.put(
         path + "/members/" + b.get(API).json()[0]["grantId"], json={"action": "view"}
     ).is_success
@@ -573,3 +650,46 @@ def test_live_rich_ranges_and_review_signature():
     )
     with pytest.raises(HTTPException):
         preview_key(dict(p, layout=dict(beforePages=1, afterPages=False)), True)
+
+
+def check_relay(client, link, room):
+    """Exercise the actual browser relay and echo only the upstream transport."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from galpi.team_link import COOKIE
+    from tests.galpi.test_website import FRAME
+
+    class Echo:
+        def __init__(self):
+            self.queue = asyncio.Queue()
+
+        async def send(self, data):
+            await self.queue.put(data)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return await asyncio.wait_for(self.queue.get(), timeout=5)
+
+    @asynccontextmanager
+    async def socket(name):
+        assert name == room
+        yield Echo()
+
+    link.socket = socket
+    url = FRAME.replace("https://", "wss://") + "/r/" + room + "/live"
+    headers = {"origin": FRAME, "cookie": COOKIE + "=" + client.cookies.get(COOKIE)}
+    with client.websocket_connect(url, headers=headers) as ws:
+        ws.send_json({"type": "enter", "ticket": "invalid"})
+        assert ws.receive()["code"] == 4003
+    with client.websocket_connect(url, headers=headers) as ws:
+        ws.send_json({"type": "enter", "ticket": "ws-key"})
+        assert ws.receive_json()["type"] == "enter"
+        ws.send_json({"type": "alias", "alias": "other"})
+        ws.send_bytes(b"delta")
+        assert ws.receive_bytes() == b"delta"
+        ws.send_json({"type": "cursor"})
+        assert ws.receive_json()["type"] == "cursor"
+        ws.send_json([])
+        assert ws.receive()["code"] == 4003
