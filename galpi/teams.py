@@ -1,0 +1,573 @@
+"""Account teams. Only explicitly published, immutable sources belong to a team."""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import quote, unquote
+
+from fastapi import Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from .web_access import identify
+from . import shared
+from .backend.extraction import MAX_UPLOAD
+from .backend.materials import ingest
+from .backend.store import digest, now, uid
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY,title TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS team_members(
+ team TEXT, account TEXT, role TEXT NOT NULL, joined INTEGER NOT NULL, grant_id TEXT UNIQUE,
+ PRIMARY KEY(team,account));
+CREATE INDEX IF NOT EXISTS team_access ON team_members(account,team);
+CREATE TABLE IF NOT EXISTS team_docs(
+ id TEXT PRIMARY KEY, team TEXT NOT NULL, name TEXT NOT NULL, head TEXT NOT NULL, final TEXT);
+CREATE INDEX IF NOT EXISTS team_space ON team_docs(team);
+CREATE TABLE IF NOT EXISTS team_versions(
+ source TEXT PRIMARY KEY, doc TEXT NOT NULL, number INTEGER, author TEXT, restored TEXT,
+ room TEXT, point INTEGER, UNIQUE(doc,number), UNIQUE(room,point));
+CREATE TABLE IF NOT EXISTS team_notes(
+ id TEXT PRIMARY KEY, doc TEXT, source TEXT, author TEXT, body TEXT, created INTEGER, done INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS team_thread ON team_notes(doc);
+CREATE TABLE IF NOT EXISTS team_rooms(
+ doc TEXT PRIMARY KEY, base TEXT NOT NULL, room TEXT UNIQUE, owner_key TEXT, invite TEXT, opened INTEGER,
+ reservation TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS team_seats(
+ id TEXT PRIMARY KEY, room TEXT, grant_id TEXT, identity TEXT, UNIQUE(room,grant_id));
+CREATE TRIGGER IF NOT EXISTS team_seat_revoke AFTER DELETE ON team_members BEGIN
+ DELETE FROM team_seats WHERE grant_id=old.grant_id; END;
+CREATE TRIGGER IF NOT EXISTS team_seat_end AFTER DELETE ON team_rooms BEGIN
+ DELETE FROM team_seats WHERE room=old.room; END;
+"""
+
+
+class Title(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=200)
+
+
+class Invitation(BaseModel):
+    email: str = Field(max_length=254)
+    role: Literal["edit", "read", "view"]
+
+
+class Change(BaseModel):
+    action: Literal["accept", "remove", "read", "edit", "view", "transfer"]
+
+
+class Publish(BaseModel):
+    source: str
+    doc: str = ""
+    base: str = ""
+
+
+class Version(BaseModel):
+    action: Literal["confirm", "restore"]
+    source: str
+    base: str
+    final: str | None
+
+
+class Note(BaseModel):
+    source: str
+    body: str = Field(min_length=1, max_length=4000)
+
+
+def require(ok, status=404):
+    if not ok:
+        raise HTTPException(
+            status, "team_changed" if status == 409 else "team_unavailable"
+        )
+
+
+def member(db, team, account, roles=("owner", "edit", "read", "view")):
+    row = db.execute(
+        "SELECT * FROM team_members WHERE team=? AND account=? AND joined=1",
+        (team, account),
+    ).fetchone()
+    require(row)
+    require(row["role"] in roles, 403)
+    return row
+
+
+def document(db, team, doc):
+    row = db.execute(
+        "SELECT * FROM team_docs WHERE team=? AND id=?", (team, doc)
+    ).fetchone()
+    require(row)
+    return row
+
+
+def source_row(db, doc, source):
+    row = db.execute(
+        """SELECT v.number,s.* FROM team_versions v JOIN sources s ON v.source=s.id
+                         WHERE v.doc=? AND v.source=?""",
+        (doc, source),
+    ).fetchone()
+    require(row)
+    return row
+
+
+def original(store, row):
+    path = store.root / "files" / row["hash"]
+    require(path.is_file(), 409)
+    data = path.read_bytes()
+    require(digest(data) == row["hash"], 409)
+    return data
+
+
+def check_base(db, team, doc, base, name, room=None):
+    if not doc:
+        require(not base and not room, 409)
+        return
+    d = document(db, team, doc)
+    active = db.execute("SELECT room FROM team_rooms WHERE doc=?", (doc,)).fetchone()
+    require(
+        d["head"] == base
+        and (bool(active) == bool(room))
+        and (not active or active["room"] == room),
+        409,
+    )
+    require(Path(d["name"]).suffix.lower() == Path(name).suffix.lower(), 422)
+
+
+def save(
+    store,
+    account,
+    team,
+    name,
+    data,
+    doc="",
+    base="",
+    *,
+    personal="",
+    restored="",
+    room=None,
+    point=None,
+    login=None,
+):
+    """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
+    key = doc or uid("T")
+    fingerprint = digest(data)
+
+    class Reused(Exception):
+        pass
+
+    def reserve(db, sid, status):
+        member(db, team, account, ("owner",) if restored else ("owner", "edit"))
+        if personal:
+            require(
+                db.execute(
+                    "SELECT 1 FROM sources WHERE id=? AND owner=? AND hash=?",
+                    (personal, "@account-" + account, fingerprint),
+                ).fetchone()
+            )
+        if room:
+            require(login and identify(db, login) == account, 403)
+            existing = db.execute(
+                """SELECT source FROM team_versions
+                                     WHERE room=? AND point=? AND doc=?""",
+                (room, point, doc),
+            ).fetchone()
+            if existing:
+                raise Reused(existing[0])
+        check_base(db, team, doc, base, name, room)
+        if doc:
+            prev = source_row(db, doc, base)
+            if prev["hash"] == fingerprint and not room:
+                raise Reused(base)
+            number = prev["number"] + 1
+            db.execute("UPDATE team_docs SET head=? WHERE id=?", (sid, key))
+        else:
+            number = 1
+            db.execute(
+                "INSERT INTO team_docs VALUES(?,?,?,?,NULL)", (key, team, name, sid)
+            )
+        db.execute(
+            "INSERT INTO team_versions VALUES(?,?,?,?,?,?,?)",
+            (sid, key, number, account, restored or None, room, point),
+        )
+
+    try:
+        sid = ingest(
+            store,
+            "@team-" + team,
+            name,
+            data,
+            reserve_version=reserve,
+            upload_limit=MAX_UPLOAD,
+            defer_vectors=True,
+            allow_empty_hwpx=True,
+        )
+    except Reused as e:
+        sid = e.args[0]
+    except ValueError as e:
+        raise HTTPException(422, "team_file") from e
+    return {"doc": key, "source": sid}
+
+
+def install(app, routes):
+    store = app.state.store
+    with store.db() as db:
+        db.executescript(SCHEMA)
+    auth = Depends(app.state.identity)
+
+    def account(o: Annotated[str, auth]):
+        require(isinstance(o, shared.Member) and o.startswith("@account-"), 403)
+        return o.removeprefix("@account-")
+
+    user_auth = Depends(account)
+
+    @routes.get("/teams")
+    def teams(user: Annotated[str, user_auth]):
+        with store.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    """SELECT t.id,t.title,m.role,m.joined,m.grant_id AS grantId,
+                 coalesce(nullif(a.display_name,''),a.email) AS creator FROM teams t
+                 JOIN team_members m ON m.team=t.id JOIN team_members creator ON creator.team=t.id
+                 JOIN galpi_accounts a ON creator.account=a.workspace
+                 WHERE m.account=? AND creator.role='owner' ORDER BY t.rowid DESC""",
+                    (user,),
+                )
+            ]
+
+    @routes.post("/teams")
+    def create(user: Annotated[str, user_auth], change: Title):
+        key = uid("W")
+        with store.db() as db:
+            db.execute("INSERT INTO teams VALUES(?,?)", (key, change.title))
+            db.execute(
+                "INSERT INTO team_members VALUES(?,?,'owner',1,?)", (key, user, uid())
+            )
+        return {"id": key}
+
+    @routes.put("/teams/{team}")
+    def rename(team: str, user: Annotated[str, user_auth], change: Title):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner",))
+            db.execute("UPDATE teams SET title=? WHERE id=?", (change.title, team))
+        return {}
+
+    @routes.post("/teams/{team}/members")
+    def invite(team: str, user: Annotated[str, user_auth], change: Invitation):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner",))
+            dest = db.execute(
+                "SELECT workspace FROM galpi_accounts WHERE email=?",
+                (change.email.strip().lower(),),
+            ).fetchone()
+            require(dest)
+            require(
+                db.execute(
+                    "INSERT OR IGNORE INTO team_members VALUES(?,?,?,0,?)",
+                    (team, dest[0], change.role, uid()),
+                ).rowcount,
+                409,
+            )
+        return {}
+
+    @routes.put("/teams/{team}/members/{grant}")
+    async def update(
+        team: str, grant: str, user: Annotated[str, user_auth], change: Change
+    ):
+        link = getattr(app.state, "team_link", None)
+        revoked = []
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            target = db.execute(
+                "SELECT * FROM team_members WHERE team=? AND grant_id=?", (team, grant)
+            ).fetchone()
+            require(target and target["role"] != "owner")
+            if change.action == "accept":
+                require(target["account"] == user and not target["joined"], 403)
+                db.execute(
+                    "UPDATE team_members SET joined=1 WHERE grant_id=?", (grant,)
+                )
+            else:
+                if target["account"] != user or change.action != "remove":
+                    member(db, team, user, ("owner",))
+                if getattr(link, "panel", False) and change.action != "transfer":
+                    revoked = db.execute(
+                        """SELECT r.room,r.owner_key,s.identity FROM team_seats s
+                           JOIN team_rooms r ON r.room=s.room WHERE s.grant_id=?""",
+                        (grant,),
+                    ).fetchall()
+                if change.action == "remove":
+                    db.execute("DELETE FROM team_members WHERE grant_id=?", (grant,))
+                elif change.action == "transfer":
+                    require(target["joined"] and target["role"] == "edit", 409)
+                    db.execute(
+                        "UPDATE team_members SET role='edit' WHERE team=? AND account=?",
+                        (team, user),
+                    )
+                    db.execute(
+                        "UPDATE team_members SET role='owner' WHERE grant_id=?",
+                        (grant,),
+                    )
+                else:
+                    db.execute("DELETE FROM team_seats WHERE grant_id=?", (grant,))
+                    db.execute(
+                        "UPDATE team_members SET role=?,grant_id=? WHERE grant_id=?",
+                        (change.action, uid(), grant),
+                    )
+        # The local grant and all transport tickets are gone before any network I/O.
+        if revoked and link is not None:
+            await asyncio.gather(*(link.revoke(row) for row in revoked))
+        return {}
+
+    @routes.get("/teams/{team}")
+    def library(
+        team: str,
+        user: Annotated[str, user_auth],
+        q: str = "",
+        offset: int = 0,
+        focus: str = "",
+    ):
+        with store.db() as db:
+            db.execute("BEGIN")
+            current = member(db, team, user)
+            if focus:
+                document(db, team, focus)
+            members = [
+                dict(r)
+                for r in db.execute(
+                    """SELECT m.grant_id AS grantId,m.role,m.joined,
+                       coalesce(nullif(a.display_name,''),a.email) AS name,
+                       CASE WHEN ?='owner' THEN a.email END AS email
+                       FROM team_members m JOIN galpi_accounts a ON a.workspace=m.account
+                       WHERE team=? AND (joined OR ?='owner') ORDER BY m.rowid""",
+                    (current["role"], team, current["role"]),
+                )
+            ]
+            matches = (
+                shared._matching_files(db, "@team-" + team, q) if q.strip() else None
+            )
+            docs = [
+                dict(r)
+                for r in db.execute(
+                    """SELECT d.id,d.name,d.head,d.final,v.number,
+                f.number AS confirmed,s.created,s.status,r.opened,r.reservation AS generation,
+                (SELECT count(*) FROM team_notes n WHERE n.doc=d.id AND NOT n.done) AS notes
+                FROM team_docs d JOIN sources s ON s.id=d.head JOIN team_versions v ON v.source=d.head
+                LEFT JOIN team_versions f ON f.source=d.final LEFT JOIN team_rooms r ON r.doc=d.id
+                WHERE team=:team AND (:focus='' OR d.id=:focus)
+                AND (:hits IS NULL OR d.head IN (SELECT value FROM json_each(:hits)))
+                ORDER BY s.created DESC,d.rowid DESC LIMIT 51 OFFSET :offset""",
+                    dict(
+                        team=team,
+                        focus=focus,
+                        hits=None if matches is None else json.dumps(list(matches)),
+                        offset=max(offset, 0),
+                    ),
+                )
+            ]
+            return dict(
+                members=members,
+                docs=docs[:50],
+                more=len(docs) > 50,
+                role=current["role"],
+                live=bool(getattr(app.state, "team_link", None)),
+                panel=getattr(getattr(app.state, "team_link", None), "panel", None),
+            )
+
+    @routes.post("/teams/{team}/publish")
+    def publish(team: str, user: Annotated[str, user_auth], change: Publish):
+        with store.db() as db:
+            db.execute("BEGIN")
+            member(db, team, user, ("owner", "edit"))
+            row = db.execute(
+                "SELECT * FROM sources WHERE owner=? AND id=?",
+                ("@account-" + user, change.source),
+            ).fetchone()
+            require(row)
+            check_base(db, team, change.doc, change.base, row["name"])
+            data = original(store, row)
+        return save(
+            store,
+            user,
+            team,
+            row["name"],
+            data,
+            change.doc,
+            change.base,
+            personal=change.source,
+        )
+
+    @routes.post("/teams/{team}/upload")
+    async def upload(
+        team: str,
+        user: Annotated[str, user_auth],
+        request: Request,
+        doc: str = "",
+        base: str = "",
+    ):
+        name = unquote(request.headers.get("x-filename", ""))
+        with store.db() as db:
+            member(db, team, user, ("owner", "edit"))
+            check_base(db, team, doc, base, name)
+        buf = bytearray()
+        async for chunk in request.stream():
+            require(len(buf) + len(chunk) <= MAX_UPLOAD, 413)
+            buf.extend(chunk)
+        require(buf, 422)
+        return await asyncio.to_thread(
+            save, store, user, team, name, bytes(buf), doc, base
+        )
+
+    @routes.get("/teams/{team}/docs/{doc}")
+    def detail(team: str, doc: str, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            member(db, team, user)
+            d = document(db, team, doc)
+            versions = [
+                dict(r)
+                for r in db.execute(
+                    """SELECT v.source,v.number,v.restored,v.point,s.created,
+                   coalesce(nullif(a.display_name,''),a.email) AS author FROM team_versions v
+                   JOIN sources s ON s.id=v.source JOIN galpi_accounts a ON a.workspace=v.author
+                   WHERE v.doc=? ORDER BY v.number DESC""",
+                    (doc,),
+                )
+            ]
+            notes = [
+                dict(r)
+                for r in db.execute(
+                    """SELECT n.id,n.body,n.created,n.done,v.number,
+                   coalesce(nullif(a.display_name,''),a.email) AS author FROM team_notes n
+                   JOIN galpi_accounts a ON a.workspace=n.author JOIN team_versions v ON n.source=v.source
+                   WHERE n.doc=? ORDER BY n.rowid""",
+                    (doc,),
+                )
+            ]
+            return dict(
+                head=d["head"], final=d["final"], versions=versions, notes=notes
+            )
+
+    @routes.get("/teams/{team}/docs/{doc}/{source}/text")
+    def text(
+        team: str,
+        doc: str,
+        source: str,
+        user: Annotated[str, user_auth],
+        after: int = -1,
+    ):
+        with store.db() as db:
+            db.execute("BEGIN")
+            member(db, team, user)
+            document(db, team, doc)
+            version = source_row(db, doc, source)
+            blocks = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT n,loc,body FROM blocks WHERE source=? AND n>? ORDER BY n LIMIT 25",
+                    (source, after),
+                )
+            ]
+            return dict(
+                number=version["number"], blocks=blocks[:24], more=len(blocks) > 24
+            )
+
+    @routes.get("/teams/{team}/docs/{doc}/{source}/download")
+    def download(team: str, doc: str, source: str, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            member(db, team, user)
+            d = document(db, team, doc)
+            data = original(store, source_row(db, doc, source))
+            return Response(
+                data,
+                media_type="application/octet-stream",
+                headers={
+                    "Content-Disposition": "attachment; filename*=UTF-8''"
+                    + quote(d["name"], safe="")
+                },
+            )
+
+    @routes.post("/teams/{team}/docs/{doc}/versions")
+    def version(team: str, doc: str, user: Annotated[str, user_auth], change: Version):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner",))
+            d = document(db, team, doc)
+            require(d["head"] == change.base and d["final"] == change.final, 409)
+            row = source_row(db, doc, change.source)
+            if change.action == "confirm":
+                db.execute(
+                    "UPDATE team_docs SET final=? WHERE id=?",
+                    (change.source if change.source != change.final else None, doc),
+                )
+                return {}
+            check_base(db, team, doc, change.base, d["name"])
+            data = original(store, row)
+        return save(
+            store, user, team, d["name"], data, doc, change.base, restored=change.source
+        )
+
+    @routes.post("/teams/{team}/docs/{doc}/notes")
+    def note(team: str, doc: str, user: Annotated[str, user_auth], change: Note):
+        require(change.body.strip(), 422)
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner", "edit", "read"))
+            document(db, team, doc)
+            source_row(db, doc, change.source)
+            db.execute(
+                "INSERT INTO team_notes VALUES(?,?,?,?,?,?,0)",
+                (uid(), doc, change.source, user, change.body.strip(), now()),
+            )
+        return {}
+
+    @routes.put("/teams/{team}/docs/{doc}/notes/{note_id}")
+    def resolve(
+        team: str, doc: str, note_id: str, user: Annotated[str, user_auth], done: bool
+    ):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner", "edit"))
+            document(db, team, doc)
+            require(
+                db.execute(
+                    "UPDATE team_notes SET done=? WHERE id=? AND doc=?",
+                    (done, note_id, doc),
+                ).rowcount
+            )
+        return {}
+
+    @routes.post("/teams/{team}/docs/{doc}/live")
+    async def live(
+        team: str,
+        doc: str,
+        base: str,
+        user: Annotated[str, user_auth],
+        request: Request,
+        action: Literal["join", "save", "end"] = "join",
+        generation: str = "",
+    ):
+        link = getattr(app.state, "team_link", None)
+        if link is None:
+            raise HTTPException(503, "link_unavailable")
+        return await link.operation(
+            team, doc, user, base, action, request.scope["galpi.session"], generation
+        )
+
+    @routes.post("/teams/{team}/docs/{doc}/panel/{action}")
+    async def panel(
+        team: str,
+        doc: str,
+        action: Literal["join", "leave", "review", "approve", "lookup"],
+        data: dict,
+        user: Annotated[str, user_auth],
+        request: Request,
+    ):
+        link = getattr(app.state, "team_link", None)
+        if link is None or not getattr(link, "panel", False):
+            raise HTTPException(404)
+        return await link.command(
+            team, doc, user, request.scope["galpi.session"], action, data
+        )

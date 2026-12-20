@@ -228,6 +228,8 @@ def install(app):
     store.index_file = edition_review.index_file
     authenticated = Depends(app.state.identity)
     routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
+    from . import teams
+    teams.install(app, routes)
 
     @routes.get("/turns/{tid}/origin")
     def origin(tid: str, o: Annotated[str, authenticated]):

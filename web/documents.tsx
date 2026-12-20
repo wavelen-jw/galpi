@@ -8,6 +8,8 @@ import { parseScope } from "./forms";
 import { REPORT_STYLE } from "./publicReport";
 import { SkillLibrary, type WritingChoice, type WritingFiles } from "./WritingSkills";
 import type { TemplateFile } from "./onedit";
+import {SharedEditor,TeamPanel} from "./TeamPanel";
+import type {PanelTarget} from "./Teams";
 
 declare const __ONEDIT_REPORT__: boolean;
 
@@ -30,7 +32,7 @@ export function DocumentActions(props:React.ComponentProps<typeof import("./Docu
 }
 
 type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice | null;
-type Send = { context?: ModelSelection; pin?: Pin; editor?: Editor; writingMode?:"off"|"auto"; layoutPin?:string };
+type Send = { context?: ModelSelection; pin?: Pin; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
 type WarmEditor = {
   frame?:Editor;
   ready:Promise<Editor>;
@@ -60,6 +62,7 @@ export const weeklyParts = (t?:Turn) => weeklyProof(t)?.submissions;
 const isFile = (name: string) => /\.hwpx?$/i.test(name);
 export function useDocuments(o: Options) {
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [shared, setShared] = useState<SharedEditor>();
   const [visible, show] = useState(false);
   const [chooser, choose] = useState<boolean|"skill"|"weekly">(false);
   const [off, setOff] = useState(false);
@@ -82,10 +85,24 @@ export function useDocuments(o: Options) {
   const available = o.enabled;
   const e = editor;
   const owner=o.auth.headers["X-Galpi-Workspace"]??o.auth.headers.Authorization;
+  useEffect(()=>{
+    if(!shared)return;
+    const warn=(event:BeforeUnloadEvent)=>{
+      if(shared.live?.pending||shared.unknown||shared.busy){event.preventDefault();event.returnValue=true;}
+    };
+    window.addEventListener("beforeunload",warn);
+    return ()=>{window.removeEventListener("beforeunload",warn); void shared.close();};
+  },[shared]);
+  useEffect(()=>{
+    if(shared && (!available || shared.closing || shared.account!==owner)){
+      setShared(undefined);
+      show(false);
+    }
+  },[available,owner,shared]);
   // Load the real frame only after the chat has painted. Keep it unbound until
   // the user opens it. No empty thread, file or draft is created at sign-in.
   useEffect(()=>{
-    if (!available || e || opening.current) return;
+    if (!available || e || shared || opening.current) return;
     let stopped=false,begun=false,connecting=false;
     let resolveReady!:(frame:Editor)=>void, rejectReady!:(err:unknown)=>void;
     const ready=new Promise<Editor>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
@@ -122,7 +139,7 @@ export function useDocuments(o: Options) {
       window.clearTimeout(timer);
       if(warm.current===slot)slot.cancel();
     };
-  },[available,e,o.auth.apiRoot,owner]);
+  },[available,e,shared,o.auth.apiRoot,owner]);
   const scope=o.writingFiles.workspace;
   const [templates,listTemplates]=useState<TemplateFile[]>([]);
   const [layoutSource,rememberLayout]=useState<{turn:string;handle:string}>();
@@ -193,6 +210,13 @@ export function useDocuments(o: Options) {
     };
   }, [e]);
   async function departure() {
+    if (shared) {
+      if(!await shared.leave()){
+        if(shared.live?.pending)o.issue("공동 문서의 입력이 동기화되면 다시 시도하세요.");
+        return false;
+      }
+      setShared(undefined);
+    }
     if (starting || e?.working) {
       o.issue("문서 작업이 끝난 뒤 이동하세요.");
       return false;
@@ -235,8 +259,20 @@ export function useDocuments(o: Options) {
     show(true);
     choose(false);
   }
+  const openPanel=useAction(async (target:PanelTarget)=>{
+    if(!available||!o.common||starting||opening.current)return;
+    if(shared?.target.doc.id===target.doc.id&&!shared.closing && shared.live?.status==="online")return reveal();
+    if(!await departure())return;
+    setShared(new SharedEditor(target,o.auth,redraw));
+    reveal();
+  });
+  const teamClient=useMemo(()=>({...o.auth,openPanel:available?openPanel:undefined}),[o.auth,openPanel,available]);
   async function open(choice: Choice | "blank") {
     if (starting || e?.working) return;
+    if (shared) {
+      if(choice==="blank")return reveal();
+      if(!await departure())return;
+    }
     o.issue("");
     if (e?.operation) {
       reveal();
@@ -455,6 +491,7 @@ export function useDocuments(o: Options) {
     });
   }
   function unpin() {
+    if(shared?.pin)void shared.clear();
     requestedMode.current=undefined;
     detached.current=e?.state?.binding.documentInstanceId ?? "";
     if (e?.pin || e?.staleMode) void work(() => e.release());
@@ -472,10 +509,10 @@ export function useDocuments(o: Options) {
     setRange("1");
     setIntent("working");
   },[e,e?.connected,openId,e?.edited,e?.needsSave,e?.working,e?.review,e?.name,current?.approved,current?.pending,pin,intent,o.common]);
-  const stale = !intent && !!e?.staleMode;
+  const stale = !!shared?.invalid || (!intent && !!e?.staleMode);
   const normalizedRange=range.trim().replace(/\s*,\s*/g,",");
   const invalidRange=intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
-  const attached = !!(pin || intent || stale);
+  const attached = !!(shared?.pin || pin || intent || stale);
   const writing = intent && typeof intent === "object" ? intent : null;
   const missingFile = !!writing?.weekly && (writing.files.length!==o.writingFiles.files.length ||
     writing.files.some((id,i)=>id!==o.writingFiles.files[i]?.id)) || !!writing?.files.some(id=>{
@@ -484,7 +521,7 @@ export function useDocuments(o: Options) {
   });
   const needsGrant = (!!pin || intent === "file" || intent === "form" || intent === "working") &&
     !!e?.source && !current?.approved && !current?.pending;
-  const canPick = !pin && (!intent || !!writing || intent==="compose");
+  const canPick = !shared?.pin && !pin && (!intent || !!writing || intent==="compose");
   const pickSkill = () => choose("skill");
   function chooseMode(disabled:boolean) {
     if (!canPick) return;
@@ -500,6 +537,10 @@ export function useDocuments(o: Options) {
   }
   async function beforeSend(id: string, retry?: Turn): Promise<Send> {
     if (!available) return {};
+    if (shared?.pin) {
+      if(retry)throw Error("STALE_DOCUMENT");
+      return {context:await shared.context(),pin:shared.pin,shared};
+    }
     if (retry) {
       const r=retry.receipts?.find(x=>x.writingMode || x.writingSkill || x.presentation || x.documentMode);
       const w=r?.writingSkill ?? r?.requestedWriting;
@@ -538,6 +579,13 @@ export function useDocuments(o: Options) {
   async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit) {
     if (s.context?.mode !== "working") setIntent(null);
     if (turn?.status !== "completed" || !s.context) return;
+    if (s.shared && s.pin) {
+      if(s.shared===shared&&!shared.closing){
+        reveal();
+        await shared.propose(s.pin,turn.id,turn.answer);
+      }
+      return;
+    }
     if (s.context.mode === "compose") {
       if (s.layoutPin) rememberLayout({turn:turn.id,handle:s.layoutPin});
       if (!s.context.writing || !("template" in s.context.writing)) mark(turn.id);
@@ -585,6 +633,8 @@ export function useDocuments(o: Options) {
     dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
     editor: e,
+    shared, teamClient,
+    focusShared:useChat,
     frame: e ?? standby,
     visible: available && visible,
     show,
@@ -605,6 +655,7 @@ export function useDocuments(o: Options) {
     approve,
     toggle: () => {
       if (visible) return show(false);
+      if (shared) return reveal();
       if (!e) return void open("blank");
       o.prepare();
       show(true);
@@ -628,7 +679,7 @@ export function useDocuments(o: Options) {
     attached, stale, invalidRange,
     needsGrant,
     current,
-    blocked: starting || !!e?.working || !!e?.review || !!e?.operation,
+    blocked: starting || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
     starting,
     changeMode: (mode: Pin["mode"]) => {
       if (pin && e) {
@@ -684,6 +735,11 @@ export function SelectionCard({
 }) {
   const pin = d.editor?.pin;
   if (!d.attached) return null;
+  if (d.shared?.pin)return <div className="doc-selection">
+    <div><Icon name="pen" size={16}/><strong>공동 문서 · 선택 수정</strong>
+      <button className="icon-btn" disabled={disabled} aria-label="선택 영역 해제" onClick={d.unpin}><Icon name="cross" size={16}/></button></div>
+    <p>{d.stale?"선택이 만료되었거나 문서가 바뀌었습니다. 다시 선택하세요.":d.shared.pin.read.text}</p>
+  </div>;
   if (d.stale) return <div className="doc-selection"><div role="alert">
     문서가 변경됐습니다. {d.editor?.staleMode==="ask"?"질문할":"수정할"} 부분을 다시 선택하세요.
     <button disabled={disabled} onClick={d.unpin}>선택 영역 해제</button>
@@ -1058,8 +1114,10 @@ export function Documents({ d, busy }: { d: Control; busy: boolean }) {
   return (
     <>
       {d.chooser && <DocumentChooser d={d} />}
-      {d.visible && !d.editor && !d.chooser && <DocumentChooser d={d} inline/>}
-      {d.frame && <WorkPanel key={d.frame.session.sessionId} e={d.frame} d={d} busy={busy} />}
+      {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d} inline/>}
+      {d.shared ? <TeamPanel key={d.shared.sessionId} editor={d.shared} visible={d.visible} busy={busy}
+        hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.departure()}/> :
+        d.frame && <WorkPanel key={d.frame.session.sessionId} e={d.frame} d={d} busy={busy} />}
     </>
   );
 }

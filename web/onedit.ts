@@ -52,6 +52,7 @@ type WorkingCopy = {mode:"working"; binding:Binding; sessionId:string; transfer:
   body:Paragraphs; cell:Paragraphs};
 export type WritingSpec = {key:string; sha256:string} | {template:string; example:string} | {reference:string};
 export type ModelSelection =
+  | {mode:"edit";panel:string;snapshot:Snapshot;text:string;transfer:true;adjacent?:{before:string;after:string}}
   | { mode: "compose"; style?: typeof REPORT_STYLE; writing?: WritingSpec }
   | WorkingCopy
   | FormContext

@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { Doc, FileIndex } from "./chatTypes";
+import {Teams,type TeamClient,type TeamLink,useInvitationCount} from "./Teams";
 import { Icon } from "./ui";
 import { WorkspaceOptions, workspaceTitle, type Space } from "./workspace";
 import { VersionTools, VersionHints, Comparison, type Hint, type VersionActions } from "./Versions";
@@ -28,6 +29,9 @@ export function fileStatus(doc: Doc) {
 
 export type LibraryFilters={query:string;latest:boolean;space?:WorkspaceSelection};
 type Props = {
+  teams?:TeamClient;
+  link?:TeamLink;
+  share?:(d:Doc)=>void;
   filters: {current:LibraryFilters};
   docs: Doc[];
   selected: string[];
@@ -69,6 +73,9 @@ const fileWorkspace = (doc:Doc) => doc.workspace===undefined ? "" : doc.workspac
 type WorkspaceSelection = string | null | undefined;
 
 export function FileLibrary(p: Props) {
+  const [team,showTeam]=useState<Doc|true|undefined>(p.link&&p.teams?true:undefined);
+  const [link,clearLink]=useState(p.link);
+  const invitations=useInvitationCount(team?undefined:p.teams);
   const { paged, spaces } = p;
   const [query, setQuery] = useState(p.filters.current.query);
   const [latest, setLatest] = useState(p.filters.current.latest);
@@ -113,6 +120,7 @@ export function FileLibrary(p: Props) {
     finally {operation.current=false;setBusy(false);}
   }
   function editWorkspace(kind:"create"|"rename") {
+    showTeam(undefined);
     setTitle(kind==="rename" && active ? active.title||active.name : "");
     setEditing(kind);
     setError("");
@@ -218,9 +226,9 @@ export function FileLibrary(p: Props) {
 
   function folder(name:WorkspaceSelection,label:string,count:number) {
     const key=name===undefined?"all":name===null?"original":"space:"+name;
-    return <button key={key} type="button" className={"workspace-folder"+(scope===name?" selected":"")}
-      aria-pressed={scope===name} data-workspace={typeof name==="string"?name:undefined}
-      data-drag-over={dropTarget===key?"true":undefined} onClick={()=>{setSelectedSpace(name);setEditing(undefined);}}
+    return <button key={key} type="button" className={"workspace-folder"+(!team&&scope===name?" selected":"")}
+      aria-pressed={!team&&scope===name} data-workspace={typeof name==="string"?name:undefined}
+      data-drag-over={dropTarget===key?"true":undefined} onClick={()=>{showTeam(undefined);clearLink(undefined);setSelectedSpace(name);setEditing(undefined);}}
       onDragOver={e=>dragOver(e,name,key)} onDragLeave={()=>setDropTarget(undefined)} onDrop={e=>drop(e,name)}>
       <Icon name={name===undefined?"file":"folder"} size={17}/><span>{label}</span><small>{count}</small>
     </button>;
@@ -240,8 +248,12 @@ export function FileLibrary(p: Props) {
         {spaces.map(s=>folder(s.name,s.title||s.name,total(s.name)))}
         {total(null)>0 && folder(null,"원래 대화만",total(null))}
       </div>
-      <p className="workspace-rail-tip">파일을 다른 업무공간으로 끌어 이동할 수 있습니다.</p>
+      {p.teams&&<button className={"workspace-folder team-nav"+(team?" selected":"")} aria-pressed={!!team}
+        onClick={()=>{setEditing(undefined);showTeam(true);}}><Icon name="user" size={17}/>공유 업무공간
+        {!team&&invitations>0&&<small>초대 {invitations}</small>}</button>}
+      {!team&&<p className="workspace-rail-tip">파일을 다른 업무공간으로 끌어 이동할 수 있습니다.</p>}
     </nav>}
+    {team&&p.teams?<Teams client={p.teams} link={link} publish={team===true?undefined:team} close={()=>{showTeam(undefined);clearLink(undefined);}}/>:
     <div className="workspace-files" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))dragOver(e,scope===null?null:uploadScope,"files");}}
       onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(undefined);}}
       onDrop={e=>{if(e.dataTransfer.types.includes("Files"))drop(e,scope===null?null:uploadScope);}} data-drag-over={dropTarget==="files"?"true":undefined}>
@@ -285,10 +297,10 @@ export function FileLibrary(p: Props) {
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} versions={versions}
-        library={{...p,blocked}} history={history} canMove={canMove} move={moveFile} dragStart={dragStart} dragEnd={clearDrag}/>)}
+        library={{...p,blocked,share:p.teams?d=>showTeam(d):undefined}} history={history} canMove={canMove} move={moveFile} dragStart={dragStart} dragEnd={clearDrag}/>)}
       {page.more && !failed && <button className="secondary" ref={page.marker} onClick={page.next}>다음 문서 보기</button>}
       {p.children}
-    </div>
+    </div>}
   </section>;
 }
 
@@ -421,6 +433,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
             <WorkspaceOptions spaces={p.spaces}/>
           </select></label>}
         <div className="data-actions">
+          {p.share&&<button disabled={p.blocked} onClick={()=>p.share?.(d)}>팀에 공유</button>}
           {p.directChat ? <button disabled={p.blocked} onClick={()=>p.permit(d.id,(!d.approved && !(p.directChat && d.pending)))}>
             {(!d.approved && !(p.directChat && d.pending)) ? "사용 차단 해제" : "대화에서 사용 차단"}
           </button> : <label><input type="checkbox" checked={!!d.approved} disabled={p.blocked}

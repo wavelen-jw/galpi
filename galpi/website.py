@@ -82,6 +82,12 @@ class Site:
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
+        from .team_link import configured
+        self.team_link = configured(self)
+        if accounts:
+            work.state.team_link = self.team_link
+            if getattr(self.team_link, "panel", False):
+                work.state.onedit.team_panel = self.team_link
 
         @asynccontextmanager
         async def life(_app):
@@ -101,6 +107,11 @@ class Site:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             return await self.lifespan(scope, receive, send)
+        if self.team_link and (scope["path"].startswith(("/link/", "/r/", "/ai/live/"))
+                               or scope["path"] == "/api/feature-usage"):
+            hosts = [v.decode("latin-1") for k, v in scope["headers"] if k.lower() == b"host"]
+            if hosts == [self.config.editor[8:]] and scope["scheme"] in ("https", "wss"):
+                return await self.team_link.handle(scope, receive, send)
         if scope["type"] == "websocket":
             return await send({"type": "websocket.close", "code": 1008})
         req = Request(scope, receive)
@@ -145,6 +156,9 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
+                if self.team_link and path in ("/","/index.html"):
+                    headers["Content-Security-Policy"] = headers["Content-Security-Policy"].replace(
+                        "default-src 'self';", "default-src 'self'; connect-src 'self' "+self.config.editor+"/link/open;")
                 if path in {"/about", "/about/"} or path in ASSESSMENT:
                     headers["Cache-Control"] = "private, no-store, no-transform"
                     headers["Content-Security-Policy"] = (
@@ -283,6 +297,8 @@ class Site:
                     allowed = await asyncio.to_thread(self.account_models, uid)
                     inner["galpi.owner"] = (shared.principal(uid, match[1], allowed) if self.accounts
                                             else match[1] + "-" + uid)
+                    if isinstance(inner["galpi.owner"], shared.Member) and getattr(self.team_link, "panel", None):
+                        inner["galpi.owner"].panel_login = name
                     inner["galpi.session"] = name
                     return await self.work(inner, receive, protect)
         except AccountError as exc:

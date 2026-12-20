@@ -3,7 +3,10 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "paths": { "onedit-ai-host-sdk": ["./.onedit/current/sdk/dist/index.d.ts"] },
+    "paths": {
+      "onedit-ai-host-sdk": ["./.onedit/current/sdk/dist/index.d.ts"],
+      "onedit-live-sdk": ["./.onedit/current/sdk/dist/index.d.ts"]
+    },
     "lib": ["DOM", "ES2022"],
     "jsx": "react-jsx",
     "strict": true,

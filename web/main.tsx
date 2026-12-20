@@ -22,6 +22,7 @@ import "./navigation.css";
 
 import { mergeDocs } from "./libraryPages";
 import { FileLibrary, fileStatus, sameFiles } from "./FileLibrary";
+import {teamLocation} from "./Teams";
 import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
 type TrashChat=Chat & {deleted:number;expires:number};
 
@@ -182,6 +183,7 @@ function App() {
   const approvedForSend = demo?.enabled || directChat || approve;
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
+  const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
   const [busy, B] = useState(false),
     [live, L] = useState(""),
@@ -468,6 +470,7 @@ function App() {
     if(hosted){
       sessionStorage.removeItem("galpi-text-only");
       config.enabled=false;
+      if(!config.workspace&&teamLocation())window.history.replaceState(null,"","#login");
       if(config.workspace && !reader){
         const initial=preferredModel(config.modelCatalog);
         setStorage(initial);
@@ -583,7 +586,8 @@ function App() {
         // A new visit opens an empty composer. Don't let late list or library
         // responses clear a draft, replace an uploaded file or change providers.
         const user:Me=await req("/me");
-        if(["#new","#login","#signup","#home","#features"].includes(location.hash))
+        if(sharedVersion)showSettings("library");
+        if(sharedVersion||["#new","#login","#signup","#home","#features"].includes(location.hash))
           window.history.replaceState(null,"",location.pathname + location.search);
         setMe(user);
         fetchList();
@@ -760,7 +764,7 @@ function App() {
     ...(chat?.turns.flatMap(t=>[...t.attachments,...t.refs.map(r=>r.source)])??[]),
     ...(settings==="memories"?mem.flatMap(m=>m.kind==="decision"&&m.applied?[m.applied]:[]):[])
   ].filter((id):id is string=>!!id&&id.startsWith("D")))]);
-  const choosingFiles=!!work.chooser || (work.visible&&!work.editor);
+  const choosingFiles=!!work.chooser || (work.visible&&!work.editor&&!work.shared);
   useEffect(()=>{
     const ids:string[]=JSON.parse(activeKey);
     activeIds.current=ids;
@@ -1472,7 +1476,7 @@ function App() {
             {slash.menu}
             <textarea disabled={blocked || !me} ref={inputEl} aria-label="메시지" rows={1} {...slash.aria}
               value={busy ? "" : input} onChange={e => slash.update(e.target.value)}
-              placeholder={busy ? "답변을 작성하고 있습니다…" : backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : work.editor?.pin?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
+              placeholder={busy ? "답변을 작성하고 있습니다…" : backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : work.shared?.pin || work.editor?.pin?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 work.editor?.pin?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
                 work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" : empty ? "무엇을 물어보고 싶으세요?" : "이어서 질문하세요"}
@@ -1536,7 +1540,7 @@ function App() {
           : "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."}
       </footer>}
     </main>
-    {work.visible && work.frame && <DocumentDivider/>}
+    {work.visible && (work.frame||work.shared) && <DocumentDivider/>}
     <Documents d={work} busy={busy||navigating}/>
     </div>
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);requestComposerFocus(true);}}>
@@ -1567,7 +1571,7 @@ function App() {
       </div>
     </Modal>}
     {settings && me && !demo.enabled && <Modal title={settings==="library"?"업무공간":"개인화"}
-      close={()=>{resetMemory();showSettings(null);}} variant={"settings "+settings}>
+      close={()=>{resetMemory();setSharedVersion(undefined);showSettings(null);}} variant={"settings "+settings}>
       <div className="panel-body" key={settings}>
         {notice}
         {me.previousPrivate && <div className="data-row">
@@ -1581,7 +1585,7 @@ function App() {
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
-        : settings === "library" ? <FileLibrary filters={filters} key={storage} docs={docs} selected={selected}
+        : settings === "library" ? <FileLibrary teams={common&&hosted?work.teamClient:undefined} link={sharedVersion} filters={filters} key={storage} docs={docs} selected={selected}
           blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}
           modelName={id=>info(id)?.name} permit={permit}

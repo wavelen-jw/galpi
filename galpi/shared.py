@@ -65,6 +65,8 @@ def library(uid, model):
 
 class Member(str):
     """SQLite sees one owner id. Routing still uses the authenticated URL."""
+
+    panel_login: str
     model: str
     destinations: dict[str, str]
 

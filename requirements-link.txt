@@ -1,0 +1,2 @@
+# Only for the optional private Onedit Link Lab adapter.
+websockets==15.0.1

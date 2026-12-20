@@ -1,0 +1,575 @@
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
+
+from tests.galpi.test_accounts import (
+    browsers,
+    register,
+    site,
+    EMAIL,
+    SECOND,
+    LUNA,
+    SOLAR,
+)
+
+API = LUNA + "/teams"
+OTHER = SOLAR + "/teams"
+
+
+def group(browsers):
+    owner, editor, reader = browsers(), browsers(), browsers()
+    for c, email in zip([owner, editor, reader], [EMAIL, SECOND, "reader@example.org"]):
+        register(c, email)
+    team = owner.post(API, json={"title": "민원팀"}).json()["id"]
+    path = API + "/" + team
+    for c, email, role in [
+        (editor, SECOND, "edit"),
+        (reader, "reader@example.org", "read"),
+    ]:
+        assert (
+            owner.post(path + "/members", json=dict(email=email, role=role)).status_code
+            == 200
+        )
+        assert c.get(path).status_code == 404
+        grant = c.get(OTHER).json()[0]["grantId"]
+        assert (
+            c.put(path + "/members/" + grant, json=dict(action="accept")).status_code
+            == 200
+        )
+    return owner, editor, reader, path
+
+
+def upload(c, path, text, params=None):
+    return c.post(
+        path + "/upload",
+        content=text.encode(),
+        params=params,
+        headers={"x-filename": quote("보고서.txt")},
+    )
+
+
+def test_published_version_and_revocation(browsers):
+    a, b, c, path = group(browsers)
+    file = a.post(
+        LUNA + "/files",
+        content=b"only shared text",
+        headers={"x-filename": "saved.txt"},
+    ).json()["id"]
+    assert b.post(path + "/publish", json={"source": file}).status_code == 404
+    result = a.post(path + "/publish", json={"source": file}).json()
+    doc = path + "/docs/" + result["doc"]
+    first = result["source"]
+    raw = doc + "/" + first + "/download"
+    assert c.get(raw).content == b"only shared text"
+    assert b.get(LUNA + "/files/" + first + "/download").status_code == 404
+    assert b.get(LUNA + "/files/" + file + "/download").status_code == 404
+    assert a.delete(LUNA + "/files/" + file).is_success
+    assert c.get(raw).content == b"only shared text"
+    assert (
+        b.get(path.replace(API, OTHER), params={"q": "shared"}).json()["docs"][0][
+            "head"
+        ]
+        == first
+    )
+    assert not c.get(path, params={"q": "private"}).json()["docs"]
+    assert upload(c, path, "차단").status_code == 403
+    assert c.post(doc + "/notes", json=dict(source=first, body="근거 보완")).is_success
+    note = b.get(doc).json()["notes"][0]
+    assert b.put(doc + "/notes/" + note["id"] + "?done=true").is_success
+    assert c.get(doc).json()["notes"][0]["done"]
+    assert a.put(path, json=dict(title="새 이름")).is_success
+    grant = b.get(API).json()[0]["grantId"]
+    assert b.put(path + "/members/" + grant, json={"action": "edit"}).status_code == 403
+    assert a.put(path + "/members/" + grant, json={"action": "remove"}).is_success
+    assert all(b.get(x).status_code == 404 for x in (path, doc, raw))
+    assert not b.get(OTHER).json()
+    assert c.get(raw).is_success
+
+
+def test_compare_and_swap(browsers):
+    a, b, c, path = group(browsers)
+    start = upload(b, path, "자료1").json()
+    doc = path + "/docs/" + start["doc"]
+    change = dict(
+        base=start["source"], final=None, source=start["source"], action="confirm"
+    )
+    assert b.post(doc + "/versions", json=change).status_code == 403
+    assert a.post(doc + "/versions", json=change).is_success
+    assert a.post(doc + "/versions", json=change).status_code == 409
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [
+            pool.submit(
+                upload, client, path, t, dict(doc=start["doc"], base=start["source"])
+            )
+            for client, t in ((a, "신버전1"), (b, "신버전2"))
+        ]
+    assert sorted(j.result().status_code for j in jobs) == [200, 409]
+    current = c.get(doc).json()
+    assert current["final"] == start["source"] != current["head"]
+    restored = a.post(
+        doc + "/versions",
+        json=dict(
+            change, base=current["head"], final=current["final"], action="restore"
+        ),
+    )
+    assert restored.is_success
+    assert len(b.get(doc).json()["versions"]) == 3
+    assert (
+        c.get(doc + "/" + restored.json()["source"] + "/download").content
+        == "자료1".encode()
+    )
+    assert b.put(
+        path + "/members/" + b.get(API).json()[0]["grantId"], json={"action": "remove"}
+    ).is_success
+    assert c.get(doc).json()["versions"][0]["restored"] == start["source"]
+    assert b.get(doc).status_code == 404
+
+
+def test_view_only_transfer_and_cross_space_boundaries(browsers):
+    a, b, c, path = group(browsers)
+    original = upload(b, path, "기준 문서").json()
+    doc = path + "/docs/" + original["doc"]
+    text = doc + "/" + original["source"] + "/text"
+    grant = c.get(API).json()[0]["grantId"]
+    assert a.put(path + "/members/" + grant, json={"action": "view"}).is_success
+    assert c.get(text).json()["blocks"][0]["body"] == "기준 문서"
+    assert (
+        c.post(
+            doc + "/notes", json=dict(source=original["source"], body="의견")
+        ).status_code
+        == 403
+    )
+    assert c.get(path).json()["role"] == "view"
+    assert c.get(path).json()["live"] is False
+    alt = API + "/" + a.post(API, json={"title": "다른 업무"}).json()["id"]
+    other = upload(a, alt, "다른 업무 문서").json()
+    assert a.get(alt, params={"focus": original["doc"]}).status_code == 404
+    assert a.get(doc + "/" + other["source"] + "/text").status_code == 404
+    assert a.get(doc + "/" + other["source"] + "/download").status_code == 404
+    assert (
+        a.post(
+            doc + "/notes", json=dict(source=other["source"], body="잘못된 대상")
+        ).status_code
+        == 404
+    )
+    editor = b.get(API).json()[0]["grantId"]
+    old_admin = next(r for r in a.get(path).json()["members"] if r["role"] == "owner")
+    assert a.put(path + "/members/" + editor, json={"action": "transfer"}).is_success
+    assert b.get(path).json()["role"] == "owner"
+    assert a.put(path, json={"title": "불가"}).status_code == 403
+    assert b.put(
+        path + "/members/" + old_admin["grantId"], json={"action": "remove"}
+    ).is_success
+    assert a.get(text).status_code == 404
+    assert b.get(text).is_success
+
+
+def test_version_replacement_locked_during_live_and_pending_invitation(browsers, site):
+    a, b, c, path = group(browsers)
+    initial = upload(b, path, "시작").json()
+    doc = path + "/docs/" + initial["doc"]
+    base = {"doc": initial["doc"], "base": initial["source"]}
+    new = browsers()
+    register(new, "invited@example.org")
+    assert a.post(
+        path + "/members", json=dict(role="edit", email="invited@example.org")
+    ).is_success
+    pending = new.get(API).json()[0]["grantId"]
+    assert (
+        b.put(path + "/members/" + pending, json=dict(action="accept")).status_code
+        == 403
+    )
+    assert new.get(doc).status_code == 404
+    assert a.put(path + "/members/" + pending, json=dict(action="remove")).is_success
+    assert (
+        new.put(path + "/members/" + pending, json=dict(action="accept")).status_code
+        == 404
+    )
+    with site.web.work.state.store.db() as db:
+        db.execute(
+            "INSERT INTO team_rooms(doc,base,room,reservation) VALUES(?,?,?,?)",
+            (initial["doc"], initial["source"], "room", "generation"),
+        )
+    assert upload(a, path, "덮어쓰기", base).status_code == 409
+    assert (
+        a.post(
+            doc + "/versions",
+            json=dict(
+                base=initial["source"],
+                source=initial["source"],
+                final=None,
+                action="restore",
+            ),
+        ).status_code
+        == 409
+    )
+    assert len(c.get(doc).json()["versions"]) == 1
+
+
+def test_join_race_ticket_and_failed_checkpoint(browsers, monkeypatch):
+    """Only the A transport is simulated. Reject stale or malformed exports before closing."""
+    import json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    import httpx
+    from galpi import team_link
+    from galpi.backend.store import digest
+    from tests.galpi.test_projection import package
+    from tests.galpi.test_website import FRAME
+
+    a, b, c, path = group(browsers)
+    first = package("<p><run><t>처음</t></run></p>")
+    output = package("<p><run><t>함께 작성</t></run></p>")
+    item = a.post(
+        path + "/upload", headers={"X-Filename": "plan.hwpx"}, content=first
+    ).json()
+    doc = path + "/docs/" + item["doc"]
+    root = doc + "/live"
+    start = {"base": item["source"]}
+    room = "e" * 36
+    requests = []
+    state = {"hash": "bad", "collision": True}
+
+    def server(req):
+        url = req.url.path
+        requests.append(url)
+        if url == "/workspace/new":
+            return httpx.Response(201, json={"id": room, "owner": "owner-secret"})
+        if url.endswith("/start"):
+            assert req.content == first
+            return httpx.Response(201, text="f" * 36)
+        if url.endswith("/save"):
+            return httpx.Response(
+                200,
+                content=output,
+                headers={
+                    "X-Sha": state["hash"],
+                    "X-Source": digest(first),
+                    "X-Revision": "2",
+                },
+            )
+        if url.endswith("/close"):
+            return httpx.Response(409 if state["collision"] else 200)
+        raise AssertionError(url)
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        team_link.httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(server), **kw),
+    )
+    monkeypatch.setattr(
+        team_link,
+        "import_module",
+        lambda name: SimpleNamespace(connect=None, WebSocketException=ConnectionError),
+    )
+    adapter = team_link.Link(a.web, 1, "workspace-secret")
+
+    class Owner:
+        async def send(self, payload):
+            assert json.loads(payload)["ticket"] == "owner-secret"
+
+        async def recv(self):
+            return json.dumps(
+                dict(
+                    type="ready",
+                    actor="A",
+                    room=room,
+                    fileSha=digest(first),
+                    historyHead=2,
+                    edition=0,
+                    head=2,
+                    generation=1,
+                )
+            )
+
+    @asynccontextmanager
+    async def socket(name):
+        assert name == room
+        yield Owner()
+
+    adapter.socket = socket
+    a.web.team_link = adapter
+    a.web.work.state.team_link = adapter
+    with ThreadPoolExecutor(2) as pool:
+        calls = [pool.submit(user.post, root, params=start) for user in (a, b)]
+    results = [f.result() for f in calls]
+    assert all(r.is_success and "secret" not in r.text for r in results)
+    assert requests.count("/workspace/new") == 1
+    assert c.post(root, params=start).status_code == 403
+    ticket = results[0].json()["ticket"]
+    assert a.post(FRAME + "/link/open", data={"ticket": ticket}).is_success
+    assert a.post(FRAME + "/link/open", data={"ticket": ticket}).status_code == 403
+    entry = b.get(API).json()[0]["grantId"]
+    assert a.put(path + "/members/" + entry, json={"action": "remove"}).is_success
+    assert (
+        b.post(
+            FRAME + "/link/open", data={"ticket": results[1].json()["ticket"]}
+        ).status_code
+        == 403
+    )
+    base = dict(
+        start, action="end", generation=a.get(path).json()["docs"][0]["generation"]
+    )
+    assert a.post(root, params=base).status_code == 502
+    assert a.get(doc).json()["head"] == item["source"]
+    assert not any(r.endswith("/close") for r in requests)
+    state["hash"] = digest(output)
+    assert a.post(root, params=base).status_code == 409
+    current = a.get(path).json()["docs"][0]
+    assert current["number"] == 2 and current["opened"]
+    state["collision"] = False
+    assert a.post(root, params=dict(base, base=current["head"])).is_success
+    assert not a.get(path).json()["docs"][0]["opened"]
+    assert len(a.get(doc).json()["versions"]) == 2
+    assert a.get(FRAME + "/link/?room=" + room).status_code == 403
+
+
+def test_panel_account_edit_and_export_contract(browsers, site, monkeypatch):
+    """Exercise Galpi over HTTP. Only the partner's private Link transport is simulated."""
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+    import httpx
+    from galpi import team_link, team_panel
+    from galpi.backend.store import digest
+    from galpi.onedit.policy import ms
+    from tests.galpi.test_projection import package
+    from tests.galpi.test_website import FRAME, HOST
+
+    a, b, c, path = group(browsers)
+    first = package("<p><run><t>원문</t></run></p>")
+    other = package("<p><run><t>새 글</t></run></p>")
+    item = a.post(
+        path + "/upload", headers={"X-Filename": "plan.hwpx"}, content=first
+    ).json()
+    doc = path + "/docs/" + item["doc"]
+    room = "a" * 36
+    state = dict(
+        room=room,
+        source=digest(first),
+        generation=1,
+        edition=2,
+        revision=3,
+        head=4,
+        closed=False,
+    )
+    calls = []
+    failures = {"header": "room", "finish": True}
+
+    def partner(req):
+        kind = req.url.path.split("/")[-1]
+        calls.append(kind)
+        if kind == "new":
+            return httpx.Response(200, json=dict(id=room, owner="owner-key"))
+        if kind == "start":
+            return httpx.Response(200, text="b" * 36)
+        if kind == "redeem":
+            return httpx.Response(
+                200,
+                content=first,
+                headers={
+                    "x-document": item["doc"],
+                    "x-role": "editor",
+                    "x-sha": digest(first),
+                    "x-ticket": "ws-key",
+                },
+            )
+        if kind == "preview":
+            return httpx.Response(200, json={})
+        assert req.headers["authorization"] == "Bearer owner-key"
+        if kind == "status":
+            return httpx.Response(200, json=state)
+        if kind == "admit":
+            assert json.loads(req.content)["origin"] == HOST
+            return httpx.Response(
+                200,
+                json=dict(
+                    sessionProof=room + ".embed",
+                    expiresAt=ms() + 3500000,
+                    joinUntil=ms() + 59999,
+                ),
+            )
+        if kind == "approve":
+            return httpx.Response(200, json={"proof": "yes"})
+        if kind == "export":
+            keys = {k: str(v) for k, v in state.items() if k != "closed"}
+            keys.update(sha=digest(other), original="1")
+            if failures["header"]:
+                keys[failures["header"]] = "wrong"
+            return httpx.Response(
+                200,
+                content=other,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    **{"X-" + k: v for k, v in keys.items()},
+                },
+            )
+        if kind == "finish":
+            return httpx.Response(
+                409 if failures["finish"] else 200, json={"closed": True}
+            )
+        if kind == "revoke":
+            return httpx.Response(200, json={"revoked": 1})
+        raise AssertionError(kind)
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        team_link.httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(partner), **kw),
+    )
+    monkeypatch.setattr(
+        team_link,
+        "import_module",
+        lambda name: SimpleNamespace(connect=None, WebSocketException=ConnectionError),
+    )
+    monkeypatch.setattr(team_panel, "KITS", {("app", "assets"): ("sdk", 3)})
+    Path("dist/onedit-live.sha256").write_text("sdk")
+    link = team_panel.Panel(
+        a.web, dict(pin=dict(app="app"), port=1, token="server-only"), "assets"
+    )
+    a.web.team_link = a.web.work.state.team_link = (
+        a.web.work.state.onedit.team_panel
+    ) = link
+
+    def join(who, sid):
+        return who.post(
+            doc + "/panel/join", json=dict(sessionId=sid, base=item["source"])
+        )
+
+    assert join(c, "view").status_code == 409
+    session = join(b, "s").json()
+    assert session["role"] == "editor" and "owner-key" not in json.dumps(session)
+    assert join(c, "v").json()["role"] == "viewer"
+    assert b.post(doc + "/panel/leave", json={"sessionId": "v"}).status_code == 403
+    assert b.post(FRAME + "/link/open", data={"ticket": session["ticket"]}).is_success
+    url = FRAME + "/r/" + room + "/shared/"
+    head = {"origin": FRAME, "X-Onedit-Room": "1", "authorization": "Bearer embed"}
+    assert b.post(
+        url + "redeem", headers=head, json=dict(origin=HOST, sessionId="s")
+    ).is_success
+    head["authorization"] = "Bearer ws-key"
+    assert b.post(url + "export", headers=head, json={}).status_code == 404
+    snap = dict(
+        targetId="t",
+        formatDigest="d" * 64,
+        sourceSha256=digest("원문".encode()),
+        expiresAt=ms() + 200000,
+    )
+    payload = dict(
+        text="수정",
+        approve=True,
+        model="luna",
+        auto_tools=True,
+        onedit=dict(mode="edit", panel="s", snapshot=snap, transfer=True, text="원문"),
+    )
+    assert a.post(LUNA + "/chats/new/send", json=payload).status_code == 403
+    assert (
+        c.post(
+            LUNA + "/chats/new/send",
+            json={**payload, "onedit": {**payload["onedit"], "panel": "v"}},
+        ).status_code
+        == 403
+    )
+    for invalid in ("가" * 1025, "줄\n추가", "문단\r분리"):
+        selection = dict(
+            payload["onedit"],
+            text=invalid,
+            snapshot=dict(snap, sourceSha256=digest(invalid.encode())),
+        )
+        assert (
+            b.post(
+                LUNA + "/chats/new/send", json=dict(payload, onedit=selection)
+            ).status_code
+            == 422
+        )
+    response = b.post(LUNA + "/chats/new/send", json=payload)
+    assert response.is_success, response.text[:150]
+    with a.web.db() as db:
+        turn = db.execute("SELECT turn FROM team_panels WHERE sid='s'").fetchone()[0]
+    p = dict(
+        **snap, proposalId="p", previewDigest="c" * 64, before="원문", after="기본 응답"
+    )
+    body = dict(sessionId="s", turn=turn, proposal=p)
+    review = doc + "/panel/review"
+    assert b.post(review, json=body).status_code == 409
+    assert (
+        b.post(
+            url + "preview", headers=head, json={**p, "after": "틀린 문안"}
+        ).status_code
+        == 409
+    )
+    assert b.post(url + "preview", headers=head, json=p).is_success
+    assert (
+        b.post(
+            review, json={**body, "proposal": {**p, "previewDigest": "d" * 64}}
+        ).status_code
+        == 409
+    )
+    choice = b.post(review, json=body).json()
+    assert choice["operationId"] and "approve" not in calls
+    approve = doc + "/panel/approve"
+    assert (
+        b.post(
+            approve, json=dict(**choice, sessionId="s", previewDigest="e" * 64)
+        ).status_code
+        == 409
+    )
+    approval = dict(**choice, sessionId="s", previewDigest=p["previewDigest"])
+    assert b.post(approve, json=approval).is_success
+    assert b.post(approve, json=approval).status_code == 409
+    assert calls.count("approve") == 1
+    assert a.put(
+        path + "/members/" + b.get(API).json()[0]["grantId"], json={"action": "view"}
+    ).is_success
+    assert "revoke" in calls
+    assert b.post(url + "apply", headers=head, json=choice).status_code == 403
+    generation = a.get(path).json()["docs"][0]["generation"]
+    params = dict(action="end", base=item["source"], generation=generation)
+    for key in [
+        "room",
+        "revision",
+        "generation",
+        "edition",
+        "original",
+        "head",
+        "source",
+        "sha",
+    ]:
+        failures["header"] = key
+        assert a.post(doc + "/live", params=params).status_code == 502
+    assert len(c.get(doc).json()["versions"]) == 1 and "finish" not in calls
+    failures["header"] = ""
+    assert a.post(doc + "/live", params=params).status_code == 409
+    v2 = c.get(doc).json()
+    assert len(v2["versions"]) == 2
+    assert a.get(path).json()["docs"][0]["opened"]
+    failures["finish"] = False
+    assert a.post(doc + "/live", params={**params, "base": v2["head"]}).is_success
+    assert not a.get(path).json()["docs"][0]["opened"]
+    assert len(c.get(doc).json()["versions"]) == 2
+
+
+def test_live_rich_ranges_and_review_signature():
+    from galpi.team_panel import live_text, preview_key
+    import pytest
+    from starlette.exceptions import HTTPException
+
+    assert live_text("가\n나", True) and not live_text("가\n나")
+    assert live_text("가" * 1024) and not live_text("가" * 1025)
+    assert live_text("한😀" * 2000, True)
+    assert live_text("\n".join(["한"] * 64), True)
+    for raw in ["한" * 4001, "가\r\n나", "가\n \n나", "", "\n".join(["한"] * 65)]:
+        assert not live_text(raw, True)
+    p = dict(
+        previewDigest="a" * 64,
+        expiresAt=512,
+        layout={"beforePages": 1, "afterPages": 2},
+    )
+    assert preview_key(p, False) == p["previewDigest"]
+    assert preview_key(p, True) != preview_key(dict(p, expiresAt=513), True)
+    assert preview_key(p, True) != preview_key(
+        dict(p, layout=dict(beforePages=1, afterPages=1)), True
+    )
+    with pytest.raises(HTTPException):
+        preview_key(dict(p, layout=dict(beforePages=1, afterPages=False)), True)
