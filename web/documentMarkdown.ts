@@ -87,6 +87,16 @@ function inline(n:Node):string {
   throw Error("INVALID_SPEC");
 }
 
+// Preserve line-oriented correspondence as separate editable paragraphs.
+export function plainDocument(source:string):Spec|undefined {
+  const nodes=reader.parse(source).children;
+  if (!nodes.length || nodes.some(n=>n.type!=="paragraph" || n.children.some(c=>c.type!=="text" && c.type!=="break"))) return;
+  const lines=nodes.flatMap(n=>inline(n).split("\n")).filter(s=>s.trim());
+  if (!lines.length) return;
+  return {templateId:"public-report",templateVersion:"1",
+    blocks:lines.map(text=>({kind:"paragraph",styleId:"body",text}))};
+}
+
 export function basicReport(source:string):Spec {
   // Keep numeric ranges and dotted dates literal. Otherwise GFM may turn
   // two ranges into a deletion, or a date after a bullet into nested lists.

@@ -121,6 +121,30 @@ def _reopen(frames, history, room):
     return restored, room
 
 
+def paired_changes(records):
+    """Highlight aligned, fully supplied passages. Position is not proof of chronology."""
+    docs = [d for d in records if "passages" in d and "blocks" in d]
+    if len(docs) != 2:
+        return
+    left, right = docs
+    if (left["name"] != right["name"] or left["version"] == right["version"]
+            or left["blocks"] != right["blocks"]
+            or any(len(d["passages"]) != d["blocks"] for d in docs)):
+        return
+    differences = []
+    for a, b in zip(left["passages"], right["passages"]):
+        if (a["n"] != b["n"] or a.get("cell") != b.get("cell")
+                or "body" not in a or "body" not in b):
+            return
+        if a["body"] != b["body"]:
+            differences.append(a["n"])
+            if len(differences) > 32:
+                return
+    if differences:
+        for d in docs:
+            d["different_body_at_n"] = differences
+
+
 def _ambiguous(db, owner, records):
     editions, copies = defaultdict(set), defaultdict(set)
     for d in records:

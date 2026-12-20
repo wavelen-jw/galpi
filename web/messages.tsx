@@ -6,7 +6,7 @@ import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
 import { DocumentActions, type useDocumentActions } from "./documents";
 import { SERVICE_SHORT_NAME } from "./serviceName";
-import { policyFormatNotice } from "./turnStream";
+import { policyFormatNotice, responseNotice } from "./turnStream";
 
 function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
@@ -111,6 +111,12 @@ function Message(p: Props) {
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
     return {answer, preview, cited: citedNumbers(preview ?? answer, t.refs.length)};
   }, [t.answer,t.refs.length,t.receipts]);
+  const start=t.receipts?.find(r=>r.documentStart)?.documentStart;
+  const calls=t.receipts?.filter(r=>r.seconds!=null && "first_delta_seconds" in r) ?? [];
+  const duration=t.receipts?.find(r=>r.generationSeconds!=null)?.generationSeconds;
+  const firstDelta=calls.find(r=>r.first_delta_seconds!=null)?.first_delta_seconds;
+  const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
+  const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason")?.error;
   const references=t.refs.flatMap((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web") ? [
     <button className="ref" key={i} title={r.title + " · " + r.location} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
@@ -137,15 +143,24 @@ function Message(p: Props) {
           const doc = p.files.get(id);
           return doc && <button key={id} className="document" aria-label={doc.name + " · 원본 다운로드"}
               title="원본 다운로드" onClick={() => p.download(doc)}>
-            <Icon name="file" size={17}/>{doc.name}<Icon name="download" size={16}/>
+            <Icon name="file" size={17}/>{doc.name} · {doc.workspace || "기본"} · v{doc.version}<Icon name="download" size={16}/>
           </button>;
         })}
         {!p.readOnly && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
+      {!p.readOnly && (t.model || start) && <small className="turn-origin">
+        {t.model && ({solar:"Solar Mini 4.5",luna:"GPT-6 Luna",inkling:"Inkling 2 Small"}[t.model] ?? t.model)}{start && " · 작업본 본문 "+start.body+"번 / 표 "+start.cell+"번부터 · F는 이번 조회 번호"}
+        {duration!=null && <span title="자료 준비부터 생성 종료까지, 저장 및 화면 표시 제외"> · 서버 처리 {duration.toFixed(1)}초</span>}
+        {!!calls.length && <span title="도구 조회와 저장 시간은 모델 호출 합계에서 제외됩니다">
+          {" · 모델 "+calls.length+"회 "+calls.reduce((sum,r)=>sum+(r.seconds??0),0).toFixed(1)+"초"}
+          {firstDelta!=null && " · 모델 첫 출력 "+firstDelta.toFixed(1)+"초"}
+        </span>}
+      </small>}
       {full ? <Body text={preview ?? answer}/> : <PlainBody text={preview ?? answer}/>}
-      {t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : statusText[t.status] ?? t.status}</span>}
+      {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
+      {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       {!!usedSkills.length && <p className="applied-writing">
         <Icon name="file" size={14}/><span>사용한 스킬 · {usedSkills.join(" · ")}</span>
       </p>}
@@ -180,7 +195,7 @@ function Message(p: Props) {
       {full ? <div className="actions">
         {answer && <>
           <button title="원문 복사" aria-label={p.copied ? "복사됨" : "원문 복사"}
-            onClick={() => p.copy(answer)}><Icon name={p.copied ? "check" : "copy"} size={17}/>{p.copied && "복사됨"}</button>
+            onClick={() => p.copy(answer)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
           <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(answer)}>
             <Icon name="download" size={18}/>
           </button>

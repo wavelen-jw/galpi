@@ -55,6 +55,8 @@ export function DocumentActions({ turn, docs: d, disabled }: {
     }
     return paper;
   }
+  if (d.dismissed.has(turn.id) || turn.receipts?.some(r=>r.operation==="edit_discarded")) return <small>취소한 수정안 · 미적용</small>;
+  if (turn.receipts?.some(r=>r.documentMode==="edit")) return <small>선택 영역 수정안 · 반영 여부는 작업본에서 확인</small>;
   if (writing?.kind==="draft") return <SkillDraft key={turn.id} turn={turn} disabled={disabled} download={d.saveMarkdown}
     auth={d.auth} home={d.home} refresh={d.refreshFiles}/>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
@@ -71,6 +73,8 @@ export function DocumentActions({ turn, docs: d, disabled }: {
   if (!card)
     return (
       <>
+      {d.reference?.turn===turn.id && d.reference.positions.map(p=><button key={p.ref} className="to-document"
+        disabled={disabled} onClick={()=>d.locate(turn.id,p.ref)}>{p.ref} · {p.label} 찾기</button>)}
       <button
         className="to-document"
         disabled={disabled}
@@ -113,7 +117,10 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
       approve={d.approve} run={d.work} source={d.source}/>;
   const edit = r.kind === "edit";
   const cancel = () => {
-    if (!e.working) void d.work(() => e.cancel());
+    if (!e.working) void d.work(async () => {
+      await e.cancel();
+      if (r.kind==="edit" && r.turn) d.dismissEdit(r.turn);
+    });
   };
   if (r.kind==="reportDraft") return <ReportEditor key={r.report.id} report={r.report} focus={r.focus} d={d} e={e} close={cancel}/>;
   if (r.kind==="pressDraft") return <PressEditor key={r.turn} draft={r.press} templates={d.shelf.current} close={cancel} busy={e.working} error={e.invalid} mergeRejected={r.mergeRejected}

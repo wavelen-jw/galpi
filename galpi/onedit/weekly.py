@@ -81,6 +81,10 @@ def _editions(store, owner, files, workspace, session, cover=None):
         return user["epoch"], editions
 
 
+class UnsupportedPart(ValueError):
+    """A concrete element the compiler cannot preserve."""
+
+
 def _content(raw):
     """Independent read-only signature of paragraphs (including cells), text and spans.
 
@@ -92,9 +96,11 @@ def _content(raw):
         check(size <= MAX_ARCHIVE, "editor_weekly_size", 413)
         names = archive.namelist()
         if ([s for s in names if re.fullmatch(r"Contents/section\d+\.xml", s)] != ["Contents/section0.xml"]
-                or len(set(names)) != len(names) or any(s.casefold().startswith(("scripts/", "bindata/"))
+                or len(set(names)) != len(names) or any(s.casefold().startswith("scripts/")
                                                        and not s.endswith("/") for s in names)):
             raise ValueError
+        if any(s.casefold().startswith("bindata/") and not s.endswith("/") for s in names):
+            raise UnsupportedPart("media")
         section = _xml(archive, "Contents/section0.xml")
         parts = []
         for item in section.iter():
@@ -105,6 +111,8 @@ def _content(raw):
                 parts.append((item.text or "", tuple((_tag(x), x.text, x.tail) for x in item)))
             elif tag in {"cellAddr", "cellSpan"}:
                 parts.append((tag, tuple(sorted(item.attrib.items()))))
+            elif tag == "pageNum":
+                raise UnsupportedPart("page_number")
             elif tag in {"ole", "fieldBegin", "fieldEnd", "formObject", "pic", "trackChange",
                          "header", "footer", "footNote", "endNote", "script", "bookmark", "textart"}:
                 raise ValueError
@@ -161,6 +169,8 @@ def compile_weekly(bridge, owner, data, session=""):
                 check(digest(raw) == fp, "editor_weekly_changed", 409)
                 try:
                     used, content = _content(raw)
+                except UnsupportedPart as exc:
+                    return {"failed": i, "error": str(exc), "files": []}
                 except (ValueError, ParseError, KeyError, BadZipFile):
                     return {"failed": i, "error": "structure", "files": []}
                 expected.extend(content)

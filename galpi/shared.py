@@ -262,16 +262,18 @@ def register_upload(db, owner, sid, name, workspace=None):
 
 def _matching_files(db, owner, query):
     """Intersect per-file hits. Different terms can occur in different blocks."""
-    terms = dict.fromkeys(query.split())
+    import unicodedata
+    terms = dict.fromkeys(unicodedata.normalize("NFC", query).split())
     matches = None
     # Use indexed terms to narrow the more expensive short-word scans first.
     for term in sorted(terms, key=lambda t: len(t) < 3):
+        decomposed = unicodedata.normalize("NFD", term)
         if len(term) >= 3:
             rows = db.execute(
                 """SELECT id FROM sources WHERE owner=? AND
-                   (instr(lower(name),lower(?)) OR id IN
+                   (instr(lower(name),lower(?)) OR instr(lower(name),lower(?)) OR id IN
                    (SELECT b.source FROM idx JOIN blocks b ON b.id=idx.rowid WHERE idx MATCH ?))""",
-                (owner, term, '"' + term.replace('"', '""') + '"'),
+                (owner, term, decomposed, " OR ".join('"'+v.replace('"','""')+'"' for v in dict.fromkeys((term,decomposed)))),
             )
         else:
             # Trigram FTS cannot answer short queries. Probe only this owner's
@@ -279,10 +281,10 @@ def _matching_files(db, owner, query):
             rows = db.execute(
                 """SELECT s.id FROM sources s WHERE s.owner=:owner
                    AND (:matches IS NULL OR s.id IN (SELECT value FROM json_each(:matches)))
-                   AND (instr(lower(s.name),lower(:term)) OR EXISTS (
+                   AND (instr(lower(s.name),lower(:term)) OR instr(lower(s.name),lower(:nfd)) OR EXISTS (
                        SELECT 1 FROM blocks b WHERE b.source=s.id
-                       AND instr(lower(b.body),lower(:term))))""",
-                dict(owner=owner, matches=None if matches is None else json.dumps(list(matches)), term=term),
+                       AND (instr(lower(b.body),lower(:term)) OR instr(lower(b.body),lower(:nfd)))))""",
+                dict(owner=owner, matches=None if matches is None else json.dumps(list(matches)), term=term, nfd=decomposed),
             )
         keys = {r[0] for r in rows}
         matches = keys if matches is None else matches & keys

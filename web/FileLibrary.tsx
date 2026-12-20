@@ -24,7 +24,9 @@ export function fileStatus(doc: Doc) {
   return {label: statusLabels[doc.status] ?? doc.status, state: doc.status, detail: warnings.join(", ")};
 }
 
+export type LibraryFilters={query:string;latest:boolean;space?:WorkspaceSelection};
 type Props = {
+  filters: {current:LibraryFilters};
   docs: Doc[];
   selected: string[];
   blocked: boolean;
@@ -53,11 +55,12 @@ type WorkspaceSelection = string | null | undefined;
 
 export function FileLibrary(p: Props) {
   const { docs, search, spaces } = p;
-  const [query, setQuery] = useState("");
-  const [latest, setLatest] = useState(false);
+  const [query, setQuery] = useState(p.filters.current.query);
+  const [latest, setLatest] = useState(p.filters.current.latest);
   const [inspected, setInspected] = useState(false);
   const [result, setResult] = useState<Result>();
-  const [selectedSpace, setSelectedSpace] = useState<WorkspaceSelection>();
+  const [selectedSpace, setSelectedSpace] = useState<WorkspaceSelection>(p.filters.current.space);
+  useEffect(()=>{p.filters.current={query,latest,space:selectedSpace};},[query,latest,selectedSpace,p.filters]);
   const [editing,setEditing] = useState<"create"|"rename">();
   const [title,setTitle] = useState("");
   const [busy,setBusy] = useState(false);
@@ -78,6 +81,7 @@ export function FileLibrary(p: Props) {
   const canUpload=!blocked && !p.web;
 
   const term = query.trim();
+  const [attempt,retry]=useState(0);
   const needsIndex = !!search && docs.length > 0 && (!!term || latest || inspected);
   useEffect(() => {
     if (!needsIndex || !search) return;
@@ -91,7 +95,7 @@ export function FileLibrary(p: Props) {
       }
     }, term ? 160 : 0);
     return () => {current = false; window.clearTimeout(timer);};
-  }, [docs, term, search, needsIndex]);
+  }, [docs, term, search, needsIndex, attempt]);
 
   async function perform(action:()=>Promise<void>) {
     if (operation.current || p.blocked) return;
@@ -173,9 +177,9 @@ export function FileLibrary(p: Props) {
   const rows = result?.docs === docs && result.query === term ? result.rows : undefined;
   const failed = needsIndex && rows === null;
   const loading = needsIndex && rows === undefined && (!!term || latest);
-  const filtered = !search || failed || (!term && !latest) ? scoped :
+  const filtered = failed ? [] : !search || (!term && !latest) ? scoped :
     !rows ? [] : scoped.filter(d => latest ? rows.get(d.id)?.newest === d.id : rows.has(d.id));
-  const caption = failed ? "전체 파일" : term ? "검색 결과" : latest ? "최신 파일" : "파일";
+  const caption = failed ? "검색 실패" : term ? "검색 결과" : latest ? "최신 파일" : "파일";
 
   function folder(name:WorkspaceSelection,label:string,count:number) {
     const key=name===undefined?"all":name===null?"original":"space:"+name;
@@ -240,9 +244,9 @@ export function FileLibrary(p: Props) {
       </div>}
       {!scoped.length && <div className="files-empty"><Icon name="folder" size={36}/>
         <strong>저장된 파일이 없습니다</strong><span>파일을 끌어 놓거나 첨부하세요.</span></div>}
-      {failed && <p role="alert">본문 검색과 색인 상태를 확인할 수 없어 전체 목록을 표시합니다.</p>}
-      {!!scoped.length && !loading && !filtered.length && <div className="files-empty"><Icon name="search" size={32}/>
-        <strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={()=>{setQuery("");setLatest(false);}}>전체 파일 보기</button></div>}
+      {failed && <p role="alert">검색에 실패했습니다. 검색어와 최신 판본 필터는 유지합니다. <button onClick={()=>retry(n=>n+1)}>다시 검색</button></p>}
+      {!!scoped.length && !failed && !loading && !filtered.length && <div className="files-empty"><Icon name="search" size={32}/>
+        <strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
       {filtered.map(doc => <FileRow key={doc.id} doc={doc} library={{...p,blocked}}
         index={rows?.get(doc.id)} inspect={setInspected} canMove={canMove} move={moveFile} dragStart={dragStart} dragEnd={clearDrag}/>)}
       {p.children}
@@ -253,9 +257,9 @@ export function FileLibrary(p: Props) {
 function quickActions(p: Props, d: Doc) {
   return <>
     {p.open && /\.hwpx?$/i.test(d.name) &&
-      <button className="icon-btn" title="온편집에서 열기" aria-label="온편집에서 열기" disabled={p.blocked || p.web}
+      <button className="icon-btn" title="온편집에서 열기" aria-label={"온편집에서 열기"+" · "+d.name+" v"+d.version} disabled={p.blocked || p.web}
         onClick={()=>p.open?.(d)}><Icon name="editor"/><span>온편집에서 열기</span></button>}
-    <button className="icon-btn" title="원본 다운로드" aria-label="원본 다운로드"
+    <button className="icon-btn" title="원본 다운로드" aria-label={"원본 다운로드"+" · "+d.name+" v"+d.version}
       onClick={()=>p.download(d)}><Icon name="download"/><span>원본 다운로드</span></button>
   </>;
 }
@@ -281,13 +285,20 @@ const FileRow = memo(function FileRow({doc:d, library:p, index, inspect, canMove
       </div>
       <div className="file-quick">
         {quickActions(p,d)}
-        <button className="file-attach" aria-label={label} title={label}
+        <button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={d.name+" · "+label}
           disabled={p.blocked || p.web || attached || p.unavailable(d.id)}
           onClick={()=>p.attach(d.id)}><Icon name={attached ? "check" : "clip"} size={17}/>
           <span>{label}</span></button>
       </div>
     </div>
-    <details className="file-options" onToggle={e=>{
+    <details className="file-options" onKeyDown={event=>{
+      if(event.key==="Escape" && event.currentTarget.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.open=false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }
+    }} onToggle={e=>{
       if (e.currentTarget.open) {
         setVisited(true);
         inspect(true);

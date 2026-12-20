@@ -26,6 +26,7 @@ def timestamp(value):
 
 
 class Library(Sources):
+    document_only: bool = False
     structured_documents = True
     reading: Reading | None = None
     select_passages: Callable | None = None
@@ -36,6 +37,14 @@ class Library(Sources):
                            self.epoch, self.history, bool(self.personal))
         self.skills = () if getattr(self.store, "thread_only", False) else skills
         self.current_files = ()
+        # The citation list inherits S numbers across turns. Track fresh access
+        # separately, including reuse of a number by a tool in this turn.
+        self.used_memories: set[str] = set()
+
+    def cite(self, source, location, title):
+        if source.startswith("M"):
+            self.used_memories.add(source)
+        return super().cite(source, location, title)
 
     def collections(self, db):
         kinds = super().collections(db)
@@ -249,6 +258,10 @@ class Library(Sources):
         return records
 
     def personal_context(self, db, row, provider, frames):
+        # Current-copy reads and scoped replacements use the selected source.
+        # Explicit retrieval remains available, without ambient work records.
+        if self.document_only:
+            return []
         from .personal import profile
         if getattr(self.store, "common", False) and self.history:
             from .recall import project
@@ -274,6 +287,7 @@ class Library(Sources):
         if self.personal:
             for rec in self.memory_rows(db):
                 if rec["id"] == source:
+                    self.used_memories.add(source)
                     return rec
         raise PermissionError("unavailable_memory")
 

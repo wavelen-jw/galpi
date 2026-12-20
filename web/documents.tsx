@@ -65,6 +65,7 @@ export function useDocuments(o: Options) {
   const [off, setOff] = useState(false);
   const [starting, start] = useState(false);
   const [, redraw] = useReducer((v: number) => v + 1, 0);
+  const [dismissed,dismiss] = useState<ReadonlySet<string>>(new Set());
   const [intent, setIntent] = useState<Intent>(null);
   const [range,setRange] = useState("1");
   const instance = useRef("");
@@ -72,6 +73,7 @@ export function useDocuments(o: Options) {
   const [desk, setDesk] = useState<DeskItem[]>([]);
   const [deskRevision, refreshDesk] = useReducer((n:number)=>n+1,0);
   const detached=useRef("");
+  const requestedMode=useRef<Pin["mode"] | undefined>(undefined);
   const [composed, mark] = useState("");
   const waiting = useRef<Choice | "blank" | null>(null);
   const [standby, setStandby] = useState<Editor|null>(null);
@@ -211,6 +213,7 @@ export function useDocuments(o: Options) {
     }
     if (e) refreshDesk();
     e?.close();
+    requestedMode.current=undefined;
     setEditor(null);
     show(false);
     setOff(false);
@@ -268,7 +271,6 @@ export function useDocuments(o: Options) {
         (!("answer" in choice) && !choice.template && choice.id === e.source)
       )
         return;
-      setIntent(null);
       await work(() => e.prepare(choice));
       return;
     }
@@ -372,7 +374,10 @@ export function useDocuments(o: Options) {
   function capture(target?: string) {
     if (!e) return;
     void work(async () => {
-      await e.capture(target);
+      const selection=await e.capture(target);
+      if(requestedMode.current) selection.mode=requestedMode.current;
+      requestedMode.current=undefined;
+      detached.current=selection.snapshot.binding.documentInstanceId;
       useChat();
     });
   }
@@ -450,8 +455,9 @@ export function useDocuments(o: Options) {
     });
   }
   function unpin() {
+    requestedMode.current=undefined;
     detached.current=e?.state?.binding.documentInstanceId ?? "";
-    if (e?.pin) void work(() => e.release());
+    if (e?.pin || e?.staleMode) void work(() => e.release());
     setIntent(null);
   }
   const current = e?.source ? o.docs.find((d) => d.id === e.source) : null;
@@ -466,7 +472,10 @@ export function useDocuments(o: Options) {
     setRange("1");
     setIntent("working");
   },[e,e?.connected,openId,e?.edited,e?.needsSave,e?.working,e?.review,e?.name,current?.approved,current?.pending,pin,intent,o.common]);
-  const attached = !!(pin || intent);
+  const stale = !intent && !!e?.staleMode;
+  const normalizedRange=range.trim().replace(/\s*,\s*/g,",");
+  const invalidRange=intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
+  const attached = !!(pin || intent || stale);
   const writing = intent && typeof intent === "object" ? intent : null;
   const missingFile = !!writing?.weekly && (writing.files.length!==o.writingFiles.files.length ||
     writing.files.some((id,i)=>id!==o.writingFiles.files[i]?.id)) || !!writing?.files.some(id=>{
@@ -507,6 +516,7 @@ export function useDocuments(o: Options) {
       return {writingMode:r?.writingMode};
     }
     const writingMode = off ? "off" : "auto";
+    if (stale) throw Error("STALE_DOCUMENT");
     if (!attached) return {writingMode};
     if (writing) {
       if (missingFile) throw Error("editor_writing_selection");
@@ -519,7 +529,7 @@ export function useDocuments(o: Options) {
       throw Error(needsGrant ? "editor_file_permission" : "STALE_DOCUMENT");
     const context = await e.run(async () => {
       if (pin) return e.context(pin);
-      if (intent === "working") return e.workingContext(range,instance.current);
+      if (intent === "working") return e.workingContext(normalizedRange,instance.current);
       if (intent === "form") return e.formContext(parseScope(range),instance.current);
       return e.currentFile();
     });
@@ -534,10 +544,24 @@ export function useDocuments(o: Options) {
       return;
     }
     if (s.context.mode==="working") {
+      if (e && s.editor===e && !e.closed) {
+        const doc=s.context;
+        const refs=new Set(turn.answer.match(/(?<![a-zA-Z0-9])F[1-9]\d*(?![a-zA-Z0-9])/g));
+        // Same order as onedit.working.linked. Retain no original text or target handles.
+        let n=0;
+        const positions=(["body","cell"] as const).flatMap(kind=>doc[kind].entries.map(({cell},i)=>{
+          const ordinal=doc[kind].start+i;
+          const label=(kind==="body"?"본문 ":"표 문단 ")+ordinal+(cell?" · "+cell.row+"행 "+cell.column+"열":"");
+          return {ref:"F"+(++n),kind,ordinal,label};
+        })).filter(p=>refs.has(p.ref));
+        e.reference={turn:turn.id,binding:doc.binding,positions};
+        redraw();
+      }
       if (proposal?.turn===turn.id && e && s.editor===e && !e.closed) {
         const doc=s.context;
         reveal();
         await work(()=>e.proposeWorking(doc,proposal));
+        if(e.review?.kind==="edit") e.review.turn=turn.id;
       }
       return;
     }
@@ -555,8 +579,10 @@ export function useDocuments(o: Options) {
     }
     reveal();
     await work(() => e.propose(s.pin!, turn.answer));
+    if(e.review?.kind==="edit") e.review.turn=turn.id;
   }
   return {
+    dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
     editor: e,
     frame: e ?? standby,
@@ -590,12 +616,16 @@ export function useDocuments(o: Options) {
     turn:(id:string)=> o.chat?.turns.find(t=>t.id===id),
     capture,
     linkFile,
-    linkScope, range, setRange, source:o.source,
+    linkScope, range, setRange, clearIssue:()=>o.issue(""), source:o.source,
     save,
     download, withSummary, weeklyTurn,
+    repeatMode:(mode:"ask"|"edit"|"working")=>{
+      requestedMode.current=mode==="working" ? undefined : mode;
+      if(e?.pin && mode!=="working") e.pin={...e.pin,mode};
+    },
     unpin,
     intent,
-    attached,
+    attached, stale, invalidRange,
     needsGrant,
     current,
     blocked: starting || !!e?.working || !!e?.review || !!e?.operation,
@@ -620,7 +650,7 @@ export type Control = ReturnType<typeof useDocuments>;
 // Isolate the small subset of editor state displayed alongside past answers.
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
-  const {auth, composed, links, desk, show, saveMarkdown} = d;
+  const {auth, dismissed, composed, links, desk, show, saveMarkdown} = d;
   const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
   const {current, layoutSource} = d.shelf;
   const home = d.writingFiles.home;
@@ -628,10 +658,18 @@ export function useDocumentActions(d: Control) {
   const resume = useAction(d.resume);
   const openTemplate = useAction(d.shelf.open);
   const refreshFiles = useAction(d.refreshFiles);
+  const reference=d.editor?.reference;
+  const locate=useAction((turn:string,ref:string)=>{
+    const e=d.editor, link=e?.reference;
+    const pos=link?.positions.find(p=>p.ref===ref);
+    if (!e || !link || link.turn!==turn || !pos || e.review || e.working) return;
+    d.show(true);
+    void d.work(()=>e.find(pos.kind,pos.ordinal,link.binding));
+  });
   return useMemo(() => ({
-    auth, composed, links, desk, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, refreshFiles,
-  }), [auth, composed, links, desk, show, saveMarkdown, source, sourceTurn,
+    auth, dismissed, composed, links, desk, show, saveMarkdown, source, sourceTurn,
+    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate,
+  }), [reference, locate, auth, dismissed, composed, links, desk, show, saveMarkdown, source, sourceTurn,
        current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
 }
 
@@ -646,6 +684,10 @@ export function SelectionCard({
 }) {
   const pin = d.editor?.pin;
   if (!d.attached) return null;
+  if (d.stale) return <div className="doc-selection"><div role="alert">
+    문서가 변경됐습니다. {d.editor?.staleMode==="ask"?"질문할":"수정할"} 부분을 다시 선택하세요.
+    <button disabled={disabled} onClick={d.unpin}>선택 영역 해제</button>
+  </div></div>;
   return (
     <div className="doc-selection">
       <div>
@@ -659,24 +701,25 @@ export function SelectionCard({
             </button>
           </div>
           <small title="앞뒤 문맥은 최대 120자씩 자동으로 참고하며, 수정은 선택한 글에만 적용됩니다.">
-            {[...pin.read.text].length.toLocaleString()}자 선택
+            {pin.place && pin.place+" · "}{[...pin.read.text].length.toLocaleString()}자 선택
           </small>
         </> : <>
           <Icon name="file" size={16} />
           <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? "작업본 연결 · "+d.editor?.name :
             d.intent === "form" ? "서식 채우기 · "+d.editor?.name : d.intent === "file" ? "현재 저장본 참조" : "한글 문서 작성"}</strong>
         </>}
-        <button className="icon-btn" disabled={disabled} aria-label="문서 연결 해제" onClick={d.unpin}>
+        <button className="icon-btn" disabled={disabled} aria-label={d.writing?"작성 스킬 해제":pin?"선택 영역 해제":"문서 연결 해제"} onClick={d.unpin}>
           <Icon name="cross" size={16} />
         </button>
       </div>
+      {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
         {d.missingFile ? (d.writing.weekly?"제출본 목록이 달라졌습니다. 주간업무보고 취합에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
       </p> : d.intent==="working" ? <details className="working-scope">
         <summary>본문·표 {d.range}번부터 · 최신 목록과 필요한 원문 참조</summary>
         <label className="form-range">시작 문단
-          <input aria-label="참조 범위" value={d.range} onChange={ev=>d.setRange(ev.target.value)} disabled={disabled}/>
-          <small>본문,표 순서 · 예시 1,65</small>
+          <input aria-label="참조 범위" value={d.range} onChange={ev=>{d.setRange(ev.target.value);d.clearIssue();}} disabled={disabled}/>
+          {d.invalidRange ? <small role="alert">시작 번호를 1 또는 1,65처럼 입력하세요.</small> : <small>본문,표 순서 · 예시 1,65</small>}
         </label>
         <p>연결 중에는 매번 본문과 표 안 문단을 각각 최대 64개까지 확인합니다. 한 번에 한 문단만 미리보기 승인 후 수정합니다.</p>
       </details> : d.intent==="form" ? <>
@@ -775,12 +818,21 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
 }
 function Find({ d, e }: { d: Control; e: Editor }) {
   const w = e.window!;
-  const find = (kind: "body" | "cell", start = 1) => void d.work(() => e.find(kind, start));
+  const positions=useRef({body:1,cell:1});
+  const list=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    positions.current[w.kind]=w.start;
+    if (!e.working && list.current) {
+      list.current.scrollTop=0;
+      list.current.querySelector<HTMLElement>(".doc-tabs button[aria-pressed=true]")?.focus();
+    }
+  },[w,e.working]);
+  const find = (kind: "body" | "cell", start = positions.current[kind]) => void d.work(() => e.find(kind, start));
   return (
     <Modal title="수정할 문단 선택" close={d.hideTargets} variant="doc-library">
-      <div className="panel-body">
+      <div className="panel-body" ref={list}>
         <p>
-          제목과 빈 문단도 순서에 포함됩니다. 원하는 문단을 직접 확인해 주세요. 일부 글자만 바꾸려면 편집기에서
+          F 번호는 이번 조회 순서이며 본문과 표의 문단 번호는 각각 셉니다. 제목과 빈 문단도 순서에 포함됩니다. 원하는 문단을 직접 확인해 주세요. 일부 글자만 바꾸려면 편집기에서
           선택하세요.
         </p>
         <div className="doc-tabs">
@@ -807,7 +859,7 @@ function Find({ d, e }: { d: Control; e: Editor }) {
                 {t.page ? " · " + t.page + "쪽" : ""}
                 {t.cell ? " · " + t.cell.row + "행 " + t.cell.column + "열" : ""}
               </small>
-              {t.supported ? t.text : "비어 있거나 지원되지 않는 문단"}
+              {t.supported ? t.text : "원문 미제공 · 빈칸은 편집기에서 직접 입력"}
             </span>
           </button>
         ))}
@@ -821,7 +873,7 @@ function Find({ d, e }: { d: Control; e: Editor }) {
         <button
           className="secondary"
           disabled={e.working || w.start <= 1}
-          onClick={() => find(w.kind, w.start - 8)}
+          onClick={() => find(w.kind, Math.max(1,w.start - 8))}
         >
           이전
         </button>

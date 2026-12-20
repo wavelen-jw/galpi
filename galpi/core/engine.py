@@ -415,8 +415,12 @@ class Run:
             except PermissionError as exc:
                 reason = "editor_changed" if exc.args == ("editor_changed",) else "permissions_changed"
                 self.answer, self.status, self.error = "", "cancelled", reason
+                if exc.args == ("memory_changed",):
+                    self.receipts.insert(-1, dict(operation="cancel_reason", error="memory_changed"))
                 self.evidence.refs.clear()
                 db.execute("delete from items where turn=?", (self.turn,))
+            if self.status == "cancelled" and not any(r.get("operation") == "cancel_reason" for r in self.receipts):
+                self.receipts.insert(-1, dict(operation="cancelled", error=self.error or "stopped"))
             db.execute("update turns set answer=?,status=?,refs=?,receipts=? where id=? and owner=?",
                        (self.answer, self.status, dump(self.evidence.refs), dump(self.receipts),
                         self.turn, self.owner))
@@ -439,6 +443,10 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
     except Exception as exc:
         # Never return provider response bodies, query contents or credentials in diagnostics.
         safe = getattr(exc, "code", None)
+        if safe == "provider_rate_limit":
+            run.receipts.append(dict(operation="provider_rate_limit",
+                                     seconds=round(time.monotonic()-run.started,3),
+                                     retryAfter=getattr(exc, "retry_after", None)))
         run.error = safe if isinstance(safe, str) and safe.isidentifier() and len(safe) < 64 else type(exc).__name__
     finally:
         await run.finish()

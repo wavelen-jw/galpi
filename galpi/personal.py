@@ -259,6 +259,11 @@ def stage(access, args):
     return {"status": "on_completion", "action": action, "scope": scope}
 
 
+def manual_revision(db, owner):
+    row = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.manual."+owner,)).fetchone()
+    return row[0] if row else None
+
+
 def revision(db, owner):
     row = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.memory."+owner,)).fetchone()
     return row[0] if row else None
@@ -274,6 +279,7 @@ def retire(db, owner, memory):
     key, source = memory["id"], memory["source"]
     from .shared import Member
     primary = memory["body"]
+    withheld = retire_copies(db,owner,key,memory["body"])
     if isinstance(owner,Member):
         from galpi.backend.history import extract_range
         # A daily summary is not a literal substring. Retire its exact evidence
@@ -284,7 +290,7 @@ def retire(db, owner, memory):
         if daily and daily["location"]:
             primary = extract_range(daily,daily["location"])["body"]
         basis = db.execute("SELECT turn,location FROM galpi_memory_basis WHERE memory=?",(key,)).fetchall()
-        retire_copies(db,owner,key,memory["body"])
+        withheld = withheld or bool(basis)
         if daily and memory["kind"]=="experience":
             # Removing an inferred lesson does not withdraw its real decisions.
             # Retire their eligibility for consolidation, not their originals.
@@ -300,7 +306,12 @@ def retire(db, owner, memory):
             omit(db,owner,tid,excerpt)
     db.execute("DELETE FROM record_vectors WHERE owner=? AND record=?", (owner,key))
     db.execute("DELETE FROM memories WHERE owner=? AND id=?", (owner,key))
-    changed(db, owner)
+    # Independent manual records have immutable IDs. Only runs that actually
+    # used this version must stop. Withheld history still needs full invalidation.
+    if source == "사용자 직접 입력" and not withheld:
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("galpi.manual."+owner, uid()))
+    else:
+        changed(db, owner)
     omit(db,owner,source,primary)
 
 
@@ -310,9 +321,8 @@ def retire_copies(db, owner, memory, quote):
     Use only this account's exact source links. An unused profile entry does
     not invalidate unrelated exchanges. Keep originals visible in the UI.
     """
-    if not getattr(owner,"destinations",None):
-        return
-    repeated = db.execute("SELECT 1 FROM galpi_memory_basis WHERE memory=? LIMIT 1",(memory,)).fetchone()
+    withheld = False
+    repeated = getattr(owner,"destinations",None) and db.execute("SELECT 1 FROM galpi_memory_basis WHERE memory=? LIMIT 1",(memory,)).fetchone()
     markers = set(recurrence.literal_markers(quote)) if repeated else set()
     rows = db.execute("""SELECT id,refs,question,answer FROM turns WHERE owner=? AND status='completed'
                          AND instr(refs,?)>0""", (owner,memory)).fetchall()
@@ -320,13 +330,16 @@ def retire_copies(db, owner, memory, quote):
         refs = [i for i,r in enumerate(json.loads(row["refs"]),1) if r["source"]==memory]
         cited = any(f"[S{i}]" in row["answer"] for i in refs)
         if refs and (cited or quote and quote in row["answer"]):
+            withheld = True
             omit(db,owner,row["id"],quote,reply=True,cited=cited)
         elif refs and markers:
             # The answer can reproduce a requested prefix without quoting the
             # instruction. A marker independently given by the user stays.
             for marker in markers:
                 if marker not in row["question"] and marker in row["answer"]:
+                    withheld = True
                     omit(db,owner,row["id"],marker,reply=True)
+    return withheld
 
 
 def omit(db, owner, source, quote, *, reply=False, cited=False):
@@ -453,5 +466,5 @@ def commit(run, db):
                     db.executemany("INSERT INTO galpi_memory_basis VALUES (?,?,?)",
                                    [(mid,t,loc) for t,loc in basis.items()])
                     run.receipts[-1]["memoryReason"] = "repeated_preference"
-                changed(db,owner)
+                # A newly inserted record cannot revoke a previous projection.
     run.receipts[-1]["memoryActions"] = [c[1] for c in changes]

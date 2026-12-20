@@ -10,11 +10,25 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle
-from .store import Store, uid, dump, digest, now
+from .store import search_text, Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
 from .preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, Preview
+
+
+def conversation_title(text):
+    import re
+    title = text.strip()
+    if len(title)>50:
+        number = re.search(r"\d[\d,./-]*$", title[:50])
+        if number and title[50] in "0123456789,./-원억만조%":
+            end = re.match(r"[\d,./-원억만조%]+", title[50:])
+            if end and end.end()<=20:
+                return title[:50+end.end()]
+            if number.start():
+                return title[:number.start()].rstrip()
+    return title[:50]
 
 
 def create_app(root=None, provider=None, *, direct_chat=False):
@@ -192,10 +206,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 (o,),
             )
             ordered = [dict(r) for r in rows]
-            if not q:
+            needle = search_text(q.strip())
+            if not needle:
                 return ordered
-            needle = q.casefold()
-            titles = {r["id"] for r in ordered if needle in r["title"].casefold()}
+            titles = {r["id"] for r in ordered if needle in search_text(r["title"])}
             heads = [r["head"] for r in ordered if r["id"] not in titles and r["head"]]
             matched = store.matching_heads(db, o, heads, needle)
             return [r for r in ordered if r["id"] in titles or r["head"] in matched]
@@ -531,7 +545,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 "update chats set head=?,title=?,updated=? where id=?",
                 (
                     rid,
-                    p.text[:50] if c["title"] == "새 대화" else c["title"],
+                    conversation_title(p.text) if c["title"] == "새 대화" else c["title"],
                     now(),
                     cid,
                 ),

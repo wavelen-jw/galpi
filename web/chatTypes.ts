@@ -35,8 +35,8 @@ type MethodReceipt = {
 export type Turn = {
   parent?: string | null;
   id: string;
-  receipts?: {documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
-    operation?:string; result?:string; error?:string; reportMethodSha256?:string;
+  receipts?: {documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
+    seconds?:number; generationSeconds?:number; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
     attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];
     memoryActions?: ("save"|"update"|"forget")[];

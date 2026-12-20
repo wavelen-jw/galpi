@@ -176,6 +176,14 @@ class Bridge(Policy):
             return self.issue_receipt(s,row,r['claims'])
         if name=='discard':
             if s.review and d['reviewId']==s.review['handle']:
+                # Only the verified, not yet approved proposal can be discarded.
+                if turn := s.review['grant'].get('editTurn'):
+                    db.execute("""UPDATE turns SET receipts=json_insert(receipts,'$[#]',
+                        json_object('operation','edit_discarded'))
+                        WHERE id=? AND owner=? AND status='completed'
+                        AND NOT EXISTS (SELECT 1 FROM json_each(turns.receipts)
+                          WHERE json_extract(value,'$.operation')='edit_discarded')""",
+                        (turn,owner))
                 s.review=None
             return {'ok':True}
         raise HTTPException(404)
@@ -206,17 +214,26 @@ class Bridge(Policy):
                       not any(c in '/\\<>:"|?*' or ord(c)<32 for c in name), 'editor_filename',422)
                 name += '.hwpx'
             blocked=bool(s.source and record(db,owner,s.source)['approved']==0)
+        forked = False
         def reserve(db,sid,status):
+            nonlocal forked
             # Extraction/embedding may have taken time. Compare again under BEGIN IMMEDIATE.
             validate_access(db,s)
             s.same(d['binding'])
             check(s.expires>ms() and self.sessions.get(s.sid) is s and not s.receipt and s.active==doc)
             check(status in ('extracted','partial','empty'),'editor_export',422)
             from ..shared import Member, latest, series
-            check(latest(db,owner,doc['name'],doc['base'])==doc['base'],'editor_save_conflict',409)
             if name!=doc['name']:
                 check(latest(db,owner,name,None) is None,'editor_name_exists',409)
-            checkpoints.saved(db,s,doc,sid,name)
+            # An explicitly named new file can rescue the losing tab. Leave
+            # the other writer's checkpoint and formal edition untouched.
+            independent = isinstance(owner,Member) and name!=doc['name'] and doc['base']
+            if not independent:
+                check(latest(db,owner,doc['name'],doc['base'])==doc['base'],'editor_save_conflict',409)
+            if independent and not checkpoints.current(db,s,doc):
+                forked = True
+            else:
+                checkpoints.saved(db,s,doc,sid,name)
             if isinstance(owner, Member):
                 group,origin=series(db,doc['base'] if name==doc['name'] else None)
                 db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,group or sid,origin))
@@ -244,6 +261,9 @@ class Bridge(Policy):
         index=getattr(self.store,"history_index",None)
         if isinstance(owner,Member) and index and not blocked:
             index.submit_file(owner,sid)
+        if forked and s.active:
+            s.active.pop("slot",None)
+            s.active.pop("head",None)
         # No receipt until both the committed source and the actual stored bytes match.
         with self.store.db() as db:
             self.get(db,s.sid,owner)

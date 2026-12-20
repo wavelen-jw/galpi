@@ -26,6 +26,8 @@ export async function* turnEvents(body: ReadableStream<Uint8Array>) {
           throw new StreamInterrupted();
         if (["delta", "retry"].includes(event.type) && typeof event.value !== "string")
           throw new StreamInterrupted();
+        if (event.type==="done" && event.value.receipts?.some((r:{operation:string})=>r.operation==="cancel_reason"))
+          event.value.error="memory_changed";
         yield event;
         if (event.type === "done") return;
       }
@@ -45,14 +47,15 @@ const notices: Record<string, string> = {
   provider_permission_or_privacy_policy: "현재 계정의 모델 사용 권한을 확인하세요.",
   solar_45_snapshot_unavailable: "현재 Solar 모델을 사용할 수 없습니다. 다른 모델을 선택하세요.",
   empty_body: "모델이 답변 본문을 보내지 않았습니다. 재생성을 눌러 다시 시도하세요.",
+  editor_changed: "작업 문서나 선택이 바뀌어 중단했습니다. 최신 문서에서 다시 선택하세요.",
   time_budget: "응답 시간이 초과됐습니다. 생성된 부분을 확인한 뒤 이어서 요청하세요.",
   provider_rejected_model_tools_or_effort: "모델 서비스에서 요청 형식을 거부했습니다.",
   unexpected_tool_call: "모델이 서식 정리 대신 도구를 요청했습니다.",
   token_budget: "이번 요청의 처리 한도에 도달했습니다. 작업을 나누어 요청하세요.",
   max_output_tokens: "답변 길이 한도에 도달했습니다. 이어서 작성을 요청하세요.",
   source_recovery_budget: "원문을 모두 읽지 못했습니다. 필요한 자료나 범위를 좁혀 주세요.",
+  memory_changed: "참조한 기억이나 개인화 설정이 변경되어 작성을 중단했습니다. 최신 내용으로 다시 요청하세요.",
   permissions_changed: "자료 접근 설정이 바뀌었습니다. 업무공간에서 권한을 확인하세요.",
-  memory_changed: "기억이 변경되어 응답을 중단했습니다. 변경 내용을 확인하고 다시 요청하세요.",
   EmbeddingError: "자료 색인에 문제가 생겼습니다. 업무공간에서 색인 상태를 확인하세요.",
 };
 

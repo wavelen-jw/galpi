@@ -99,6 +99,7 @@ class ThreadView:
         from . import personal
         from . import shared
         self.memory_at_start = personal.revision(db, owner)
+        self.manual_revision = personal.manual_revision(db, owner)
         self.destinations = getattr(owner, "destinations", {})
         self.common = bool(self.destinations)
         if self.common and params.auto_tools and not params.web:

@@ -305,6 +305,7 @@ class Run(engine.Run):
         self.native_web = False
         self.writing = None
         self.drafting = False
+        self.started_at = time.monotonic()
         self.weekly_excerpts = None
 
         def active_menu(web, personal, collections):
@@ -351,10 +352,11 @@ class Run(engine.Run):
         if self.writing and self.writing.methods:
             # Leave room for one actual method plus the call/result envelopes.
             self.tool_reserve = self.writing.reserve
+        context = getattr(self.params, "onedit", None)
+        self.evidence.document_only = bool(context and context.get("mode") in ("working", "ask", "edit"))
         self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
         from .recall import terms
         self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
-        context = getattr(self.params, "onedit", None)
         self.form = context if context and context.get("mode") in ("form", "working") else None
         if self.form:
             # Incomplete structured results never become chat text or editable suggestions.
@@ -368,6 +370,8 @@ class Run(engine.Run):
 
     def view(self):
         frames = super().view()
+        from .packing import paired_changes
+        paired_changes(frames[-1].records)
         context = getattr(self.params, "onedit", None)
         if context:
             # One turn only, before the existing budget fit. Never replay selection handles.
@@ -630,6 +634,12 @@ class Run(engine.Run):
         if (hasattr(self.store, "memory_at_start")
                 and self.store.memory_at_start != memory.revision(db, self.owner)):
             raise PermissionError("memory_changed")
+        if hasattr(self.store, "manual_revision"):
+            revision = memory.manual_revision(db, self.owner)
+            if revision != self.store.manual_revision:
+                used = self.evidence.used_memories.copy()
+                if used and not used.issubset(m["id"] for m in self.evidence.memory_rows(db)):
+                    raise PermissionError("memory_changed")
         context = getattr(self.params, "onedit", None)
         if self.form or (context and "_check_selection" in context):
             from fastapi import HTTPException
@@ -693,6 +703,8 @@ class Run(engine.Run):
             enqueue(db, self)
 
     async def finish(self):
+        if self.receipts:
+            self.receipts[-1]["generationSeconds"] = round(time.monotonic()-self.started_at, 3)
         for receipt in self.receipts:
             if receipt.get("operation") == "policy_format" and receipt.get("result") != "completed":
                 receipt["error"] = "cancelled" if self.status == "cancelled" else self.error or "policy_format_unavailable"
@@ -714,6 +726,8 @@ class Run(engine.Run):
             receipt = self.receipts[-1]
             if retry_document:
                 receipt["documentMode"] = document
+                if document == "working" and context:
+                    receipt["documentStart"] = {k: v["start"] for k, v in context["data"]["scope"].items()}
             if mode:
                 receipt["writingMode"] = mode
             if document == "compose" and context is not None:

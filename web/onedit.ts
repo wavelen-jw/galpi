@@ -42,7 +42,7 @@ export type Link = { id: string; name: string; version: number; turn: string | n
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type Source = { resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
-export type Pin = { snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
+export type Pin = { place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
 type Paragraphs = {start:number; more:boolean; entries:{
@@ -68,7 +68,7 @@ export type ModelSelection =
 type Check = { grant: Grant; binding: Binding } & (
   | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; basic?:"table"|"rows"; report?:Report; press?:Press }
   | { kind: "open"; plan: OpenPlan; bytes: ArrayBuffer; turn?:string }
-  | { kind: "edit"; proposal: Proposal; place?:string }
+  | { kind: "edit"; turn?:string; proposal: Proposal; place?:string }
   | FormCheck
 );
 type Review = Check | (BlockedForm & {binding:Binding; grant?:never})
@@ -134,6 +134,7 @@ export class Editor {
   caps?: Capabilities;
   review?: Review;
   pin?: Pin;
+  staleMode?: Pin["mode"];
   window?: Port;
   operation?: UnknownOperation;
   pendingSave?: ExportRef;
@@ -385,6 +386,7 @@ export class Editor {
       (this.window && !same(this.window.binding, state.binding)) ||
       (this.review && !same(this.review.binding, state.binding))
     ) {
+      if (this.pin) this.staleMode=this.pin.mode;
       this.clearSelection(this.working ? "" : "문서가 바뀌었습니다. 필요한 부분을 다시 선택하세요.");
     }
     this.changed();
@@ -469,7 +471,10 @@ export class Editor {
       }
       const pressTools = press ? await import("./pressRelease") : undefined;
       const spec = press && pressTools?.pressSpec(press);
-      const markdown=report ? reportSource(report.markdown) : choice.answer;
+      const {literalMarkdown}=await import("./literalMarkdown");
+      const markdown=report ? reportSource(report.markdown) : literalMarkdown(choice.answer);
+      const plain=!spec && !report && (markdown!==choice.answer || choice.answer.includes("\n"))
+        ? (await import("./documentMarkdown")).plainDocument(markdown) : undefined;
       let supersedesPreparedId:string|undefined;
       if (report) {
         // Only a local re-preview of this answer can retire its own pending
@@ -496,7 +501,7 @@ export class Editor {
       const prepare = (markdown:string) => this.client.request(
         "prepareDocument",
         { destination: plan.destination, replaceDirty: false,
-          ...(spec ? {spec} : report ? {markdown, reportMode:REPORT_STYLE,
+          ...(spec || plain ? {spec:spec ?? plain!} : report ? {markdown, reportMode:REPORT_STYLE,
             ...(report.onePage && this.canFitPage ? {fitPage:"uniform-line-spacing" as const} : {}),
             ...(supersedesPreparedId ? {supersedesPreparedId} : {})} : {markdown}) },
         { binding },
@@ -505,6 +510,7 @@ export class Editor {
       let basic:"table"|"rows"|undefined;
       const prepared = await prepare(markdown).catch(async (err:unknown) => {
         if ((err as {code?:string}).code!=="INVALID_SPEC") throw err;
+        if (plain) throw err;
         if (spec) {
           const grid=spec.blocks.some(b=>"grid" in b);
           if (grid && this.review?.kind==="pressDraft") this.review.mergeRejected=true;
@@ -552,6 +558,7 @@ export class Editor {
       requireSame(binding, (await this.sync()).binding);
       if (report && this.review?.kind==="reportDraft")
         this.review.previous={candidateId:prepared.candidateId,expiresAt:prepared.expiresAt};
+      if (plain) (await import("./documentMarkdown")).verifyBasic(plain,prepared.blocks);
       if (spec && pressTools) pressTools.verifyPress(spec,prepared.blocks);
       else if (!prepared.blocks.length || prepared.blocks.some((b) => b.kind === "table" && !("rows" in b)))
         throw Error("INVALID_SPEC");
@@ -645,6 +652,7 @@ export class Editor {
     await this.release();
   }
   async release() {
+    this.staleMode=undefined;
     const snap = this.pin?.snapshot;
     this.pin = undefined;
     this.changed();
@@ -682,7 +690,11 @@ export class Editor {
     try {
       const read = await this.read(snap);
       requireSame(binding, (await this.sync()).binding);
-      this.pin = { read, snapshot: snap, mode: "edit" };
+      const entry=target && this.window?.entries.find(v=>v.supported && v.id===target);
+      const place=entry ? (entry.cell ? "표 "+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
+        : [read.context?.before.slice(-28),read.context?.after.slice(0,28)].filter(Boolean).join(" … ");
+      this.pin = { read, snapshot: snap, mode: old?.mode ?? this.staleMode ?? "edit", place };
+      this.staleMode=undefined;
       this.window = undefined;
     } catch (err) {
       await this.client
@@ -697,10 +709,14 @@ export class Editor {
     this.changed();
     return this.pin;
   }
-  async find(kind: TargetWindow["kind"], start: number) {
+  reference?: {turn:string; binding:Binding; positions:{ref:string; kind:"body"|"cell"; ordinal:number; label:string}[]};
+  async find(kind: TargetWindow["kind"], start: number, expected?: Binding) {
     const binding = (await this.sync()).binding,
       query = { kind, start, count: 8 };
-    this.window = await this.targets(binding,query);
+    if (expected) requireSame(expected,binding);
+    const window = await this.targets(binding,query);
+    requireSame(binding,(await this.sync()).binding);
+    this.window = window;
     this.changed();
   }
   private async targets(binding:Binding,query:TargetWindow) {
@@ -734,6 +750,8 @@ export class Editor {
     };
     const result={body:await lane("body",body),cell:await lane("cell",cell)};
     requireSame(binding,(await this.sync()).binding);
+    if (!result.body.entries.length && !result.cell.entries.length)
+      throw Error("해당 범위에 문단이 없습니다. 시작 번호를 낮춰 주세요.");
     return {mode:"working",sessionId:this.session.sessionId,binding,transfer:true,...result};
   }
   async proposeWorking(doc:WorkingCopy,edit:WorkingEdit) {
@@ -824,7 +842,7 @@ export class Editor {
       )
         throw Error("SOURCE_MISMATCH");
       const grant = await this.call<Grant>("review", { kind: "edit", binding, preview: proposal });
-      this.review = { kind: "edit", binding, proposal, grant, place };
+      this.review = { kind: "edit", binding, proposal, grant, place:place || pin.place || "선택 위치를 문서에서 확인하세요" };
       this.changed();
     } catch (err) {
       await this.client

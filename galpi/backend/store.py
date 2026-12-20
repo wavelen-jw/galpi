@@ -3,9 +3,14 @@ import json
 import secrets
 import sqlite3
 import time
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
+
+
+def search_text(value):
+    return unicodedata.normalize("NFC", value).casefold()
 
 
 def uid(prefix=""):
@@ -202,7 +207,7 @@ class Store:
         parents, matched = {}, set()
         for tid, parent, question, answer in rows:
             parents[tid] = parent
-            if needle in (question + " " + answer).casefold():
+            if needle in search_text(question + " " + answer):
                 matched.add(tid)
         # Resolve from the requested heads, memoizing both hits and misses.
         for head in heads:

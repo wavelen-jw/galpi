@@ -143,7 +143,20 @@ def for_model(store, db, s, rid, params, destination, workspace):
     if mode=='working':
         from .working import linked as view
         check(not params.web and s.source not in params.files and not s.receipt)
-        return view(s,rid,d,origin)
+        previous = s.edit
+        result = view(s,rid,d,origin)
+        working_data = result["data"]
+        if not isinstance(working_data, dict):
+            raise ValueError("invalid_document_context")
+        # Only counts and positions from the same working copy, never old text or handles.
+        if (previous and previous.get("scope") and previous["binding"] == s.current
+                and previous["turn"] == params.parent and previous["expiresAt"] > ms()
+                and any(t["id"] == params.parent and t["access"] in ("raw","visible","shared")
+                        for t in store.admitted(db,s.owner,params.parent,s.epoch,destination,workspace))
+                and db.execute("SELECT 1 FROM turns WHERE id=? AND owner=? AND status='completed'",
+                               (params.parent, s.owner)).fetchone()):
+            working_data["previous_scope"] = previous["scope"]
+        return result
     if mode=='form':
         exact(d,'sessionId mode binding scanId transfer')
         scan=s.form
@@ -196,6 +209,7 @@ def review(store, db, s, data):
     elif kind=='edit':
         e=s.edit
         check(e and e['binding']==s.current and 'previewEdits' in s.observed and expiry<=e['expiresAt'])
+        grant['editTurn']=e['turn']
         replacement=answer(store,db,s,e['turn'])
         if 'target' in e:
             from .working import require_head

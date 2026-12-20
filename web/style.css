@@ -314,6 +314,14 @@ article+article { margin-top:42px; }
 .markdown pre code { padding:0; background:transparent; }
 .markdown > :first-child { margin-top:0; }
 .markdown > :last-child { margin-bottom:0; }
+.markdown .table-view { max-height:65dvh; }
+.markdown .table-view th { position:sticky; top:0; z-index:1; }
+.markdown .table-view :is(td,th) { overflow-wrap:normal; }
+.turn-origin,.chat-row small { font-size:12px; color:var(--sub); }
+.chat-row small { white-space:nowrap; flex-shrink:0; }
+.chat-search .panel-body {height:min(570px,68dvh)}
+.chat-search .panel-body .search-field { position:sticky; top:0; z-index:1; background:var(--panel,var(--well)); }
+.copy-notice {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 .table-view { overflow:auto; border:1px solid var(--line); border-radius:11px; }
 .markdown table { border-spacing:0; width:100%; text-align:left; font-size:.925em; line-height:1.65; }
 .markdown th,.markdown td { min-width:6.5em; padding:10px 14px; word-break:keep-all; overflow-wrap:anywhere; vertical-align:top; }

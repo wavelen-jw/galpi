@@ -166,3 +166,63 @@ def test_single_fenced_value_is_not_prose_and_no_double_proposals(api):
     from galpi.onedit.working import finish
     text=block+'\n\n'+block
     assert finish({},text)==text
+
+
+def test_working_empty_and_unknown_are_distinct(api):
+    _, _, ctx = linked(api)
+    entry = ctx["cell"]["entries"][0]
+    entry.update(text="", bold=False)
+    ctx["cell"]["entries"].append(dict(entry, text=None, cell=dict(entry["cell"], column=3)))
+    done = request(api, ctx, [read(2, 2), "확인 완료"])
+    assert done["status"] == "completed"
+    out = next(i for i in api.model.inputs[-1] if i.get("type") == "function_call_output")
+    blank, unknown = json.loads(out["output"])["entries"]
+    assert blank["empty"] and not blank["editable"] and blank["text"] == ""
+    assert unknown["unavailable"] and "empty" not in unknown and unknown["text"] is None
+    receipt = api.get(api.chat).json()["turns"][-1]["receipts"][-1]
+    assert receipt["documentStart"] == {"body": 7, "cell": 1}
+
+
+def test_previous_scope_is_only_metadata_of_immediate_same_working_copy(api):
+    _, _, ctx = linked(api)
+    assert request(api, ctx, ["앞 조회 완료"])["status"] == "completed"
+    ctx["body"].update(start=1, entries=[dict(page=1, cell=None, text="새 위치", bold=False)])
+    assert request(api, ctx, ["조회 완료"])["status"] == "completed"
+    from galpi.core.context import BOUNDARY
+    current = next(record["current_document"]
+                   for item in api.model.inputs[-1][-1]["content"] if item["text"].startswith(BOUNDARY)
+                   for record in json.loads(item["text"][len(BOUNDARY):]) if "current_document" in record)
+    assert current["previous_scope"]["body"] == dict(start=7, count=1, more=False)
+    assert current["scope"]["body"]["start"] == 1
+    assert "목요일" not in dump(current)
+
+
+def test_inherited_memory_reference_does_not_cancel_working_copy(api):
+    from tests.galpi.test_personal_continuity import save
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import asyncio
+
+    mid = save(api, "보라별 행사 질문은 표로 정리")
+    _, _, ctx = linked(api)
+    assert any(r["source"] == mid for r in api.get(api.chat).json()["turns"][-1]["refs"])
+    stream = api.model.stream
+    started, deleted = Event(), Event()
+
+    async def pause(*args):
+        assert "보라별" not in dump(args[0])
+        started.set()
+        while not deleted.is_set():
+            await asyncio.sleep(.01)
+        async for item in stream(*args):
+            yield item
+
+    api.model.stream = pause
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(request, api, ctx, ["완료"])
+        try:
+            assert started.wait(8)
+            api.delete("/api/memories/"+mid).raise_for_status()
+        finally:
+            deleted.set()
+        assert pending.result(timeout=8)["status"] == "completed"

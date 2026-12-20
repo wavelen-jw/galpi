@@ -199,6 +199,17 @@ def _other(db,s,doc):
                 AND head IS NOT NULL AND slot<>?""", (doc["base"],s.owner,doc.get("slot",""))).fetchone())
 
 
+def current(db, s, doc):
+    from fastapi import HTTPException
+    try:
+        guard(db, s)
+    except HTTPException as exc:
+        if exc.detail != CONFLICT:
+            raise
+        return False
+    return True
+
+
 def saved(db, s, doc, sid, name):
     """Run within the formal source/edition transaction. Other windows cannot silently rebase."""
     if not isinstance(s.owner,Member):

@@ -467,3 +467,15 @@ def test_native_attachments_stay_on_original_path_even_if_fit_drops_media(store)
     _, receipts = execute(run)
     assert any(r.get("operation") == "view" for r in receipts)
     assert not any(r.get("operation") == "attachment_refill" for r in receipts)
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_aligned_editions_only_flag_different_originals(store, reverse):
+    ids = [put(store, ("title\n\n"+body+"\n\nunchanged").encode(), "notice.txt")
+           for body in ("report", "updated report")]
+    if reverse:
+        ids.reverse()
+    _, frames = make(store, ids=ids)
+    assert [doc(frames[-1], n)["different_body_at_n"] for n in (0, 1)] == [[2], [2]]
+    frames[-1].index_files()
+    assert all("different_body_at_n" not in d for d in frames[-1].records)

@@ -8,7 +8,9 @@ import {WeeklyCompilation} from "./WeeklyCompilation";
 type Method = {key:string; sha256:string; title:string; description:string; inputs:string; method:string;
   styleTitle?:string; principles?:string; shared?:string;version?:number;operation?:string};
 export type WritingChoice = {spec:WritingSpec; title:string; hint:string; files:string[]; weekly?:boolean; fromLibrary?:string; layoutPin?:string};
+export type WeeklySession = {order:string[]; skipped:string[]; review?:import("./WeeklyCompilation").Review; output?:File};
 export type WritingFiles = {
+  weekly: {current: WeeklySession | undefined};
   saved:Doc[]; home:string;
   prepareSummary:(ids:string[])=>boolean; originals:Doc[]; workspace:string; keep:(file:File)=>Promise<string>;
   files:Doc[]; pending:boolean;

@@ -152,7 +152,8 @@ def test_withdrawal_retires_one_decision_not_the_entire_workspace(tmp_path):
         assert "유지할 초안" in text and "adopt" in text and "제외할 초안" not in text
 
 
-def test_concurrent_deletion_cancels_using_the_stale_snapshot(tmp_path):
+@pytest.mark.parametrize("related", [True, False])
+def test_concurrent_deletion_only_cancels_stale_snapshot(tmp_path, related):
     started, resume = Event(), Event()
 
     class Paused(Recorder):
@@ -164,7 +165,7 @@ def test_concurrent_deletion_cancels_using_the_stale_snapshot(tmp_path):
                 yield item
     p=Paused()
     with opened(create_app(tmp_path/"work",local(p))) as (c,_,_,path):
-        m=save(c,"간결한 설명")
+        m=save(c,"간결한 설명") if related else save(c,"다른 업무",kind="method",scope="garden")
         with ThreadPoolExecutor(max_workers=1) as pool:
             future=pool.submit(c.post,path+"/send",json=dict(text="지금 알려줘",approve=True))
             try:
@@ -172,7 +173,11 @@ def test_concurrent_deletion_cancels_using_the_stale_snapshot(tmp_path):
                 c.delete("/api/memories/"+m).raise_for_status()
             finally:
                 resume.set()
-            assert "cancelled" in future.result(timeout=6).text
+            response=future.result(timeout=6).text
+            if not related:
+                assert c.get(path).json()["turns"][-1]["status"]=="completed", response
+                return
+            assert "cancelled" in response
         t=c.get(path).json()["turns"][-1]
         assert not t["answer"] and not t["refs"] and t["status"]=="cancelled"
         send(c,path,"다시")
@@ -283,3 +288,20 @@ def test_named_work_does_not_preload_another_projects_unlabelled_fact(tmp_path):
         p.replies=[action("search_in","m2",query="출입구",collection="memory",source=None),"끝"]
         send(c,chat(c),"오후 회의 출입구",workspace="지역협의")
         assert a not in dump(p.inputs[-2]) and a in dump(result(p,"m2"))
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_prior_unused_reference_does_not_invalidate_all_runs(tmp_path, quoted):
+    from galpi.personal import revision, manual_revision
+    p = Recorder()
+    with opened(create_app(tmp_path/"work", local(p))) as (c, st, owner, path):
+        mid = save(c, "표는 맨 아래")
+        p.replies = ["표는 맨 아래" if quoted else "안녕하세요"]
+        send(c, path, "설명해 줘")
+        assert any(r["source"] == mid for r in c.get(path).json()["turns"][-1]["refs"])
+        with st.db() as db:
+            before = revision(db, owner), manual_revision(db, owner)
+        c.delete("/api/memories/"+mid).raise_for_status()
+        with st.db() as db:
+            assert (revision(db, owner) != before[0]) == quoted
+            assert (manual_revision(db, owner) != before[1]) != quoted

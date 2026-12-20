@@ -158,6 +158,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
   const [nameError,setNameError]=useState("");
   const [folded, fold]=useState<Set<string>>(new Set());
   const {projects,manual}=p.navigation;
+  const counts=new Map<string,number>();
+  for(const item of p.list) counts.set(item.title,(counts.get(item.title)??0)+1);
   const groups=new Map<string,Chat[]>();
   p.list.forEach(c=>{
     const k=group(c);
@@ -201,7 +203,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button className="chat-row" disabled={p.blocked} aria-current={c.id===p.visible?"page":undefined}
         title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
         {!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
-        {c.head_status === "running" && <small>작성 중</small>}
+        {(counts.get(c.title)??0)>1 && !!c.updated && <small>{new Date(c.updated*1000).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})}</small>}
+        {c.head_status === "running" ? <small>작성 중</small> : (counts.get(c.title)??0)>1 && c.head_status && <small>{c.head_status==="completed"?"완료":c.head_status==="cancelled"?"중지":"미완료"}</small>}
       </button>
       {hosted && <button className="icon-btn row-pin" aria-pressed={!!c.pinned}
         aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정된 스레드로 이동"}

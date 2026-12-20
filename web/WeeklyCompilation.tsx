@@ -4,7 +4,7 @@ import {explain, hostApi} from "./onedit";
 import type {WritingChoice, WritingFiles} from "./WritingSkills";
 import {Icon} from "./ui";
 
-type Review = {
+export type Review = {
   pages:number; files:{start:number;pages:number;body:string[];issues:string[];
     before?:{mark:string;pt:number;standard:number}[]}[];
   error?:string;failed?:number|null;sha256?:string;hwpx?:string;
@@ -15,9 +15,11 @@ const signals:Record<string,string>={
   sequence:"○ 또는 - 4개 이상 연속",
 };
 const reasons:Record<string,string>={
+  media:"그림 등 내장 자료가 포함되어 있습니다.",
+  page_number:"쪽 번호를 포함한 제출본입니다.",
   cover:"요약이 한 쪽에 들어가지 않습니다. 부서별 원문은 그대로 두고 요약만 줄인 뒤 다시 취합하세요.",
   open:"한 구역의 열 수 있는 HWPX인지 확인하세요.",
-  structure:"일부 구성 요소를 그대로 옮길 수 없습니다. 그림·머리말·필드 등이 없는 단일 구역 본문과 일반 표를 사용하세요.",
+  structure:"일부 구성 요소를 그대로 옮길 수 없습니다. 그림·쪽 번호·머리말·필드 등이 없는 단일 구역 본문과 일반 표를 사용하세요.",
   paper:"첫 제출본과 용지 또는 여백이 다릅니다. 원본의 쪽 설정을 확인하세요.",
   export:"취합한 파일을 다시 열 수 없습니다. 문서의 크기와 서식을 확인하세요.",
   pagination:"다시 열었을 때 쪽 수나 문단 수가 달라졌습니다.",
@@ -33,7 +35,8 @@ export async function weeklyBundle(auth:HostAccess, workspace:string, files:Part
   if (report.error) {
     const n=report.failed;
     const where=n==null ? "" : cover && n===0 ? "첫 쪽 요약 · " : (n+(cover?0:1))+"번째 제출본 · ";
-    throw Error(where+(reasons[report.error] || "원문 대조 실패")+" 취합본을 만들지 않았습니다.");
+    const part=n==null ? undefined : files[n-(cover?1:0)];
+    throw Error(where+(part?"v"+part.version+" · ":"")+(reasons[report.error] || "원문 대조 실패")+" 취합본을 만들지 않았습니다.");
   }
   if (!hwpx || !report.sha256 || report.files.length!==files.length+(cover?1:0) ||
       (cover && report.files[0].pages!==1)) throw Error("editor_weekly_integrity");
@@ -52,18 +55,24 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
   const picker=useRef<HTMLInputElement>(null);
   const alive=useRef(true);
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[]);
-  const [order,setOrder]=useState(()=>files.files.filter(f=>ext(f.name)).map(f=>f.id));
+  const previous=files.weekly.current;
+  const [order,setOrder]=useState(()=>previous?.order ?? files.files.filter(f=>ext(f.name)).map(f=>f.id));
   const [progress,setProgress]=useState("");
   const [error,setError]=useState("");
-  const [skipped,notice]=useState<string[]>([]);
-  const [review,setReview]=useState<Review>();
-  const [output,setOutput]=useState<File>();
+  const [skipped,notice]=useState<string[]>(previous?.skipped ?? []);
+  const [review,setReview]=useState<Review|undefined>(previous?.review);
+  const [output,setOutput]=useState<File|undefined>(previous?.output);
+  useEffect(()=>{
+    files.weekly.current={order,review,output,skipped};
+  },[files.weekly,order,review,output,skipped]);
   const actions=useRef<HTMLDivElement>(null);
   useEffect(()=>{ if(output) actions.current?.scrollIntoView({block:"nearest"}); },[output]);
   const busy=!!progress || files.pending;
   const originals=new Map(files.originals.map(f=>[f.id,f]));
   const missing=order.some(id=>!originals.has(id));
   const partial=order.some(id=>originals.get(id)?.status!=="extracted");
+  const names=order.map(id=>originals.get(id)?.name.normalize("NFC"));
+  const duplicates=names.some((name,i)=>name && names.indexOf(name)!==i);
   const warnings=review?.files.filter(r=>r.issues.length).length || 0;
   const change=(next:string[])=>{
     setOrder(next); setReview(undefined); setOutput(undefined); setError("");
@@ -88,6 +97,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
     change(ids); notice(previous=>[...previous,...failures]); setProgress("");
   };
   async function compile(){
+    if (duplicates && !window.confirm("같은 이름의 제출본이 있습니다. 판본과 순서를 확인했나요? 모두 포함해 취합합니다.")) return;
     change(order); setProgress("원문과 취합본의 쪽별 조판 대조 중…");
     try {
       const items=order.map(id=>({id,version:originals.get(id)!.version}));
@@ -105,7 +115,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
     finally {setProgress("");}
   }
   return <div className="weekly-compile">
-    <p>부서별 HWPX 제출본을 2개 이상 선택하세요. 첫 파일을 기준으로 서식과 쪽 수를 확인하고, 원문을 순서대로 합칩니다.</p>
+    <p>부서별 HWPX 제출본을 2개 이상 선택하세요. 그림·쪽 번호·머리말이 있으면 취합이 제한될 수 있습니다. 첫 파일을 기준으로 서식과 쪽 수를 확인하고, 원문을 순서대로 합칩니다.</p>
     <div className="writing-files">
       <input ref={picker} type="file" hidden multiple accept=".hwpx" onChange={e=>{
         const items=Array.from(e.target.files||[]);e.target.value="";
@@ -121,6 +131,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
     </div>
     <p className="writing-aside">원본은 업무공간에 저장됩니다. 첫 쪽 요약을 요청할 때만 모델에 제출본을 보냅니다.</p>
     {order.length>0 && <h4>취합 순서 · {order.length}개</h4>}
+    {duplicates && <p role="alert">같은 이름의 제출본이 있습니다. 중복 취합을 피하려면 판본을 확인해 제외하세요.</p>}
     <ol className="weekly-list" aria-label="취합 순서">
       {order.map((id,i)=>{
         const f=originals.get(id), r=review?.files[i],name=f?.name || files.files.find(x=>x.id===id)?.name || "사용할 수 없는 원본";
@@ -137,7 +148,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
           <div className="weekly-order">
             <button title="위로" aria-label={name+" 위로"} disabled={busy || !i} onClick={()=>swap(i,-1)}><Icon name="down" size={16}/></button>
             <button title="아래로" aria-label={name+" 아래로"} disabled={busy || i===order.length-1} onClick={()=>swap(i,1)}><Icon name="down" size={16}/></button>
-            <button title="목록에서 제외" aria-label={name+" 제외"} disabled={busy} onClick={()=>change(order.filter(x=>x!==id))}><Icon name="cross" size={16}/></button>
+            <button title="목록에서 제외" aria-label={name+" v"+f?.version+" · "+(i+1)+"번째 제외"} disabled={busy} onClick={()=>change(order.filter(x=>x!==id))}><Icon name="cross" size={16}/></button>
           </div>
         </li>;
       })}

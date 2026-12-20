@@ -55,7 +55,7 @@ class Exchange:
         for rec in self.records:
             if "blocks" not in rec:
                 continue
-            for k in ("passages", "verbatim", "spacing", "ranges"):
+            for k in ("passages", "verbatim", "spacing", "ranges", "different_body_at_n"):
                 rec.pop(k, None)
             if not keep_media:
                 rec.pop("embedded_media", None)
@@ -232,7 +232,7 @@ def assemble(db, row, params, provider, evidence):
         "select id as source,name,version from sources where owner=? and approved=1 order by created desc limit 40",
         (evidence.owner,))
     other = [dict(d) for d in docs if d["source"] not in sources]
-    if other:
+    if other and not getattr(evidence, "document_only", False):
         current.records.append({"available_documents": other})
     # Reserve visual capacity from the newest attachment backward; emit in original order.
     room = 32 * 1024 * 1024
