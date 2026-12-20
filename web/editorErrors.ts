@@ -87,7 +87,7 @@ export function explain(e: unknown) {
   const x = e as { code?: string; message?: string } | null;
   const key = x?.code || x?.message || "";
   if (key === "UNSUPPORTED_UNSAFE_FILE" && x?.code && typeof x.message === "string" &&
-      /^(그림 한 장이 |미리보기를 포함한 그림의 합계가 |파일이 안전하게 |파일 내용과 |파일에 아직 |파일의 이미지 |파일의 문서 |파일의 내부 )/.test(x.message))
+      /^(그림 한 장이 |그림 한 장의 화소 한도를 |미리보기를 포함한 그림의 합계가 |파일이 안전하게 |파일 내용과 |파일에 아직 |파일의 이미지 |파일의 문서 |파일의 내부 )/.test(x.message))
     return x.message;
   if (Object.hasOwn(friendly, key)) return friendly[key];
   return x?.message && typeof key === "string" && !key.startsWith("editor_")
