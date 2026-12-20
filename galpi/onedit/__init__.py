@@ -190,7 +190,12 @@ class Bridge(Policy):
 
     def persist(self,owner,d,data):
         fields='sessionId binding exportId exportRevision sha256 byteLength'
-        exact(d,fields+' fileName' if isinstance(d,dict) and 'fileName' in d else fields)
+        if isinstance(d,dict) and 'fileName' in d:
+            fields += ' fileName'
+            if 'keepHistory' in d:
+                fields += ' keepHistory'
+                check(d['keepHistory'] is True, 'editor_filename',422)
+        exact(d,fields)
         export=ident(d['exportId'])
         with self.store.db() as db:
             s=self.get(db,d['sessionId'],owner)
@@ -223,11 +228,22 @@ class Bridge(Policy):
             check(s.expires>ms() and self.sessions.get(s.sid) is s and not s.receipt and s.active==doc)
             check(status in ('extracted','partial','empty'),'editor_export',422)
             from ..shared import Member, latest, series
-            if name!=doc['name']:
-                check(latest(db,owner,name,None) is None,'editor_name_exists',409)
+            keep = d.get('keepHistory',False)
+            if keep:
+                check(isinstance(owner,Member) and doc["base"] and doc["source"]==doc["base"],
+                      'editor_save_conflict',409)
+            if name!=doc['name'] and latest(db,owner,name,None) is not None:
+                # Reusing an earlier filename is safe only within this history.
+                # A separate copy must use a free name, even after a stale save.
+                from ..editions import family
+                check(keep,'editor_name_exists',409)
+                own={r["id"] for r in family(db,owner,doc["base"])}
+                check(all(row[0] in own for row in db.execute(
+                    "SELECT id FROM sources WHERE owner=? AND name=?",(owner,name))),
+                    'editor_name_exists',409)
             # An explicitly named new file can rescue the losing tab. Leave
             # the other writer's checkpoint and formal edition untouched.
-            independent = isinstance(owner,Member) and name!=doc['name'] and doc['base']
+            independent = isinstance(owner,Member) and name!=doc['name'] and doc['base'] and not keep
             if not independent:
                 check(latest(db,owner,doc['name'],doc['base'])==doc['base'],'editor_save_conflict',409)
             if independent and not checkpoints.current(db,s,doc):
@@ -235,7 +251,7 @@ class Bridge(Policy):
             else:
                 checkpoints.saved(db,s,doc,sid,name)
             if isinstance(owner, Member):
-                group,origin=series(db,doc['base'] if name==doc['name'] else None)
+                group,origin=series(db,None if independent else doc['base'])
                 db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,group or sid,origin))
                 from ..shared import inherit
                 inherit(db,owner,sid,(s.source,doc.get("turn")))

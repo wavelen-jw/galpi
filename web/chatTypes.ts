@@ -7,6 +7,17 @@ export type Doc = {
   name: string;
   status: string;
   version: number;
+  newest?: string;
+  seq?: number;
+  series?: string;
+  editions?: number;
+  position?: number;
+  confirmed?: string|null;
+  historyToken?: string;
+  final?: boolean;
+  restored?: boolean;
+  saved?: boolean;
+  created?: number;
   approved: number;
   pending?: boolean;
   workspace?: string|null;

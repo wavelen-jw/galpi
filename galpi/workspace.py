@@ -5,7 +5,7 @@ turn.workspace. Cross-work discovery requires both a specific owner opt-in
 and history enabled on an otherwise unscoped request to the home model.
 """
 import json
-from . import shared as accounts
+from . import shared as accounts, editions, edition_review, edition_pages
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -32,6 +32,10 @@ class Link(BaseModel):
     model_config = ConfigDict(extra="forbid")
     workspace: str = Field(max_length=200)
     previous: str | None = Field(max_length=200)
+
+
+class FileLink(Link):
+    historyToken: str | None = None
 
 
 class ChatLink(Link):
@@ -181,7 +185,12 @@ def catalog(db, owner):
 
 
 def require_workspace(db, owner, name):
-    if name and not any(s["name"] == name for s in catalog(db, owner)):
+    # Older workspaces may exist only through a conversation or a linked source.
+    if name and not db.execute("""SELECT 1 FROM galpi_workspaces WHERE owner=:o AND name=:n
+         UNION ALL SELECT 1 FROM galpi_discovery WHERE owner=:o AND workspace=:n
+         UNION ALL SELECT 1 FROM turns WHERE owner=:o AND workspace=:n
+         UNION ALL SELECT 1 FROM galpi_file_keys WHERE owner=:o AND space=:n LIMIT 1""",
+         dict(o=owner,n=name)).fetchone():
         raise HTTPException(404, "work_scope_unavailable")
 
 
@@ -201,7 +210,7 @@ def install(app):
     with store.db() as db:
         # Derive existing explicit links exactly once. Never infer a task from a
         # title. An edition used in multiple scopes remains branch-only.
-        db.executescript(SCHEMA + decisions.SCHEMA)
+        db.executescript(SCHEMA + decisions.SCHEMA + editions.SCHEMA + edition_review.SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM settings WHERE name='galpi.links.v1'").fetchone():
             origins = """SELECT a.value AS file,t.workspace FROM turns t JOIN json_each(t.attachments) a
@@ -214,6 +223,9 @@ def install(app):
                        SELECT file,CASE WHEN min(workspace)=max(workspace) THEN max(workspace) ELSE '' END
                        FROM (""" + origins + """) GROUP BY file HAVING max(workspace)<>''""")
             db.execute("INSERT INTO settings VALUES('galpi.links.v1','1')")
+    with store.db() as db:
+        edition_review.backfill(db)
+    store.index_file = edition_review.index_file
     authenticated = Depends(app.state.identity)
     routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
 
@@ -236,7 +248,55 @@ def install(app):
     @routes.post("/account/library")
     def account_library(args: CatalogQuery, o: Annotated[str, authenticated]):
         with store.db() as db:
+            db.execute("BEGIN")
             return accounts.catalog(db, o, args.query)
+
+    @routes.post("/account/library/page")
+    def library_page(args: edition_pages.Page, o: Annotated[str, authenticated]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            return edition_pages.page(db,o,args)
+
+    @routes.post("/account/library/lookup")
+    def lookup(args: edition_pages.Selection, o: Annotated[str, authenticated]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            return edition_pages.documents(db,o,args.ids,heads=args.heads)
+
+    @routes.get("/files/{sid}/versions")
+    def file_history(sid: str, o: Annotated[str, authenticated]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            rows = edition_pages.documents(db,o,[sid],history=True)
+            if not rows:
+                raise HTTPException(404,"file_unavailable")
+            return rows
+
+    @routes.get("/files/{sid}/index")
+    def file_index(sid: str, o: Annotated[str, authenticated]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            rows = accounts.catalog(db,o,"",source=sid)
+            if not rows:
+                raise HTTPException(404,"file_unavailable")
+            return rows[0]
+
+    @routes.post("/files/{sid}/versions")
+    def versions(sid: str, change: editions.Change, o: Annotated[str, authenticated]):
+        result = editions.change(store,o,sid,change)
+        if change.action=="restore" and getattr(store,"history_index",None):
+            store.history_index.submit_file(o,result["id"])
+        return result
+
+    @routes.post("/files/{sid}/versions/compare")
+    def compare(sid: str, request: edition_review.Compare, o: Annotated[str, authenticated]):
+        return edition_review.compare(store,o,sid,request)
+
+    @routes.post("/account/library/suggestions")
+    def suggestions(request: edition_review.Recent, o: Annotated[str, authenticated]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            return edition_review.suggestions(db,o,request.ids)
 
     @routes.put("/account/auto-memory")
     def automatic(control: Automatic, o: Annotated[str, authenticated]):
@@ -375,7 +435,7 @@ def install(app):
             return {"workspace":target}
 
     @routes.put("/files/{sid}/workspace")
-    def move(sid:str, change: Link, o: Annotated[str, authenticated]):
+    def move(sid:str, change: FileLink, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT approved FROM sources WHERE owner=? AND id=?", (o, sid)).fetchone()
@@ -386,11 +446,21 @@ def install(app):
             if (label(change.previous) if change.previous is not None else None) != old:
                 raise HTTPException(409, "work_link_changed")
             if old != target:
-                db.execute("DELETE FROM galpi_work_files WHERE source=?", (sid,))
-                connect(db, sid, target)
+                ids = [sid]
+                if change.historyToken is not None:
+                    require_workspace(db,o,target)
+                    ids = [r["id"] for r in editions.checked(db,o,sid,change.historyToken)]
+                if isinstance(o, accounts.Member):
+                    # Moving a single version must not later join a second family
+                    # (or carry two final markers) when a file moves back.
+                    rows = editions.family(db,o,sid)
+                    editions.reassign(db,[r for r in rows if r["id"] in ids],editions.uid("G"))
+                for source in ids:
+                    db.execute("DELETE FROM galpi_work_files WHERE source=?", (source,))
+                    connect(db, source, target)
                 # Revoke even a pending edition if already visible in a visiting
                 # model's branch. The owner's originals are not modified.
-                if row[0] or db.execute("""SELECT 1 FROM turns t,json_each(t.attachments) a
+                if len(ids)>1 or row[0] or db.execute("""SELECT 1 FROM turns t,json_each(t.attachments) a
                         WHERE t.owner=? AND a.value=? LIMIT 1""", (o,sid)).fetchone():
                     store.invalidate(db, o)
             return {"id":sid, "workspace":target}

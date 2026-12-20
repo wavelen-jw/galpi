@@ -83,11 +83,9 @@ def _previous(ev, frames, q):
 
 def _documents(ev, db, words, vector):
     """Select passages even when another file was matched by name or linked."""
-    files = {r["id"]: r for r in db.execute("""
-        SELECT s.id,s.name,s.version,e.series,l.turn FROM sources s
-        LEFT JOIN galpi_editions e ON s.id=e.source
-        LEFT JOIN galpi_file_links l ON s.id=l.source
-        WHERE s.owner=? AND s.approved=1 ORDER BY s.created DESC,s.rowid DESC""", (ev.owner,))}
+    from .editions import families
+    files = {r["id"]: dict(r,series=group[0]["id"]) for group in families(db,ev.owner,approved=True)
+             for r in group}
     scores = {k: _score(words, r["name"]) for k, r in files.items()}
     dense = defaultdict(float)
     hits = defaultdict(list)
@@ -330,12 +328,15 @@ def _files(ev, db, words, rows, selected, files, ranks, hits):
     latest = {}
     for key, f in files.items():
         latest.setdefault(f["series"] or key, key)
+    finals = {f["series"]:key for key,f in files.items() if f["is_final"]}
     primary, older = [], []
     for key in dict.fromkeys([*(k for k in files if k in applied), *linked, *candidates]):
         f = files[key]
         recent = latest[f["series"] or key]
         if key in applied:
             primary.append(key)
+        if f["series"] in finals:
+            primary.append(finals[f["series"]])
         primary.append(recent)
         if key != recent and (key in linked or key in ranks):
             older.append(key)
@@ -352,6 +353,8 @@ def _files(ev, db, words, rows, selected, files, ranks, hits):
                           passages=[])
         if f["series"]:
             data["latest_source"] = latest[f["series"]]
+        if f["series"] in finals:
+            data.update(confirmed_source=finals[f["series"]], confirmed_edition=bool(f["is_final"]))
         if f["turn"]:
             data["edition"] = "editor_save"
         for b in (rows_for_file or excerpt(db, key, 1, 2, model_view=True))[:2]:
@@ -505,7 +508,7 @@ def project(ev, db, row, provider, frames):
     return normal + [dict(related_work=result, provenance=(
         "Prior originals in time order. User corrections and decisions supersede conflicting earlier "
         "drafts or file content for that work unless a historical version is requested. "
-        "A prior answer or saved copy is not an approval. Current request and live editor take precedence. "
+        "Only confirmed_edition marks a user-confirmed file. A later save alone is not approval. Current request and live editor take precedence. "
         "Keep separate threads distinct unless linked. Compare conflicting dates and numbers by edition "
         "and user corrections. Cite sources, distinguish proposals and flag unresolved differences."))]
 

@@ -400,12 +400,12 @@ export function useDocuments(o: Options) {
       setIntent(mode);
     });
   }
-  async function save(fileName?: string) {
+  async function save(fileName?: string, keepHistory=false) {
     if (!e) return false;
     let saved=false;
     await work(async () => {
       try {
-        await e.save(fileName);
+        await e.save(fileName,keepHistory);
         saved=true;
       } finally {
         await o.refresh();
@@ -888,6 +888,9 @@ function Find({ d, e }: { d: Control; e: Editor }) {
 function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
+  const [separate,setSeparate]=useState(false);
+  const renamed=e.versionBase && saveName!==undefined &&
+    saveName.trim().replace(/\.hwpx?$/i,"").trimEnd()+".hwpx"!==e.name;
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // A click inside the separate editor frame doesn't bubble to the host.
@@ -979,7 +982,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
             disabled={
               locked || (!e.pendingSave && !e.unsaved && !!e.source && !state?.source?.conversionRequired)
             }
-            onClick={() => e.pendingSave ? void d.save() : setSaveName(e.name)}
+            onClick={() => {setSeparate(false);if(e.pendingSave)void d.save();else setSaveName(e.name);}}
           >
             {e.pendingSave && !e.working ? "저장 확인" : "저장"}
           </button>
@@ -1029,11 +1032,15 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
       {saveName!==undefined && <Modal title="문서 저장" variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
         <form className="panel-body" onSubmit={async ev=>{
           ev.preventDefault();
-          if(await d.save(saveName))setSaveName(undefined);
+          if(await d.save(saveName,renamed && !separate))setSaveName(undefined);
         }}>
           <label>파일명<input data-initial-focus required maxLength={200} value={saveName}
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
             onFocus={ev=>ev.target.select()}/></label>
+          {renamed && <div className="version-save">
+            <label><input type="checkbox" checked={separate} onChange={ev=>setSeparate(ev.target.checked)} disabled={e.working || !!e.pendingSave}/>별도 문서로 저장</label>
+            <small>{separate?"원래 문서의 버전은 그대로 유지됩니다.":"파일명이 바뀌어도 같은 문서의 새 버전으로 저장됩니다."}</small>
+          </div>}
           {e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
             <button className="secondary" type="button" disabled={e.working} onClick={()=>setSaveName(undefined)}>취소</button>

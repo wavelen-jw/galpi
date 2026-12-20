@@ -1,4 +1,5 @@
 """Account navigation only. Sections (legacy project ids) never change a chat's ACL or search scope."""
+import hashlib
 import json
 import secrets
 import unicodedata
@@ -119,7 +120,9 @@ def _ordered(state, chats, group):
     return [c for c in chats if c not in known and state["members"].get(c, RECENT) == group] + saved
 
 
-def sidebar(store, session, browser, expected, models, op=None):
+def sidebar(store, session, browser, expected, models, op=None, pages=None, focus=None, previous=None):
+    if pages is not None and (not pages.isascii() or not pages.isdecimal() or not 1 <= len(pages) <= 8 or int(pages)<1):
+        raise HTTPException(400)
     with store() as db:
         db.execute("BEGIN IMMEDIATE" if op is not None else "BEGIN")
         uid = web_access.owner(db, session, browser)
@@ -161,4 +164,38 @@ def sidebar(store, session, browser, expected, models, op=None):
                 storage = destinations.get(last, storage)
             result.append(dict(row, storage=storage, pinned=cid in pinned,
                                project=state["members"].get(cid)))
-        return dict(version=state["version"], projects=state["projects"], manual=list(state["order"]), chats=result)
+        view: dict = dict(version=state["version"], projects=state["projects"], manual=list(state["order"]), chats=result)
+        if pages is None:
+            return view
+        # Page each open group in its existing order. Keep the active chat available
+        # for cross-device deletion detection even when it falls outside the window.
+        limit = int(pages) * 30
+        collapsed = {p["id"] for p in state["projects"] if p.get("collapsed")}
+        counts: dict[str, int] = {}
+        more = set()
+        prefix, tail = [], []
+        for item in result:
+            key = PINNED if item["pinned"] else item["project"] or RECENT
+            if key in collapsed:
+                continue
+            n = counts[key] = counts.get(key, 0) + 1
+            if n > limit:
+                more.add(key)
+            elif n <= limit - 30:
+                prefix.append(item)
+            else:
+                tail.append(item)
+
+        def stamp(rows):
+            # Only append if already loaded rows and their order still match.
+            return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest()
+
+        window = prefix + tail
+        # Use the original iteration order for a stable prefix on the next page.
+        visible = {r["id"] for r in window}
+        cursor = stamp([r for r in result if r["id"] in visible])
+        append = bool(previous and previous == stamp(prefix))
+        view.update(chats=tail if append else window, append=append, cursor=cursor, more=sorted(more),
+                    running=any(r["head_status"] == "running" for r in result),
+                    focused=next((r for r in result if r["id"] == focus and focus not in visible), None))
+        return view

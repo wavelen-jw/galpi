@@ -201,7 +201,7 @@ class Site:
                 else:
                     name = archive_name if grant else ""
                 if self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",
-                                              "/work/account/recovery-code", "/work/account/recover", "/work/account/name"):
+                                              "/work/account/recovery-code", "/work/account/recover"):
                     response = await self.account_request(req, name, browser)
                 elif path == "/work/session" and req.method == "GET":
                     details, device, renew = {}, None, False
@@ -264,7 +264,9 @@ class Site:
                             raise HTTPException(400)
                     allowed = await asyncio.to_thread(self.account_models, workspace)
                     response = JSONResponse(await asyncio.to_thread(
-                        sidebar, self.db, name, browser, workspace, allowed, change))
+                        sidebar, self.db, name, browser, workspace, allowed, change,
+                        req.headers.get("x-sidebar-pages"), req.headers.get("x-sidebar-focus"),
+                        req.headers.get("x-sidebar-cursor")))
                 elif archive_path:
                     if not grant or not await asyncio.to_thread(self.archive_allowed, archive_name, browser):
                         raise HTTPException(401)
@@ -338,10 +340,6 @@ class Site:
             response = JSONResponse(body)
             self.member_cookies(response, *session)
             return response
-        if action == "name":
-            body = await asyncio.to_thread(self.accounts.update_name, name, browser,
-                                           req.headers.get("x-galpi-workspace"), data)
-            return JSONResponse(body)
         body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
         response = JSONResponse(body, status_code=201 if action == "register" else 200)
         if session:

@@ -20,6 +20,7 @@ import "./style.css";
 import "./documents.css";
 import "./navigation.css";
 
+import { mergeDocs } from "./libraryPages";
 import { FileLibrary, fileStatus, sameFiles } from "./FileLibrary";
 import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
 type TrashChat=Chat & {deleted:number;expires:number};
@@ -150,10 +151,21 @@ function App() {
   const [newProject, setNewProject] = useState<string>();
   const sidebarVersion=useRef(0);
   const sidebarEpoch=useRef(0);
+  const sidebarPages=useRef(1);
+  const paging=useRef(false);
+  async function moreChats(){
+    if(paging.current || sidebarMutation.current || !navigation.more?.length)return;
+    paging.current=true;
+    setSidebarError("");
+    try {await readList(undefined,true);}
+    catch {setSidebarError("다음 대화를 불러오지 못했습니다. 다시 시도해 주세요.");}
+    finally {paging.current=false;}
+  }
   const sidebarMutation=useRef<Promise<Chat[]> | null>(null);
   const [sidebarBusy,setSidebarBusy]=useState(false);
   const [sidebarError,setSidebarError]=useState("");
   const libraryEpoch=useRef(0);
+  const [libraryRevision,refreshPages]=useState(0);
   const [searchRetry, retrySearch] = useState(0);
   const [searchFailed, setSearchFailed] = useState(false);
   const [found, setFound] = useState<Chat[] | null>(null);
@@ -232,6 +244,14 @@ function App() {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!r.ok) {
+      if (r.status===409 && (path.includes("/versions") || (method==="DELETE" && path.startsWith("/files/")))) {
+        const {detail}=await r.json().catch(()=>({}));
+        if(detail==="history_draft")throw Error("온편집에 임시본이 있습니다. 먼저 저장하고 다시 시도해 주세요.");
+        if(detail==="two_finals")throw Error("각 문서에 확정본이 있습니다. 하나만 남기고 확정을 해제해 주세요.");
+        if(detail==="history_scope")throw Error("같은 업무공간에 있는 문서만 묶을 수 있습니다.");
+        if(detail==="original_unavailable")throw Error("원본 파일을 확인할 수 없어 복원하지 않았습니다.");
+        throw Error("다른 곳에서 버전이 변경되었습니다. 업무공간을 다시 열고 확인해 주세요.");
+      }
       if (demo?.enabled && r.status === 429) throw Error("테스트 웹의 요청 한도에 도달했습니다. 저장된 대화와 예시는 계속 볼 수 있습니다.");
       if (r.status === 401) throw Error(hosted ? "로그인 시간이 지나거나 계정이 바뀌었습니다. 새로고침 후 다시 접속하세요." : "접속 정보를 확인해 주세요.");
       if (path.includes("workspace") && [404,409,422].includes(r.status)) {
@@ -253,8 +273,6 @@ function App() {
     }
     return r.json();
   }, [storage, demo?.enabled, auth]);
-  const searchFiles = React.useCallback((query: string) =>
-    req("/account/library", "POST", {query}), [req]);
   const act = async (fn: () => Promise<unknown>) => {
     E("");
     try {
@@ -294,23 +312,28 @@ function App() {
     if(sidebarMutation.current) await sidebarMutation.current.catch(()=>undefined);
     return readList(change);
   }
-  async function readList(change?:Change) {
+  async function readList(change?:Change, next=false) {
     if(!hosted) {
       const rows=await chats();
       setList(rows);
       return rows;
     }
     const request=++sidebarEpoch.current;
+    const pages=sidebarPages.current+(next?1:0);
     const response=await fetch("/work/sidebar", {method:change?"POST":"GET", cache:"no-store",
-      headers:{...auth,"Content-Type":"application/json"},
+      headers:{...auth,"Content-Type":"application/json","X-Sidebar-Pages":String(pages),
+        ...(chat?.id?{"X-Sidebar-Focus":chat.id}:{}),
+        ...(next && navigation.cursor?{"X-Sidebar-Cursor":navigation.cursor}:{})},
       body:change?JSON.stringify({...change,version:sidebarVersion.current}):undefined});
     if(change && (response.status===409 || response.status===404)){
       await readList();
       throw Error("목록이 변경되어 다시 불러왔습니다. 항목을 확인한 뒤 다시 시도하세요.");
     }
     if(!response.ok)throw Error(response.status===401?"다시 로그인해 주세요.":"대화 목록을 가져오거나 변경할 수 없습니다.");
-    const {chats:rows,...data}:Navigation & {chats:Chat[]}=await response.json();
+    const {chats:batch,focused,append,...data}:Navigation & {chats:Chat[];focused?:Chat;append?:boolean}=await response.json();
+    const rows=append?[...list,...batch]:batch;
     if(request===sidebarEpoch.current){
+      sidebarPages.current=pages;
       sidebarVersion.current=data.version;
       setNavigation(data);
       setListState("ready");
@@ -321,7 +344,7 @@ function App() {
       });
       setNewProject(id=>data.projects.some(p=>p.id===id)?id:undefined);
     }
-    return rows;
+    return focused?[...rows,focused]:rows;
   }
   async function changeSidebar(change:Change) {
     if(sidebarMutation.current) return;
@@ -344,14 +367,24 @@ function App() {
     const request=sidebarEpoch.current;
     read.catch(()=>{if(request===sidebarEpoch.current)setListState("failed");});
   }
-  async function fetchLibrary(filesOnly = false) {
+  function remember(files:Doc[]){
+    if(files.length)setDocs(old=>mergeDocs(old,files));
+  }
+  function lookup(ids:string[],home=storage):Promise<Doc[]> {
+    return ids.length ? req("/account/library/lookup","POST",{ids},home) : Promise.resolve([]);
+  }
+  const activeIds=useRef<string[]>([]);
+  function currentFiles(home=storage){
+    return me?.commonModels?.includes(home)?lookup(activeIds.current,home):req("/files","GET",undefined,home);
+  }
+  async function fetchLibrary(account=common) {
     const epoch = ++libraryEpoch.current;
     setLibraryState("loading");
     try {
-      const [files, memories] = await Promise.all([req("/files"), filesOnly ? null : req("/memories")]);
+      const [files, memories] = await Promise.all([account?lookup(activeIds.current):req("/files"), req("/memories")]);
       if (epoch !== libraryEpoch.current) return;
       // An unchanged catalog must not detach and reload the editor's document links.
-      setDocs(current => filesOnly && sameFiles(current, files) ? current : files);
+      setDocs(current => sameFiles(current, files) ? current : files);
       if (memories) setMem(memories);
       setLibraryState("ready");
     } catch {
@@ -373,7 +406,7 @@ function App() {
   const refresh = async (home = storage) => {
     const [user, files, memories] = await Promise.all([
       req("/me", "GET", undefined, home),
-      req("/files", "GET", undefined, home),
+      currentFiles(home),
       req("/memories", "GET", undefined, home),
     ]);
     libraryEpoch.current++;
@@ -383,12 +416,13 @@ function App() {
     setStorage(home);
     setMe(user);
     setDocs(files);
+    refreshPages(n=>n+1);
     setMem(memories);
   };
   function openSettings(page: "library" | "memories") {
     if (mobile) setMobileOpen(false);
     showSettings(page);
-    if (page==="library" && common && libraryState!=="loading") void fetchLibrary(true);
+
     // Another device or the overnight job can change memories between sends.
     if (page==="memories" && common) void navigate(async()=>{
       const [user,memories]=await Promise.all([req("/me"),req("/memories")]);
@@ -553,7 +587,7 @@ function App() {
           window.history.replaceState(null,"",location.pathname + location.search);
         setMe(user);
         fetchList();
-        fetchLibrary();
+        fetchLibrary(!!user.commonModels?.includes(storage));
         return;
       }
       if (demo.enabled) await req("/demo/session", "POST");
@@ -615,7 +649,7 @@ function App() {
         I(previous=>previous.trim() ? previous : weeklyRequest);
         return true;
       },
-      keep:async file=>{const id=await fileUpload(file);await refresh();return id;},
+      keep:fileUpload,
       pending:navigating,
     },
     suggestDraft:()=>I(prev=>prev.trim() ? prev : "서식과 제출본을 비교해 다음 업무에도 쓸 작성 스킬을 만들어 줘."),
@@ -654,7 +688,7 @@ function App() {
   const blocked = busy || navigating || signingIn || work.blocked;
   const lastTurn = chat?.turns.at(-1);
   const backgroundTurn = !busy && directChat && !example && lastTurn?.status==="running" ? lastTurn : undefined;
-  const hasBackground = !!backgroundTurn || list.some(row=>row.head_status==="running");
+  const hasBackground = !!backgroundTurn || navigation.running || list.some(row=>row.head_status==="running");
   const pollChatList = useAction(syncList);
   // The server owns accepted turns. While visible, poll only the lightweight
   // navigation list and reload a selected transcript once its head finishes.
@@ -676,7 +710,7 @@ function App() {
         }
         if (row.head===turn && row.head_status==="running") return;
         const [update,memories,files]=await Promise.all([
-          req(recentChatPath(id)),req("/memories").catch(()=>null),req("/files").catch(()=>null),
+          req(recentChatPath(id)),req("/memories").catch(()=>null),currentFiles().catch(()=>null),
         ]);
         if (!alive) return;
         setChat(old=>old?.id===id && old.head===turn ? update : old);
@@ -697,10 +731,10 @@ function App() {
       const epoch=++libraryEpoch.current;
       try {
         const [rows,user,files,memories] = await Promise.all([
-          syncList(), req("/me"), req("/files"), req("/memories")
+          syncList(), req("/me"), currentFiles(), req("/memories")
         ]);
         if(!valid() || libraryEpoch.current!==epoch) return;
-        setMe(user); setDocs(old=>sameFiles(old,files) ? old : files); setMem(memories); setLibraryState("ready");
+        refreshPages(n=>n+1);setMe(user); setDocs(old=>sameFiles(old,files) ? old : files); setMem(memories); setLibraryState("ready");
         const remote=rows.find((r:Chat)=>r.id===chat?.id);
         if(!chat) return;
         if(!remote){
@@ -719,6 +753,32 @@ function App() {
     });
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate,work.editor]);
   const canPickSkill=work.enabled && !web && !correction && work.canPick;
+  // Keep only the actual conversation, editor and personal decision references
+  // hot. Other workspace pages must not replace an attachment in the composer.
+  const activeKey=JSON.stringify([...new Set([
+    ...selected,origin,work.editor?.source,work.writing?.fromLibrary,
+    ...(chat?.turns.flatMap(t=>[...t.attachments,...t.refs.map(r=>r.source)])??[]),
+    ...(settings==="memories"?mem.flatMap(m=>m.kind==="decision"&&m.applied?[m.applied]:[]):[])
+  ].filter((id):id is string=>!!id&&id.startsWith("D")))]);
+  const choosingFiles=!!work.chooser || (work.visible&&!work.editor);
+  useEffect(()=>{
+    const ids:string[]=JSON.parse(activeKey);
+    activeIds.current=ids;
+    if(!common||!session||gate||!ids.length)return;
+    let current=true;
+    lookup(ids).then(rows=>{
+      if(current)setDocs(old=>mergeDocs(old.filter(d=>!ids.includes(d.id)),rows));
+    }).catch(()=>{if(current)E("연결된 파일을 확인할 수 없습니다.");});
+    return ()=>{current=false;};
+  },[common,session,gate,activeKey,req]);
+  // Existing skill and compilation pickers require the full set of originals.
+  useEffect(()=>{
+    if(!choosingFiles||!common||gate)return;
+    let current=true;
+    req("/files").then(rows=>{if(current)remember(rows);})
+      .catch(()=>{if(current)E("문서 선택 목록을 불러오지 못했습니다.");});
+    return ()=>{current=false;};
+  },[choosingFiles,common,gate,req]);
   const slash=useSkillShortcuts(inputEl, canPickSkill && me && !blocked && !work.chooser ? work.auth : undefined,
     input, I, work.compose, ()=>work.choose("weekly"));
   // Selection capture temporarily disables the composer. Wait for React to
@@ -974,9 +1034,18 @@ function App() {
     if (regen) await send(chat.id, chat.head, t.question, t.attachments, t.workspace, t);
     else requestComposerFocus(true);
   }
-  const transmit = transfer(apiRoot + "/files",auth,me?.upload_bytes);
+  const uploadHeaders=common?{...auth,"X-Library-Delta":"1"}:auth;
+  const transmit = transfer(apiRoot + "/files",uploadHeaders,me?.upload_bytes);
+  async function registered(items:UploadItem[]){
+    if(!items.some(i=>i.id))return;
+    if(common && items.every(i=>!i.id || i.doc)){
+      remember(items.flatMap(i=>i.doc?[i.doc]:[]));
+    }else await refresh();
+  }
   async function fileUpload(file: File) {
-    return transmit(file,()=>{});
+    const receipt=await transmit(file,()=>{});
+    await registered([{...receipt,file}]);
+    return receipt.id;
   }
   async function uploadBatch(files: File[]) {
     try {
@@ -985,18 +1054,19 @@ function App() {
       setFailedFiles(old=>[...old,...results.filter(item=>item.error)]);
       if (added.length) {
         select(old=>[...new Set([...old,...added])]);
-        await refresh();
+        await registered(results);
       }
     } finally {
       setTransfers([]);
     }
   }
-  async function uploadWorkspaceFiles(files:File[],space:string,update:(items:UploadItem[])=>void) {
+  async function uploadWorkspaceFiles(files:File[],space:string,update:(items:UploadItem[])=>void,base?:Doc) {
     NV(true);
     try {
       const url=apiRoot+"/files"+(me?.workspaces ? "?workspace="+encodeURIComponent(space) : "");
-      const results=await uploadFiles(files,transfer(url,auth,me?.upload_bytes),update);
-      if(results.some(item=>item.id))await refresh();
+      const headers=base?.historyToken?{...uploadHeaders,"X-Version-Base":base.id,"X-Version-Token":base.historyToken}:uploadHeaders;
+      const results=await uploadFiles(files,transfer(url,headers,me?.upload_bytes),update);
+      await registered(results);
       return results;
     } finally { NV(false); }
   }
@@ -1129,13 +1199,6 @@ function App() {
       void navigate(async () => { await refresh(next); choose(next); });
     } else choose(next);
   }
-  async function updateAccountName(name:string) {
-    const workspace=demo?.workspace;
-    const response=await fetch("/work/account/name",{method:"POST",headers:{...auth,"Content-Type":"application/json"},body:JSON.stringify({name})});
-    if(!response.ok)throw Error(response.status===400?"이름을 확인해 주세요.":"이름을 저장하지 못했습니다. 다시 시도해 주세요.");
-    const saved:{name:string}=await response.json();
-    setDemo(old=>old&&old.workspace===workspace?{...old,name:saved.name}:old);
-  }
   async function startChat(project?:{id:string;title:string}) {
     if(!await work.departure())return;
     if (chat) stashDraft();
@@ -1237,7 +1300,7 @@ function App() {
     {sidebar && <Sidebar
       demo={demo} me={me} list={list} visible={visible?.id} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
-      navigation={navigation} listState={listState} reload={fetchList}
+      navigation={navigation} more={moreChats} listState={listState} reload={fetchList}
       change={change=>void changeSidebar(change)} remove={removeChat}
       dark={dark} theme={switchTheme}
       unlock={returnToEntry}
@@ -1246,7 +1309,7 @@ function App() {
         returnToEntry();
       })}
       show={async item => { if (await work.departure()) showExample(item); }}
-      load={openChat} start={startChat} settings={openSettings} close={closeSidebar} updateName={updateAccountName} trash={directChat?openTrash:undefined}
+      load={openChat} start={startChat} settings={openSettings} close={closeSidebar} trash={directChat?openTrash:undefined}
       mobile={mobile}
     />}
     <div className="work-panes">
@@ -1445,7 +1508,7 @@ function App() {
               {hosted ? <label className="model work-model" title="다음 답변에 사용할 모델">
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
-                  {catalog.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{m.id==="inkling"?" - 복잡한 작업":m.id==="solar"?" - 빠른 작업":""}</option>)}
                 </select><Icon name="down" size={14}/>
               </label> : <span className="model" title={currentModel}>
                 <Brand size={18}/>{directChat ? <span>{currentModel}</span> : currentModel}
@@ -1520,8 +1583,8 @@ function App() {
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
         : settings === "library" ? <FileLibrary filters={filters} key={storage} docs={docs} selected={selected}
           blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
-          spaces={me.workspaces} manage={manageWorkspace} search={common ? searchFiles : undefined}
-          modelName={id=>info(id)?.name} unavailable={unavailable} permit={permit}
+          spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}
+          modelName={id=>info(id)?.name} permit={permit}
           upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.open(doc) : undefined}
           download={doc=>act(()=>fileDownload(doc))}
           attach={id=>{

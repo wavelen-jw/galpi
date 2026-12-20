@@ -10,6 +10,10 @@ from tests.galpi.test_projection import package
 
 def doc(client, name, text):
     data = package(f"<p><run><t>{text}</t></run></p>") if name.endswith(".hwpx") else text.encode()
+    return upload(client, name, data)
+
+
+def upload(client, name, data):
     file_id = client.post("/api/files", content=data, headers={"x-filename":name}).json()["id"]
     client.put("/api/files/"+file_id+"/permission", json={"enabled": True}).raise_for_status()
     return file_id
@@ -222,8 +226,10 @@ def test_guide_attachment_is_data_and_revocable(api):
 
 
 def test_unselected_wrong_duplicate_and_other_owners_files(api):
-    a=doc(api,"a.hwpx","duplicate")
-    b=doc(api,"b.hwpx","duplicate")
+    # Regenerating the same XML twice can change ZIP timestamps and the file hash.
+    duplicate=package("<p><run><t>duplicate</t></run></p>")
+    a=upload(api,"a.hwpx",duplicate)
+    b=upload(api,"b.hwpx",duplicate)
     c=doc(api,"file.txt","plain text")
     for spec, files in [(compose(template=a,example=a),[a]),(compose(template=a,example=b),[a,b]),
                         (compose(reference=c),[c]), (compose(reference=a),[]),

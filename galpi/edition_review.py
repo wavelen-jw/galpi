@@ -1,0 +1,189 @@
+"""Filename index and user-requested, local comparisons of parsed originals."""
+from difflib import SequenceMatcher
+from pathlib import Path
+import re
+import unicodedata
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict
+
+from .backend.store import dump
+from .editions import Member, checked, family, stamp
+
+
+class Compare(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    previous: str
+    token: str
+
+
+class Recent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    ids: list[str]
+
+
+def _base(name):
+    # Only a hint for the picker. A name (including "최종") never confirms a file.
+    stem = unicodedata.normalize("NFC",Path(name).stem).casefold()
+    # Keep the reporting year, department and subject even for dated exports.
+    stem = re.sub(r"^(?:20)?(\d{2})(?:\d{4}|[.-]\d{1,2}[.-]\d{1,2})[ _.-]+",
+                  r"20\1 ", stem)
+    marker = re.compile(r"(?:[ _.-]*[\[(]?(?:v(?:er)?[ .]?\d+(?:\.\d+)*|\d+차|수정본?|최종본?|초안|검토본|개정본|사본|\(\d+\))[\])]?)$")
+    while match:=marker.search(stem):
+        stem = stem[:match.start()]
+    return re.sub(r"[ _.-]", "", stem)
+
+
+# A disposable index over immutable file metadata. The authoritative scope,
+# head and confirmation are still checked against the original files.
+SCHEMA = """
+CREATE INDEX IF NOT EXISTS galpi_upload_name ON sources(owner,name,version DESC);
+CREATE INDEX IF NOT EXISTS galpi_upload_hash ON sources(owner,hash);
+CREATE INDEX IF NOT EXISTS galpi_workspace_files ON galpi_work_files(workspace,source);
+CREATE INDEX IF NOT EXISTS galpi_turn_scope ON turns(owner,workspace);
+CREATE TABLE IF NOT EXISTS galpi_file_keys(
+ source TEXT PRIMARY KEY, owner TEXT, space TEXT, title TEXT, created INTEGER, seq INTEGER);
+CREATE INDEX IF NOT EXISTS galpi_title_key ON galpi_file_keys(owner,space,title,created DESC,seq DESC);
+CREATE INDEX IF NOT EXISTS galpi_page_key ON galpi_file_keys(owner,created DESC,seq DESC);
+CREATE INDEX IF NOT EXISTS galpi_folder_key ON galpi_file_keys(owner,space,created DESC,seq DESC);
+CREATE TRIGGER IF NOT EXISTS galpi_key_delete AFTER DELETE ON sources BEGIN
+ DELETE FROM galpi_file_keys WHERE source=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS galpi_key_owner AFTER UPDATE OF owner ON sources BEGIN
+ UPDATE galpi_file_keys SET owner=new.owner WHERE source=new.id;
+END;
+CREATE TRIGGER IF NOT EXISTS galpi_key_link AFTER INSERT ON galpi_work_files BEGIN
+ UPDATE galpi_file_keys SET space=nullif(new.workspace,'') WHERE source=new.source;
+END;
+CREATE TRIGGER IF NOT EXISTS galpi_key_move AFTER UPDATE OF workspace ON galpi_work_files BEGIN
+ UPDATE galpi_file_keys SET space=nullif(new.workspace,'') WHERE source=new.source;
+END;
+CREATE TRIGGER IF NOT EXISTS galpi_key_unlink AFTER DELETE ON galpi_work_files BEGIN
+ UPDATE galpi_file_keys SET space='' WHERE source=old.source;
+END;
+"""
+
+
+def index_file(db, sid, name):
+    db.execute("""INSERT OR REPLACE INTO galpi_file_keys
+      SELECT s.id,s.owner,CASE WHEN w.source IS NULL THEN '' ELSE nullif(w.workspace,'') END,
+        ?,s.created,s.rowid FROM sources s LEFT JOIN galpi_work_files w ON w.source=s.id
+        WHERE s.id=?""", (_base(name),sid))
+
+
+def backfill(db):
+    """Run at startup, committing small batches. A restart skips completed rows."""
+    if db.execute("SELECT 1 FROM settings WHERE name='galpi.file_keys.v1'").fetchone():
+        return
+    last = 0
+    while True:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            batch = db.execute("""SELECT s.rowid,s.id,s.name FROM sources s
+                WHERE s.rowid>? AND NOT EXISTS(SELECT 1 FROM galpi_file_keys k WHERE k.source=s.id)
+                ORDER BY s.rowid LIMIT 256""",(last,)).fetchall()
+            if not batch:
+                db.execute("INSERT OR IGNORE INTO settings VALUES('galpi.file_keys.v1','1')")
+                return
+            for last,sid,name in batch:
+                index_file(db,sid,name)
+
+
+def suggestions(db, owner, ids):
+    """Look up a few exact title keys. Never read blocks or score document pairs."""
+    if not isinstance(owner,Member):
+        raise HTTPException(404,"file_unavailable")
+    recent=db.execute("""SELECT k.* FROM json_each(?) j CROSS JOIN galpi_file_keys k
+        ON k.source=j.value WHERE k.owner=? AND k.space IS NOT NULL AND length(k.title)>=3
+        ORDER BY k.created DESC,k.seq DESC""",(dump(list(dict.fromkeys(ids))),owner))
+    found = []
+    used = set()
+    for key in recent:
+        sid = key["source"]
+        if sid in used:
+            continue
+        options = db.execute("""SELECT source FROM galpi_file_keys
+            WHERE owner=? AND space=? AND title=? AND source<>?
+            ORDER BY created DESC,seq DESC LIMIT 8""",(owner,key["space"],key["title"],sid)).fetchall()
+        if not options:
+            continue
+        group = family(db,owner,sid)
+        own = {r["id"] for r in group}
+        a = group[0]
+        if a["id"]!=sid or a["workspace"]!=key["space"]:
+            continue
+        for (candidate,) in options:
+            if candidate in used or candidate in own:
+                continue
+            others = family(db,owner,candidate)
+            b = others[0]
+            if (b["id"]!=candidate or a["workspace"]!=b["workspace"] or
+                    unicodedata.normalize("NFC",a["name"])==unicodedata.normalize("NFC",b["name"])):
+                continue
+            if any(r["is_final"] for r in group) and any(r["is_final"] for r in others):
+                continue
+            found.append(dict(id=sid,other=candidate,token=stamp(group),
+                              otherToken=stamp(others),similar=False))
+            used.update((sid,candidate))
+            break
+        if len(found)>=3:
+            break
+    return found
+
+
+def _paragraphs(db, sid):
+    # Bound both work and response size. Never claim that unexamined text matches.
+    texts = []
+    size = 0
+    for body, in db.execute("SELECT body FROM blocks WHERE source=? ORDER BY n", (sid,)):
+        for line in body.splitlines():
+            if not line.strip():
+                continue
+            size += len(line)
+            if len(texts)>=3000 or size>240000:
+                return texts,True
+            texts.append(line)
+    return texts,False
+
+
+def _read_pair(db, owner, sid, request):
+    group = checked(db,owner,sid,request.token)
+    rows = {r["id"]:r for r in group}
+    other = request.previous
+    if other==sid or other not in rows:
+        raise HTTPException(404,"file_unavailable")
+    if any(rows[k]["status"] not in ("extracted","partial","empty") for k in (other,sid)):
+        return None
+    before,cut1 = _paragraphs(db,other)
+    after,cut2 = _paragraphs(db,sid)
+    incomplete = cut1 or cut2 or any(rows[k]["status"]=="partial" for k in (other,sid))
+    return before,after,incomplete
+
+
+def compare(store, owner, sid, request):
+    # Release the read lock before computing differences. No cached body
+    # can survive a permission change or be returned to a different account.
+    with store.db() as db:
+        db.execute("BEGIN")
+        pair = _read_pair(db, owner, sid, request)
+    if pair is None:
+        return {"unavailable":True}
+    before,after,incomplete = pair
+    diff = []
+    omitted = False
+    totals = dict(added=0,removed=0,changed=0)
+    for op,a,b,c,d in SequenceMatcher(None,before,after).get_opcodes():
+        if op=="equal":
+            continue
+        paired = min(b-a,d-c)
+        totals["changed"]+=paired
+        totals["removed"]+=b-a-paired
+        totals["added"]+=d-c-paired
+        if len(diff)>=24:
+            omitted = True
+            continue
+        old = "\n".join(before[a:b])
+        new = "\n".join(after[c:d])
+        omitted |= len(old)>800 or len(new)>800
+        diff.append(dict(before=old[:800],after=new[:800]))
+    return dict(diff=diff,partial=incomplete,omitted=omitted,**totals)

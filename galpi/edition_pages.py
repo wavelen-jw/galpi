@@ -1,0 +1,89 @@
+"""Account workspace lists. No text or vector reads on the ordinary list path."""
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import editions, shared
+from .backend.store import dump
+
+
+class Page(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    # Absent means all folders, null means a legacy branch-only attachment.
+    workspace: str | None = None
+    query: str = Field(default="", max_length=256)
+    latest: bool = False
+    before: list[int] | None = Field(default=None, min_length=2, max_length=2)
+    counts: bool = False
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    ids: list[str]
+    heads: bool = False
+
+
+def member(owner):
+    if not isinstance(owner, shared.Member):
+        raise HTTPException(404,"file_unavailable")
+
+
+def documents(db, owner, ids, *, heads=False, history=False):
+    """Resolve only the requested files and their metadata, never the whole account."""
+    member(owner)
+    selected = set(ids)
+    if not selected:
+        return []
+    meta = {}
+    for group in editions.families(db,owner,anchors=ids):
+        # A legacy series can contain independent groups in two workspaces.
+        if not any(r["id"] in selected for r in group):
+            continue
+        newest = group[0]["id"]
+        token = editions.stamp(group)
+        final = next((r["id"] for r in group if r["is_final"]),None)
+        for pos,row in enumerate(group):
+            if not (row["id"] in selected or history or (heads and not pos)):
+                continue
+            meta[row["id"]] = dict(newest=newest, historyToken=token,
+                series=(row["series"] if row["workspace"] is not None else None) or row["id"],
+                workspace=row["workspace"], editions=len(group), confirmed=final,
+                position=len(group)-pos, final=bool(row["is_final"]),
+                restored=bool(row["restored_from"]), saved=bool(row["editor"]))
+    rows = db.execute("""SELECT s.id,s.name,s.version,s.approved,s.status,s.warnings,s.created,s.rowid seq
+        FROM json_each(?) j CROSS JOIN sources s ON s.id=j.value
+        WHERE s.owner=? ORDER BY s.created DESC,s.rowid DESC""",(dump(list(meta)),owner))
+    return [dict(r,**meta[r["id"]],**({"approved":0,"pending":True} if r["approved"] is None else {}))
+            for r in rows]
+
+
+def page(db, owner, req):
+    member(owner)
+    matches = shared._matching_files(db,owner,req.query) if req.query else None
+    params = dict(owner=owner,space=req.workspace,match=dump(list(matches or ())),
+                  at=req.before[0] if req.before else None,seq=req.before[1] if req.before else None)
+    # Seek by (time,rowid), including files registered in the same second. A
+    # matching historical row represents the family for a historical search.
+    query = """SELECT k.source,k.created,k.seq FROM galpi_file_keys k
+        LEFT JOIN galpi_editions e ON e.source=k.source WHERE k.owner=:owner"""
+    if "workspace" in req.model_fields_set:
+        query += " AND k.space IS :space"
+    if req.before:
+        query += " AND (k.created,k.seq)<(:at,:seq)"
+    if matches is not None:
+        query += " AND k.source IN (SELECT value FROM json_each(:match))"
+    query += """ AND (k.space IS NULL OR NOT EXISTS(
+        SELECT 1 FROM galpi_editions alt CROSS JOIN galpi_file_keys later ON later.source=alt.source
+        WHERE alt.series=e.series AND later.owner=k.owner AND later.space=k.space
+        AND (later.created,later.seq)>(k.created,k.seq)"""
+    if matches is not None and not req.latest:
+        query += " AND later.source IN (SELECT value FROM json_each(:match))"
+    query += ")) ORDER BY k.created DESC,k.seq DESC LIMIT 41"
+    rows = db.execute(query,params).fetchall()
+    result = dict(docs=documents(db,owner,[r[0] for r in rows[:40]]),
+                  before=list(rows[39][1:]) if len(rows)>40 else None)
+    if req.counts:
+        result["counts"] = [dict(r) for r in db.execute("""SELECT k.space,
+           count(DISTINCT CASE WHEN k.space IS NULL THEN k.source ELSE coalesce(e.series,k.source) END) total
+           FROM galpi_file_keys k LEFT JOIN galpi_editions e ON k.source=e.source
+           WHERE k.owner=? GROUP BY k.space""",(owner,))]
+    return result

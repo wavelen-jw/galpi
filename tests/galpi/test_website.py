@@ -641,3 +641,21 @@ def test_web_gateway_error_no_fallback(site, monkeypatch):
     assert urls == ["https://search.test/"]
     assert result(provider,"bad")["error"] and result(provider,"retry")["error"] == "web_search_unavailable"
     assert all("web_search" not in tools for tools in seen)
+
+
+def test_sidebar_scroll_and_cross_device_refresh(site):
+    login(site)
+    url = "/work/sidebar"
+    ids = [site.post(SOLAR+"/chats").json()["id"] for _ in range(33)]
+    first = site.get(url, headers={"X-Sidebar-Pages":"1","X-Sidebar-Focus":ids[0]}).json()
+    assert first["more"] == ["recent"] and len(first["chats"]) == 30
+    assert first["focused"]["id"] == ids[0]
+    headers = {"X-Sidebar-Pages":"2", "X-Sidebar-Cursor":first["cursor"]}
+    second = site.get(url, headers=headers).json()
+    assert second["append"] and not second["more"]
+    assert [r["id"] for r in first["chats"]+second["chats"]] == ids[::-1]
+    newer = site.post(LUNA+"/chats").json()["id"]
+    refreshed = site.get(url, headers=headers).json()
+    assert not refreshed["append"]
+    assert [r["id"] for r in refreshed["chats"]] == [newer]+ids[::-1]
+    assert site.get(url, headers={"X-Sidebar-Pages":"-1"}).status_code == 400

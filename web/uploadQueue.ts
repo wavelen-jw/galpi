@@ -1,7 +1,9 @@
 // Version numbers are assigned at ingestion. Serialize equal filenames but
 // allow independent files to overlap. Never sort attachments by response time.
-export type UploadItem = {file:File; id?:string; error?:string; progress?:number};
-export type Transfer = (file:File, progress:(percent:number)=>void) => Promise<string>;
+import type {Doc} from "./chatTypes";
+type Receipt={id:string;doc?:Doc;added?:boolean};
+export type UploadItem = Partial<Receipt> & {file:File; error?:string; progress?:number};
+export type Transfer = (file:File, progress:(percent:number)=>void) => Promise<Receipt>;
 
 export async function uploadFiles(files:File[], send:Transfer, update:(items:UploadItem[])=>void) {
   const items:UploadItem[] = files.map(file=>({file}));
@@ -22,8 +24,8 @@ export async function uploadFiles(files:File[], send:Transfer, update:(items:Upl
       for (const i of group) {
         set(i,{progress:0});
         try {
-          const id = await send(files[i],progress=>set(i,{progress}));
-          set(i,{id});
+          const file = await send(files[i],progress=>set(i,{progress}));
+          set(i,typeof file==="string"?{id:file}:file);
         } catch (err) {
           set(i,{error:err instanceof Error ? err.message : String(err)});
         }
@@ -36,7 +38,7 @@ export async function uploadFiles(files:File[], send:Transfer, update:(items:Upl
 
 // Upload completion and successful document extraction are separate events.
 export function transfer(url:string, headers:Record<string,string>, limit?:number):Transfer {
-  return (file, progress)=>new Promise<string>((resolve,reject)=>{
+  return (file, progress)=>new Promise<Receipt>((resolve,reject)=>{
     const req = new XMLHttpRequest();
     req.open("POST",url);
     for (const [name,value] of Object.entries(headers)) req.setRequestHeader(name,value);
@@ -48,7 +50,9 @@ export function transfer(url:string, headers:Record<string,string>, limit?:numbe
     };
     req.onerror=req.onabort=()=>reject(Error("연결을 확인한 뒤 다시 시도하세요."));
     req.onload=()=>{
-      if (req.status>=200 && req.status<300 && typeof req.response?.id==="string") resolve(req.response.id);
+      if (req.status>=200 && req.status<300 && typeof req.response?.id==="string") resolve(req.response);
+      else if (req.status===409 && req.response?.detail==="history_draft") reject(Error("온편집 임시본을 먼저 저장해 주세요."));
+      else if (req.status===409 && headers["X-Version-Base"]) reject(Error("버전이 변경되었습니다. 업무공간을 다시 열고 등록해 주세요."));
       else if (req.status===413) reject(Error(limit ? "문서 처리 한도("+limit/1048576+"MiB)를 초과했습니다." : "파일 크기 제한을 초과했습니다."));
       else reject(Error("파일 형식과 내용을 확인해 주세요 ("+req.status+")."));
     };

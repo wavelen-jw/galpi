@@ -237,7 +237,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
               온편집이 원본을 검사한 후 편집용 사본으로 엽니다.{" "}
               {r.plan.file.format === "hwp"
                 ? "HWP 원본은 보존하고 HWPX로 저장합니다."
-                : "저장할 때 새 판본을 추가합니다."}
+                : r.plan.versionBase ? "저장할 때 새 버전을 추가합니다." : "저장하면 별도 문서가 만들어집니다."}
             </p>}
           </>
         )}

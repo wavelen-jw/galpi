@@ -224,7 +224,7 @@ def parsed_blocks(name, data):
 
 def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
            upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False,
-           allow_empty_hwpx=False, reuse_workspace=None):
+           allow_empty_hwpx=False, reuse_workspace=None, reuse_lookup=None):
     if not name or len(name) > 200 or any(c in name for c in "/\\\0\r\n"):
         raise ValueError("invalid_filename")
     if len(data) > upload_limit:
@@ -233,6 +233,8 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
     path = store.root / "files" / h
 
     def identical_latest(db):
+        if reuse_lookup is not None:
+            return reuse_lookup(db,h) if path.is_file() else None
         if reuse_workspace is None:
             row = db.execute(
                 "select id,hash from sources where owner=? and name=? order by version desc limit 1", (owner,name)
@@ -292,6 +294,8 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
             "insert into sources values(?,?,?,?,?,?,?,?,?)",
             (sid, owner, name, h, v, initial_approval, result["status"], dump(result["warnings"]), now()),
         )
+        if index_file := getattr(store, "index_file", None):
+            index_file(db, sid, name)
         db.executemany(
             "insert into blocks(source,n,loc,body,structure,vec,vec_contract) values(?,?,?,?,?,?,?)",
             (
@@ -431,6 +435,7 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
     # of the library for a tie-break, or disturb the hybrid order within ties.
     # SQLite otherwise picks the owner index first and iterates the JSON
     # array for every block. Drive both joins from the small ranked ID list.
+    exact: set[int] = set()
     if len(words) > 1 and primary:
         start, end = bounds or (None, None)
         exact = {
@@ -452,6 +457,9 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
     order = list(dict.fromkeys(first + more + primary[8:] + body_order))
     if not order:
         return []
+    if not source and getattr(owner,"destinations",None) and len(order)>1:
+        from galpi.editions import diversify
+        order = diversify(db,owner,order,exact)
     rows = db.execute(
         """select s.name,b.source,b.n,b.loc,b.body,b.structure,b.id AS block_id
            from json_each(?) k cross join blocks b on b.id=k.value cross join sources s on s.id=b.source
@@ -631,6 +639,9 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
     parts = []
     if model_view:
         info["format"] = document_format(db, sid, s["name"], info["warnings"])
+        if getattr(store,"common",False):
+            from galpi.editions import family, signals
+            info.update(signals(family(db, owner, sid, approved=True),sid))
     passages = excerpt(db, sid, 1, count, model_view=model_view)
     # n and ref resolve to the immutable original location; table spans still matter.
     rows = []

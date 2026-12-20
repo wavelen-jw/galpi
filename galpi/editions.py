@@ -1,0 +1,270 @@
+"""Workspace-local histories of immutable files. No renumbering of citation sources."""
+from collections import defaultdict
+from typing import Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from .backend.store import digest, dump, now, uid
+from .shared import Member, inherit, spellings
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS galpi_edition_marks(
+ source TEXT PRIMARY KEY, is_final INTEGER NOT NULL DEFAULT 0, restored_from TEXT);
+CREATE TRIGGER IF NOT EXISTS galpi_remove_mark AFTER DELETE ON sources BEGIN
+ DELETE FROM galpi_edition_marks WHERE source=old.id;
+ UPDATE galpi_edition_marks SET restored_from=NULL WHERE restored_from=old.id;
+END;
+"""
+
+
+def families(db, owner, anchor=None, *, approved=False, anchors=None):
+    """Newest first, through the caller's sources view (also for model reads).
+
+    A pre-migration series can span workspaces. Never associate ambiguous
+    branch-only files. Neither a filename nor a per-name counter identifies a family.
+    """
+    query = """
+        SELECT s.id,s.name,s.version,s.created,s.approved,s.status,e.series,e.origin,
+               CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END workspace,
+               coalesce(m.is_final,0) is_final,m.restored_from,l.turn,l.source AS editor
+        FROM sources s LEFT JOIN galpi_editions e ON e.source=s.id
+        LEFT JOIN galpi_work_files f ON f.source=s.id
+        LEFT JOIN galpi_edition_marks m ON m.source=s.id
+        LEFT JOIN galpi_file_links l ON l.source=s.id
+        WHERE s.owner=:owner AND (:approved=0 OR s.approved=1)"""
+    if anchor is not None or anchors is not None:
+        # Exclude the owner-only index here. SQLite can look up the requested
+        # IDs directly and expand each distinct series just once.
+        query = query.replace("s.owner=:owner", "+s.owner=:owner")
+        query += """ AND s.id IN (SELECT value FROM json_each(:ids) UNION ALL
+            SELECT v.source FROM galpi_editions v WHERE v.series IN (
+              SELECT a.series FROM json_each(:ids) j CROSS JOIN galpi_editions a ON a.source=j.value))"""
+    query += " ORDER BY s.created DESC,s.rowid DESC"
+    # The account-only index and the chat-only app do not install every
+    # optional extension. Use an empty relation for absent metadata.
+    installed = {r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
+        ('galpi_file_links','galpi_work_files','galpi_edition_marks')""")}
+    empty = []
+    if "galpi_file_links" not in installed:
+        empty.append("galpi_file_links(source,turn) AS (SELECT NULL,NULL WHERE 0)")
+    if "galpi_work_files" not in installed:
+        empty.append("galpi_work_files(source,workspace) AS (SELECT NULL,NULL WHERE 0)")
+    if "galpi_edition_marks" not in installed:
+        empty.append("galpi_edition_marks(source,is_final,restored_from) AS (SELECT NULL,0,NULL WHERE 0)")
+    if empty:
+        query = "WITH " + ",".join(empty) + " " + query
+    rows = db.execute(query, dict(owner=owner, ids=dump(anchors if anchors is not None else [anchor]), approved=approved))
+    groups = defaultdict(list)
+    for row in rows:
+        key = row["series"] if row["workspace"] is not None else None
+        groups[key or row["id"], row["workspace"]].append(row)
+    return groups.values()
+
+
+def family(db, owner, sid, *, approved=False):
+    for group in families(db, owner, sid, approved=approved):
+        if any(r["id"] == sid for r in group):
+            return group
+    raise HTTPException(404, "file_unavailable")
+
+
+def stamp(group):
+    # Detect edits, moves and other-device changes before mutating a history.
+    return digest(dump([(r["id"],r["series"],r["workspace"],r["is_final"]) for r in group]).encode())
+
+
+def annotate(db, owner, docs):
+    if not isinstance(owner, Member):
+        return docs
+    by_id = {d["id"]: d for d in docs}
+    for group in families(db, owner):
+        revision = stamp(group)
+        for row in group:
+            by_id[row["id"]].update(newest=group[0]["id"], historyToken=revision,
+                final=bool(row["is_final"]), restored=bool(row["restored_from"]),
+                saved=bool(row["editor"]))
+    return docs
+
+
+class Change(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["confirm", "unconfirm", "restore", "split", "merge"]
+    token: str = Field(max_length=64)
+    others: dict[str, str] = Field(default_factory=dict)
+
+
+def checked(db, owner, sid, token):
+    if not isinstance(owner, Member):
+        raise HTTPException(404, "file_unavailable")
+    group = family(db, owner, sid)
+    if stamp(group) != token:
+        raise HTTPException(409, "history_changed")
+    if group[0]["workspace"] is None:
+        raise HTTPException(409, "history_scope")
+    return group
+
+
+def reassign(db, rows, group_id):
+    db.executemany("""INSERT INTO galpi_editions VALUES(?,?,?)
+        ON CONFLICT(source) DO UPDATE SET series=excluded.series""",
+        [(r["id"],group_id,r["origin"] or "") for r in rows])
+
+
+def guard_drafts(db, owner, ids, *, deleting=False):
+    # A recovery slot must remain openable until its owner saves the draft.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_desk'").fetchone():
+        return
+    if db.execute("""SELECT 1 FROM galpi_desk WHERE owner=:owner AND head IS NOT NULL
+                   AND (base IN (SELECT value FROM json_each(:ids))
+                     OR (:deleting AND source IN (SELECT value FROM json_each(:ids)))) LIMIT 1""",
+                  dict(owner=owner,ids=dump(ids),deleting=deleting)).fetchone():
+        raise HTTPException(409,"history_draft")
+
+
+def restore(store, db, owner, group, row):
+    """An explicit new source, with the original grants, bytes and extraction.
+    Never overwrite a file, advance a conversation pointer or approve a draft.
+    """
+    sid = row["id"]
+    if sid == group[0]["id"]:
+        raise HTTPException(409, "history_changed")
+    guard_drafts(db,owner,[group[0]["id"]])
+    src = db.execute("SELECT * FROM sources WHERE owner=? AND id=?", (owner,sid)).fetchone()
+    path = store.root/"files"/src["hash"]
+    if not path.is_file() or digest(path.read_bytes()) != src["hash"]:
+        raise HTTPException(409, "original_unavailable")
+    new = uid("D")
+    db.execute("""INSERT INTO sources(id,owner,name,hash,version,approved,status,warnings,created)
+        SELECT ?,owner,name,hash,(SELECT max(version)+1 FROM sources WHERE owner=? AND name=?),
+        approved,status,warnings,? FROM sources WHERE id=? AND owner=?""",
+        (new,owner,src["name"],now(),sid,owner))
+    db.execute("""INSERT INTO blocks(source,n,loc,body,structure,vec,vec_contract)
+        SELECT ?,n,loc,body,structure,vec,vec_contract FROM blocks WHERE source=?""",(new,sid))
+    db.execute("""INSERT INTO source_media SELECT ?,name,loc,mime,data
+        FROM source_media WHERE source=?""",(new,sid))
+    db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(new,row["series"],row["origin"]))
+    db.execute("INSERT INTO galpi_edition_marks(source,restored_from) VALUES(?,?)",(new,sid))
+    if row["workspace"]:
+        db.execute("INSERT INTO galpi_work_files VALUES(?,?)",(new,row["workspace"]))
+    store.index_file(db,new,src["name"])
+    inherit(db,owner,new,(sid,))
+    return new
+
+
+def change(store, owner, sid, op):
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        group = checked(db, owner, sid, op.token)
+        row = next(r for r in group if r["id"] == sid)
+        if op.action == "restore":
+            return {"id": restore(store, db, owner, group, row)}
+        if op.action == "split":
+            if len(group) < 2:
+                raise HTTPException(409, "history_changed")
+            reassign(db,[row],uid("G"))
+        elif op.action == "merge":
+            if not op.others:
+                raise HTTPException(422, "history_target")
+            combined = list(group)
+            seen = {group[0]["id"]}
+            for target, token in op.others.items():
+                other = checked(db,owner,target,token)
+                if group[0]["workspace"] != other[0]["workspace"]:
+                    raise HTTPException(409, "history_scope")
+                if other[0]["id"] in seen:
+                    raise HTTPException(409, "history_changed")
+                seen.add(other[0]["id"])
+                combined.extend(other)
+            if sum(r["is_final"] for r in combined)>1:
+                raise HTTPException(409, "two_finals")
+            guard_drafts(db,owner,list(seen))
+            reassign(db,combined,uid("G"))
+        else:
+            if op.action=="unconfirm" and not row["is_final"]:
+                raise HTTPException(409,"history_changed")
+            db.executemany("UPDATE galpi_edition_marks SET is_final=0 WHERE source=?",
+                           [(r["id"],) for r in group if r["is_final"]])
+            if op.action == "confirm":
+                db.execute("""INSERT INTO galpi_edition_marks(source,is_final) VALUES(?,1)
+                    ON CONFLICT(source) DO UPDATE SET is_final=1""",(sid,))
+        return {"id":sid}
+
+
+def identical(db, owner, name, fingerprint, workspace, rows):
+    """Reuse exact bytes within the selected family, or same name and workspace.
+    An old copy can be attached, but re-uploading it is not a restore operation.
+    """
+    if rows:
+        found = db.execute("""SELECT id FROM sources WHERE owner=? AND hash=?
+          AND id IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT 1""",
+          (owner,fingerprint,dump([r["id"] for r in rows]))).fetchone()
+    else:
+        found = db.execute("""SELECT s.id FROM sources s LEFT JOIN galpi_work_files w ON w.source=s.id
+            WHERE s.owner=? AND s.name IN (?,?,?) AND s.hash=?
+            AND (CASE WHEN w.source IS NULL THEN '' ELSE nullif(w.workspace,'') END)=?
+            ORDER BY s.rowid DESC LIMIT 1""",(owner,*spellings(name),fingerprint,workspace)).fetchone()
+    return found[0] if found else None
+
+
+def guard_upload(db, owner, sid, workspace):
+    # reserve_version runs before the new sources row exists.
+    rows = db.execute("""SELECT s.id FROM galpi_editions e CROSS JOIN sources s ON e.source=s.id
+        LEFT JOIN galpi_work_files f ON f.source=s.id
+        WHERE e.series=(SELECT series FROM galpi_editions WHERE source=?) AND s.owner=?
+          AND (CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END)=?""",
+        (sid,owner,workspace))
+    guard_drafts(db,owner,[r[0] for r in rows])
+
+
+def signals(group, sid):
+    """Only expose the editions visible in this model request."""
+    final = next((r["id"] for r in group if r["is_final"]), None)
+    if not final and len(group)==1:
+        return {}
+    latest = group[0]["id"]
+    data = dict(latest_source=latest, latest_available=sid==latest)
+    if final:
+        data.update(confirmed_source=final, confirmed_edition=final==sid)
+    return data
+
+
+def diversify(db, owner, order, exact):
+    """Within a matching family, promote the confirmed and latest hits.
+
+    Preserve the best hit of each family before repeated historical copies.
+    Exact phrases keep priority; an unmatched edition never replaces a hit.
+    """
+    rows = db.execute("""SELECT b.id,s.id sid,e.series,f.workspace,f.source,
+                          m.is_final,s.created,s.rowid
+       FROM json_each(?) k CROSS JOIN blocks b ON b.id=k.value
+       CROSS JOIN sources s ON b.source=s.id
+       LEFT JOIN galpi_editions e ON e.source=s.id
+       LEFT JOIN galpi_work_files f ON f.source=s.id
+       LEFT JOIN galpi_edition_marks m ON m.source=s.id
+       WHERE s.owner=? AND s.approved=1 ORDER BY k.key""", (dump(order),owner))
+    buckets = defaultdict(list)
+    for r in rows:
+        series = r["series"] if not r["source"] or r["workspace"] else None
+        buckets[r["id"] not in exact,series or r["sid"],r["workspace"]].append(r)
+    # Preserve hybrid ranking for independent documents and within an edition.
+    positions = {key:i for i,key in enumerate(order)}
+    ranked = []
+    for (inexact,_,_), hits in buckets.items():
+        if len({r["sid"] for r in hits})==1:
+            ranked.extend((inexact,0,positions[r["id"]],0,r["id"]) for r in hits)
+            continue
+        best = positions[hits[0]["id"]]
+        current = max(hits, key=lambda r:(r["created"],r["rowid"]))["sid"]
+        # Show one passage of each lead edition together; retain every other
+        # address in its original relevance order after the leading results.
+        seen = set()
+        for r in hits:
+            key = r["sid"]
+            if (r["is_final"] or key==current) and key not in seen:
+                ranked.append((inexact,0,best,int(not r["is_final"]),r["id"]))
+            else:
+                ranked.append((inexact,1,positions[r["id"]],0,r["id"]))
+            seen.add(key)
+    return [item[-1] for item in sorted(ranked)]

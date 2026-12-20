@@ -125,6 +125,8 @@ def plan(db, s, data, doc, out):
     doc["file"]=dict(format='hwpx', scope='edit', destination=doc['destination'],
                      sha256=row["sha"], byteLength=row["size"], fileName=row["name"])
     doc["expiresAt"]=ms()+120_000
+    if doc["base"]:
+        out["versionBase"]=True
     out.update(file=doc["file"], expiresAt=doc["expiresAt"], name=doc["name"],
                recovered=dict(slot=doc['slot'],version=doc['head'],source=doc['source'],turn=doc['turn']))
     s.draft=doc

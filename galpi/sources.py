@@ -69,6 +69,9 @@ class Library(Sources):
             from .workspace import linked
             if space := linked(db, source):
                 meta["workspace"] = space
+        if getattr(self.store, "common", False):
+            from .editions import family, signals
+            meta.update(signals(family(db,self.owner,source,approved=True), source))
         if extraction:
             warnings = json.loads(row["warnings"])
             meta.update(status=row["status"], format=document_format(db, source, row["name"], warnings))
@@ -403,6 +406,11 @@ class Library(Sources):
         with self.store.db() as db:
             self._authorize(db)
             selected = nsmallest(_GROUP_HITS + 1, candidates(db), key=lambda p: p[0])
+            if getattr(self.store, "common", False):
+                from .editions import family, signals
+                for _,card in selected:
+                    key = card["source"]
+                    card.update(signals(family(db,self.owner,key,approved=True),key))
         cards = []
         room = 3200
         for _, card in selected:
@@ -570,23 +578,35 @@ class Library(Sources):
                 self._file_id(key, check)
                 doc, _ = scoped_source(db, self.owner, source)
                 anchor = self._doc(db, doc["id"])
-                # Same name is a discovery hint only. Never silently substitute a newer edition.
-                # A broader search grant does not make identically named files
-                # in other workspaces editions of this document. Resolve the
-                # anchor before the link limit. Direct search/read are unaffected.
-                group = ""
-                args = [self.owner, doc["name"], doc["id"]]
-                if getattr(self.store, "workspace_links", False):
-                    from .workspace import linked
-                    space = linked(db, source)
-                    if space is None:
-                        group = " AND 0"  # Ambiguous legacy file, no inferred lineage.
-                    else:
-                        group = " AND (SELECT workspace FROM galpi_work_files WHERE source=s.id) IS ?"
-                        args.append(space or None)
-                for r in db.execute("""SELECT s.id FROM sources s WHERE s.owner=? AND s.approved=1
-                          AND s.name=? AND s.id<>?""" + group + " ORDER BY s.version DESC LIMIT 11", args):
-                    cards.append(dict(relation="same_filename", **self._doc(db, r[0])))
+                if getattr(self.store,"common",False):
+                    from .editions import family
+                    editions = family(db,self.owner,doc["id"],approved=True)
+                    for r in sorted(editions,key=lambda r:not r["is_final"]):
+                        if r["id"]==doc["id"]:
+                            continue
+                        relation = ("confirmed_edition" if r["is_final"] else
+                                    "latest_edition" if r["id"]==editions[0]["id"] else "other_edition")
+                        cards.append(dict(relation=relation, **self._doc(db,r["id"])))
+                        if len(cards)>10:
+                            break
+                else:
+                    # Same name is a discovery hint only. Never silently substitute a newer edition.
+                    # A broader search grant does not make identically named files
+                    # in other workspaces editions of this document. Resolve the
+                    # anchor before the link limit. Direct search/read are unaffected.
+                    group = ""
+                    args = [self.owner, doc["name"], doc["id"]]
+                    if getattr(self.store, "workspace_links", False):
+                        from .workspace import linked
+                        space = linked(db, source)
+                        if space is None:
+                            group = " AND 0"  # Ambiguous legacy file, no inferred lineage.
+                        else:
+                            group = " AND (SELECT workspace FROM galpi_work_files WHERE source=s.id) IS ?"
+                            args.append(space or None)
+                    for r in db.execute("""SELECT s.id FROM sources s WHERE s.owner=? AND s.approved=1
+                              AND s.name=? AND s.id<>?""" + group + " ORDER BY s.version DESC LIMIT 11", args):
+                        cards.append(dict(relation="same_filename", **self._doc(db, r[0])))
                 if self.head or self.history:
                     for row in self.history_records(db):
                         if check:

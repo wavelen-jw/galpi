@@ -6,6 +6,7 @@ never merged, rewritten or used as cross-model context.
 """
 import json
 import secrets
+import unicodedata
 
 from starlette.exceptions import HTTPException
 
@@ -229,40 +230,33 @@ def series(db, source):
 
 def latest(db, owner, name, base):
     """Independently named v1 editions from two old stores never overwrite each other."""
-    group, _ = series(db, base) if base and isinstance(owner, Member) else (None, "")
-    if group:
-        row = db.execute("""SELECT s.id FROM sources s JOIN galpi_editions e ON s.id=e.source
-                 WHERE s.owner=? AND s.name=? AND e.series=? ORDER BY s.version DESC,s.rowid DESC LIMIT 1""",
-                         (owner, name, group)).fetchone()
-    else:
-        row = db.execute("""SELECT id FROM sources WHERE owner=? AND name=?
+    if base and isinstance(owner, Member):
+        from .editions import family
+        return family(db,owner,base)[0]["id"]
+    row = db.execute("""SELECT id FROM sources WHERE owner=? AND name=?
                        ORDER BY version DESC,rowid DESC LIMIT 1""", (owner, name)).fetchone()
     return row[0] if row else None
 
 
-def register_upload(db, owner, sid, name, workspace=None):
-    """A name alone must not conflate old per-provider families.
+def spellings(name):
+    """Korean filenames may arrive composed or decomposed on different devices."""
+    return name,unicodedata.normalize("NFC",name),unicodedata.normalize("NFD",name)
 
-    New ordinary uploads with the same name share the account's lineage.
-    An explicit workspace upload only follows a family in that workspace.
-    An edit of an explicit prior edition follows that edition's own lineage.
+
+def register_upload(db, owner, sid, name, workspace=None):
+    """Follow an unambiguous same-name history only inside this workspace.
+    Split histories and imported per-provider versions stay independent.
     """
-    if workspace is None:
-        prev = db.execute("""SELECT e.series FROM sources s JOIN galpi_editions e ON e.source=s.id
-                 WHERE s.owner=? AND s.name=? AND e.origin='' ORDER BY s.version DESC,s.rowid DESC LIMIT 1""",
-                 (owner,name)).fetchone()
-    else:
-        prev = db.execute("""SELECT e.series FROM sources s JOIN galpi_editions e ON e.source=s.id
+    groups = db.execute("""SELECT DISTINCT e.series FROM sources s JOIN galpi_editions e ON e.source=s.id
                  LEFT JOIN galpi_work_files f ON f.source=s.id
-                 WHERE s.owner=? AND s.name=? AND e.origin=''
+                 WHERE s.owner=? AND s.name IN (?,?,?) AND e.origin=''
                    AND (CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END)=?
-                 ORDER BY s.version DESC,s.rowid DESC LIMIT 1""", (owner,name,workspace)).fetchone()
-    db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,prev[0] if prev else sid))
+                 LIMIT 2""", (owner,*spellings(name),workspace or "")).fetchall()
+    db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,groups[0][0] if len(groups)==1 else sid))
 
 
 def _matching_files(db, owner, query):
     """Intersect per-file hits. Different terms can occur in different blocks."""
-    import unicodedata
     terms = dict.fromkeys(unicodedata.normalize("NFC", query).split())
     matches = None
     # Use indexed terms to narrow the more expensive short-word scans first.
@@ -293,29 +287,25 @@ def _matching_files(db, owner, query):
     return matches
 
 
-def catalog(db, owner, query):
+def catalog(db, owner, query, *, source=None):
     """Keep version families complete, but count blocks only for matching files."""
     from galpi.backend.embeddings import contract
     if not isinstance(owner, Member):
         raise HTTPException(404)
     c = contract()
-    matches = _matching_files(db, owner, query)
+    matches = {source} if source else _matching_files(db, owner, query)
     if matches is not None and not matches:
         return []
-    rows = db.execute("""WITH versions AS (
-      SELECT s.id,s.name,s.version,e.series,e.origin,o.model,
-       first_value(s.id) OVER (PARTITION BY coalesce(e.series,s.name)
-               ORDER BY s.version DESC,s.rowid DESC) AS newest,
-       count(*) OVER (PARTITION BY coalesce(e.series,s.name)) AS editions
-      FROM sources s LEFT JOIN galpi_editions e ON e.source=s.id
-      LEFT JOIN galpi_originals o ON o.owner=s.owner AND o.record=s.id
-      WHERE s.owner=:owner)
-      SELECT v.id,v.newest,v.editions,v.origin,v.model,
+    from .editions import families
+    history = {r["id"]:(group[0]["id"], len(group)) for group in families(db, owner,source) for r in group}
+    rows = db.execute("""SELECT v.id,e.origin,o.model,
         (SELECT count(*) FROM blocks b WHERE b.source=v.id) AS total,
         CASE WHEN :size>0 THEN (SELECT count(*) FROM blocks b WHERE b.source=v.id
                             AND b.vec_contract=:contract AND length(b.vec)=:size) ELSE 0 END AS ready
-      FROM versions v
-      WHERE :matches IS NULL OR v.id IN (SELECT value FROM json_each(:matches))
+      FROM sources v LEFT JOIN galpi_editions e ON e.source=v.id
+      LEFT JOIN galpi_originals o ON o.owner=v.owner AND o.record=v.id
+      WHERE v.owner=:owner AND v.id IN (SELECT value FROM json_each(:matches) UNION ALL
+        SELECT id FROM sources WHERE :matches IS NULL AND owner=:owner)
       ORDER BY v.id""", dict(owner=owner, size=c.dim*8, contract=c.key,
                               matches=None if matches is None else json.dumps(list(matches))))
-    return [dict(r) for r in rows]
+    return [dict(r, newest=history[r["id"]][0], editions=history[r["id"]][1]) for r in rows]

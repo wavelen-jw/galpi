@@ -36,7 +36,7 @@ type Session = {
 };
 type Plan = { destination: Destination; operationId: string; name: string };
 export type DeskItem = {slot:string; version:string|null; name:string; touched:number; edition:number|null; turn:string|null; source:string|null; base:string|null};
-type OpenPlan = Plan & { recovered?:Pick<DeskItem,"version"|"slot"|"source"|"turn">; file: OpenMetadata; expiresAt: number; template?:string };
+type OpenPlan = Plan & { versionBase?:boolean; recovered?:Pick<DeskItem,"version"|"slot"|"source"|"turn">; file: OpenMetadata; expiresAt: number; template?:string };
 type Grant = { operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Link = { id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
@@ -211,6 +211,7 @@ export class Editor {
   sourceTurn?: string;
   templateCopy = false;
   name = "";
+  versionBase = false;
   message = "";
   invalid = "";
   working = false;
@@ -1020,6 +1021,7 @@ export class Editor {
       this.needsSave=item.kind==="open" && !!item.plan.recovered;
       if(this.needsSave) this.written=newest.binding;
       this.name = item.plan.name;
+      this.versionBase = item.kind==="open" && !!item.plan.versionBase;
       this.emptyAt=item.kind==="create" && !item.turn ? newest.binding : undefined;
       this.sourceTurn = item.turn || undefined;
       this.templateCopy = item.kind==="open" && !!item.plan.template;
@@ -1097,16 +1099,16 @@ export class Editor {
     await this.client.request("releaseExport", { exportId }, { binding });
     this.unusedExport = undefined;
   }
-  async save(fileName?: string): Promise<Saved> {
+  async save(fileName?: string, keepHistory=false): Promise<Saved> {
     // Do not let a background export consume the receipt for the manual save.
     await this.pause();
     try {
-      return await this.saveEdition(fileName);
+      return await this.saveEdition(fileName,keepHistory);
     } finally {
       if (!this.pendingSave) await this.watch();
     }
   }
-  private async saveEdition(fileName?: string): Promise<Saved> {
+  private async saveEdition(fileName?: string, keepHistory=false): Promise<Saved> {
     if (this.pendingSave) return this.checkSave(this.pendingSave);
     const x = await this.export();
     const { bytes, exportId, binding, sha256, exportRevision, byteLength } = x;
@@ -1114,7 +1116,7 @@ export class Editor {
       await this.releaseExport(x);
       throw Error("editor_size");
     }
-    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName };
+    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName, keepHistory:keepHistory||undefined };
     this.pendingSave = { exportId, binding, sha256, exportRevision };
     let response: Response;
     try {
@@ -1184,10 +1186,11 @@ export class Editor {
       this.written=undefined;
       this.templateCopy = false;
       this.name = saved.name;
+      this.versionBase = !!this.session.checkpoints;
       this.clearSelection();
       this.message = after.dirty
         ? "저장 중 추가한 변경은 아직 저장되지 않았습니다."
-        : "업무공간에 v" + saved.version + "으로 저장했습니다.";
+        : "업무공간에 “" + saved.name + "” 파일을 저장했습니다.";
     } catch {
       throw Error(
         "업무공간에 저장됐으나 편집기 확인에 실패했습니다. 현재 변경 내용을 보관하고 저장본을 확인하세요.",

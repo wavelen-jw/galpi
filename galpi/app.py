@@ -62,8 +62,9 @@ def build(root, provider, *, skills=()):
     local = type(provider) is Local
     # Signed-in account files enter the searchable library at upload.
     # Preserve explicit blocks, including when selecting the same bytes again.
-    def upload(store, owner, name, data, *, workspace=None, **options):
+    def upload(store, owner, name, data, *, workspace=None, version_base=None, receipt=None, **options):
         from .shared import Member, register_upload
+        from . import editions
         from .workspace import label, require_workspace, connect
         account=isinstance(owner, Member)
         index=getattr(store,"history_index",None)
@@ -74,10 +75,33 @@ def build(root, provider, *, skills=()):
             with store.db() as db:
                 require_workspace(db,owner,scope)
             options["reuse_workspace"]=scope
+        if version_base and not account:
+            raise HTTPException(404,"file_unavailable")
+        if account:
+            options["reuse_workspace"]=scope or ""
+            def target(db):
+                if not version_base:
+                    return None
+                rows=editions.checked(db,owner,*version_base)
+                if rows[0]["workspace"] != scope:
+                    raise HTTPException(409,"history_scope")
+                return rows
+            def reuse(db,h):
+                return editions.identical(db,owner,name,h,scope or "",target(db))
+            options["reuse_lookup"]=reuse
         if account or scope is not None:
             def reserve(db,sid,status):
                 if account:
-                    register_upload(db,owner,sid,name,scope)
+                    if receipt is not None:
+                        receipt["added"]=True
+                    rows=target(db)
+                    if rows:
+                        base=rows[0]
+                        db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",
+                                   (sid,base["series"] or base["id"],base["origin"] or ""))
+                    else:
+                        register_upload(db,owner,sid,name,scope)
+                    editions.guard_upload(db,owner,sid,scope or "")
                 if scope is not None:
                     require_workspace(db,owner,scope)
                     connect(db,sid,scope)
@@ -85,6 +109,13 @@ def build(root, provider, *, skills=()):
         sid=ingest(store,owner,name,data,upload_limit=MAX_UPLOAD,initial_approval=1 if local or account else None,**options)
         if account and index:
             index.submit_file(owner,sid)
+        if account and receipt is not None:
+            from .edition_pages import documents
+            with store.db() as db:
+                db.execute("BEGIN")
+                docs=documents(db,owner,[sid])
+                if docs:
+                    receipt.update(doc=docs[0],added=bool(receipt.get("added")))
         return sid
     app = private_app(root, provider, generator=handler, marker=".galpi", upload=upload)
     app.title = "Galpi"

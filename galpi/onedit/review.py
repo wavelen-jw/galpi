@@ -90,6 +90,9 @@ def plan(store, db, s, data):
     title=re.sub(r'[^\w가-힣 .()_-]', '', title).strip(' .')[:55] or '한글 문서'
     if p['base']:
         p['name']=row['name']
+        from ..shared import Member
+        if isinstance(s.owner,Member):
+            out["versionBase"]=True
     else:
         name=title+'.hwpx'
         if db.execute("SELECT 1 FROM sources WHERE owner=? AND name=?",(s.owner,name)).fetchone():

@@ -635,8 +635,16 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             buf.extend(chunk)
         try:
             options:dict[str,Any]={"reuse_latest":request.headers.get("X-Reuse-Identical") == "1"}
+            delta = request.headers.get("X-Library-Delta")=="1" and hasattr(app.state,"work")
+            if delta:
+                options["receipt"]={}
             if workspace is not None:
                 options["workspace"]=workspace
+            if "x-version-base" in request.headers or "x-version-token" in request.headers:
+                if workspace is None or not hasattr(app.state, "work"):
+                    raise HTTPException(422,"history_scope")
+                options["version_base"] = (request.headers.get("x-version-base",""),
+                                           request.headers.get("x-version-token",""))
             sid = await asyncio.to_thread(
                 ingest, store, o, name, bytes(buf),
                 **options,
@@ -647,12 +655,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(503, "office_extraction_busy", headers={"Retry-After": "1"}) from None
         except ValueError:
             raise HTTPException(422, "invalid_file") from None
-        return {"id": sid}
+        return {"id": sid, **options.get("receipt",{})}
 
     @app.get("/api/files")
     def files(o: Annotated[str, authenticated]):
         with store.db() as db:
             if hasattr(app.state, "work"):
+                db.execute("BEGIN")
                 rows = db.execute("""select s.*,case when f.source is null then '' else nullif(f.workspace,'') end workspace
                            from sources s
                            left join galpi_work_files f on f.source=s.id where s.owner=?
@@ -660,8 +669,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             else:
                 rows = db.execute("select * from sources where owner=? order by created desc,rowid desc", (o,))
             # Expose pending separately so old clients still see an unapproved file.
-            return [dict(r) if r["approved"] is not None else dict(r, approved=0, pending=True)
+            docs = [dict(r) if r["approved"] is not None else dict(r, approved=0, pending=True)
                     for r in rows]
+            return app.state.work.editions.annotate(db,o,docs) if hasattr(app.state,"work") else docs
 
     @app.put("/api/files/{sid}/permission")
     async def permission(sid: str, p: Toggle, o: Annotated[str, authenticated]):
@@ -694,7 +704,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     @app.delete("/api/files/{sid}")
     async def del_file(sid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             s = one(db, "sources", sid, o)
+            if hasattr(app.state,"work") and getattr(o,"destinations",None):
+                app.state.work.editions.guard_drafts(db,o,[sid],deleting=True)
             db.execute("delete from blocks where source=?", (sid,))
             db.execute("delete from sources where id=?", (sid,))
             invalidate(db, o)

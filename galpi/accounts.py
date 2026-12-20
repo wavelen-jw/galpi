@@ -117,21 +117,6 @@ class Accounts:
             self._issue(db, current, token, device, uid, now, age, binding)
         return {"ok": True}, (token, device, age)
 
-    def update_name(self, current, device, workspace, data):
-        if not isinstance(data, dict) or set(data) != {"name"}:
-            raise AccountError(400, "request")
-        with self.db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            uid = access.owner(db, current, device) if current else None
-            if not uid or uid != workspace or not current.startswith("work.account-session."):
-                raise AccountError(401, "credentials")
-            display_name = _display_name(data["name"])
-            updated = db.execute("UPDATE galpi_accounts SET display_name=? WHERE workspace=? AND first_login IS NOT NULL",
-                                 (display_name, uid))
-            if not updated.rowcount:
-                raise AccountError(401, "credentials")
-        return {"name": display_name}
-
     def describe(self, name, device):
         renew = False
         with self.db() as db:

@@ -246,7 +246,6 @@ export function LandingPage({institution}:{institution?:boolean}) {
         <span><Brand size={22}/>{SERVICE_NAME}</span>
         <a href="/about/">서비스 소개</a>
         <a href="/about/#architecture">기술 문서</a>
-        <a href="/model-assessment/">모델 평가</a>
       </div>
     </footer>
     {step!==null && <Example step={step} select={setStep} close={()=>setStep(null)}/>}

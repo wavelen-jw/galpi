@@ -22,7 +22,7 @@ export function exampleTitle(item: Example) {
 }
 export const shortcut = navigator.platform.includes("Mac") ? "⌘" : "Ctrl";
 type Project = { id:string; title:string; collapsed?:boolean };
-export type Navigation = { version:number; projects:Project[]; manual:string[] };
+export type Navigation = { version:number; projects:Project[]; manual:string[]; more?:string[]; cursor?:string; running?:boolean };
 export type Change =
   | {action:"collapseProject"; id:string; collapsed:boolean}
   | {action:"addProject"; title:string; id?:string}
@@ -34,8 +34,8 @@ type Props = {
   demo: Demo; me: Me | null; list: Chat[]; visible?: string; blocked: boolean; listBusy:boolean; listError:string;
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
-  updateName: (name:string) => Promise<void>;
-  trash?:()=>void;
+
+  more:()=>void; trash?:()=>void;
   settings: (page:"library"|"memories") => void;
   close: () => void; mobile: boolean; search:()=>void;
   dark:boolean; theme:()=>void;
@@ -46,6 +46,17 @@ type Props = {
 type Menu = {anchor:HTMLElement} & ({type:"account"} | {type:"chat"; row:Chat} | {type:"project"; row:Project});
 type Form = {type:"addProject"; chatId?:string} | {type:"renameProject"|"deleteProject"; row:Project} | {type:"rename"|"move"; row:Chat};
 type Drag = {id:string; project:boolean};
+const avatarColors = ["#80659b","#506f94","#477971","#996078","#926649","#666e94","#63764b"];
+function Avatar({name}:{name:string}) {
+  const letters=Array.from(name.normalize("NFC").replace(/\s/g,""));
+  if(!letters.length) return <span className="avatar" aria-hidden="true"><Icon name="user" size={16}/></span>;
+  // Keep the same muted colour across devices without saving a profile image.
+  const seed=letters.reduce((hash,c)=>(hash*31+c.codePointAt(0)!)>>>0,0);
+  return <span className="avatar initial" aria-hidden="true" style={{backgroundColor:avatarColors[seed%avatarColors.length]}}>
+    {letters[1]??letters[0]}
+  </span>;
+}
+
 const group = (c:Chat) => c.pinned ? "pinned" : c.project ?? "recent";
 
 function dropAt(item:Drag, position:HTMLElement, y:number):Change|undefined {
@@ -145,21 +156,18 @@ export function Sidebar(p: Props) {
     logout={useAction(p.logout)} unlock={useAction(p.unlock)} lock={useAction(p.lock)}
     show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
     settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
-    theme={useAction(p.theme)} reload={useAction(p.reload)}
-    change={useAction(p.change)} remove={useAction(p.remove)} updateName={useAction(p.updateName)}/>;
+    more={useAction(p.more)} theme={useAction(p.theme)} reload={useAction(p.reload)}
+    change={useAction(p.change)} remove={useAction(p.remove)}/>;
 }
 
 const SidebarView = memo(function SidebarView(p: Props) {
   const aside=useRef<HTMLElement>(null);
   const [menu, popup]=useState<Menu|null>(null);
   const [form, edit]=useState<Form|null>(null);
-  const [editingName,setEditingName]=useState(false);
-  const [savingName,setSavingName]=useState(false);
-  const [nameError,setNameError]=useState("");
+
   const [folded, fold]=useState<Set<string>>(new Set());
   const {projects,manual}=p.navigation;
-  const counts=new Map<string,number>();
-  for(const item of p.list) counts.set(item.title,(counts.get(item.title)??0)+1);
+
   const groups=new Map<string,Chat[]>();
   p.list.forEach(c=>{
     const k=group(c);
@@ -192,8 +200,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button aria-expanded={!folded.has(key)} onClick={()=>toggle(key)}>
         {label}<Icon name={folded.has(key)?"right":"down"} size={13}/>
       </button>
-      {manual.includes(key) && <button className="icon-btn" aria-label="최신순으로 복원" title="최신순으로 복원"
-          disabled={p.blocked} onClick={()=>change({action:"resetOrder",id:key})}><Icon name="clock" size={15}/></button>}
+      {manual.includes(key) && <button className="reset-order"
+          disabled={p.blocked} onClick={()=>change({action:"resetOrder",id:key})}>최신순으로 복원</button>}
     </div>;
   }
   function row(c:Chat){
@@ -203,8 +211,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button className="chat-row" disabled={p.blocked} aria-current={c.id===p.visible?"page":undefined}
         title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
         {!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
-        {(counts.get(c.title)??0)>1 && !!c.updated && <small>{new Date(c.updated*1000).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})}</small>}
-        {c.head_status === "running" ? <small>작성 중</small> : (counts.get(c.title)??0)>1 && c.head_status && <small>{c.head_status==="completed"?"완료":c.head_status==="cancelled"?"중지":"미완료"}</small>}
+        {c.head_status === "running" && <small>작성 중</small>}
       </button>
       {hosted && <button className="icon-btn row-pin" aria-pressed={!!c.pinned}
         aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정된 스레드로 이동"}
@@ -214,6 +221,10 @@ const SidebarView = memo(function SidebarView(p: Props) {
         aria-expanded={menu?.type==="chat" && menu.row.id===c.id} {...dnd.handle(item)}
         onClick={e=>option(e,{type:"chat",anchor:e.currentTarget,row:c})}><Icon name="dots" size={17}/></button>
     </div>;
+  }
+  function nextPage(key:string){
+    return p.navigation.more?.includes(key) && <button className="thread-hint" data-more-chats onClick={p.more}>
+      대화 더 보기</button>;
   }
   function project(f:Project){
     const item={id:f.id,project:true};
@@ -228,7 +239,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
           onClick={e=>option(e,{type:"project",anchor:e.currentTarget,row:f})}><Icon name="dots" size={17}/></button>
       </div>
       {!f.collapsed && <div className="section-threads" data-group={f.id}>
-        {children.map(row)}
+        {children.map(row)}{nextPage(f.id)}
         {!children.length && <button className="thread-hint" disabled={p.blocked} onClick={()=>p.start(f)}>
           <Icon name="plus" size={14}/>새 대화 시작</button>}
       </div>}
@@ -237,10 +248,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
   function actions(m:Menu){
     if(m.type==="account")return <>
       {!p.demo.enabled && <>
-        {!!p.demo.email && <>
-          <p className="account-email">{p.demo.email}</p>
-          {!p.demo.institutionLogin && <button disabled={p.blocked} onClick={()=>{popup(null);setNameError("");setEditingName(true);}}><Icon name="pen"/>{p.demo.name?"이름 변경":"이름 설정"}</button>}
-        </>}
+        {p.demo.email && <p className="account-email">{p.demo.email}</p>}
         <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
         {p.trash&&<button onClick={()=>{popup(null);p.trash?.();}}><Icon name="trash"/>휴지통</button>}
         <hr/>
@@ -270,6 +278,11 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <hr/>
       </>}
       <button className="danger" onClick={()=>p.remove(row)}><Icon name="trash"/>대화 삭제</button>
+      {row.head && !!row.updated && <div className="last-message">마지막 메시지
+        <time dateTime={new Date(row.updated*1000).toISOString()}>
+          {new Date(row.updated*1000).toLocaleString("ko-KR",{dateStyle:"medium",timeStyle:"short"})}
+        </time>
+      </div>}
     </>;
   }
   const examples=p.demo.archive?p.archive??[]:p.demo.examples;
@@ -300,7 +313,15 @@ const SidebarView = memo(function SidebarView(p: Props) {
       {hosted && <button className="side-item" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>
         <Icon name="plus" size={18}/>새 섹션</button>}
     </div>}
-    <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container}>
+    <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container} onScroll={e=>{
+      if(!p.navigation.more?.length || p.listError)return;
+      const nav=e.currentTarget;
+      const bounds=nav.getBoundingClientRect();
+      for(const end of Array.from(nav.querySelectorAll<HTMLElement>("[data-more-chats]"))){
+        const box=end.getBoundingClientRect();
+        if(box.top<bounds.bottom+100 && box.bottom>bounds.top){p.more();break;}
+      }
+    }}>
       {p.listError && <p role="alert" className="thread-hint">{p.listError}</p>}
       {!hosted && !!examples.length && <><h2>예시 대화</h2>{examples.map(c=>
         <button className="chat-row" key={c.id} onClick={()=>p.show(c)}><span>{exampleTitle(c)}</span></button>)}</>}
@@ -308,44 +329,25 @@ const SidebarView = memo(function SidebarView(p: Props) {
         p.listState==="failed"? <button className="thread-hint" onClick={p.reload}>대화 목록 다시 불러오기</button>:<>
       {hosted && <>
         {title("pinned","고정된 스레드")}
-        {!folded.has("pinned") && (rows("pinned").length ? rows("pinned").map(row) :
+        {!folded.has("pinned") && (rows("pinned").length ? <>{rows("pinned").map(row)}{nextPage("pinned")}</> :
           <div className="thread-hint" data-group="pinned">대화를 여기로 끌어 고정하세요</div>)}
         {projects.map(project)}
       </>}
       {title("recent","최근")}
-      {!folded.has("recent") && (rows("recent").length ? rows("recent").map(row) :
+      {!folded.has("recent") && (rows("recent").length ? <>{rows("recent").map(row)}{nextPage("recent")}</> :
         <div className="thread-hint" data-group="recent">최근 대화가 없습니다</div>)}
       </>}
     </nav>
     <footer className="side-foot">
-      {(p.demo.archive || p.demo.workspace) && <a className="side-item" href="/model-assessment/" target="_blank" rel="noreferrer">
-        <Icon name="report" size={17}/>모델 종합평가<Icon name="external" size={14}/></a>}
       <button className="identity" aria-expanded={menu?.type==="account"}
         onClick={e=>option(e,{type:"account",anchor:e.currentTarget})}>
-        <span className="avatar"><Icon name="user" size={16}/></span>
-        <span title={p.demo.name||undefined}>{p.demo.enabled?"체험 사용자":p.demo.name||(p.demo.email?"이름 설정":p.me?.org||"내 대화")}</span><Icon name="dots" size={18}/>
+        <Avatar name={p.demo.name||""}/>
+        <span title={p.demo.name||undefined}>{p.demo.enabled?"체험 사용자":p.demo.name||(p.demo.email?"내 계정":p.me?.org||"내 대화")}</span><Icon name="dots" size={18}/>
       </button>
     </footer>
     {menu && <Popover label={menu.type==="account"?"내 대화 메뉴":"목록 관리"} anchor={menu.anchor} close={()=>popup(null)}>
       {actions(menu)}
     </Popover>}
-    {editingName && <Modal title="내 이름" variant="organize" close={()=>{if(!savingName)setEditingName(false);}}>
-      <div className="panel-body"><form onSubmit={async e=>{
-        e.preventDefault();
-        if(savingName)return;
-        const name=(e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
-        if(!name)return;
-        setNameError("");setSavingName(true);
-        try {await p.updateName(name);setEditingName(false);}
-        catch(error){setNameError(error instanceof Error?error.message:"이름을 저장하지 못했습니다.");}
-        finally {setSavingName(false);}
-      }}>
-        <label>이름<input data-initial-focus name="name" required maxLength={80} autoComplete="name" defaultValue={p.demo.name||""} disabled={savingName}/></label>
-        {nameError && <p role="alert">{nameError}</p>}
-        <div className="organize-actions"><button className="secondary" type="button" disabled={savingName} onClick={()=>setEditingName(false)}>취소</button>
-          <button className="primary" type="submit" disabled={savingName}>저장</button></div>
-      </form></div>
-    </Modal>}
     {form && <Modal key={form.type} variant="organize" title={form.type==="move"?"섹션으로 이동":form.type==="addProject"?
       "새 섹션":form.type==="deleteProject"?"섹션 삭제":"이름 변경"} close={()=>edit(null)}>
       <div className="panel-body">
