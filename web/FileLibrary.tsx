@@ -33,7 +33,6 @@ export function AttachmentFormats() {
 const scanMessages: Record<string,string> = {
   ocr_grid_fallback: "표 검출기를 사용할 수 없어 선을 기준으로 셀을 추정했습니다.",
   ocr_cpu_fallback: "GPU를 사용할 수 없어 CPU에서 처리했습니다.",
-  ocr_tesseract_fallback: "기본 문자 인식 결과가 없어 Tesseract를 사용했습니다.",
   ocr_korean_v5: "한국어 PaddleOCR v5로 인식했습니다. 숫자와 표는 원본을 확인하세요.",
   ocr_text: "문자 인식(OCR) 결과입니다. 숫자와 표는 원본을 확인하세요.",
   ocr_empty: "글자를 인식하지 못한 이미지나 빈 쪽이 있습니다.",

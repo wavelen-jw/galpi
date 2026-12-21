@@ -22,11 +22,11 @@
 
 ## 신규 설치
 
-Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF와 이미지 인식에는 `pdftoppm`과 Tesseract가 필요합니다. 폐쇄망에서도 아래 패키지를 설치하고 서비스 계정으로 `tesseract --list-langs`에 kor와 eng가 있는지 확인하세요. 기본 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. Tesseract는 예비 경로입니다. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
+Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
 
 ```bash
 # Ubuntu에서 필요한 경우
-sudo apt-get install python3.12-venv poppler-utils util-linux tesseract-ocr tesseract-ocr-kor tesseract-ocr-eng
+sudo apt-get install python3.12-venv poppler-utils util-linux
 
 git clone https://github.com/wavelen-jw/galpi.git
 cd galpi

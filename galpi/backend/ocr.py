@@ -112,7 +112,6 @@ class ScanBudget:
                 data = self._run("pdftoppm", ["-f", str(page), "-l", str(page),
                                  "-singlefile", "-scale-to", "2400", "-gray", "-"], data)
             else:
-                # Never pass an uploaded path, document or arbitrary byte stream to Tesseract.
                 with Image.open(io.BytesIO(data)) as image:
                     if image.width * image.height > 24_000_000:
                         raise ValueError
@@ -121,22 +120,18 @@ class ScanBudget:
                     out = io.BytesIO()
                     image.convert("RGBA").save(out, "PNG")
                     data = out.getvalue()
-            if os.getenv("GALPI_OCR_ENGINE", "paddle") != "tesseract":
-                result = _infer(data, self.deadline)
-                if result and result[1]:
-                    cuda, rows, degraded = result
-                    if degraded:
-                        warnings.add("ocr_grid_fallback")
-                    if os.getenv("GALPI_OCR_DEVICE") == "cuda" and not cuda:
-                        warnings.add("ocr_cpu_fallback")
-                    warnings.update(("ocr_text", "ocr_korean_v5"))
-                    self.cells = {i: box for i, (_, box) in enumerate(rows, 1) if box}
-                    return "\n".join(" ".join(line.splitlines()) for line, _ in rows)
-                warnings.add("ocr_tesseract_fallback")
-            text = self._run("tesseract", ["stdin", "stdout", "-l", "kor+eng", "--psm", "6"],
-                             data).decode("utf-8").strip()
-            warnings.add("ocr_text" if text else "ocr_empty")
-            return text
+            result = _infer(data, self.deadline)
+            if result and result[1]:
+                cuda, rows, degraded = result
+                if degraded:
+                    warnings.add("ocr_grid_fallback")
+                if os.getenv("GALPI_OCR_DEVICE") == "cuda" and not cuda:
+                    warnings.add("ocr_cpu_fallback")
+                warnings.update(("ocr_text", "ocr_korean_v5"))
+                self.cells = {i: box for i, (_, box) in enumerate(rows, 1) if box}
+                return "\n".join(" ".join(line.splitlines()) for line, _ in rows)
+            warnings.add("ocr_unavailable" if result is None else "ocr_empty")
+            return ""
         except FileNotFoundError:
             warnings.add("ocr_unavailable")
         except (subprocess.TimeoutExpired, TimeoutError):

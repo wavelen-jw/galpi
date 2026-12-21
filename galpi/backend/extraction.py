@@ -858,7 +858,7 @@ def extract(filename, data, *, scans=None):
         if status == 'extracted' and not blocks.items:
             status = 'failed'
             blocks.warnings.add('no_extractable_text')
-        elif blocks.warnings - {'preview_incomplete_body_used','hwpx_detected_by_content','ocr_text','ocr_grid_fallback','ocr_korean_v5','ocr_cpu_fallback','ocr_tesseract_fallback','xlsx_display_cached_v1'}:
+        elif blocks.warnings - {'preview_incomplete_body_used','hwpx_detected_by_content','ocr_text','ocr_grid_fallback','ocr_korean_v5','ocr_cpu_fallback','xlsx_display_cached_v1'}:
             status = 'partial' if blocks.items else status
     except ExtractionBusy:
         raise

@@ -1,6 +1,6 @@
 import io
 from pathlib import Path
-import shutil
+import os
 import zipfile
 
 from docx import Document
@@ -93,10 +93,10 @@ def image(ext):
 
 @pytest.mark.parametrize("ext", ["PNG", "JPEG", "WEBP", "PDF"])
 def test_ocr_local(ext):
-    if not shutil.which("tesseract"):
-        pytest.skip("Install Tesseract and kor+eng language data")
+    if not Path(os.getenv("GALPI_OCR_MODEL", ".models/ocr/ko.onnx")).is_file():
+        pytest.skip("Korean v5 weights unavailable")
     result = structured("scan."+ext, image(ext))
-    assert "ocr_text" in result["warnings"]
+    assert "ocr_korean_v5" in result["warnings"]
     text = "".join(b["text"] for b in result["blocks"]).replace(" ", "")
     assert "서울시접수번호20271234" in text
     if ext == "PDF":
@@ -104,7 +104,7 @@ def test_ocr_local(ext):
 
 
 def test_budget_shared_and_no_invented_text(monkeypatch):
-    monkeypatch.setenv("GALPI_OCR_ENGINE", "tesseract")
+    monkeypatch.setattr("galpi.backend.ocr._infer", lambda *_: None)
     budget = ScanBudget()
     budget.left = 1
     monkeypatch.setattr("galpi.backend.ocr.shutil.which", lambda _: None)
@@ -115,7 +115,6 @@ def test_budget_shared_and_no_invented_text(monkeypatch):
 
 
 def test_paddle_result_keeps_cell_and_cpu_fallback(monkeypatch):
-    monkeypatch.delenv("GALPI_OCR_ENGINE", raising=False)
     monkeypatch.setenv("GALPI_OCR_DEVICE", "cuda")
     monkeypatch.setattr("galpi.backend.ocr._infer", lambda *_: [False, [["123", [10, 20, 90, 40]]], False])
     result = structured("scan.png", image("PNG"))
@@ -124,9 +123,10 @@ def test_paddle_result_keeps_cell_and_cpu_fallback(monkeypatch):
     assert "ocr_korean_v5" in result["warnings"]
 
 
-def test_no_paddle_retains_fallback(monkeypatch):
-    monkeypatch.setattr("galpi.backend.ocr._infer", lambda *_: None)
-    monkeypatch.setattr(ScanBudget, "_run", lambda *_: b"original")
+@pytest.mark.parametrize("response,warning", [(None, "ocr_unavailable"), ([False, [], False], "ocr_empty")])
+def test_paddle_only(monkeypatch, response, warning):
+    monkeypatch.setattr("galpi.backend.ocr._infer", lambda *_: response)
+    monkeypatch.setattr(ScanBudget, "_run", lambda *_: pytest.fail("unexpected external OCR"))
     result = structured("scan.png", image("PNG"))
-    assert result["blocks"][0]["text"] == "original"
-    assert "ocr_tesseract_fallback" in result["warnings"]
+    assert not result["blocks"]
+    assert warning in result["warnings"]
