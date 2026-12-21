@@ -138,6 +138,13 @@ def verify(a, b, c, site, out):
         }""")
         a.keyboard.type("Alpha", delay=28)
         expect(a.locator(".shared-pane footer")).to_contain_text("입력 동기화 중")
+        if site.team_link.panel.get("liveSync"):
+            expect(a.locator(".shared-pane footer")).to_contain_text("전송 대기 4 · 응답 대기 1")
+            expect(btn(a, "버전 저장")).to_be_disabled()
+            with a.expect_download() as download:
+                f.locator("#co-unsent").click()
+            assert "Alpha" in download.value.path().read_text(encoding="utf8")
+            print("PASS queued, awaiting acknowledgement and input backup")
         btn(a,"문서 닫기").click()
         expect(btn(a,"계속 편집")).to_be_visible()
         find(b,g,"Alpha",False)

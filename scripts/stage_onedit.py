@@ -37,6 +37,12 @@ DEV_201 = ('0c7ca3e6f06ed29c394f25520df717b7d583a6b2d1e12ac45fcfe448e534bf82',
 DEV_204 = ('52fc209bf52e70ac2cca164a4c4392a391bd3ef59813f1bac9c818b2745bc399',
            '2075f4210220cb03fd4e9b4f9dfddf812d5ba53d08a873db9639d5b27eeb17ca')
 DEV_LINK_204 = '6d295b1c129c215a45396a56eecf63a1869fdae6c683324f7f2f91dfcbbf9c92'
+DEV_205 = ('a794a91fc4eabdc68eb5f88061bc14e06d59e1b0e5342311ce33b94faf7ff735',
+           '4dd595014720624c9c10cb9ade83aabf2843cfdab64c392622bfcb4ea5b81748')
+DEV_LINK_205 = 'b1a69b12aa611572ad2ba0cb148aee2636bef85dcf7347cb7647e76334bf7165'
+DEV_PAIRS = {'2.0.4': DEV_204, '2.0.5': DEV_205}
+DEV_SOURCES = {'2.0.4': '1e8fca251099e54a4e58583aecf2da885c96f779',
+               '2.0.5': '68c23d9b2db01db0ba8f26d7edcc6c15a75502ab'}
 MIB = 1024 * 1024
 METHODS = {
     'read': 'getCapabilities getState getLayoutReport listTemplates getStyleCatalog captureSelection readSelection releaseSnapshot getOperation',
@@ -204,8 +210,10 @@ def check_pair(path, hashes=None):
     stamp = json.loads((path/'release.json').read_bytes())
     version = stamp['version']
     actual = (stamp['sdk'], stamp['runtime'])
-    if version in ('2.0.1', '2.0.4'):
-        require(actual == (DEV_201 if version == '2.0.1' else DEV_204), 'unexpected development pair')
+    if version == '2.0.1':
+        require(actual == DEV_201, 'unexpected development pair')
+    elif version in DEV_PAIRS:
+        require(actual == DEV_PAIRS[version], 'unexpected development pair')
     else:
         number(version)
     require((not hashes or hashes==actual) and (version not in PUBLIC or actual==PUBLIC[version]), 'release was replaced')
@@ -267,13 +275,17 @@ def stage_dev_201(directory, root=ROOT):
 
 
 def stage_dev_204(directory, root=ROOT):
+    return stage_handoff(directory, '2.0.4', root)
+
+
+def stage_handoff(directory, version, root=ROOT):
     """Accept only the complete local SDK, runtime and collaboration handoff."""
     assets = directory/'assets'
-    names = ('onedit-ai-host-sdk-2.0.4.tgz', RUNTIME)
-    expected: dict[str, str] = dict(zip(names, DEV_204, strict=True))
-    expected['onedit-link-workspace.tar.gz'] = DEV_LINK_204
+    names = (f'onedit-ai-host-sdk-{version}.tgz', RUNTIME)
+    expected: dict[str, str] = dict(zip(names, DEV_PAIRS[version], strict=True))
+    expected['onedit-link-workspace.tar.gz'] = {'2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205}[version]
     pin = json.loads((directory/'DEV-PIN.json').read_bytes())
-    require(pin['version']=='2.0.4' and pin['artifacts']==expected, 'unexpected development kit')
+    require(pin['version']==version and pin['artifacts']==expected, 'unexpected development kit')
     sums = (assets/'SHA256SUMS').read_bytes()
     require(sorted(line.split() for line in sums.decode('ascii').splitlines())
             == sorted([value, name] for name,value in expected.items()), 'invalid SHA256SUMS')
@@ -287,7 +299,7 @@ def stage_dev_204(directory, root=ROOT):
         return data
 
     read('onedit-link-workspace.tar.gz', 96*MIB)
-    return _stage_dev(root, '2.0.4', DEV_204, names, read, pin)
+    return _stage_dev(root, version, DEV_PAIRS[version], names, read, pin)
 
 
 def _stage_dev(root, version, hashes, names, read, pin=None):
@@ -297,7 +309,7 @@ def _stage_dev(root, version, hashes, names, read, pin=None):
         install(Path(td), target.name, hashes, names, read)
         if pin:
             meta = json.loads((Path(td)/'sdk/METADATA.json').read_bytes())['editor']
-            require(pin['source']=='1e8fca251099e54a4e58583aecf2da885c96f779' and meta['source']==pin['app']
+            require(pin['source']==DEV_SOURCES[version] and meta['source']==pin['app']
                     and all(meta[k]==pin[k] for k in ('app','wasm','ui')), 'development identity mismatch')
         if not target.exists():
             Path(td).rename(target)
@@ -374,11 +386,14 @@ if __name__ == '__main__':
                         or os.getenv('npm_config_offline')=='true')
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
     dev = parser.add_mutually_exclusive_group()
+    dev.add_argument('--dev-205', type=Path, help='verify the 2.0.5 development handoff without changing current')
     dev.add_argument('--dev-204', type=Path, help='verify DEV-PIN.json and assets/ together without changing current')
     dev.add_argument('--dev-201', type=Path, help='stage only the pinned A handoff in an isolated directory')
     args=parser.parse_args()
     try:
-        if args.dev_204:
+        if args.dev_205:
+            print('Verified development kit', stage_handoff(args.dev_205, '2.0.5'))
+        elif args.dev_204:
             print('Verified development kit', stage_dev_204(args.dev_204))
         elif args.dev_201:
             print('Verified development kit', stage_dev_201(args.dev_201))

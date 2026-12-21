@@ -240,32 +240,37 @@ def test_pinned_offline_import_refuses_mixed_pair(tmp_path, version):
     assert not (root / "current").exists()
 
 
-def test_dev_204_requires_matching_collaboration_archive(tmp_path):
+@pytest.mark.parametrize("version", ["2.0.4", "2.0.5"])
+def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     root = tmp_path / "kit"
     assets = tmp_path / "assets"
     assets.mkdir()
-    names = ("onedit-ai-host-sdk-2.0.4.tgz", release.RUNTIME, "onedit-link-workspace.tar.gz")
-    hashes = (*release.DEV_204, release.DEV_LINK_204)
+    names = (f"onedit-ai-host-sdk-{version}.tgz", release.RUNTIME, "onedit-link-workspace.tar.gz")
+    hashes = (*release.DEV_PAIRS[version], release.DEV_LINK_204 if version == "2.0.4" else release.DEV_LINK_205)
     (tmp_path / "DEV-PIN.json").write_bytes(encode({
-        "version": "2.0.4", "artifacts": dict(zip(names, hashes, strict=True)),
+        "version": version, "artifacts": dict(zip(names, hashes, strict=True)),
     }))
     sums = assets / "SHA256SUMS"
     lines = [f"{value}  {name}\n" for name, value in zip(names, hashes, strict=True)]
     sums.write_text("".join(lines[:2]))
     with pytest.raises(ValueError, match="invalid SHA256SUMS"):
-        release.stage_dev_204(tmp_path, root)
+        release.stage_handoff(tmp_path, version, root)
     sums.write_text("".join(lines))
     (assets / names[-1]).write_bytes(b"previous server")
     with pytest.raises(ValueError, match="development asset mismatch"):
-        release.stage_dev_204(tmp_path, root)
+        release.stage_handoff(tmp_path, version, root)
     assert not root.exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.2", "2.0.4"])
+@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5"])
 def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
-    from galpi.team_panel import DEV_204, KITS, PUBLIC_200, PUBLIC_202, Panel
+    from galpi.team_panel import DEV_204, DEV_205, KITS, PUBLIC_200, PUBLIC_202, Panel
 
-    current, old_app = (DEV_204, PUBLIC_202) if version == "2.0.4" else (PUBLIC_202, PUBLIC_200)
+    current, old_app = {
+        "2.0.5": (DEV_205, DEV_204),
+        "2.0.4": (DEV_204, PUBLIC_202),
+        "2.0.2": (PUBLIC_202, PUBLIC_200),
+    }[version]
     monkeypatch.chdir(tmp_path)
     dist = tmp_path / "dist"
     dist.mkdir()

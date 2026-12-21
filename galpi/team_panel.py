@@ -20,6 +20,7 @@ from .web_access import identify
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 RICH_APP = "07f286e93baa8fdd7d054dfb26e28f7d0866b66c35303184e11a8fa6d0e5e231"
+DEV_205 = "b5b3a9100a33c86be44c6431d8b220435020da9f0fcd15c7bd14d5642fcacec1"
 DEV_204 = "0cb9e91de4b7f2d42a437d7b06d55749a17d538ec5ac29dfc3fcbba75afbcd1a"
 PUBLIC_202 = "d6f99806dfde3ff95b55c0c1f1046f8e40e4d47c0b6db1a353b1bfe67a1b308b"
 PUBLIC_200 = "a78a969a646c476c68d6f2ad756e9c424f8e9f4c82412caac1de36f82cbe6707"
@@ -39,6 +40,10 @@ KITS: dict[tuple[str, str], tuple[str, int]] = {
         "a1b22f39019847ede12830d64e9e3b328621738504ae3744a191a462cd98f5aa",
         "ed669a0bde040cdd3ddf6ac8e43b5269163ecad5cb88478731c5749a94b17963",
     ): ("d8e9a12bf0262b6fd221a941329d4c0037350d8c9b451f31552893bad208f2a0", 1),
+    (
+        DEV_205,
+        "22afa81aed5876632a95d85b15b58f1fd472bb4bff7e2a8411ea7d06e12113fa",
+    ): ("8617fd2286bcf5beaaf6e8c06b7d335ec2e1733b7de1b9ee8840dd0b7e2a1eb3", 3),
     (
         DEV_204,
         "ec2da8ece5f65bf00071a94d8fdaa0e45435d448d2f69ef5d2302548249591f3",
@@ -158,7 +163,7 @@ class Panel(Link):
         if not pin or Path("dist/onedit-live.sha256").read_text().strip() != pin[0]:
             raise ValueError("link_panel_kit_mismatch")
         app = state["pin"]["app"]
-        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4"}
+        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4", DEV_205: "2.0.5"}
         self.rich = app in (RICH_APP, PUBLIC_180) or app in versions
         app_stamp = Path("dist/onedit-live.app")
         if (self.rich or app_stamp.exists()) and app_stamp.read_text().strip() != state[
@@ -175,11 +180,14 @@ class Panel(Link):
             raise ValueError("link_personal_editor_mismatch")
         self.phase = pin[1]
         super().__init__(site, state["port"], state["token"])
+        if app == DEV_205:
+            self.bundle_prefix = f"assets/{app}-"
         self.panel = {
             "origin": self.config.editor,
             "phase": self.phase,
             "rich": self.rich,
             "extended": self.extended,
+            **({"liveSync": True} if app == DEV_205 else {}),
         }
         with self.store.db() as db:
             db.executescript(SCHEMA)

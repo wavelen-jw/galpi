@@ -91,6 +91,7 @@ def configured(site):
 
 
 class Link:
+    bundle_prefix: str | None = None
     embedded = False
     extended = False
 
@@ -498,7 +499,11 @@ class Link:
                 tags += '<meta name="onedit-host-save" content="request-v1">'
             require(b"</head>" in data, 502)
             data = data.replace(b"</head>", tags.encode() + b"</head>", 1)
-        cacheable = key.startswith("assets/" + self.inventory[key] + "-")
+        # Some verified JS chunks use the release fingerprint, not their own hash.
+        cacheable = key.startswith("assets/" + self.inventory[key] + "-") or (
+            self.bundle_prefix is not None and key in self.static
+            and key.startswith(self.bundle_prefix) and key.endswith(".js")
+        )
         return Response(
             data,
             media_type=mimetypes.guess_type(key)[0] or "application/octet-stream",

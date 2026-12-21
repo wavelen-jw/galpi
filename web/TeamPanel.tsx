@@ -11,6 +11,7 @@ type Live = {
   documentId:string; room:string; role:"viewer"|"editor"; actor:string;
   generation:number; edition:number; revision:number; head:number; pending:number;
   status:"connecting"|"online"|"reconnecting"|"revoked"|"ended"|"restored"|"error";
+  sync?:{queued:number;awaitingAck:number;receiving:number;reviewRequired:boolean;recoveryPending:boolean;parked:number};
   peers:{actor:string;name:string;cursor:boolean}[];
 };
 type Admission = Pick<Live,"role"|"room"|"edition"> & {
@@ -114,8 +115,24 @@ export class SharedEditor {
   get ended(){return !!this.live && ["ended","revoked","restored"].includes(this.live.status);}
   composing=false;
   get pending(){return this.composing||!!this.live?.pending;}
+  get backupNeeded(){
+    return this.target.liveSync && (this.pending || !!this.live?.sync?.parked);
+  }
+  get syncMessage(){
+    const sync=this.live?.sync;
+    if(this.ended&&this.backupNeeded)return "미반영 입력이 있습니다. 편집기에서 입력 백업을 받은 뒤 닫으세요.";
+    if(sync?.reviewRequired)return "편집 내용 확인 필요";
+    if(sync?.recoveryPending)return "임시본 선택 필요";
+    if(this.pending){
+      const detail=sync && [sync.queued && "전송 대기 "+sync.queued,sync.awaitingAck && "응답 대기 "+sync.awaitingAck,
+        sync.receiving && "반영 대기 "+sync.receiving].filter(Boolean).join(" · ");
+      const prefix=this.live?.status==="reconnecting"?"재연결 중":"입력 동기화 중";
+      return detail?prefix+" · "+detail:prefix;
+    }
+    return sync?.parked?"미반영 문구 "+sync.parked+"건 · 입력 백업 가능":"";
+  }
   async asViewer(){
-    if(this.live?.status!=="revoked"||this.live.role!=="editor"||this.pending||this.unknown||this.previousOperation||this.closing)return;
+    if(this.live?.status!=="revoked"||this.live.role!=="editor"||this.backupNeeded||this.pending||this.unknown||this.previousOperation||this.closing)return;
     const {team,doc}=this.target;
     const data=await request(this.access,"/"+team+"?focus="+doc.id).catch(()=>null);
     const current=data?.docs?.[0];
@@ -195,6 +212,7 @@ export class SharedEditor {
       if(this.closing)return;
       this.advance("편집기 연결 중");
       const {client}=await sdk.OneditHostClient.connect(frame,origin,{
+        ...(this.target.liveSync?{liveSync:true}:{}),
         sessionProof,sessionId:this.sessionId,permissions:info.role==="editor"?["read","edit"]:["read"]
       });
       if(this.closing)return client.close();
@@ -234,6 +252,8 @@ export class SharedEditor {
   async leave(){
     if(this.busy || this.review || this.closing)return false;
 
+    if(this.backupNeeded && (this.ended || this.live?.sync?.parked) &&
+       !confirm("미반영 문구를 입력 백업으로 보관하셨나요? 닫으면 이 창에서 다시 받을 수 없습니다."))return false;
     if(!this.ended && this.unknown &&
        !confirm("아직 반영을 확인하지 못한 수정안이 있습니다. 공동편집 창에서 나갈까요?"))return false;
     if(this.client && this.live && !this.ended){
@@ -460,8 +480,9 @@ export function TeamPanel({editor:e,bar,visible,busy,hide,focus,leave,retry}:{
   const status=e.live?labels[e.live.status]:e.stage;
   const others=e.live?.peers.map(p=>p.name).join(", ");
   const text=e.checkingExit?"동기화 확인 중":
+    e.ended&&e.backupNeeded?status+" · "+e.syncMessage:
     e.leaveBlocked?"아직 공유되지 않은 입력이 있습니다. 필요한 내용을 복사해 두고 동기화 후 닫으세요.":
-    e.error||e.ended&&status||(e.pending?"입력 동기화 중":e.notice?status+" · "+e.notice:status);
+    e.error||e.ended&&status||(e.syncMessage?e.syncMessage:e.notice?status+" · "+e.notice:status);
   const locked=e.busy||busy||e.checkingExit;
   const frame=useRef<HTMLIFrameElement>(null);
   const saveDisabled=locked||!e.ready||!!e.unknown||!!e.previousOperation;
@@ -511,10 +532,10 @@ export function TeamPanel({editor:e,bar,visible,busy,hide,focus,leave,retry}:{
     <aside className={"onedit-pane shared-pane"+(visible?"":" tucked")} aria-label="공동편집기" inert={!visible} aria-hidden={!visible}>
       {bar}
       <div className="frame-stage" inert={e.checkingExit||e.retiring} style={e.retiring?{visibility:"hidden"}:undefined}>
-        {!e.closing&&!e.ended&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox="allow-scripts allow-same-origin"
+        {!e.closing&&(!e.ended||e.backupNeeded)&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox={"allow-scripts allow-same-origin"+(e.target.liveSync?" allow-downloads":"")}
           referrerPolicy="no-referrer" allow="clipboard-read 'none'; clipboard-write 'none'"
           ref={frame}/>}
-        {(!e.live||e.ended)&&<div className="editor-placeholder"><b>{text}</b>
+        {(!e.live||(e.ended&&!e.backupNeeded))&&<div className="editor-placeholder"><b>{text}</b>
           {!e.live&&e.error&&<button className="primary" disabled={locked} onClick={retry}>다시 연결</button>}
           {(e.ended||e.error)&&<button className="secondary" onClick={leave}>공동작업 목록으로 돌아가기</button>}</div>}
       </div>

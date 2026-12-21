@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import secrets
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote, unquote
@@ -294,6 +295,7 @@ def install(app, routes):
     ):
         link = getattr(app.state, "team_link", None)
         revoked = []
+        viewer_grant = None
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             target = db.execute(
@@ -328,13 +330,33 @@ def install(app, routes):
                     )
                 else:
                     db.execute("DELETE FROM team_seats WHERE grant_id=?", (grant,))
+                    replacement = uid()
+                    if (target["role"] == "edit" and change.action in ("read", "view")
+                            and revoked and getattr(link, "panel", {}).get("liveSync")):
+                        viewer_grant = replacement
                     db.execute(
                         "UPDATE team_members SET role=?,grant_id=? WHERE grant_id=?",
-                        (change.action, uid(), grant),
+                        (change.action, replacement, grant),
                     )
         # The local grant and all transport tickets are gone before any network I/O.
         if revoked and link is not None:
-            await asyncio.gather(*(link.revoke(row) for row in revoked))
+            results = await asyncio.gather(*(link.revoke(row) for row in revoked))
+            # Preserve only the room-local display identity, never a seat, proof or
+            # session. A concurrent rejoin or another role change wins.
+            if viewer_grant:
+                with store.db() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    for row, ok in zip(revoked, results, strict=True):
+                        if ok:
+                            db.execute(
+                                """INSERT OR IGNORE INTO team_seats(id,room,grant_id,identity)
+                                SELECT ?,r.room,m.grant_id,? FROM team_rooms r
+                                JOIN team_docs d ON d.id=r.doc JOIN team_members m ON m.team=d.team
+                                WHERE r.room=? AND d.team=? AND m.account=? AND m.grant_id=?
+                                  AND m.joined=1 AND m.role IN ('read','view')""",
+                                (secrets.token_hex(18), row["identity"], row["room"], team,
+                                 target["account"], viewer_grant),
+                            )
         return {}
 
     @routes.get("/teams/search")

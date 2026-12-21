@@ -27,6 +27,7 @@ from galpi.website import Site, private
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+LINK_205 = "b1a69b12aa611572ad2ba0cb148aee2636bef85dcf7347cb7647e76334bf7165"
 LINK_204 = "6d295b1c129c215a45396a56eecf63a1869fdae6c683324f7f2f91dfcbbf9c92"
 LINK_202 = "6b40e5d628582b6c58ef605700f2f202a00351739c4b588774c7c29094576a59"
 LINK_200 = "94b290f428715f7004a48a9c3f354877dbbe8fefd730a76f0225c8ece467816a"
@@ -50,6 +51,7 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
+                LINK_205,
                 LINK_204,
                 LINK_202,
                 LINK_200,
