@@ -755,7 +755,7 @@ def run(root, browser):
             msg.fill("첨부자료의 일정을 알려줘")
             btn(p,"전송").click()
             answer=p.locator("article").last
-            citation=answer.locator("details.context-sources").filter(has_text="근거 출처")
+            citation=answer.locator('details.context-sources:has(> summary:text("근거 출처"))')
             expect(citation).to_be_visible()
             expect(citation.locator("button").first).to_be_hidden()
             citation.locator("summary").click()
