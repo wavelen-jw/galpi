@@ -240,13 +240,13 @@ def test_pinned_offline_import_refuses_mixed_pair(tmp_path, version):
     assert not (root / "current").exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.4", "2.0.5"])
+@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10"])
 def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     root = tmp_path / "kit"
     assets = tmp_path / "assets"
     assets.mkdir()
     names = (f"onedit-ai-host-sdk-{version}.tgz", release.RUNTIME, "onedit-link-workspace.tar.gz")
-    hashes = (*release.DEV_PAIRS[version], release.DEV_LINK_204 if version == "2.0.4" else release.DEV_LINK_205)
+    hashes = (*release.DEV_PAIRS[version], release.DEV_LINKS[version])
     (tmp_path / "DEV-PIN.json").write_bytes(encode({
         "version": version, "artifacts": dict(zip(names, hashes, strict=True)),
     }))
@@ -262,11 +262,14 @@ def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     assert not root.exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5"])
+@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10"])
 def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
-    from galpi.team_panel import DEV_204, DEV_205, KITS, PUBLIC_200, PUBLIC_202, Panel
+    from galpi.team_panel import DEV_204, DEV_205, DEV_207, DEV_209, DEV_210, KITS, PUBLIC_200, PUBLIC_202, Panel
 
     current, old_app = {
+        "2.0.10": (DEV_210, DEV_209),
+        "2.0.9": (DEV_209, DEV_207),
+        "2.0.7": (DEV_207, DEV_205),
         "2.0.5": (DEV_205, DEV_204),
         "2.0.4": (DEV_204, PUBLIC_202),
         "2.0.2": (PUBLIC_202, PUBLIC_200),

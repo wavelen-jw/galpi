@@ -23,12 +23,15 @@ b.team-section {display:block;}
 .team-member,.team-version {padding:8px 0;font-size:13px;}
 .team-comment {border-radius:10px;padding:10px 12px;margin-bottom:10px;white-space:pre-wrap;}
 .team-comment .team-bar {color:var(--sub);margin-bottom:5px;font-size:12px;}
-.workspace-folder.team-nav {margin-top:10px;border-top:1px solid var(--line);border-radius:0;padding-block:14px;}
-.workspace-folder.team-nav.selected {border-radius:9px;}
-@media(max-width:640px){.team-card{padding:12px}.team-nav{margin:0}.team-title b{overflow-wrap:anywhere}.team-panel .team-bar{gap:7px}}
+.library-switch {display:flex;flex:0 1 auto;margin:0;align-items:center;gap:4px;padding:4px;background:var(--well);border-radius:13px;max-width:100%}
+.library-switch button {padding:9px 15px;gap:7px;border-radius:10px;font-size:16px;font-weight:600;color:var(--muted)}
+.library-switch button:hover {color:var(--ink)}
+.library-switch button[aria-pressed=true] {background:var(--canvas);color:var(--brand);box-shadow:0 1px 4px #16112a20}
+.library-switch small {font-size:12px;color:var(--strong);background:var(--tint);border-radius:12px;padding:1px 6px}
+@media(max-width:480px){.library-switch button{font-size:14px;padding:9px 8px;gap:4px}}
+@media(max-width:640px){.team-card{padding:12px}.team-title b{overflow-wrap:anywhere}.team-panel .team-bar{gap:7px}}
 .team-text {max-height:32vh;overflow:auto;line-height:1.75;margin-top:10px;}
 .team-text .markdown {font-size:14px;white-space:normal}.team-text .markdown p {margin:0 0 6px}
-.shared-pane .editor-status{padding-bottom:max(5px,env(safe-area-inset-bottom))}
 .shared-pane .editor-status small{color:var(--sub);font-size:inherit}
 .shared-pane .editor-placeholder{text-align:center;padding:20px}
 .team-change{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow:auto;min-height:0;padding:18px 22px 20px;color:var(--body);line-height:1.6}
@@ -39,11 +42,6 @@ b.team-section {display:block;}
 .team-change p:last-of-type{background:var(--tint);color:var(--strong)}
 .team-change .team-bar{justify-content:flex-end;margin-top:6px}
 .team-change [role=alert]{color:var(--bad)}
-@media (max-width: 590px){
-  .shared-pane .editor-status{flex-wrap:wrap;padding-inline:8px}
-  .shared-pane .editor-status>span{order:-1;flex-basis:100%;text-align:center}
-  .shared-pane .mobile-back{margin-right:auto}
-}
 .team-entry{display:flex;align-items:center;gap:6px}
 .team-entry .side-item{flex:1;min-width:0}
 .team-entry .team-badge{flex:none;background:var(--tint);color:var(--brand);padding:6px 10px;border-radius:20px;font-size:13px;font-weight:600}
@@ -53,13 +51,8 @@ b.team-section {display:block;}
 .team-version button,.team-section button,.team-comment button{min-height:32px;padding-inline:4px}
 .team-version .version-diff {order:1;width:100%;min-width:0;}
 .team-open-live {display:flex;align-items:center;gap:6px}
-.document-bar.joint-bar {justify-content:flex-start;gap:4px;flex-wrap:wrap}
-.document-bar.joint-bar .joint-close {background:transparent;color:var(--body);margin-left:auto}
-.document-bar.joint-bar .joint-close:hover {background:var(--hover)}
-.document-bar.joint-bar .doc-chat {background:var(--tint);color:var(--strong);font-weight:600}
-@container editor (max-width:480px){
-  .document-bar.joint-bar {padding-inline:5px}
-  .document-bar.joint-bar button {font-size:13px;padding:8px 5px;gap:4px}
-}
 .team-leave .team-bar {justify-content:flex-end}
 .team-leave .primary {background:var(--bad)}
+
+.team-panel .share-ai {justify-content:flex-start; font-size:13px; margin:12px 0; color:var(--sub)}
+.team-panel .share-ai input[type=checkbox] {flex:none; min-width:0; width:16px; height:16px; accent-color:var(--brand)}

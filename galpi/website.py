@@ -41,7 +41,9 @@ def private(root, luna, solar, *, skills=()):
 def private_models(root, bindings, *, skills=()):
     models = Destinations(bindings)
     from .live import configured
-    app = build(root, models, skills=(*skills,*configured(models)))
+    from .sharing import SharedFiles
+    reader = SharedFiles(lambda: app.state.store)
+    app = build(root, models, skills=(*skills,*configured(models),reader))
     models.bind(app.state.store)
     @app.exception_handler(StorageUnavailable)
     async def storage_unavailable(_request, _error):

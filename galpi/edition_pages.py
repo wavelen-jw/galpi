@@ -14,6 +14,7 @@ class Page(BaseModel):
     latest: bool = False
     before: list[int] | None = Field(default=None, min_length=2, max_length=2)
     counts: bool = False
+    hancom: bool = False
 
 
 class Selection(BaseModel):
@@ -49,6 +50,10 @@ def documents(db, owner, ids, *, heads=False, history=False):
                 workspace=row["workspace"], editions=len(group), confirmed=final,
                 position=len(group)-pos, final=bool(row["is_final"]),
                 restored=bool(row["restored_from"]), saved=bool(row["editor"]))
+    if meta and db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
+        for source,team in db.execute("""SELECT d.head,d.team FROM team_docs d JOIN galpi_shares a ON a.doc=d.id
+                WHERE a.owner=? AND d.head IN (SELECT value FROM json_each(?))""",(owner,dump(list(meta)))):
+            meta[source]["sharedTeam"]=team
     rows = db.execute("""SELECT s.id,s.name,s.version,s.approved,s.status,s.warnings,s.created,s.rowid seq
         FROM json_each(?) j CROSS JOIN sources s ON s.id=j.value
         WHERE s.owner=? ORDER BY s.created DESC,s.rowid DESC""",(dump(list(meta)),owner))
@@ -65,6 +70,9 @@ def page(db, owner, req):
     # matching historical row represents the family for a historical search.
     query = """SELECT k.source,k.created,k.seq FROM galpi_file_keys k
         LEFT JOIN galpi_editions e ON e.source=k.source WHERE k.owner=:owner"""
+    if req.hancom:
+        query += """ AND EXISTS (SELECT 1 FROM sources f WHERE f.id=k.source AND f.owner=k.owner
+                    AND (lower(f.name) LIKE '%.hwp' OR lower(f.name) LIKE '%.hwpx'))"""
     if "workspace" in req.model_fields_set:
         query += " AND k.space IS :space"
     if req.before:

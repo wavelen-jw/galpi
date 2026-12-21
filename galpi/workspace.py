@@ -57,6 +57,11 @@ class WorkspaceKey(BaseModel):
     workspace: str = Field(min_length=1, max_length=200)
 
 
+class WorkspaceMove(WorkspaceKey):
+    anchor: str = Field(min_length=1, max_length=200)
+    after: bool = Field(strict=True)
+
+
 class WorkspaceRename(WorkspaceTitle, WorkspaceKey):
     pass
 
@@ -172,6 +177,11 @@ def reference(db, store, owner, turn, ref, home):
     return local
 
 
+def _save_order(db, owner, names):
+    db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+               ("galpi.workspace-order."+owner, json.dumps(names)))
+
+
 def catalog(db, owner):
     titles = dict(db.execute("SELECT name,title FROM galpi_workspaces WHERE owner=?", (owner,)))
     names = db.execute("""SELECT workspace FROM turns WHERE owner=? AND workspace<>''
@@ -181,7 +191,12 @@ def catalog(db, owner):
               UNION SELECT name FROM galpi_workspaces WHERE owner=? ORDER BY 1""",
                        (owner, owner, owner, owner))
     shared = {r[0] for r in db.execute("SELECT workspace FROM galpi_discovery WHERE owner=?", (owner,))}
-    return [dict(name=n, discoverable=n in shared, **({"title":titles[n]} if n in titles else {})) for n, in names]
+    order = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.workspace-order."+owner,)).fetchone()
+    positions = {n:i for i,n in enumerate(json.loads(order[0]))} if order else {}
+    # Keep old and newly discovered workspaces in their original order after ranked entries.
+    ordered = sorted((row[0] for row in names), key=lambda n: positions.get(n, len(positions)))
+    invited={r[0] for r in db.execute("SELECT space FROM galpi_shares WHERE owner=? AND series=''",(owner,))}
+    return [dict(name=n, discoverable=n in shared, **({"shared":True} if n in invited else {}), **({"title":titles[n]} if n in titles else {})) for n in ordered]
 
 
 def require_workspace(db, owner, name):
@@ -225,7 +240,11 @@ def install(app):
             db.execute("INSERT INTO settings VALUES('galpi.links.v1','1')")
     with store.db() as db:
         edition_review.backfill(db)
-    store.index_file = edition_review.index_file
+    from . import sharing
+    def index_file(db,sid,name):
+        edition_review.index_file(db,sid,name)
+        sharing.published(db,sid,store)
+    store.index_file = index_file
     authenticated = Depends(app.state.identity)
     routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
     from . import teams
@@ -386,6 +405,22 @@ def install(app):
             db.execute("INSERT INTO galpi_workspaces VALUES (?,?,?)", (o, name, title))
             return dict(name=name, title=title, discoverable=False)
 
+    @routes.put("/workspaces/order")
+    def move_workspace(change: WorkspaceMove, o: Annotated[str, authenticated]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            entries = {s["name"]:s for s in catalog(db, o)}
+            name, anchor = change.workspace, change.anchor
+            if name not in entries or anchor not in entries:
+                raise HTTPException(404, "workspace_unavailable")
+            if name == anchor:
+                raise HTTPException(422, "invalid_workspace_order")
+            names = list(entries)
+            names.remove(name)
+            names.insert(names.index(anchor) + int(change.after), name)
+            _save_order(db, o, names)
+            return [entries[n] for n in names]
+
     @routes.put("/workspaces")
     def rename_workspace(change: WorkspaceRename, o: Annotated[str, authenticated]):
         # Display names can change without relabeling any historical turn or
@@ -399,6 +434,9 @@ def install(app):
             title, _ = workspace_title(db, o, change.title, existing=name)
             db.execute("""INSERT INTO galpi_workspaces VALUES (?,?,?)
                        ON CONFLICT(owner,name) DO UPDATE SET title=excluded.title""", (o, name, title))
+            link = sharing.lookup(db,o,name)
+            if link:
+                db.execute("UPDATE teams SET title=? WHERE id=?", (title,link["team"]))
             return next(s for s in catalog(db, o) if s["name"] == name)
 
     @routes.delete("/workspaces")
@@ -409,12 +447,13 @@ def install(app):
             require_workspace(db, o, name)
             if not name:
                 raise HTTPException(422, "invalid_workspace_title")
-            if (db.execute("SELECT 1 FROM turns WHERE owner=? AND workspace=? LIMIT 1", (o,name)).fetchone()
+            if (sharing.lookup(db,o,name) or db.execute("SELECT 1 FROM turns WHERE owner=? AND workspace=? LIMIT 1", (o,name)).fetchone()
                 or db.execute("SELECT 1 FROM memories WHERE owner=? AND scope=? LIMIT 1", (o,name)).fetchone()
                 or db.execute("""SELECT 1 FROM galpi_work_files f JOIN sources s ON s.id=f.source
                              WHERE s.owner=? AND f.workspace=? LIMIT 1""", (o,name)).fetchone()
                 or any(getattr(r,"_scope",())[:2] == (o,name) for r in getattr(store,"live_sources",()))):
                 raise HTTPException(409, "workspace_not_empty")
+            _save_order(db, o, [s["name"] for s in catalog(db, o) if s["name"] != name])
             db.execute("DELETE FROM galpi_workspaces WHERE owner=? AND name=?", (o,name))
             db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?", (o,name))
             return {"ok":True}
@@ -480,10 +519,13 @@ def install(app):
                     # Moving a single version must not later join a second family
                     # (or carry two final markers) when a file moves back.
                     rows = editions.family(db,o,sid)
+                    sharing.guard(db,[r["id"] for r in rows])
                     editions.reassign(db,[r for r in rows if r["id"] in ids],editions.uid("G"))
                 for source in ids:
                     db.execute("DELETE FROM galpi_work_files WHERE source=?", (source,))
                     connect(db, source, target)
+                if sharing.lookup(db,o,target):
+                    sharing.attach(db,o,editions.family(db,o,sid)[0],sharing.lookup(db,o,target)["team"])
                 # Revoke even a pending edition if already visible in a visiting
                 # model's branch. The owner's originals are not modified.
                 if len(ids)>1 or row[0] or db.execute("""SELECT 1 FROM turns t,json_each(t.attachments) a

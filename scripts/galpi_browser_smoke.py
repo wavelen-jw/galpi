@@ -59,6 +59,7 @@ def check_versions(page,library,visits):
     expect(doc).to_have_count(1)
     assert not [(m,u) for m,u in visits[start:] if m=="GET" and u.endswith(("/files","/memories","/me","/versions"))]
     doc.locator("summary").click()
+    btn(doc,"버전 관리").click()
     btn(doc,"확정본 지정").click()
     expect(doc.locator(".version-final")).to_be_visible()
     picker.set_input_files(sample(after,500))
@@ -92,13 +93,17 @@ def check_versions(page,library,visits):
     btn(doc,"비교 닫기").click()
     doc.locator(".version-list summary").click()
     page.once("dialog",lambda dialog:dialog.accept())
+    btn(doc.locator(".version-list"),"버전 관리").click()
     btn(doc,"이 버전으로 복원").click()
     expect(btn(doc,"버전 3개")).to_be_visible()
     doc.locator("summary").click()
+    btn(doc,"파일 정보").click()
     expect(doc.locator(".file-inspector")).to_contain_text("이전 버전 복원")
+    btn(doc,"버전 관리").click()
     doc.get_by_label("새 버전 파일",exact=True).set_input_files(sample("도서관 운영계획 최종.txt",600))
     expect(btn(doc,"버전 4개")).to_be_visible()
     doc.locator("summary").click()
+    btn(doc,"버전 관리").click()
     page.once("dialog",lambda dialog:dialog.accept())
     btn(doc,"따로 분리").click()
     expect(doc).to_have_count(2)
@@ -163,8 +168,6 @@ def check_delivery(page, model, directory):
         assert name.removesuffix(".hwpx")==title, name
         btn(dialog,"저장").click()
         expect(status).to_contain_text("v1 저장됨")
-        if not status.locator(".receive").is_visible():
-            btn(page,"문서 작업").click()
         with page.expect_download() as download:
             btn(page,"한글 파일 받기").click()
         out=directory/(title+".hwpx")
@@ -182,7 +185,6 @@ def check_delivery(page, model, directory):
             assert any("정정본 수치" in "".join(c.itertext()) and c.get("charPrIDRef") in bold for c in root.iterfind(".//{*}run"))
         page.screenshot(path=directory/(title+".png"))
         print("PASS",name,len(cells),"cells",flush=True)
-        btn(page,"문서 작업").click()
         btn(page,"문서 닫기").click()
         expect(page.locator("iframe:visible")).to_have_count(0)
     page.context.unroute_all(behavior="wait")
@@ -200,9 +202,14 @@ def check_original(page, model, directory):
         msg.fill(text)
         btn(page,"전송").click()
 
+    def open_library():
+        if btn(page,"불러오기").is_visible():
+            btn(page,"불러오기").click()
+        else:
+            page.frame_locator("iframe:visible").locator("#host-open-button").click()
+        page.get_by_role("dialog",name="불러오기").get_by_text("업무공간에서",exact=True).click()
+
     def receive(name):
-        if not status.locator(".receive").is_visible():
-            btn(page,"문서 작업").click()
         with page.expect_download() as download:
             btn(page,"한글 파일 받기").click()
         download.value.save_as(directory/name)
@@ -214,7 +221,6 @@ def check_original(page, model, directory):
         return [(i.text,i.attrib) for i in root.iter() if i.tag.endswith(("}t","}run","}p","}cellSpan","}cellAddr"))]
 
     def close():
-        btn(page,"문서 작업").click()
         btn(page,"문서 닫기").click()
         expect(page.locator("iframe:visible")).to_have_count(0)
 
@@ -235,6 +241,7 @@ def check_original(page, model, directory):
     expect(row.locator(".file-attach span")).to_be_visible()
     entry=page.locator("#library .file-entry").filter(has_text="독서회").first
     entry.locator(".file-options summary").first.click()
+    btn(entry,"버전 관리").click()
     btn(entry,"확정본 지정").click()
     expect(entry.locator(".version-final")).to_be_visible()
     row.locator(".file-attach").click()
@@ -279,13 +286,11 @@ def check_original(page, model, directory):
     btn(page,"선택 부분에 적용").click()
     expect(page.get_by_text("적용됨",exact=True)).to_be_visible()
     for command,label in (("실행 취소","실행 취소됨"),("다시 실행","다시 적용됨")):
-        btn(page,"문서 작업").click()
         btn(page,command).click()
         expect(page.get_by_text(label,exact=True)).to_be_visible()
     print("PASS named paragraph only, cancelled proposal re-opened, undo and redo",flush=True)
     expect(status).to_contain_text("저장 전 · 마지막 저장본 v1")
-    btn(page,"문서 작업").click()
-    btn(page,"업무공간에서 열기").click()
+    open_library()
     picker=page.get_by_role("dialog",name="업무공간에서 열기")
     expect(picker.locator(".doc-line")).to_have_count(1)
     expect(btn(picker,"저장본 v1 다시 열기")).to_be_visible()
@@ -309,8 +314,7 @@ def check_original(page, model, directory):
     btn(page,"온편집 열기").click()
     expect(page.get_by_text("수정할 부분을 다시 선택하세요.",exact=False)).to_have_count(0)
     receive("saved.hwpx")
-    btn(page,"문서 작업").click()
-    btn(page,"업무공간에서 열기").click()
+    open_library()
     btn(picker,"저장본 v2 다시 열기").click()
     expect(picker).to_have_count(0)
     expect(status).to_contain_text("v2 저장됨")
@@ -361,22 +365,18 @@ def check_original(page, model, directory):
     expect(library).to_be_hidden()
     btn(page,"온편집 열기").click()
     expect(btn(page,"저장")).to_be_enabled(timeout=25000)
-    btn(page,"문서 작업").click()
-    btn(page,"업무공간에서 열기").click()
+    open_library()
     picker.locator(".doc-line").filter(has_text="독서회").filter(has_text="v2").first.click()
     expect(btn(page,"승인하고 열기").or_(status.filter(has_text="v2 저장됨"))).to_be_visible()
     if btn(page,"승인하고 열기").is_visible():
         btn(page,"승인하고 열기").click()
     expect(status).to_contain_text("v2 저장됨")
-    btn(page,"문서 작업").click()
-    btn(page,"문단 찾기").click()
-    find=page.get_by_role("dialog",name="수정할 문단 선택")
-    btn(find,"표 안의 문단").click()
-    row=find.locator("button.doc-line").filter(has_text="사서팀")
-    expect(row).to_contain_text("표 1 · 2행 1열")
-    page.screenshot(path=directory/"paragraph.png")
-    btn(find,"본문").click()
-    find.locator("button.doc-line").filter(has_text="모집 정원").click()
+    frame=page.frame_locator("iframe:visible")
+    expect(frame.locator("#pages svg text").filter(has_text="사서팀").first).to_be_visible()
+    frame.locator("#pages svg text").filter(has_text="40명").first.click(force=True)
+    page.keyboard.press("Home")
+    page.keyboard.press("Shift+End")
+    btn(page,"선택한 글로 대화").click()
     expect(page.locator(".doc-selection")).to_contain_text("40명")
     request("정원만 48명으로 수정해줘","모집 정원은 48명입니다.")
     btn(page.get_by_role("dialog",name="선택한 부분 수정"),"취소").click()
@@ -393,7 +393,7 @@ def check_original(page, model, directory):
     expect(btn(page,"선택 부분에 적용")).to_have_count(0)
     receive("manual.hwpx")
     assert "manual" in str(inspect("manual.hwpx")) and "48명" not in str(inspect("manual.hwpx"))
-    print("PASS table position, pinned original, manual change invalidates cancelled edit, request retained",flush=True)
+    print("PASS table text, selected original, manual change invalidates cancelled edit, request retained",flush=True)
     page.context.close()
 
 
@@ -668,7 +668,6 @@ def run(root, browser):
         btn(dialog,"저장").click()
         expect(dialog).to_have_count(0)
         expect(p.locator(".editor-status")).to_contain_text("독립 사본.hwpx")
-        btn(p,"문서 작업").click()
         btn(p,"문서 닫기").click()
         expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready","true",timeout=60000)
         print("PASS private preload, no idle chat, reuse, blank editor and persistent sidebar",flush=True)
@@ -696,7 +695,6 @@ def run(root, browser):
         bridge.resume(site.models)
         restored = active_session()
         assert active_id == restored.sid and restored is not active
-        btn(p,"작업본과 대화").click()
         expect(p.locator(".doc-selection strong")).to_contain_text("작업본 연결")
         btn(p,"문서 연결 해제").click()
         p.set_viewport_size({"width":1363,"height":936})
@@ -739,7 +737,6 @@ def run(root, browser):
         btn(p, "선택 부분에 적용").click()
         expect(p.get_by_text("적용됨",exact=True)).to_be_visible()
         for command,label in (("실행 취소","실행 취소됨"),("다시 실행","다시 적용됨")):
-            btn(p,"문서 작업").click()
             btn(p,command).click()
             expect(p.get_by_text(label,exact=True)).to_be_visible()
             expect(p.get_by_text("수정할 부분을 다시 선택하세요.",exact=False)).to_have_count(0)
@@ -750,8 +747,6 @@ def run(root, browser):
         save_doc(p)
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         check_view("saved")
-        if not p.locator(".editor-status .receive").is_visible():
-            btn(p,"문서 작업").click()
         with p.expect_download():
             btn(p,"한글 파일 받기").click()
         expect(p.locator(".editor-status")).to_contain_text("저장된")
@@ -761,7 +756,6 @@ def run(root, browser):
         print("browser timing ms (recorded provider)",measures,flush=True)
         p.set_viewport_size({"width":1440,"height":900})
         print("PASS working-copy chat and save after editor session handoff",flush=True)
-        btn(p, "문서 작업").click()
         btn(p, "문서 닫기").click()
         expect(p.locator("iframe:visible")).to_have_count(0)
         watch_document_previews(p)
@@ -772,7 +766,6 @@ def run(root, browser):
         text = "".join(glyphs.all_text_contents())
         assert "토요일 두 시 책방 모임" in text and "금요일까지" in text
         print("PASS direct document opening, dirty protection, selection edit, save and reopen", flush=True)
-        btn(p, "문서 작업").click()
         btn(p, "문서 닫기").click()
         expect(p.locator("iframe:visible")).to_have_count(0)
         before_library = len(visits)
@@ -799,6 +792,7 @@ def run(root, browser):
         details = library.locator(".file-entry summary.icon-btn").first
         details.click()
         expect(library.locator(".file-inspector").first).to_be_visible()
+        btn(library,"파일 정보").first.click()
         expect(library.locator(".account-index").first).to_contain_text("개 구간")
         expect(library.locator(".account-index").first).to_contain_text("현재 대화에서 필요할 때 검색할 수 있습니다.")
         expect(btn(library,"자동 참조 허용")).to_have_count(0)
@@ -1042,7 +1036,7 @@ def run(root, browser):
                 db.execute("DELETE FROM editor_transient WHERE sid=?", (lost.sid,))
         else:
             bridge.sessions.pop(lost.sid)
-        btn(p,"작업본과 대화").click()
+        btn(p,"한글 파일 받기").click()
         expect(p.locator(".editor-status")).to_contain_text("편집 연결이 종료됐습니다")
         btn(p,"대화로 돌아가기").click()
         pending = p.locator(".doc-card").filter(has_text="임시본 이어서 편집").last
@@ -1103,8 +1097,7 @@ def run(root, browser):
         expect(denied.locator("iframe")).to_be_visible()
         save_doc(denied,"모바일 저장 파일")
         expect(denied.locator(".editor-status")).to_contain_text("저장했습니다")
-        expect(denied.locator(".editor-status .receive")).to_be_hidden()
-        btn(denied, "문서 작업").click()
+        expect(denied.locator(".editor-status .receive")).to_be_visible()
         with denied.expect_download():
             btn(denied, "한글 파일 받기").click()
         expect(denied.locator(".editor-status")).to_contain_text("v1 저장됨")
@@ -1200,7 +1193,6 @@ def run(root, browser):
         save_doc(p,"보도자료 직접 열기")
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         print("PASS press-release template opens and saves directly without either preview",flush=True)
-        btn(p,"문서 작업").click()
         btn(p,"문서 닫기").click()
         p.locator("#chat-sidebar .new-chat").click()
         combo.select_option("luna")
@@ -1268,7 +1260,8 @@ def run(root, browser):
         expect(file).to_have_count(0)
         second.click()
         expect(file).to_be_visible()
-        btn(library,"업무공간 이름 변경").click()
+        btn(library,"검토 공간 옵션").click()
+        btn(library,"이름 변경").click()
         library.get_by_label("업무공간 이름",exact=True).fill("새 검토 공간")
         btn(library,"저장").click()
         expect(library.get_by_role("heading",name="새 검토 공간",exact=True)).to_be_visible()
@@ -1277,6 +1270,7 @@ def run(root, browser):
         p.set_viewport_size({"width":390,"height":844})
         assert library.evaluate("el => el.scrollWidth <= el.clientWidth")
         file.locator("summary").click()
+        btn(file,"이동").click()
         file.get_by_label("업무공간시험.txt 업무공간 이동",exact=True).select_option("")
         expect(file).to_have_count(0)
         library.locator(".workspace-folder").filter(has_text="기본 업무공간").click()
@@ -1298,7 +1292,8 @@ def run(root, browser):
         print("PASS 44 uploads without account reload, 40 document cursor, history and compare on demand",flush=True)
         first.click()
         p.once("dialog",lambda dialog:dialog.accept())
-        btn(library,"업무공간 삭제").click()
+        btn(library,"업무공간 시험 옵션").click()
+        btn(library,"삭제").click()
         expect(first).to_have_count(0)
         p.keyboard.press("Escape")
         expect(library).to_have_count(0)

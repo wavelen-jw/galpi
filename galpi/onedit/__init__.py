@@ -234,6 +234,7 @@ class Bridge(Policy):
                   and digest(data)==sha(d['sha256']) and data.startswith(b'PK\x03\x04'),
                   'editor_export',422)
             check(not s.receipt,'editor_save_pending',409)
+            editor_id=s.current['documentId']
             doc=s.active.copy()
             name=doc['name']
             if 'fileName' in d:
@@ -284,6 +285,9 @@ class Bridge(Policy):
             if isinstance(owner, Member):
                 group,origin=series(db,None if independent else doc['base'])
                 db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,group or sid,origin))
+                if not group and not independent and editor_id.startswith("T"):
+                    db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
+                               ("galpi.editor.id." + sid, editor_id))
                 from ..shared import inherit
                 inherit(db,owner,sid,(s.source,doc.get("turn")))
             if getattr(self.store, "workspace_links", False):

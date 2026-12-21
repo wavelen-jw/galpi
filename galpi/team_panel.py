@@ -20,6 +20,9 @@ from .web_access import identify
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 RICH_APP = "07f286e93baa8fdd7d054dfb26e28f7d0866b66c35303184e11a8fa6d0e5e231"
+DEV_210 = "9620bb9c55a7b7f47c785be1d11da6ff66fe07f44d62a601d312f39183ce4928"
+DEV_209 = "dd0fe09b285e8605a09c10be31fe6894d9b098174c08387b400a4073ace4cba8"
+DEV_207 = "3711090968af7a9f098d5b20a446a34876bcdaaab0fcb47c9304f1e35fd3baa5"
 DEV_205 = "b5b3a9100a33c86be44c6431d8b220435020da9f0fcd15c7bd14d5642fcacec1"
 DEV_204 = "0cb9e91de4b7f2d42a437d7b06d55749a17d538ec5ac29dfc3fcbba75afbcd1a"
 PUBLIC_202 = "d6f99806dfde3ff95b55c0c1f1046f8e40e4d47c0b6db1a353b1bfe67a1b308b"
@@ -40,6 +43,12 @@ KITS: dict[tuple[str, str], tuple[str, int]] = {
         "a1b22f39019847ede12830d64e9e3b328621738504ae3744a191a462cd98f5aa",
         "ed669a0bde040cdd3ddf6ac8e43b5269163ecad5cb88478731c5749a94b17963",
     ): ("d8e9a12bf0262b6fd221a941329d4c0037350d8c9b451f31552893bad208f2a0", 1),
+    (DEV_210, "280d0dac8ad45de3bafd55053d8e410c73662734cddb9a2e446f061446aaf0e8"): ("ab54a6cfc1ff79d2550175865965e04e95de32645873b462e8890bcf56b67ae0", 3),
+    (DEV_209, "54edeeced4aad180e11df4a6cf2b22266d517c6d5045041fa2d29dfc0f733416"): ("ab54a6cfc1ff79d2550175865965e04e95de32645873b462e8890bcf56b67ae0", 3),
+    (
+        DEV_207,
+        "b690df6372c5a61a29d8d9b8a80ade7ef79bd973b964e06e22fa27e4618c3a38",
+    ): ("0bc3beecb543df8a9784cd043a816ed874cdcee16fe044bca7a5884177f3959f", 3),
     (
         DEV_205,
         "22afa81aed5876632a95d85b15b58f1fd472bb4bff7e2a8411ea7d06e12113fa",
@@ -163,7 +172,7 @@ class Panel(Link):
         if not pin or Path("dist/onedit-live.sha256").read_text().strip() != pin[0]:
             raise ValueError("link_panel_kit_mismatch")
         app = state["pin"]["app"]
-        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4", DEV_205: "2.0.5"}
+        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4", DEV_205: "2.0.5", DEV_207: "2.0.7", DEV_209: "2.0.9", DEV_210: "2.0.10"}
         self.rich = app in (RICH_APP, PUBLIC_180) or app in versions
         app_stamp = Path("dist/onedit-live.app")
         if (self.rich or app_stamp.exists()) and app_stamp.read_text().strip() != state[
@@ -178,16 +187,19 @@ class Panel(Link):
             != version
         ):
             raise ValueError("link_personal_editor_mismatch")
+        self.host_open = app in (DEV_209, DEV_210)
         self.phase = pin[1]
         super().__init__(site, state["port"], state["token"])
-        if app == DEV_205:
+        if app in (DEV_205, DEV_207, DEV_209, DEV_210):
             self.bundle_prefix = f"assets/{app}-"
         self.panel = {
             "origin": self.config.editor,
             "phase": self.phase,
+            **({"hostOpen": True} if self.host_open else {}),
             "rich": self.rich,
             "extended": self.extended,
-            **({"liveSync": True} if app == DEV_205 else {}),
+            **({"handoff": True} if app in (DEV_207, DEV_209, DEV_210) else {}),
+            **({"liveSync": True} if app in (DEV_205, DEV_207, DEV_209, DEV_210) else {}),
         }
         with self.store.db() as db:
             db.executescript(SCHEMA)
@@ -260,6 +272,26 @@ class Panel(Link):
             return {"status": "unknown"}
         return result
 
+    async def handoff(self, team, doc, user, login, sid, base):
+        require(self.panel.get("handoff"), 409)
+
+        def validate(db):
+            row = active(db, sid, user)
+            require(row["login"] == login and row["team"] == team and row["doc"] == doc, 403)
+            require(document(db, team, doc)["head"] == base, 409)
+            return row
+
+        with self.store.db() as db:
+            row = validate(db)
+            sha = source_row(db, doc, row["base"])["hash"]
+        state = position((await self.rpc(row, "status")).json(), row["room"], sha)
+        with self.store.db() as db:
+            fresh = validate(db)
+            require(all(fresh[k] == row[k] for k in ("seat", "role", "room", "base")), 409)
+            require(all(fresh[k] == state[k] for k in ("generation", "edition")), 409)
+        return dict(room=row["room"], role="editor" if row["role"] in EDIT else "viewer",
+                    version=base, original=row["base"] == base, **state)
+
     async def command(self, team, doc, user, login, action, data):
         try:
             sid = identifier(data["sessionId"])
@@ -268,6 +300,8 @@ class Panel(Link):
                     team, doc, user, login, sid, identifier(data["base"])
                 )
             if action == "checkpoint":
+                if data.get("handoff") is True:
+                    return await self.handoff(team, doc, user, login, sid, identifier(data["base"]))
                 # Peers may observe only a completed Galpi save for this admission.
                 with self.store.db() as db:
                     row = active(db, sid, user)

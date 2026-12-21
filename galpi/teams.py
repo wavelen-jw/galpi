@@ -11,12 +11,12 @@ from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .web_access import identify
-from . import edition_review, shared
+from . import edition_review, shared, sharing
 from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
 
-SCHEMA = """
+SCHEMA = sharing.SCHEMA + """
 CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY,title TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS team_members(
  team TEXT, account TEXT, role TEXT NOT NULL, joined INTEGER NOT NULL, grant_id TEXT UNIQUE,
@@ -166,6 +166,14 @@ def save(
     """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
     key = doc or uid("T")
     fingerprint = digest(data)
+    with store.db() as db:
+        link = sharing.binding(db, team)
+        if link:
+            require(doc and link["doc"] == doc, 409)
+            canonical = document(db,team,doc)["name"]
+            require(Path(canonical).suffix.lower()==Path(name).suffix.lower(),422)
+            name = canonical
+    owner = link["owner"] if link else "@team-" + team
 
     class Reused(Exception):
         pass
@@ -174,6 +182,8 @@ def save(
         member(
             db, team, account, ("owner",) if restored or recovery else ("owner", "edit")
         )
+        current = sharing.binding(db, team)
+        require(bool(current) == bool(link), 409)
         if personal:
             require(
                 db.execute(
@@ -191,6 +201,17 @@ def save(
             if existing:
                 raise Reused(existing[0])
         check_base(db, team, doc, base, name, room)
+        if link:
+            from . import editions, workspace
+            require(current["doc"] == doc,409)
+            history = editions.family(db,owner,base)
+            require(history[0]["id"] == base and history[0]["workspace"] == link["space"],409)
+            editions.guard_drafts(db,owner,[base])
+            db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,link["series"],history[0]["origin"] or ""))
+            workspace.connect(db,sid,link["space"])
+            sharing.clear_ai(db,store,base)
+            if restored:
+                db.execute("INSERT INTO galpi_edition_marks(source,restored_from) VALUES(?,?)",(sid,restored))
         if doc:
             prev = source_row(db, doc, base)
             if prev["hash"] == fingerprint and not room:
@@ -210,7 +231,7 @@ def save(
     try:
         sid = ingest(
             store,
-            "@team-" + team,
+            owner,
             name,
             data,
             reserve_version=reserve,
@@ -237,6 +258,40 @@ def install(app, routes):
 
     user_auth = Depends(account)
 
+    @routes.post("/teams/bind")
+    def bind(user: Annotated[str, user_auth], change: sharing.Bind):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return {"team": sharing.bind(db, "@account-" + user, change)}
+
+    @routes.delete("/teams/{team}/binding")
+    def end_share(team: str,user: Annotated[str,user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db,team,user,("owner",))
+            link=sharing.binding(db,team)
+            require(link)
+            sharing.end(db,store,link)
+        return {}
+
+    @routes.put("/teams/{team}/ai")
+    def share_ai(team: str, change: sharing.Use, o: Annotated[str, auth]):
+        user=account(o)
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            m=member(db,team,user)
+            link=sharing.binding(db,team)
+            require(link and link["doc"] and document(db,team,link["doc"])["head"]==change.source,409)
+            if change.enabled:
+                require(source_row(db,link["doc"],change.source)["approved"],409)
+                require(not db.execute("""SELECT 1 FROM galpi_originals WHERE record=?
+                    UNION ALL SELECT 1 FROM galpi_live_use WHERE record=?""",(change.source,change.source)).fetchone(),403)
+                db.execute("INSERT OR IGNORE INTO galpi_share_ai VALUES(?,?,?,?)",
+                           (m["grant_id"],change.source,sharing.destination(o),uid()))
+            else:
+                sharing.clear_ai(db,store,change.source,None if m["role"]=="owner" else m["grant_id"])
+        return {}
+
     @routes.get("/teams")
     def teams(user: Annotated[str, user_auth]):
         with store.db() as db:
@@ -244,9 +299,13 @@ def install(app, routes):
                 dict(r)
                 for r in db.execute(
                     """SELECT t.id,t.title,m.role,m.joined,m.grant_id AS grantId,
+                 CASE WHEN b.doc IS NOT NULL THEN 'file' WHEN b.team IS NOT NULL THEN 'workspace' END AS kind,
+                 pm.team AS parent, b.doc,
                  coalesce(nullif(a.display_name,''),a.email) AS creator FROM teams t
                  JOIN team_members m ON m.team=t.id JOIN team_members creator ON creator.team=t.id
                  JOIN galpi_accounts a ON creator.account=a.workspace
+                 LEFT JOIN galpi_shares b ON b.team=t.id
+                 LEFT JOIN team_members pm ON pm.team=b.parent AND pm.account=m.account AND pm.joined=1
                  WHERE m.account=? AND creator.role='owner' ORDER BY t.rowid DESC""",
                     (user,),
                 )
@@ -267,6 +326,7 @@ def install(app, routes):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             member(db, team, user, ("owner",))
+            require(not sharing.binding(db,team),409)
             db.execute("UPDATE teams SET title=? WHERE id=?", (change.title, team))
         return {}
 
@@ -302,6 +362,10 @@ def install(app, routes):
                 "SELECT * FROM team_members WHERE team=? AND grant_id=?", (team, grant)
             ).fetchone()
             require(target and target["role"] != "owner")
+            binding = sharing.binding(db,team)
+            require(not binding or change.action != "transfer",409)
+            require(not db.execute("SELECT 1 FROM galpi_inherited WHERE team=? AND account=?",
+                                   (team,target["account"])).fetchone(),409)
             if change.action == "accept":
                 require(target["account"] == user and not target["joined"], 403)
                 db.execute(
@@ -338,6 +402,13 @@ def install(app, routes):
                         "UPDATE team_members SET role=?,grant_id=? WHERE grant_id=?",
                         (change.action, replacement, grant),
                     )
+            if binding and not binding["doc"]:
+                revoked.extend(sharing.propagate(db,team,target["account"]))
+            if binding and target["joined"]:
+                db.execute("DELETE FROM galpi_share_ai WHERE grant_id=?",(grant,))
+                if db.execute("SELECT 1 FROM galpi_live_use WHERE owner=? AND connection LIKE 'share:%' LIMIT 1",
+                              ("@account-"+target["account"],)).fetchone():
+                    store.invalidate(db,"@account-"+target["account"])
         # The local grant and all transport tickets are gone before any network I/O.
         if revoked and link is not None:
             results = await asyncio.gather(*(link.revoke(row) for row in revoked))
@@ -367,10 +438,11 @@ def install(app, routes):
         with store.db() as db:
             db.execute("BEGIN")
             if q.strip():
-                for team, in db.execute(
-                    "SELECT team FROM team_members WHERE account=? AND joined=1", (user,)
+                for owner, in db.execute(
+                    """SELECT DISTINCT coalesce(b.owner,'@team-' || m.team) FROM team_members m
+                    LEFT JOIN galpi_shares b ON b.team=m.team WHERE m.account=? AND m.joined=1""", (user,)
                 ).fetchall():
-                    matches.extend(shared._matching_files(db, "@team-" + team, q) or ())
+                    matches.extend(shared._matching_files(db, owner, q) or ())
             if not matches:
                 return dict(items=[], more=False)
             rows = db.execute(
@@ -397,12 +469,13 @@ def install(app, routes):
     @routes.get("/teams/{team}")
     def library(
         team: str,
-        user: Annotated[str, user_auth],
+        o: Annotated[str, auth],
         q: str = "",
         offset: int = 0,
         focus: str = "",
         roster: bool = False,
     ):
+        user=account(o)
         with store.db() as db:
             db.execute("BEGIN")
             current = member(db, team, user)
@@ -412,6 +485,8 @@ def install(app, routes):
                 dict(r)
                 for r in db.execute(
                     """SELECT m.grant_id AS grantId,m.role,m.joined,
+                       (SELECT count(*) FROM galpi_inherited i WHERE i.team=m.team AND i.account=m.account) AS inherited,
+                       (SELECT i.direct FROM galpi_inherited i WHERE i.team=m.team AND i.account=m.account) AS direct,
                        coalesce(nullif(a.display_name,''),a.email) AS name,
                        CASE WHEN ?='owner' THEN a.email END AS email
                        FROM team_members m JOIN galpi_accounts a ON a.workspace=m.account
@@ -421,13 +496,14 @@ def install(app, routes):
             ]
             if roster:
                 return dict(members=members, role=current["role"])
+            link = sharing.binding(db,team)
             matches = (
-                shared._matching_files(db, "@team-" + team, q) if q.strip() else None
+                shared._matching_files(db, link["owner"] if link else "@team-" + team, q) if q.strip() else None
             )
             docs = [
                 dict(r)
                 for r in db.execute(
-                    """SELECT d.id,d.name,d.head,d.final,v.number,
+                    """SELECT d.id,d.name,d.head,d.final,v.number,s.approved,
                 f.number AS confirmed,s.created,s.status,r.opened,r.reservation AS generation,
                 (SELECT count(*) FROM team_notes n WHERE n.doc=d.id AND NOT n.done) AS notes
                 FROM team_docs d JOIN sources s ON s.id=d.head JOIN team_versions v ON v.source=d.head
@@ -445,6 +521,7 @@ def install(app, routes):
             ]
             return dict(
                 members=members,
+                aiEnabled=bool(link and docs and sharing.permission(db,team,docs[0]["head"],o)),
                 docs=docs[:50],
                 more=len(docs) > 50,
                 role=current["role"],
@@ -622,6 +699,15 @@ def install(app, routes):
             require(d["head"] == change.base and d["final"] == change.final, 409)
             row = source_row(db, doc, change.source)
             if change.action == "confirm":
+                link = sharing.binding(db,team)
+                if link:
+                    from . import editions
+                    for item in editions.family(db,link["owner"],change.source):
+                        if item["is_final"]:
+                            db.execute("UPDATE galpi_edition_marks SET is_final=0 WHERE source=?",(item["id"],))
+                    if change.source != change.final:
+                        db.execute("""INSERT INTO galpi_edition_marks(source,is_final) VALUES(?,1)
+                            ON CONFLICT(source) DO UPDATE SET is_final=1""",(change.source,))
                 db.execute(
                     "UPDATE team_docs SET final=? WHERE id=?",
                     (change.source if change.source != change.final else None, doc),

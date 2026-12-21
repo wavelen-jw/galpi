@@ -1,0 +1,209 @@
+from tests.galpi.test_accounts import (
+    browsers,
+    register,
+    site,
+    EMAIL,
+    SECOND,
+    LUNA,
+    SOLAR,
+)
+from galpi.sharing import SharedFiles
+from galpi.skills import Scope
+
+API = LUNA + "/teams"
+
+
+def upload(c, name, text, folder=""):
+    r = c.post(
+        LUNA + "/files",
+        params={"workspace": folder},
+        headers={"x-filename": name},
+        content=text.encode(),
+    )
+    assert r.is_success, r.text
+    return r.json()["id"]
+
+
+def invite(a, b, path, role):
+    assert a.post(path + "/members", json={"email": SECOND, "role": role}).is_success
+    target = next(t for t in b.get(API).json() if not t["joined"])
+    assert b.get(path).status_code == 404
+    grant = path + "/members/" + target["grantId"]
+    assert b.put(grant, json={"action": "accept"}).is_success
+    return grant
+
+
+def test_share_and_inherit(browsers, site):
+    a, b = browsers(), browsers()
+    register(a, EMAIL)
+    register(b, SECOND)
+    folder = a.post(LUNA + "/workspaces", json={"title": "기획"}).json()["name"]
+    old = upload(a, "plan.txt", "original", folder)
+    sid = upload(a, "plan.txt", "revision", folder)
+    other = upload(a, "private.txt", "other", folder)
+    assert a.post(API + "/bind", json={"source": old}).status_code == 409
+    assert b.post(API + "/bind", json={"source": sid}).status_code == 404
+    path = API + "/" + a.post(API + "/bind", json={"source": sid}).json()["team"]
+    invite(a, b, path, "view")
+    doc = b.get(path).json()["docs"][0]
+    assert doc["head"] == sid
+    url = path + "/docs/" + doc["id"]
+    for protected in (old, other):
+        assert b.get(url + "/" + protected + "/download").status_code == 404
+    assert b.get(url + "/" + sid + "/download").content == b"revision"
+    assert b.get(API + "/search?q=other").json()["items"] == []
+    assert b.get(API + "/search?q=revision").json()["items"][0]["source"] == sid
+    parent = (
+        API + "/" + a.post(API + "/bind", json={"workspace": folder}).json()["team"]
+    )
+    grant = invite(a, b, parent, "edit")
+    assert b.get(path).json()["role"] == "edit"
+    upload(a, "later.txt", "later", folder)
+    assert len([t for t in b.get(API).json() if t["parent"]]) == 3
+    assert a.put(grant, json={"action": "remove"}).is_success
+    assert b.get(path).json()["role"] == "view"
+    assert len(b.get(API).json()) == 1
+    assert a.delete(LUNA + "/files/" + sid).status_code == 409
+    assert a.get(LUNA + "/files/" + old + "/download").content == b"original"
+
+
+def test_search_dual_optin(browsers, site):
+    a, b = browsers(), browsers()
+    register(a)
+    register(b, SECOND)
+    sid = upload(a, "notes.txt", "approved passage")
+    path = API + "/" + a.post(API + "/bind", json={"source": sid}).json()["team"]
+    grant = invite(a, b, path, "edit")
+    reader = SharedFiles(lambda: site.web.work.state.store)
+    owner = "@account-" + b.headers["X-Galpi-Workspace"]
+    scope = Scope(owner, "", site.models[0].key.rsplit("/", 1)[0], 0, True, True)
+    data = dict(source=sid, enabled=True)
+    assert b.put(path + "/ai", json=data).is_success
+    assert not reader.enabled(scope)
+    assert a.put(path + "/ai", json=data).is_success
+    (key,) = reader.search(scope, "approved")
+    assert reader.read(scope, key).body == "approved passage"
+    assert not reader.enabled(
+        Scope(owner, "", site.models[1].key.rsplit("/", 1)[0], 0, True, True)
+    )
+    from tests.galpi.test_account_continuity import say, _thread, action, result
+
+    model = site.models[0]
+    model.replies = [
+        action(
+            "search_in",
+            "find",
+            collection="shared_files",
+            source=None,
+            query="approved",
+        ),
+        "ok [S1]",
+    ]
+    turn = say(b, _thread(b, LUNA), "luna", "공유받은 문서 approved 검색")
+    assert "approved passage" in str(result(model, "find"))
+    ref = LUNA + "/turns/" + turn + "/references/1"
+    assert b.get(ref).json()["excerpt"] == "approved passage"
+    assert a.put(path + "/ai", json=dict(source=sid, enabled=False)).is_success
+    assert b.get(ref).status_code in (403, 404)
+    assert reader.read(scope, key) is None
+    for c in (a, b):
+        assert c.put(path + "/ai", json=data).is_success
+    assert a.put(grant, json={"action": "remove"}).is_success
+    assert not reader.enabled(scope)
+    assert b.get(path).status_code == 404
+
+
+def test_single_file_does_not_capture_namesakes_or_reopen_old_reviews(browsers):
+    a, b = browsers(), browsers()
+    register(a)
+    register(b, SECOND)
+    sid = upload(a, "report.txt", "first")
+    path = API + "/" + a.post(API + "/bind", json={"source": sid}).json()["team"]
+    grant = invite(a, b, path, "edit")
+    assert a.delete(path + "/binding").status_code == 409
+    duplicate = upload(a, "report.txt", "private")
+    assert b.get(path).json()["docs"][0]["head"] == sid
+    assert b.get(API + "/search?q=private").json()["items"] == []
+    doc = b.get(path).json()["docs"][0]["id"]
+    request = dict(
+        params={"doc": doc, "base": sid},
+        headers={"x-filename": "report.txt"},
+        content=b"revision",
+    )
+    v = b.post(path + "/upload", **request).json()["source"]
+    assert b.post(path + "/upload", **request).status_code == 409
+    assert a.get(LUNA + "/files/" + v + "/download").content == b"revision"
+    assert a.put(grant, json={"action": "remove"}).is_success
+    assert a.delete(path + "/binding").is_success
+    for key, expected in [(sid, b"first"), (duplicate, b"private"), (v, b"revision")]:
+        assert a.get(LUNA + "/files/" + key + "/download").content == expected
+    again = API + "/" + a.post(API + "/bind", json={"source": v}).json()["team"]
+    invite(a, b, again, "view")
+    doc = b.get(again).json()["docs"][0]["id"]
+    assert b.get(again + "/docs/" + doc + "/" + sid + "/download").status_code == 404
+
+
+def test_file_and_workspace_registration_race(browsers):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    a = browsers()
+    register(a)
+    folder = a.post(LUNA + "/workspaces", json={"title": "등록 경합"}).json()["name"]
+    sid = upload(a, "report.txt", "initial", folder)
+    gate = Barrier(3)
+
+    def bind(payload):
+        gate.wait(timeout=10)
+        result = a.post(API + "/bind", json=payload)
+        assert result.is_success, result.text
+        return result.json()["team"]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        first, second, parent = pool.map(
+            bind, [{"source": sid}, {"source": sid}, {"workspace": folder}]
+        )
+    assert first == second
+    children = [row for row in a.get(API).json() if row.get("parent") == parent]
+    assert [row["id"] for row in children] == [first]
+    docs = a.get(API + "/" + first).json()["docs"]
+    assert len(docs) == 1 and docs[0]["head"] == sid
+    assert a.get(LUNA + "/files/" + sid + "/download").content == b"initial"
+
+
+def test_open_local_file_is_private_even_when_name_and_bytes_match(browsers):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    a,b=browsers(),browsers()
+    register(a)
+    register(b,SECOND)
+    def put(body,personal=True):
+        data=BytesIO()
+        with ZipFile(data,"w") as archive:
+            archive.writestr("Contents/header.xml","<header/>")
+            archive.writestr("Contents/content.hpf","<package/>")
+            archive.writestr("Contents/section0.xml",f"<section><p><run><t>{body}</t></run></p></section>")
+        headers={"X-Filename":"example.hwpx","X-Reuse-Identical":"1"}
+        if personal:
+            headers["X-Open-Personal"]="1"
+        return data.getvalue(),headers
+    def send(pair):
+        data,headers=pair
+        r=a.post(LUNA+"/files?workspace=",headers=headers,content=data)
+        assert r.status_code==200,r.text
+        return r.json()["id"]
+    original=put("original",False)
+    head=send(original)
+    path=API+"/"+a.post(API+"/bind",json={"source":head}).json()["team"]
+    invite(a,b,path,"edit")
+    local=original[0],dict(original[1],**{"X-Open-Personal":"1"})
+    first=send(local)
+    assert first!=head and send(local)==first
+    other=send(put("different"))
+    assert b.get(path).json()["docs"][0]["head"]==head
+    assert b.get(LUNA+"/files/"+other+"/download").status_code==404
+    upload(a,"other.txt","not a document")
+    result=a.post(LUNA+"/account/library/page",json={"hancom":True}).json()
+    assert {d["id"] for d in result["docs"]}=={head,first,other}
+    assert a.post(LUNA+"/files?workspace=",headers=local[1],content=b"broken").status_code==422

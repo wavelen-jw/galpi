@@ -8,6 +8,7 @@ export type Doc = {
   status: string;
   version: number;
   newest?: string;
+  sharedTeam?: string;
   seq?: number;
   series?: string;
   editions?: number;

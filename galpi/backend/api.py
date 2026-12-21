@@ -732,6 +732,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 options["receipt"]={}
             if workspace is not None:
                 options["workspace"]=workspace
+            if request.headers.get("X-Open-Personal") == "1":
+                if workspace != "" or "x-version-base" in request.headers or "x-version-token" in request.headers:
+                    raise HTTPException(422,"history_scope")
+                options["personal_open"]=True
             if "x-version-base" in request.headers or "x-version-token" in request.headers:
                 if workspace is None or not hasattr(app.state, "work"):
                     raise HTTPException(422,"history_scope")
@@ -772,6 +776,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             one(db, "sources", sid, o)
             db.execute("update sources set approved=? where id=?", (p.enabled, sid))
             if not p.enabled:
+                if hasattr(app.state, "work"):
+                    from ..sharing import clear_ai
+                    clear_ai(db,store,sid)
                 revoke_file(db, o, sid)
         index=getattr(store,"history_index",None)
         if p.enabled and index and getattr(o,"destinations",None):

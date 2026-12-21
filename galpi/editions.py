@@ -113,6 +113,9 @@ def reassign(db, rows, group_id):
 
 
 def guard_drafts(db, owner, ids, *, deleting=False):
+    if deleting:
+        from .sharing import guard
+        guard(db,ids)
     # A recovery slot must remain openable until its owner saves the draft.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_desk'").fetchone():
         return
@@ -158,11 +161,13 @@ def change(store, owner, sid, op):
         db.execute("BEGIN IMMEDIATE")
         group = checked(db, owner, sid, op.token)
         row = next(r for r in group if r["id"] == sid)
+        from .sharing import guard
         if op.action == "restore":
             return {"id": restore(store, db, owner, group, row)}
         if op.action == "split":
             if len(group) < 2:
                 raise HTTPException(409, "history_changed")
+            guard(db,[r["id"] for r in group])
             reassign(db,[row],uid("G"))
         elif op.action == "merge":
             if not op.others:
@@ -180,8 +185,13 @@ def change(store, owner, sid, op):
             if sum(r["is_final"] for r in combined)>1:
                 raise HTTPException(409, "two_finals")
             guard_drafts(db,owner,list(seen))
+            guard(db,list(seen))
             reassign(db,combined,uid("G"))
         else:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
+                db.execute("""UPDATE team_docs SET final=(SELECT source FROM team_versions
+                    WHERE doc=team_docs.id AND source=?) WHERE head=?""",
+                    (sid if op.action=="confirm" else "",group[0]["id"]))
             if op.action=="unconfirm" and not row["is_final"]:
                 raise HTTPException(409,"history_changed")
             db.executemany("UPDATE galpi_edition_marks SET is_final=0 WHERE source=?",

@@ -27,7 +27,8 @@ def plan(store, db, s, data):
     s.same(data['binding'])
     kind=data['kind']
     check(kind in ('create','open'))
-    dest={'documentId':uid('doc'), 'workingCopyId':uid('work'), 'hostVersion':uid('new')}
+    from ..shared import Member, series
+    dest={'documentId':uid('T' if isinstance(s.owner,Member) else 'doc'), 'workingCopyId':uid('work'), 'hostVersion':uid('new')}
     op=uid('op')
     p: dict = dict(binding=s.current, kind=kind, destination=dest, when=ms(), operationId=op,
            base=None, source=None, turn=None)
@@ -93,8 +94,10 @@ def plan(store, db, s, data):
     title=re.sub(r'[^\w가-힣 .()_-]', '', title).strip(' .')[:55] or '한글 문서'
     if p['base']:
         p['name']=row['name']
-        from ..shared import Member
         if isinstance(s.owner,Member):
+            from ..sharing import editor_id
+            existing=db.execute("SELECT doc FROM team_versions WHERE source=?", (p["base"],)).fetchone() if getattr(store,"workspace_links",False) else None
+            dest["documentId"]=existing[0] if existing else editor_id(db,series(db,p["base"])[0] or p["base"])
             out["versionBase"]=True
     else:
         name=title+'.hwpx'

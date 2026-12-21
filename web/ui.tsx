@@ -15,6 +15,7 @@ const paths = {
   pin:"M8 3h8l-1 7 4 4v1H5v-1l4-4-1-7ZM12 15v6",
   clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l4 2",
   personalize:"M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm5 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+  collapse:"M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
   expand:"M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   editor:"M9 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v3M9 4v16m3 1 1-4 6.6-6.6a1.95 1.95 0 0 1 2.8 2.8L16 20Z",
   right:"m9 5 7 7-7 7",
@@ -77,8 +78,8 @@ export function WelcomeBook() {
   </div>;
 }
 
-export function Modal({ title, close, children, variant = "", closeLabel = "닫기" }: {
-  title: string; close: () => void; children: ReactNode; variant?: string; closeLabel?: string;
+export function Modal({ title, navigation, close, children, variant = "", closeLabel = "닫기" }: {
+  title: string; navigation?: ReactNode; close: () => void; children: ReactNode; variant?: string; closeLabel?: string;
 }) {
   const el = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -94,7 +95,8 @@ export function Modal({ title, close, children, variant = "", closeLabel = "닫�
       onClick={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="panel-inner">
         <header className="panel-head">
-          <h2 id={id}>{title}</h2>
+          <h2 id={id} hidden={!!navigation}>{title}</h2>
+          {navigation}
           <button className="icon-btn" aria-label={closeLabel} title={closeLabel} onClick={close}><Icon name="cross" /></button>
         </header>
         {children}

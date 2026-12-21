@@ -7,16 +7,34 @@ from playwright.sync_api import expect
 from galpi_panel_browser import btn, find, title
 
 
+def expect_chat_only(page):
+    expect(page.locator("#chat-sidebar")).to_be_visible()
+    chat = page.locator("#chat-workspace")
+    expect(chat).to_be_visible()
+    expect(page.locator(".document-divider")).to_have_count(0)
+    expect(page.locator(".onedit-pane")).to_be_hidden()
+    expect(btn(page, "온편집 열기")).to_have_attribute("aria-expanded", "false")
+    bounds = chat.bounding_box()
+    assert abs(bounds["x"] + bounds["width"] - page.viewport_size["width"]) < 2
+
+
 def personal(page, out):
     calls = []
     page.on("request", lambda r: calls.append(r.url) if r.url.endswith("/send") else None)
-    page.keyboard.press("Escape")
+    expect_chat_only(page)
+    expect(page.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready", "true", timeout=30000)
+    expect_chat_only(page)
     page.screenshot(path=out / "start.png")
     btn(page, "새 한글 문서").click()
     pane = page.locator(".onedit-pane")
     frame = page.frame_locator('iframe[title="온편집"]')
     expect(btn(page, "저장")).to_be_enabled(timeout=22000)
-    expect(page.locator("#chat-workspace")).to_be_hidden()
+    chat = page.locator("#chat-workspace")
+    expect(chat).to_be_visible()
+    expect(page.locator("#chat-sidebar")).to_be_visible()
+    expect(page.locator(".document-divider")).to_be_visible()
+    assert pane.bounding_box()["width"] > chat.bounding_box()["width"]
+    expect(page.get_by_placeholder("문서 작성을 요청하거나 편집할 내용을 선택하세요")).to_be_visible()
     page.screenshot(path=out / "personal.png")
 
     def save(name):
@@ -38,14 +56,24 @@ def personal(page, out):
     title(page, frame)
     page.keyboard.type("Galpi First Document")
     expect(pane.locator(".editor-status")).to_contain_text("임시 저장됨", timeout=15000)
+    page.locator(".document-divider").press("ArrowRight")
+    width = chat.bounding_box()["width"]
+    original = page.locator('iframe[title="온편집"]').element_handle().content_frame()
+    btn(page, "문서만 보기").click()
+    expect(chat).to_be_hidden()
+    btn(page, "전체화면 접기").click()
+    expect(chat).to_be_visible()
+    assert not original.is_detached()
+    assert abs(chat.bounding_box()["width"] - width) < 1
+    find(page, frame, "Galpi First Document")
     save("공백")
-    btn(page, "AI와 대화").click()
     expect(page.locator("#chat-workspace")).to_be_visible()
     expect(page.locator(".thread-item")).to_have_count(0)
     find(page, frame, "Galpi First Document")
     btn(page, "문서만 보기").click()
     find(page, frame, "Galpi First Document")
     page.reload()
+    expect_chat_only(page)
     btn(page, "업무공간").click()
     with page.expect_download() as download:
         btn(page, "원본 다운로드 · 공백.hwpx v2").click()
@@ -55,9 +83,13 @@ def personal(page, out):
         assert z.testzip() is None
         assert b"Galpi First Document" in z.read("Contents/section0.xml")
     btn(page, "온편집에서 열기 · 공백.hwpx v2").click()
-    expect(btn(page, "AI와 대화")).to_be_visible(timeout=16000)
+    expect(btn(page, "문서만 보기")).to_be_visible(timeout=16000)
     find(page, frame, "Galpi First Document")
     page.set_viewport_size({"width": 390, "height": 844})
+    expect(chat).to_be_hidden()
+    btn(page, "대화로 돌아가기").click()
+    expect(chat).to_be_visible()
+    btn(page, "온편집 열기").click()
     page.screenshot(path=out / "mobile.png")
     title(page, frame)
     page.keyboard.type("Pending")
@@ -86,11 +118,11 @@ def joint(a, b, c, out):
     btn(a, "새 공동 문서").click()
     a.get_by_label("새 공동 문서 이름").fill("공동계획")
     btn(a, "만들고 열기").click()
-    expect(a.locator(".shared-pane footer")).to_contain_text("동기화됨", timeout=24000)
+    expect(a.locator(".shared-pane .editor-status")).to_contain_text("동기화됨", timeout=24000)
     f = a.frame_locator('iframe[title="온편집 공동편집"]')
-    b.get_by_label("공유 업무공간 새로고침").click()
+    b.get_by_label("공동작업 새로고침").click()
     g = enter(b)
-    c.get_by_label("공유 업무공간 새로고침").click()
+    c.get_by_label("공동작업 새로고침").click()
     expect(btn(c, "공동편집")).to_be_visible()
     expect(btn(c, "새 공동 문서")).to_have_count(0)
     title(a, f)
@@ -101,10 +133,10 @@ def joint(a, b, c, out):
     b.keyboard.type("ByPeer", delay=36)
     find(a, f, "ByPeer")
     btn(a, "버전 저장").click()
-    expect(a.locator(".shared-pane footer")).to_contain_text("v2 저장됨", timeout=15000)
-    if "정식 저장본" in a.locator(".shared-pane footer").inner_text():
+    expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨", timeout=15000)
+    if "정식 저장본" in a.locator(".shared-pane .editor-status").inner_text():
         b.bring_to_front()
-        expect(b.locator(".shared-pane footer")).to_contain_text("정식 저장본 v2 저장됨", timeout=15000)
+        expect(b.locator(".shared-pane .editor-status")).to_contain_text("정식 저장본 v2 저장됨", timeout=15000)
         a.bring_to_front()
     a.screenshot(path=out / "new-team.png")
     btn(a, "문서 닫기").click()

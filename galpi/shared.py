@@ -112,6 +112,9 @@ def blocked_live(db, owner, readers, destination, workspace):
     from .skills import Scope
     scope = Scope(owner, workspace, destination.rsplit("/", 1)[0], 0, False, False)
     valid = [r.connection_id for r in readers if r.enabled(scope)]
+    if db.execute("SELECT 1 FROM galpi_live_use WHERE owner=? AND connection LIKE 'share:%' LIMIT 1",(owner,)).fetchone():
+        from .sharing import allowed
+        valid.extend("share:"+doc["token"] for doc in allowed(db,scope))
     return frozenset(r[0] for r in db.execute(
         """SELECT record FROM galpi_live_use WHERE owner=?
            AND connection NOT IN (SELECT value FROM json_each(?))""", (owner,json.dumps(valid))))
@@ -206,6 +209,7 @@ def inherit_turn(db, run):
     sources = {r["source"] for r in run.evidence.refs}
     live = [s.connection_id for s in view.store.live_sources
             if any(key.startswith("G."+s.name+".") for key in sources)]
+    live.extend("share:"+key.split(".")[2].split("_")[0] for key in sources if key.startswith("G.shared_files."))
     if live:
         db.executemany("INSERT OR IGNORE INTO galpi_live_use VALUES(?,?,?)",
                        [(run.owner,run.turn,k) for k in live])
@@ -254,7 +258,14 @@ def register_upload(db, owner, sid, name, workspace=None):
                  WHERE s.owner=? AND s.name IN (?,?,?) AND e.origin=''
                    AND (CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END)=?
                  LIMIT 2""", (owner,*spellings(name),workspace or "")).fetchall()
-    db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,groups[0][0] if len(groups)==1 else sid))
+    series=groups[0][0] if len(groups)==1 else sid
+    # An unrelated chat attachment with the same name is not a share action.
+    if series!=sid and db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
+        from .sharing import lookup
+        share=lookup(db,owner,workspace or "",series)
+        if share and not share["parent"]:
+            series=sid
+    db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,series))
 
 
 def _matching_files(db, owner, query):

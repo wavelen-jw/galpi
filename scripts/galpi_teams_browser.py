@@ -26,7 +26,13 @@ from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
+if "--open" in sys.argv:
+    kit_version=json.loads((KIT.parent/"DEV-PIN.json").read_bytes())["version"]
+    plain_hwp=(Path(".onedit/releases")/kit_version/"sdk/fixtures/plain.hwp").read_bytes()
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+LINK_210 = 'ff854fe7d34d2da1cd09ac7e358e212fb17a8b4ca313aa7b622b3c4073a279cc'
+LINK_209 = "232b3bd436bf2983b209d608ff26ee1156be23b2b27c6969cc7f83b60bdbfe64"
+LINK_207 = "5f380cb23634b45e0d5c29e0b1913401a16cae1f8cff73d1bfcaf1c44a532eb1"
 LINK_205 = "b1a69b12aa611572ad2ba0cb148aee2636bef85dcf7347cb7647e76334bf7165"
 LINK_204 = "6d295b1c129c215a45396a56eecf63a1869fdae6c683324f7f2f91dfcbbf9c92"
 LINK_202 = "6b40e5d628582b6c58ef605700f2f202a00351739c4b588774c7c29094576a59"
@@ -51,6 +57,9 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
+                LINK_210,
+                LINK_209,
+                LINK_207,
                 LINK_205,
                 LINK_204,
                 LINK_202,
@@ -281,16 +290,17 @@ def watch(p):
 
 
 def run(kit, host, code, site, browser):
-    def user(i):
-        c = browser.new_context(
+    def user(i, existing=None):
+        c = existing.context if existing else browser.new_context(
             ignore_https_errors=True,
             viewport={"width": 390, "height": 844}
             if "--mobile-save" in sys.argv
             else {"width": 1340, "height": 860},
             accept_downloads=True,
         )
-        c.on("page", watch)
-        p = c.new_page()
+        if not existing:
+            c.on("page", watch)
+        p = existing or c.new_page()
         if (
             (KIT / "READY.json").is_file()
             and json.loads((KIT / "READY.json").read_bytes()).get("version") == "1.8.1"
@@ -310,16 +320,29 @@ def run(kit, host, code, site, browser):
         )
         assert r == 201, r
         p.goto(host + "/", wait_until="domcontentloaded")
-        if "--mobile-save" in sys.argv:
+        if existing or "--mobile-save" in sys.argv or "--personal" in sys.argv:
             return p
         launcher = btn(p, "업무공간")
         launcher.press("Enter")
         if i == "a":
-            expect(btn(p, "공유 업무공간")).to_be_visible()
+            dialog = p.get_by_role("dialog", name="업무공간", exact=True)
+            expect(dialog.locator(".workspace-rail")).to_be_visible()
+            expect(btn(dialog, "업무공간")).to_have_attribute("aria-pressed", "true")
+            p.screenshot(path=OUT / "personal-space.png")
+            btn(dialog, "공동작업").click()
+            shared = p.get_by_role("dialog", name="공동작업", exact=True)
+            expect(shared.locator(".workspace-rail")).to_have_count(0)
+            btn(shared, "업무공간").click()
+            expect(dialog.locator(".workspace-rail")).to_be_visible()
             p.keyboard.press("Escape")
             expect(launcher).to_be_focused()
-            launcher.press("Enter")
-        btn(p, "공유 업무공간").click()
+            btn(p, "공동작업").click()
+        else:
+            btn(p.get_by_role("dialog"), "공동작업").click()
+        shared = p.get_by_role("dialog", name="공동작업", exact=True)
+        expect(shared.locator(".team-panel")).to_be_visible()
+        expect(shared.locator(".workspace-rail")).to_have_count(0)
+        expect(btn(shared, "공동작업")).to_have_attribute("aria-pressed", "true")
         return p
 
     if "--mobile-save" in sys.argv:
@@ -331,6 +354,409 @@ def run(kit, host, code, site, browser):
         except Exception:
             page.screenshot(path=OUT / "error.png")
             raise
+    def menu_probe(page, frame, mode):
+        pane=page.locator(".onedit-pane:not(.tucked)")
+        def check_size(width,height):
+            page.set_viewport_size({"width":width,"height":height})
+            page.wait_for_timeout(350)
+            layout=pane.evaluate("""el=>{
+              const bar=el.querySelector(".editor-status");
+              if(bar.getBoundingClientRect().bottom>el.querySelector("iframe").getBoundingClientRect().top+1) throw Error("toolbar placement");
+              return [el.clientHeight,el.querySelector("iframe").clientHeight,bar.offsetHeight,bar.scrollWidth-bar.clientWidth];
+            }""")
+            print(mode,width,layout)
+            assert layout[3]<=1 and layout[2]<=(44 if width<=960 else 35)
+            assert layout[0]-layout[1]==layout[2]
+            page.screenshot(path=OUT/f"{mode}-{width}.png")
+
+        if "--fit-width" in sys.argv:
+            from galpi_file_menu_check import fit_width
+            fit_width(page, frame, mode, OUT)
+        for width,height in [(390,844),(1340,860)]:
+            check_size(width,height)
+        frame.get_by_text("파일",exact=True).first.click(timeout=5000)
+        page.screenshot(path=OUT/(mode+"-file-menu.png"))
+        entries=frame.locator('[role="menuitem"]:visible').evaluate_all(
+            "els=>els.map(e=>[e.querySelector('.menu-row-label')?.textContent || e.innerText,e.disabled])")
+        print(mode,entries)
+        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10")
+        for label in ("새 문서","다른 이름으로 저장하기…","문서 닫기"):
+            assert [label,True] in entries
+        assert ["PDF로 저장…",not native] in entries
+        assert ["불러오기…",not native] in entries and ["인쇄…",not native] in entries
+        if native:
+            dialog=page.get_by_role("dialog",name="불러오기",exact=True)
+            frame.get_by_text("불러오기…",exact=True).click(timeout=4000)
+            expect(dialog).to_be_visible()
+            btn(dialog,"닫기").click()
+            title(page,frame)
+            page.keyboard.press("Control+o")
+            expect(dialog).to_be_visible()
+            btn(dialog,"닫기").click()
+            frame.locator("#host-open-button").click()
+            expect(dialog).to_be_visible()
+            btn(dialog,"닫기").click()
+            print(mode,"native file menu, toolbar and Ctrl+O passed")
+            if "--native-print" in sys.argv:
+                from galpi_file_menu_check import print_preview
+                print_preview(browser,page,frame,mode,OUT)
+            frame.get_by_text("파일",exact=True).first.click()
+        assert ["저장하기",False] in entries and ["제품 정보",False] in entries
+        if mode=="personal":
+            frame.get_by_text("저장하기",exact=True).click(timeout=5000)
+            modal=page.get_by_role("dialog",name="문서 저장")
+            expect(modal).to_be_visible()
+            btn(modal,"취소").click()
+            expect(modal).to_have_count(0)
+            frame.get_by_text("파일",exact=True).first.click()
+            frame.get_by_text("저장하기",exact=True).click()
+            modal.get_by_label("파일명").fill("편집창공유")
+            btn(modal,"저장").click()
+            expect(pane.locator(".editor-status")).to_contain_text("v1 저장됨",timeout=15000)
+            print("personal file save → cancel, then v1")
+        else:
+            with page.expect_response(lambda r: "action=save" in r.url,timeout=12000) as saved:
+                frame.get_by_text("저장하기",exact=True).click(timeout=5000)
+            assert saved.value.ok
+            expect(pane.locator(".editor-status")).to_contain_text("v2 저장됨")
+            print("shared file save → official v2")
+        page.screenshot(path=OUT/(mode+"-compact.png"))
+
+    if "--unified" in sys.argv:
+        from galpi_panel_browser import enter, title, find
+
+        a,b = user("a"),user("b")
+        panel=a.get_by_role("dialog")
+        def invite(label):
+            a.get_by_label("초대할 이메일").fill("b@example.org")
+            a.get_by_label("초대 권한").select_option("edit")
+            btn(a,label).click()
+            expect(a.locator(".team-member").filter(has_text="이강민")).to_be_visible()
+            b.bring_to_front()
+            b.reload()
+            btn(b,"공유 초대 1건 보기").click()
+            btn(b,"수락").click()
+
+        try:
+            if "--handoff-only" not in sys.argv:
+                btn(panel,"업무공간").click()
+                btn(panel,"새 업무공간").click()
+                panel.get_by_label("업무공간 이름",exact=True).fill("문서검토")
+                btn(panel,"만들기").click()
+                expect(panel.get_by_role("heading",name="문서검토")).to_be_visible()
+                picker=panel.get_by_label("업무공간 파일 첨부",exact=True)
+                picker.set_input_files(str(kit/"공동작성.hwpx"))
+                expect(btn(panel,"파일 공유 · 공동작성.hwpx")).to_be_visible()
+                picker.set_input_files({"name":"추가자료.txt","mimeType":"text/plain","buffer":b"workspace-only"})
+                expect(panel.locator(".file-entry")).to_have_count(2)
+                btn(panel,"파일 공유 · 공동작성.hwpx").click()
+                invite("파일에 초대")
+                expect(btn(b,"공동편집")).to_be_visible()
+                expect(b.locator(".team-panel")).not_to_contain_text("추가자료")
+                for page in (a,b):
+                    page.bring_to_front()
+                    permit=page.locator(".team-panel input[type=checkbox]")
+                    permit.click()
+                    expect(permit).to_be_checked()
+                a.screenshot(path=OUT/"file-invite.png")
+                print("file invitation accepted + both permits")
+                f=enter(a)
+                g=enter(b)
+                title(a,f)
+                a.keyboard.type("Alpha",delay=40)
+                find(b,g,"Alpha")
+                title(b,g)
+                b.keyboard.type("Beta",delay=40)
+                find(a,f,"Beta")
+                a.bring_to_front()
+                btn(a,"버전 저장").click()
+                expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨",timeout=18000)
+                a.screenshot(path=OUT/"two-account.png")
+                btn(b,"문서 닫기").click()
+                btn(a,"문서 닫기").click()
+                btn(a,"문서 관리").click()
+                btn(a,"저장하고 모두의 편집 종료").click()
+                expect(btn(a,"저장하고 모두의 편집 종료")).to_have_count(0)
+                with a.expect_download() as dl:
+                    btn(a,"공동작성.hwpx 저장본 다운로드").click()
+                copy=OUT/"공동작성-v2.hwpx"
+                dl.value.save_as(str(copy))
+                btn(panel,"업무공간").click()
+                with a.expect_download() as dl:
+                    btn(panel,"원본 다운로드 · 공동작성.hwpx v2").click()
+                assert dl.value.path().read_bytes()==copy.read_bytes()
+                print("owner v2 identical",hashlib.sha256(copy.read_bytes()).hexdigest())
+                panel.locator(".workspace-folder").filter(has_text="문서검토").click()
+                btn(panel,"업무공간 초대").click()
+                invite("업무공간에 초대")
+                expect(b.locator(".team-open")).to_have_count(2)
+                b.screenshot(path=OUT/"workspace-invite.png")
+                b.locator(".team-open").filter(has_text="공동작성").click()
+                g=enter(b)
+                for token in ("Beta","Alpha"):
+                    find(b,g,token)
+                print("workspace invitation + reopen pass")
+                btn(b,"문서 닫기").click()
+                a.bring_to_front()
+                btn(a,"내보내기").click()
+                expect(a.locator(".team-member")).to_have_count(1)
+                b.reload()
+                btn(b,"공동작업").click()
+                expect(b.locator(".team-open")).to_have_count(1)
+                expect(b.locator(".team-open")).to_contain_text("공동작성.hwpx")
+                expect(b.locator(".team-panel")).not_to_contain_text("추가자료")
+                b.locator(".team-open").click()
+                expect(btn(b,"공동편집")).to_be_visible()
+                a.bring_to_front()
+                a.locator(".team-open").filter(has_text="공동작성").click()
+                a.get_by_role("button",name="구성원",exact=False).click()
+                btn(a,"내보내기").click()
+                expect(a.locator(".team-member")).to_have_count(1)
+                b.reload()
+                btn(b,"공동작업").click()
+                expect(b.locator(".team-empty")).to_be_visible()
+                print("inherited removal retained direct grant, direct removal cleared directory")
+            mobile_entry = "--handoff-mobile" in sys.argv and "--fit-width" in sys.argv
+            if mobile_entry:
+                b.set_viewport_size({"width":390,"height":844})
+            b.reload()
+            b.bring_to_front()
+            if mobile_entry:
+                btn(b,"대화 목록").click()
+            btn(b,"새 한글 문서").click()
+            expect(btn(b,"저장")).to_be_enabled(timeout=22000)
+            title(b,b.frame_locator('iframe[title="온편집"]'))
+            b.keyboard.type("OwnerDraft",delay=40)
+            if "--menu" in sys.argv:
+                menu_probe(b,b.frame_locator('iframe[title="온편집"]'),"personal")
+            btn(b,"파일 공유").click()
+            if "--menu" not in sys.argv:
+                modal=b.get_by_role("dialog",name="문서 저장")
+                modal.get_by_label("파일명").fill("편집창공유")
+                btn(modal,"저장 후 공유").click()
+            expect(b.get_by_label("초대할 이메일")).to_be_visible(timeout=20000)
+            expect(b.locator(".team-panel")).to_contain_text("편집창공유.hwpx")
+            b.screenshot(path=OUT/"editor-share.png")
+            print("private editor save then share passed")
+            if site.team_link.panel.get("handoff"):
+                import httpx
+                start_count=0
+                post=site.team_link.post
+                async def lost_start(path,*args,**kwargs):
+                    nonlocal start_count
+                    response=await post(path,*args,**kwargs)
+                    if path.endswith("/shared/start"):
+                        start_count+=1
+                        raise httpx.ReadTimeout("simulated lost start response")
+                    return response
+                site.team_link.post=lost_start
+                personal=b.locator('iframe[title="온편집"]').element_handle().content_frame()
+                b.route("**/link/open",lambda route: route.abort())
+                btn(b,"공동편집").click()
+                expect(b.locator(".workspace-feedback")).to_contain_text("개인 문서를 유지",timeout=30000)
+                assert not personal.is_detached()
+                expect(b.locator(".shared-pane")).to_have_count(0)
+                b.unroute("**/link/open")
+                print("denied open kept personal frame")
+                if "--handoff-dirty" in sys.argv:
+                    b.keyboard.press("Escape")
+                    current=b.frame_locator('iframe[title="온편집"]')
+                    title(b,current)
+                    b.keyboard.type("PrivateOnly",delay=40)
+                    find(b,current,"PrivateOnly")
+                    btn(b,"공동작업").click()
+                    b.locator(".team-open").filter(has_text="편집창공유").click()
+                    btn(b,"공동편집").click()
+                    expect(b.locator(".workspace-feedback")).to_contain_text("개인 문서를 유지")
+                    assert not personal.is_detached() and start_count==1
+                    expect(b.locator(".shared-pane")).to_have_count(0)
+                    b.keyboard.press("Escape")
+                    find(b,current,"PrivateOnly")
+                    with b.expect_download() as dl:
+                        btn(b,"업무공간").click()
+                        btn(b,"원본 다운로드 · 편집창공유.hwpx v1").click()
+                    import zipfile
+                    with zipfile.ZipFile(dl.value.path()) as saved:
+                        xml=saved.read("Contents/section0.xml")
+                        assert b"OwnerDraft" in xml and b"PrivateOnly" not in xml
+                    print("post-save input retained privately, saved bytes unchanged")
+                    return
+                if "--handoff-mobile" in sys.argv:
+                    b.set_viewport_size({"width":390,"height":844})
+                g=enter(b)
+                expect(b.locator(".shared-pane .editor-status")).to_contain_text("읽던 위치",timeout=5000)
+                expect(b.locator('iframe[title="온편집"]')).to_have_count(0)
+                assert personal.is_detached()
+                find(b,g,"OwnerDraft")
+                b.screenshot(path=OUT/"handoff.png")
+                print("same saved file handoff passed")
+                if "--menu" in sys.argv:
+                    title(b,g)
+                    b.keyboard.type("Shared",delay=45)
+                    find(b,g,"Shared")
+                    expect(btn(b,"버전 저장")).to_be_enabled()
+                    menu_probe(b,g,"shared")
+                    if "--open" in sys.argv:
+                        b.set_viewport_size({"width":390,"height":844})
+                        dialog=b.get_by_role("dialog",name="불러오기",exact=True)
+                        def open_button():
+                            if kit_version in ("2.0.9","2.0.10"):
+                                b.frame_locator(".onedit-pane:not(.tucked) iframe").locator("#host-open-button").click(timeout=7000)
+                            else:
+                                btn(b,"불러오기").click()
+                            expect(dialog).to_be_visible()
+                        def local(data,name="기기원본.hwpx"):
+                            with b.expect_file_chooser() as selected:
+                                dialog.get_by_text("이 기기에서",exact=True).click()
+                            selected.value.set_files({"name":name,"mimeType":"application/octet-stream","buffer":data})
+                        open_button()
+                        b.screenshot(path=OUT/"open-mobile.png")
+                        local(b"invalid")
+                        expect(dialog.get_by_role("alert")).to_be_visible()
+                        btn(dialog,"닫기").click()
+                        expect(b.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨")
+                        open_button()
+                        local(FIXTURE.read_bytes())
+                        expect(b.locator(".shared-pane")).to_have_count(0,timeout=26000)
+                        expect(b.locator(".editor-status")).to_contain_text("v1 저장됨")
+                        b.screenshot(path=OUT/"opened.png")
+                        print("shared cancel, invalid local, checked open OK")
+                        b.set_viewport_size({"width":1340,"height":860})
+                        open_button()
+                        dialog.get_by_text("업무공간에서",exact=True).click()
+                        picker=b.get_by_role("dialog",name="업무공간에서 열기")
+                        expect(picker.get_by_text("편집창공유.hwpx",exact=True).first).to_be_visible()
+                        b.screenshot(path=OUT/"workspace-picker.png")
+                        picker.get_by_text("편집창공유.hwpx",exact=True).first.click()
+                        expect(b.locator(".editor-status")).to_contain_text("v2 저장됨",timeout=15000)
+                        open_button()
+                        local(FIXTURE.read_bytes())
+                        expect(b.locator(".editor-status")).to_contain_text("v1 저장됨",timeout=15000)
+                        print("workspace v2, identical local reopen v1 OK")
+                        open_button()
+                        local(plain_hwp,"기기문서.hwp")
+                        expect(b.locator(".editor-status")).to_contain_text("HWPX",timeout=20000)
+                        b.screenshot(path=OUT/"binary-hwp.png")
+                        print("HWP opened for HWPX conversion")
+                        if "--switch-account" in sys.argv:
+                            b.locator("button.identity").click()
+                            btn(b,"로그아웃").click()
+                            expect(b.get_by_role("link",name="로그인",exact=True)).to_be_visible()
+                            user("c",b)
+                            btn(b,"새 한글 문서").click()
+                            expect(btn(b,"저장")).to_be_enabled(timeout=22000)
+                            open_button()
+                            dialog.get_by_text("업무공간에서",exact=True).click()
+                            expect(picker.get_by_text("열 수 있는 한글 문서가 없습니다.")).to_be_visible()
+                            expect(picker.locator(".doc-line")).to_have_count(0)
+                            b.screenshot(path=OUT/"switched-library.png")
+                            btn(picker,"닫기").click()
+                            open_button()
+                            local(FIXTURE.read_bytes(),"새계정.hwpx")
+                            expect(b.locator(".editor-status")).to_contain_text("v1 저장됨",timeout=25000)
+                            open_button()
+                            dialog.get_by_text("업무공간에서",exact=True).click()
+                            expect(picker.get_by_text("새계정.hwpx",exact=True)).to_be_visible()
+                            expect(picker.locator(".doc-line")).to_have_count(1)
+                            print("PASS account switch in the same tab, separate workspace, local open")
+
+                    return
+                if "--handoff-mobile" in sys.argv:
+                    b.set_viewport_size({"width":1340,"height":860})
+                title(b,g)
+                b.keyboard.press("Home")
+                b.keyboard.down("Shift")
+                for _ in range(4):
+                    b.keyboard.press("ArrowRight")
+                b.keyboard.up("Shift")
+                btn(b,"업무공간").click()
+                btn(b,"온편집에서 열기 · 편집창공유.hwpx v1").click()
+                expect(b.locator(".shared-pane")).to_have_count(0,timeout=24000)
+                expect(b.get_by_text("읽던 위치를 이어받았습니다.",exact=False)).to_be_visible()
+                expect(btn(b,"선택한 글로 대화")).to_be_visible()
+                b.screenshot(path=OUT/"return.png")
+                print("returned to personal checked open")
+                btn(b,"파일 공유").click()
+                g=enter(b)
+                expect(b.locator(".shared-pane .editor-status")).to_contain_text("읽던 위치")
+                find(b,g,"OwnerDraft")
+                print("checked open back to same live room")
+                title(b,g)
+                b.keyboard.press("End")
+                b.keyboard.type("Later",delay=45)
+                find(b,g,"Later")
+                expect(btn(b,"버전 저장")).to_be_enabled()
+                btn(b,"업무공간").click()
+                btn(b,"온편집에서 열기 · 편집창공유.hwpx v1").click()
+                expect(b.locator(".shared-pane")).to_have_count(0,timeout=24000)
+                expect(b.get_by_text("공동 작업 위치는 옮기지 않았습니다.",exact=False)).to_be_visible()
+                btn(b,"파일 공유").click()
+                g=enter(b)
+                expect(b.locator(".shared-pane .editor-status")).to_contain_text("위치는 옮기지")
+                find(b,g,"Later")
+                print("advanced room retained edits, skipped position")
+                b.locator("button.identity").click()
+                btn(b,"로그아웃").click()
+                expect(b.locator(".shared-pane")).to_have_count(0)
+                expect(b.locator('iframe[title^="온편집"]')).to_have_count(0)
+                assert start_count==1
+                print("logout removed editor frames, lost start reconciled once")
+        except Exception:
+            for page in [a,b]:
+                print(page.locator("body").inner_text()[-430:])
+            raise
+        return
+    if "--spaces" in sys.argv:
+        p = user("a")
+        dialog = p.get_by_role("dialog")
+        btn(dialog, "업무공간").click()
+        for name in ("A 기획", "B 예산", "C 총무"):
+            btn(dialog, "새 업무공간").click()
+            dialog.get_by_label("업무공간 이름", exact=True).fill(name)
+            btn(dialog, "만들기").click()
+            expect(dialog.get_by_role("heading", name=name)).to_be_visible()
+        rows = dialog.locator(".space-row")
+        rows.last.drag_to(rows.first, target_position={"x": 34, "y": 6})
+        expect(rows.first).to_contain_text("C 총무")
+        p.reload()
+        btn(p, "업무공간").click()
+        expect(rows.first).to_contain_text("C 총무")
+        btn(dialog, "A 기획 옵션").click()
+        btn(dialog, "이름 변경").click()
+        dialog.get_by_label("업무공간 이름", exact=True).fill("기획보고서")
+        btn(dialog, "저장").click()
+        expect(rows.nth(1)).to_contain_text("기획보고서")
+        dialog.get_by_label("업무공간 파일 첨부", exact=True).set_input_files(
+            {"name":"보고자료.txt","mimeType":"text/plain","buffer":b"example report"})
+        file = dialog.locator(".file-entry").first
+        expect(file).to_contain_text("AI 검색가능")
+        file.locator("summary.icon-btn").click()
+        expect(file.locator(".account-index")).to_be_hidden()
+        p.screenshot(path=OUT / "file-options.png")
+        btn(file, "버전 관리").click()
+        expect(btn(file, "확정본 지정")).to_be_visible()
+        btn(file, "파일 정보").click()
+        expect(file.locator(".account-index")).to_contain_text("개 구간")
+        file.locator("summary.icon-btn").click()
+        file.locator(".file-line").drag_to(rows.first.locator(".workspace-folder"))
+        expect(dialog.locator(".file-entry")).to_have_count(0)
+        btn(dialog, "기획보고서 옵션").click()
+        btn(dialog, "이름 변경").click(trial=True)
+        p.screenshot(path=OUT / "space-options.png")
+        btn(dialog, "삭제").click()
+        expect(rows).to_have_count(2)
+        p.set_viewport_size({"width":390,"height":844})
+        btn(dialog, "B 예산 옵션").click()
+        btn(dialog, "위로 이동").click()
+        expect(rows.first).to_contain_text("B 예산")
+        rows.last.locator(".workspace-folder").click()
+        file.locator("summary.icon-btn").click()
+        btn(file,"이동").click()
+        p.screenshot(path=OUT / "file-mobile.png")
+        file.get_by_label("보고자료.txt 업무공간 이동").select_option("")
+        expect(dialog.locator(".file-entry")).to_have_count(0)
+        print("PASS workspace order, reload, rename, file actions, drag, delete and mobile move")
+        return
     if "--personal" in sys.argv:
         from galpi_documents_browser import personal
 
@@ -360,6 +786,14 @@ def run(kit, host, code, site, browser):
         btn(a, "공간에 초대").click()
         expect(a.get_by_text(email + "@example.org", exact=True)).to_be_visible()
     a.get_by_role("button", name="구성원", exact=False).click()
+    btn(a, "‹ 공간 목록").click()
+    expect(a.locator(".team-open")).to_be_visible()
+    for width in (1340, 390):
+        a.set_viewport_size({"width": width, "height": 844})
+        assert a.locator(".panel.library").evaluate("e=>e.scrollWidth<=e.clientWidth")
+        a.screenshot(path=OUT / f"team-space-{width}.png")
+    a.set_viewport_size({"width": 1340, "height": 860})
+    a.locator(".team-open").click()
     if "--joint" in sys.argv:
         from galpi_documents_browser import joint
 
@@ -387,7 +821,7 @@ def run(kit, host, code, site, browser):
     btn(b, "수락").click()
     expect(b.locator(".team-badge")).to_have_count(0)
     expect(btn(b, "공동편집")).to_be_visible()
-    c.get_by_label("공유 업무공간 새로고침").click()
+    c.get_by_label("공동작업 새로고침").click()
     btn(c, "수락").click()
     c.get_by_text("공동작성.hwpx", exact=True).click()
     assert not btn(c, "공동편집").count()
@@ -475,7 +909,7 @@ def run(kit, host, code, site, browser):
     assert copied.goto(q.url).status == 403
     copied.close()
     q.close()
-    b.get_by_label("공유 업무공간 새로고침").click()
+    b.get_by_label("공동작업 새로고침").click()
     expect(b.get_by_text("저장본 v2", exact=False)).to_be_visible()
     q = enter(b, True)
     q.locator("#pages .page").first.click(position={"x": 134, "y": 130})
@@ -536,6 +970,7 @@ with (
     sync_playwright() as pw,
 ):
     browser = pw.chromium.launch(
+        headless="--native-print" not in sys.argv,
         executable_path=os.environ.get("CHROME_BIN", "/usr/bin/google-chrome"),
         args=[
             "--host-resolver-rules=MAP *.galpi.test 127.0.0.1,MAP galpi.test 127.0.0.1",

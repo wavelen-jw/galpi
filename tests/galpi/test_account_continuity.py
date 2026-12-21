@@ -867,3 +867,20 @@ def test_uncited_search_and_descendant_retired_without_revoking_unrelated(browse
     with c.web.db() as db:
         assert editor_allowed(db,owner,child)
         assert db.execute("SELECT epoch FROM turns WHERE id=?",(child,)).fetchone()[0]<0
+
+
+def test_workspace_sort_across_devices_and_models(browsers, site):
+    pc, phone, other = browsers(), browsers(), browsers()
+    login(phone, register(pc))
+    register(other, SECOND)
+    base = LUNA + "/workspaces"
+    a, b, c = [pc.post(base, json={"title": title}).json()["name"] for title in ("A", "B", "C")]
+    move = {"workspace": a, "anchor": c, "after": True}
+    assert other.put(base + "/order", json=move).status_code == 404
+    assert pc.put(base + "/order", json=move).is_success
+    assert pc.put(base, json={"workspace": b, "title": "Z"}).is_success
+    assert [s["name"] for s in phone.get(SOLAR + "/workspaces").json()] == [b, c, a]
+    assert pc.put(base + "/order", json=dict(move, anchor=b, after=False)).is_success
+    assert pc.request("DELETE", base, json={"workspace": b}).is_success
+    assert pc.put(base + "/order", json=dict(move, anchor=b)).status_code == 404
+    assert [s["name"] for s in phone.get(SOLAR + "/workspaces").json()] == [a, c]

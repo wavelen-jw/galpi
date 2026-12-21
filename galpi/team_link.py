@@ -94,6 +94,7 @@ class Link:
     bundle_prefix: str | None = None
     embedded = False
     extended = False
+    host_open = False
 
     def __init__(self, site, port, token):
         self.connect = import_module("websockets.asyncio.client").connect
@@ -191,7 +192,7 @@ class Link:
         return r
 
     async def start(self, team, doc, user, base):
-        # A short SQLite reservation covers two browsers racing to open the same document.
+        # A short database reservation covers two browsers racing to open the same document.
         key = secrets.token_hex(18)
         for _ in range(120):
             with self.store.db() as db:
@@ -228,22 +229,38 @@ class Link:
                 await self.post("/workspace/new", self.nodes[node][1], node=node)
             ).json()
             require(re.fullmatch("[a-f0-9]{36}", room["id"]), 502)
-            invite = await self.post(
-                "/r/" + room["id"] + "/shared/start",
-                room["owner"],
-                data,
-                node=node,
-                **{"X-Name": quote(d["name"], safe=""), "X-Sha": row["hash"]},
-            )
-            require(re.fullmatch("[a-f0-9]{36}", invite.text), 502)
+            path = "/r/" + room["id"] + "/shared/"
+            try:
+                response = await self.post(
+                    path + "start", room["owner"], data, node=node,
+                    **{"X-Name": quote(d["name"], safe=""), "X-Sha": row["hash"]},
+                )
+                invite = response.text
+                require(re.fullmatch("[a-f0-9]{36}", invite), 502)
+            except (httpx.HTTPError, OSError, HTTPException) as error:
+                if not self.embedded or (isinstance(error, HTTPException) and error.status_code < 500):
+                    raise
+                # Embedded admission needs only owner authorization. Recover a lost
+                # response from the same node without resending the document.
+                status = (await self.post(
+                    path + "status", room["owner"], b"{}", relay=False, node=node,
+                    **{"Content-Type": "application/json"},
+                )).json()
+                require(status.get("room") == room["id"] and status.get("source") == row["hash"]
+                        and status.get("closed") is False and all(
+                            type(status.get(k)) is int and status[k] >= 0
+                            for k in ("generation", "edition", "revision", "head")
+                        ), 409)
+                invite = None
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 member(db, team, user, ("owner", "edit"))
+                require(document(db, team, doc)["head"] == base, 409)
                 require(
                     db.execute(
                         """UPDATE team_rooms SET room=?,owner_key=?,invite=?
                                     WHERE doc=? AND reservation=?""",
-                        (room["id"], room["owner"], invite.text, doc, key),
+                        (room["id"], room["owner"], invite, doc, key),
                     ).rowcount,
                     409,
                 )
@@ -497,6 +514,8 @@ class Link:
             )
             if self.extended:
                 tags += '<meta name="onedit-host-save" content="request-v1">'
+            if self.host_open:
+                tags += '<meta name="onedit-host-open" content="request-v1">'
             require(b"</head>" in data, 502)
             data = data.replace(b"</head>", tags.encode() + b"</head>", 1)
         # Some verified JS chunks use the release fingerprint, not their own hash.

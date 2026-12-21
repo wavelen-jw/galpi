@@ -40,8 +40,18 @@ DEV_LINK_204 = '6d295b1c129c215a45396a56eecf63a1869fdae6c683324f7f2f91dfcbbf9c92
 DEV_205 = ('a794a91fc4eabdc68eb5f88061bc14e06d59e1b0e5342311ce33b94faf7ff735',
            '4dd595014720624c9c10cb9ade83aabf2843cfdab64c392622bfcb4ea5b81748')
 DEV_LINK_205 = 'b1a69b12aa611572ad2ba0cb148aee2636bef85dcf7347cb7647e76334bf7165'
-DEV_PAIRS = {'2.0.4': DEV_204, '2.0.5': DEV_205}
-DEV_SOURCES = {'2.0.4': '1e8fca251099e54a4e58583aecf2da885c96f779',
+DEV_207 = ('528ce16cd4838116d1018c1dd657926d9ae361be8ab2eff4127f603e6557de64', 'ca6ffe7e1aec3f23dedeaf6a57e69f7f1ae83f94c7c8ba7962be85b5a3bc89f4')
+DEV_LINK_207 = '5f380cb23634b45e0d5c29e0b1913401a16cae1f8cff73d1bfcaf1c44a532eb1'
+DEV_209 = ('d3d8fc96bed4b0e63cc6d18259f5ab4164b2b66c491c09d315e518d2d1413b69', '00175d223b9614a010e9a16bb0125e64ceeac43b400743dad9d7a7f90d18c9d5')
+DEV_LINK_209 = '232b3bd436bf2983b209d608ff26ee1156be23b2b27c6969cc7f83b60bdbfe64'
+DEV_210 = ('92ce4769acd3ba3c0cfebbb6972aa64aaa2f755287240ee3ad643af094c9ea30', '854c15d0886654a1bfb9632dca6e4fc5c95474aabe2eb1f3bce00cd6a65e8cf6')
+DEV_LINK_210 = 'ff854fe7d34d2da1cd09ac7e358e212fb17a8b4ca313aa7b622b3c4073a279cc'
+DEV_LINKS = {'2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
+DEV_PAIRS = {'2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
+DEV_SOURCES = {'2.0.10': 'bf007de80d2d3c13f02627a45cd1135a7e488d4f',
+               '2.0.9': '8535faff2c73cf6419be7595df1468ce8fa61092',
+               '2.0.7': 'b47f3ca4f39ec8021b472378ce2956cc42144400',
+               '2.0.4': '1e8fca251099e54a4e58583aecf2da885c96f779',
                '2.0.5': '68c23d9b2db01db0ba8f26d7edcc6c15a75502ab'}
 MIB = 1024 * 1024
 METHODS = {
@@ -283,7 +293,7 @@ def stage_handoff(directory, version, root=ROOT):
     assets = directory/'assets'
     names = (f'onedit-ai-host-sdk-{version}.tgz', RUNTIME)
     expected: dict[str, str] = dict(zip(names, DEV_PAIRS[version], strict=True))
-    expected['onedit-link-workspace.tar.gz'] = {'2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205}[version]
+    expected['onedit-link-workspace.tar.gz'] = DEV_LINKS[version]
     pin = json.loads((directory/'DEV-PIN.json').read_bytes())
     require(pin['version']==version and pin['artifacts']==expected, 'unexpected development kit')
     sums = (assets/'SHA256SUMS').read_bytes()
@@ -386,12 +396,21 @@ if __name__ == '__main__':
                         or os.getenv('npm_config_offline')=='true')
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
     dev = parser.add_mutually_exclusive_group()
+    dev.add_argument('--dev-210', type=Path, help='verify the 2.0.10 isolated handoff')
+    dev.add_argument('--dev-209', type=Path, help='verify the 2.0.9 isolated handoff')
+    dev.add_argument('--dev-207', type=Path, help='verify the 2.0.7 isolated handoff')
     dev.add_argument('--dev-205', type=Path, help='verify the 2.0.5 development handoff without changing current')
     dev.add_argument('--dev-204', type=Path, help='verify DEV-PIN.json and assets/ together without changing current')
     dev.add_argument('--dev-201', type=Path, help='stage only the pinned A handoff in an isolated directory')
     args=parser.parse_args()
     try:
-        if args.dev_205:
+        if args.dev_210:
+            print('Verified development kit', stage_handoff(args.dev_210, '2.0.10'))
+        elif args.dev_209:
+            print('Verified development kit', stage_handoff(args.dev_209, '2.0.9'))
+        elif args.dev_207:
+            print('Verified development kit', stage_handoff(args.dev_207, '2.0.7'))
+        elif args.dev_205:
             print('Verified development kit', stage_handoff(args.dev_205, '2.0.5'))
         elif args.dev_204:
             print('Verified development kit', stage_dev_204(args.dev_204))

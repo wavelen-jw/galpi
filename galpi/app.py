@@ -62,11 +62,21 @@ def build(root, provider, *, skills=()):
     local = type(provider) is Local
     # Signed-in account files enter the searchable library at upload.
     # Preserve explicit blocks, including when selecting the same bytes again.
-    def upload(store, owner, name, data, *, workspace=None, version_base=None, receipt=None, **options):
+    def upload(store, owner, name, data, *, workspace=None, version_base=None, receipt=None, personal_open=False, **options):
         from .shared import Member, register_upload
         from . import editions
         from .workspace import label, require_workspace, connect
         account=isinstance(owner, Member)
+        if personal_open:
+            from .onedit.checkpoints import _hwpx
+            if not account or workspace != "" or version_base:
+                raise HTTPException(422,"history_scope")
+            if name.lower().endswith(".hwpx"):
+                if not _hwpx(data):
+                    raise ValueError("invalid_hwpx")
+                options["allow_empty_hwpx"]=True
+            elif not name.lower().endswith(".hwp") or not data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+                raise ValueError("invalid_hwp")
         index=getattr(store,"history_index",None)
         if account:
             options["defer_vectors"]=bool(index)
@@ -88,6 +98,11 @@ def build(root, provider, *, skills=()):
                 return rows
             def reuse(db,h):
                 existing = editions.identical(db,owner,name,h,scope or "",target(db))
+                if existing and personal_open:
+                    from .sharing import lookup
+                    latest=editions.family(db,owner,existing)[0]
+                    if latest["id"]!=existing or lookup(db,owner,"",latest["series"] or existing):
+                        return None
                 if existing and name.lower().endswith((".xlsx", ".csv", ".tsv", ".zip", ".pdf", ".jpg", ".jpeg", ".webp", ".png")):
                     old = db.execute("SELECT warnings,status,approved FROM sources WHERE id=?", (existing,)).fetchone()
                     warnings = old["warnings"]
@@ -116,7 +131,10 @@ def build(root, provider, *, skills=()):
                     if receipt is not None:
                         receipt["added"]=True
                     rows=target(db)
-                    if rows:
+                    if personal_open:
+                        # Local open never publishes to an existing same-name history.
+                        db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,sid))
+                    elif rows:
                         base=rows[0]
                         db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",
                                    (sid,base["series"] or base["id"],base["origin"] or ""))

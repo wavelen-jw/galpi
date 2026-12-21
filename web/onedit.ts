@@ -24,6 +24,7 @@ import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, typ
 
 import { withoutCitations, REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
 declare const __ONEDIT_RELEASE__: string;
+declare const __ONEDIT_HOST_OPEN__:boolean;
 declare const __ONEDIT_FIT__: boolean;
 // Keep editor entry points available to already open tabs across deployments.
 import * as sdkModule from "onedit-ai-host-sdk";
@@ -224,6 +225,7 @@ export class Editor {
     }
   }
   source?: string;
+  sourceHash?: string;
   sourceTurn?: string;
   templateCopy = false;
   name = "";
@@ -291,6 +293,9 @@ export class Editor {
   private call<T>(method: string, body: object = {}) {
     return hostApi<T>(this.auth, method, { sessionId: this.session.sessionId, ...body });
   }
+  get printAllowed(){
+    return __ONEDIT_HOST_OPEN__ && this.session.permissions.includes("read") && this.session.permissions.includes("edit");
+  }
   async recheck() {
     await this.call("renew");
     await this.sync();
@@ -333,6 +338,7 @@ export class Editor {
             sessionId,
             sessionProof: this.session.sessionProof,
             checkedOpen: true,
+            ...(this.printAllowed?{print:true}:{}),
           });
           this.session.sessionProof = "";
           if (this.closed) {
@@ -1164,6 +1170,7 @@ export class Editor {
       this.emptyAt=item.kind==="create" && !item.turn ? newest.binding : undefined;
       this.sourceTurn = item.turn || undefined;
       this.templateCopy = item.kind==="open" && !!item.plan.template;
+      this.sourceHash=item.kind==="open" && item.plan.versionBase ? item.plan.file.sha256 : undefined;
       this.source = item.kind === "open" && !this.templateCopy ?
         (item.plan.recovered ? item.plan.recovered.source ?? undefined : dest.hostVersion) : undefined;
       await this.watch();
@@ -1179,7 +1186,7 @@ export class Editor {
       : item.kind === "edit"
         ? "선택한 부분을 수정했습니다."
         : item.kind === "open"
-          ? this.needsSave ? "저장하면 업무공간에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : "저장한 원본을 열었습니다."
+          ? this.needsSave ? "저장하면 업무공간에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : item.plan.file.format==="hwp" ? "HWP 원본은 유지됩니다. 저장하면 새 HWPX 파일이 생깁니다." : "저장한 원본을 열었습니다."
           : "새 문서를 만들었습니다.";
   }
   async recover() {
@@ -1218,7 +1225,8 @@ export class Editor {
   }
   async export(): Promise<Export> {
     if (this.unusedExport) await this.releaseExport(this.unusedExport);
-    const { binding } = await this.sync();
+    const { binding, composition } = await this.sync();
+    if(composition)throw Error("COMPOSITION_IN_PROGRESS");
     const result = await this.client.request("exportDocument", { format: "hwpx" }, { binding });
     requireSame(binding, result.binding);
     if (
@@ -1329,6 +1337,7 @@ export class Editor {
         throw Error("STALE_DOCUMENT");
       this.pendingSave = undefined;
       this.source = saved.hostVersion;
+      this.sourceHash = saved.sha256;
       this.needsSave=false;
       this.written=undefined;
       this.templateCopy = false;

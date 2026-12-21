@@ -3,7 +3,7 @@ import type { Chat, Doc } from "./chatTypes";
 import { hosted, type Model } from "./site";
 
 type Save = (path:string, method:string, body?:unknown) => void;
-export type Space = {name:string; title?:string; discoverable:boolean};
+export type Space = {shared?:boolean;name:string; title?:string; discoverable:boolean};
 export function workspaceTitle(spaces:Space[]|undefined,name:string|null|undefined) {
   if (name===null) return "원래 대화만";
   return name ? spaces?.find(s=>s.name===name)?.title || name : "기본 업무공간";

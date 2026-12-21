@@ -14,7 +14,7 @@ def enter(p, viewer=False):
     btn(p, "공동편집").click()
     stage = p.locator(".shared-pane")
     try:
-        expect(stage.locator("footer")).to_contain_text("동기화됨", timeout=24000)
+        expect(stage.locator(".editor-status")).to_contain_text("동기화됨", timeout=24000)
     except AssertionError:
         print("screen", p.locator("body").inner_text()[-270:])
         raise
@@ -87,7 +87,7 @@ def verify(a, b, c, site, out):
         ), times=1)
         btn(a, "공동편집").click()
         btn(a, "다시 연결").click()
-        expect(a.locator(".shared-pane footer")).to_contain_text("동기화됨", timeout=60000)
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("동기화됨", timeout=60000)
         assert len(joins) == 1 and len(a.context.pages)==2
         print("PASS simulated bootstrap denial, one join with another editor tab",
               a.evaluate("performance.getEntriesByType('measure').filter(m=>m.name.startsWith('공동편집')).map(m=>[m.name,Math.round(m.duration)])"))
@@ -118,14 +118,29 @@ def verify(a, b, c, site, out):
         return
     g = enter(b)
     print("editor connected")
-    c.get_by_label("공유 업무공간 새로고침").click()
+    c.get_by_label("공동작업 새로고침").click()
     h = enter(c, True)
     print("reviewer connected")
+    if "--menu" in sys.argv:
+        h.get_by_text("파일",exact=True).first.click()
+        entries=h.locator('[role="menuitem"]:visible').evaluate_all(
+            "els=>els.map(e=>[e.querySelector('.menu-row-label')?.textContent || e.innerText,e.disabled])")
+        print("viewer file menu",entries)
+        c.screenshot(path=out/"viewer-menu.png")
+        c.keyboard.press("Escape")
+        assert ["저장하기",False] not in entries
+        assert ["인쇄…",False] not in entries
+        if site.team_link.host_open:
+            assert ["불러오기…",False] in entries
+            h.locator("#host-open-button").click()
+            dialog=c.get_by_role("dialog",name="불러오기",exact=True)
+            expect(dialog).to_be_visible()
+            btn(dialog,"닫기").click()
     assert not btn(c, "질문·수정").count() and not btn(c, "버전 저장").count()
     title(a, f)
     if site.team_link.phase >= 2:
         btn(a, "질문·수정").click()
-        expect(a.locator(".shared-pane footer")).to_contain_text("먼저 선택")
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("먼저 선택")
         title(a, f)
     if "--pending-exit" in sys.argv:
         f.locator("body").evaluate("""()=>{
@@ -137,9 +152,9 @@ def verify(a, b, c, site, out):
           };
         }""")
         a.keyboard.type("Alpha", delay=28)
-        expect(a.locator(".shared-pane footer")).to_contain_text("입력 동기화 중")
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("입력 동기화 중")
         if site.team_link.panel.get("liveSync"):
-            expect(a.locator(".shared-pane footer")).to_contain_text("전송 대기 4 · 응답 대기 1")
+            expect(a.locator(".shared-pane .editor-status")).to_contain_text("전송 대기 4 · 응답 대기 1")
             expect(btn(a, "버전 저장")).to_be_disabled()
             with a.expect_download() as download:
                 f.locator("#co-unsent").click()
@@ -154,7 +169,7 @@ def verify(a, b, c, site, out):
         print("PASS actual typing with delayed socket, pending exit protected")
     else:
         a.keyboard.type("Alpha", delay=28)
-    expect(a.locator(".shared-pane footer")).not_to_contain_text("먼저 선택")
+    expect(a.locator(".shared-pane .editor-status")).not_to_contain_text("먼저 선택")
     find(b, g, "Alpha")
     find(c, h, "Alpha")
     title(b, g)
@@ -171,14 +186,16 @@ def verify(a, b, c, site, out):
     a.screenshot(path=out / "pair.png")
     c.screenshot(path=out / "viewer.png")
     print("three views synchronized")
+    expect(a.locator("#chat-workspace")).to_be_visible()
+    btn(a, "문서만 보기").click()
     expect(a.locator("#chat-workspace")).to_be_hidden()
-    btn(a, "AI와 대화").click()
+    btn(a, "전체화면 접기").click()
     expect(a.locator("#chat-workspace")).to_be_visible()
     find(a, f, "Beta")
     btn(a, "온편집 숨기기").click()
     btn(a, "온편집 열기").click()
     find(a, f, "Beta")
-    btn(c, "AI와 대화").click()
+    btn(c, "대화").click()
     btn(c, "온편집 열기").click()
     find(c, h, "Beta")
     print("desktop/mobile hide and resume")
@@ -214,10 +231,10 @@ def verify(a, b, c, site, out):
     else:
         a.get_by_label("이강민 권한").select_option("read")
     if "--remove-editor" in sys.argv:
-        expect(b.locator(".shared-pane footer")).to_contain_text("권한 변경", timeout=8500)
+        expect(b.locator(".shared-pane .editor-status")).to_contain_text("권한 변경", timeout=8500)
         expect(b.locator(".shared-pane iframe")).to_have_count(0)
     else:
-        expect(b.locator(".shared-pane footer")).to_contain_text("읽기 전용으로 변경되었습니다", timeout=20000)
+        expect(b.locator(".shared-pane .editor-status")).to_contain_text("읽기 전용으로 변경되었습니다", timeout=20000)
         expect(b.locator(".shared-pane iframe")).to_be_visible()
     expect(btn(b, "버전 저장")).to_have_count(0)
     print("role change confirmed, save access removed")
@@ -353,7 +370,7 @@ def changes(a, b, c, f, g, h, site, out):
         site.team_link.post = delayed
         try:
             btn(a, "적용").click()
-            expect(a.locator(".shared-pane footer")).to_contain_text(
+            expect(a.locator(".shared-pane .editor-status")).to_contain_text(
                 "공동 문서에 반영됨", timeout=19000
             )
         finally:
@@ -367,7 +384,7 @@ def changes(a, b, c, f, g, h, site, out):
         a.keyboard.press("Control+y")
         find(b, g, "결재")
         btn(a, "버전 저장").click()
-        expect(a.locator(".shared-pane footer")).to_contain_text(
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text(
             "v2 저장됨", timeout=18000
         )
         a.screenshot(path=out / "saved.png")
@@ -451,8 +468,8 @@ def changes(a, b, c, f, g, h, site, out):
         if site.team_link.extended and btn(a, "미반영 요청 취소").count():
             expect(btn(a, "버전 저장")).to_be_disabled()
             btn(a, "미반영 요청 취소").click()
-            expect(a.locator(".shared-pane footer")).to_contain_text("미반영 확정")
-        expect(a.locator(".shared-pane footer")).to_contain_text("다시")
+            expect(a.locator(".shared-pane .editor-status")).to_contain_text("미반영 확정")
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("다시")
         a.screenshot(path=out / "stale.png")
     else:
         expect(btn(a, "적용")).to_be_disabled()
@@ -467,7 +484,7 @@ def changes(a, b, c, f, g, h, site, out):
         b.route("**/panel/checkpoint", lambda route: route.fulfill(json={}))
         a.bring_to_front()
         btn(a, "버전 저장").click()
-        expect(a.locator(".shared-pane footer")).to_contain_text("v2 저장됨")
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨")
         a.screenshot(path=out / "saved.png")
         with a.expect_response(lambda r: "action=save" in r.url) as res:
             btn(a, "버전 저장").click()
@@ -478,10 +495,10 @@ def changes(a, b, c, f, g, h, site, out):
             btn(b, "버전 저장").click()
         if site.team_link.extended:
             assert outdated.value.status == 200 and outdated.value.json()["number"] == 2
-            expect(b.locator(".shared-pane footer")).to_contain_text("v2 저장됨")
+            expect(b.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨")
         else:
             assert outdated.value.status == 409
-            expect(b.locator(".shared-pane footer")).to_contain_text("v2까지 저장")
+            expect(b.locator(".shared-pane .editor-status")).to_contain_text("v2까지 저장")
             btn(b, "버전 저장").click()
         b.unroute("**/panel/checkpoint")
         print("peer save conflict resolved without overwriting")
@@ -612,7 +629,7 @@ def private_switch(a):
     expect(a.locator(".editor-status")).to_contain_text("임시 저장됨", timeout=12000)
     btn(a, "온편집 숨기기").click()
     btn(a, "업무공간").click()
-    btn(a, "공유 업무공간").click()
+    btn(a.get_by_role("dialog"), "공동작업").click()
     a.get_by_text("행정혁신팀", exact=True).first.click()
     a.protect_private = True
     with a.expect_event("dialog"):
@@ -654,7 +671,7 @@ def rich(a, b, c, f, g, h, site, out):
         chat.fill("선택한 부분만 다듬고 문단 순서와 수를 유지해 줘.")
         chat.press("Enter")
         if invalid:
-            expect(a.locator(".shared-pane footer")).to_contain_text("문단 수")
+            expect(a.locator(".shared-pane .editor-status")).to_contain_text("문단 수")
             assert not a.locator(".team-change").count()
             return
         expect(a.locator(".team-change")).to_be_visible(timeout=10000)
@@ -728,7 +745,7 @@ def rich(a, b, c, f, g, h, site, out):
         print("Onedit exit events", warnings, "apply", len(sent), flush=True)
         assert "false-exit-warning" not in warnings and not sent
         f = enter(a)
-        btn(a,"AI와 대화").click()
+        expect(a.locator("#chat-workspace")).to_be_visible()
         print("PASS shared selection question, clean exit, return to team, no warning or apply")
         title(a, f)
         select("Alpha")
@@ -806,7 +823,7 @@ def rich(a, b, c, f, g, h, site, out):
             site.team_link.post = lose_apply
             try:
                 apply("ABCD")
-                expect(a.locator(".shared-pane footer")).to_contain_text(
+                expect(a.locator(".shared-pane .editor-status")).to_contain_text(
                     "공동 문서에 반영됨"
                 )
             finally:
@@ -820,7 +837,7 @@ def rich(a, b, c, f, g, h, site, out):
             recovery(a, b, c, f, g, h, site, out, select, review)
     except Exception:
         a.screenshot(path=out / "issue.png")
-        print("last UI state", a.locator(".shared-pane footer").all_inner_texts())
+        print("last UI state", a.locator(".shared-pane .editor-status").all_inner_texts())
         raise
 
 
@@ -865,7 +882,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
         with a.expect_response(lambda r: "action=save" in r.url) as failed:
             (f.locator("#save") if hosted else btn(a, "버전 저장")).click()
         assert failed.value.status == 503
-        expect(a.locator(".shared-pane footer")).to_contain_text("다시")
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("다시")
         a.screenshot(path=out / "save-failed.png")
         print("save failure confirmed")
         with a.expect_response(
@@ -886,7 +903,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
             find(a, f, "NYQGamma")
             release.set()
         assert saved_n.value.json()["number"] == 2
-        expect(a.locator(".shared-pane footer")).to_contain_text("이후 변경 있음")
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("이후 변경 있음")
         a.screenshot(path=out / "race.png")
         if hosted:
             assert len(requests) == 2
@@ -907,7 +924,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
 
     def library():
         btn(a, "업무공간").click()
-        btn(a, "공유 업무공간").click()
+        btn(a.get_by_role("dialog"), "공동작업").click()
         a.get_by_text("행정혁신팀", exact=True).first.click()
 
     library()
@@ -916,20 +933,20 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
         with site.team_link.store.db() as db:
             assert not db.execute("SELECT 1 FROM team_unconfirmed").fetchone()
     else:
-        expect(a.locator(".shared-pane footer")).to_contain_text("이전 수정이 반영")
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("이전 수정이 반영")
     print("no unresolved write after restart")
     for token in ("NYQGamma", "ABCD", "신청대상"):
         find(a, f, token)
     find(a, f, "보류문구", False)
     assert not btn(a, "적용").count()
     if hosted:
-        expect(a.locator(".shared-pane footer")).to_contain_text(
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text(
             "마지막 저장본 v2 · 이후 변경 있음"
         )
         f.locator("#save").click()
     else:
         btn(a, "버전 저장").click()
-    expect(a.locator(".shared-pane footer")).to_contain_text("v3 저장됨")
+    expect(a.locator(".shared-pane .editor-status")).to_contain_text("v3 저장됨")
     if hosted:
         assert len(requests) == 3
     a.screenshot(path=out / "resumed.png")
@@ -965,6 +982,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     expect(a.get_by_text("저장본 v4", exact=False).first).to_be_visible()
     assert download(4, False) == prior
     a.screenshot(path=out / "restored.png")
+    btn(a.get_by_role("dialog"), "업무공간").click()
     a.get_by_text("내 파일 전체", exact=True).first.click()
     a.get_by_label("파일명 또는 본문 검색", exact=True).fill("공동작성")
     hit = a.get_by_label("공유 문서 검색 결과").locator("button").first

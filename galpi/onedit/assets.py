@@ -95,7 +95,7 @@ class Config:
         stamp = Path('dist/onedit.json').read_bytes()
         info = json.loads(stamp)
         version = info['version']
-        if version not in ("2.0.0", "2.0.1", "2.0.2", "2.0.4", "2.0.5") and not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
+        if version not in ("2.0.0", "2.0.1", "2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10") and not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
             raise ValueError("onedit_invalid_version")
         pair = self.kit/'releases'/version
         if pair.resolve() != self.kit.resolve()/'releases'/version or (pair/'release.json').read_bytes() != stamp:
@@ -119,8 +119,10 @@ class Config:
                 f'<meta name="onedit-host-checked-open" content="{self.editor}">'
                 '<meta name="onedit-embed-chrome" content="modern-v1">'
                 '<script defer src="/galpi-frame.js"></script>')
-        if version in ('1.8.1', '2.0.0', '2.0.1', '2.0.2', '2.0.4', '2.0.5'):
+        if version in ('1.8.1', '2.0.0', '2.0.1', '2.0.2', '2.0.4', '2.0.5', '2.0.7', '2.0.9', '2.0.10'):
             tags += '<meta name="onedit-host-save" content="request-v1">'
+        if version in ("2.0.9", "2.0.10"):
+            tags += '<meta name="onedit-host-open" content="request-v1">'
         files['/ai/editor/'] = files.pop('/ai/editor/index.html').replace(b'</head>', tags.encode()+b'</head>', 1)
         if tags.encode() not in files['/ai/editor/']:
             raise ValueError("onedit_missing_head")
@@ -202,7 +204,11 @@ class FrameBoundary:
     def __init__(self, app, bridge):
         self.app, self.bridge = app, bridge
         self.config = bridge.config
-        self.headers = {"Content-Security-Policy": CSP+self.config.host,
+        # The verified print-capable editor renders its own same-origin srcdoc.
+        policy = CSP
+        if b'name="onedit-host-open"' in bridge.assets.get('/ai/editor/', b''):
+            policy = "frame-src 'self'; " + policy
+        self.headers = {"Content-Security-Policy": policy+self.config.host,
                         "X-Content-Type-Options": "nosniff", "Cache-Control":"no-store",
                         "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy":"same-origin",
                         "Permissions-Policy":"camera=(), microphone=(), geolocation=()"}

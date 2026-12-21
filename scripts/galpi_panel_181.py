@@ -195,7 +195,7 @@ def expiry(a, b, c, f, g, site, out, resume):
 
     def library():
         btn(a, "업무공간").click()
-        btn(a, "공유 업무공간").click()
+        btn(a.get_by_role("dialog"), "공동작업").click()
         a.get_by_text("행정혁신팀", exact=True).first.click()
         a.get_by_text("공동작성.hwpx", exact=True).click()
 
@@ -325,7 +325,7 @@ def receipts(a, b, f, g, site, out, propose):
         return await post(path, *args, **kwargs)
 
     link.post = drop
-    footer = a.locator(".shared-pane footer")
+    footer = a.locator(".shared-pane .editor-status")
     propose("Alpha", "First")
     btn(a, "적용").click()
     expect(footer).to_contain_text("공동 문서에 반영됨", timeout=13000)
@@ -411,7 +411,7 @@ def receipts(a, b, f, g, site, out, propose):
     site.restart()
     a.reload(wait_until="domcontentloaded")
     btn(a, "업무공간").click()
-    btn(a, "공유 업무공간").click()
+    btn(a.get_by_role("dialog"), "공동작업").click()
     a.get_by_text("행정혁신팀", exact=True).first.click()
     f = enter(a)
     expect(footer).to_contain_text("이전 수정이 반영")
@@ -537,7 +537,7 @@ def personal_save(p, out, site):
             if n == 2:
                 assert b"Edited Document" in data
         btn(p, f"온편집에서 열기 · 자체시험.hwpx v{n}").click()
-        expect(btn(p, "AI와 대화")).to_be_visible(timeout=24000)
+        expect(btn(p, "문서만 보기")).to_be_visible(timeout=24000)
         find(p, f, "Galpi First Document" if n == 1 else "Edited Document")
 
     reopen(1)
@@ -557,7 +557,7 @@ def personal_save(p, out, site):
     assert len(sent) == 2
     (out / "buttons.json").write_text(json.dumps(positions))
     p.set_viewport_size({"width": 1440, "height": 900})
-    btn(p, "AI와 대화").click()
+    expect(p.locator("#chat-workspace")).to_be_visible()
     title(p, f)
     p.keyboard.press("Shift+End")
     btn(p, "선택한 글로 대화").click()

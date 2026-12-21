@@ -364,14 +364,14 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {!p.demo.enabled && <div className="side-library">
       {p.startDocument&&<button className="side-item" disabled={p.blocked} onClick={p.startDocument}>
         <Icon name="editor" size={18}/>새 한글 문서</button>}
-      <div className="team-entry">
-        <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
+      <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
+      {p.joint&&<div className="team-entry">
+        <button className="side-item" onClick={()=>p.settings("library",true)}>
+          <Icon name="people" size={18}/>공동작업</button>
         <span className="team-sr" role="status" aria-atomic="true">대기 중인 공유 초대 {p.invitations}건</span>
         {p.invitations>0&&<button className="team-badge" aria-label={`공유 초대 ${p.invitations}건 보기`}
           onClick={()=>p.settings("library",true)}>초대 {p.invitations}</button>}
-      </div>
-      {p.joint&&<button className="side-item" onClick={()=>p.settings("library",true)}>
-        <Icon name="people" size={18}/>공동작업</button>}
+      </div>}
       {hosted && <button className="side-item" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>
         <Icon name="plus" size={18}/>새 섹션</button>}
     </div>}

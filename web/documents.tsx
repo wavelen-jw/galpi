@@ -1,12 +1,16 @@
+import {EditorStatus} from "./EditorStatus";
+import {flushSync} from "react-dom";
+import {bindShare,type TeamLink as SharingTarget} from "./Teams";
+type ShareAction={share?:(link:SharingTarget)=>void};
 import {friendly} from "./editorErrors";
 import {workspaceTitle, type Space} from "./workspace";
-import {notifyLibraryChanged} from "./libraryPages";
+import {notifyLibraryChanged,useLibraryPages} from "./libraryPages";
 import {useHostSave} from "./useHostSave";
 import { Review } from "./DocumentPanels";
 export { DocumentActions } from "./DocumentPanels";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Chat, Doc, Turn } from "./chatTypes";
-import { Editor, findPageSize, explain, hostApi, type HostAccess, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
+import { Editor, same, findPageSize, explain, hostApi, type HostAccess, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
 import {weeklyBundle} from "./WeeklyCompilation";
 import { Icon, Modal, useAction } from "./ui";
 import { parseScope } from "./forms";
@@ -28,6 +32,9 @@ type WarmEditor = {
   cancel:()=>void;
 };
 type Options = {
+  importLocal:(file:File)=>Promise<string>;
+  read:Parameters<typeof useLibraryPages>[0];
+  remember:(files:Doc[])=>void;
   leftTeam:(target:import("./Teams").TeamLink)=>void;
   spaces?:Space[];
   enabled: boolean;
@@ -43,7 +50,6 @@ type Options = {
   prepare: () => void;
   refresh: () => Promise<void>;
   ensureChat: (standalone?:boolean, resume?:string) => Promise<string>;
-  library: (shared:boolean)=>void;
   download: (b: Blob, name: string) => void;
 };
 const narrow = () => matchMedia("(max-width:960px)").matches;
@@ -52,10 +58,19 @@ export const weeklyParts = (t?:Turn) => weeklyProof(t)?.submissions;
 const isFile = (name: string) => /\.hwpx?$/i.test(name);
 export function useDocuments(o: Options) {
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [candidate,setCandidate]=useState<SharedEditor>();
   const [shared, setShared] = useState<SharedEditor>();
   const [visible, show] = useState(false);
   const [solo, setSolo] = useState(false);
-  const [chooser, choose] = useState<boolean|"skill"|"weekly">(false);
+  useEffect(()=>{
+    if (!solo) return;
+    const screen = matchMedia("(max-width:960px)");
+    const restore = () => { if (screen.matches) setSolo(false); };
+    restore();
+    screen.addEventListener("change",restore);
+    return ()=>screen.removeEventListener("change",restore);
+  },[solo]);
+  const [chooser, choose] = useState<false|"skill"|"weekly"|"open">(false);
   const [off, setOff] = useState(false);
   const [starting, start] = useState(false);
   const [, redraw] = useReducer((v: number) => v + 1, 0);
@@ -269,25 +284,113 @@ export function useDocuments(o: Options) {
     show(true);
     choose(false);
   }
+  useEffect(()=>{
+    if(candidate&&(!available||candidate.account!==owner||!e)){
+      void candidate.close();
+      setCandidate(undefined);
+    }
+  },[available,owner,candidate,e]);
   const openPanel=useAction(async (target:PanelTarget)=>{
     if(!available||!o.common||starting||opening.current)return;
     if(shared?.target.doc.id===target.doc.id&&!shared.closing && shared.live?.status==="online"){
-      setSolo(true);
+      setSolo(false);
       return reveal();
     }
+    if(target.handoff && e?.source && (e.source===target.doc.head||e.state?.binding.documentId===target.doc.id)){
+      const next=new SharedEditor(target,o.auth,redraw);
+      opening.current=true;
+      try{
+        await e.run(()=>next.transferView(e,()=>flushSync(()=>setCandidate(next))));
+        flushSync(()=>{
+          setCandidate(undefined);
+          setEditor(null);
+          setShared(next);
+          setSolo(false);
+          setIntent(null);
+          setOff(false);
+          requestedMode.current=undefined;
+          reveal();
+        });
+      }catch{
+        setCandidate(undefined);
+        void next.close();
+        throw Error("공동편집으로 전환하지 못해 개인 문서를 유지했습니다. 저장 상태와 연결을 확인해 주세요.");
+      }finally{opening.current=false;}
+      return;
+    }
     if(!await departure())return;
-    setSolo(true);
+    setSolo(false);
     setShared(new SharedEditor(target,o.auth,redraw));
     reveal();
   });
   const drafts=useMemo<ReviewDrafts>(()=>new Map(),[o.auth.headers]);
   const teamClient=useMemo(()=>({...o.auth,drafts,openPanel:available?openPanel:undefined}),[o.auth,drafts,openPanel,available]);
+  const returning=useRef<{editor:Editor; mount:(frame:HTMLIFrameElement)=>void}|undefined>(undefined);
+  useEffect(()=>()=>{returning.current?.editor.close();},[owner,shared,available]);
+  async function switchToPersonal(live:SharedEditor|undefined,choice:Choice){
+    opening.current=true;
+    start(true);
+    let fresh:Editor|undefined;
+    let locked=false;
+    try{
+      const current=live?undefined:e;
+      const binding=live?await live.lockForReturn():(await current!.sync()).binding;
+      locked=!!live;
+      if(current?.unsaved||current?.state?.composition)throw Error("UNSAVED_CHANGES");
+      const chat=o.chat?.id || await o.ensureChat();
+      const personal=fresh=await Editor.start(o.auth,chat,redraw);
+      if(live?.closing||current?.closed)throw Error();
+      await new Promise<void>((resolve,reject)=>{
+        returning.current={editor:personal,mount:frame=>{void personal.connect(frame).then(resolve,reject);}};
+        setStandby(personal);
+      });
+      await personal.run(()=>personal.prepare(choice));
+      if(current){
+        const state=await current.sync();
+        if(current.closed||current.unsaved||state.composition||!same(binding,state.binding)||personal.source!==choice.id)
+          throw Error("UNSAVED_CHANGES");
+      }else if(live&&choice.id===live.savedSource)await live.transferView(personal,()=>{},binding);
+      else if(live){
+        // Keep the room mounted until checked open succeeds. No view handoff between unrelated files.
+        if(personal.source!==choice.id)throw Error();
+        await live.verifyReturn(binding);
+      }
+      returning.current=undefined;
+      flushSync(()=>{
+        setShared(undefined);
+        setStandby(null);
+        setEditor(personal);
+        setSolo(false);
+        setIntent(null);
+        reveal();
+      });
+    }catch(err){
+      returning.current=undefined;
+      fresh?.close();
+      setStandby(null);
+      if(live&&locked){live.checkingExit=false;live.refresh();}
+      const message=live?"문서를 열지 못해 공동편집을 유지했습니다. 동기화와 파일을 확인해 주세요.":explain(err);
+      if(e){e.invalid=message;redraw();}
+      else o.issue(message);
+    }finally{opening.current=false;start(false);}
+  }
+  const openPicked=useAction(async(file:{id:string;name:string},origin:SharedEditor|Editor|null)=>{
+    if((shared??e)!==origin||chooser!=="open")return;
+    if(!available||starting||opening.current||e?.working||e?.pendingSave||e?.operation||e?.review)return;
+    const choice={id:file.id,name:file.name,openDirect:true};
+    choose(false);
+    if(e?.source===choice.id)return reveal();
+    if(shared||e)return switchToPersonal(shared,choice);
+    return open(choice);
+  });
   async function openWorkspace(choice: Choice | "blank", resumeChat?:string) {
     if (starting || opening.current || e?.working) return;
     if (choice!=="blank" && !("answer" in choice) && !choice.resume && e?.connected && e.source===choice.id) {
-      setSolo(true);
+      setSolo(false);
       return reveal();
     }
+    if(shared?.target.handoff && choice!=="blank" && !("answer" in choice) && choice.openDirect &&
+       !choice.resume&&!choice.template&&choice.id===shared.savedSource)return switchToPersonal(shared,choice);
     if ((e||shared) && !await departure()) return;
     o.issue("");
     return startEditor(choice,true,resumeChat);
@@ -353,7 +456,7 @@ export function useDocuments(o: Options) {
   const openingAt=useRef(0);
   async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string) {
     openingAt.current=performance.now();
-    setSolo(standalone);
+    setSolo(false);
     opening.current=true;
     start(true);
     try {
@@ -405,7 +508,8 @@ export function useDocuments(o: Options) {
       } else if (narrow()) o.issue(explain(err));
     } finally { opening.current=false;start(false); }
   }
-  function attach(frame: HTMLIFrameElement) {
+  function attach(frame: HTMLIFrameElement, mounted:Editor) {
+    if(returning.current?.editor===mounted)return returning.current.mount(frame);
     if (!e) {
       const slot=warm.current;
       if (slot && slot.frame===standby)slot.attach(frame);
@@ -700,14 +804,14 @@ export function useDocuments(o: Options) {
     dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
     editor: e, reopenSaved,
-    shared, teamClient,
+    shared, candidate, teamClient,
     solo: available && visible && solo && !!(e||shared),
-    setSolo, library:o.library,
+    setSolo,
     focusShared:useChat,
-    frame: e ?? standby,
+    frame: e ?? standby, standby,
     visible: available && visible,
     show,
-    chooser, pickSkill, canPick, chooseMode, off, accepted,
+    chooser, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
@@ -753,7 +857,7 @@ export function useDocuments(o: Options) {
     attached, stale, invalidRange,
     needsGrant,
     current, destination:workspaceTitle(o.spaces,current?.workspace),
-    blocked: starting || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
+    blocked: starting || !!shared?.checkingExit || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
     starting,
     changeMode: (mode: Pin["mode"]) => {
       if (shared?.pin && !shared.review && !shared.unknown && !shared.busy) {
@@ -885,33 +989,75 @@ export function SelectionCard({
   );
 }
 
-function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
+function OpenDocument({d}:{d:Control}){
+  const input=useRef<HTMLInputElement>(null);
+  const [library,setLibrary]=useState(false);
+  const [query,setQuery]=useState("");
+  const [uploading,setUploading]=useState(false);
+  const [error,setError]=useState("");
+  const read=useAction((path:string,method:string,body:unknown)=>d.read(path,method,{...body as object,hancom:true}));
+  const page=useLibraryPages(read,library&&!!d.importLocal,undefined,query.trim(),false,0);
+  const files=d.importLocal?page.docs.filter(f=>isFile(f.name)):d.docs.filter(f=>f.name.includes(query));
+  const active=useRef(true);
+  useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
+  async function local(file:File){
+    if(!d.importLocal||uploading)return;
+    if(d.editor?.unsaved){setError("현재 문서를 먼저 저장한 후 불러오세요.");return;}
+    if(!isFile(file.name)||!file.size){setError("내용이 있는 HWP 또는 HWPX 파일을 선택하세요.");return;}
+    setUploading(true);
+    setError("");
+    try{
+      const id=await d.importLocal(file);
+      if(active.current)await d.openPicked({id,name:file.name},d.shared??d.editor);
+    }catch(err){setError(err instanceof Error?err.message:"파일을 열 수 없습니다.");}
+    finally{setUploading(false);}
+  }
+  return <Modal title={library?"업무공간에서 열기":"불러오기"} variant="doc-library" close={()=>{if(!uploading)d.choose(false);}}>
+    <div className="panel-body">
+      {!library ? <>
+        {d.shared&&<p>선택한 문서를 개인 편집으로 엽니다. 다른 참여자는 계속 공동편집할 수 있습니다.</p>}
+        {d.importLocal&&<>
+          <input ref={input} hidden type="file" accept=".hwp,.hwpx" onChange={ev=>{
+            const file=ev.target.files?.[0];ev.target.value="";if(file)void local(file);
+          }}/>
+          <button className="doc-line" disabled={uploading} onClick={()=>input.current?.click()}>
+            <Icon name="file"/><span><b>이 기기에서</b><small>HWP·HWPX 파일을 내 기본 업무공간에 올려 엽니다.</small></span>
+          </button>
+        </>}
+        <button className="doc-line" disabled={uploading} onClick={()=>setLibrary(true)}>
+          <Icon name="folder"/><span><b>업무공간에서</b><small>저장한 한글 문서를 찾아 엽니다.</small></span>
+        </button>
+        {uploading&&<p role="status">파일을 확인하고 있습니다.</p>}
+        {error&&<p role="alert">{error}</p>}
+      </> : <>
+        <div className="doc-search"><button className="secondary" onClick={()=>setLibrary(false)}>‹ 불러오기</button>
+        <input type="search" aria-label="한글 문서 검색" placeholder="한글 문서 검색" maxLength={256}
+          value={query} onChange={ev=>setQuery(ev.target.value)}/></div>
+        {page.failed?<button className="secondary" onClick={page.reload}>다시 불러오기</button>:
+          page.loading?<p role="status">문서를 찾고 있습니다.</p>:
+          !files.length&&!page.more&&<p>열 수 있는 한글 문서가 없습니다.</p>}
+        {files.map(f=>d.editor?.source===f.id?
+          <div className="doc-current" key={f.id}>
+            <button className="doc-line" onClick={()=>d.choose(false)}><Icon name="pen"/><span><b>{f.name}</b><small>편집 중 · 돌아가기</small></span></button>
+            <button className="secondary" onClick={()=>void d.reopenSaved(f)}>저장본 v{f.version} 다시 열기</button>
+          </div>:
+          <button className="doc-line" key={f.id} onClick={()=>{d.remember([f]);void d.openPicked(f,d.shared??d.editor);}}>
+            <Icon name="file"/><span><b>{f.name}</b><small>{workspaceTitle(d.spaces,f.workspace)} · v{f.version}</small></span>
+          </button>)}
+        {page.more&&!page.failed&&<button className="secondary" onClick={page.next}>다음 문서 보기</button>}
+      </>}
+    </div>
+  </Modal>;
+}
+function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
-  const e = d.editor;
-  const choices = Array.from(new Map([...d.docs,...d.links].map(f=>[f.id,f])).values());
   if (skills || d.chooser==="skill" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
     weekly={d.chooser==="weekly"} download={d.saveMarkdown} open={(id,name)=>void d.open({id,name})}
     back={skills?()=>showSkills(false):undefined} close={()=>{showSkills(false);d.choose(false);}}
     mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;
   const content=(
       <div className="panel-body">
-        {inline && <>
-        {e?.connected && e.name && (
-          <button
-            className="doc-line"
-            onClick={() => {
-              d.choose(false);
-              d.show(true);
-            }}
-          >
-            <Icon name="pen" />
-            <span>
-              <b>{e.name}</b>
-              <small>{e.unsaved ? "저장하지 않은 변경 있음" : "현재 편집 문서"}</small>
-            </span>
-          </button>
-        )}
-        {(!e?.connected || !e.name) && d.desk.map((item,i)=><button key={item.slot} className="doc-line resume-edit"
+        {d.desk.map((item,i)=><button key={item.slot} className="doc-line resume-edit"
           onClick={()=>void d.resume(item)}>
           <Icon name="pen"/>
           <span><b>{item.version ? "임시본 이어서 편집" : "마지막 문서 열기"}</b>
@@ -936,37 +1082,15 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
           <span><b>작성 스킬</b><small>문서에 맞는 작성법을 고르거나 부서별 주간업무보고를 합칩니다.</small></span>
           <Icon name="arrow" size={16}/>
         </button>
-        <h3>업무공간에서 열기</h3></>}
-        {choices.length === 0 && <p>대화창에 HWP 또는 HWPX 파일을 첨부해 주세요.</p>}
-        {choices.map((f) => e?.connected && f.id===e.source ? (inline ? null :
-          <div className="doc-current" key={f.id}>
-            <button className="doc-line" onClick={()=>{d.choose(false);d.show(true);}}>
-              <Icon name="pen"/><span><b>{f.name}</b><small>편집 중 · 돌아가기</small></span>
-            </button>
-            <button className="secondary" disabled={!!(e.pendingSave||e.working||e.review||e.operation)}
-              onClick={()=>void d.reopenSaved(f)}>저장본 v{f.version} 다시 열기</button>
-          </div>) : (
-          <button className="doc-line" key={f.id} onClick={() => void d.open(f)}>
-            <Icon name="file" />
-            <span>
-              <b>{f.name}</b>
-              <small>
-                v{f.version}
-                {"turn" in f ? " · 이 대화에 저장됨" : ""}
-              </small>
-            </span>
-            <Icon name="external" size={16} />
-          </button>
-        ))}
+        <button className="doc-line" onClick={()=>d.choose("open")}><Icon name="folder"/>불러오기</button>
       </div>
   );
-  if(inline)return <aside className="onedit-pane editor-launch doc-library" aria-label="온편집">
+  return <aside className="onedit-pane editor-launch doc-library" aria-label="온편집">
     <header className="panel-head"><h2><Icon name="editor"/>온편집</h2>
       <button aria-label="편집창 접기" className="icon-btn" onClick={()=>d.show(false)}><Icon name="cross"/></button>
     </header>
     {content}
   </aside>;
-  return <Modal title="업무공간에서 열기" close={()=>d.choose(false)} variant="doc-library">{content}</Modal>;
 }
 function Find({ d, e }: { d: Control; e: Editor }) {
   const w = e.window!;
@@ -1036,37 +1160,44 @@ function Find({ d, e }: { d: Control; e: Editor }) {
   );
 }
 
-function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
+function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
   const [separate,setSeparate]=useState(false);
   const renamed=e.versionBase && saveName!==undefined &&
     saveName.trim().replace(/\.hwpx?$/i,"").trimEnd()+".hwpx"!==e.name;
-  const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // A click inside the separate editor frame doesn't bubble to the host.
-    const dismiss = () => menu.current?.hidePopover();
-    if (!d.visible) dismiss();
-    window.addEventListener("blur", dismiss);
-    return () => window.removeEventListener("blur", dismiss);
-  }, [d.visible]);
-  useEffect(() => {
-    if (frame.current) d.attach(frame.current);
+    if (frame.current) d.attach(frame.current,e);
   }, [e]);
+  const active=d.visible&&!d.shared&&d.editor===e;
   const locked = d.blocked || busy || !e.connected || !e.name || e.recoveryRequired;
-  const tools = e.caps?.methods;
   const state = e.state;
   const selected = state?.hasSelection && !state.composition && !e.operation && !e.pendingSave &&
     (!e.pin || e.pin.snapshot.selectionRevision !== state.selectionRevision);
   const weekly = d.weeklyTurn;
   const saveDisabled = locked || (!e.pendingSave && !e.unsaved && !!e.source && !state?.source?.conversionRequired);
+  const [sharingAfterSave,setSharingAfterSave]=useState(false);
+  async function inviteSaved(){
+    const source=e.source;
+    if(!share||!source||e.unsaved||e.pendingSave)return;
+    await d.work(async()=>{
+      const before=await e.sync();
+      if(before.composition||before.dirty||e.unsaved||before.binding.hostVersion!==source)throw Error("UNSAVED_CHANGES");
+      const link=await bindShare(d.teamClient,{source});
+      const after=await e.sync();
+      if(e.closed||after.composition||after.dirty||e.unsaved||!same(before.binding,after.binding))throw Error("UNSAVED_CHANGES");
+      share(link);
+    });
+  }
   function requestSave(){
+    setSharingAfterSave(false);
     setSeparate(false);
     if(e.pendingSave)void d.save();
     else setSaveName(e.name);
   }
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
-    d.visible && !saveDisabled && saveName===undefined ? requestSave : undefined);
+    active && !saveDisabled && saveName===undefined ? requestSave : undefined,
+    active&&e.caps?.notes.includes("host-open-request-v1")&&!locked&&!d.chooser&&saveName===undefined ? ()=>d.choose("open") : undefined);
   const stored = d.current || d.links.find(l=>l.id===e.source);
   const destination = d.current ? d.destination : "업무공간";
   const confirmed=d.current?.final ? d.current : d.docs.find(f=>f.id===d.current?.confirmed);
@@ -1076,20 +1207,80 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
   return (
     <>
       <aside
-        className={"onedit-pane" + (d.visible ? "" : " tucked")}
+        className={"onedit-pane" + (active ? "" : " tucked")}
         data-editor-ready={e.connected?"true":"false"}
         aria-label="한글 문서 편집기"
-        aria-hidden={!d.visible}
-        inert={!d.visible}
+        aria-hidden={!active}
+        inert={!active||!!d.candidate||!!d.standby}
       >
-        <DocumentBar d={d}/>
+        {d.standby!==e&&<div className={"editor-status" + (e.invalid ? " warn" : "")}>
+          <button className="mobile-back" aria-label="대화로 돌아가기" onClick={() => d.show(false)}>
+            <Icon name="chat" size={16} />대화
+          </button>
+          {weekly && !selected && !e.pin && d.intent!=="working" && (
+            <button className="use-selection" disabled={locked || state?.readonly || !!e.pendingSave}
+              onClick={()=>void d.withSummary()} title="첫 장 요약을 저장하고 부서별 원본을 붙여 내려받습니다">
+              <Icon name="download" size={15}/>{!e.unsaved && e.source?"요약 포함 취합":"요약 저장·취합"}
+            </button>
+          )}
+          {selected && (
+            <button className="use-selection" disabled={locked}
+              onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>
+              <Icon name="quote" size={15} />선택한 글로 대화
+            </button>
+          )}
+          {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
+            onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
+          <EditorStatus alert={!!(e.invalid||e.draftIssue)} urgent={!!(e.operation||e.pendingSave)}>
+            {e.invalid || <>
+              {versionLabel && <span className="stored-version">{versionLabel}{(e.draftLabel||notice)?" · ":""}</span>}
+              {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}
+              {!e.draftIssue && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
+            </>}
+          </EditorStatus>
+          {e.operation && !e.working && (
+            <button className="secondary" onClick={() => void d.work(() => e.recover())}>
+              적용 결과 확인
+            </button>
+          )}
+          {e.lastEdit && (e.lastEdit.label==="실행 취소됨" ?
+            <button className="icon-btn" aria-label="다시 실행" title="AI 수정 다시 실행" disabled={locked || !state?.canRedo}
+              onClick={()=>void d.work(()=>e.history("redo"))}><Icon name="redo" size={16}/></button> :
+            <button className="icon-btn" aria-label="실행 취소" title="AI 수정 실행 취소" disabled={locked || !state?.canUndo}
+              onClick={()=>void d.work(()=>e.history("undo"))}><Icon name="undo" size={16}/></button>)}
+          {e.name && !e.caps?.notes.includes("host-open-request-v1") && <button className="icon-btn" aria-label="불러오기" title="불러오기" disabled={locked} onClick={()=>d.choose("open")}>
+            <Icon name="folder" size={16}/>
+          </button>}
+          <button className="icon-btn receive" aria-label="한글 파일 받기" title="한글 파일 받기" disabled={locked} onClick={()=>void d.download()}>
+            <Icon name="download" size={16}/>
+          </button>
+          <button
+            className="primary"
+            disabled={saveDisabled}
+            onClick={requestSave}
+          >
+            {e.pendingSave && !e.working ? "저장 확인" : "저장"}
+          </button>
+          {share&&<button className="icon-btn" aria-label="파일 공유" title="파일 공유" disabled={locked} onClick={()=>{
+            if(e.pendingSave){void d.save().then(ok=>{if(ok)void inviteSaved();});return;}
+            if(!e.source||e.unsaved){requestSave();setSharingAfterSave(true);return;}
+            void inviteSaved();
+          }}><Icon name="people" size={18}/></button>}
+          <button className="icon-btn" aria-label="문서 닫기" title="문서 닫기" disabled={e.working || busy} onClick={d.departure}>
+            <Icon name="cross" size={16}/>
+          </button>
+          <DocumentControls d={d}/>
+          <button aria-label="편집창 접기" title="편집창 접기" className="icon-btn tuck" onClick={() => d.show(false)}>
+            <Icon name="panel" />
+          </button>
+        </div>}
         <div className="frame-stage">
           <iframe
             title="온편집"
             loading="eager"
             ref={frame}
             referrerPolicy="no-referrer"
-            sandbox="allow-scripts allow-same-origin"
+            sandbox={"allow-scripts allow-same-origin"+(e.printAllowed?" allow-modals":"")}
             allow="clipboard-read 'none'; clipboard-write 'none'"
           />
           {(d.starting || !e.name) && (
@@ -1103,105 +1294,21 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
                     : "문서를 선택하세요"}
               </b>
               {!d.starting && !e.working && (
-                <button className="secondary" onClick={() => d.choose(true)}>
-                  업무공간에서 열기
+                <button className="secondary" onClick={() => d.choose("open")}>
+                  불러오기
                 </button>
               )}
             </div>
           )}
         </div>
-        <div className={"editor-status" + (e.invalid ? " warn" : "")}>
-          <button className="mobile-back" aria-label="대화로 돌아가기" onClick={() => d.show(false)}>
-            <Icon name="chat" size={16} />대화
-          </button>
-          {weekly && !selected && !e.pin && d.intent!=="working" && (
-            <button className="use-selection" disabled={locked || state?.readonly || !!e.pendingSave}
-              onClick={()=>void d.withSummary()} title="첫 장 요약을 저장하고 부서별 원본을 붙여 내려받습니다">
-              <Icon name="download" size={15}/>{!e.unsaved && e.source?"요약 포함 취합":"요약 저장·취합"}
-            </button>
-          )}
-          {!selected && e.canLink && d.intent!=="working" && !e.pin && (
-            <button className={"use-selection"+(weekly ? " weekly-work" : "")}
-              aria-label="작업본과 대화" title="작업본과 대화" disabled={locked || state?.readonly || !!e.pendingSave}
-              onClick={()=>d.linkScope("working")}><Icon name="chat" size={15}/>작업본과 대화</button>
-          )}
-          {selected && (
-            <button className="use-selection" disabled={locked}
-              onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>
-              <Icon name="quote" size={15} />선택한 글로 대화
-            </button>
-          )}
-          {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
-            onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
-          <span role={e.invalid || e.draftIssue ? "alert" : "status"}>
-            {e.invalid || <>
-              {versionLabel && <span className="stored-version">{versionLabel} </span>}
-              {e.draftLabel && <small className="checkpoint-note">{e.draftLabel} </small>}
-              {!e.draftIssue && (notice || (!selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
-            </>}
-          </span>
-          {e.operation && !e.working && (
-            <button className="secondary" onClick={() => void d.work(() => e.recover())}>
-              적용 결과 확인
-            </button>
-          )}
-          <button className="secondary receive" disabled={locked || !e.name} onClick={()=>void d.download()}>
-            <Icon name="download" size={16}/>한글 파일 받기
-          </button>
-          <button
-            className="primary"
-            disabled={saveDisabled}
-            onClick={requestSave}
-          >
-            {e.pendingSave && !e.working ? "저장 확인" : "저장"}
-          </button>
-          <button className="icon-btn" aria-label="문서 작업" title="문서 작업" popoverTarget="editor-menu">
-            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-              <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
-            </svg>
-          </button>
-          <div id="editor-menu" popover="auto" ref={menu} role="group" aria-label="문서 작업"
-            onClick={(ev) => {
-              if ((ev.target as Element).closest("button:enabled")) ev.currentTarget.hidePopover();
-            }}>
-            <button disabled={locked} onClick={()=>d.choose(true)}><Icon name="folder" size={16}/>업무공간에서 열기</button>
-            {e.canFillForm && <button disabled={locked || state?.readonly || !!e.pendingSave} onClick={()=>d.linkScope("form")}>
-              <Icon name="pen" size={16}/>서식 채우기
-            </button>}
-            {tools?.includes("listTargets") && tools.includes("pinTarget") && (
-              <button disabled={locked} onClick={() => void d.work(() => e.find("body", 1))}>
-                <Icon name="search" size={16} />문단 찾기
-              </button>
-            )}
-            <button
-              title="최신 판본을 저장한 뒤 질문에 참조"
-              disabled={locked || e.unsaved || !e.source || state?.source?.conversionRequired}
-              onClick={d.linkFile}
-            >
-              <Icon name="file" size={16} />저장본 참조
-            </button>
-            <button disabled={locked || !state?.canUndo} onClick={() => void d.work(() => e.history("undo"))}>
-              <Icon name="undo" size={16} />실행 취소
-            </button>
-            <button disabled={locked || !state?.canRedo} onClick={() => void d.work(() => e.history("redo"))}>
-              <Icon name="redo" size={16} />다시 실행
-            </button>
-            <button className="receive-narrow" disabled={locked || !e.name} onClick={() => void d.download()}>
-              <Icon name="download" size={16} />한글 파일 받기
-            </button>
-            <button disabled={e.working || busy} onClick={d.departure}>
-              <Icon name="cross" size={16} />문서 닫기
-            </button>
-          </div>
-          <button aria-label="편집창 접기" title="편집창 접기" className="icon-btn tuck" onClick={() => d.show(false)}>
-            <Icon name="panel" />
-          </button>
-        </div>
       </aside>
       {saveName!==undefined && <Modal title="문서 저장" variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
         <form className="panel-body" onSubmit={async ev=>{
           ev.preventDefault();
-          if(await d.save(saveName,renamed && !separate))setSaveName(undefined);
+          if(await d.save(saveName,renamed && !separate)){
+            setSaveName(undefined);
+            if(sharingAfterSave)await inviteSaved();
+          }
         }}>
           <label>파일명<input data-initial-focus required maxLength={200} value={saveName}
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
@@ -1214,7 +1321,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
           {e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
             <button className="secondary" type="button" disabled={e.working} onClick={()=>setSaveName(undefined)}>취소</button>
-            <button className="primary" type="submit" disabled={e.working || !saveName.trim()}>{e.pendingSave?"저장 확인":"저장"}</button>
+            <button className="primary" type="submit" disabled={e.working || !saveName.trim()}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":"저장"}</button>
           </div>
         </form>
       </Modal>}
@@ -1236,34 +1343,27 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
     </>
   );
 }
-function DocumentBar({d}:{d:Control}) {
-  const chatButton=<button className="doc-chat" onClick={()=>{d.setSolo(false);if(narrow())d.show(false);}}><Icon name="chat" size={17}/>AI와 대화</button>;
-  if(d.shared){
-    const close=()=>void d.leaveTeam();
-    return <div className="document-bar joint-bar">
-      <button disabled={d.blocked} onClick={close}>← 공동작업 목록</button>
-      {d.solo&&chatButton}
-      <button className="joint-close" disabled={d.blocked} onClick={close} title="나만 문서 닫기 · 다른 사람의 편집은 계속됩니다">
-        <Icon name="cross" size={16}/>문서 닫기</button>
-    </div>;
-  }
-  if (!d.solo) return null;
-  return <div className="document-bar">
-    <button className="icon-btn" aria-label="편집 종료" title="편집 종료" disabled={d.blocked} onClick={()=>void d.departure()}><Icon name="cross" size={18}/></button>
-    <button onClick={()=>d.library(false)}><Icon name="folder" size={17}/>업무공간</button>
-    {chatButton}
-  </div>;
+function DocumentControls({d}:{d:Control}) {
+  if (!d.solo && !d.shared) return null;
+  return <>
+    {d.solo && <button className="icon-btn" aria-label="전체화면 접기" title="전체화면 접기"
+      onClick={()=>d.setSolo(false)}><Icon name="collapse"/></button>}
+    {d.shared && <button className="icon-btn joint-close" aria-label="문서 닫기" disabled={d.blocked} onClick={()=>void d.leaveTeam()}
+      title="나만 문서 닫기 · 다른 사람의 편집은 계속됩니다"><Icon name="cross" size={17}/></button>}
+  </>;
 }
-export function Documents({ d, busy }: { d: Control; busy: boolean }) {
+export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: boolean }) {
   if (!d.enabled) return null;
+  const panel=d.shared??d.candidate;
   return (
     <>
-      {d.chooser && <DocumentChooser d={d} />}
-      {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d} inline/>}
-      {d.shared ? <TeamPanel key={d.shared.sessionId} editor={d.shared} bar={<DocumentBar d={d}/>} visible={d.visible} busy={busy}
+      {d.chooser==="open"?<OpenDocument d={d}/>:d.chooser && <DocumentChooser d={d} />}
+      {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d}/>}
+      {panel && <TeamPanel key={panel.sessionId} editor={panel} controls={<DocumentControls d={d}/>} visible={d.visible&&!d.candidate} busy={busy}
+        openFile={d.shared?.target.handoff&&!d.chooser?()=>d.choose("open"):undefined}
         hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.leaveTeam()}
-        retry={()=>void d.teamClient.openPanel?.(d.shared!.target)}/> :
-        d.frame && <WorkPanel key={d.frame.session.sessionId} e={d.frame} d={d} busy={busy} />}
+        retry={()=>void d.teamClient.openPanel?.(d.shared!.target)}/>}
+      {[d.editor,d.standby].map(frame=>frame&&<WorkPanel share={share} key={frame.session.sessionId} e={frame} d={d} busy={busy} />)}
     </>
   );
 }

@@ -190,7 +190,7 @@ function App() {
   const approvedForSend = demo?.enabled || directChat || approve;
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
-  const [showInvites,setShowInvites]=useState(false);
+  const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
   const [busy, B] = useState(false),
@@ -440,7 +440,8 @@ function App() {
   };
   function openSettings(page: "library" | "memories",invites=false,pick=false) {
     setPicking(pick);
-    setShowInvites(invites);
+    setTeamView(invites);
+    setSharedVersion(undefined);
     if (mobile) setMobileOpen(false);
     showSettings(page);
 
@@ -605,7 +606,7 @@ function App() {
         // A new visit opens an empty composer. Don't let late list or library
         // responses clear a draft, replace an uploaded file or change providers.
         const user:Me=await req("/me");
-        if(sharedVersion)showSettings("library");
+        if(sharedVersion){setTeamView(true);showSettings("library");}
         if(sharedVersion||["#new","#login","#signup","#home","#features"].includes(location.hash))
           window.history.replaceState(null,"",location.pathname + location.search);
         if(user.direct_chat) I(composerDrafts(demo.workspace).read(""));
@@ -659,7 +660,7 @@ function App() {
   const weekly=React.useMemo(()=>({summaryIds:undefined as string[]|undefined,current:undefined as import("./WritingSkills").WeeklySession|undefined}),
     [chat?.id,storage,workspace,chatScope,token,demo?.workspace]);
   const work=useDocuments({
-    leftTeam:link=>{setSharedVersion(link);openSettings("library");},
+    leftTeam:link=>{openSettings("library",true);setSharedVersion(link);},
     spaces:me?.workspaces,
     enabled:!!me?.onedit && demo?.enabled===false && !gate && !reader && !example, chat, common,
     writingFiles:{
@@ -688,8 +689,14 @@ function App() {
     },
     suggestDraft:()=>I(prev=>prev.trim() ? prev : "서식과 제출본을 비교해 다음 업무에도 쓸 작성 스킬을 만들어 줘."),
     auth:editorAuth, docs, issue:E, refresh,
+    read:req, remember,
+    importLocal:async file=>{
+      const send=transfer(apiRoot+"/files?workspace=",{...uploadHeaders,"X-Open-Personal":"1"},me?.upload_bytes);
+      const receipt=await send(file,()=>{});
+      await registered([{...receipt,file}]);
+      return receipt.id;
+    },
     source:(turn,id)=>act(()=>see(turn,id)),
-    library:shared=>openSettings("library",shared),
     ensureChat:async(standalone,resume)=>{
       if(standalone){
         const id=resume ?? (await req("/chats?document=true","POST")).id;
@@ -716,6 +723,13 @@ function App() {
   });
   const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
   const invitations=useInvitationCount(teams);
+  const libraryBody=useRef<HTMLDivElement>(null);
+  const inTeam=!!teams && !!teamView;
+  function switchLibrary(view:boolean|Doc,link?:typeof sharedVersion) {
+    libraryBody.current?.scrollTo(0,0);
+    setTeamView(view);
+    setSharedVersion(link);
+  }
   const documentActions = useDocumentActions(work);
   // Warm Markdown after the chat shell appears, before a long thread is opened.
   useEffect(()=>{
@@ -1174,6 +1188,11 @@ function App() {
     } finally { NV(false); }
   }
   async function manageWorkspace(path:string,method:string,body?:unknown) {
+    if(path==="/workspaces/order") {
+      const ordered=await req(path,method,body) as Space[];
+      setMe(old=>old&&old.workspaces===me?.workspaces?{...old,workspaces:ordered}:old);
+      return ordered;
+    }
     NV(true);
     try {
       const value=await req(path,method,body);
@@ -1600,7 +1619,9 @@ function App() {
               placeholder={busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : (work.shared?.pin ?? work.editor?.pin)?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 (work.shared?.pin ?? work.editor?.pin)?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
-                work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" : empty ? "무엇을 물어보고 싶으세요?" : "이어서 질문하세요"}
+                work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" :
+                work.visible && work.editor && !work.editor.source && !work.editor.sourceTurn ? "문서 작성을 요청하거나 편집할 내용을 선택하세요" :
+                empty ? "무엇을 물어보고 싶으세요?" : "이어서 질문하세요"}
               maxLength={demo.enabled ? 8000 : undefined}
               onKeyDown={e => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229 || slash.key(e) || e.key !== "Enter" || e.shiftKey || e.altKey) return;
@@ -1611,7 +1632,7 @@ function App() {
             {hint && hint.text===input && hint.chat===chat?.id && !busy &&
               !(hint.kind==="missing" && outgoing.length) && <div className="compose-help" role="status">
               {hint.kind==="download" ? work.shared ? "공동 문서는 공동작업에서 저장본 다운로드를 누르세요. 편집 중인 변경은 버전 저장 후 받을 수 있습니다." : work.editor?.name ? <>
-                편집기 하단의 ‘한글 파일 받기’를 누르세요. 좁은 화면에서는 ‘문서 작업(…)’에 있습니다.
+                편집기 상단에서 다운로드 아이콘(한글 파일 받기)을 누르세요.
                 <button disabled={blocked || work.editor.working} onClick={()=>void work.download()}>한글 파일 받기</button>
               </> : "온편집에서 문서를 열고 하단의 ‘한글 파일 받기’를 누르세요."
               : hint.kind==="original" ? "대화에 첨부된 파일의 ‘원본 다운로드’를 누르세요."
@@ -1678,7 +1699,7 @@ function App() {
       </footer>}
     </main>
     {work.visible && (work.frame||work.shared) && <DocumentDivider/>}
-    <Documents d={work} busy={busy||navigating}/>
+    <Documents d={work} busy={busy||navigating} share={teams?link=>{openSettings("library",true);setSharedVersion(link);}:undefined}/>
     </div>
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);requestComposerFocus(true);}}>
       <div className="panel-body">
@@ -1707,9 +1728,16 @@ function App() {
         </div>)}
       </div>
     </Modal>}
-    {settings && me && !demo.enabled && <Modal title={settings==="library"?"업무공간":"개인화"}
-      close={()=>{resetMemory();setSharedVersion(undefined);setShowInvites(false);showSettings(null);}} variant={"settings "+settings}>
-      <div className="panel-body" key={settings}>
+    {settings && me && !demo.enabled && <Modal title={settings==="library"?(inTeam?"공동작업":"업무공간"):"개인화"}
+      navigation={settings==="library" && teams && <nav className="library-switch" aria-label="작업 영역">
+        <button aria-pressed={!inTeam} onClick={()=>{if(inTeam)switchLibrary(false);}}>
+          <Icon name="folder" size={18}/>업무공간</button>
+        <button aria-pressed={inTeam} onClick={()=>{if(!inTeam)switchLibrary(true);}}>
+          <Icon name="people" size={18}/>공동작업
+          {invitations.count>0&&<small aria-hidden="true">{invitations.count}</small>}</button>
+      </nav>}
+      close={()=>{resetMemory();setSharedVersion(undefined);setTeamView(false);showSettings(null);}} variant={"settings "+settings}>
+      <div className="panel-body" ref={libraryBody} key={settings}>
         {notice}
         {me.previousPrivate && <div className="data-row">
           <b>이전 모델별 자료</b>
@@ -1722,7 +1750,7 @@ function App() {
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
-        : settings === "library" ? <FileLibrary picking={picking} teams={teams} invites={showInvites} invitations={invitations} link={sharedVersion} filters={filters} key={storage} docs={docs} selected={selected}
+        : settings === "library" ? <FileLibrary picking={picking} teams={teams} team={inTeam&&teamView} switchLibrary={switchLibrary} invitations={invitations} link={sharedVersion} filters={filters} key={storage} docs={docs} selected={selected}
           blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
           conversationScope={chatScope??workspace} discover={!!me.personalize&&!threadOnly} model={model}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}

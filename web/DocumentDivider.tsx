@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
+// Share of the space remaining after both panes reach their minimum widths.
+const defaultPosition = 0.28;
 const preference = "galpi-document-split";
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
@@ -11,7 +13,7 @@ function initialPosition() {
   } catch {
     // Resizing also works when browser storage is unavailable.
   }
-  return 0.5;
+  return defaultPosition;
 }
 
 export function DocumentDivider() {
@@ -77,7 +79,7 @@ export function DocumentDivider() {
     onPointerUp={event => finish(event.pointerId)}
     onPointerCancel={event => finish(event.pointerId)}
     onLostPointerCapture={event => finish(event.pointerId)}
-    onDoubleClick={() => { resize(0.5); store(); }}
+    onDoubleClick={() => { resize(defaultPosition); store(); }}
     onKeyDown={event => {
       const value = current.current;
       switch (event.key) {
