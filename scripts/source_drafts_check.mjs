@@ -34,7 +34,7 @@ test("readable exact source locations preserve blank columns and cell values",()
   assert.equal(sourceLocation("내역/row 6"),"내역 시트 · 6행");
   assert.equal(cellText("내역/row 6",'["","항목","표식",0]'),"B6  항목\nC6  표식\nD6  0");
   assert.equal(cellText("내역/row 3",JSON.stringify([...Array(26).fill(""),"값"])),"AA3  값");
-  assert.match(cellText("내역/row 8",JSON.stringify({cells:["","소계","730"],cell_info:{C8:{formula:"=SUM(C6:C7)"}}})),/C8  730 .*SUM.*최신 여부 미확인/);
+  assert.match(cellText("내역/row 8",JSON.stringify({cells:["","소계","730"],cell_info:{C8:{formula:"=SUM(C6:C7)"}}})),/C8 {2}730 .*SUM.*최신 여부 미확인/);
   assert.equal(cellText("line 16",'["원문"]'),'["원문"]');
 });
 
