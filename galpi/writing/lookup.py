@@ -61,9 +61,9 @@ class Lookup:
         props = {"method": {"type": "string", "enum": list(self.methods)}}
         if self.scoped:
             description = ("작성할 문서의 작성법을 본문 작성 전에 선택합니다. 기획보고서를 새로 쓰거나 전체를 보강·재구성할 때는 policy-report의 document를 이용합니다. "
-                           "일반 질의, 검토나 원문의 범위만 수정할 때는 보통 조회할 필요가 없습니다. ")
+                           "자료를 참고해 새 원고를 쓰면 document입니다. 일반 질의·검토·부분 수정에는 보통 조회가 필요 없습니다. ")
             props["scope"] = {"type": "string", "enum": ["document", "revision", "multiple"],
-                              "description": "document는 신규·전면 보강·재구성 한 편, revision은 요약·국소 수정(수정 후 전문 반환 포함), multiple은 여러 문서."}
+                              "description": "document는 새 원고 한 편(짧은 발언문 포함)·전면 보강·재구성, revision은 기존 문안 자체의 요약·일부 수정에만 사용, multiple은 여러 문서."}
         else:
             description = ("문서 작성·수정에 필요한 작성법을 요청한 결과물별로 조회합니다. 일반 질문·검토에는 불필요합니다. "
                            "참고자료의 종류가 아닌 이번 결과물을 기준으로 선택합니다. ")

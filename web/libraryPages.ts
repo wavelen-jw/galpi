@@ -3,6 +3,13 @@ import type {Doc} from "./chatTypes";
 import type {UploadItem} from "./uploadQueue";
 import type {VersionActions} from "./Versions";
 
+// Invalidate other tabs without sharing a filename, account or document ID.
+const changedKey="galpi-library-changed";
+export function notifyLibraryChanged(){
+  try{ localStorage.setItem(changedKey,String(Date.now())); }
+  catch{ /* Focus and visibility events also revalidate the list. */ }
+}
+
 type Counts = {space:string|null; total:number}[];
 type Page = {docs:Doc[];before:number[]|null;counts?:Counts};
 
@@ -22,6 +29,24 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
   const request=useRef(0);
   const pending=useRef(false);
   const marker=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if(!enabled||!counts)return;
+    let timer:number;
+    const resume=()=>{
+      clearTimeout(timer);
+      if(document.visibilityState==="visible")timer=window.setTimeout(()=>reload(n=>n+1),100);
+    };
+    const changed=(event:StorageEvent)=>{ if(event.key===changedKey)resume(); };
+    window.addEventListener("storage",changed);
+    window.addEventListener("focus",resume);
+    document.addEventListener("visibilitychange",resume);
+    return ()=>{
+      clearTimeout(timer);
+      window.removeEventListener("storage",changed);
+      window.removeEventListener("focus",resume);
+      document.removeEventListener("visibilitychange",resume);
+    };
+  },[enabled,counts]);
   const load=async(before?:number[])=>{
     if(pending.current)return;
     const id=++request.current;

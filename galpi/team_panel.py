@@ -20,7 +20,10 @@ from .web_access import identify
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 RICH_APP = "07f286e93baa8fdd7d054dfb26e28f7d0866b66c35303184e11a8fa6d0e5e231"
+DEV_204 = "0cb9e91de4b7f2d42a437d7b06d55749a17d538ec5ac29dfc3fcbba75afbcd1a"
+PUBLIC_202 = "d6f99806dfde3ff95b55c0c1f1046f8e40e4d47c0b6db1a353b1bfe67a1b308b"
 PUBLIC_200 = "a78a969a646c476c68d6f2ad756e9c424f8e9f4c82412caac1de36f82cbe6707"
+DEV_201 = "665f7fce480449f31ff5789d8c4d94750e56e0eb50d7979c7f0f4ced6e375ec5"
 PUBLIC_180 = "527b9aff07f64ab2f94dc3d6ff575553ef6fed5e9fc533df8a4e9c632454a0f9"
 DEV_181 = "6513194eeb9f05b2944478eeb2f915085c07f1faff3e767c98a182e576bbf163"
 KITS: dict[tuple[str, str], tuple[str, int]] = {
@@ -36,6 +39,18 @@ KITS: dict[tuple[str, str], tuple[str, int]] = {
         "a1b22f39019847ede12830d64e9e3b328621738504ae3744a191a462cd98f5aa",
         "ed669a0bde040cdd3ddf6ac8e43b5269163ecad5cb88478731c5749a94b17963",
     ): ("d8e9a12bf0262b6fd221a941329d4c0037350d8c9b451f31552893bad208f2a0", 1),
+    (
+        DEV_204,
+        "ec2da8ece5f65bf00071a94d8fdaa0e45435d448d2f69ef5d2302548249591f3",
+    ): ("be8db75762133485752d8a7b4ba61dd2773b189e80ea30d7c13817df5f7794e7", 3),
+    (
+        PUBLIC_202,
+        "28cfecf2fbc9b4d918552639ae49417a1398e919993d3db951aa9a7193657b59",
+    ): ("be8db75762133485752d8a7b4ba61dd2773b189e80ea30d7c13817df5f7794e7", 3),
+    (
+        DEV_201,
+        "18a7bb610e7e70a85ad907621f16ce5fb9dbda36d3ee92f665bd3066f76998e2",
+    ): ("be8db75762133485752d8a7b4ba61dd2773b189e80ea30d7c13817df5f7794e7", 3),
     (
         PUBLIC_200,
         "cb6e48e21874602c1c59209828c01294464a6c5d8f15fb79ff423dd8173c5928",
@@ -142,13 +157,15 @@ class Panel(Link):
         pin = KITS.get((state["pin"]["app"], inventory))
         if not pin or Path("dist/onedit-live.sha256").read_text().strip() != pin[0]:
             raise ValueError("link_panel_kit_mismatch")
-        self.rich = state["pin"]["app"] in (RICH_APP, PUBLIC_180, DEV_181, PUBLIC_200)
+        app = state["pin"]["app"]
+        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4"}
+        self.rich = app in (RICH_APP, PUBLIC_180) or app in versions
         app_stamp = Path("dist/onedit-live.app")
         if (self.rich or app_stamp.exists()) and app_stamp.read_text().strip() != state[
             "pin"
         ]["app"]:
             raise ValueError("link_panel_app_mismatch")
-        version = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0"}.get(state["pin"]["app"])
+        version = versions.get(app)
         self.extended = version is not None
         if (
             self.extended
@@ -242,6 +259,23 @@ class Panel(Link):
                 return await self.join(
                     team, doc, user, login, sid, identifier(data["base"])
                 )
+            if action == "checkpoint":
+                # Peers may observe only a completed Galpi save for this admission.
+                with self.store.db() as db:
+                    row = active(db, sid, user)
+                    require(
+                        row["login"] == login and row["team"] == team and row["doc"] == doc,
+                        403,
+                    )
+                    saved = db.execute(
+                        """SELECT v.source,v.number,b.head AS point,b.revision
+                        FROM team_live_binding b JOIN team_versions v
+                          ON v.source=b.saved AND v.room=b.room AND v.point=b.head
+                        JOIN team_docs d ON d.id=v.doc AND d.head=v.source
+                        WHERE d.id=? AND d.team=? AND b.room=? AND b.generation=? AND b.edition=?""",
+                        (doc, team, row["room"], row["generation"], row["edition"]),
+                    ).fetchone()
+                    return dict(saved) if saved else {}
             if self.extended and action in ("reconcile", "lookup", "finalize"):
                 with self.store.db() as db:
                     row = active(db, sid, user)

@@ -40,7 +40,7 @@ export async function* turnEvents(body: ReadableStream<Uint8Array>) {
 }
 
 const notices: Record<string, string> = {
-  conflicting_source_scope: "이번 첨부만 사용하려면 연결된 작업본이나 답변 선택을 해제하고 다시 보내세요.",
+  conflicting_source_scope: "이번 질문과 첨부만 사용하려면 문서·답변 선택을 해제해 주세요.",
   provider_key_rejected: "모델 인증이 거부됐습니다. 관리자에게 연결 설정 확인을 요청하세요.",
   provider_price_limit: "공급자 요금이 설정된 단가 조건과 달라 질문을 보내지 않았습니다. 다른 모델을 선택하세요.",
   approved_zdr_route_or_capability_unavailable: "지정된 모델 경로의 지원 조건을 확인하지 못했습니다. 다른 모델을 선택하세요.",
@@ -59,7 +59,7 @@ const notices: Record<string, string> = {
   max_output_tokens: "답변 길이 한도에 도달했습니다. 이어서 작성을 요청하세요.",
   source_recovery_budget: "원문을 모두 읽지 못했습니다. 필요한 자료나 범위를 좁혀 주세요.",
   memory_changed: "참조한 기억이나 개인화 설정이 변경되어 작성을 중단했습니다. 최신 내용으로 다시 요청하세요.",
-  permissions_changed: "자료 접근 설정이 바뀌었습니다. 업무공간에서 권한을 확인하세요.",
+  permissions_changed: "참조 권한이 변경되어 중단했습니다. 질문은 남아 있습니다. 업무공간에서 권한을 확인한 뒤 다시 요청하세요.",
   EmbeddingError: "자료 색인에 문제가 생겼습니다. 업무공간에서 색인 상태를 확인하세요.",
 };
 
@@ -83,7 +83,7 @@ const toolLabel:Record<string,string>={
 };
 
 type SavedReply = {
-  turn:string; status:string; error?:string; documentProposal?:WorkingEdit["target"];
+  turn:string; status:string; commitSeconds?:number; error?:string; documentProposal?:WorkingEdit["target"];
   receipts?:{operation?:string}[];
 };
 

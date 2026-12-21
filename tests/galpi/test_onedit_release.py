@@ -167,6 +167,9 @@ def test_corrupt_archive_and_bad_runtime_rejected(tmp_path,monkeypatch):
 
 
 def test_archive_paths_and_links(tmp_path):
+    assert release.unpack(pack('./runtime', {'a': b'ok'}), tmp_path/'valid', 'runtime', 10) == {'a'}
+    with pytest.raises(ValueError,match='unsafe'):
+        release.unpack(pack('./runtime',{'../out':b'bad'}), tmp_path/'bad','runtime',1024)
     with pytest.raises(ValueError,match='unsafe'):
         release.unpack(pack('package',{'../out':b'bad'}), tmp_path/'x','package',1024)
     assert not (tmp_path/'out').exists()
@@ -178,6 +181,30 @@ def test_archive_paths_and_links(tmp_path):
         ar.addfile(record)
     with pytest.raises(ValueError,match='unsafe'):
         release.unpack(buf.getvalue(),tmp_path/'x','package',1024)
+
+
+def test_dev_pair_has_separate_selector_and_preserves_host_save(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    base = release.sync(tmp_path, fetch=repository('1.8.2')[0])
+    handoff = tmp_path/'handoff'
+    (handoff/'kit').mkdir(parents=True)
+    routes = repository('2.0.1')[-1]
+    pins = []
+    for filename in ('onedit-ai-host-sdk-2.0.1.tgz', release.RUNTIME):
+        data = routes[f'{release.DOWNLOAD}/v2.0.1/{filename}']
+        (handoff/'kit'/filename).write_bytes(data)
+        pins.append(release.sha(data))
+    (handoff/'SHA256SUMS').write_bytes(routes[f'{release.DOWNLOAD}/v2.0.1/SHA256SUMS'].replace(b'  ', b'  kit/'))
+    with pytest.raises(ValueError, match='invalid SHA256SUMS'):
+        release.stage_dev_201(handoff, tmp_path)
+    monkeypatch.setattr(release, 'DEV_201', tuple(pins))
+    pair = release.stage_dev_201(handoff, tmp_path)
+    assert (tmp_path/'current').resolve() == base
+    (tmp_path/'dist').mkdir()
+    (tmp_path/'dist/onedit.json').write_bytes((pair/'release.json').read_bytes())
+    _, files = Config('https://chat.test','https://editor.test',tmp_path).assets()
+    assert b'onedit-host-save" content="request-v1"' in files['/ai/editor/']
+    assert b'modern-v1' in files['/ai/editor/']
 
 
 def test_check_built_site_compares_bundled_pair_to_public_release(tmp_path):
@@ -200,7 +227,7 @@ def test_check_built_site_compares_bundled_pair_to_public_release(tmp_path):
         release.verify_build(tmp_path, fetch=second)
 
 
-@pytest.mark.parametrize("version", ["1.8.0", "2.0.0"])
+@pytest.mark.parametrize("version", ["1.8.0", "2.0.0", "2.0.2"])
 def test_pinned_offline_import_refuses_mixed_pair(tmp_path, version):
     names = (f"onedit-ai-host-sdk-{version}.tgz", release.RUNTIME)
     (tmp_path / "SHA256SUMS").write_text("".join(
@@ -211,3 +238,49 @@ def test_pinned_offline_import_refuses_mixed_pair(tmp_path, version):
     with pytest.raises(ValueError, match="digest mismatch"):
         release.sync(root, pin=version, directory=tmp_path)
     assert not (root / "current").exists()
+
+
+def test_dev_204_requires_matching_collaboration_archive(tmp_path):
+    root = tmp_path / "kit"
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    names = ("onedit-ai-host-sdk-2.0.4.tgz", release.RUNTIME, "onedit-link-workspace.tar.gz")
+    hashes = (*release.DEV_204, release.DEV_LINK_204)
+    (tmp_path / "DEV-PIN.json").write_bytes(encode({
+        "version": "2.0.4", "artifacts": dict(zip(names, hashes, strict=True)),
+    }))
+    sums = assets / "SHA256SUMS"
+    lines = [f"{value}  {name}\n" for name, value in zip(names, hashes, strict=True)]
+    sums.write_text("".join(lines[:2]))
+    with pytest.raises(ValueError, match="invalid SHA256SUMS"):
+        release.stage_dev_204(tmp_path, root)
+    sums.write_text("".join(lines))
+    (assets / names[-1]).write_bytes(b"previous server")
+    with pytest.raises(ValueError, match="development asset mismatch"):
+        release.stage_dev_204(tmp_path, root)
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("version", ["2.0.2", "2.0.4"])
+def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
+    from galpi.team_panel import DEV_204, KITS, PUBLIC_200, PUBLIC_202, Panel
+
+    current, old_app = (DEV_204, PUBLIC_202) if version == "2.0.4" else (PUBLIC_202, PUBLIC_200)
+    monkeypatch.chdir(tmp_path)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    state = {"pin": {"app": current}}
+    inventory = next(key for app, key in KITS if app == current)
+    sdk, phase = KITS[current, inventory]
+    assert phase == 3
+    old = next(key for app, key in KITS if app == old_app)
+    with pytest.raises(ValueError, match="link_panel_kit_mismatch"):
+        Panel(None, state, old)
+    (dist / "onedit-live.sha256").write_text(sdk)
+    (dist / "onedit-live.app").write_text(old_app)
+    with pytest.raises(ValueError, match="link_panel_app_mismatch"):
+        Panel(None, state, inventory)
+    (dist / "onedit-live.app").write_text(current)
+    (dist / "onedit.json").write_bytes(encode({"version": "2.0.2" if version == "2.0.4" else "2.0.1"}))
+    with pytest.raises(ValueError, match="link_personal_editor_mismatch"):
+        Panel(None, state, inventory)

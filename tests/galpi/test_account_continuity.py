@@ -736,3 +736,134 @@ def test_optional_fact_does_not_wait_on_cold_encoder_but_still_falls_back(browse
     monkeypatch.setattr(HistoryIndex, 'cold_encoder', property(lambda self: False))
     say(phone, _thread(phone,SOLAR), "solar", "독서실 일정")
     assert calls == [True] and fact in str(solar.inputs[-1])
+
+
+def test_unread_work_across_devices_and_models(browsers, site):
+    pc, phone, other = browsers(), browsers(), browsers()
+    login(phone, register(pc))
+    register(other, SECOND)
+    path = _thread(pc, LUNA)
+    site.models[0].replies = ["원문 답변", "최신 답변"]
+
+    def activity(c):
+        return c.get(SIDEBAR, headers={"X-Sidebar-Pages": "1"}).json()["activity"]
+
+    def seen(c, tid):
+        return c.post(SOLAR + "/runs/" + tid + "/seen")
+
+    first = say(pc, path, "luna", "계획 검토")
+    entry, = activity(phone)
+    assert entry["head"] == first and entry["head_status"] == "completed"
+    assert entry["kind"] == "answer" and "원문 답변" not in str(entry)
+    assert activity(other) == [] and not seen(other, first).is_success
+    second = say(pc, path, "luna", "후속 작업", target=first)
+    assert seen(phone, first).is_success
+    assert [row["head"] for row in activity(pc)] == [second]
+    assert seen(phone, second).is_success and seen(pc, second).is_success
+    assert activity(pc) == []
+
+    site.models[1].replies = ["정리한 결과"]
+    report = _thread(phone, SOLAR)
+    third = say(phone, report, "solar", "자료 정리")
+    assert activity(pc)[0]["head"] == third
+    assert phone.delete(report).is_success
+    assert activity(pc) == []
+    assert phone.post(report + "/restore").is_success
+    assert activity(pc) == []
+
+
+def test_auto_report_updates_stage_without_saving_draft_in_notifications(browsers, site):
+    pc, phone = browsers(), browsers()
+    login(phone, register(pc))
+    model = site.models[0]
+    model.replies = [
+        action("writing_method", "method1", method="policy-report", scope="document"),
+        "비공개 초안 본문", "## 이용 계획\n\n□ **실행**\n\n○ 대안 시행",
+    ]
+    path = _thread(pc, LUNA)
+    tid = say(pc, path, "luna", "기획보고서를 작성해 줘", writing_mode="auto")
+    activity = phone.get(SIDEBAR, headers={"X-Sidebar-Pages":"1"}).json()["activity"]
+    assert len(activity) == 1 and activity[0]["head"] == tid
+    assert activity[0]["kind"] == "policy_format"
+    assert "비공개 초안 본문" not in str(activity)
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+def test_interrupted_opening_title_and_recall(browsers, site, renamed):
+    pc = browsers()
+    register(pc)
+    path = _thread(pc)
+    luna, solar = site.models
+    luna.replies = ["draft"]
+    stopped = say(pc, path, "luna", "야외 음악회 준비 60명")
+    with pc.web.db() as db:
+        db.execute("update turns set status='cancelled',answer='' where id=?", (stopped,))
+        if renamed:
+            db.execute("update chats set title=? where head=?", ("문화 행사", stopped))
+    solar.replies = ["80명 기준 계획안"]
+    current = say(pc, path, "solar", "야외 음악회 준비 80명")
+    chat = pc.get(path).json()
+    assert chat["title"] == ("문화 행사" if renamed else "야외 음악회 준비 80명")
+    assert [t["status"] for t in chat["turns"]] == ["cancelled", "completed"]
+    luna.replies = ["draft"]
+    say(pc, _thread(pc), "luna", "지난번 야외 음악회 준비 인원은?")
+    supplied = str(luna.inputs[-1])
+    assert current in supplied and "80명" in supplied and "60명" not in supplied
+    assert "1번째 문답" not in supplied
+
+
+def test_named_file_can_outrank_earlier_unanswered_question(browsers,site):
+    c=browsers()
+    register(c)
+    source=upload(c,LUNA,"survey note 8572","orchard_census.txt")
+    prompt="orchard census planning process lead department reference number"
+    model=site.models[0]
+    endpoint=SOLAR+"/files/"+source
+    for enabled in (False,True):
+        assert c.put(endpoint+"/permission",json={"enabled":enabled}).is_success
+        model.replies=["survey note 8572" if enabled else "unknown"]
+        say(c,_thread(c,LUNA),"luna",prompt)
+        assert ("survey note 8572" in str(model.inputs[-1])) == enabled
+    assert c.delete(endpoint).is_success
+    say(c,_thread(c,LUNA),"luna",prompt)
+    assert "survey note 8572" not in str(model.inputs[-1])
+
+
+def test_weak_substring_overlap_does_not_link_an_unrelated_file(browsers,site):
+    c=browsers()
+    register(c)
+    wrong=upload(c,LUNA,"회의실 담당 부서는 총무과입니다. 좌석번호 732")
+    right=upload(c,LUNA,"회의 담당 부서는 시설과입니다. 안건번호 815")
+    path=_thread(c,LUNA)
+    tid=say(c,path,"luna","협의 회의 담당자와 부서 두 항목만 표로 정리해 줘")
+    packet=str(site.models[0].inputs[-1])
+    assert "안건번호 815" in packet and "좌석번호 732" not in packet
+    assert c.put(SOLAR+"/files/"+wrong+"/permission",json={"enabled":False}).is_success
+    assert right in {ref["source"] for ref in c.get(path).json()["turns"][-1]["refs"]}
+    with c.web.db() as db:
+        assert db.execute("SELECT epoch FROM turns WHERE id=?",(tid,)).fetchone()[0]>=0
+
+
+def test_uncited_search_and_descendant_retired_without_revoking_unrelated(browsers,site):
+    from galpi.file_access import editor_allowed
+    c=browsers()
+    register(c)
+    doc=upload(c,LUNA,"orchard approved 413")
+    path=_thread(c,LUNA)
+    independent=say(c,path,"luna","Hello")
+    provider=site.models[0]
+    provider.replies=[action("read","read-material",source=doc,start=1,count=1),"orchard confidential"]
+    origin=say(c,path,"luna","read orchard")
+    assert "orchard approved" in str(result(provider,"read-material"))
+    child=say(c,path,"luna","shorten")
+    assert c.put(SOLAR+"/files/"+doc+"/permission",json={"enabled":False}).is_success
+    with c.web.db() as db:
+        owner=db.execute("SELECT owner FROM turns WHERE id=?",(origin,)).fetchone()[0]
+        assert editor_allowed(db,owner,independent)
+        for tid in (origin,child):
+            assert not editor_allowed(db,owner,tid)
+            assert db.execute("SELECT 1 FROM items WHERE turn=?",(tid,)).fetchone() is None
+    assert c.put(SOLAR+"/files/"+doc+"/permission",json={"enabled":True}).is_success
+    with c.web.db() as db:
+        assert editor_allowed(db,owner,child)
+        assert db.execute("SELECT epoch FROM turns WHERE id=?",(child,)).fetchone()[0]<0

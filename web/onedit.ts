@@ -1,3 +1,4 @@
+import {answerView,documentBody} from "./citations";
 import { explain, friendly } from "./editorErrors";
 export { explain };
 import type {
@@ -21,7 +22,7 @@ import { DraftError, errorCode, unboundPlaceholder, watchWorkingCopy, type Draft
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
-import { REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
+import { withoutCitations, REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
 declare const __ONEDIT_RELEASE__: string;
 declare const __ONEDIT_FIT__: boolean;
 // Keep editor entry points available to already open tabs across deployments.
@@ -44,8 +45,10 @@ type OpenPlan = Plan & { versionBase?:boolean; recovered?:Pick<DeskItem,"version
 type Grant = { operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Link = { id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
-export type Source = { resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
-export type Choice = { answer: string; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
+export type LiteralEdit = {before:string;after:string;turn:string};
+type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
+export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
+export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
 export type Pin = { place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
@@ -80,6 +83,7 @@ type Review = Check | (BlockedForm & {binding:Binding; grant?:never})
   | {kind:"pressDraft"; press:Press; turn:string; answer:string; binding:Binding; grant?:never; mergeRejected?:boolean}
   | {kind:"reportDraft"; report:Report; binding:Binding; grant?:never; focus?:string;
      previous?:Pick<Prepared,"candidateId"|"expiresAt">};
+export const findPageSize=32;
 export type Port = {
   kind: "body" | "cell";
   start: number;
@@ -140,6 +144,13 @@ export class Editor {
   review?: Review;
   pin?: Pin;
   staleMode?: Pin["mode"];
+  cancelled?: {turn:string;pin:Pin;replacement:string;place?:string};
+  lastEdit?: {turn:string;label:"적용됨"|"실행 취소됨"|"다시 적용됨";binding:Binding};
+  private forgetCancelled(){
+    const snapshot=this.cancelled?.pin.snapshot;
+    this.cancelled=undefined;
+    if(snapshot)void this.client.request("releaseSnapshot",{snapshotId:snapshot.snapshotId},{binding:snapshot.binding}).catch(()=>{});
+  }
   window?: Port;
   operation?: UnknownOperation;
   pendingSave?: ExportRef;
@@ -280,6 +291,11 @@ export class Editor {
   private call<T>(method: string, body: object = {}) {
     return hostApi<T>(this.auth, method, { sessionId: this.session.sessionId, ...body });
   }
+  async recheck() {
+    await this.call("renew");
+    await this.sync();
+    this.message="자료 권한을 확인했습니다. 문서 작업을 계속하세요.";
+  }
   private connectionLost(error: unknown) {
     const code = (error as {code?:string;message?:string})?.code || (error as Error)?.message || "";
     return ["editor_session", "editor_access_changed", "login_required"].includes(code);
@@ -334,7 +350,7 @@ export class Editor {
               return;
             }
             if (evt.event === "resync-required") {
-              this.clearSelection("상태를 다시 확인했습니다. 수정할 곳을 다시 선택하세요.");
+              this.clearSelection(this.pin||this.review||this.window?"상태를 다시 확인했습니다. 수정할 곳을 다시 선택하세요.":"");
               void this.sync().catch((e) => {
                 this.invalid = explain(e);
                 this.changed();
@@ -386,8 +402,12 @@ export class Editor {
       (state.hasSelection && this.state.selectionRevision !== state.selectionRevision))) this.message = "";
     if (this.name && state.dirty && this.state?.binding.documentInstanceId===state.binding.documentInstanceId &&
         state.binding.mutationRevision>this.state.binding.mutationRevision) this.edited=true;
+    if(this.cancelled&&!same(this.cancelled.pin.snapshot.binding,state.binding))this.forgetCancelled();
+    if(this.lastEdit&&!same({...this.lastEdit.binding,hostVersion:state.binding.hostVersion},state.binding))
+      this.lastEdit=undefined;
     this.state = state;
     if (
+      (this.candidates && !same(this.candidates.binding,state.binding)) ||
       (this.pin && !same(this.pin.snapshot.binding, state.binding)) ||
       (this.window && !same(this.window.binding, state.binding)) ||
       (this.review && !same(this.review.binding, state.binding))
@@ -398,6 +418,7 @@ export class Editor {
     this.changed();
   }
   clearSelection(message = "") {
+    this.candidates=undefined;
     this.pin = undefined;
     this.window = undefined;
     this.review = undefined;
@@ -424,7 +445,7 @@ export class Editor {
         // Distinguish a revoked/expired host session from a denied editor operation.
         // Never repeat the denied operation or replace the current working copy.
         try { await this.call("renew"); }
-        catch (failure) { if (this.connectionLost(failure)) error=failure; }
+        catch (failure) { error=failure; }
       }
       if (this.connectionLost(error)) this.connected=false;
       if ((error as {code?:string}).code === "RECOVERY_REQUIRED" ||
@@ -477,7 +498,18 @@ export class Editor {
       }
       const pressTools = press ? pressModule : undefined;
       const spec = press && pressTools?.pressSpec(press);
-      const markdown=report ? reportSource(report.markdown) : literalMarkdown(choice.answer);
+      const available=choice.refs?.length ?? 0;
+      const body=documentBody(answerView(choice.answer,available).body);
+      const copy=available && !spec && !report ? body.split("\n").map(line=>{
+        const tags:string[]=[];
+        const clean=withoutCitations(line,available,tags,[]);
+        return tags.length ? line.match(/^\s*/)?.[0]+clean : line;
+      }).join("\n") : body;
+      // The ordinary importer numbers H2 as a chapter. A single leading
+      // title should remain an unnumbered title in the exported document.
+      const titled=/^##[ \t]+/.test(copy) && !/\n#{1,2}[ \t]+/.test(copy) ? copy.slice(1) : copy;
+      const markdown=report ? reportSource(report.markdown) : literalMarkdown(titled);
+      if (!spec && !markdown.trim()) throw Error("문서로 열 본문이 없습니다.");
       const plain=!spec && !report && (markdown!==choice.answer || choice.answer.includes("\n"))
         ? documentMarkdown.plainDocument(markdown) : undefined;
       let supersedesPreparedId:string|undefined;
@@ -500,6 +532,8 @@ export class Editor {
         kind: "create",
         turn: choice.id,
         hash: await hash(bytes.buffer),
+        ...(!report && !press && body!==choice.answer && copy.trim() ?
+          {presentation:{style:"document-v1",title:[...copy.trim().split("\n")[0].replace(/^#+\s+|\*\*/g,"").trim()].slice(0,96).join("") || "새 문서"}} : {}),
         ...(report ? {presentation:{style:REPORT_STYLE,title:reportTitle(report.markdown)}} : {}),
         ...(press && pressTools ? {presentation:{style:pressTools.PRESS_STYLE,title:[...press.title.trim()].slice(0,120).join("")}} : {}),
       });
@@ -635,7 +669,10 @@ export class Editor {
         preview: { previewDigest, expiresAt: plan.expiresAt },
       });
       this.review = { kind: "open", plan, bytes, grant, binding, turn:from?.id ?? plan.recovered?.turn ?? undefined };
-      if (choice.openDirect && !template && !resume?.version) await this.commit(this.review);
+      if (choice.openDirect && !template && !resume?.version) {
+        await this.commit(this.review);
+        if (choice.change && this.source===choice.id && !this.operation) await this.findChange(choice.change);
+      }
     }
     this.changed();
   }
@@ -654,7 +691,30 @@ export class Editor {
             .catch(() => {});
       }
     }
+    // Keep only the original read handle. The old proposal and approval are unusable.
+    if(item?.kind==="edit"&&item.turn&&this.pin&&item.proposal.targetId===this.pin.snapshot.targetId){
+      this.forgetCancelled();
+      this.cancelled={turn:item.turn,pin:this.pin,replacement:item.proposal.after,place:item.place};
+      this.pin=undefined;
+    }
     await this.release();
+  }
+  async reopen(turn:string){
+    const item=this.cancelled;
+    if(!item||item.turn!==turn||this.review||this.pin||this.pendingSave||this.operation)throw Error("STALE_DOCUMENT");
+    const {pin,replacement,place}=item;
+    try{
+      requireSame(pin.snapshot.binding,(await this.sync()).binding);
+      const current=await this.read(pin.snapshot);
+      if(item!==this.cancelled||current.text!==pin.read.text)throw Error("SOURCE_MISMATCH");
+      this.cancelled=undefined;
+      this.pin=pin;
+      await this.propose(pin,replacement,place,turn);
+    }catch(err){
+      if(this.pin===pin)await this.release();
+      if(this.cancelled===item)this.forgetCancelled();
+      throw Error("기존 선택을 확인할 수 없습니다. 요청을 복원하고 최신 문서에서 다시 선택하세요.",{cause:err});
+    }
   }
   async release() {
     this.staleMode=undefined;
@@ -696,8 +756,9 @@ export class Editor {
       const read = await this.read(snap);
       requireSame(binding, (await this.sync()).binding);
       const entry=target && this.window?.entries.find(v=>v.supported && v.id===target);
-      const place=entry ? (entry.cell ? "표 "+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
+      const place=entry ? (entry.cell ? "표 "+(entry.cellLocation?entry.cellLocation.table+" · ":"")+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
         : [read.context?.before.slice(-28),read.context?.after.slice(0,28)].filter(Boolean).join(" … ");
+      this.forgetCancelled();
       this.pin = { read, snapshot: snap, mode: old?.mode ?? this.staleMode ?? "edit", place };
       this.staleMode=undefined;
       this.window = undefined;
@@ -719,14 +780,37 @@ export class Editor {
     const binding = (await this.sync()).binding,
       query = { kind, start, count: 8 };
     if (expected) requireSame(expected,binding);
+    // Present a usable page even when most cells in an SDK window are empty.
     const window = await this.targets(binding,query);
+    while(window.more && window.entries.length<findPageSize){
+      const next=await this.targets(binding,{...query,start:start+window.entries.length,
+        count:Math.min(8,findPageSize-window.entries.length)});
+      if(!next.entries.length&&next.more)throw Error("STALE_DOCUMENT");
+      window.entries.push(...next.entries);
+      window.more=next.more;
+    }
     requireSame(binding,(await this.sync()).binding);
     this.window = window;
     this.changed();
   }
+  async captureEntry(ordinal:number){
+    const page=this.window;
+    const shown=page?.entries.find(t=>t.ordinal===ordinal);
+    if(!page||!shown?.supported)throw Error("STALE_DOCUMENT");
+    requireSame(page.binding,(await this.sync()).binding);
+    // Earlier pages' opaque handles expire on the next listTargets call.
+    const fresh=await this.targets(page.binding,{kind:page.kind,start:ordinal,count:1});
+    const entry=fresh.entries[0];
+    if(this.window!==page||!entry?.supported||entry.text!==shown.text||
+       JSON.stringify(entry.cellLocation)!==JSON.stringify(shown.cellLocation)||
+       JSON.stringify(entry.cell)!==JSON.stringify(shown.cell))throw Error("SOURCE_MISMATCH");
+    this.window=fresh;
+    return this.capture(entry.id);
+  }
   private async targets(binding:Binding,query:TargetWindow) {
     if (!this.caps?.methods.includes("listTargets") || !this.caps.methods.includes("pinTarget"))
       throw Error("문단 조회가 지원되지 않습니다. 편집기에서 선택하세요.");
+    if(query.kind==="cell"&&this.caps.notes.includes("cell-info-v1"))query={...query,includeCellInfo:true};
     await this.call("targets", { method: "listTargets", query, binding });
     const list = await this.client.request("listTargets", query, { binding });
     requireSame(binding, list.binding);
@@ -759,6 +843,52 @@ export class Editor {
       throw Error("해당 범위에 문단이 없습니다. 시작 번호를 낮춰 주세요.");
     return {mode:"working",sessionId:this.session.sessionId,binding,transfer:true,...result};
   }
+  candidates?:{binding:Binding;change:LiteralEdit;matches:Candidate[];partial:boolean};
+  async findChange(change:LiteralEdit) {
+    if (this.pin || this.review || this.pendingSave || !this.state) return;
+    const doc=await this.workingContext("1",this.state.binding.documentInstanceId);
+    const matches:Candidate[]=[];
+    let partial=false;
+    for (const kind of ["body","cell"] as const) {
+      partial ||= doc[kind].more;
+      for (const [index,{text}] of doc[kind].entries.entries()) {
+        if (text===null) { partial=true; continue; }
+        for (let i=text.indexOf(change.before); i>=0; i=text.indexOf(change.before,i+change.before.length)) {
+          if (/[0-9.,]$/.test(text.slice(0,i)) || /^\d/.test(text.slice(i+change.before.length))) continue;
+          if (matches.length>=64) { partial=true; break; }
+          matches.push({kind,ordinal:index+1,offset:i,text});
+        }
+      }
+    }
+    if (!matches.length) {
+      this.message="바꿀 위치를 찾지 못했습니다. 문장을 직접 선택한 뒤 ‘선택한 글로 대화’를 누르세요.";
+      return;
+    }
+    this.candidates={binding:doc.binding,change,matches,partial};
+    if (matches.length===1 && !partial) await this.previewChange(matches[0]);
+  }
+  async previewChange(match:Candidate) {
+    const list=this.candidates;
+    if (!list?.matches.includes(match)) throw Error("STALE_DOCUMENT");
+    const {text,kind,ordinal,offset}=match;
+    const {before,after}=list.change;
+    this.candidates=undefined;
+    requireSame(list.binding,(await this.sync()).binding);
+    const w=await this.targets(list.binding,{kind,start:ordinal,count:1});
+    const target=w.entries[0];
+    if (!target?.supported || target.text!==text || text.slice(offset,offset+before.length)!==before)
+      throw Error("SOURCE_MISMATCH");
+    this.window=w;
+    const pin=await this.capture(target.id);
+    if (pin.read.text!==text) throw Error("SOURCE_MISMATCH");
+    const result=await this.call<{replacement:string}>("literal-pin",{
+      turn:list.change.turn,binding:list.binding,snapshot:pin.snapshot,text,
+      offset:[...text.slice(0,offset)].length,
+    });
+    if (result.replacement!==text.slice(0,offset)+after+text.slice(offset+before.length))
+      throw Error("SOURCE_MISMATCH");
+    await this.propose(pin,result.replacement,undefined,list.change.turn);
+  }
   async proposeWorking(doc:WorkingCopy,edit:WorkingEdit) {
     const {target,turn}=edit;
     const {kind,ordinal}=target;
@@ -778,7 +908,7 @@ export class Editor {
         {turn,target,binding:doc.binding,snapshot:pin.snapshot});
       const where=t.cell
         ? "표 안 문단 "+ordinal+" · "+t.cell.row+"행 "+t.cell.column+"열" : "본문 문단 "+ordinal;
-      await this.propose(pin,replacement,(t.page ? t.page+"쪽 · " : "")+where);
+      await this.propose(pin,replacement,(t.page ? t.page+"쪽 · " : "")+where,turn);
     } catch(err) {
       await this.release();
       if ((err as {code?:string}).code==="UNSUPPORTED_SELECTION")
@@ -812,7 +942,7 @@ export class Editor {
         : {}),
     };
   }
-  async propose(pin: Pin, replacement: string,place?:string) {
+  async propose(pin: Pin, replacement: string,place?:string,turn?:string) {
     const binding = (await this.sync()).binding;
     requireSame(pin.snapshot.binding, binding);
     if (this.pin !== pin) throw Error("STALE_DOCUMENT");
@@ -847,7 +977,7 @@ export class Editor {
       )
         throw Error("SOURCE_MISMATCH");
       const grant = await this.call<Grant>("review", { kind: "edit", binding, preview: proposal });
-      this.review = { kind: "edit", binding, proposal, grant, place:place || pin.place || "선택 위치를 문서에서 확인하세요" };
+      this.review = { kind: "edit", turn, binding, proposal, grant, place:place || pin.place || "선택 위치를 문서에서 확인하세요" };
       this.changed();
     } catch (err) {
       await this.client
@@ -949,6 +1079,10 @@ export class Editor {
     const approval = await this.call<Approval>("approve", { ...grant, binding, confirmed: true });
     this.review = undefined;
     this.operation = { id: op, check: item };
+    if(item.kind==="edit"){
+      this.pin=undefined;
+      this.staleMode=undefined;
+    }
     const options = { binding, operationId: op };
     try {
       switch (item.kind) {
@@ -1015,6 +1149,7 @@ export class Editor {
         a.mutationRevision <= b.mutationRevision
       )
         throw Error("STALE_DOCUMENT");
+      if(item.kind==="edit"&&item.turn)this.lastEdit={turn:item.turn,label:"적용됨",binding:a};
     } else {
       const dest = item.plan.destination;
       if (newest.binding.documentId !== dest.documentId || newest.binding.workingCopyId !== dest.workingCopyId)
@@ -1034,6 +1169,7 @@ export class Editor {
       await this.watch();
     }
     this.operation = undefined;
+    this.staleMode = undefined;
     this.clearSelection();
     this.message =
       item.kind === "form" ? "서식 " + item.values.length + "건을 한 번에 적용했습니다. " +
@@ -1064,8 +1200,15 @@ export class Editor {
   }
   async history(method: "undo" | "redo") {
     const { binding } = await this.sync();
+    const last=this.lastEdit;
     const result = await this.client.request(method, {}, { binding });
-    await this.sync();
+    const current=await this.sync();
+    // Only follow the immediately adjacent undo/redo of this exact edit.
+    if(last&&result.changed&&current.binding.documentInstanceId===binding.documentInstanceId&&
+        current.binding.mutationRevision===binding.mutationRevision+1&&
+        (method==="redo")===(last.label==="실행 취소됨")){
+      this.lastEdit={turn:last.turn,binding:current.binding,label:method==="undo"?"실행 취소됨":"다시 적용됨"};
+    }
     this.clearSelection();
     this.message = result.changed
       ? method === "undo"

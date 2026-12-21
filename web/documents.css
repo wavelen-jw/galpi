@@ -348,3 +348,13 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .workspace-drafts {margin:6px 0 12px;color:var(--strong);font-size:14px}
 .workspace-drafts summary {cursor:pointer;padding:6px 0}
 .workspace-drafts button {text-align:left;justify-content:flex-start;overflow-wrap:anywhere}
+
+.onedit-pane { container: editor / inline-size; }
+.doc-current { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.doc-current .doc-line { flex:1 1 170px; min-width:0; }
+.stored-version { display:block; font-weight:600; }
+#editor-menu .receive-narrow { display:none; }
+@container editor (max-width:640px) {
+  .editor-status .receive { display:none; }
+  #editor-menu .receive-narrow { display:flex; }
+}

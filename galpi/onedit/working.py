@@ -157,3 +157,43 @@ def bind(db, s, d):
     t.update(targetId=snap['targetId'],formatDigest=snap['formatDigest'],expiresAt=snap['expiresAt'])
     s.observed.discard('previewEdits')
     return {'replacement':t['replacement']}
+
+
+# A user-initiated shortcut. The server derives the single change from the
+# current user turn and the pinned original, never from an assistant reply.
+def literal_replacement(question, text, offset):
+    number = r"([0-9][0-9,.]*(?:[가-힣]{1,4}?|%)?)"
+    pairs = re.findall(r"(?:^|\s)" + number + r"(?:만|을|를|에서)\s+" + number +
+                       r"(?:으로|로)\s*(?:바꿔|바꾸|변경|고쳐|수정|교체|정정)", question)
+    check(len(pairs) == 1 and type(offset) is int and 0 <= offset < len(text), "editor_selection", 409)
+    before, after = pairs[0]
+    end = offset + len(before)
+    check(before != after and text[offset:end] == before
+          and before.lstrip("0123456789,.") == after.lstrip("0123456789,.")
+          and not (offset and text[offset-1] in "0123456789,.")
+          and not text[end:end+1].isdigit(), "editor_selection", 409)
+    return text[:offset] + after + text[end:]
+
+
+def literal_pin(db, s, data):
+    from .review import snapshot
+    exact(data, "sessionId binding turn snapshot text offset")
+    s.same(data["binding"])
+    turn = ident(data["turn"])
+    require_head(db, s, turn)
+    check(s.source and s.source == s.current["hostVersion"] and s.active
+          and not (s.receipt or s.review or s.permit or s.form)
+          and {"pinTarget", "readSelection"} <= s.observed, "editor_changed", 409)
+    row = db.execute("SELECT question,attachments FROM turns WHERE id=? AND owner=?",
+                     (turn, s.owner)).fetchone()
+    check(s.source in json.loads(row["attachments"]), "editor_changed", 409)
+    snap = snapshot(s, data["snapshot"])
+    text = data["text"]
+    check(type(text) is str and 0 < len(text) <= 4000 and digest(text.encode()) == snap["sourceSha256"],
+          "editor_selection", 409)
+    replacement = literal_replacement(row["question"], text, data["offset"])
+    s.edit = dict(turn=turn, binding=s.current, targetId=snap["targetId"],
+                  sourceSha256=snap["sourceSha256"], formatDigest=snap["formatDigest"],
+                  expiresAt=snap["expiresAt"], literalHash=digest(replacement.encode()))
+    s.observed.discard("previewEdits")
+    return {"replacement": replacement}

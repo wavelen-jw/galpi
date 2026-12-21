@@ -18,6 +18,9 @@ def answer(store, db, s, tid):
     check(turn["status"]=='completed' and turn['answer'].strip()
           and not db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn=?",(s.owner,tid)).fetchone(),
           "editor_no_answer",404)
+    if turn["epoch"] == -2:
+        from ..file_access import editor_allowed
+        check(editor_allowed(db,s.owner,tid), "editor_reference_changed")
     return turn['answer']
 
 def plan(store, db, s, data):
@@ -48,7 +51,7 @@ def plan(store, db, s, data):
         if 'presentation' in data:
             from .context import REPORT_STYLE
             fmt=exact(data['presentation'], 'style title')
-            check(fmt['style'] in (REPORT_STYLE, 'press-release-v1')
+            check(fmt['style'] in (REPORT_STYLE, 'press-release-v1', 'document-v1')
                   and type(fmt['title']) is str and 0<len(fmt['title'])<=128)
             # Only suggest a file name. The original turn and the prepared HWPX
             # are still pinned independently by the two existing SHA-256 checks.
@@ -212,8 +215,15 @@ def review(store, db, s, data):
     elif kind=='edit':
         e=s.edit
         check(e and e['binding']==s.current and 'previewEdits' in s.observed and expiry<=e['expiresAt'])
-        grant['editTurn']=e['turn']
-        replacement=answer(store,db,s,e['turn'])
+        if 'literalHash' in e:
+            from .working import require_head
+            require_head(db,s,e['turn'])
+            grant['working']=e['turn']
+            replacement=preview['after']
+            check(digest(replacement.encode())==e['literalHash'], 'editor_selection',409)
+        else:
+            grant['editTurn']=e['turn']
+            replacement=answer(store,db,s,e['turn'])
         if 'target' in e:
             from .working import require_head
             require_head(db,s,e['turn'])
@@ -299,7 +309,11 @@ def allow_target(s,data):
     check(s.active)
     query=data['query']
     if data['method']=='listTargets':
-        exact(query,'kind start count')
+        if isinstance(query,dict) and "includeCellInfo" in query:
+            exact(query,'kind start count includeCellInfo')
+            check(query["kind"]=="cell" and query["includeCellInfo"] is True)
+        else:
+            exact(query,'kind start count')
         check(query['kind'] in ('body','cell') and type(query['start']) is int and 1<=query['start']<=100000
               and type(query['count']) is int and 1<=query['count']<=8)
     else:

@@ -23,11 +23,20 @@ PINS = ('a052acc8b65842b59773c6d5a3c4c2c396d98a108d7eaf36640102bd7d054ce1',
 PUBLIC = {FLOOR: PINS, '1.8.0': (
     '07d02883a778d6581789b7dbe35da117069ae3197de848219472b2f16962a63a',
     'e00bf691442a375424acabb1dbbec67d36b944dc0dead694baa475e7ebbd0cde',
+), '2.0.2': (
+    'd26626fead0d83050ae498a38baa35eed1ed1c5c61ded04c32b9425dd108e713',
+    '4635df76196cef82a08e66e33d130367593f1969dc962b7641191c21e022755e',
 ), '2.0.0': (
     '34cca462b5ebe65dd2b848ab4932e7b98a5b537f338af5381d41c878d1d9f078',
     '87a8cfe3d4c5e618418fe07407e912e955ec0744fe188eadcf5571b9bc8e7bce',
 )}
 ROOT = Path(__file__).resolve().parents[1]/'.onedit'
+# Isolated handoff. Never resolve this build via the public release selector.
+DEV_201 = ('0c7ca3e6f06ed29c394f25520df717b7d583a6b2d1e12ac45fcfe448e534bf82',
+           '3244dc3260b6693e9800ce870e74a1d2509ac12e70c86dbf29fd26d92e899be0')
+DEV_204 = ('52fc209bf52e70ac2cca164a4c4392a391bd3ef59813f1bac9c818b2745bc399',
+           '2075f4210220cb03fd4e9b4f9dfddf812d5ba53d08a873db9639d5b27eeb17ca')
+DEV_LINK_204 = '6d295b1c129c215a45396a56eecf63a1869fdae6c683324f7f2f91dfcbbf9c92'
 MIB = 1024 * 1024
 METHODS = {
     'read': 'getCapabilities getState getLayoutReport listTemplates getStyleCatalog captureSelection readSelection releaseSnapshot getOperation',
@@ -45,7 +54,7 @@ def require(ok, reason):
 
 
 def number(version):
-    require(version == '2.0.0' or re.fullmatch(r'1(?:\.(?:0|[1-9][0-9]{0,7})){2}', version), 'unsupported stable Onedit release')
+    require(version in ('2.0.0', '2.0.2') or re.fullmatch(r'1(?:\.(?:0|[1-9][0-9]{0,7})){2}', version), 'unsupported stable Onedit release')
     result = tuple(map(int, version.split('.')))
     require(result >= (1, 5, 0), 'unsupported release')
     return result
@@ -79,7 +88,7 @@ def download(url, limit):
 def resolve(fetch, pin, local):
     if pin:
         number(pin)
-    if local and pin in ('1.8.0','2.0.0'):
+    if local and pin in ('1.8.0','2.0.0','2.0.2'):
         names = (f'onedit-ai-host-sdk-{pin}.tgz', RUNTIME)
         def pinned(name, limit):
             data = fetch(f'{DOWNLOAD}/v{pin}/{name}', limit)
@@ -134,7 +143,11 @@ def unpack(data, dest, prefix, budget, expected=None):
     seen = set()
     with tarfile.open(fileobj=io.BytesIO(data), mode='r|gz') as ar:
         for i, item in enumerate(ar):
-            path = item.name
+            # Some tar writers include the root directory and a leading "./".
+            # Strip only that prefix. Validate every remaining component.
+            if item.name == '.' and item.isdir() and not item.size and i < 4096:
+                continue
+            path = item.name.removeprefix('./')
             budget -= item.size
             require(i < 4096 and 0 <= item.size and budget >= 0 and len(path) <= 512
                     and re.fullmatch(r'[a-zA-Z0-9_.@+/-]+',path)
@@ -190,8 +203,11 @@ def check_sdk(sdk, version):
 def check_pair(path, hashes=None):
     stamp = json.loads((path/'release.json').read_bytes())
     version = stamp['version']
-    number(version)
     actual = (stamp['sdk'], stamp['runtime'])
+    if version in ('2.0.1', '2.0.4'):
+        require(actual == (DEV_201 if version == '2.0.1' else DEV_204), 'unexpected development pair')
+    else:
+        number(version)
     require((not hashes or hashes==actual) and (version not in PUBLIC or actual==PUBLIC[version]), 'release was replaced')
     sdk = path/'sdk'
     # Keep the small original package. Verify cached files against its own
@@ -232,6 +248,61 @@ def install(tmp, version, hashes, names, read):
                  index=sha((sdk/'sample/editor-runtime.json').read_bytes()))
     (tmp/'release.json').write_text(json.dumps(stamp,sort_keys=True)+'\n')
     require(check_pair(tmp, hashes)==version, 'invalid staged pair')
+
+
+def stage_dev_201(directory, root=ROOT):
+    """Validate the handoff's kit/ paths without changing current."""
+    names = ('onedit-ai-host-sdk-2.0.1.tgz', RUNTIME)
+
+    def read(name, limit):
+        with (directory / (name if name == 'SHA256SUMS' else 'kit/'+name)).open('rb') as stream:
+            data = stream.read(limit+1)
+        require(len(data) <= limit, 'oversized development asset')
+        if name == 'SHA256SUMS':
+            return data.replace(b'  kit/', b'  ')
+        require(sha(data) == DEV_201[names.index(name)], 'development asset mismatch')
+        return data
+
+    return _stage_dev(root, '2.0.1', DEV_201, names, read)
+
+
+def stage_dev_204(directory, root=ROOT):
+    """Accept only the complete local SDK, runtime and collaboration handoff."""
+    assets = directory/'assets'
+    names = ('onedit-ai-host-sdk-2.0.4.tgz', RUNTIME)
+    expected: dict[str, str] = dict(zip(names, DEV_204, strict=True))
+    expected['onedit-link-workspace.tar.gz'] = DEV_LINK_204
+    pin = json.loads((directory/'DEV-PIN.json').read_bytes())
+    require(pin['version']=='2.0.4' and pin['artifacts']==expected, 'unexpected development kit')
+    sums = (assets/'SHA256SUMS').read_bytes()
+    require(sorted(line.split() for line in sums.decode('ascii').splitlines())
+            == sorted([value, name] for name,value in expected.items()), 'invalid SHA256SUMS')
+
+    def read(name, limit):
+        if name == 'SHA256SUMS':
+            return sums
+        with (assets/name).open('rb') as stream:
+            data = stream.read(limit+1)
+        require(len(data)<=limit and sha(data)==expected[name], 'development asset mismatch')
+        return data
+
+    read('onedit-link-workspace.tar.gz', 96*MIB)
+    return _stage_dev(root, '2.0.4', DEV_204, names, read, pin)
+
+
+def _stage_dev(root, version, hashes, names, read, pin=None):
+    target = root/'releases'/version
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as td:
+        install(Path(td), target.name, hashes, names, read)
+        if pin:
+            meta = json.loads((Path(td)/'sdk/METADATA.json').read_bytes())['editor']
+            require(pin['source']=='1e8fca251099e54a4e58583aecf2da885c96f779' and meta['source']==pin['app']
+                    and all(meta[k]==pin[k] for k in ('app','wasm','ui')), 'development identity mismatch')
+        if not target.exists():
+            Path(td).rename(target)
+    require(not target.is_symlink() and check_pair(target, hashes)==target.name, 'mismatched development kit')
+    return target
 
 
 def verify_build(package, *, fetch=download):
@@ -297,14 +368,21 @@ def sync(root=ROOT, *, pin='', offline=False, directory=None, fetch=download):
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory',nargs='?',type=Path,help='offline bootstrap bundle with SHA256SUMS (latest.json also required unless pinned to 1.8.0 or 2.0.0)')
+    parser.add_argument('directory',nargs='?',type=Path,help='offline bootstrap bundle with SHA256SUMS (latest.json also required unless pinned to 1.8.0, 2.0.0 or 2.0.2)')
     parser.add_argument('--version',default=os.getenv('GALPI_ONEDIT_VERSION',''))
     parser.add_argument('--offline',action='store_true',default=os.getenv('GALPI_ONEDIT_OFFLINE')=='1'
                         or os.getenv('npm_config_offline')=='true')
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
+    dev = parser.add_mutually_exclusive_group()
+    dev.add_argument('--dev-204', type=Path, help='verify DEV-PIN.json and assets/ together without changing current')
+    dev.add_argument('--dev-201', type=Path, help='stage only the pinned A handoff in an isolated directory')
     args=parser.parse_args()
     try:
-        if args.verify_build:
+        if args.dev_204:
+            print('Verified development kit', stage_dev_204(args.dev_204))
+        elif args.dev_201:
+            print('Verified development kit', stage_dev_201(args.dev_201))
+        elif args.verify_build:
             print('Verified public Onedit build', verify_build(args.verify_build))
         else:
             sync(pin=args.version,offline=args.offline and not args.directory,directory=args.directory)

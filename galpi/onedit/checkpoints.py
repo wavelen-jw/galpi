@@ -40,19 +40,22 @@ def _lock(db):
         db.execute('BEGIN IMMEDIATE')
 
 
-def workspace_drafts(db, owner):
+def workspace_drafts(db, owner, *, recent=False):
     if not isinstance(owner, Member):
         return []
     # No bytes or handles. Download still requires the matching session,
     # working copy, revision and current access to the original.
+    scope = "ORDER BY d.touched DESC,d.rowid DESC LIMIT 1" if recent else (
+        "AND c.head IS NULL AND c.title='' ORDER BY d.touched DESC,d.rowid DESC"
+    )
     return [dict(row) for row in db.execute("""
         SELECT d.chat,d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
                s.version AS edition FROM galpi_desk d
         JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner
         LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
-        WHERE d.owner=? AND d.head IS NOT NULL AND c.head IS NULL AND c.title=''
+        WHERE d.owner=? AND d.head IS NOT NULL
           AND (d.source IS NULL OR s.id IS NOT NULL)
-        ORDER BY d.touched DESC,d.rowid DESC""", (owner,))]
+        """ + scope, (owner,))]
 
 
 def list_work(db, owner, chat):

@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle
+from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
 from .store import search_text, Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
@@ -83,10 +83,14 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         runs.heartbeat(store, worker)
         maintenance = asyncio.create_task(expire())
         watcher = asyncio.create_task(monitor())
+        from . import scan_jobs
+        scans = asyncio.create_task(scan_jobs.run(store)) if hasattr(app.state,"work") else None
         try:
             yield
         finally:
             tasks = [maintenance, watcher] + [job for _, job in active.values()]
+            if scans:
+                tasks.append(scans)
             for job in tasks:
                 job.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -188,6 +192,15 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         for u, t in list(active.values()):
             if u == owner:
                 t.cancel()
+
+    def revoke_file(db, owner, source):
+        if getattr(owner, "destinations", None) and hasattr(app.state, "work"):
+            from ..file_access import revoke
+            for rid in revoke(db, owner, source):
+                if rid in active and active[rid][0] == owner:
+                    active[rid][1].cancel()
+        else:
+            invalidate(db, owner)
 
     @app.get("/api/me")
     def me(o: Annotated[str, authenticated]):
@@ -315,6 +328,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if chat["head"] and one(db,"turns",chat["head"],o)["status"]=="running":
                     raise HTTPException(409,"chat_running")
                 store.trash_chat(db,o,chat)
+                if getattr(o, "destinations", None) and chat["head"]:
+                    runs.seen(db, o, chat["head"])
                 if personal := getattr(app.state,"personal",None):
                     personal.changed(db,o)
                 for u,t in list(active.values()):
@@ -382,12 +397,18 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                             for p in store.history(db, o, tid) if p["epoch"] == epoch)
                 ):
                     raise HTTPException(404, "reference_unavailable")
+                if work and doc["name"].lower().endswith(".pptx"):
+                    from .citation_details import slide_details
+                    r = r | slide_details(store.file_dir / doc["hash"], r["location"])
                 if work and r["location"] != "file":
                     # Resolve the exact cited block here. The old client fetched
                     # every preceding page just to locate a single paragraph.
-                    matches = db.execute("select body from blocks where source=? and loc=? limit 2",
+                    matches = db.execute("select body,n from blocks where source=? and loc=? limit 2",
                                          (r["source"], r["location"])).fetchall()
                     if len(matches) == 1:
+                        if r["location"].startswith("line "):
+                            from .citation_details import article
+                            r = r | {"article": article(db, r["source"], matches[0][1])}
                         return r | {"version": doc["version"], "excerpt": matches[0][0]}
             elif r["source"].startswith("T"):
                 origin = one(db, "turns", r["source"], o)
@@ -455,6 +476,14 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(403, "external_transfer_not_approved")
         if not p.text.strip():
             raise HTTPException(422, "empty_message")
+        if isinstance(p, DirectSend) and restricted_input(p):
+            p.current_only = True
+            if p.onedit and p.onedit.get("mode") == "working":
+                # The open editor can auto-link a working copy. A one-turn
+                # source restriction takes precedence over that default.
+                p.onedit = None
+                if automatic and p.writing_mode is None:
+                    p.writing_mode = "auto"
         if getattr(p, "writing_mode", None) is not None and (
             preview or not hasattr(app.state, "onedit") or p.web or p.correction
             or (p.onedit is not None and p.onedit != {"mode": "compose"}
@@ -485,9 +514,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 cid = uid("C")
                 db.execute("insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now()))
             c = one(db, "chats", cid, o)
-            if c["head"] != p.parent or (
-                p.parent and one(db, "turns", p.parent, o)["status"] == "running"
-            ):
+            parent = one(db, "turns", p.parent, o) if p.parent and c["head"] == p.parent else None
+            if c["head"] != p.parent or (parent and parent["status"] == "running"):
                 raise HTTPException(409, "refresh_chat")
             if retry_of:
                 turns = store.history(db, o, c["head"])
@@ -495,10 +523,17 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if pos is None or turns[pos]["question"] != p.text:
                     raise HTTPException(409, "retry_unavailable")
                 work = getattr(app.state, "work", None)
-                if work:
+                if isinstance(p, DirectSend) and any(
+                        r.get("currentOnly") for r in json.loads(turns[pos]["receipts"])):
+                    p.current_only = True
+                if work and not getattr(p, "current_only", False):
                     p.target = work.branch_target(db, turns[pos], turns[:pos])
                 if p.onedit is not None and p.target and not guide_target:
                     raise HTTPException(403, "editor_unavailable")
+            if isinstance(p, DirectSend) and p.current_only and (
+                    p.target or p.web or (p.onedit is not None and (
+                        p.onedit.get("mode") != "compose" or ("writing" in p.onedit and not guide_target)))):
+                raise HTTPException(400, "conflicting_source_scope")
             workspace = (p.workspace or "").strip().casefold()
             if p.parent:
                 parent_scope = one(db, "turns", p.parent, o)["workspace"]
@@ -560,6 +595,15 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 )
             ):
                 raise HTTPException(409, "target_unavailable")
+            # Replace only the provisional title of an interrupted opening.
+            # A later cancellation must not rename an established conversation.
+            title = c["title"]
+            if title in ("", "새 대화") or (
+                parent and parent["status"] == "cancelled"
+                and title == conversation_title(parent["question"])
+                and not parent["parent"]
+            ):
+                title = conversation_title(p.text)
             rid = uid("T")
             if p.onedit is not None:
                 p.onedit = app.state.onedit.for_model(db, o, cid, rid, p, key, workspace, turn_store=turn_store)
@@ -573,11 +617,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 (rid, o, p.parent, p.text, dump(p.files), epoch, key, now(), workspace),
             )
             runs.start(db, rid, worker)
+            if common:
+                runs.watch(db, o, cid, rid, p.onedit)
             db.execute(
                 "update chats set head=?,title=?,updated=? where id=?",
                 (
                     rid,
-                    conversation_title(p.text) if c["title"] in ("", "새 대화") else c["title"],
+                    title,
                     now(),
                     cid,
                 ),
@@ -593,6 +639,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         async def emit(kind, data):
             if listening:
                 events.put_nowait((kind, data))
+            if common and kind == "phase" and data in ("policy_content", "policy_format"):
+                await asyncio.to_thread(runs.report_phase, store, o, cid, rid, data)
 
         job = asyncio.create_task(generate(turn_store, o, rid, p, provider, emit))
         active[rid] = (o, job)
@@ -643,6 +691,17 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return await send(cid, p, o)
 
     app.post("/api/chats/{cid}/send", name="send")(direct_send if direct_chat else standard_send)
+
+    @app.post("/api/runs/{rid}/seen")
+    def mark_seen(rid: str, o: Annotated[str, authenticated]):
+        if not getattr(o, "destinations", None):
+            raise HTTPException(404)
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if one(db, "turns", rid, o)["status"] == "running":
+                raise HTTPException(409, "turn_running")
+            runs.seen(db, o, rid)
+        return {"ok": True}
 
     @app.post("/api/runs/{rid}/stop")
     async def stop(rid: str, o: Annotated[str, authenticated]):
@@ -709,10 +768,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     @app.put("/api/files/{sid}/permission")
     async def permission(sid: str, p: Toggle, o: Annotated[str, authenticated]):
         with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             one(db, "sources", sid, o)
             db.execute("update sources set approved=? where id=?", (p.enabled, sid))
             if not p.enabled:
-                invalidate(db, o)
+                revoke_file(db, o, sid)
         index=getattr(store,"history_index",None)
         if p.enabled and index and getattr(o,"destinations",None):
             index.submit_file(o,sid)
@@ -741,9 +801,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             s = one(db, "sources", sid, o)
             if hasattr(app.state,"work") and getattr(o,"destinations",None):
                 app.state.work.editions.guard_drafts(db,o,[sid],deleting=True)
+            from .scan_jobs import save
+            save(db,sid,[],[])
             db.execute("delete from blocks where source=?", (sid,))
             db.execute("delete from sources where id=?", (sid,))
-            invalidate(db, o)
+            revoke_file(db, o, sid)
             if not db.execute(
                 "select 1 from sources where hash=?", (s["hash"],)
             ).fetchone():

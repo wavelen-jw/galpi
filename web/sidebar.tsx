@@ -22,7 +22,49 @@ export function exampleTitle(item: Example) {
 }
 export const shortcut = navigator.platform.includes("Mac") ? "⌘" : "Ctrl";
 type Project = { id:string; title:string; collapsed?:boolean };
-export type Navigation = { version:number; projects:Project[]; manual:string[]; more?:string[]; cursor?:string; running?:boolean };
+type Activity = Chat & { head:string; head_status:string; kind:"compose"|"edit"|"answer"|"policy_content"|"policy_format"; started:number };
+export type Navigation = { version:number; projects:Project[]; manual:string[]; more?:string[]; cursor?:string; running?:boolean; activity?:Activity[] };
+
+function taskLabel(task:Activity) {
+  const subject = task.kind==="answer" ? "답변" : task.kind==="edit" ? "수정안" : "문서 초안";
+  switch (task.head_status) {
+    case "running":
+      if(task.kind==="policy_content")return "1/2 초안 작성 중";
+      if(task.kind==="policy_format")return "2/2 서식 정리 중";
+      return subject+" 작성 중";
+    case "completed": return subject+" 완료";
+    case "incomplete": return subject+" 일부 작성";
+    case "cancelled": return "작업 중지됨";
+    case "interrupted": return "작업 끊김";
+    default: return "작업 실패";
+  }
+}
+
+export function TaskUpdates({tasks, load, blocked}:{
+  tasks:Activity[]; load:(chat:Chat)=>void; blocked:boolean;
+}) {
+  const [anchor, setAnchor]=useState<HTMLElement|null>(null);
+  const running=tasks.some(t=>t.head_status==="running");
+  const [now,tick]=useState(()=>Date.now());
+  useEffect(()=>{
+    if(!running)return;
+    const timer=setInterval(()=>tick(Date.now()),1000);
+    return ()=>clearInterval(timer);
+  },[running]);
+  const label=tasks.length===1 ? taskLabel(tasks[0]) : "작업 알림 "+tasks.length;
+  return <>
+    <button className="task-updates" aria-expanded={!!anchor} aria-label={"작업 내역 · "+label}
+      onClick={e=>setAnchor(anchor ? null : e.currentTarget)}>
+      <span role="status">{label}</span><Icon name="down" size={14}/>
+    </button>
+    {anchor && <Popover anchor={anchor} label="작업 내역" align="end" close={()=>setAnchor(null)}>
+      {tasks.map(t=><button className="task-entry" key={t.head} disabled={blocked} onClick={()=>load(t)}>
+        <small>{taskLabel(t)}{t.head_status==="running" && " · "+Math.max(0,Math.floor(now/1000)-t.started)+"초"}</small>
+        <span>{t.title}</span>
+      </button>)}
+    </Popover>}
+  </>;
+}
 export type Change =
   | {action:"collapseProject"; id:string; collapsed:boolean}
   | {action:"addProject"; title:string; id?:string}
@@ -225,7 +267,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         {c.head_status === "running" && <small>작성 중</small>}
       </button>
       {hosted && <button className="icon-btn row-pin" aria-pressed={!!c.pinned}
-        aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정된 스레드로 이동"}
+        aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정한 대화로 이동"}
         disabled={p.blocked} onClick={()=>change(c.pinned?{action:"unpin",id:c.id}:{action:"move",id:c.id,to:"pinned"})}>
         <Icon name="pin" size={16}/></button>}
       <button className="icon-btn row-more" aria-label={c.title+" 메뉴"} disabled={p.blocked} title="대화 관리"
@@ -348,7 +390,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       {p.listState==="loading"?<p className="thread-hint" role="status">대화 목록을 불러오는 중…</p>:
         p.listState==="failed"? <button className="thread-hint" onClick={p.reload}>대화 목록 다시 불러오기</button>:<>
       {hosted && <>
-        {title("pinned","고정된 스레드")}
+        {title("pinned","고정한 대화")}
         {!folded.has("pinned") && (rows("pinned").length ? <>{rows("pinned").map(row)}{nextPage("pinned")}</> :
           <div className="thread-hint" data-group="pinned">대화를 여기로 끌어 고정하세요</div>)}
         {projects.map(project)}

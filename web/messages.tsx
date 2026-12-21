@@ -1,6 +1,7 @@
+import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { citedNumbers } from "./citations";
+import { answerView, citedNumbers, reportCopy } from "./citations";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
 import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
@@ -8,16 +9,19 @@ import { DocumentActions, type useDocumentActions } from "./documents";
 import { SERVICE_SHORT_NAME } from "./serviceName";
 import { policyFormatNotice, responseNotice } from "./turnStream";
 
+import { sourceLocation } from "./citationDisplay";
+export { sourceLocation };
+
 function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
   if (ref.source.startsWith("M")) return ref.title;
-  return ref.title + (doc ? " · "+doc.version+"판" : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + ref.location);
+  return ref.title + (doc ? " · v"+doc.version+(doc.final||doc.confirmed===doc.id?" · 확정본":"") : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + sourceLocation(ref.location));
 }
 
 const statusText: Record<string, string> = {
   failed: "실행 실패",
   incomplete: "일부만 생성됨",
-  cancelled: "중지됨",
+  cancelled: "작성 중지",
   interrupted: "실행이 끊김",
   running: "서버에서 답변 작성 중",
   reference_missing: "제공된 기록에 답변 없음",
@@ -31,9 +35,9 @@ export function warmMarkdown() {
 function PlainBody({text}:{text:string}) {
   return <div className="markdown" dir="auto" style={{whiteSpace:"pre-wrap"}}>{text}</div>;
 }
-export const Body = memo(function Body({text}:{text:string}) {
+export const Body = memo(function Body({text,source,count}:{text:string;source?:(i:number)=>void;count?:number}) {
   const Formatted = markdown.useModule()?.default ?? PlainBody;
-  return text ? <Formatted text={text}/> : null;
+  return text ? <Formatted text={text} source={source} count={count}/> : null;
 });
 
 type Props = {
@@ -75,7 +79,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
     copied={p.copied===t.id} blocked={p.blocked}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
-      <DocumentActions turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
+      <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
     download={p.download} source={i=>p.source(t,i)} showText={p.showText}
     save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>);
 });
@@ -103,22 +107,25 @@ function Message(p: Props) {
     (r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : [])).flatMap(method =>
       method.kind === "draft" ? [] : method.delivery === "revision" ? ["부분 수정 공통 원칙"] :
       method.title ? [method.title] : [])))] : [];
-  const {answer, preview, cited} = useMemo(() => {
-    const answer = referenceMarkdown(t.answer);
+  const {answer, clean, preview, cited, broken} = useMemo(() => {
+    const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
+    const clean=reportCopy(answer,t.refs.length);
     const report = t.receipts?.some(r => r.reportMethodSha256 ||
       (r.operation === "policy_format" && r.result === "completed"));
     const fenced = fencedMarkdown(answer);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
-    return {answer, preview, cited: citedNumbers(preview ?? answer, t.refs.length)};
+    return {answer, clean, preview, broken, cited: citedNumbers(preview ?? answer, t.refs.length)};
   }, [t.answer,t.refs.length,t.receipts]);
   const start=t.receipts?.find(r=>r.documentStart)?.documentStart;
   const calls=t.receipts?.filter(r=>r.seconds!=null && "first_delta_seconds" in r) ?? [];
-  const duration=t.receipts?.find(r=>r.generationSeconds!=null)?.generationSeconds;
+  const timing=t.receipts?.find(r=>r.generationSeconds!=null);
+  const duration=timing?.generationSeconds;
   const firstDelta=calls.find(r=>r.first_delta_seconds!=null)?.first_delta_seconds;
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
+  const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
   const references=t.refs.flatMap((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web") ? [
-    <button className="ref" key={i} title={r.title + " · " + r.location} onClick={()=>p.source(i)}>
+    <button className="ref" key={i} title={r.title + " · " + sourceLocation(r.location)} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
     </button>] : []);
   return (
@@ -152,13 +159,20 @@ function Message(p: Props) {
       <div className="author"><Brand size={22}/>{p.author}</div>
       {!p.readOnly && (t.model || start) && <small className="turn-origin">
         {t.model && ({solar:"Solar Mini 4.5",luna:"GPT-6 Luna",inkling:"Inkling 2 Small"}[t.model] ?? t.model)}{start && " · 작업본 본문 "+start.body+"번 / 표 "+start.cell+"번부터 · F는 이번 조회 번호"}
-        {duration!=null && <span title="자료 준비부터 생성 종료까지, 저장 및 화면 표시 제외"> · 서버 처리 {duration.toFixed(1)}초</span>}
+        {t.receipts?.some(r=>r.currentOnly) && " · 이번 질문·첨부만"}
+      </small>}
+      {!p.readOnly && (duration!=null || !!calls.length) && <details className="turn-timing">
+        <summary>처리 상세</summary>
+        {duration!=null && <span title="자료 준비부터 생성 종료까지, 저장 및 화면 표시 제외">서버 처리 {duration.toFixed(1)}초</span>}
         {!!calls.length && <span title="도구 조회와 저장 시간은 모델 호출 합계에서 제외됩니다">
           {" · 모델 "+calls.length+"회 "+calls.reduce((sum,r)=>sum+(r.seconds??0),0).toFixed(1)+"초"}
           {firstDelta!=null && " · 모델 첫 출력 "+firstDelta.toFixed(1)+"초"}
         </span>}
-      </small>}
-      {full ? <Body text={preview ?? answer}/> : <PlainBody text={preview ?? answer}/>}
+        {timing?.contextSeconds!=null && <span> · 자료 준비 {timing.contextSeconds.toFixed(2)}초</span>}
+        {timing?.toolSeconds!=null && <span> · 도구 실행 {timing.toolSeconds.toFixed(2)}초</span>}
+        {timing?.postSeconds!=null && <span> · 응답 정리 {timing.postSeconds.toFixed(2)}초</span>}
+      </details>}
+      {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={preview ?? answer}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       {!!usedSkills.length && <p className="applied-writing">
@@ -177,7 +191,7 @@ function Message(p: Props) {
           {gaps.map(g => <div key={g.source}>
             <strong>{p.files.get(g.source)?.name ?? "첨부파일"} · {g.version}판</strong>
             {g.total ? " · 본문 "+g.provided+"/"+g.total+"개 구간 전달" : " · 추출된 본문 없음"}
-            {g.status!=="extracted" && " · 원본 확인 필요"}
+            {g.status!=="extracted" && <div>{attachmentNotice(p.files.get(g.source)) || "일부 내용은 원본에서 확인하세요."}</div>}
             {!!g.missing.length && <div>미전달 구간 예시 {g.missing.map(([a,b])=>a===b?a:a+"–"+b).join(", ")}</div>}
           </div>)}
         </details>}
@@ -188,8 +202,9 @@ function Message(p: Props) {
             <strong>S{i+1}</strong> · {referenceLabel(r,p.files.get(r.source))}
           </button>)}
         </details>}
+        {broken && <small>일부 출처 표시를 연결하지 못했습니다. 해당 내용의 근거를 확인하세요.</small>}
         {references.length>0 && (p.readOnly ? references : <details className="context-sources">
-          <summary>근거 출처 {references.length}건</summary>
+          <summary>근거 출처 · {documents.size>0 && <>파일 {documents.size}개 · </>}근거 {references.length}곳</summary>
           {references}
         </details>)}
       </div>
@@ -197,6 +212,7 @@ function Message(p: Props) {
         {answer && <>
           <button title="원문 복사" aria-label={p.copied ? "복사됨" : "원문 복사"}
             onClick={() => p.copy(answer)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
+          {clean!==answer && <button onClick={()=>p.copy(clean)} title="줄 끝의 출처 번호와 공백 제외">보고용 복사</button>}
           <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(answer)}>
             <Icon name="download" size={18}/>
           </button>

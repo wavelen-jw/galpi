@@ -9,6 +9,7 @@ import unicodedata
 from starlette.exceptions import HTTPException
 
 from . import shared, web_access
+from .backend import runs
 
 PINNED = "pinned"
 RECENT = "recent"
@@ -198,7 +199,7 @@ def _change(db, state, owners, op):
     )
 
 
-_ROWS = """SELECT c.id,c.owner,c.title,c.updated,c.head,t.provider AS last,t.status AS head_status,
+_ROWS = """SELECT c.id,c.owner,c.title,c.updated,c.head,t.provider AS last,t.status AS head_status,t.created AS started,
         n.bucket,n.section,n.pos,n.tie FROM chat_nav n CROSS JOIN active_chats c
         LEFT JOIN turns t ON t.id=c.head AND t.owner=c.owner
         WHERE c.id=n.chat AND c.owner=n.owner AND (c.title<>'' OR c.head IS NOT NULL) """
@@ -360,9 +361,23 @@ def sidebar(
                   WHERE t.status='running' AND t.owner IN (SELECT value FROM json_each(?)) LIMIT 1""",
             (allowed,),
         ).fetchone()
+        activity = []
+        if member:
+            owner = shared.library(uid, "solar")
+            entries = runs.pending(db, owner) if owner in owners else {}
+            if entries:
+                hits = db.execute(
+                    _ROWS + " AND n.owner=? AND n.chat IN (SELECT value FROM json_each(?))",
+                    (owner, json.dumps(list(entries))),
+                )
+                current = {r["id"]: r for r in hits}
+                for cid, (turn, kind) in reversed(entries.items()):
+                    if (row := current.get(cid)) and row["head"] == turn and row["head_status"]:
+                        activity.append(dict(public(row), kind=kind, started=row["started"]))
         return dict(
             state,
             chats=rows,
+            activity=activity,
             append=bookmarks is not None,
             cursor=cursor,
             more=sorted(more),

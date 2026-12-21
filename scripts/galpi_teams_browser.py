@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 from contextlib import contextmanager
 from urllib.parse import urlsplit
+
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
 from tests.core.test_app import Recorder
@@ -26,6 +27,8 @@ from galpi.website import Site, private
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+LINK_204 = "6d295b1c129c215a45396a56eecf63a1869fdae6c683324f7f2f91dfcbbf9c92"
+LINK_202 = "6b40e5d628582b6c58ef605700f2f202a00351739c4b588774c7c29094576a59"
 LINK_200 = "94b290f428715f7004a48a9c3f354877dbbe8fefd730a76f0225c8ece467816a"
 FIXTURE = Path(
     os.environ.get(
@@ -47,6 +50,8 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
+                LINK_204,
+                LINK_202,
                 LINK_200,
                 "a2277ecfe9209bec0bdf1ddfba986fc7c5bc1fd06fc92f4e83a2126b364bbf54",
                 "63536b412cafc8f12bb03a8ca45412e9d873b72e51a95184b8fa553307bcdfdf",
@@ -91,6 +96,8 @@ for await (const line of createInterface({input:process.stdin})){
         and public
         and hashlib.sha256(path.read_bytes()).hexdigest()
         in (
+            LINK_204,
+            LINK_202,
             LINK_200,
             "a2277ecfe9209bec0bdf1ddfba986fc7c5bc1fd06fc92f4e83a2126b364bbf54",
         )
@@ -333,6 +340,7 @@ def run(kit, host, code, site, browser):
             print(page.locator("body").inner_text()[-440:])
             raise
     a, b, c = user("a"), user("b"), user("c")
+    expect(a.get_by_text("공유 공간을 만들고 동료를 초대하세요.")).to_be_visible()
     btn(a, "＋ 새 공유 공간").click()
     name = a.get_by_label("공유 공간 이름")
     name.fill("   ")
@@ -342,10 +350,12 @@ def run(kit, host, code, site, browser):
     name.fill("행정혁신팀")
     btn(a, "만들기").click()
     a.get_by_role("button", name="구성원", exact=False).click()
+    expect(a.get_by_text("이 공간의 모든 문서와 이전 버전", exact=False)).to_be_visible()
+    expect(a.get_by_label("초대 권한")).to_have_value("read")
     for email, role in [("b", "edit"), ("c", "read")]:
         a.get_by_label("초대할 이메일").fill(email + "@example.org")
         a.get_by_label("초대 권한").select_option(role)
-        btn(a, "초대").click()
+        btn(a, "공간에 초대").click()
         expect(a.get_by_text(email + "@example.org", exact=True)).to_be_visible()
     a.get_by_role("button", name="구성원", exact=False).click()
     if "--joint" in sys.argv:
@@ -368,6 +378,7 @@ def run(kit, host, code, site, browser):
     b.bring_to_front()
     b.reload()
     btn(b, "공유 초대 1건 보기").press("Enter")
+    expect(b.get_by_text("받은 초대", exact=True)).to_be_visible()
     expect(btn(b, "수락")).to_have_accessible_description(
         "수락하면 미확정 이전 버전까지 내려받고 기존 검토 의견을 읽을 수 있습니다."
     )
@@ -477,7 +488,8 @@ def run(kit, host, code, site, browser):
     q.wait_for_timeout(1800)
     print("revoked", q.locator("#co-bar").inner_text()[:150])
     assert q.reload().status == 403
-    btn(a, "저장 후 종료").click()
+    btn(a, "문서 관리").click()
+    btn(a, "저장하고 모두의 편집 종료").click()
     expect(btn(a, "버전 저장")).to_have_count(0)
     a.get_by_text("공동작성.hwpx", exact=True).click()
     expect(a.get_by_text("추진일정을 확인해 주세요.", exact=True)).to_be_visible()
@@ -508,7 +520,8 @@ def run(kit, host, code, site, browser):
     p.close()
     p = enter(a)
     expect(p.locator("#co-bar[data-mode=live]")).to_be_visible()
-    btn(a, "저장 후 종료").click()
+    btn(a, "문서 관리").click()
+    btn(a, "저장하고 모두의 편집 종료").click()
     expect(btn(a, "버전 저장")).to_have_count(0)
     expect(a.get_by_text("저장본 v4 · 확정 v2", exact=False)).to_be_visible()
     print("restored bytes and reopened")

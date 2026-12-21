@@ -25,7 +25,7 @@ def test_policy_draft_and_revision_are_pinned_separately():
     assert "장 제목·순서·논리" in POLICY_FORMAT and "현황과 문제 →" not in POLICY_FORMAT
     for condition in ("명사종결형", "조사를 살려", "첫 장부터 모든 본문", "## 문서 제목", "### 장 제목", "□ **", "○ **(",
                       "우선 적용", "확대 검토", "처리 지연", "‘함’·‘됨’을 반복해서 붙이지 않는다",
-                      "  - ", "‘  ※’는 짧은 주석 전용", "15pt 두 줄 권장", "세 줄도", "최대 3개", "※는 연속 최대 2개", "빈 줄은 연속", "두 열의 GFM 일정표"):
+                      "  - ", "‘  ※’는 짧은 주석 전용", "15pt 두 줄 권장", "세 줄도", "최대 3개", "※는 연속 최대 2개", "빈 줄은 연속", "표는 GFM으로 해당 장에"):
         assert condition in method["principles"]
     assert POLICY_GROUPING not in guide
     assert POLICY_GROUPING not in writing.builtin(method, "manual", single_pass=True)[0]
@@ -43,7 +43,8 @@ def test_topic_grouping_does_not_change_drafting_or_scoped_edits():
         assert POLICY_CONTENT in first and POLICY_GROUPING not in first + edit
         assert receipt["formatSha256"] == digest(POLICY_FORMAT.encode())
     assert "항목 수" in POLICY_GROUPING and "한 번만" in POLICY_GROUPING
-    assert "일정은 표에만" in POLICY_GROUPING
+    assert "목차·분량·표 개수" in POLICY_GROUPING and "목차·분량·표 개수" in POLICY_CONTENT
+    assert "일정표로 마친다" not in POLICY_FORMAT and "일정은 표에만" not in POLICY_FORMAT
     assert "조사를 살려" in method["principles"]
 
 

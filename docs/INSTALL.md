@@ -35,15 +35,15 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.lock
 npm ci --ignore-scripts
-GALPI_ONEDIT_VERSION=2.0.0 npm run build -- --base /work/
+GALPI_ONEDIT_VERSION=2.0.2 npm run build -- --base /work/
 ```
 
-빌드는 [온편집 2.0.0 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.0.0)의 SDK와 편집기 런타임을 다운로드하고 지문을 확인합니다. 서빙에는 빌드 결과 `dist/`와 같은 릴리스의 `.onedit/releases/2.0.0/`이 필요합니다. 이미 준비된 세트로 오프라인 빌드를 할 수 있습니다.
+빌드는 [온편집 2.0.2 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.0.2)의 SDK와 편집기 런타임을 다운로드하고 지문을 확인합니다. 서빙에는 빌드 결과 `dist/`와 같은 릴리스의 `.onedit/releases/2.0.2/`이 필요합니다. 이미 준비된 세트로 오프라인 빌드를 할 수 있습니다.
 
-폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 2.0.0 /path/to/assets`로 준비합니다. 공동편집에는 같은 버전의 `onedit-link-workspace.tar.gz`와 Node.js 22.23.1이 추가로 필요합니다. [비공개 공동편집 서버 연결과 이관 순서](../galpi/SHARING.md#선택형-온편집-연결)를 참조하세요.
+폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 2.0.2 /path/to/assets`로 준비합니다. 공동편집에는 같은 버전의 `onedit-link-workspace.tar.gz`와 Node.js 22.23.1이 추가로 필요합니다. [비공개 공동편집 서버 연결과 이관 순서](../galpi/SHARING.md#선택형-온편집-연결)를 참조하세요.
 
 ```bash
-GALPI_ONEDIT_VERSION=2.0.0 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
+GALPI_ONEDIT_VERSION=2.0.2 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
 ```
 
 ### 첫 실행에만 저장소 초기화
@@ -265,7 +265,7 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --no-index --find-links wheels -r requirements.lock
 python -m pip check
-python scripts/stage_onedit.py --offline --version 2.0.0
+python scripts/stage_onedit.py --offline --version 2.0.2
 ```
 
 빌드된 웹과 온편집 세트가 포함됩니다. 신규 설치라면 위 저장소 초기화와 서빙 단계로 이어가세요. OS 패키지, Node 런타임, 모델 가중치와 공급자 연결은 별도 준비가 필요합니다. 이 묶음만으로 외부 API 모델이 오프라인에서 실행되지는 않습니다.

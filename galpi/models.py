@@ -4,7 +4,9 @@ The adapter owns the wire protocol, limits, credentials and reasoning state.
 Only names and tested UI capabilities go to the browser.
 """
 from dataclasses import dataclass
+import logging
 import re
+import time
 from types import MappingProxyType
 
 from starlette.exceptions import HTTPException
@@ -93,6 +95,7 @@ class Destinations:
         self._keys = {name: provider.key for name, provider in providers.items()}
 
     def bind(self, store):
+        disabled = set()
         # New ids have their own empty library. Never reassign a retired
         # id's data to another endpoint on a later restart. No schema change.
         with store.db() as db:
@@ -103,9 +106,27 @@ class Destinations:
                 pin = digest(spec.destination.encode())
                 db.execute("INSERT OR IGNORE INTO settings(name,value) VALUES (?,?)", (name, pin))
                 if db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()[0] != pin:
-                    raise ValueError("changed_work_destination")
+                    if spec.id != "inkling" or len(self.profiles)==1:
+                        raise ValueError("changed_work_destination")
+                    logging.getLogger(__name__).error("Inkling disabled: changed_work_destination")
+                    disabled.add(spec.id)
+        if disabled:
+            self.__init__([(s,self.allowed[s.id]) for s in self.profiles if s.id not in disabled])
+        self.paused = {}
+        store.model_health = self
         store.model_profiles = self.profiles
         self._db = store.db
+
+    def failure(self,key,reason):
+        # Never switch to another destination, or pause on per-user limits.
+        if reason in ("provider_price_limit", "approved_zdr_route_or_capability_unavailable",
+                      "provider_route_or_model_unavailable", "provider_route_mismatch",
+                      "provider_key_rejected", "solar_45_snapshot_unavailable"):
+            self.paused[key]=(time.monotonic()+60, reason)
+
+    def pause_reason(self,key):
+        until,reason=self.paused.get(key,(0,None))
+        return reason if until>time.monotonic() else None
 
     def available(self, email=None):
         return {m.id:self.allowed[m.id] for m in self.profiles

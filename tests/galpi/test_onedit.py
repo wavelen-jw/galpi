@@ -181,6 +181,12 @@ def test_review_binding_scoped_replay_and_stale(api):
     query=dict(kind="body",start=2,count=3)
     args=dict(binding=b,sessionId=sid,method="listTargets")
     assert post(c,"targets",**args,query=dict(query,count=9)).status_code==403
+    cells=dict(query,kind="cell",includeCellInfo=True)
+    assert post(c,"targets",**args,query=dict(query,includeCellInfo=True)).status_code==403
+    assert post(c,"targets",**args,query=dict(cells,includeCellInfo="true")).status_code==403
+    assert post(c,"targets",**args,query=cells).is_success
+    assert not gate("listTargets",binding=b,targetRequest=dict(cells,includeCellInfo=False))
+    assert gate("listTargets",binding=b,targetRequest=cells)
     assert post(c,"targets",**args,query=query).is_success
     assert not gate("listTargets",binding=b,targetRequest=dict(query,start=3))
     assert gate("listTargets",binding=b,targetRequest=query)
@@ -382,3 +388,20 @@ def test_preload_has_no_data_and_binds_once_to_an_owned_chat(api):
     assert not post(c,"plan",kind="create",blank=True,sessionId=sid,binding=LOCAL).is_success
     assert not gate("exportDocument",binding=LOCAL)
     assert gate("prepareDocument",binding=LOCAL)
+
+
+def test_literal_replacement_is_one_exact_user_directed_change():
+    from fastapi import HTTPException
+    from galpi.onedit.working import literal_replacement
+
+    q = "이번 안내문에서 36명만 40명으로 바꿔 주세요"
+    line = "모집 정원 36명, 기존 정원 36명"
+    assert literal_replacement(q, line, line.index("36")) == "모집 정원 40명, 기존 정원 36명"
+    assert literal_replacement(q, line, line.rindex("36")) == "모집 정원 36명, 기존 정원 40명"
+    for request, original, offset in [
+        (q, "136명", 1), (q, "36명", -1), (q, "37명", 0),
+        (q + " 2회만 4회로 변경", "36명", 0), ("36명을 40건으로 변경", "36명", 0),
+        ("지난번 계획", "36명", 0),
+    ]:
+        with pytest.raises(HTTPException):
+            literal_replacement(request, original, offset)

@@ -128,6 +128,8 @@ class ThreadView:
             if not thread_only:
                 from .decisions import correction
                 self.correction_at_start = correction(db, owner, self.search_spaces)
+        from . import file_access
+        self.file_revision = file_access.revision(db, owner) if self.common else None
         self.files = set(params.files)
         self.editor_origins = set()
         for t in self.rows:

@@ -1,3 +1,5 @@
+import {answerView,documentBody} from "./citations";
+import { editingOriginal, literalChange } from "./composeHints";
 import { conversionIssue } from "./documentMarkdown";
 import { useState, useRef, useEffect, useMemo } from "react";
 import type { Turn } from "./chatTypes";
@@ -25,16 +27,18 @@ const notes: Record<string, string> = {
   REPORT_PRESENTATION: "온편집의 기본 보고서 서식을 사용합니다.",
 };
 const title = (t: Turn) =>
-  t.answer
+  documentBody(answerView(t.answer,t.refs.length).body)
     .trim()
     .split("\n")[0]
     .replace(/^#+\s+/, "")
     .slice(0, 70);
 
-export function DocumentActions({ turn, docs: d, disabled }: {
+export function DocumentActions({ restore, turn, originals, latest, docs: d, disabled }: {
+  restore:()=>void; latest:boolean; originals: {id:string;name:string;version:number}[];
   turn: Turn; docs: ReturnType<typeof useDocumentActions>; disabled: boolean;
 }) {
-  const issue = useMemo(()=>conversionIssue(turn.answer),[turn.answer]);
+  const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs.length).body),[turn.answer,turn.refs.length]);
+  const issue = useMemo(()=>conversionIssue(body),[body]);
   const saved = d.links.find(l=>l.turn === turn.id);
   const active = d.sourceTurn === turn.id || !!(saved && saved.id === d.source);
   // Use the delivered style for this document only. Keep the original auto
@@ -57,7 +61,14 @@ export function DocumentActions({ turn, docs: d, disabled }: {
     }
     return paper;
   }
-  if (d.dismissed.has(turn.id) || turn.receipts?.some(r=>r.operation==="edit_discarded")) return <small>취소한 수정안 · 미적용</small>;
+  if (!body.trim() && !active && !saved) return null;
+  if(d.lastEdit?.turn===turn.id)return <small role="status">{d.lastEdit.label}</small>;
+  if(d.reviewing===turn.id&&d.dismissed.has(turn.id))return <small>수정안 검토 중</small>;
+  if (d.dismissed.has(turn.id) || turn.receipts?.some(r=>r.operation==="edit_discarded")) return <>
+    <small>취소한 수정안 · 미적용</small>
+    {d.retry===turn.id ? <button disabled={disabled} onClick={()=>void d.reopen(turn.id)}>수정안 다시 보기</button> :
+      <button disabled={disabled} onClick={restore}>요청 복원 후 다시 선택</button>}
+  </>;
   if (turn.receipts?.some(r=>r.documentMode==="edit")) return <small>선택 영역 수정안 · 반영 여부는 작업본에서 확인</small>;
   if (writing?.kind==="draft") return <SkillDraft key={turn.id} turn={turn} disabled={disabled} download={d.saveMarkdown}
     auth={d.auth} home={d.home} refresh={d.refreshFiles}/>;
@@ -72,6 +83,21 @@ export function DocumentActions({ turn, docs: d, disabled }: {
       {copies}
     </details> : copies}
   </>;
+  if (!active && !saved && !pending) {
+    const sources=originals.filter(f=>/\.hwpx?$/i.test(f.name));
+    const change=latest && sources.length===1 && literalChange(turn.question);
+    if (sources.length && editingOriginal(turn.question)) return <>
+      {change && <button className="to-document" disabled={disabled}
+        onClick={()=>d.open({...sources[0],change:{...change,turn:turn.id},openDirect:true})}>수정본 만들기 · {change.before} → {change.after}</button>}
+      {sources.map(f=><button key={f.id} disabled={disabled} className="to-document"
+        onClick={()=>d.open({...f,openDirect:true})}>{d.source===f.id?"편집 중 · 돌아가기":"원본 열기"} · {f.name} v{f.version}</button>)}
+      <small>원본은 그대로 둡니다. {change?"적용 전 수정안을 확인하세요.":"고칠 문장을 선택하고 ‘선택한 글로 대화’에서 수정안을 확인하세요."}</small>
+    </>;
+    if (!card && /(?:어느|무엇|어떤|어떻게|다시 첨부|알려)[^\n]{0,65}(?:주세요|주시겠어요|할까요|인가요|겠습니까|어떤가요)[.?!]?\s*$/.test(turn.answer) &&
+      !/\n(?:#|□|○|\|)/.test(turn.answer) && turn.answer.trim().length<300) return null;
+    if (!/\n(?:#|□|○|\|)/.test(body) && /첨부.{0,30}(없습니다|않았습니다|주세요)|파일.{0,30}(올려|첨부해)\s*주세요|(?:파일|문서).{0,30}(만들지 못했|생성할 수 없)/.test(body.slice(0,300))) return null;
+  }
+  if (d.checking && !active) return <small role="status">저장 상태 확인 중…</small>;
   if (issue && !active && !saved && !pending) return <><small>{issue}</small>{format}</>;
   if (!card)
     return (
@@ -105,7 +131,7 @@ export function DocumentActions({ turn, docs: d, disabled }: {
         <b>{pending?.name || saved?.name || title(turn)}</b>
         <small>
           {active ? "편집 중인 문서" : pending ? "임시본 이어서 편집" : saved ? "한글 문서 · v" + saved.version :
-            [writing?.title || (writing ? "작성 스킬" : ""), report ? "공공보고서 열기" : "한글 문서로 열기"].filter(Boolean).join(" · ")}
+            [writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
         </small>
       </span>
       <Icon name="external" size={17} />

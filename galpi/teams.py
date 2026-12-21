@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .web_access import identify
 from . import edition_review, shared
-from .backend.extraction import MAX_UPLOAD
+from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
 
@@ -115,6 +115,20 @@ def original(store, row):
     data = path.read_bytes()
     require(digest(data) == row["hash"], 409)
     return data
+
+
+def compare_spaces(before, after):
+    if before is None or after is None or len(before) != len(after):
+        return None
+    counts = dict(lines=0, before=0, after=0)
+    for (text, left, right), (other, start, end) in zip(before, after, strict=True):
+        if text != other:
+            return None
+        if left != start or right != end:
+            counts["lines"] += 1
+            counts["before"] += len(left) + len(right)
+            counts["after"] += len(start) + len(end)
+    return counts
 
 
 def check_base(db, team, doc, base, name, room=None):
@@ -338,7 +352,7 @@ def install(app, routes):
             if not matches:
                 return dict(items=[], more=False)
             rows = db.execute(
-                """SELECT d.team,t.title AS space,d.id AS doc,d.name,d.head,d.final,v.source,v.number
+                """SELECT d.team,t.title AS space,d.id AS doc,d.name,d.head,d.final,v.source,v.number,m.role
                    FROM team_members m JOIN teams t ON t.id=m.team JOIN team_docs d ON d.team=t.id
                    JOIN team_versions v ON v.doc=d.id JOIN sources s ON s.id=v.source
                    WHERE m.account=? AND m.joined=1 AND v.source IN (SELECT value FROM json_each(?))
@@ -346,7 +360,17 @@ def install(app, routes):
                    ORDER BY s.created DESC,d.id,v.number DESC LIMIT 13 OFFSET ?""",
                 (user, json.dumps(matches), int(latest), offset),
             ).fetchall()
-            return dict(items=[dict(r) for r in rows[:12]], more=len(rows)>12)
+            panel = getattr(getattr(app.state, "team_link", None), "panel", None)
+            items = []
+            for row in rows[:12]:
+                item = dict(row)
+                editable = item.pop("role") in ("owner", "edit")
+                item["selection"] = bool(
+                    panel and panel.get("phase", 0) >= 2 and editable and item["source"] == item["head"]
+                    and item["name"].lower().endswith(".hwpx")
+                )
+                items.append(item)
+            return dict(items=items, more=len(rows)>12)
 
     @routes.get("/teams/{team}")
     def library(
@@ -355,6 +379,7 @@ def install(app, routes):
         q: str = "",
         offset: int = 0,
         focus: str = "",
+        roster: bool = False,
     ):
         with store.db() as db:
             db.execute("BEGIN")
@@ -372,6 +397,8 @@ def install(app, routes):
                     (current["role"], team, current["role"]),
                 )
             ]
+            if roster:
+                return dict(members=members, role=current["role"])
             matches = (
                 shared._matching_files(db, "@team-" + team, q) if q.strip() else None
             )
@@ -509,9 +536,15 @@ def install(app, routes):
         with store.db() as db:
             db.execute("BEGIN")
             grant = checked_grant(db)
+            hwpx = document(db, team, doc)["name"].lower().endswith(".hwpx")
             rows = {key: source_row(db, doc, key) for key in (source, base)}
             pair = edition_review.read_pair(db, rows, source, base)
         result = edition_review.difference(pair)
+        if (hwpx and result.get("diff") == [] and not result.get("partial")
+                and rows[source]["hash"] != rows[base]["hash"]):
+            spacing = compare_spaces(*(hwpx_edge_spaces(original(store, rows[k])) for k in (source, base)))
+            if spacing is None or spacing["lines"]:
+                result = {**result, "spacing": spacing}
         with store.db() as db:
             db.execute("BEGIN")
             require(checked_grant(db) == grant)
@@ -630,7 +663,7 @@ def install(app, routes):
         team: str,
         doc: str,
         action: Literal[
-            "join", "leave", "review", "approve", "lookup", "reconcile", "finalize"
+            "join", "leave", "review", "approve", "lookup", "reconcile", "finalize", "checkpoint"
         ],
         data: dict,
         user: Annotated[str, user_auth],

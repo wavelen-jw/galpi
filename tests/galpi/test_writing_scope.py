@@ -94,3 +94,15 @@ def test_full_document_can_switch_method(luna):
     send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
     assert writing.REPORT not in result(luna.model, "p")["guidance"]
     assert last(luna)["receipts"][-1]["writingSkill"]["key"] == "press-release"
+
+
+def test_short_new_speech_gets_its_own_guide_and_revision_stays_local():
+    method = lookup()
+    offer = method.offer(None, {}, None)
+    assert '개회사' in offer['description']
+    assert "새 원고" in offer['parameters']['properties']['scope']['description']
+    draft = method.read(dict(method='speaking-notes', scope='document'))
+    assert "말씀자료" in draft["guidance"] and draft["guidance"] != REVISION
+    method.observe([dict(type="function_call_output", output=dump(draft))])
+    assert method.delivered['speaking-notes'].get('delivery') != 'revision'
+    assert lookup().read(dict(method='speaking-notes', scope='revision'))["guidance"] == REVISION

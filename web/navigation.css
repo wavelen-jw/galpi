@@ -120,3 +120,12 @@ button.identity {min-height:48px;padding:7px 11px 7px 7px;font-size:14px;text-al
 .section-title .reset-order:hover {background:var(--hover);color:var(--ink)}
 .last-message {margin:5px 5px 0;padding:9px 6px 6px;border-top:1px solid var(--line);font-size:12px;color:var(--sub)}
 .last-message time {display:block;margin-top:3px;color:var(--body)}
+
+.task-updates {
+  display:flex; align-items:center; gap:4px; border-radius:16px; padding:6px 9px;
+  color:var(--strong); background:var(--tint); font-size:12px; white-space:nowrap;
+}
+.top-actions .context-menu:has(.task-entry) {width:min(300px,calc(100vw - 16px));max-height:55dvh}
+.context-menu button.task-entry {flex-direction:column;align-items:stretch;gap:3px}
+.task-entry small {color:var(--strong)}
+.task-entry span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}

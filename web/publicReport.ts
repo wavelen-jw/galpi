@@ -1,6 +1,6 @@
 import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
-import { citedNumbers } from "./citations";
+import { answerView, documentBody, citedNumbers } from "./citations";
 import { fencedMarkdown } from "./referenceMarkdown";
 
 // Only the user's document copy is projected. The turn, sources and follow-up
@@ -138,7 +138,8 @@ const plainCalendarBullet = new RegExp(
 // may describe a policy constraint; it is not grounds to drop the paragraph.
 export function publicReport(turn:{id:string;answer:string;refs?:unknown[]}): Report {
   const {id, answer} = turn;
-  const raw = (fencedMarkdown(answer) || answer).replace(/\r\n?/g, "\n").trim();
+  const body=documentBody(answerView(answer,turn.refs?.length ?? 0).body);
+  const raw = (fencedMarkdown(body) || body).replace(/\r\n?/g, "\n").trim();
   const detached:string[] = [], uncertain:string[] = [], out:string[] = [];
   let previousRow = false;
   let titleDepth = 2, chapterDepth = 3;

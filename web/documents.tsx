@@ -1,9 +1,12 @@
+import {friendly} from "./editorErrors";
+import {workspaceTitle, type Space} from "./workspace";
+import {notifyLibraryChanged} from "./libraryPages";
 import {useHostSave} from "./useHostSave";
 import { Review } from "./DocumentPanels";
 export { DocumentActions } from "./DocumentPanels";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Chat, Doc, Turn } from "./chatTypes";
-import { Editor, explain, hostApi, type HostAccess, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
+import { Editor, findPageSize, explain, hostApi, type HostAccess, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
 import {weeklyBundle} from "./WeeklyCompilation";
 import { Icon, Modal, useAction } from "./ui";
 import { parseScope } from "./forms";
@@ -25,6 +28,8 @@ type WarmEditor = {
   cancel:()=>void;
 };
 type Options = {
+  leftTeam:(target:import("./Teams").TeamLink)=>void;
+  spaces?:Space[];
   enabled: boolean;
   common?: boolean;
   chat: Chat | null;
@@ -60,6 +65,8 @@ export function useDocuments(o: Options) {
   const instance = useRef("");
   const [links, setLinks] = useState<Link[]>([]);
   const [desk, setDesk] = useState<DeskItem[]>([]);
+  const [verifiedChat,verifyChat]=useState<string>();
+  const [recent,showRecent]=useState<DeskItem & {chat:string}>();
   const [deskRevision, refreshDesk] = useReducer((n:number)=>n+1,0);
   const detached=useRef("");
   const requestedMode=useRef<Pin["mode"] | undefined>(undefined);
@@ -74,7 +81,7 @@ export function useDocuments(o: Options) {
   useEffect(()=>{
     if(!shared)return;
     const warn=(event:BeforeUnloadEvent)=>{
-      if(shared.live?.pending||shared.unknown||shared.busy){event.preventDefault();event.returnValue=true;}
+      if(shared.pending||shared.unknown||shared.busy){event.preventDefault();event.returnValue=true;}
     };
     window.addEventListener("beforeunload",warn);
     return ()=>{window.removeEventListener("beforeunload",warn); void shared.close();};
@@ -85,6 +92,14 @@ export function useDocuments(o: Options) {
       show(false);
     }
   },[available,owner,shared]);
+  useEffect(()=>{
+    if(!available||!shared||shared.account!==owner||shared.live?.status!=="revoked"||shared.busy)return;
+    let active=true;
+    void shared.asViewer().then(next=>{
+      if(active&&next&&!shared.closing)setShared(prev=>prev===shared?next:prev);
+    });
+    return ()=>{active=false;};
+  },[shared,shared?.live?.status,shared?.busy,available,owner]);
   // Load the real frame only after the chat has painted. Keep it unbound until
   // the user opens it. No empty thread, file or draft is created at sign-in.
   useEffect(()=>{
@@ -144,25 +159,33 @@ export function useDocuments(o: Options) {
     return ()=>{live=false;};
   },[available,needsTemplates,o.auth.apiRoot,scope,revision,templateFiles]);
   useEffect(() => {
+    showRecent(undefined);
     setLinks([]);
     setDesk([]);
+    verifyChat(undefined);
     const chat = o.chat?.id;
-    if (!chat || !available) return;
+    if (!available) return;
     let cancelled = false;
-    if(o.common) void hostApi<DeskItem[]>(o.auth,"resume-list",{chat})
+    if(!chat) {
+      if(o.common) void hostApi<(DeskItem & {chat:string})[]>(o.auth,"workspace-drafts",{recent:true})
+        .then(rows=>{if(!cancelled)showRecent(rows[0]);}).catch(()=>{});
+      return ()=>{cancelled=true;};
+    }
+    const drafts=o.common ? hostApi<DeskItem[]>(o.auth,"resume-list",{chat})
       .then(rows=>{if(!cancelled)setDesk(rows);})
-      .catch(()=>{if(!cancelled)o.issue("이 대화의 마지막 작업 문서를 확인하지 못했습니다.");});
-    hostApi<Link[]>(o.auth, "list", { chat })
+      .catch(()=>{if(!cancelled)o.issue("이 대화의 마지막 작업 문서를 확인하지 못했습니다.");}) : undefined;
+    const saved=hostApi<Link[]>(o.auth, "list", { chat })
       .then((rows) => {
         if (!cancelled) setLinks(rows);
       })
       .catch(() => {
         if (!cancelled) o.issue("대화에 저장한 문서 목록을 불러올 수 없습니다.");
       });
+    void Promise.all([drafts,saved]).then(()=>{if(!cancelled)verifyChat(chat);});
     return () => {
       cancelled = true;
     };
-  }, [o.chat?.id, available, o.docs, o.common, deskRevision]);
+  }, [o.chat?.id, available, o.docs, o.common, deskRevision,owner]);
   useEffect(()=>{
     if (!e || !o.common || !o.chat) return;
     const hidden=()=>{
@@ -198,7 +221,7 @@ export function useDocuments(o: Options) {
   async function departure() {
     if (shared) {
       if(!await shared.leave()){
-        if(shared.live?.pending)o.issue("공동 문서의 입력이 동기화되면 다시 시도하세요.");
+        if(shared.leaveBlocked)show(true);
         return false;
       }
       setShared(undefined);
@@ -269,6 +292,15 @@ export function useDocuments(o: Options) {
     o.issue("");
     return startEditor(choice,true,resumeChat);
   }
+  async function reopenSaved(file:{id:string;name:string}) {
+    if (!e || e.source!==file.id || e.review || e.operation || e.pendingSave || e.working) return;
+    try {
+      await e.sync();
+      if (e.source!==file.id || !await departure()) return;
+      await startEditor({...file,openDirect:true},false);
+      setSolo(solo);
+    } catch(err) { o.issue(explain(err)); }
+  }
   async function open(choice: Choice | "blank") {
     if (starting || opening.current || e?.working) return;
     if (shared) {
@@ -304,6 +336,10 @@ export function useDocuments(o: Options) {
         o.issue("현재 문서를 닫은 후 임시본을 여세요.");
         return;
       }
+      if ("change" in choice && choice.change && choice.id===e.source) {
+        await work(()=>e.findChange(choice.change!));
+        return;
+      }
       if (
         ("answer" in choice && choice.id === e.sourceTurn) ||
         (!("answer" in choice) && !choice.template && choice.id === e.source)
@@ -314,7 +350,9 @@ export function useDocuments(o: Options) {
     }
     return startEditor(choice,false);
   }
+  const openingAt=useRef(0);
   async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string) {
+    openingAt.current=performance.now();
     setSolo(standalone);
     opening.current=true;
     start(true);
@@ -353,7 +391,11 @@ export function useDocuments(o: Options) {
   }
   async function initialize(current:Editor, choice:Choice|"blank") {
     try {
-      if (!current.closed) await current.run(()=>choice==="blank" ? current.useBlank() : current.prepare(choice));
+      if (!current.closed) {
+        await current.run(()=>choice==="blank" ? current.useBlank() : current.prepare(choice));
+        if(openingAt.current && current.connected)
+          performance.measure("문서 · 열기 완료",{start:openingAt.current});
+      }
     } catch (err) {
       if (choice==="blank") {
         current.close();
@@ -387,7 +429,12 @@ export function useDocuments(o: Options) {
     if (!e?.review) return;
     const keep = intent==="working" && e.review.kind==="edit";
     await work(async () => {
+      const item=e.review;
       await e.approve();
+      if(item?.kind==="edit"&&item.turn&&e.lastEdit?.turn===item.turn){
+        const id=item.turn;
+        dismiss(prev=>{const next=new Set(prev);next.delete(id);return next;});
+      }
       if (!keep) setIntent(null);
     });
   }
@@ -414,10 +461,10 @@ export function useDocuments(o: Options) {
     o.issue("");
     o.focus();
   }
-  function capture(target?: string) {
+  function capture(ordinal?: number) {
     if (!e) return;
     void work(async () => {
-      const selection=await e.capture(target);
+      const selection=await (ordinal===undefined?e.capture():e.captureEntry(ordinal));
       if(requestedMode.current) selection.mode=requestedMode.current;
       requestedMode.current=undefined;
       detached.current=selection.snapshot.binding.documentInstanceId;
@@ -449,6 +496,7 @@ export function useDocuments(o: Options) {
     await work(async () => {
       try {
         await e.save(fileName,keepHistory);
+        notifyLibraryChanged();
         saved=true;
       } finally {
         await o.refresh();
@@ -468,6 +516,7 @@ export function useDocuments(o: Options) {
       if (state.dirty || !source || e.pendingSave) {
         try {
           const saved=await e.save();
+          notifyLibraryChanged();
           source={id:saved.hostVersion, version:saved.version};
         } finally { await o.refresh(); }
       }
@@ -479,7 +528,7 @@ export function useDocuments(o: Options) {
           throw Error("STALE_DOCUMENT");
       };
       await current();
-      const {file,report}=await weeklyBundle(o.auth,turn.workspace||"",parts,{id,version,turn:turn.id});
+      const {file,report}=await weeklyBundle(o.auth,turn.workspace||"",parts.map(p=>({...p,name:o.docs.find(d=>d.id===p.id)?.name})),{id,version,turn:turn.id});
       await current();
       o.download(file,file.name);
       e.message="전체 요약 1쪽과 제출본 "+parts.length+"개를 묶어 총 "+report.pages+"쪽의 다운로드를 시작했습니다.";
@@ -490,8 +539,11 @@ export function useDocuments(o: Options) {
     await work(async () => {
       const x = await e.export();
       try {
-        o.download(new Blob([x.bytes], { type: "application/hwp+zip" }), e.name);
-        e.message = "HWPX 다운로드를 시작했습니다. 업무공간에 저장하려면 저장을 누르세요.";
+        const filename=e.source && e.unsaved ? e.name.replace(/(?:\.hwpx?)?$/i," (수정본).hwpx") : e.name;
+        o.download(new Blob([x.bytes], { type: "application/hwp+zip" }), filename);
+        e.message = !e.unsaved && e.source && !e.state?.source?.conversionRequired
+          ? "업무공간에 저장된 HWPX 다운로드를 시작했습니다."
+          : "HWPX 다운로드를 시작했습니다. 업무공간에 저장하려면 저장을 누르세요.";
       } finally {
         await e.releaseExport(x);
       }
@@ -637,13 +689,17 @@ export function useDocuments(o: Options) {
       return;
     }
     reveal();
-    await work(() => e.propose(s.pin!, turn.answer));
-    if(e.review?.kind==="edit") e.review.turn=turn.id;
+    await work(() => e.propose(s.pin!, turn.answer,undefined,turn.id));
   }
   return {
+    reopenEdit:async(id:string)=>{
+      if(!e||e.working||e.review||e.pin||e.operation||e.pendingSave)return;
+      reveal();
+      await work(()=>e.reopen(id));
+    },
     dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
-    editor: e,
+    editor: e, reopenSaved,
     shared, teamClient,
     solo: available && visible && solo && !!(e||shared),
     setSolo, library:o.library,
@@ -658,11 +714,15 @@ export function useDocuments(o: Options) {
     writing, missingFile, writingFiles:o.writingFiles, auth:o.auth, saveMarkdown:o.download,
     refreshFiles:o.refresh,
     choose,
+    recent, checking:available && !!o.chat && verifiedChat!==o.chat.id,
     links, desk, resume:(item:DeskItem)=>open({id:item.source ?? item.slot,name:item.name,resume:item}),
     docs: useMemo(()=>o.docs.filter(d=>isFile(d.name)), [o.docs]),
     compose,
     open, openWorkspace,
     departure,
+    leaveTeam:async()=>{
+      if(shared && await departure())o.leftTeam({team:shared.target.team,doc:shared.target.doc.id,source:""});
+    },
     attach,
     work,
     approve,
@@ -692,7 +752,7 @@ export function useDocuments(o: Options) {
     intent,
     attached, stale, invalidRange,
     needsGrant,
-    current,
+    current, destination:workspaceTitle(o.spaces,current?.workspace),
     blocked: starting || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
     starting,
     changeMode: (mode: Pin["mode"]) => {
@@ -719,7 +779,7 @@ export type Control = ReturnType<typeof useDocuments>;
 // Isolate the small subset of editor state displayed alongside past answers.
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
-  const {auth, dismissed, composed, links, desk, show, saveMarkdown} = d;
+  const {auth, dismissed, composed, links, desk, checking, show, saveMarkdown} = d;
   const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
   const {current, layoutSource} = d.shelf;
   const home = d.writingFiles.home;
@@ -727,6 +787,10 @@ export function useDocumentActions(d: Control) {
   const resume = useAction(d.resume);
   const openTemplate = useAction(d.shelf.open);
   const refreshFiles = useAction(d.refreshFiles);
+  const lastEdit=d.editor?.lastEdit;
+  const reopen=useAction(d.reopenEdit);
+  const retry=d.editor?.cancelled?.turn;
+  const reviewing=d.editor?.review?.kind==="edit"?d.editor.review.turn:undefined;
   const reference=d.editor?.reference;
   const locate=useAction((turn:string,ref:string)=>{
     const e=d.editor, link=e?.reference;
@@ -736,9 +800,9 @@ export function useDocumentActions(d: Control) {
     void d.work(()=>e.find(pos.kind,pos.ordinal,link.binding));
   });
   return useMemo(() => ({
-    auth, dismissed, composed, links, desk, show, saveMarkdown, source, sourceTurn,
+    lastEdit, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
     current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate,
-  }), [reference, locate, auth, dismissed, composed, links, desk, show, saveMarkdown, source, sourceTurn,
+  }), [lastEdit, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
        current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
 }
 
@@ -761,6 +825,7 @@ export function SelectionCard({
           <Icon name="chat" size={14}/>질문</button>
       </div><small>공동 문서 · {d.shared.pin.mode==="ask"?"답변만 받기":"선택 수정"}</small>
       <button className="icon-btn" disabled={disabled} aria-label="선택 영역 해제" onClick={d.unpin}><Icon name="cross" size={16}/></button></div>
+    {!d.stale&&d.shared.changedSinceSelection&&<small role="status">선택 이후 변경 있음 · 전송 전 선택 원문 재확인</small>}
     <p>{d.stale?"선택이 만료되었거나 문서가 바뀌었습니다. 다시 선택하세요.":d.shared.pin.read.text}</p>
   </div>;
   if (d.stale) return <div className="doc-selection"><div role="alert">
@@ -823,13 +888,14 @@ export function SelectionCard({
 function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
   const [skills, showSkills] = useState(false);
   const e = d.editor;
-  const choices = [...d.links, ...d.docs.filter((f) => !d.links.some((link) => link.id === f.id))];
+  const choices = Array.from(new Map([...d.docs,...d.links].map(f=>[f.id,f])).values());
   if (skills || d.chooser==="skill" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
     weekly={d.chooser==="weekly"} download={d.saveMarkdown} open={(id,name)=>void d.open({id,name})}
     back={skills?()=>showSkills(false):undefined} close={()=>{showSkills(false);d.choose(false);}}
     mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;
   const content=(
       <div className="panel-body">
+        {inline && <>
         {e?.connected && e.name && (
           <button
             className="doc-line"
@@ -870,9 +936,16 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
           <span><b>작성 스킬</b><small>문서에 맞는 작성법을 고르거나 부서별 주간업무보고를 합칩니다.</small></span>
           <Icon name="arrow" size={16}/>
         </button>
-        <h3>업무공간에서 열기</h3>
+        <h3>업무공간에서 열기</h3></>}
         {choices.length === 0 && <p>대화창에 HWP 또는 HWPX 파일을 첨부해 주세요.</p>}
-        {choices.map((f) => (
+        {choices.map((f) => e?.connected && f.id===e.source ? (inline ? null :
+          <div className="doc-current" key={f.id}>
+            <button className="doc-line" onClick={()=>{d.choose(false);d.show(true);}}>
+              <Icon name="pen"/><span><b>{f.name}</b><small>편집 중 · 돌아가기</small></span>
+            </button>
+            <button className="secondary" disabled={!!(e.pendingSave||e.working||e.review||e.operation)}
+              onClick={()=>void d.reopenSaved(f)}>저장본 v{f.version} 다시 열기</button>
+          </div>) : (
           <button className="doc-line" key={f.id} onClick={() => void d.open(f)}>
             <Icon name="file" />
             <span>
@@ -893,7 +966,7 @@ function DocumentChooser({ d, inline=false }: { d: Control; inline?:boolean }) {
     </header>
     {content}
   </aside>;
-  return <Modal title="한글 문서" close={()=>d.choose(false)} variant="doc-library">{content}</Modal>;
+  return <Modal title="업무공간에서 열기" close={()=>d.choose(false)} variant="doc-library">{content}</Modal>;
 }
 function Find({ d, e }: { d: Control; e: Editor }) {
   const w = e.window!;
@@ -906,13 +979,18 @@ function Find({ d, e }: { d: Control; e: Editor }) {
       list.current.querySelector<HTMLElement>(".doc-tabs button[aria-pressed=true]")?.focus();
     }
   },[w,e.working]);
+  const unavailable=w.entries.filter(t=>!t.supported);
+  const location=(t:typeof w.entries[number])=>[
+    t.cellLocation && "표 "+t.cellLocation.table,
+    t.cell && t.cell.row+"행 "+t.cell.column+"열",
+    "문단 "+t.ordinal,t.page && t.page+"쪽"
+  ].filter(Boolean).join(" · ");
   const find = (kind: "body" | "cell", start = positions.current[kind]) => void d.work(() => e.find(kind, start));
   return (
     <Modal title="수정할 문단 선택" close={d.hideTargets} variant="doc-library">
       <div className="panel-body" ref={list}>
         <p>
-          F 번호는 이번 조회 순서이며 본문과 표의 문단 번호는 각각 셉니다. 제목과 빈 문단도 순서에 포함됩니다. 원하는 문단을 직접 확인해 주세요. 일부 글자만 바꾸려면 편집기에서
-          선택하세요.
+          본문과 표의 문단 번호는 각각 셉니다. 일부 글자만 바꾸려면 편집기에서 직접 선택하세요.
         </p>
         <div className="doc-tabs">
           <button aria-pressed={w.kind === "body"} disabled={e.working} onClick={() => find("body")}>
@@ -923,25 +1001,19 @@ function Find({ d, e }: { d: Control; e: Editor }) {
           </button>
         </div>
         {!w.entries.length && <p>조회할 수 있는 문단이 없습니다.</p>}
-        {w.entries.map((t) => (
+        {w.entries.filter(t=>t.supported).map((t) => (
           <button
             key={t.ordinal}
             className="doc-line"
-            disabled={e.working || !t.supported}
-            onClick={() => {
-              if (t.supported) d.capture(t.id);
-            }}
-          >
-            <span>
-              <small>
-                문단 {t.ordinal}
-                {t.page ? " · " + t.page + "쪽" : ""}
-                {t.cell ? " · " + t.cell.row + "행 " + t.cell.column + "열" : ""}
-              </small>
-              {t.supported ? t.text : "원문 미제공 · 빈칸은 편집기에서 직접 입력"}
-            </span>
+            disabled={e.working} onClick={()=>d.capture(t.ordinal)}>
+            <span><small>{location(t)}</small>{t.text}</span>
           </button>
         ))}
+        {!!unavailable.length && <details key={w.kind+w.start}>
+          <summary>선택할 수 없는 항목 {unavailable.length}개 보기</summary>
+          <p>빈칸과 지원하지 않는 서식은 편집기에서 직접 입력하세요.</p>
+          {unavailable.map(t=><div className="doc-line" key={t.ordinal}>{location(t)}</div>)}
+        </details>}
         {e.invalid && (
           <span role="alert" className="doc-warning">
             {e.invalid}
@@ -952,11 +1024,11 @@ function Find({ d, e }: { d: Control; e: Editor }) {
         <button
           className="secondary"
           disabled={e.working || w.start <= 1}
-          onClick={() => find(w.kind, Math.max(1,w.start - 8))}
+          onClick={() => find(w.kind, Math.max(1,w.start - findPageSize))}
         >
           이전
         </button>
-        <button className="secondary" disabled={e.working || !w.more} onClick={() => find(w.kind, w.start + 8)}>
+        <button className="secondary" disabled={e.working || !w.more} onClick={() => find(w.kind, w.start + w.entries.length)}>
           다음
         </button>
       </div>
@@ -995,6 +1067,11 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
   }
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
     d.visible && !saveDisabled && saveName===undefined ? requestSave : undefined);
+  const stored = d.current || d.links.find(l=>l.id===e.source);
+  const destination = d.current ? d.destination : "업무공간";
+  const confirmed=d.current?.final ? d.current : d.docs.find(f=>f.id===d.current?.confirmed);
+  const versionLabel = !e.name ? "" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
+    : stored ? destination+" · v"+stored.version+" 저장됨" : "";
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
   return (
     <>
@@ -1054,8 +1131,11 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
               <Icon name="quote" size={15} />선택한 글로 대화
             </button>
           )}
+          {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
+            onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
           <span role={e.invalid || e.draftIssue ? "alert" : "status"}>
             {e.invalid || <>
+              {versionLabel && <span className="stored-version">{versionLabel} </span>}
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel} </small>}
               {!e.draftIssue && (notice || (!selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
@@ -1065,6 +1145,9 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
               적용 결과 확인
             </button>
           )}
+          <button className="secondary receive" disabled={locked || !e.name} onClick={()=>void d.download()}>
+            <Icon name="download" size={16}/>한글 파일 받기
+          </button>
           <button
             className="primary"
             disabled={saveDisabled}
@@ -1103,8 +1186,8 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
             <button disabled={locked || !state?.canRedo} onClick={() => void d.work(() => e.history("redo"))}>
               <Icon name="redo" size={16} />다시 실행
             </button>
-            <button disabled={locked} onClick={() => void d.download()}>
-              <Icon name="download" size={16} />HWPX 다운로드
+            <button className="receive-narrow" disabled={locked || !e.name} onClick={() => void d.download()}>
+              <Icon name="download" size={16} />한글 파일 받기
             </button>
             <button disabled={e.working || busy} onClick={d.departure}>
               <Icon name="cross" size={16} />문서 닫기
@@ -1123,6 +1206,7 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
           <label>파일명<input data-initial-focus required maxLength={200} value={saveName}
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
             onFocus={ev=>ev.target.select()}/></label>
+          {stored && !separate && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
           {renamed && <div className="version-save">
             <label><input type="checkbox" checked={separate} onChange={ev=>setSeparate(ev.target.checked)} disabled={e.working || !!e.pendingSave}/>별도 문서로 저장</label>
             <small>{separate?"원래 문서의 버전은 그대로 유지됩니다.":"파일명이 바뀌어도 같은 문서의 새 버전으로 저장됩니다."}</small>
@@ -1135,16 +1219,39 @@ function WorkPanel({ d, e, busy }: { d: Control; e: Editor; busy: boolean }) {
         </form>
       </Modal>}
       {e.review && !(e.working && e.openingDirect) && <Review d={d} e={e} />}
+      {e.candidates && !e.review && <Modal title="바꿀 위치 선택" close={()=>{e.clearSelection();}}>
+        <div className="panel-body">
+          <p>{e.candidates.change.before} → {e.candidates.change.after} · 선택한 한 곳만 수정합니다.</p>
+          {e.candidates.partial && <small>확인 가능한 일부 문단입니다. 원하는 위치가 없으면 본문에서 직접 선택하세요.</small>}
+          {e.candidates.matches.map((match,i)=><button key={i} className="doc-line" disabled={locked}
+            onClick={()=>void d.work(()=>e.previewChange(match))}>
+            <span><small>{match.kind==="body"?"본문":"표"} 문단 {match.ordinal}</small>
+              {match.text.slice(Math.max(0,match.offset-50),match.offset)}<mark>{e.candidates!.change.before}</mark>
+              {match.text.slice(match.offset+e.candidates!.change.before.length,match.offset+80)}
+            </span>
+          </button>)}
+        </div>
+      </Modal>}
       {e.window && !e.review && <Find d={d} e={e} />}
     </>
   );
 }
 function DocumentBar({d}:{d:Control}) {
+  const chatButton=<button className="doc-chat" onClick={()=>{d.setSolo(false);if(narrow())d.show(false);}}><Icon name="chat" size={17}/>AI와 대화</button>;
+  if(d.shared){
+    const close=()=>void d.leaveTeam();
+    return <div className="document-bar joint-bar">
+      <button disabled={d.blocked} onClick={close}>← 공동작업 목록</button>
+      {d.solo&&chatButton}
+      <button className="joint-close" disabled={d.blocked} onClick={close} title="나만 문서 닫기 · 다른 사람의 편집은 계속됩니다">
+        <Icon name="cross" size={16}/>문서 닫기</button>
+    </div>;
+  }
   if (!d.solo) return null;
   return <div className="document-bar">
-    {!d.shared&&<button className="icon-btn" aria-label="편집 종료" title="편집 종료" disabled={d.blocked} onClick={()=>void d.departure()}><Icon name="cross" size={18}/></button>}
-    <button onClick={()=>d.library(!!d.shared)}><Icon name="folder" size={17}/>{d.shared?"공동작업":"업무공간"}</button>
-    <button onClick={()=>{d.setSolo(false);if(narrow())d.show(false);}}><Icon name="chat" size={17}/>AI와 대화</button>
+    <button className="icon-btn" aria-label="편집 종료" title="편집 종료" disabled={d.blocked} onClick={()=>void d.departure()}><Icon name="cross" size={18}/></button>
+    <button onClick={()=>d.library(false)}><Icon name="folder" size={17}/>업무공간</button>
+    {chatButton}
   </div>;
 }
 export function Documents({ d, busy }: { d: Control; busy: boolean }) {
@@ -1154,7 +1261,8 @@ export function Documents({ d, busy }: { d: Control; busy: boolean }) {
       {d.chooser && <DocumentChooser d={d} />}
       {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d} inline/>}
       {d.shared ? <TeamPanel key={d.shared.sessionId} editor={d.shared} bar={<DocumentBar d={d}/>} visible={d.visible} busy={busy}
-        hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.departure()}/> :
+        hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.leaveTeam()}
+        retry={()=>void d.teamClient.openPanel?.(d.shared!.target)}/> :
         d.frame && <WorkPanel key={d.frame.session.sessionId} e={d.frame} d={d} busy={busy} />}
     </>
   );

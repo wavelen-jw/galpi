@@ -1,7 +1,35 @@
 """Request validation shared by Chat Next and the authenticated Galpi API."""
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+
+# An explicit source limit on the live request only. Never inspect documents
+# or earlier messages to set a future turn's scope.
+_ATTACHMENTS_ONLY = re.compile(
+    r"첨부(?:(?:한|된|하신)\s+[가-힣]{1,16}?|(?:한|된|하신)?\s*(?:파일|자료|문서|내용|물)?)\s*만(?:을|으로)?\s*"
+    r"(?!(?:이?\s*아니|이?\s*아닌|으로는|으로도|\w+지\s*(?:말|마|않)))"
+    r"(?:사용|활용|참고|참조|근거|확인|보고|읽|기준|바탕|검토|분석|비교|요약|답|작성|[.!?]|$)"
+    r"|(?:업무\s*공간|자료함)\s*(?:의\s*)?(?:자료|파일|문서)?(?:은|는|을|를)?\s*"
+    r"(?:사용|참조|활용|참고|검색)하지\s*(?:마|말|않)"
+    r"|\buse only (?:the )?(?:current )?(?:attachments|attached files)\b", re.I
+)
+
+_CURRENT_INPUT = re.compile(
+    r"(?:(?:이번|이|현재)\s*(?:메시지|질문|요청|입력|프롬프트)(?:에(?:서)?)?\s*"
+    r"(?:(?:적은|쓴|제시한|제공한|담긴|있는)\s*)?(?:내용|자료|정보|사실)?|"
+    r"(?:가상|아래|다음)\s*(?:자료|정보|사실|내용))\s*만(?:을|으로)?"
+    r"(?!\s*(?:이?\s*아니|이?\s*아닌|으로는|으로도|\w+지\s*(?:말|마|않)))"
+    r"(?=\s*(?:사용|활용|참고|참조|바탕|근거|작성|답|[.!?,]|$)|으로(?!는|도))"
+    r"|(?:이전|과거)\s*대화[^.!?\n]{0,45}(?:검색하거나\s*)?(?:검색|참고|사용|참조)하지\s*(?:마|말)"
+)
+
+
+def restricted_input(request):
+    return bool(getattr(request, "current_only", False)
+                or _ATTACHMENTS_ONLY.search(request.text)
+                or _CURRENT_INPUT.search(request.text))
 
 
 class Send(BaseModel):
@@ -25,6 +53,7 @@ class DirectSend(Send):
     # The authenticated site's registry validates the id before any side effects.
     model: str | None = Field(default=None, strict=True)
     auto_tools: bool = Field(default=False, strict=True)
+    current_only: bool = Field(default=False, strict=True)
     # Opt in per message. Legacy callers and the unauthenticated preview have no menu.
     writing_mode: Literal["auto", "off"] | None = None
     # Reuse a visible request in the same chat without creating a new chat.

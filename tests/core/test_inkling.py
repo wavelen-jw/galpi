@@ -94,3 +94,32 @@ def test_inkling_http_rate_limit_keeps_safe_retry_after(header,delay):
         assert failure.value.http_status==429 and failure.value.retry_after==delay
         assert "private body" not in str(failure.value)
     asyncio.run(run())
+
+
+def test_optional_inkling_rejects_bad_settings(monkeypatch):
+    from galpi.core.inkling import optional
+    monkeypatch.setenv("GALPI_INKLING_ACCOUNTS","broken")
+    assert optional()==()
+    monkeypatch.setenv("GALPI_INKLING_ACCOUNTS","user@example.org")
+    monkeypatch.setenv("GALPI_INKLING_ROUTE","invalid")
+    monkeypatch.setenv("OPENROUTER_API_KEY","fictional")
+    assert optional()==()
+
+
+def test_destination_change_disables_only_inkling(tmp_path):
+    from galpi.models import Destinations, Model, LUNA
+    from galpi.backend.store import Store
+    from types import SimpleNamespace
+    store=Store(tmp_path)
+    luna=SimpleNamespace(key=LUNA.destination,stream=lambda:None)
+    def load(key):
+        extra=Model("inkling","Inkling","OpenRouter",key,accounts=frozenset({"user@example.org"}))
+        models=Destinations([(LUNA,luna),(extra,SimpleNamespace(key=key,stream=lambda:None))])
+        models.bind(store)
+        return models
+    a=load("test/first")
+    a.failure("test/first","provider_price_limit")
+    assert a.pause_reason("test/first")=="provider_price_limit" and not a.pause_reason(luna.key)
+    b=load("test/second")
+    assert list(b.available("user@example.org"))==["luna"]
+    assert "inkling" in load("test/first").available("user@example.org")

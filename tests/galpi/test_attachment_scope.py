@@ -1,5 +1,8 @@
 """Request-scoped attachment selection, including attempted tool follow-ups."""
 import pytest
+from tests.galpi.test_accounts import browsers, register  # noqa: F401
+from tests.galpi.test_website import site, _thread, LUNA  # noqa: F401
+from tests.galpi.test_account_continuity import say, upload
 
 import galpi
 from galpi.backend.store import dump
@@ -49,5 +52,40 @@ def test_only_current_attachments(tmp_path, monkeypatch, selected):
     ("Use only the attached files.", True),
 ])
 def test_source_limit_phrasing(text, match):
-    from galpi.runtime import _ATTACHMENTS_ONLY
+    from galpi.backend.request_models import _ATTACHMENTS_ONLY
     assert bool(_ATTACHMENTS_ONLY.search(text)) == match
+
+
+@pytest.mark.parametrize("q,manual,auto", [
+    ("이번 메시지에 적은 사실만 사용해. 이전 대화, 저장한 기억, 업무공간 파일은 검색하거나 참고하지 마.", False, False),
+    ("가상 자료만으로 간부 보고서를 작성해.", False, True),
+    ("보고서를 작성해.", True, True),
+])
+def test_current_turn_in_signed_in_chat(browsers, site, q, manual, auto):
+    pc = browsers()
+    register(pc)
+    luna = site.models[0]
+    path = _thread(pc, LUNA)
+    doc = upload(pc, LUNA, 'orchard district 3819')
+    pc.put(LUNA+'/memories/new',json=dict(body='prefer paired tables',scope='global',confirmed=True)).raise_for_status()
+    luna.replies = ['old12345']
+    say(pc, path, 'luna', 'orchard baseline', files=[doc])
+    tid = None
+    for retry in (False, True):
+        start = len(luna.inputs)
+        luna.replies = ([action('writing_method','f',method='policy-report',scope='document'),
+                         '## 초안\n\n□ 계획'] if auto else []) + ['## 보고\n\n□ 검토']
+        tid = say(pc,path,'luna',q,writing_mode='auto' if auto else 'off',
+                  **({'retry_of':tid} if retry else {'current_only':manual,'onedit':{'mode':'working'}}))
+        assert len(luna.inputs) - start == (3 if auto else 1)
+        for packet in luna.inputs[start:]:
+            assert not any(v in dump(packet) for v in ('orchard','3819','paired tables','old12345'))
+        turn = pc.get(path).json()['turns'][-1]
+        assert not turn['refs']
+        timing = next(r for r in turn['receipts'] if 'generationSeconds' in r)
+        assert 0 <= timing['contextSeconds'] <= timing['generationSeconds']
+        assert 0 <= timing['toolSeconds'] <= timing['generationSeconds']
+        assert any(r.get('currentOnly') for r in turn['receipts'])
+    luna.replies = ['다시 확인']
+    say(pc,path,'luna','orchard baseline 다시 확인')
+    assert 'old12345' in dump(luna.inputs[-1])

@@ -1,7 +1,7 @@
 import type { Model, ModelInfo } from "./site";
 import type { Space } from "./workspace";
 
-export type FileIndex={id:string; newest:string; editions:number; origin:string|null; model:string|null; ready:number; total:number};
+export type FileIndex={scan?:{remaining:number;failed:number;pages:number[]};id:string; newest:string; editions:number; origin:string|null; model:string|null; ready:number; total:number};
 export type Doc = {
   id: string;
   name: string;
@@ -36,7 +36,7 @@ export type Memory = {
   active: number;
   confirmed: number;
 };
-export type Ref = { source: string; title: string; location: string; version?: string|number; excerpt?: string };
+export type Ref = { article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
   kind:"builtin" | "draft" | "reference"; key?:string; title?:string; sha256?:string;
   template?:string; example?:string; reference?:string;
@@ -47,7 +47,7 @@ export type Turn = {
   parent?: string | null;
   id: string;
   receipts?: {documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
-    seconds?:number; generationSeconds?:number; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
+    seconds?:number; generationSeconds?:number; contextSeconds?:number; toolSeconds?:number; postSeconds?:number; currentOnly?:boolean; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
     attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];
     memoryActions?: ("save"|"update"|"forget")[];

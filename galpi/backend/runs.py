@@ -1,6 +1,9 @@
 """Fence abandoned generations without interrupting another web process."""
 
-from .store import now
+import json
+import sqlite3
+
+from .store import dump, now
 
 TTL = 120
 
@@ -20,6 +23,54 @@ def start(db, turn, worker):
         "INSERT INTO run_leases(turn,worker,expires) VALUES(?,?,?)",
         (turn, worker, now() + TTL),
     )
+
+
+# References only. Chat visibility, title and final status always come from
+# the current head, including after cancellation or worker recovery.
+def pending(db, owner):
+    row = db.execute(
+        "SELECT value FROM settings WHERE name=?", ("activity." + owner,)
+    ).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def _save(db, owner, entries):
+    key = "activity." + owner
+    if entries:
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, dump(entries)))
+    else:
+        db.execute("DELETE FROM settings WHERE name=?", (key,))
+
+
+def watch(db, owner, chat, turn, document):
+    entries = pending(db, owner)
+    entries.pop(chat, None)
+    mode = (document or {}).get("mode")
+    entries[chat] = [turn, mode if mode in ("compose", "edit") else "answer"]
+    _save(db, owner, dict(list(entries.items())[-20:]))
+
+
+def report_phase(store, owner, chat, turn, phase):
+    # Only Galpi's two actual report stages. Never write tokens or tool output.
+    try:
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            entries = pending(db, owner)
+            if chat in entries and entries[chat][0] == turn and entries[chat][1] != phase:
+                entries[chat][1] = phase
+                _save(db, owner, entries)
+    except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+        # A transient notification failure must not abort generation.
+        return
+
+
+def seen(db, owner, turn):
+    entries = pending(db, owner)
+    for chat, (rid, _) in entries.items():
+        if rid == turn:
+            del entries[chat]
+            _save(db, owner, entries)
+            return
 
 
 def heartbeat(store, worker):

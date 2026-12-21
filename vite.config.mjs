@@ -12,7 +12,8 @@ const sdk = join(kit, "sdk/dist/index.js");
 // An optional second, isolated SDK. Never substitute it for the personal editor.
 const stamp = readFileSync(join(kit, "release.json"));
 // The public SDK covers both personal and shared sessions.
-const liveDir = devKit === "1.8.1" ? join(kit, "sdk") : process.env.GALPI_LINK_SDK ||
+const useBundledSdk = ["1.8.1","2.0.1","2.0.4"].includes(devKit) || JSON.parse(stamp).version === "2.0.2";
+const liveDir = useBundledSdk ? join(kit, "sdk") : process.env.GALPI_LINK_SDK ||
   (["1.8.0","2.0.0"].includes(JSON.parse(stamp).version) ? join(kit, "sdk") : undefined);
 const liveSdk = liveDir ? realpathSync(join(liveDir, "dist/index.js")) : sdk;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");

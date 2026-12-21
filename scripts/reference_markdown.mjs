@@ -30,3 +30,8 @@ assert.equal(reportParagraphs(raw), separated);
 assert.equal(reportParagraphs(separated), separated);
 assert.equal(reportParagraphs("~~~\n"+raw+"\n~~~"), "~~~\n"+raw+"\n~~~");
 assert.equal(referenceMarkdown(raw), raw);
+
+import {literalMarkdown} from "../web/literalMarkdown.ts";
+assert.equal(literalMarkdown("주민센터 **3곳**에서 **예약**을 실시"), "주민센터 **3곳**에서 **예약**을 실시");
+assert.equal(literalMarkdown("김**수 및 박**희"),"김\\*\\*수 및 박\\*\\*희");
+assert.equal(literalMarkdown("`김**수`"), "`김**수`");

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import ssl
 from urllib.parse import quote, parse_qs
 
 import httpx
@@ -79,6 +80,13 @@ def configured(site):
             raise ValueError("link_peer_mismatch")
         link.add_node(extra["port"], extra["token"])
     link.inventory = json.loads(manifest)
+    # Reuse only immutable editor bytes that also match the live distribution.
+    assets = getattr(getattr(site.work.state, "onedit", None), "assets", {})
+    for key, sha in link.inventory.items():
+        if key.startswith("assets/") and ".." not in key:
+            data = assets.get("/ai/editor/" + key)
+            if data and digest(data) == sha:
+                link.static[key] = data
     return link
 
 
@@ -96,6 +104,9 @@ class Link:
         self.nodes = {}
         self.primary = self.add_node(port, token)
         self.inventory = {}
+        self.static: dict[str, bytes] = {}
+        # Avoid rebuilding the TLS trust store on every local asset/RPC request.
+        self.ssl_context = ssl.create_default_context()
         with self.store.db() as db:
             db.executescript(ACCESS)
             db.execute(
@@ -137,7 +148,7 @@ class Link:
 
     async def post(self, path, token, data=b"", *, relay=False, node=None, **headers):
         endpoint = self.nodes[node][0] if node else self.endpoint(path.split("/")[2])
-        async with httpx.AsyncClient(trust_env=False, timeout=90) as client:
+        async with httpx.AsyncClient(trust_env=False, verify=self.ssl_context, timeout=90) as client:
             r = await client.post(
                 endpoint + path,
                 content=data,
@@ -260,11 +271,23 @@ class Link:
                     else ("owner", "edit"),
                 )
                 d = document(db, team, doc)
-                require(d["head"] == base, 409)
                 state = db.execute(
                     "SELECT * FROM team_rooms WHERE doc=? AND room IS NOT NULL", (doc,)
                 ).fetchone()
                 require(state, 409)
+                if d["head"] != base:
+                    # A peer saved the same live stream. Only move forward inside
+                    # this reservation. snapshot still checks the new head by CAS.
+                    require(action == "save" and self.embedded and self.extended
+                            and state["reservation"] == generation, 409)
+                    require(db.execute(
+                        """SELECT 1 FROM team_live_binding b JOIN team_versions v
+                           ON v.room=b.room AND v.source=b.saved AND v.point=b.head
+                           JOIN team_versions prior ON prior.doc=v.doc AND prior.number<v.number
+                           WHERE v.doc=? AND b.room=? AND v.source=? AND prior.source=?
+                           AND (prior.source=? OR prior.room=b.room) AND b.finishing IS NULL""",
+                        (doc, state["room"], d["head"], base, state["base"]),
+                    ).fetchone(), 409)
                 if action == "join":
                     db.execute(
                         "INSERT OR IGNORE INTO team_seats VALUES(?,?,?,?)",
@@ -450,21 +473,21 @@ class Link:
         return response
 
     async def asset(self, key, *, panel=False):
-        async with httpx.AsyncClient(trust_env=False, timeout=45) as client:
+        data = self.static.get(key)
+        if data is None:
             if not self.inventory:
-                # Load the manifest through the pinned kit on disk, never a browser path.
                 raise HTTPException(503)
             require(
                 key in self.inventory
                 and (
                     key in ("index.html", "asset-manifest.json")
-                    or key.startswith(("assets/", "public/"))
-                    and ".." not in key
+                    or key.startswith(("assets/", "public/")) and ".." not in key
                 )
             )
-            r = await client.get(self.url + "/" + quote(key))
+            async with httpx.AsyncClient(trust_env=False, verify=self.ssl_context, timeout=45) as client:
+                r = await client.get(self.url + "/" + quote(key))
             require(r.is_success and digest(r.content) == self.inventory[key], 502)
-        data = r.content
+            data = r.content
         if panel and key == "index.html":
             tags = (
                 f'<meta name="onedit-host-origins" content="{self.config.host}">'
@@ -475,10 +498,12 @@ class Link:
                 tags += '<meta name="onedit-host-save" content="request-v1">'
             require(b"</head>" in data, 502)
             data = data.replace(b"</head>", tags.encode() + b"</head>", 1)
+        cacheable = key.startswith("assets/" + self.inventory[key] + "-")
         return Response(
             data,
             media_type=mimetypes.guess_type(key)[0] or "application/octet-stream",
             headers={
+                "Cache-Control": "private, max-age=31536000, immutable" if cacheable else "no-store",
                 "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
                 "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; "
                 "connect-src 'self' "
@@ -653,7 +678,8 @@ class Link:
             res = Response("OFFLINE", status_code=503)
         res.headers.update(
             {
-                "Cache-Control": "no-store",
+                "Cache-Control": res.headers.get("Cache-Control", "no-store")
+                if scope["path"].startswith("/ai/live/assets/") else "no-store",
                 "Referrer-Policy": "no-referrer",
                 "X-Content-Type-Options": "nosniff",
                 "Cross-Origin-Resource-Policy": "same-origin",

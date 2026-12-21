@@ -4,7 +4,19 @@ QA := .venv-qa/bin
 SEM := .venv-semgrep/bin/semgrep
 TOOLS := output/qa
 CHECK := env -i HOME="$(HOME)" PATH="$(CURDIR)/.venv/bin:$(PATH)" LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH="$(if $(PLAYWRIGHT_BROWSERS_PATH),$(PLAYWRIGHT_BROWSERS_PATH),$(HOME)/.cache/ms-playwright)" PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-.PHONY: install build lint typecheck test test-e2e security sbom verify offline
+.PHONY: install-quick test-quick install build lint typecheck test test-e2e security sbom verify offline
+
+install-quick:
+	python3.12 -m venv .venv
+	$(PY) -m pip install -r requirements.lock
+	$(PY) -m pip check
+	python3.12 -m venv .venv-qa
+	$(QA)/pip install $$(grep -E '^(ruff|vulture)==' requirements-qa.txt)
+	npm ci --ignore-scripts
+
+test-quick:
+	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/galpi/test_models.py tests/galpi/test_accounts.py tests/backend/test_boundary_contracts.py
+	node --test scripts/*_check.mjs scripts/reference_markdown.mjs
 
 install:
 	python3.12 -m venv .venv
@@ -18,7 +30,7 @@ install:
 	$(PY) -m playwright install chromium --only-shell
 
 build:
-	GALPI_ONEDIT_VERSION=2.0.0 npm run build -- --base /work/
+	GALPI_ONEDIT_VERSION=2.0.2 npm run build -- --base /work/
 
 lint:
 	$(QA)/ruff check galpi scripts tests

@@ -23,6 +23,7 @@ class Run:
     def __init__(self, store, owner, turn, params, provider, emit, *,
                  sources: Callable[..., Sources]=Sources, menu=available, access=Access):
         self.started = time.monotonic()
+        self.tool_seconds = 0.0
         self.deadline = self.started + TURN_SECONDS
         self.timer: asyncio.Timeout | None = None
         self.store, self.owner, self.turn = store, owner, turn
@@ -39,7 +40,8 @@ class Run:
             self.evidence.policy_id = self.row["provider"].partition("/history=")[2]
             # A revocation between admission and execution must still reach finish().
             # execute() rechecks policy before building or sending the view.
-            collections = None if params.web or epoch != self.row["epoch"] else self.evidence.collections(db)
+            collections = (None if params.web or epoch != self.row["epoch"] or self.current_input_only()
+                           else self.evidence.collections(db))
         self.tools = menu(params.web, personal, collections)
         self.access = access(self.evidence, self.row, params, provider, self.guard,
                              self.deadline - ANSWER_RESERVE_SECONDS)
@@ -49,6 +51,9 @@ class Run:
         guide = getattr(provider, "instructions", GUIDE)
         self.settings = digest(dump([guide, self.tools, provider.key]).encode())
         self.overhead = 2048 + limits(self.tools) + limits(guide)
+
+    def current_input_only(self):
+        return False
 
     def guard(self, db):
         r = db.execute("select epoch from users where id=?", (self.owner,)).fetchone()
@@ -60,6 +65,9 @@ class Run:
             db.execute("begin immediate")
             self.guard(db)
             self.store.add_items(db, self.turn, kind, items)
+            if kind in ("input","tool") and getattr(self.store,"common",False):
+                from ..file_access import record_inputs
+                record_inputs(db, self)
 
     def view(self):
         with self.store.db() as db:
@@ -390,7 +398,11 @@ class Run:
             for j, call in enumerate(calls):
                 await self.emit("tool", call["name"])
                 before = len(self.evidence.refs)
-                value, receipt = await self.access.run(call, j)
+                tool_start = time.monotonic()
+                try:
+                    value, receipt = await self.access.run(call, j)
+                finally:
+                    self.tool_seconds += time.monotonic() - tool_start
                 # Bound all tool outputs together. Do not cut a cell or return
                 # a fragment as if it had been read in full.
                 if limits(value) > space - 256 * (len(calls) - j - 1) and not caps.exact_count:
@@ -406,6 +418,7 @@ class Run:
         """Optional turn-local changes, committed together with a successful answer."""
 
     async def finish(self):
+        finalizing = time.monotonic()
         with self.store.db() as db:
             db.execute("begin immediate")
             try:
@@ -438,12 +451,18 @@ class Run:
             if getattr(self.access, "changes", None):
                 index.submit_memories(self.owner)
         await self.emit("done", dict(turn=self.turn, status=self.status, error=self.error,
+                                     commitSeconds=round(time.monotonic()-finalizing, 3),
                                      seconds=round(time.monotonic()-self.started, 3), receipts=self.receipts))
 
 
 async def generate(store, owner, turn, params, provider, emit, *, run_factory: Callable[..., Run]=Run):
     run = run_factory(store, owner, turn, params, provider, emit)
     try:
+        health = getattr(store,"model_health",None)
+        if health and (reason := health.pause_reason(provider.key)):
+            run.error = reason
+            run.receipts.append(dict(operation="provider_paused",error=reason))
+            return
         async with asyncio.timeout(TURN_SECONDS) as run.timer:
             await run.execute()
     except asyncio.CancelledError:
@@ -453,6 +472,8 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
     except Exception as exc:
         # Never return provider response bodies, query contents or credentials in diagnostics.
         safe = getattr(exc, "code", None)
+        if health:
+            health.failure(provider.key,safe)
         if safe == "provider_rate_limit":
             run.receipts.append(dict(operation="provider_rate_limit",
                                      seconds=round(time.monotonic()-run.started,3),

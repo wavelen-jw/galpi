@@ -90,7 +90,7 @@ export function Modal({ title, close, children, variant = "", closeLabel = "ë‹«ê
   }, []);
   return (
     <dialog ref={el} aria-labelledby={id} className={"panel " + variant}
-      onCancel={e => {e.preventDefault(); close();}}
+      onCancel={e => {e.preventDefault(); e.stopPropagation(); close();}}
       onClick={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="panel-inner">
         <header className="panel-head">

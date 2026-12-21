@@ -1,6 +1,7 @@
 import * as sdk from "onedit-live-sdk";
 import {useHostSave} from "./useHostSave";
-import {useLayoutEffect,useRef} from "react";
+import {useLayoutEffect,useRef,useState} from "react";
+import {flushSync} from "react-dom";
 import type {OneditHostClient,State,Proposal,Approval,Capabilities} from "onedit-live-sdk";
 import {request, type TeamClient, type PanelTarget} from "./Teams";
 import {Icon,Modal} from "./ui";
@@ -18,7 +19,7 @@ type Admission = Pick<Live,"role"|"room"|"edition"> & {
   generation:string;linkGeneration:number;ticket:string;sessionProof:string;
 };
 type Change = {proposal:Proposal;operationId:string;turn:string;renewed:boolean};
-const labels = {connecting:"연결 중",online:"동기화됨",reconnecting:"재연결 중",revoked:"권한 변경",ended:"공동편집 종료",restored:"버전 변경",error:"연결 끊김"};
+const labels = {connecting:"연결 중",online:"동기화됨",reconnecting:"동기화 확인 중 · 재연결 중",revoked:"권한 변경",ended:"공동편집 종료",restored:"버전 변경",error:"연결 끊김"};
 const staleMessage="문서 또는 선택이 바뀌었습니다. 최신 원문을 다시 선택해 주세요.";
 function checkText(text:string,rich:boolean,original?:string){
   if(original===text)throw Error("선택한 원문과 수정안이 같습니다. 다른 변경을 요청하세요.");
@@ -48,17 +49,46 @@ export class SharedEditor {
   private client?:OneditHostClient;
   private joined=false;
   private loaded=false;
+  stage="편집기 준비 중";
+  private since=performance.now();
+  private advance(next:string){
+    const now=performance.now();
+    performance.measure("공동편집 · "+this.stage,{start:this.since,end:now});
+    this.since=now;
+    this.stage=next;
+    this.redraw();
+  }
   private admission?:Pick<Admission,"room"|"role"|"generation"|"edition"|"linkGeneration">;
   private version:string;
+  private savedNumber:number;
+  private readingCheckpoint=false;
+  async refreshCheckpoint(){
+    const live=this.live, saved=this.checkpoint;
+    if(!live || !this.ready || this.busy || this.readingCheckpoint || document.hidden ||
+       (saved && live.head===saved.point && live.revision===saved.revision))return;
+    const base=this.version;
+    this.readingCheckpoint=true;
+    try{
+      const r=await this.rpc("checkpoint");
+      if(!r.source || this.closing || this.ended || this.busy || this.version!==base ||
+         r.number<this.savedNumber || (r.number===this.savedNumber && saved))return;
+      this.version=r.source;
+      this.savedNumber=r.number;
+      this.checkpoint={number:r.number,point:r.point,revision:r.revision};
+      this.redraw();
+    }catch{ /* Keep the last confirmed version. A refresh never performs a write. */ }
+    finally{this.readingCheckpoint=false;}
+  }
   private checkpoint?:{point:number;revision:number;number:number};
   get versionStatus(){
     const saved=this.checkpoint, live=this.live;
-    if(!live||this.ended||!this.target.extended)return "";
-    if(!saved)return "기준 v"+this.target.doc.number;
-    const changed=live.pending||live.head!==saved.point||live.revision!==saved.revision;
-    return "v"+saved.number+" 저장됨"+(changed?" · 이후 변경 있음":"");
+    if(!live||this.ended||!this.target.extended||this.leaveBlocked)return "";
+    if(!saved)return "마지막 저장본 v"+this.savedNumber;
+    const changed=this.pending||live.head!==saved.point||live.revision!==saved.revision;
+    return changed ? "마지막 저장본 v"+saved.number+" · 이후 변경 있음" : "정식 저장본 v"+saved.number+" 저장됨";
   }
   private head?:number;
+  get changedSinceSelection(){return !!this.pin && this.head!==this.live?.head;}
   private stale=false;
   live?:Live;
   busy=false;
@@ -77,11 +107,23 @@ export class SharedEditor {
   constructor(readonly target:PanelTarget,private access:TeamClient,private redraw:()=>void){
     this.path="/"+target.team+"/docs/"+target.doc.id;
     this.version=target.doc.head;
+    this.savedNumber=target.doc.number;
   }
   get account(){return this.access.headers["X-Galpi-Workspace"];}
   refresh(){this.redraw();}
   get ended(){return !!this.live && ["ended","revoked","restored"].includes(this.live.status);}
-  get ready(){return !this.closing && this.live?.status==="online" && !this.live.pending;}
+  composing=false;
+  get pending(){return this.composing||!!this.live?.pending;}
+  async asViewer(){
+    if(this.live?.status!=="revoked"||this.live.role!=="editor"||this.pending||this.unknown||this.previousOperation||this.closing)return;
+    const {team,doc}=this.target;
+    const data=await request(this.access,"/"+team+"?focus="+doc.id).catch(()=>null);
+    const current=data?.docs?.[0];
+    if(this.closing||!data?.panel||!["read","view"].includes(data.role)||
+       current?.id!==doc.id||current.generation!==this.admission?.generation)return;
+    return new SharedEditor({...data.panel,team,doc:current,downgraded:true},this.access,this.redraw);
+  }
+  get ready(){return !this.composing && !this.closing && this.live?.status==="online" && !this.live.pending;}
   get deadline(){
     return this.pin && Math.min(this.pin.snapshot.expiresAt,this.review?.proposal.expiresAt??Infinity);
   }
@@ -103,12 +145,16 @@ export class SharedEditor {
       this.error="공동 작업본이 바뀌었습니다. 창을 닫고 다시 열어 주세요.";
       this.client?.close();
     }else{
+      if(v.status==="online" && this.stage==="동기화 연결 중")this.advance("동기화됨");
       if(state.hasSelection||v.pending||v.revision!==this.live?.revision||v.status!=="online")this.selectionHint=false;
       if(v.head!==this.live?.head||v.status!=="online")this.notice="";
+      if (!v.pending && !state.composition) this.leaveBlocked=false;
+      this.composing=!!state.composition;
       this.live=v;
       if(this.ended){
         this.error="";
         this.review=undefined;
+        this.pin=undefined;
       }
     }
     if(!this.ended && this.pin && (!this.live || (!this.rich&&(!this.ready||this.live.head!==this.head)) || !this.matches(this.pin,state))){
@@ -134,6 +180,7 @@ export class SharedEditor {
       const {origin,phase}=this.target;
 
       if(this.closing)return;
+      this.advance("입장 권한 확인 중");
       const {ticket,sessionProof,...info}:Admission=await this.rpc("join",{base:this.version});
       this.joined=true;
       this.admission=info;
@@ -142,9 +189,11 @@ export class SharedEditor {
       this.canFinalize=!!info.canFinalize;
       this.previousOperation=info.previousOperation;
       if(this.closing)return this.release();
+      this.advance("공동 문서 여는 중");
       const res=await fetch(origin+"/link/open",{method:"POST",credentials:"include",redirect:"error",body:new URLSearchParams({ticket})});
       if(!res.ok)throw Error("공동편집에 입장할 수 없습니다. 다시 열어 주세요.");
       if(this.closing)return;
+      this.advance("편집기 연결 중");
       const {client}=await sdk.OneditHostClient.connect(frame,origin,{
         sessionProof,sessionId:this.sessionId,permissions:info.role==="editor"?["read","edit"]:["read"]
       });
@@ -158,18 +207,20 @@ export class SharedEditor {
         && caps.notes.includes("live-apply-v1") && ["captureSelection","readSelection","releaseSnapshot","previewEdits",
           "applyProposal","discardProposal","getOperation"].every(m=>caps.methods.some(x=>x===m));
       this.canSave=phase>=3 && info.role==="editor" && caps.notes.includes("live-server-export-v1");
+      this.advance("동기화 연결 중");
       client.subscribe(event=>{if(event.state)this.update(event.state);});
       this.update(await client.request("getState",{}));
       if(info.previousApply)this.notice=info.previousApply==="committed"?"이전 수정이 반영됐습니다.":"이전 수정의 반영 여부가 불확실합니다. 최신 문서와 이력을 확인해 주세요.";
     });
     if(this.error&&!this.live){
-      if(this.error===staleMessage)this.error="공동편집 연결에 실패했습니다. 나간 뒤 다시 열어 주세요.";
+      this.error=this.stage+" · "+(this.error===staleMessage?"공동편집 연결에 실패했습니다.":this.error);
       this.client?.close();await this.release();this.redraw();
     }
   }
   private async release(){
     if(!this.joined)return;
     this.joined=false;
+    if(this.live?.status==="revoked")return;
     await this.rpc("leave").catch(()=>{});
   }
   async close(){
@@ -177,32 +228,72 @@ export class SharedEditor {
     this.client?.close();
     await this.release();
   }
+  checkingExit=false;
+  retiring=false;
+  leaveBlocked=false;
   async leave(){
-    if(this.busy || this.review)return false;
-    if(!this.ended&&this.live?.pending)return false;
-    if(!this.ended && (this.unknown||this.pin) &&
-       !confirm("아직 확인하지 않은 입력이나 수정안이 있습니다. 공동편집 창에서 나갈까요?"))return false;
+    if(this.busy || this.review || this.closing)return false;
+
+    if(!this.ended && this.unknown &&
+       !confirm("아직 반영을 확인하지 못한 수정안이 있습니다. 공동편집 창에서 나갈까요?"))return false;
+    if(this.client && this.live && !this.ended){
+      if(this.checkingExit)return false;
+      this.checkingExit=true;
+      this.redraw();
+      try{
+        const state=await this.client.request("getState",{});
+        this.update(state);
+        if(this.live?.pending||state.composition){
+          this.leaveBlocked=true;
+          this.redraw();return false;
+        }
+        if(!this.ready && !this.ended && !confirm("연결이 끊겨 반영 여부를 확인할 수 없습니다. 필요한 내용을 복사한 뒤 나가시겠어요?"))return false;
+      }catch{
+        if(this.pending){this.leaveBlocked=true;return false;}
+        if(!confirm("마지막 입력의 동기화 여부를 확인할 수 없습니다. 필요한 내용을 복사해 두셨나요?"))return false;
+      }finally{this.checkingExit=false;this.redraw();}
+    }
+    // Remove the frame before revoking its session. A normal exit must not
+    // surface as an unexpected disconnect inside the live editor.
+    // The embedded editor can paint a disconnect warning during pagehide.
+    // Hide the clean frame before unmounting, after the pending-input guard.
+    flushSync(()=>{this.retiring=true;this.redraw();});
+    flushSync(()=>{this.closing=true;this.redraw();});
     await this.close();
     return true;
   }
   async save(){
     if(!this.ready||!this.canSave||!this.admission||this.unknown||this.previousOperation)return;
     await this.job(async()=>{
+      if(!this.client)return;
+      this.update(await this.client.request("getState",{}));
+      if(!this.ready)throw Error("입력 동기화가 끝난 뒤 저장하세요.");
       const result=await request(this.access,this.path+"/live?base="+this.version+"&action=save&generation="+this.admission!.generation,"POST")
         .catch(async error=>{
-          // Reconcile only the immutable checkpoint pointer. Never retry a write on error.
+          // A lost reply may have committed. Confirm the exact synchronized point
+          // without repeating the write or assuming that a newer number is ours.
+          if(this.target.extended){
+            const checkpoint=await this.rpc("checkpoint").catch(()=>null);
+            if(checkpoint?.source&&checkpoint.number>=this.savedNumber&&this.ready&&
+               this.live?.head===checkpoint.point&&this.live?.revision===checkpoint.revision)return checkpoint;
+            throw error;
+          }
           const current=await request(this.access,"/"+this.target.team+"?focus="+this.target.doc.id).catch(()=>null);
           const row=current?.docs?.[0];
           if(row && row.generation===this.admission?.generation && row.head!==this.version){
             this.version=row.head;
+            this.savedNumber=row.number;
             this.checkpoint=undefined;
             throw Error("이미 v"+row.number+"까지 저장됐습니다. 이후 편집을 남기려면 버전 저장을 다시 누르세요.",{cause:error});
           }
           throw error;
         });
       this.version=result.source;
+      this.savedNumber=result.number;
       this.checkpoint={number:result.number,point:result.point,revision:result.revision};
-      if(!this.target.extended)this.notice="v"+result.number+" 저장됨"+(this.live?.head===result.point?"":" · 이후 변경 있음");
+      const current=await this.client.request("getState",{}).catch(()=>null);
+      if(current)this.update(current);
+      if(!this.target.extended)this.notice="정식 저장본 v"+result.number+" 저장됨"+(this.live?.head===result.point?"":" · 이후 변경 있음");
     });
   }
   async clear(){
@@ -240,9 +331,26 @@ export class SharedEditor {
     const state=await this.client!.request("getState",{});
     this.update(state);
     if(!this.pin||this.invalid||!this.matches(this.pin,state))throw Error("STALE_DOCUMENT");
-    const {snapshot,read}=this.pin;
-    const adjacent=read.context&&{before:read.context.before,after:read.context.after};
-    return {mode:this.pin.mode,panel:this.sessionId,snapshot,text:read.text,transfer:true as const,adjacent};
+    // getState alone cannot detect a peer changing the captured paragraph.
+    // The live SDK checks the pinned range on the server on each read.
+    const pin=this.pin, {snapshot}=pin;
+    try{
+      const read=await this.client!.request("readSelection",{
+        snapshotId:snapshot.snapshotId,context:{before:80,after:80}
+      },{binding:snapshot.binding});
+      if(pin!==this.pin || this.invalid || pin.read.text!==read.text)throw Error("STALE_DOCUMENT");
+      // The SDK returns adjacent text from the original capture, even after a rebase.
+      const adjacent=!this.changedSinceSelection && read.context ?
+        {before:read.context.before,after:read.context.after}:undefined;
+      return {mode:pin.mode,panel:this.sessionId,snapshot,text:read.text,transfer:true as const,adjacent};
+    }catch(err){
+      if(pin===this.pin && ((err as {code?:string}|null)?.code==="BUSY"||!navigator.onLine))throw err;
+      if(pin===this.pin){
+        this.stale=true;this.error="최신 선택 원문을 확인할 수 없습니다. 다시 선택해 주세요.";
+        this.redraw();
+      }
+      throw Error("STALE_DOCUMENT",{cause:err});
+    }
   }
   async propose(pin:Pin,turn:string,replacement:string){
     if(!this.client||pin!==this.pin)return;
@@ -345,18 +453,31 @@ export class SharedEditor {
   }
 }
 
-export function TeamPanel({editor:e,bar,visible,busy,hide,focus,leave}:{
-  editor:SharedEditor;bar:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:()=>void;leave:()=>void;
+export function TeamPanel({editor:e,bar,visible,busy,hide,focus,leave,retry}:{
+  editor:SharedEditor;bar:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:()=>void;leave:()=>void;retry:()=>void;
 }){
-  const status=e.live?labels[e.live.status]:"공동 작업본을 여는 중";
+  const [attempt,setAttempt]=useState(0);
+  const status=e.live?labels[e.live.status]:e.stage;
   const others=e.live?.peers.map(p=>p.name).join(", ");
-  const text=e.error||(e.live?.pending?"입력 동기화 중":e.notice?status+" · "+e.notice:status);
-  const locked=e.busy||busy;
+  const text=e.checkingExit?"동기화 확인 중":
+    e.leaveBlocked?"아직 공유되지 않은 입력이 있습니다. 필요한 내용을 복사해 두고 동기화 후 닫으세요.":
+    e.error||e.ended&&status||(e.pending?"입력 동기화 중":e.notice?status+" · "+e.notice:status);
+  const locked=e.busy||busy||e.checkingExit;
   const frame=useRef<HTMLIFrameElement>(null);
   const saveDisabled=locked||!e.ready||!!e.unknown||!!e.previousOperation;
   const save=()=>void e.save();
   useHostSave(frame,e.target.origin,e.sessionId,
     visible && e.target.extended && e.canSave && !saveDisabled ? save : undefined);
+  const online=visible && e.target.extended && e.live?.status==="online";
+  const together=(e.live?.peers.length??0)>1;
+  useLayoutEffect(()=>{
+    if(!online)return;
+    const read=()=>void e.refreshCheckpoint();
+    read();
+    const timer=together?window.setInterval(read,5000):undefined;
+    document.addEventListener("visibilitychange",read);
+    return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",read);};
+  },[e,online,together]);
   const deadline=e.deadline;
   useLayoutEffect(()=>{
     if(!deadline||deadline<=Date.now())return;
@@ -364,52 +485,59 @@ export function TeamPanel({editor:e,bar,visible,busy,hide,focus,leave}:{
     return ()=>clearTimeout(timer);
   },[e,deadline]);
   useLayoutEffect(()=>{
-    const el=frame.current!;
-    function fail(){
+    const el=frame.current;
+    if(!el)return;
+    function fail(denied=false){
       stop();
-      e.error="편집기를 불러오지 못했습니다. 나간 뒤 다시 열어 주세요.";
+      // The host has not requested an admission ticket or created a room yet.
+      if(!denied&&!attempt){
+        e.stage="편집기 준비 재시도 중";setAttempt(1);return;
+      }
+      e.error=denied?"편집기 연결 승인이 거절되었습니다.":"편집기 준비 시간이 초과됐습니다.";
       e.refresh();
     }
     function ready(event:MessageEvent){
-      if(event.source!==el.contentWindow||event.origin!==e.target.origin)return;
-      if(event.data?.type==="galpi-denied")return fail();
+      if(!el||event.source!==el.contentWindow||event.origin!==e.target.origin)return;
+      if(event.data?.type==="galpi-denied")return fail(true);
       if(event.data?.type!=="galpi-ready")return;
       stop();void e.connect(el);
     }
-    const timer=window.setTimeout(fail,30000);
+    const timer=window.setTimeout(()=>fail(),45000);
     function stop(){clearTimeout(timer);window.removeEventListener("message",ready);}
     window.addEventListener("message",ready);
     return stop;
-  },[e]);
+  },[e,attempt]);
   return <>
     <aside className={"onedit-pane shared-pane"+(visible?"":" tucked")} aria-label="공동편집기" inert={!visible} aria-hidden={!visible}>
       {bar}
-      <div className="frame-stage">
-        {!e.ended&&<iframe title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox="allow-scripts allow-same-origin"
+      <div className="frame-stage" inert={e.checkingExit||e.retiring} style={e.retiring?{visibility:"hidden"}:undefined}>
+        {!e.closing&&!e.ended&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox="allow-scripts allow-same-origin"
           referrerPolicy="no-referrer" allow="clipboard-read 'none'; clipboard-write 'none'"
           ref={frame}/>}
         {(!e.live||e.ended)&&<div className="editor-placeholder"><b>{text}</b>
-          {(e.ended||e.error)&&<button className="secondary" onClick={leave}>대화로 돌아가기</button>}</div>}
+          {!e.live&&e.error&&<button className="primary" disabled={locked} onClick={retry}>다시 연결</button>}
+          {(e.ended||e.error)&&<button className="secondary" onClick={leave}>공동작업 목록으로 돌아가기</button>}</div>}
       </div>
       <footer className={"editor-status"+(e.error?" warn":"")}>
         <button className="mobile-back" onClick={hide}><Icon name="chat"/>대화</button>
-        <span aria-live="polite" title={others}>{e.live?.role==="viewer"?"읽기 전용 · ":""}{text}
+        <span aria-live="polite" title={others}>{e.live?.role==="viewer"?(e.target.downgraded?"읽기 전용으로 변경되었습니다 · ":"읽기 전용 · "):""}{text}
           {!e.error && e.versionStatus && <> · {e.versionStatus}</>}
           {e.selectionHint&&<small> · 질문하거나 수정할 글을 먼저 선택한 뒤 ‘질문·수정’을 누르세요.</small>}
-          {!!others&&!e.error&&!e.selectionHint&&<small> · {others}</small>}</span>
+          {!!others&&!e.error&&!e.selectionHint&&!e.leaveBlocked&&<small> · {others}</small>}</span>
+        {e.leaveBlocked&&<button className="secondary" onClick={()=>{e.leaveBlocked=false;e.refresh();}}>계속 편집</button>}
         {!e.ended&&((e.unknown||e.previousOperation)?<>
           <button onClick={()=>void (e.canFinalize?e.settle(false):e.resolve())} disabled={locked}>결과 확인</button>
           {e.canFinalize&&<button onClick={()=>void e.settle(true)} disabled={locked}>미반영 요청 취소</button>}</>:
         e.canEdit&&<button className="use-selection" onPointerDown={ev=>ev.preventDefault()}
            onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}>질문·수정</button>)}
         {!e.ended&&e.canSave&&<button className="primary" disabled={saveDisabled} onClick={save}>버전 저장</button>}
-        <button className="icon-btn" aria-label="공동편집 나가기" title="나만 나가기 · 다른 참여자는 계속 편집할 수 있습니다" disabled={locked||(!e.ended&&!!e.live?.pending)} onClick={leave}><Icon name="cross"/></button>
       </footer>
     </aside>
     {e.review&&<Modal title="공동 문서 수정" close={()=>{if(!locked)void e.clear();}} variant="team-review">
       <div className="team-change"><small>선택 원문</small><p>{e.review.proposal.before}</p>
         <small>수정안</small><p>{e.review.proposal.after}</p>
         <small>문서 분량 {e.review.proposal.layout.beforePages}쪽 → {e.review.proposal.layout.afterPages}쪽</small>
+        {!e.invalid&&e.changedSinceSelection&&<small role="status">선택 이후 공동 문서가 변경됐습니다. 적용 시 선택 범위를 다시 확인합니다.</small>}
         {e.invalid?<div role="alert">선택이 만료되었거나 공동 문서가 바뀌었습니다. 최신 원문을 다시 선택하세요.</div>:
           e.review.renewed?<span role="alert">이전 수정은 전달되지 않아 반영되지 않았습니다. 원문과 수정안을 다시 확인해 주세요.</span>:
           <span>적용하면 다른 참여자에게도 변경 내용이 보입니다.</span>}

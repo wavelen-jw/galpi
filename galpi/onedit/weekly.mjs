@@ -8,7 +8,13 @@ initSync({module: readFileSync("engine.wasm")});
 const open = bytes => HwpDocument.openExternalDocument(bytes, "hwpx");
 const hash = data => createHash("sha256").update(data).digest("hex");
 const layout = d => JSON.parse(d.getPageDef(0));
-const page = (d, i) => hash(d.renderPageSvg(i));
+// Keep exact rendered equality as the gate. Coordinates explain a failed
+// comparison; no SVG text or raw document content leaves the worker.
+function page(d,i) {
+  const svg=d.renderPageSvg(i);
+  const y=svg.match(/<text\b[^>]*\sy="(-?[0-9.]+)"/)?.[1];
+  return {hash:hash(svg),firstTextY:y===undefined ? null : Number(y)};
+}
 const files = [], originals = [], spacing = [];
 const reference = new Map();
 const cover = process.argv[3] === "cover";
@@ -77,7 +83,7 @@ function inspect(d, row) {
   row.issues = [...issues];
 }
 
-let current=0, reason="open";
+let current=0, reason="open", difference;
 function compile() {
   const count = Number(process.argv[2]);
   let dest;
@@ -103,7 +109,7 @@ function compile() {
     files.push(row);
     if (cover && current===0) row.cover=true;
     inspect(doc,row);
-    for (let p=0;p<row.pages;p++) originals.push({source:current, hash:page(doc,p)});
+    for (let p=0;p<row.pages;p++) originals.push({source:current, localPage:p+1, ...page(doc,p)});
     if (!dest) { dest=doc; continue; }
     reason="paper";
     if (JSON.stringify(layout(doc))!==JSON.stringify(layout(dest))) throw Error();
@@ -139,7 +145,13 @@ function compile() {
   reason="render";
   for (let i=0;i<originals.length;i++) {
     current=originals[i].source;
-    if (page(reopened,i)!==originals[i].hash) throw Error();
+    const a=originals[i], b=page(reopened,i);
+    if (b.hash!==a.hash) {
+      difference={page:a.localPage,mergedPage:i+1};
+      if (a.firstTextY!==null && b.firstTextY!==null)
+        difference.shiftY=Math.round((b.firstTextY-a.firstTextY)*100)/100;
+      throw Error();
+    }
   }
   reopened.free();
   current=null;
@@ -151,5 +163,5 @@ function compile() {
 // No filenames, model input, native error details or document text in logs.
 let result;
 try { result=compile(); }
-catch { result={files,error:reason,failed:current}; }
+catch { result={files,error:reason,failed:current,difference}; }
 writeFileSync("result.json",JSON.stringify(result));

@@ -76,12 +76,17 @@ def _infer(data, deadline):
 class ScanBudget:
     """One budget per upload, also shared by all members of an archive."""
 
-    def __init__(self):
+    def __init__(self, *, background=False):
+        self.background = background
+        self.pending = []
+        self.failed = []
         self.cells = {}
         self.left = 20
         self.deadline = 0.0
 
     def _run(self, tool, args, data):
+        if not self.deadline:
+            self.deadline = time.monotonic() + 180
         command, limit = shutil.which(tool), shutil.which("prlimit")
         if not command or not limit:
             raise FileNotFoundError

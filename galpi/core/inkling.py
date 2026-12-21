@@ -5,6 +5,7 @@ import io
 import logging
 import math
 import os
+import time
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from urllib.parse import quote
 
 import httpx2
 
-from galpi.account_mail import address
+from galpi.account_mail import AccountError, address
 from galpi.backend.compaction import Capabilities
 from galpi.backend.store import dump
 from galpi.models import Model
@@ -55,6 +56,7 @@ class Inkling:
             self.instructions,PUBLIC_SUMMARY,"galpi-inkling-v1",hashlib.sha256(api_key.encode()).hexdigest()]).encode()).hexdigest()[:24]
         self.key = f"comparison/{quote(self.profile.model,safe='')}/{binding}"
         self.route_checked = False
+        self.checked_at = time.monotonic()
 
     def client(self, *, auth=True):
         headers = {"Accept":"application/json"}
@@ -97,6 +99,7 @@ class Inkling:
             ready = False
         if not ready:
             raise ProviderProblem("approved_zdr_route_or_capability_unavailable")
+        self.checked_at = time.monotonic()
         self.route_checked = True
 
     def media_input_estimate(self, items):
@@ -153,7 +156,7 @@ class Inkling:
     async def request(self,messages,tools,final,cap) -> AsyncGenerator[tuple,None]:
         if type(cap) is not int or not 0<cap<=OUTPUT:
             raise ProviderProblem("invalid_output_cap")
-        if not self.route_checked:
+        if not self.route_checked or time.monotonic()-self.checked_at >= 900:
             await self.verify_public_route()
         body = {"model":self.profile.model,"messages":messages,"stream":True,"max_tokens":cap,
                 "stream_options":{"include_usage":True}} | self.params()
@@ -167,6 +170,7 @@ class Inkling:
             async with self.client() as client:
                 async with client.stream("POST","chat/completions",json=body) as response:
                     if response.status_code==404:
+                        self.route_checked = False
                         raise ProviderProblem("provider_route_or_model_unavailable")
                     check_http(response.status_code, response.headers.get("Retry-After"))
                     request_id = response.headers.get("x-request-id")
@@ -263,6 +267,15 @@ class Inkling:
 class LegacyInkling(Inkling):
     profile = Profile(provider="Cloudflare", route="cloudflare")
     summary_settings = {**Inkling.summary_settings, "route": profile.route}
+
+
+def optional():
+    """A malformed optional account list must never broaden access or stop other models."""
+    try:
+        return configured()
+    except (ValueError, AccountError, RuntimeError):
+        logging.getLogger(__name__).error("Inkling disabled: check route, accounts and credential configuration")
+        return ()
 
 
 def configured():

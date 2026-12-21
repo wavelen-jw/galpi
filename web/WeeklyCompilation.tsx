@@ -7,7 +7,7 @@ import {Icon} from "./ui";
 export type Review = {
   pages:number; files:{start:number;pages:number;body:string[];issues:string[];
     before?:{mark:string;pt:number;standard:number}[]}[];
-  error?:string;failed?:number|null;sha256?:string;hwpx?:string;
+  difference?:{page:number;mergedPage:number;shiftY?:number};error?:string;failed?:number|null;sha256?:string;hwpx?:string;
 };
 const signals:Record<string,string>={
   pages:"한 쪽 초과", body:"본문 15pt·줄간격 160%와 다름", lines:"두 줄을 넘는 본문 항목",
@@ -28,15 +28,22 @@ const reasons:Record<string,string>={
 };
 const ext = (name:string)=>/\.hwpx$/i.test(name);
 
-type Part = {id:string;version:number};
+type Part = {id:string;version:number;name?:string};
 
 export async function weeklyBundle(auth:HostAccess, workspace:string, files:Part[], cover?:Part & {turn:string}) {
-  const {hwpx,...report}=await hostApi<Review>(auth,"weekly-compile",{files,workspace,cover});
+  const {hwpx,...report}=await hostApi<Review>(auth,"weekly-compile",{files:files.map(({id,version})=>({id,version})),workspace,cover});
   if (report.error) {
     const n=report.failed;
     const where=n==null ? "" : cover && n===0 ? "첫 쪽 요약 · " : (n+(cover?0:1))+"번째 제출본 · ";
     const part=n==null ? undefined : files[n-(cover?1:0)];
-    throw Error(where+(part?"v"+part.version+" · ":"")+(reasons[report.error] || "원문 대조 실패")+" 취합본을 만들지 않았습니다.");
+    const diff=report.difference;
+    const shift=diff?.shiftY;
+    const note=diff ? "원본 "+diff.page+"쪽과 취합본 "+diff.mergedPage+"쪽의 "+
+      (shift ? "첫 글자 위치가 "+Math.abs(shift)+"px "+(shift<0?"위":"아래")+"로 달라졌습니다." : "배치가 다릅니다.") :
+      reasons[report.error] || "원문 대조에 실패했습니다.";
+    const next=["render","spacing","pagination"].includes(report.error)
+      ? " 제목과 첫 문단 간격을 확인하거나 해당 제출본을 목록에서 제외한 뒤 다시 시도하세요." : "";
+    throw Error(where+(part?(part.name ? part.name+" · ":"")+"v"+part.version+" · ":"")+note+" 취합본을 만들지 않았습니다."+next);
   }
   if (!hwpx || !report.sha256 || report.files.length!==files.length+(cover?1:0) ||
       (cover && report.files[0].pages!==1)) throw Error("editor_weekly_integrity");
@@ -48,7 +55,8 @@ export async function weeklyBundle(auth:HostAccess, workspace:string, files:Part
   return {report,file};
 }
 
-export function WeeklyCompilation({files,auth,open,download,pick,method}:{
+export function WeeklyCompilation({files,auth,open,download,pick,method,backToChat}:{
+  backToChat:()=>void;
   files:WritingFiles;auth:HostAccess;open:(id:string,name:string)=>void;download:(file:Blob,name:string)=>void;
   pick:(choice:WritingChoice)=>void;method?:{key:string;sha256:string};
 }) {
@@ -70,6 +78,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
   const busy=!!progress || files.pending;
   const originals=new Map(files.originals.map(f=>[f.id,f]));
   const missing=order.some(id=>!originals.has(id));
+  const restricted=order.some(id=>!originals.get(id)?.approved && !originals.get(id)?.pending);
   const partial=order.some(id=>originals.get(id)?.status!=="extracted");
   const names=order.map(id=>originals.get(id)?.name.normalize("NFC"));
   const duplicates=names.some((name,i)=>name && names.indexOf(name)!==i);
@@ -100,7 +109,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
     if (duplicates && !window.confirm("같은 이름의 제출본이 있습니다. 판본과 순서를 확인했나요? 모두 포함해 취합합니다.")) return;
     change(order); setProgress("원문과 취합본의 쪽별 조판 대조 중…");
     try {
-      const items=order.map(id=>({id,version:originals.get(id)!.version}));
+      const items=order.map(id=>({id,version:originals.get(id)!.version,name:originals.get(id)!.name}));
       const {report,file}=await weeklyBundle(auth,files.workspace,items);
       setReview(report);setOutput(file);
     } catch(err){setError(explain(err));}
@@ -129,7 +138,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
         </select>
       </label>
     </div>
-    <p className="writing-aside">원본은 업무공간에 저장됩니다. 첫 쪽 요약을 요청할 때만 모델에 제출본을 보냅니다.</p>
+    <p className="writing-aside">원본은 업무공간에 저장됩니다. 취합은 원문 그대로 진행합니다. 요약이나 표 정리 요청을 채팅에 전송할 때만 모델이 자료를 읽습니다.</p>
     {order.length>0 && <h4>취합 순서 · {order.length}개</h4>}
     {duplicates && <p role="alert">같은 이름의 제출본이 있습니다. 중복 취합을 피하려면 판본을 확인해 제외하세요.</p>}
     <ol className="weekly-list" aria-label="취합 순서">
@@ -158,7 +167,14 @@ export function WeeklyCompilation({files,auth,open,download,pick,method}:{
       <button className="secondary" onClick={()=>notice([])}>등록된 목록 확인</button>
     </div>}
     {progress && <p role="status">{progress}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <><p role="alert">{error}</p>
+      {!missing && !restricted && !partial && order.length>1 && <div className="writing-need">
+        <button className="secondary" disabled={busy} onClick={()=>{
+          if (files.prepareSummary(order,true)) backToChat();
+        }}>내용만 표로 정리</button>
+        <small>원본 서식은 합치지 않습니다. 첨부와 질문을 확인한 뒤 채팅에서 전송하세요.</small>
+      </div>}
+    </>}
     {output && review && !missing ? <>
       <div className="writing-need" role="status">
         <b>{review.pages}쪽 · 원문과 쪽별 조판 일치</b>

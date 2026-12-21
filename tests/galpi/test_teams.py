@@ -520,6 +520,9 @@ def test_panel_account_edit_and_export_contract(
     session = join(b, "s").json()
     assert session["role"] == "editor" and "owner-key" not in json.dumps(session)
     assert join(c, "v").json()["role"] == "viewer"
+    checkpoint = doc + "/panel/checkpoint"
+    assert b.post(checkpoint, json={"sessionId": "v"}).status_code == 403
+    assert c.post(checkpoint, json={"sessionId": "v"}).json() == {}
     assert b.post(doc + "/panel/leave", json={"sessionId": "v"}).status_code == 403
     assert b.post(FRAME + "/link/open", data={"ticket": session["ticket"]}).is_success
     url = FRAME + "/r/" + room + "/shared/"
@@ -664,8 +667,22 @@ def test_panel_account_edit_and_export_contract(
     v2 = c.get(doc).json()
     assert len(v2["versions"]) == 2
     assert a.get(path).json()["docs"][0]["opened"]
+    assert c.post(checkpoint, json={"sessionId": "v"}).json() == {
+        "source": v2["head"], "number": 2, "point": 4, "revision": 3
+    }
+    # The older base is valid only for save in the same reservation. No
+    # duplicate version and no automatic end or cross-room rebasing.
+    save = {**params, "action": "save"}
+    assert a.post(doc + "/live", params=save).status_code == 409  # legacy capability
+    monkeypatch.setattr(link, "extended", True)
+    assert a.post(doc + "/live", params=save).json()["number"] == 2
+    for invalid in (params, {**save, "generation": "other"}, {**save, "base": "unrelated"}):
+        assert a.post(doc + "/live", params=invalid).status_code == 409
+    assert b.post(doc + "/live", params=save).status_code == 403
+    monkeypatch.setattr(link, "extended", False)
     failures["finish"] = False
     assert a.post(doc + "/live", params={**params, "base": v2["head"]}).is_success
+    assert c.post(checkpoint, json={"sessionId": "v"}).status_code == 403
     assert not a.get(path).json()["docs"][0]["opened"]
     assert len(c.get(doc).json()["versions"]) == 2
 
@@ -825,4 +842,60 @@ def test_joint_library_search_and_diff(browsers):
     grant = reader.get(API).json()[0]["grantId"]
     assert owner.put(path+"/members/"+grant,json=dict(action="remove")).is_success
     assert not reader.get(search,params=params).json()["items"]
+    assert reader.get(url).status_code == 404
+
+
+def test_team_copy_is_one_edition_not_a_live_private_link(browsers,site):
+    from tests.galpi.test_editions import add, files
+    from tests.galpi.test_account_continuity import say
+    from tests.galpi.test_website import _thread
+
+    owner, editor, reviewer, path = group(browsers)
+    title="독서회.txt"
+    v1=add(owner,title,"개인 초안 36명")
+    v2=add(owner,title,"공동 검토 40명",base=files(owner)[v1])
+    chat=_thread(owner)
+    site.models[0].replies=["개인 검토 중"]
+    say(owner,chat,"luna","개인메모 개관일",files=[v2])
+    shared=owner.post(path+"/publish",json={"source":v2}).json()
+    second=upload(owner,path,"추가 안건").json()
+    v3=add(owner,title,"개인 변경 50명",base=files(owner)[v2])
+    for user in (editor,reviewer):
+        assert user.get(chat).status_code==404
+        listing=user.get(path).json()
+        assert {item['id'] for item in listing['docs']}=={shared['doc'],second['doc']}
+        assert "개인메모" not in str(listing)
+        for source in (v1,v2,v3):
+            assert user.get(LUNA+"/files/"+source+"/download").status_code==404
+        copy=user.get(f"{path}/docs/{shared['doc']}/{shared['source']}/download")
+        assert copy.content=="공동 검토 40명".encode()
+
+def test_shared_edge_spaces_and_roster(browsers):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    owner, editor, reader, path = group(browsers)
+    roster = editor.get(path + "?roster=true").json()
+    assert set(roster) == {"role", "members"} and roster["role"] == "edit"
+    assert not any(m["email"] for m in roster["members"])
+    assert len(roster["members"]) == 3
+
+    def publish(suffix, previous=None):
+        data = BytesIO()
+        with ZipFile(data, "w") as package:
+            package.writestr("Contents/section0.xml", f"<section><p><run><t>제목{suffix}</t></run></p></section>")
+        params = dict(doc=previous["doc"], base=previous["source"]) if previous else {}
+        result = editor.post(path + "/upload", params=params, content=data.getvalue(),
+                             headers={"X-Filename": "spacing.hwpx"})
+        assert result.is_success
+        return result.json()
+
+    start = publish("")
+    new = publish("    ", start)
+    url = path + "/docs/" + start["doc"] + "/" + start["source"] + "/compare?base=" + new["source"]
+    diff = reader.get(url).json()
+    assert diff["diff"] == [] and diff["spacing"] == {"before": 0, "after": 4, "lines": 1}
+    grant = reader.get(API).json()[0]["grantId"]
+    assert owner.put(path + "/members/" + grant, json=dict(action="remove")).is_success
+    assert reader.get(path + "?roster=true").status_code == 404
     assert reader.get(url).status_code == 404

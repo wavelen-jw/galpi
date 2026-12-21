@@ -61,6 +61,7 @@ export const friendly: Record<string, string> = {
   editor_preview_changed: "기본 서식 미리보기에서 원문과 다른 내용이 발견되어 적용을 중단했습니다.",
   INVALID_SPEC:
     "지원하는 문서 형식을 확인하세요. 제목·문단·목록·일반 표를 사용할 수 있습니다. HTML과 코드 블록은 지원하지 않습니다.",
+  editor_reference_changed: "이 문서가 참조한 자료의 권한이 바뀌었습니다. 업무공간에서 사용을 허용한 뒤 다시 확인하세요.",
   editor_access_changed: "접근 권한이 바뀌었습니다. 자료 권한을 확인하고 문서를 다시 여세요.",
   editor_changed: "문서가 바뀌었습니다. 최신 위치를 다시 선택하세요.",
   editor_selection: "선택 원문이나 문단 경계가 맞지 않습니다. 범위와 줄 수를 확인하세요.",

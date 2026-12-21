@@ -1,5 +1,7 @@
 """Joined from galpi_teams_browser on the live-embed kit. No external provider."""
 
+import re
+
 from playwright.sync_api import expect
 
 
@@ -9,7 +11,7 @@ def btn(p, label):
 
 def enter(p, viewer=False):
     p.bring_to_front()
-    btn(p, "실시간 보기" if viewer else "공동편집").click()
+    btn(p, "공동편집").click()
     stage = p.locator(".shared-pane")
     try:
         expect(stage.locator("footer")).to_contain_text("동기화됨", timeout=24000)
@@ -41,10 +43,79 @@ def find(p, frame, token, ok=True):
     raise AssertionError((token, ok, text(frame)[:240]))
 
 
+def check_participants(p, frame, out):
+    """An unopened or dismissed directory must not cover the editor."""
+    directory = frame.locator("#co-directory")
+    page = frame.locator("#pages .page").first
+    expect(page).to_be_visible()
+    for width in (390, 1340, 1001, 1000, 900):
+        p.set_viewport_size({"width": width, "height": 860})
+        expect(p.locator(".shared-pane iframe")).to_have_js_property("clientWidth", width)
+        expect(directory).to_be_hidden()
+        frame.locator("#co-people").click()
+        expect(directory).to_be_visible()
+        expect(frame.locator("#co-sync-number")).to_have_text(re.compile(r"공동 작업본 동기화 번호 \d+"))
+        rect = directory.bounding_box()
+        assert rect
+        p.screenshot(path=out / f"participants-{width}.png")
+        p.keyboard.press("Escape")
+        expect(directory).to_be_hidden()
+        if width <= 1000:
+            # Click the document inside the former popover, without forcing a hit.
+            body = page.bounding_box()
+            assert body
+            x = max(rect["x"], body["x"]) + 12
+            y = max(rect["y"], body["y"]) + 12
+            assert x < rect["x"] + rect["width"] and y < rect["y"] + rect["height"]
+            page.click(position={"x": x - body["x"], "y": y - body["y"]}, timeout=4000)
+        print("PASS participant panel", width)
+
+
 def verify(a, b, c, site, out):
-    f = enter(a)
+    import sys
+    a.add_init_script("""window.addEventListener('pagehide',()=>{window.exitStarted=true},{capture:true});""")
+    if "--multi-entry" in sys.argv:
+        personal = a.context.new_page()
+        personal.goto(a.url, wait_until="domcontentloaded")
+        btn(personal, "새 한글 문서").click()
+        expect(btn(personal, "저장")).to_be_enabled(timeout=45000)
+        a.bring_to_front()
+        joins = []
+        a.on("request", lambda r: joins.append(1) if r.url.endswith("/panel/join") else None)
+        a.route("**/ai/live/", lambda route: route.fulfill(
+            content_type="text/html", body="<script>parent.postMessage({type:'galpi-denied'},'*')</script>"
+        ), times=1)
+        btn(a, "공동편집").click()
+        btn(a, "다시 연결").click()
+        expect(a.locator(".shared-pane footer")).to_contain_text("동기화됨", timeout=60000)
+        assert len(joins) == 1 and len(a.context.pages)==2
+        print("PASS simulated bootstrap denial, one join with another editor tab",
+              a.evaluate("performance.getEntriesByType('measure').filter(m=>m.name.startsWith('공동편집')).map(m=>[m.name,Math.round(m.duration)])"))
+        personal.close()
+        f = a.frame_locator('iframe[title="온편집 공동편집"]')
+    else:
+        f = enter(a)
     before = geometry(f)
     print("owner connected")
+    if "--participants" in sys.argv:
+        b.set_viewport_size({"width": 390, "height": 860})
+        peer = enter(b)
+        check_participants(b, peer, out)
+        title(a, f)
+        a.keyboard.press("End")
+        b.bring_to_front()
+        people = peer.locator("#co-people")
+        directory = peer.locator("#co-directory")
+        people.click()
+        directory.locator('[title="편집 위치로 이동"]').first.click()
+        expect(directory).to_be_hidden()
+        people.click()
+        directory.get_by_text("따라가기", exact=True).first.click()
+        stop = peer.locator("#co-stop-follow")
+        stop.click()
+        expect(stop).to_be_hidden()
+        print("PASS participant jump, follow and stop")
+        return
     g = enter(b)
     print("editor connected")
     c.get_by_label("공유 업무공간 새로고침").click()
@@ -56,7 +127,26 @@ def verify(a, b, c, site, out):
         btn(a, "질문·수정").click()
         expect(a.locator(".shared-pane footer")).to_contain_text("먼저 선택")
         title(a, f)
-    a.keyboard.type("Alpha", delay=28)
+    if "--pending-exit" in sys.argv:
+        f.locator("body").evaluate("""()=>{
+          const send=WebSocket.prototype.send, held=[];
+          WebSocket.prototype.send=function(data){held.push([this,data]);};
+          window.resumeTestSocket=()=>{
+            WebSocket.prototype.send=send;
+            held.forEach(([socket,data])=>send.call(socket,data));
+          };
+        }""")
+        a.keyboard.type("Alpha", delay=28)
+        expect(a.locator(".shared-pane footer")).to_contain_text("입력 동기화 중")
+        btn(a,"문서 닫기").click()
+        expect(btn(a,"계속 편집")).to_be_visible()
+        find(b,g,"Alpha",False)
+        a.screenshot(path=out/"pending-exit.png")
+        btn(a,"계속 편집").click()
+        f.locator("body").evaluate("()=>window.resumeTestSocket()")
+        print("PASS actual typing with delayed socket, pending exit protected")
+    else:
+        a.keyboard.type("Alpha", delay=28)
     expect(a.locator(".shared-pane footer")).not_to_contain_text("먼저 선택")
     find(b, g, "Alpha")
     find(c, h, "Alpha")
@@ -92,7 +182,6 @@ def verify(a, b, c, site, out):
     b.keyboard.press("Control+y")
     find(a, f, "Beta")
     print("Undo/Redo preserved peer")
-    import sys
 
     if "--expiry" in sys.argv:
         from galpi_panel_181 import expiry
@@ -109,10 +198,7 @@ def verify(a, b, c, site, out):
         return rich(a, b, c, f, g, h, site, out)
     if site.team_link.phase >= 2:
         changes(a, b, c, f, g, h, site, out)
-    btn(a, "공동편집 나가기").click()
-    btn(a, "업무공간").click()
-    btn(a, "공유 업무공간").click()
-    a.get_by_text("행정혁신팀", exact=True).first.click()
+    btn(a, "문서 닫기").click()
     a.get_by_role("button", name="구성원", exact=False).click()
     if "--remove-editor" in sys.argv:
         member = a.locator(".team-member").filter(has_text="이강민")
@@ -120,10 +206,14 @@ def verify(a, b, c, site, out):
         expect(member).to_have_count(0)
     else:
         a.get_by_label("이강민 권한").select_option("read")
-    expect(b.locator(".shared-pane footer")).to_contain_text("권한 변경", timeout=8500)
+    if "--remove-editor" in sys.argv:
+        expect(b.locator(".shared-pane footer")).to_contain_text("권한 변경", timeout=8500)
+        expect(b.locator(".shared-pane iframe")).to_have_count(0)
+    else:
+        expect(b.locator(".shared-pane footer")).to_contain_text("읽기 전용으로 변경되었습니다", timeout=20000)
+        expect(b.locator(".shared-pane iframe")).to_be_visible()
     expect(btn(b, "버전 저장")).to_have_count(0)
-    expect(b.locator(".shared-pane iframe")).to_have_count(0)
-    print("role revoked, frame and save access removed")
+    print("role change confirmed, save access removed")
     if site.team_link.phase >= 3:
         saved(a, out, before)
         private_switch(a)
@@ -366,6 +456,8 @@ def changes(a, b, c, f, g, h, site, out):
     assert len(sent) in ([2, 3] if site.team_link.rich else [2])
     print("stale proposal not applied")
     if site.team_link.phase >= 3:
+        # Reproduce a stale writer even when the normal peer refresh is active.
+        b.route("**/panel/checkpoint", lambda route: route.fulfill(json={}))
         a.bring_to_front()
         btn(a, "버전 저장").click()
         expect(a.locator(".shared-pane footer")).to_contain_text("v2 저장됨")
@@ -377,11 +469,14 @@ def changes(a, b, c, f, g, h, site, out):
         b.bring_to_front()
         with b.expect_response(lambda r: "action=save" in r.url) as outdated:
             btn(b, "버전 저장").click()
-        assert outdated.value.status == 409
-        expect(b.locator(".shared-pane footer")).to_contain_text("v2까지 저장")
-        with b.expect_response(lambda r: "action=save" in r.url) as retry:
+        if site.team_link.extended:
+            assert outdated.value.status == 200 and outdated.value.json()["number"] == 2
+            expect(b.locator(".shared-pane footer")).to_contain_text("v2 저장됨")
+        else:
+            assert outdated.value.status == 409
+            expect(b.locator(".shared-pane footer")).to_contain_text("v2까지 저장")
             btn(b, "버전 저장").click()
-        assert retry.value.json()["number"] == 2
+        b.unroute("**/panel/checkpoint")
         print("peer save conflict resolved without overwriting")
         a.bring_to_front()
 
@@ -402,7 +497,8 @@ def saved(a, out, before):
     from defusedxml import ElementTree as ET
 
     a.get_by_role("button", name="구성원", exact=False).click()
-    btn(a, "저장 후 종료").click()
+    btn(a, "문서 관리").click()
+    btn(a, "저장하고 모두의 편집 종료").click()
     expect(btn(a, "버전 저장")).to_have_count(0)
     with a.expect_download() as download:
         btn(a, "공동작성.hwpx 저장본 다운로드").click()
@@ -498,7 +594,9 @@ def check_copy(out, before, after):
 
 
 def private_switch(a):
-    btn(a, "공동편집 나가기").click()
+    btn(a, "문서 닫기").click()
+    expect(btn(a, "공동편집")).to_be_visible()
+    a.keyboard.press("Escape")
     btn(a, "온편집 열기").click()
     expect(btn(a, "저장")).to_be_enabled(timeout=20000)
     blank = a.frame_locator("iframe").locator("#pages svg").first
@@ -598,6 +696,7 @@ def rich(a, b, c, f, g, h, site, out):
         a.locator(".doc-selection").get_by_role("button", name="질문").click()
         recorder.replies.append("대상자 자격에 관한 문구입니다.")
         chat = a.get_by_label("메시지", exact=True)
+        expect(chat).to_have_attribute("placeholder", "선택한 부분에서 무엇이 궁금하세요?")
         chat.fill("선택한 항목은 무슨 뜻인가요?")
         chat.press("Enter")
         expect(a.get_by_text("대상자 자격에 관한 문구입니다.", exact=True)).to_be_visible(timeout=15000)
@@ -605,13 +704,51 @@ def rich(a, b, c, f, g, h, site, out):
         assert not sent and not a.locator(".team-change").count()
         payload = json.dumps(recorder.inputs[-1], ensure_ascii=False)
         assert "지원대상" in payload and "targetId" not in payload
-        print("PASS shared selection question without proposal or apply")
+        f.locator("body").evaluate("""body=>{
+            new MutationObserver(()=>{
+              const node=body.querySelector('#co-help');
+              if(node&&!node.hidden&&node.textContent.includes('미확정 입력')){
+                console.warn(window.exitStarted?'runtime-pagehide-warning':'runtime-disconnect-warning');
+                requestAnimationFrame(()=>{
+                  if(!window.exitStarted&&!node.hidden)console.warn('false-exit-warning');
+                });
+              }
+            }).observe(body,{childList:true,subtree:true,attributes:true});
+        }""")
+        warnings = []
+        a.on("console", lambda event: warnings.append(event.text) if event.text.endswith("warning") else None)
+        btn(a, "문서 닫기").click()
+        print("Onedit exit events", warnings, "apply", len(sent), flush=True)
+        assert "false-exit-warning" not in warnings and not sent
+        f = enter(a)
+        btn(a,"AI와 대화").click()
+        print("PASS shared selection question, clean exit, return to team, no warning or apply")
+        title(a, f)
+        select("Alpha")
+        title(b, g)
+        b.keyboard.press("ArrowRight")
+        b.keyboard.type("X")
+        find(a, f, "AXlpha")
+        count = len(recorder.inputs)
+        a.bring_to_front()
+        chat.fill("이 단어만 수정해 줘")
+        chat.press("Enter")
+        expect(a.locator(".doc-selection")).to_contain_text("다시 선택")
+        assert len(recorder.inputs) == count and not sent
+        btn(a, "선택 영역 해제").click()
+        chat.fill("")
+        b.bring_to_front()
+        b.keyboard.press("Control+z")
+        find(a, f, "Alpha")
+        print("PASS changed selection stopped before sending text, peer undo restored original")
         point(0.27, 0.204)
         select("지원대상")
         title(b, g)
         b.keyboard.type("Q")
         find(a, f, "QAlpha")
+        expect(a.locator(".doc-selection")).to_contain_text("선택 이후 변경 있음")
         review("신청대상")
+        expect(a.locator(".team-change")).to_contain_text("공동 문서가 변경")
         title(b, g)
         b.keyboard.type("Y")
         find(a, f, "YQAlpha")
@@ -780,7 +917,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     assert not btn(a, "적용").count()
     if hosted:
         expect(a.locator(".shared-pane footer")).to_contain_text(
-            "v2 저장됨 · 이후 변경 있음"
+            "마지막 저장본 v2 · 이후 변경 있음"
         )
         f.locator("#save").click()
     else:
@@ -790,11 +927,11 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
         assert len(requests) == 3
     a.screenshot(path=out / "resumed.png")
     print("v3 after restart, pending review gone")
-    btn(a, "공동편집 나가기").click()
-    library()
-    btn(a, "저장 후 종료").click()
+    btn(a, "문서 닫기").click()
+    expect(a.locator(".team-version").first).to_contain_text("한국시간")
+    btn(a, "문서 관리").click()
+    btn(a, "저장하고 모두의 편집 종료").click()
     expect(btn(a, "버전 저장")).to_have_count(0)
-    a.get_by_text("공동작성.hwpx", exact=True).click()
 
     def download(number, contains):
         row = a.locator(".team-version").filter(has_text="v" + str(number))
@@ -825,8 +962,11 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     a.get_by_label("파일명 또는 본문 검색", exact=True).fill("공동작성")
     hit = a.get_by_label("공유 문서 검색 결과").locator("button").first
     expect(hit).to_contain_text("v4")
-    expect(a.locator(".file-filters")).to_contain_text("개인 파일")
-    expect(a.get_by_label("공유 문서 검색 결과")).to_contain_text("공유 문서 1개")
+    expect(hit).to_contain_text("본문 보기")
+    expect(hit).to_contain_text("공동편집에서 글을 선택해 질문")
+    expect(a.get_by_label("공유 문서 검색 결과")).to_contain_text("개인 0건 · 공유 1건")
+    expect(a.get_by_text("일치하는 개인 파일이 없습니다")).to_have_count(0)
+    expect(a.get_by_label("공유 문서 검색 결과")).to_contain_text("공유 1건")
     a.screenshot(path=out / "found.png")
     hit.click()
     btn(a, "v3 최신본과 비교").press("Enter")
@@ -846,7 +986,22 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     a.get_by_label("검토 의견", exact=True).fill("이전 판본 의견")
     btn(a, "등록").click()
     expect(a.get_by_text("이전 판본 의견", exact=True)).to_be_visible()
+    expect(a.get_by_text("미해결 의견 ·", exact=False).first).to_contain_text("v2 1개")
     expect(target).to_have_value(version)
+    note=a.locator(".team-comment").filter(has_text="이전 판본 의견")
+    btn(note,re.compile("^v2 의견 .* 해결$")).click()
+    expect(note).to_contain_text("해결됨")
+    btn(note,re.compile("^v2 의견 .* 다시 열기$")).click()
+    expect(a.get_by_text("미해결 의견 ·", exact=False).first).to_contain_text("v2 1개")
+    draft=a.get_by_label("검토 의견",exact=True)
+    draft.fill("초안만 보관")
+    btn(a,"v4 본문 보기").click()
+    expect(draft).to_have_value("")
+    btn(a,"v2 본문 보기").click()
+    expect(draft).to_have_value("초안만 보관")
+    draft.fill("")
+    a.screenshot(path=out/"notes.png")
+    print("PASS v2-only note count, resolve, reopen and independent draft")
     independent = enter(a)
     find(a, independent, "YQGamma")
     find(a, independent, "NYQGamma", False)
@@ -860,10 +1015,7 @@ def finish_race(a, b, c, g, h, site, out):
     """Let the second editor type after the owner's snapshot, before the real finish."""
     import asyncio, threading
 
-    btn(a, "공동편집 나가기").click()
-    btn(a, "업무공간").click()
-    btn(a, "공유 업무공간").click()
-    a.get_by_text("행정혁신팀", exact=True).first.click()
+    btn(a, "문서 닫기").click()
     post = site.team_link.post
     from galpi_panel_181 import room_row, closed_checks, sync
 
@@ -883,7 +1035,8 @@ def finish_race(a, b, c, g, h, site, out):
     site.team_link.post = late_finish
     try:
         with a.expect_response(lambda r: "action=end" in r.url, timeout=30000) as end:
-            btn(a, "저장 후 종료").click()
+            btn(a, "문서 관리").click()
+            btn(a, "저장하고 모두의 편집 종료").click()
             for _ in range(240):
                 if reached.is_set():
                     break
@@ -899,10 +1052,11 @@ def finish_race(a, b, c, g, h, site, out):
         site.team_link.post = post
     a.bring_to_front()
     expect(a.get_by_text("저장본 v2", exact=False).first).to_be_visible()
-    expect(btn(a, "저장 후 종료")).to_be_enabled()
+    btn(a, "문서 관리").click()
+    expect(btn(a, "저장하고 모두의 편집 종료")).to_be_enabled()
     a.screenshot(path=out / "finish-conflict.png")
-    btn(a, "저장 후 종료").click()
-    expect(btn(a, "저장 후 종료")).to_have_count(0)
+    btn(a, "저장하고 모두의 편집 종료").click()
+    expect(btn(a, "저장하고 모두의 편집 종료")).to_have_count(0)
     expect(a.get_by_text("저장본 v3", exact=False).first).to_be_visible()
     new = enter(a)
     find(a, new, "LateAlpha")

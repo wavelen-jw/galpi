@@ -281,7 +281,25 @@ def install(app):
             rows = accounts.catalog(db,o,"",source=sid)
             if not rows:
                 raise HTTPException(404,"file_unavailable")
-            return rows[0]
+            from .backend.scan_jobs import info
+            return {**rows[0],"scan":info(db,sid)}
+
+    @routes.post("/files/{sid}/ocr")
+    def retry_scan(sid: str, o: Annotated[str, authenticated]):
+        from .backend.scan_jobs import retry
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not accounts.catalog(db,o,"",source=sid) or not retry(db,o,sid):
+                raise HTTPException(409,"ocr_not_retryable")
+        return {"queued":True}
+
+    @routes.get("/files/{sid}/ocr")
+    def scan_preview(sid: str, location: str, o: Annotated[str, authenticated]):
+        from .backend.scan_jobs import preview
+        with store.db() as db:
+            if not accounts.catalog(db,o,"",source=sid):
+                raise HTTPException(404)
+        return preview(store,o,sid,location)
 
     @routes.post("/files/{sid}/versions")
     def versions(sid: str, change: editions.Change, o: Annotated[str, authenticated]):

@@ -99,6 +99,9 @@ class Bridge(Policy):
             return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False),
                             warm=d.get("preload") is True and d['chat'] == "")
         if name == "workspace-drafts":
+            if d.get("recent") is True:
+                exact(d, "recent")
+                return checkpoints.workspace_drafts(db, owner, recent=True)
             exact(d, "")
             return checkpoints.workspace_drafts(db, owner)
         if name=='resume-list':
@@ -136,6 +139,9 @@ class Bridge(Policy):
         if name=='plan':
             check(not s.receipt,'editor_save_pending',409)
             return review.plan(self.store,db,s,d)
+        if name=='literal-pin':
+            from .working import literal_pin
+            return literal_pin(db,s,d)
         if name=='working-pin':
             from .working import bind
             return bind(db,s,d)
@@ -174,7 +180,15 @@ class Bridge(Policy):
                 if s.form is None:
                     raise HTTPException(409, 'form_stale')
                 s.form.require_turn(db,s)
-            return review.approval(s,d)
+            proof = review.approval(s,d)
+            # Re-approval supersedes cancellation, but is not proof of application.
+            if turn := (s.permit or {}).get("editTurn"):
+                row = db.execute("SELECT receipts FROM turns WHERE id=? AND owner=?", (turn,owner)).fetchone()
+                if row and "edit_discarded" in row[0]:
+                    receipts = [r for r in json.loads(row[0]) if r.get("operation") != "edit_discarded"]
+                    db.execute("UPDATE turns SET receipts=? WHERE id=? AND owner=? AND receipts=?",
+                               (json.dumps(receipts,ensure_ascii=False),turn,owner,row[0]))
+            return proof
         if name=='save-state':
             # A lost HTTP response must not cause a second insert. Only an existing,
             # verified receipt for exactly the same export can be re-issued.

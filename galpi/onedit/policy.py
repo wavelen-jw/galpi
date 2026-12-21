@@ -89,6 +89,9 @@ def validate_access(db, s):
     check(row and row["epoch"] == s.epoch, "editor_access_changed")
     if s.source:
         record(db,s.owner,s.source)
+    if s.active and s.active.get("turn"):
+        from ..file_access import editor_allowed
+        check(editor_allowed(db,s.owner,s.active["turn"]), "editor_reference_changed")
 
 @dataclass
 class Session:

@@ -574,3 +574,43 @@ def test_private_document_becomes_listed_only_after_first_message(browsers):
     send(c, SOLAR + "/chats/" + cid, "문서의 배경을 검토해 줘")
     row, = c.get(SIDEBAR).json()["chats"]
     assert row["id"] == cid and "배경" in row["title"]
+
+
+@pytest.mark.parametrize("affected,delete",[(False,False),(False,True),(True,False),(True,True)])
+def test_account_file_change_while_generating(browsers,site,affected,delete):
+    import asyncio
+    from threading import Event
+    pc, other = browsers(), browsers()
+    login(other,register(pc))
+    def upload(name):
+        return other.post(SOLAR+"/files",headers={"x-filename":name},content=name.encode()).json()["id"]
+    unrelated=upload("unrelated.txt")
+    attached=upload("active.txt")
+    cid=pc.post(SOLAR+"/chats").json()["id"]
+    chat=SOLAR+"/chats/"+cid
+    parent=send(pc,chat,"Use attached material",files=[attached],history=True,use_attached=True)
+    started,finish=Event(),Event()
+    model=site.models[1]
+    stream=model.stream
+    async def wait(*args,**kw):
+        started.set()
+        assert await asyncio.to_thread(finish.wait,10)
+        async for event in stream(*args,**kw):
+            yield event
+    model.stream=wait
+    with ThreadPoolExecutor() as pool:
+        pending=pool.submit(pc.post,chat+"/send",json=dict(text="Revise",approve=True,parent=parent,history=True))
+        try:
+            assert started.wait(6)
+            target=LUNA+"/files/"+(attached if affected else unrelated)
+            response=other.delete(target) if delete else other.put(target+"/permission",json={"enabled":False})
+            assert response.is_success, response.text
+        finally:
+            finish.set()
+        result=pending.result()
+        result.raise_for_status()
+    turns=pc.get(chat).json()["turns"]
+    assert turns[-1]["status"]==("cancelled" if affected else "completed"),turns[-1]["receipts"]
+    assert turns[-1]["question"]=="Revise"
+    assert bool(turns[-1]["answer"])!=affected
+    assert pc.get(SOLAR+"/turns/"+parent+"/references/1").is_success!=affected

@@ -52,3 +52,14 @@ b.team-section {display:block;}
 .team-panel [aria-invalid=true]{outline:1px solid var(--bad)}
 .team-version button,.team-section button,.team-comment button{min-height:32px;padding-inline:4px}
 .team-version .version-diff {order:1;width:100%;min-width:0;}
+.team-open-live {display:flex;align-items:center;gap:6px}
+.document-bar.joint-bar {justify-content:flex-start;gap:4px;flex-wrap:wrap}
+.document-bar.joint-bar .joint-close {background:transparent;color:var(--body);margin-left:auto}
+.document-bar.joint-bar .joint-close:hover {background:var(--hover)}
+.document-bar.joint-bar .doc-chat {background:var(--tint);color:var(--strong);font-weight:600}
+@container editor (max-width:480px){
+  .document-bar.joint-bar {padding-inline:5px}
+  .document-bar.joint-bar button {font-size:13px;padding:8px 5px;gap:4px}
+}
+.team-leave .team-bar {justify-content:flex-end}
+.team-leave .primary {background:var(--bad)}

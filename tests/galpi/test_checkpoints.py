@@ -113,8 +113,12 @@ def test_exact_retries_only_and_delete_chat_clears_backup(draft,browsers):
     r=put(c,m,one)
     assert r.is_success and put(c,m,one).json()==r.json()
     first=r.json()['version']
+    latest=LUNA+"/onedit/workspace-drafts"
+    recent=c.post(latest,json={"recent":True}).json()
+    assert len(recent)==1 and recent[0]["chat"]==s.chat and recent[0]["version"]==first
     other=browsers()
     register(other,SECOND)
+    assert other.post(latest,json={"recent":True}).json()==[]
     assert put(other,m,one).status_code==403
     later=transport('later')
     m2=meta(s,later)
@@ -132,6 +136,7 @@ def test_exact_retries_only_and_delete_chat_clears_backup(draft,browsers):
         assert not db.execute("SELECT 1 FROM blocks").fetchone()
         assert not db.execute("SELECT 1 FROM record_vectors").fetchone()
     assert c.delete(LUNA+"/chats/"+s.chat).is_success
+    assert c.post(latest,json={"recent":True}).json()==[]
     assert not put(c,m2,later).is_success
     with c.web.db() as db:
         from galpi.backend.objects import draft_bytes

@@ -12,7 +12,7 @@ export type WeeklySession = {order:string[]; skipped:string[]; review?:import(".
 export type WritingFiles = {
   weekly: {current: WeeklySession | undefined};
   saved:Doc[]; home:string;
-  prepareSummary:(ids:string[])=>boolean; originals:Doc[]; workspace:string; keep:(file:File)=>Promise<string>;
+  prepareSummary:(ids:string[],tableOnly?:boolean)=>boolean; originals:Doc[]; workspace:string; keep:(file:File)=>Promise<string>;
   files:Doc[]; pending:boolean;
 };
 type Pick = (choice:WritingChoice)=>void;
@@ -179,7 +179,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
       {(current || back || direct) && <button className="writing-back" onClick={()=>direct ? setDirect(false) : current ? setCurrent(undefined) : back?.()}>
         <Icon name="arrow" size={15}/>{current || direct ? "스킬 목록" : "한글 문서"}
       </button>}
-      {compile ? <WeeklyCompilation auth={auth} files={files} open={open} download={download} pick={pick} method={local}/> :
+      {compile ? <WeeklyCompilation backToChat={()=>{chooseMode(false);close();}} auth={auth} files={files} open={open} download={download} pick={pick} method={local}/> :
        current ? <SkillDescription item={current}/> : <>
         <div className="skill-mode-line">
           <div><b>이번 요청</b><p>자동을 선택하면 필요한 작성법만 찾아봅니다.</p></div>

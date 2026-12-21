@@ -16,3 +16,81 @@ export function citedNumbers(answer: string, available = Number.MAX_SAFE_INTEGER
   }
   return numbers;
 }
+
+// Keep the source copy untouched. Strip only supplied trailing citations,
+// never examples in code blocks, inline identifiers or Markdown links.
+export function reportCopy(text:string, available:number) {
+  let fence="";
+  return text.split("\n").map(line=>{
+    const marker=line.trimStart().match(/^`{3,}|^~{3,}/)?.[0];
+    if (marker || fence) {
+      if (marker) fence=!fence ? marker : marker.startsWith(fence) ? "" : fence;
+      return line;
+    }
+    let body=line.trimEnd();
+    if (!available) return body;
+    const suffix=body.match(/[.!?。]$/)?.[0]??"";
+    if (suffix) body=body.slice(0,-1);
+    while (body.endsWith("]")) {
+      const start=body.lastIndexOf("[");
+      if (start<0 || body[start-1]==="\\" || !citedNumbers(body.slice(start),available).size) break;
+      body=body.slice(0,start).trimEnd();
+    }
+    return body+suffix;
+  }).join("\n");
+}
+
+// Preserve the provider record for continuity and approval hashes. Only project
+// machine citation fragments; prose in a foreign language is still user content.
+export function answerView(text:string, available:number) {
+  let broken=false, fence="";
+  const hasReferences=available>0 && citedNumbers(text,available).size>0;
+  const body=text.split("\n").map(line=>{
+    const marker=line.match(/^ {0,3}(\x60{3,}|~{3,})/)?.[1];
+    if (fence || marker) {
+      if (!fence) fence=marker!;
+      else if (marker?.startsWith(fence) && line.trim()===marker) fence="";
+      return line;
+    }
+    if (/^(?: {4}|\t)/.test(line)) return line;
+    // Only a trailing, explicitly self-editing citation note adjacent to
+    // a provider control token. Never discard an ordinary English paragraph.
+    const source=line.replace(/(\uE200(?:cite|filecite)[^\uE201\n]*\uE201)[ \t]+((?:wait\b|oops\b|i (?:need|should|must)\b|need to\b)[^\n]{1,420})$/i,
+      (all,tag,note)=>!line.includes("\x60") && /\b(?:citations?|handles?)\b/i.test(note)
+        && /\b(?:format|correct|fix|replace|use)\b/i.test(note) && !/[가-힣]/.test(note) ? tag : all);
+    const cells=line.includes("|") ? new Set(line.split("|").map(c=>c.trim())) : undefined;
+    const cleaned=source.replace(/(\x60+).*?\1|https?:\/\/\S+|\\.|!?\[[^\]\n]*\]\([^)\n]*\)|\uE200(?:cite|filecite)(?:[^\uE200\uE201\n]*\uE201|(?:\uE202[\w:-]*)*)|【\d+:\d+†[^】\n]*】|(?<![\\!])\[\s*S\d+(?:[\s,，–—-]+S\d+)*\s*(?:\](?!\(|\[(?!S\d))|$)/gu,
+      token=>{
+        if (token.startsWith("\uE200")) {
+          const handles=token.slice(1,-1).split("\uE202").slice(1);
+          if (token.endsWith("\uE201") && handles.length) {
+            const valid=handles.filter(h=>/^S[1-9]\d*$/.test(h) && Number(h.slice(1))<=available);
+            if (valid.length!==handles.length) broken=true;
+            return valid.map(h=>"["+h+"]").join("");
+          }
+        }
+        if (token.includes("](")) return token;
+        if (token.startsWith("[S") || /^\[\s+S/.test(token)) {
+          if (citedNumbers(token,available).size) return token;
+          // Preserve literal inventory IDs and standalone table cell values.
+          if ((!hasReferences && token.endsWith("]")) || cells?.has(token)) return token;
+        } else if (!/^[\uE200【]/.test(token)) return token;
+        broken=true;
+        return "";
+      });
+    if (cleaned===line) return line;
+    return cleaned.replace(/(?:^|\s)\*\*\s*$/,"").trimEnd();
+  }).join("\n");
+  return {body,broken};
+}
+
+// A delivery notice has no place in a document, but a technical discussion
+// of file formats or an ordinary introductory paragraph must survive.
+export function documentBody(text:string) {
+  const lines=text.trim().split(/\r?\n/);
+  const notice=/^(?:(?:현재|이 대화|여기|죄송|직접|요청하신|제가|저는|한글|HWP|\.hwp|파일|지금)[^.!?]{0,80})?(?:\.?hwpx?|한글\s*(?:문서|파일)|파일)[^!?]{0,70}(?:첨부|제공|생성|전송|만들|내려받|다운로드)[^!?]{0,28}(?:없습니다|어렵습니다|못합니다|않습니다)[.。]?(?:\s*(?:아래|대신|다음|본문)[^.]{0,96}[.。:]?)?$/i;
+  if (!notice.test(lines[0].replace(/\*\*|\x60/g,""))) return text;
+  lines.shift();
+  while (lines.length && /^(?:\s*|---|(?:아래|다음|대신).{0,60}(?:입니다|드립니다|같습니다)[.:]?)$/.test(lines[0].trim())) lines.shift();
+  return lines.join("\n").trim();
+}

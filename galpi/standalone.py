@@ -47,7 +47,7 @@ def rotate_access(path):
 
 def create_site():
     from galpi.core.solar import provider
-    from galpi.core.inkling import configured as inkling
+    from galpi.core.inkling import optional as inkling
     from galpi.backend.runtime import Luna
     from .models import LUNA, SOLAR
     from .website import create_site as site

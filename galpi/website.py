@@ -448,7 +448,7 @@ def create_site(*, bindings=None, skills=()):
             from .core import solar
             setattr(module, "solar", solar)
             web_models = importlib.import_module(".web_models", spec.name)
-            from .core.inkling import configured as inkling
+            from .core.inkling import optional as inkling
             work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills)
         else:
             work = private_models(root, bindings, skills=skills)

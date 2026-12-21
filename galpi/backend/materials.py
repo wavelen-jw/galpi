@@ -188,8 +188,8 @@ def _document_parts(body, notes):
     return parts
 
 
-def parsed_blocks(name, data):
-    result = structured(name, data)
+def parsed_blocks(name, data, *, scans=None):
+    result = structured(name, data, scans=scans) if scans else structured(name, data)
     blocks = []
     hangul = Path(name).suffix.lower() in {".hwp", ".hwpx", ".zip"}
     tables = {}
@@ -263,7 +263,8 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
                 return existing
 
     sid = uid("D")
-    result, blocks = parsed_blocks(name, data)
+    scans = ScanBudget(background=True) if reuse_workspace is not None and name.lower().endswith(".pdf") else None
+    result, blocks = parsed_blocks(name, data, scans=scans) if scans else parsed_blocks(name, data)
     # A checked editor export can be a valid document with no extractable text.
     # Keep its bytes and distinguish it from malformed or protected uploads.
     if (allow_empty_hwpx and Path(name).suffix.lower()==".hwpx" and not blocks
@@ -312,6 +313,9 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
             "insert into blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) values(?,?,?,?,?,?,?,?,?)",
             prepared,
         )
+        if scans and (scans.pending or scans.failed):
+            from .scan_jobs import save
+            save(db, sid, scans.pending, scans.failed)
         publish()
     return sid
 

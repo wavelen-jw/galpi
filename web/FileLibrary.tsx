@@ -1,3 +1,5 @@
+import { attachmentNotice } from "./attachmentNotice";
+export { attachmentNotice };
 import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { Doc, FileIndex } from "./chatTypes";
 import {Teams,SharedHits,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
@@ -25,46 +27,9 @@ export function AttachmentFormats() {
       <p><strong>이미지</strong> PNG · JPG · JPEG · WEBP</p>
       <p><strong>ZIP</strong> 위 파일을 폴더째 묶어 첨부할 수 있습니다. 암호 파일과 ZIP 안의 ZIP은 제외됩니다.</p>
       <p>파일당 64 MiB까지, ZIP은 압축 해제 후 24 MiB와 폴더 포함 120개까지 지원합니다.</p>
-      <p>이미지와 글자가 추출되지 않는 PDF 쪽은 한글·영어 문자 인식(OCR)을 사용합니다. 첨부 한 개당 최대 20쪽 또는 이미지 20장이며 ZIP 안에서도 합산합니다. 숫자와 표는 원본을 확인하세요.</p>
+      <p>이미지 파일과 글자가 없거나 큰 스캔 이미지가 포함된 PDF 쪽은 한글·영어 문자 인식(OCR)을 사용합니다. 스캔 PDF는 첫 인식 후 남은 쪽을 순차 처리합니다. ZIP 안에서는 최대 20쪽 또는 이미지 20장까지 합산합니다. 숫자와 표는 원본을 확인하세요.</p>
     </div>
   </details>;
-}
-
-const scanMessages: Record<string,string> = {
-  ocr_grid_fallback: "표 검출기를 사용할 수 없어 선을 기준으로 셀을 추정했습니다.",
-  ocr_cpu_fallback: "GPU를 사용할 수 없어 CPU에서 처리했습니다.",
-  ocr_korean_v5: "한국어 PaddleOCR v5로 인식했습니다. 숫자와 표는 원본을 확인하세요.",
-  ocr_text: "문자 인식(OCR) 결과입니다. 숫자와 표는 원본을 확인하세요.",
-  ocr_empty: "글자를 인식하지 못한 이미지나 빈 쪽이 있습니다.",
-  ocr_limit: "문자 인식 분량이나 처리 시간 한도에 도달했습니다. 파일을 나눠 첨부하세요.",
-  ocr_busy: "문자 인식 요청이 많습니다. 잠시 후 다시 첨부하세요.",
-  ocr_unavailable: "서버에서 문자 인식을 사용할 수 없습니다.",
-  ocr_failed: "문자 인식에 실패한 부분이 있습니다. 더 선명한 원본을 첨부하세요.",
-  archive_members_skipped: "압축 안의 미지원 형식이나 암호 파일은 제외했습니다.",
-  archive_member_failed: "압축 안에 읽지 못한 파일이 있습니다. 개별 첨부해 확인하세요.",
-  archive_member_partial: "압축 안에 일부만 읽은 문서가 있습니다.",
-  archive_limit: "압축 해제 용량이나 항목 수가 한도를 넘었습니다. 나눠 첨부하세요.",
-  invalid_archive_path: "압축 안에 잘못되거나 중복된 경로가 있습니다.",
-  extraction_limit: "추출 한도를 넘었습니다. 나눠 첨부하세요.",
-};
-
-export function attachmentNotice(doc?: Doc) {
-  if (!doc) return "";
-  if (/\.(zip|pdf|png|jpe?g|webp)$/i.test(doc.name)) {
-    const warnings: string[] = JSON.parse(doc.warnings);
-    const info = warnings.filter(w => w !== "ocr_text" || !warnings.includes("ocr_korean_v5")).map(w => scanMessages[w]).filter(Boolean);
-    if (warnings.includes("xlsx_display_cached_v1")) info.push("엑셀은 저장된 수식 결과만 읽으며 차트는 제외됩니다.");
-    return info.join(" ") || (doc.status === "failed" ? "파일을 읽지 못했습니다. 형식과 암호 설정을 확인하세요." : "");
-  }
-  if (/\.(csv|tsv)$/i.test(doc.name) && doc.status !== "extracted") {
-    const reason = doc.warnings.includes("table_encoding") ? "문자 인코딩을 읽지 못했습니다." : "파일 형식과 크기를 확인하세요.";
-    return reason + " UTF-8과 CP949를 지원합니다. 엑셀에서 ‘다른 이름으로 저장 → CSV UTF-8’으로 저장한 뒤 다시 첨부하세요.";
-  }
-  if (!/\.xlsx$/i.test(doc.name)) return "";
-  if (doc.status === "failed") return "엑셀 파일 형식과 크기를 확인한 뒤 다시 첨부하세요.";
-  if (!doc.warnings.includes("xlsx_display_cached_v1")) return "이전 추출본입니다. 셀 표시 형식과 수식 저장값을 읽으려면 원본을 다시 첨부하세요. 차트는 제외됩니다.";
-  return (doc.status === "partial" ? "일부만 읽었습니다. " : "") +
-    "엑셀 수식은 저장된 결과만 읽으며 최신 여부는 확인할 수 없습니다. 일부 표시 형식과 차트는 지원하지 않습니다.";
 }
 
 export function fileStatus(doc: Doc) {
@@ -76,7 +41,7 @@ export function fileStatus(doc: Doc) {
     label: "본문 완료 · 그림 포함", state: "visual",
     detail: "본문과 표는 추출되었습니다. 그림·도형 등은 별도 시각자료이며, 지원되는 그림은 이미지 인식 모델에서 참고합니다.",
   };
-  return {label: statusLabels[doc.status] ?? doc.status, state: doc.status, detail: attachmentNotice(doc) || warnings.join(", ")};
+  return {label: statusLabels[doc.status] ?? doc.status, state: doc.status, detail: attachmentNotice(doc) || (warnings.length?"일부 내용은 원본 파일에서 확인하세요.":"")};
 }
 
 export type LibraryFilters={query:string;latest:boolean;space?:WorkspaceSelection};
@@ -85,6 +50,7 @@ type Props = {
   resumeDraft?:(item:WorkspaceDraft)=>void;
   teams?:TeamClient;
   invites:boolean;
+  picking?:boolean;
   invitations:ReturnType<typeof useInvitationCount>;
   conversationScope:string;
   discover:boolean;
@@ -157,7 +123,7 @@ export function FileLibrary(p: Props) {
   const active = spaces?.find(s=>s.name===selectedSpace);
   const scope = typeof selectedSpace==="string" && selectedSpace!=="" && !active ? undefined : selectedSpace;
   const term=query.trim();
-  const page=useLibraryPages(p.read,paged,scope,term,latest,p.revision,true);
+  const page=useLibraryPages(p.read,paged&&!team,scope,term,latest,p.revision,true);
   const docs=paged?page.docs:p.docs;
   const scoped = scope===undefined ? docs : docs.filter(doc=>fileWorkspace(doc)===scope);
   function total(space?:WorkspaceSelection){
@@ -352,16 +318,16 @@ export function FileLibrary(p: Props) {
           <input type="file" aria-label="업무공간 파일 첨부" ref={filePicker} hidden multiple disabled={!canUpload||scope===null} onChange={e=>{
             const files=Array.from(e.currentTarget.files??[]);e.currentTarget.value="";uploadFiles(files,uploadScope);
           }}/>
-          <button className="primary" disabled={!canUpload||scope===null} onClick={()=>filePicker.current?.click()}><Icon name="plus" size={17}/>파일 첨부</button>
+          <button className="primary" disabled={!canUpload||scope===null} onClick={()=>filePicker.current?.click()}><Icon name="plus" size={17}/>파일 올리기</button>
         </div>
         <AttachmentFormats/>
         {(!!total() || !!term) && <div className="file-filters">
-          <span role="status">{loading ? "검색 중…" : caption+" "+(term?visible.length+(page.more?"+":""):total(scope))+"개"}</span>
+          <span role="status">{p.teams&&paged&&term&&scope===undefined?caption:loading ? "검색 중…" : caption+" "+(term?visible.length+(page.more?"+":""):total(scope))+"개"}</span>
           {paged && term && <label><input type="checkbox" checked={latest} disabled={failed} onChange={e=>setLatest(e.target.checked)}/> 최신 버전만</label>}
         </div>}
       </div>
       {p.teams && paged && term && scope===undefined && <SharedHits key={JSON.stringify([term,latest])}
-        client={p.teams} term={term} latest={latest} open={target=>{clearLink(target);showTeam(true);}}/>}
+        clear={()=>setQuery("")} personal={loading||failed?undefined:visible.length+(page.more?"+":"")} client={p.teams} term={term} latest={latest} open={target=>{clearLink(target);showTeam(true);}}/>}
       {!!progress.length && <p role="status">파일 등록 중 · {progress.filter(i=>i.id||i.error).length}/{progress.length}</p>}
       {failures && <div role="alert" className="workspace-feedback">
         {failures.items.map((item,i)=><p key={i}>{item.file.name} · {item.error}</p>)}
@@ -370,8 +336,8 @@ export function FileLibrary(p: Props) {
       {!term && !loading && !failed && !scoped.length && <div className="files-empty"><Icon name="folder" size={36}/>
         <strong>저장된 파일이 없습니다</strong><span>파일을 끌어 놓거나 첨부하세요.</span></div>}
       {failed && <p role="alert">검색에 실패했습니다. 검색어와 최신 버전 필터는 유지합니다. <button onClick={()=>page.next()}>다시 검색</button></p>}
-      {!!term && !failed && !loading && !scoped.length && <div className="files-empty"><Icon name="search" size={32}/>
-        <strong>{p.teams&&scope===undefined?"일치하는 개인 파일이 없습니다":"일치하는 파일이 없습니다"}</strong><button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
+      {!!term && !(p.teams&&paged&&scope===undefined) && !failed && !loading && !scoped.length && <div className="files-empty"><Icon name="search" size={32}/>
+        <strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} versions={versions}
@@ -385,7 +351,7 @@ export function FileLibrary(p: Props) {
 function quickActions(p: Props, d: Doc) {
   return <>
     {p.open && /\.hwpx?$/i.test(d.name) &&
-      <button className="icon-btn" title="온편집에서 열기" aria-label={"온편집에서 열기"+" · "+d.name+" v"+d.version} disabled={p.blocked || p.web}
+      <button className="icon-btn file-open" title="온편집에서 열기" aria-label={"온편집에서 열기"+" · "+d.name+" v"+d.version} disabled={p.blocked || p.web}
         onClick={()=>{p.remember([d]);p.open?.(d);}}><Icon name="editor"/><span>온편집에서 열기</span></button>}
     <button className="icon-btn" title="원본 다운로드" aria-label={"원본 다운로드"+" · "+d.name+" v"+d.version}
       onClick={()=>p.download(d)}><Icon name="download"/><span>원본 다운로드</span></button>
@@ -454,13 +420,25 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
     Row & {history:Doc[];children?:ReactNode}) {
   // Load index details only when opened.
   const [index,setIndex]=useState<FileIndex>();
+  const [inspecting,setInspecting]=useState(false);
+  useEffect(()=>{
+    if(!inspecting || !index?.scan?.remaining)return;
+    const id=setTimeout(()=>{
+      void p.read("/files/"+d.id+"/index","GET",undefined).then(value=>{
+        const next=value as FileIndex;
+        setIndex(next);
+        if(!next.scan?.remaining)return p.read("/account/library/lookup","POST",{ids:[d.id]}).then(rows=>p.remember(rows as Doc[]));
+      }).catch(()=>setIndex(undefined));
+    },4000);
+    return ()=>clearTimeout(id);
+  },[inspecting,index,d.id,p.read,p.remember]);
   const multiple=(d.editions??history.length)>1;
   const [visited, setVisited] = useState(false);
   const attached = p.selected.includes(d.id);
   const label = attached ? "첨부됨" : "대화에 첨부";
   const {label:status, detail} = fileStatus(d);
   const subtitle = p.paged && !d.approved && !d.pending ? "모델 사용 차단됨" :
-    d.status !== "extracted" ? status : d.pending ? "첨부 시 사용" : d.approved ? "자동 참조" : status;
+    d.status !== "extracted" ? status : d.pending ? "첨부 시 사용" : d.approved ? "AI가 필요할 때 검색 가능" : status;
   return <div className="data-row file-entry">
     <div className="file-line" draggable={canMove} onDragStart={e=>dragStart(e,d)} onDragEnd={dragEnd}>
       <span className="file-kind" aria-hidden="true">
@@ -470,13 +448,11 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
         <div className="file-caption-meta">
           {children}
           {d.final && <span className="version-final">확정본</span>}
-          {multiple && <small>{d.newest===d.id?"최신":(d.position??history.length-history.indexOf(d))+"번째"} · {d.created && new Date(d.created*1000).toLocaleString("ko-KR",{dateStyle:"short",timeStyle:"short"})}</small>}
-          {multiple && d.approved && d.status==="extracted" && p.spaces && d.workspace &&
-            <small>{workspaceTitle(p.spaces,d.workspace)}</small>}
-          {(!multiple || !d.approved || d.status!=="extracted") && <small>{subtitle}{p.spaces && " · "+workspaceTitle(p.spaces,fileWorkspace(d))}</small>}
+          {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && new Date(d.created*1000).toLocaleString("ko-KR",{dateStyle:"short",timeStyle:"short"})}</small>}
+          <small>{p.spaces && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {subtitle}</small>
         </div>
       </div>
-      <div className="file-quick">
+      <div className={p.picking?"file-quick picking":"file-quick"}>
         {quickActions(p,d)}
         <button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={d.name+" · "+label}
           disabled={p.blocked || p.web || attached || (!d.approved && !(p.directChat && d.pending))}
@@ -492,6 +468,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
         event.currentTarget.querySelector("summary")?.focus();
       }
     }} onToggle={e=>{
+      setInspecting(e.currentTarget.open);
       if (e.currentTarget.open) {
         setVisited(true);
         if(p.paged)void p.read("/files/"+d.id+"/index","GET",undefined)
@@ -514,6 +491,13 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           {referenceHint(p,d,index)}
         </small>}
         <small className="warnings">{detail}</small>
+        {!!index?.scan?.remaining && <small role="status">문자 인식 중 · {index.scan.remaining}쪽 남음</small>}
+        {!!index?.scan?.failed && !index.scan.remaining && <div>
+          인식하지 못한 쪽 {index.scan.pages.join(", ")}{index.scan.failed>20?" 외 "+(index.scan.failed-20)+"쪽":""}
+          <button disabled={p.blocked||!d.approved} onClick={()=>void p.manage("/files/"+d.id+"/ocr","POST")
+            .then(()=>p.read("/files/"+d.id+"/index","GET",undefined)).then(v=>setIndex(v as FileIndex))
+            .catch(()=>setIndex(undefined))}>실패한 쪽만 다시 읽기</button>
+        </div>}
         {d.historyToken && d.workspace!==null && <VersionTools doc={d} history={history}
           disabled={p.blocked} allowUpload={!p.web} {...versions}/>}
         {p.spaces && (!d.newest || d.newest===d.id) && <label className="file-workspace-move">업무공간 이동
@@ -523,7 +507,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
             <WorkspaceOptions spaces={p.spaces}/>
           </select></label>}
         <div className="data-actions">
-          {p.share&&<button disabled={p.blocked} onClick={()=>p.share?.(d)}>팀에 공유</button>}
+          {p.share&&<button disabled={p.blocked} onClick={()=>p.share?.(d)}>팀 공간에 복사</button>}
           {p.directChat ? <button disabled={p.blocked} onClick={()=>p.permit(d.id,(!d.approved && !(p.directChat && d.pending)))}>
             {(!d.approved && !(p.directChat && d.pending)) ? "사용 차단 해제" : "대화에서 사용 차단"}
           </button> : <label><input type="checkbox" checked={!!d.approved} disabled={p.blocked}

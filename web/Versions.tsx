@@ -69,6 +69,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
 }
 
 export type Difference={
+  spacing?:{lines:number;before:number;after:number}|null;
   unavailable?:boolean;
   changed:number;
   added:number;
@@ -104,7 +105,7 @@ function name(d:Doc,history:Doc[]){
 }
 
 export function Comparison({history,read}:{history:Doc[]; read:VersionActions["read"]}){
-  const [left,setLeft]=useState(history[1].id);
+  const [left,setLeft]=useState((history.slice(1).find(d=>d.final)??history[1]).id);
   const [right,setRight]=useState(history[0].id);
   const [result,setResult]=useState<Difference>();
   const [error,setError]=useState("");
@@ -135,17 +136,46 @@ export function Comparison({history,read}:{history:Doc[]; read:VersionActions["r
   </div>;
 }
 
+// Keep both originals intact. Highlight a changed span at word boundaries,
+// without interpreting a number as a decision or conflating unrelated amounts.
+function changedText(value:string,other:string){
+  if(!value)return "—";
+  if(!other)return value;
+  const tokens=(text:string)=>text.split(/(\d+(?:[.,]\d+)*(?:명|건|원|개|일|월|년|회|시간|분|%)?|\s+)/u).filter(Boolean);
+  const a=tokens(value), b=tokens(other);
+  let start=0, end=0;
+  const size=Math.min(a.length,b.length);
+  while(start<size&&a[start]===b[start])start++;
+  while(end<size-start&&a[a.length-1-end]===b[b.length-1-end])end++;
+  return <>{a.slice(0,start).join("")}<mark><strong>{a.slice(start,a.length-end).join("")}</strong></mark>{a.slice(a.length-end).join("")}</>;
+}
+
+function differentNumbers({before,after}:Difference["diff"][number]){
+  const numbers=(s:string)=>s.match(/\d+(?:[,.]\d+)*/g)?.join(" ");
+  return !!before && !!after && numbers(before)!==numbers(after);
+}
+
 export function DiffSummary({result}:{result:Difference}){
-  return result.unavailable ? <p>비교할 본문이 없습니다. 원본을 확인하세요.</p> :
-      <>
-        <p><b>{result.diff.length ?
-          "변경 "+result.changed+"줄 · 추가 "+result.added+"줄 · 삭제 "+result.removed+"줄" :
-          "비교한 본문에 차이가 없습니다."}</b></p>
-        <small>{result.partial?"읽을 수 있는 본문 일부만 비교했습니다. ":"추출한 본문 기준입니다. "}
-          그림과 서식은 원본에서 확인하세요.{result.omitted?" 긴 변경 내역은 일부만 표시합니다.":""}</small>
-        {result.diff.map((part,i)=><div className="diff-pair" key={i}>
-          <div className="diff-before"><small>변경 전</small>{part.before||"—"}</div>
-          <div className="diff-after"><small>변경 후</small>{part.after||"—"}</div>
-        </div>)}
-      </>;
+  const [numbersOnly,toggle]=useState(false);
+  if(result.unavailable)return <p>비교할 본문이 없습니다. 원본을 확인하세요.</p>;
+  const changed=result.diff.filter(differentNumbers);
+  const filter=numbersOnly&&changed.length>0;
+  return <>
+    <p><b>{result.diff.length ?
+      "변경 "+result.changed+"줄 · 추가 "+result.added+"줄 · 삭제 "+result.removed+"줄" :
+      result.spacing ? `문단 앞뒤 공백 변경 · ${result.spacing.lines}문단 · ${result.spacing.before}자 → ${result.spacing.after}자` :
+      result.spacing===null ? "추출한 본문은 같지만 공백 차이는 확인하지 못했습니다." :
+      "비교한 본문에 차이가 없습니다."}</b></p>
+    <small>{result.partial?"읽을 수 있는 본문 일부만 비교했습니다. ":"추출한 본문 기준입니다. "}
+      그림과 서식은 원본에서 확인하세요.{result.omitted?" 긴 변경 내역은 일부만 표시합니다.":""}</small>
+    {!!changed.length&&<div className="data-actions">
+      <button aria-pressed={filter} onClick={()=>toggle(!filter)}>
+        {filter?"전체 변경 보기":"숫자가 바뀐 부분만 보기 ("+changed.length+")"}
+      </button>
+    </div>}
+    {(filter?changed:result.diff).map((part,i)=><div className="diff-pair" key={i}>
+      <div className="diff-before"><small>{part.after?"변경 전":"삭제"}</small>{changedText(part.before,part.after)}</div>
+      <div className="diff-after"><small>{part.before?"변경 후":"추가"}</small>{changedText(part.after,part.before)}</div>
+    </div>)}
+  </>;
 }

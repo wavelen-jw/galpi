@@ -3,13 +3,13 @@
 import asyncio
 from functools import partial
 import json
-import re
 import time
 
 from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
 from galpi.core.solar import ProviderProblem
 from galpi.backend.compaction import policy
+from galpi.backend.request_models import restricted_input
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
@@ -159,7 +159,7 @@ class Access(tools.Access):
 
     async def _use(self, name, args):
         self.pending_read = None
-        if self.evidence.attachments_only:
+        if self.evidence.attachments_only and not (name == "writing_method" and self.writing):
             source = args.get("source") if isinstance(args, dict) else None
             if name != "read" or not self.evidence.current_files or not isinstance(source, str):
                 return {"error": "current_attachments_only"}
@@ -308,39 +308,39 @@ def _completed_lookup(items):
     return [*items[:pos], dict(items[pos], content=[part, *items[pos]["content"]])]
 
 
-# An explicit source limit on the live request only. Never inspect documents
-# or earlier messages to set a future turn's scope.
-_ATTACHMENTS_ONLY = re.compile(
-    r"첨부(?:(?:한|된|하신)\s+[가-힣]{1,16}?|(?:한|된|하신)?\s*(?:파일|자료|문서|내용|물)?)\s*만(?:을|으로)?\s*"
-    r"(?!(?:이?\s*아니|이?\s*아닌|으로는|으로도|\w+지\s*(?:말|마|않)))"
-    r"(?:사용|활용|참고|참조|근거|확인|보고|읽|기준|바탕|검토|분석|비교|요약|답|작성|[.!?]|$)"
-    r"|(?:업무\s*공간|자료함)\s*(?:의\s*)?(?:자료|파일|문서)?(?:은|는|을|를)?\s*"
-    r"(?:사용|참조|활용|참고|검색)하지\s*(?:마|말|않)"
-    r"|\buse only (?:the )?(?:current )?(?:attachments|attached files)\b", re.I
-)
-
-
 class Run(engine.Run):
     access: Access
     evidence: Library
     refill = staticmethod(refill)
     fit = staticmethod(fit)
 
+    def current_input_only(self):
+        return restricted_input(self.params)
+
     def __init__(self, *args, skills=()):
         self.native_web = False
         self.writing = None
         self.drafting = False
         self.started_at = time.monotonic()
+        self.context_seconds = 0.0
         self.weekly_excerpts = None
 
         def active_menu(web, personal, collections):
-            self.evidence.attachments_only = bool(_ATTACHMENTS_ONLY.search(self.row["question"]))
+            self.evidence.attachments_only = self.current_input_only()
             if self.evidence.attachments_only:
-                if not json.loads(self.row["attachments"]):
-                    return []
-                reader = tools.available(False, False)[1]
-                reader["description"] = "Read only this message's attached file IDs or passage references." + _UNREAD
-                return [reader]
+                self.evidence.personal = self.evidence.history = False
+                limited = []
+                if json.loads(self.row["attachments"]):
+                    reader = tools.available(False, False)[1]
+                    reader["description"] = "Read only this message's attached file IDs or passage references." + _UNREAD
+                    limited.append(reader)
+                if getattr(self.params,"writing_mode",None)=="auto":
+                    model = features(self.store,self.provider)
+                    self.writing = Lookup(scoped=bool(model and model.scoped_writing))
+                    option = self.writing.offer(None,None,None)
+                    if option:
+                        limited.append(option)
+                return limited
             tracking = getattr(self.store, "auto_memory", True)
             available = menu(web, personal and tracking, collections)
             if getattr(self.store, "common", False) and personal and tracking and not web:
@@ -401,9 +401,12 @@ class Run(engine.Run):
             self.emit = progress
 
     def view(self):
+        start = time.monotonic()
         if self.evidence.attachments_only:
             doc = getattr(self.params, "onedit", None)
-            if self.params.web or self.params.target or (doc and doc.get("mode") not in ("file", "compose")):
+            if (self.params.web or self.params.target or (doc and (
+                    doc.get("mode") not in ("file", "compose")
+                    or (doc.get("writing") and doc["writing"].get("kind") != "builtin")))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
         from .packing import paired_changes
@@ -415,6 +418,7 @@ class Run(engine.Run):
             frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
         if self.writing and not context:
             self.writing.annotate(frames)
+        self.context_seconds += time.monotonic() - start
         return frames
 
     def request_tools(self, items):
@@ -667,6 +671,9 @@ class Run(engine.Run):
 
     def guard(self, db):
         super().guard(db)
+        if getattr(self.store, "common", False):
+            from .file_access import check_run
+            check_run(db, self)
         if (hasattr(self.store, "memory_at_start")
                 and self.store.memory_at_start != memory.revision(db, self.owner)):
             raise PermissionError("memory_changed")
@@ -734,6 +741,8 @@ class Run(engine.Run):
         reading = getattr(self.evidence, "reading", None)
         if reading and self.receipts and (missing := reading.summary()):
             self.receipts[-1]["attachmentGaps"] = missing
+        if self.receipts and getattr(self.store, "editor_origins", None):
+            self.receipts[-1]["documentOrigins"] = sorted(self.store.editor_origins)
         from .shared import inherit_turn
         inherit_turn(db, self)
         memory.commit(self, db)
@@ -742,7 +751,12 @@ class Run(engine.Run):
             enqueue(db, self)
 
     async def finish(self):
+        post_start = time.monotonic()
         if self.receipts:
+            if self.evidence.attachments_only:
+                self.receipts[-1]["currentOnly"] = True
+            self.receipts[-1]["contextSeconds"] = round(self.context_seconds, 3)
+            self.receipts[-1]["toolSeconds"] = round(self.tool_seconds, 3)
             self.receipts[-1]["generationSeconds"] = round(time.monotonic()-self.started_at, 3)
         for receipt in self.receipts:
             if receipt.get("operation") == "policy_format" and receipt.get("result") != "completed":
@@ -796,6 +810,8 @@ class Run(engine.Run):
                 self.answer = result or ""
             else:
                 self.answer = ""
+        if self.receipts:
+            self.receipts[-1]["postSeconds"] = round(time.monotonic()-post_start, 3)
         await super().finish()
 
 

@@ -337,3 +337,54 @@ def test_legacy_sheet_refresh_preserves_block_and_history(browsers):
     mark_old(updated, 1)
     assert add(c, "표.csv", "01,원문") == updated
     assert files(c)[updated]["newest"] == latest
+
+
+def test_decision_and_changed_terms_inside_long_editions(browsers,site):
+    from tests.galpi.test_linked_work import work, decide
+    c=browsers()
+    register(c)
+    luna,solar=site.models
+    intro="\n".join(f"오목천 강변숲 방문 지원 방안 운영 기준 {i}" for i in range(12))
+    original=add(c,"오목천 강변숲.txt",intro+"\n예약 개시 5월 3일 · 정원 30명\n현장 확인")
+    assert edit(c,files(c)[original],"confirm").is_success
+    newer=add(c,"조정안.txt",intro+"\n예약 개시 6월 7일 · 정원 24명\n현장 확인",base=files(c)[original])
+    path=_thread(c,SOLAR)
+    solar.replies=["안내판과 예약 문자 병행"]
+    tid=say(c,path,"solar","오목천 강변숲 방문 지원 방안을 작성해 줘",files=[original])
+    decide(c,SOLAR,path,tid,"예약 문자 병행",reason="야외 안내판만으로는 확인이 늦음")
+    turn=say(c,_thread(c,LUNA),"luna","지난번 오목천 강변숲 방문 지원 방안을 보강해 줘")
+    items=work(luna)
+    assert "야외 안내판만으로는 확인이 늦음" in str(items)
+    sources={r["source"]: r for r in items if r.get("passages")}
+    for key,value in [(original,"5월 3일 · 정원 30명"),(newer,"6월 7일 · 정원 24명")]:
+        assert sources[key]["confirmed_edition"] is (key==original)
+        assert value in str(sources[key]["passages"])
+        changed=next(p for p in sources[key]["passages"] if value in str(p))
+        ref=c.get(LUNA+f"/turns/{turn}/references/{changed['ref'][1:]}")
+        assert ref.is_success and value in ref.text
+    assert c.put(LUNA+"/files/"+original+"/permission",json={"enabled":False}).is_success
+    say(c,_thread(c,LUNA),"luna","지난번 오목천 강변숲 방문 지원 방안을 보강해 줘")
+    assert original not in str(work(luna)) and "정원 30명" not in str(work(luna))
+
+
+def test_two_reports_keep_competing_source_values(browsers, site):
+    from tests.galpi.test_linked_work import work
+
+    c = browsers()
+    register(c)
+    luna, solar = site.models
+    values = {}
+    for department, seats in [("교육팀", 42), ("시설팀", 35)]:
+        headings = "\n".join(f"달맞이 도서관 공개 강좌 {department} 제{i}장" for i in range(7))
+        detail = f"참여 가능 인원 {seats}명"
+        sid = add(c, f"달맞이 도서관 공개 강좌 {department}.txt", headings+"\n"+detail)
+        values[sid] = detail
+        solar.replies = ["이전 검토 의견"]
+        say(c, _thread(c, SOLAR), "solar", "달맞이 도서관 공개 강좌 검토", files=[sid])
+
+    say(c, _thread(c, LUNA), "luna", "지난번 달맞이 도서관 공개 강좌 자료를 종합해 줘")
+    sources = {r["source"]:r for r in work(luna) if r.get("passages")}
+    for sid, detail in values.items():
+        assert detail in str(sources[sid]["passages"])
+        assert sources[sid]["latest_source"] == sid
+        assert not sources[sid].get("confirmed_edition")

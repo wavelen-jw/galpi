@@ -6,6 +6,7 @@ saved revisions remain distinct and can be reopened through their normal refs.
 """
 from collections import defaultdict
 from contextlib import nullcontext
+from difflib import SequenceMatcher
 from itertools import batched, takewhile
 import json
 import re
@@ -95,6 +96,16 @@ def _documents(ev, db, words, vector):
                         query_vector=vector, similarities=similarities, include_structure=True):
             key = b["source"]
             text_score = _score(words, b["body"])
+            # At the minimum proactive score, two short substrings can
+            # accidentally link unrelated jobs (e.g. 회의 in 회의실).
+            # Require whole terms for this weak body-only match. Filenames,
+            # semantic retrieval, short queries and explicit search stay open.
+            if text_score == 4 and len(words) > 2:
+                matched = _matched(words, b["body"])
+                if len(matched) == 2:
+                    tokens = re.findall(r"[^\W_]{2,}", b["body"].casefold())
+                    if not matched.issubset(set(tokens) | {_END.sub(r"\1", t) for t in tokens}):
+                        text_score = 0
             similarity = similarities.get((key, b["n"]), 0)
             scores[key] = max(scores[key], text_score)
             dense[key] = max(dense[key], similarity)
@@ -152,9 +163,16 @@ def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, d
                 best[key, role] = score
                 offsets[key, role] = int(span.partition("-")[0])
                 dense[key] = max(dense[key], score)
+    # A user may have recorded why a specific edition was adopted before
+    # the document was renamed. Only follow an explicit, still-visible link.
+    series_scores = defaultdict(int)
+    for sid, f in files.items():
+        series_scores[f["series"]] = max(series_scores[f["series"]], scores[sid])
     for m in choices:
         if m["source"] in rows:
-            scores[m["source"]] = max(scores[m["source"]], _score(words, m["body"]))
+            applied = files.get(m.get("applied"))
+            linked = series_scores[applied["series"]] if applied else 0
+            scores[m["source"]] = max(scores[m["source"]], _score(words, m["body"]), linked)
     return rows, offsets
 
 
@@ -326,6 +344,61 @@ def _turn(ev, db, key, field, words, width, *, offset=None, quote=None):
     return rec
 
 
+def _edition_samples(confirmed, latest, words, before, after):
+    """Find one changed passage pair, without inferring acceptance."""
+    def identities(rows):
+        return [r[2] or r[1] for r in rows]
+    diff = SequenceMatcher(None, identities(before), identities(after), autojunk=False)
+    choices = []
+    for tag, a, b, c, d in diff.get_opcodes():
+        if tag != "replace":
+            continue
+        for old, new in zip(before[a:b], after[c:d]):
+            if old[1] == new[1]:
+                continue
+            numbers = re.findall(r"\d+",old[1]) != re.findall(r"\d+",new[1])
+            choices.append(((_score(words,old[1]+" "+new[1]),numbers),old[0],new[0]))
+    if not choices:
+        return {}
+    _, left, right = max(choices,key=lambda v:v[0])
+    return {confirmed:left,latest:right}
+
+
+def _comparison_samples(db, words, keys, files, finals, latest):
+    """Read a bounded sample of already authorized candidates, not a full diff."""
+    if len(keys)<2:
+        return {}, {}
+    blocks = {k: db.execute("""SELECT n,substr(body,1,640),vec_digest FROM blocks
+              WHERE source=? ORDER BY n LIMIT 256""",(k,)).fetchall() for k in keys}
+    editions = {}
+    for key in keys:
+        series = files[key]["series"]
+        final = finals.get(series)
+        if final in blocks and final != key and key == latest[series]:
+            editions.update(_edition_samples(final,key,words,blocks[final],blocks[key]))
+
+    # A matching label is a reading hint only. Ambiguous repeated fields,
+    # including sequences of numbered headings, do not identify a pair.
+    fields = defaultdict(dict)
+    for key, rows in blocks.items():
+        if key in editions:
+            continue
+        for n, text, _ in rows:
+            values = tuple(re.findall(r"\d+",text))
+            if not values:
+                continue
+            label = re.sub(r"\d+", "#", " ".join(text.split()))
+            if len(re.findall(r"[^\W\d_]",label))>=4:
+                group = fields[label]
+                group[key] = None if key in group else (n,values)
+    related = {}
+    for label in sorted(fields, key=lambda s: -_score(words,s)):
+        pairs = {k:v for k,v in fields[label].items() if v and k not in related}
+        if len({files[k]["series"] for k in pairs})>1 and len({v[1] for v in pairs.values()})>1:
+            related.update({k:v[0] for k,v in pairs.items()})
+    return editions, related
+
+
 def _files(ev, db, words, rows, selected, files, ranks, hits):
     """Explicit application and latest saved revision are independent signals."""
     applied = {m["applied"] for m in selected if m.get("applied")}
@@ -346,14 +419,18 @@ def _files(ev, db, words, rows, selected, files, ranks, hits):
         primary.append(recent)
         if key != recent and (key in linked or key in ranks):
             older.append(key)
-    for key in dict.fromkeys(primary + older):
-        if key in ev.store.files:
-            continue
+    keys = [k for k in dict.fromkeys(primary + older) if k not in ev.store.files]
+    editions, parallel = _comparison_samples(db,words,keys[:4],files,finals,latest)
+    samples = editions | parallel
+    for key in keys:
         f = files[key]
         rows_for_file = [hit[-1] for hit in sorted(hits[key], key=lambda h: (-h[0], -h[1]))]
         if not rows_for_file and words:
             rows_for_file = ranked(db, ev.owner, " ".join(words), source=key, limit=2,
                                    dense=False, include_structure=True)
+        if key in samples:
+            changed = excerpt(db,key,samples[key],1,model_view=True)
+            rows_for_file = changed + [r for r in rows_for_file if r["n"]!=samples[key]]
         data: dict = dict(source=key, title=f["name"], version=f["version"], linked=key in linked,
                           confirmed_applied=key in applied, latest_available=latest[f["series"] or key] == key,
                           passages=[])
@@ -367,6 +444,10 @@ def _files(ev, db, words, rows, selected, files, ranks, hits):
             passage = model_passage(b, preview=640)
             if limits(passage) > 2400:
                 continue
+            if editions.get(key)==b["n"]:
+                passage["edition_difference"] = "sample"
+            if parallel.get(key)==b["n"]:
+                passage["matching_field"] = "different numbers in separate sources"
             passage["_address"] = (key, b["loc"], f["name"])
             data["passages"].append(passage)
         if data["passages"]:
@@ -417,6 +498,16 @@ def project(ev, db, row, provider, frames):
     files, scores, dense, hits = _documents(ev, db, words, vector)
     rows, offsets = _matches(ev, db, row, frames, words, past, choices, vector, files, scores, dense)
     ranks = _rank(scores, dense, past, previous)
+    # An identical past question can outrank even the file it names, e.g.
+    # when the first attempt was made before that file became available.
+    # Retain a full multi-word filename match within the existing file budget.
+    best = max(scores.values(), default=0)
+    if best >= 6 and len(words) >= 2:
+        for key, file in files.items():
+            if key not in ranks and scores[key] >= 4:
+                stem = re.findall(r"[^\W_]+", file["name"].rsplit(".", 1)[0].casefold())
+                if len(stem) >= 2 and set(stem).issubset(words):
+                    ranks[key] = scores[key] / best
     weaker = _focus(words, ranks, rows, files, hits, previous)
     recent = past and not ranks and not any(len(w) >= 3 for w in words)
     paths = _linked_paths(rows, ranks, {f.source for f in frames}, recent, files)
@@ -528,11 +619,11 @@ def project(ev, db, row, provider, frames):
         for item in (data, *data.get("passages", ())):
             if "_address" in item:
                 source, location, title = item.pop("_address")
-                if source in seq:
-                    title += f" · {seq[source][1]}번째 문답"
+                if source in seq and item.get("at"):
+                    title += " · " + item["at"]
                 item["ref"] = ev.cite(source, location, title)
     return normal + [dict(related_work=result, provenance=(
-        "Prior originals in time order. User corrections and decisions supersede conflicting earlier "
+        "Selected records in time order, not a complete transcript. The last requested drafting basis is not proof of approval. User corrections and decisions supersede conflicting earlier "
         "drafts or file content for that work unless a historical version is requested. "
         "Only confirmed_edition marks a user-confirmed file. A later save alone is not approval. Current request and live editor take precedence. "
         "Keep separate threads distinct unless linked. Compare conflicting dates and numbers by edition "

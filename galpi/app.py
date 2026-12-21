@@ -91,13 +91,19 @@ def build(root, provider, *, skills=()):
                 if existing and name.lower().endswith((".xlsx", ".csv", ".tsv", ".zip", ".pdf", ".jpg", ".jpeg", ".webp", ".png")):
                     old = db.execute("SELECT warnings,status,approved FROM sources WHERE id=?", (existing,)).fetchone()
                     warnings = old["warnings"]
-                    legacy = (any(w in warnings for w in ("formulas_not_evaluated_charts_not_extracted",
+                    if "ocr_pending" not in warnings and old["approved"] and name.lower().endswith(".pdf"):
+                        from .backend.scan_jobs import retry
+                        if retry(db, owner, existing):
+                            return existing
+                    legacy = ("ocr_pending" not in warnings and (any(w in warnings for w in ("formulas_not_evaluated_charts_not_extracted",
                               "pdf_text_only_no_ocr", "ocr_unavailable",
                               "ocr_busy"))
                               or ("archive_members_skipped" in warnings and "zip_members_v2" not in warnings)
                               or (old["status"] == "visual" and "ocr_" not in warnings)
                               or (old["status"] == "failed" and "table_encoding" not in warnings
-                                  and name.lower().endswith((".csv", ".tsv"))))
+                                  and name.lower().endswith((".csv", ".tsv")))
+                              or ("ocr_text" in warnings and "ocr_korean_v5" not in warnings)
+                              or any(w in warnings for w in ("ocr_failed","ocr_limit","ocr_empty"))))
                     # Refresh only the latest allowed edition on an explicit re-upload.
                     # Preserve original citations, blocked files and historical versions.
                     if legacy and old["approved"] and editions.family(db, owner, existing)[0]["id"] == existing:

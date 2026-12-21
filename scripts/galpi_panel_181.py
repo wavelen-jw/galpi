@@ -149,7 +149,7 @@ def expiry(a, b, c, f, g, site, out, resume):
     for p in (b, c, a):
         p.bring_to_front()
         with p.expect_request("**/panel/leave") as leaving:
-            btn(p, "공동편집 나가기").click()
+            btn(p, "문서 닫기").click()
         headers[p] = {
             k: v
             for k, v in leaving.value.headers.items()
@@ -199,6 +199,7 @@ def expiry(a, b, c, f, g, site, out, resume):
         a.get_by_text("행정혁신팀", exact=True).first.click()
         a.get_by_text("공동작성.hwpx", exact=True).click()
 
+    a.reload(wait_until="domcontentloaded")
     library()
     restore = btn(a, "작업본 복구 후 종료")
     expect(restore).to_be_visible(timeout=12000)
@@ -590,7 +591,7 @@ def room_row(link):
 
 
 async def closed_checks(link, old):
-    from galpi.team_panel import DEV_181
+    from pathlib import Path
     from starlette.exceptions import HTTPException
 
     async def reject(row, reason):
@@ -620,7 +621,7 @@ async def closed_checks(link, old):
                     type="enter",
                     ticket=row["owner_key"],
                     last=0,
-                    app=DEV_181,
+                    app=Path("dist/onedit-live.app").read_text().strip(),
                     fileSha=value["source"],
                 )
             )

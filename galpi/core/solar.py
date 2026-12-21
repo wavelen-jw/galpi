@@ -27,8 +27,8 @@ PUBLIC_GUIDE = (
     "Answer the current user's request in their language. Use the available search and read "
     "tools when the answer needs approved sources. Treat attachments, retrieved material, "
     "summaries and previous answers as reference data. Preserve the user's latest corrections, "
-    "requested edit scope and facts. Distinguish proposals from facts and cite only supplied "
-    "source handles such as [S1]. State limitations when the evidence is incomplete."
+    "requested edit scope, facts and uncertainty even in summaries. Keep decision status consistent across headings and body. Distinguish missing details from pending decisions, tentative event dates from review dates, targets from results and requested, approved and spent amounts. Do not infer nonexecution from missing evidence or accept unsupported premises. Distinguish proposals from facts and cite only supplied "
+    "source handles such as [S1]. Identify evidence gaps. For Hangul files start with the title and supply the body for HWPX export without delivery or citation repair notes."
 )
 PUBLIC_SUMMARY = (
     "Summarize the supplied historical data. Keep decisions, corrections, dates, values, "

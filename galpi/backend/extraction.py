@@ -258,6 +258,30 @@ def _office(data, ext, blocks):
         _OFFICE_SLOTS.release()
 
 
+def hwpx_edge_spaces(data):
+    """Keep exact paragraph edges only for on-demand version comparison."""
+    class Edges(_Blocks):
+        def __init__(self):
+            super().__init__()
+            self.edges = []
+
+        def add(self, text, locator, gfm=None):
+            if len(self.edges) >= MAX_BLOCKS:
+                raise ExtractionLimit('extraction_limit')
+            core = text.strip()
+            start = len(text) - len(text.lstrip())
+            self.edges.append((core, text[:start], text[start + len(core):]))
+            super().add(text, locator, gfm)
+
+    blocks = Edges()
+    try:
+        _office(data, 'hwpx', blocks)
+    except (DefusedXmlException, ElementTree.ParseError, ValueError, KeyError, OSError,
+            zipfile.BadZipFile, RuntimeError, zlib.error):
+        return None
+    return blocks.edges
+
+
 def valid_empty_hwpx(data):
     """Recognize the structural parts of a successfully parsed blank HWPX."""
     try:
@@ -797,6 +821,32 @@ def _archive(data, blocks, scans):
                 blocks.items.append(item)
 
 
+def image_pages(data, scans):
+    # Poppler lists pixel dimensions and effective PPI. Ignore tiny logos.
+    try:
+        rows = scans._run("pdfimages", ["-list", "-"], data).splitlines()[2:]
+        pages = set()
+        for line in rows:
+            fields = line.split()
+            if len(fields) < 14 or fields[2] != b"image":
+                continue
+            w, h, x, y = (int(fields[i]) for i in (3, 4, -4, -3))
+            if x > 0 and y > 0 and w * h >= 8 * x * y:
+                pages.add(int(fields[0]))
+        return pages
+    except (ValueError, OSError, subprocess.SubprocessError, TimeoutError):
+        return set()
+
+
+def novel_lines(text, native):
+    existing = "".join(native.split())
+    for i, line in enumerate(text.splitlines(), 1):
+        clean = "".join(line.split())
+        if clean and not any(clean == "".join(s.split()) for s in native.splitlines()) and not (
+                len(clean) >= 8 and clean in existing):
+            yield i, line
+
+
 def _pdf(data, blocks, scans):
     reader, limit = shutil.which('pdftotext'), shutil.which('prlimit')
     if not reader or not limit:
@@ -812,16 +862,28 @@ def _pdf(data, blocks, scans):
         pages = out.read(16_000_001).decode('utf-8').split('\f')
         if pages and not pages[-1].strip() and len(pages) > 1:
             pages.pop()  # pdftotext appends a final form feed.
+        mixed = image_pages(data, scans) if any(s.strip() for s in pages) else set()
+        if len(pages) > 10000:
+            raise ExtractionLimit("pdf_page_limit")
+        started = False
         for page, value in enumerate(pages, 1):
-            if not value.strip():
-                text = scans.read(data, blocks.warnings, page)
-                for i, line in enumerate(text.splitlines(), 1):
-                    blocks.add(line, f'page {page}/OCR {i}')
-                    if line.strip() and i in scans.cells:
-                        blocks.items[-1]['grid_xywh'] = scans.cells[i]
-                continue
             for i, p in enumerate(re.split(r'\n\s*\n', value), 1):
-                blocks.add(p, 'page ' + str(page) + '/p' + str(i))
+                if p.strip():
+                    blocks.add(p, f'page {page}/p' + str(i))
+            if value.strip() and page not in mixed:
+                continue
+            if scans.background and started:
+                scans.pending.append(page)
+                blocks.warnings.add("ocr_pending")
+                continue
+            started = True
+            text = scans.read(data, blocks.warnings, page)
+            if not text:
+                scans.failed.append(page)
+            for i, line in novel_lines(text, value):
+                blocks.add(line, f'page {page}/OCR {i}')
+                if i in scans.cells:
+                    blocks.items[-1]['grid_xywh'] = scans.cells[i]
 
 
 def extract(filename, data, *, scans=None):
@@ -856,7 +918,7 @@ def extract(filename, data, *, scans=None):
             status = 'unsupported'
             blocks.warnings.add('unsupported_format')
         if status == 'extracted' and not blocks.items:
-            status = 'failed'
+            status = 'partial' if 'ocr_pending' in blocks.warnings else 'failed'
             blocks.warnings.add('no_extractable_text')
         elif blocks.warnings - {'preview_incomplete_body_used','hwpx_detected_by_content','ocr_text','ocr_grid_fallback','ocr_korean_v5','ocr_cpu_fallback','xlsx_display_cached_v1'}:
             status = 'partial' if blocks.items else status
