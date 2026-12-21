@@ -1,4 +1,4 @@
-"""Inkling 2 Small on the pinned OpenRouter PrimeIntellect route."""
+"""Inkling 2 Small on a deployment-pinned OpenRouter route."""
 import base64
 import hashlib
 import io
@@ -260,6 +260,11 @@ class Inkling:
         raise ProviderProblem("summary_stream_interrupted")
 
 
+class LegacyInkling(Inkling):
+    profile = Profile(provider="Cloudflare", route="cloudflare")
+    summary_settings = {**Inkling.summary_settings, "route": profile.route}
+
+
 def configured():
     """Server-only optional adapter. No configured accounts means no model."""
     emails = frozenset(address(value) for value in os.getenv("GALPI_INKLING_ACCOUNTS","").split(",") if value.strip())
@@ -274,5 +279,9 @@ def configured():
     if not key:
         logging.getLogger(__name__).warning("Inkling unavailable: server credential missing")
         return ()
-    adapter = Inkling(key)
+    # Keep an existing deployment bound to its original account destination.
+    route = os.getenv("GALPI_INKLING_ROUTE", Profile.route)
+    if route not in (Profile.route, "cloudflare"):
+        raise ValueError("invalid_inkling_route")
+    adapter = LegacyInkling(key) if route == "cloudflare" else Inkling(key)
     return ((Model("inkling","Inkling 2 Small","OpenRouter",adapter.key,accounts=emails),adapter),)

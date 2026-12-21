@@ -17,6 +17,15 @@ def test_configured_account_only(monkeypatch):
     ((spec,adapter),) = configured()
     assert spec.accounts==frozenset({"allowed@example.org"})
     assert spec.matches(adapter.key) and "fictional-key" not in adapter.key
+    monkeypatch.setenv("GALPI_INKLING_ROUTE","cloudflare")
+    ((legacy,client),) = configured()
+    assert legacy.destination != spec.destination
+    assert client.params()["provider"]["only"] == ["cloudflare"]
+    assert client.summary_settings["route"] == "cloudflare"
+    assert adapter.summary_settings["route"] == "primeintellect/fp4"
+    monkeypatch.setenv("GALPI_INKLING_ROUTE","unknown")
+    with pytest.raises(ValueError,match="invalid_inkling_route"):
+        configured()
     monkeypatch.delenv("OPENROUTER_API_KEY")
     assert configured()==()
 

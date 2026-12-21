@@ -274,3 +274,5 @@ python scripts/stage_onedit.py --offline --version 2.0.0
 ### 기존 탭을 유지하는 웹 배포
 
 새 경로에서 빌드할 때 `GALPI_PREVIOUS_DIST`를 신뢰할 수 있는 직전 배포본의 dist 절대 경로로 지정하세요. 이전 탭의 지연 로딩에 필요한 파일명에 해시가 붙은 JS·CSS·SVG를 한 세대 함께 제공합니다. 현재 빌드의 목록은 `galpi-current-assets.json`에 기록합니다. HTML과 온편집 런타임 정보는 새 빌드 기준입니다. 이미 모듈 로딩에 실패한 탭은 작업본을 보존한 뒤 새로고침하세요.
+
+기존 Cloudflare에 등록한 Inkling 계정은 서버에 `GALPI_INKLING_ROUTE=cloudflare`를 명시해 기존 전송 대상을 유지한다. 신규 설치 기본값은 `primeintellect/fp4`다. 기존 계정의 공급자 변경은 별도 이관이 필요하다. 가격 상한은 두 경로에 동일하게 적용한다.
