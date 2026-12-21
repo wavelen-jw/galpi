@@ -1,0 +1,148 @@
+"""Bounded, server-local recognition. No shell, temporary image paths or external API."""
+import atexit
+import json
+from pathlib import Path
+import io
+import os
+import shutil
+import subprocess
+import threading
+import time
+
+from PIL import Image, ImageOps
+
+_slots = threading.BoundedSemaphore(2)
+
+
+_ROOT = Path(__file__).resolve().parents[2]
+_lock = threading.Lock()
+_worker = None
+_retry = 0.0
+
+
+def _stop():
+    global _worker
+    if _worker is not None:
+        _worker.kill()
+        _worker.wait()
+        assert _worker.stdin and _worker.stdout
+        _worker.stdin.close()
+        _worker.stdout.close()
+        _worker = None
+
+
+atexit.register(_stop)
+
+
+def _infer(data, deadline):
+    """One reusable child per web process. Bound both waiting and native inference."""
+    global _worker, _retry
+    if not _lock.acquire(timeout=max(0, min(30, deadline - time.monotonic()))):
+        raise TimeoutError
+    try:
+        if time.monotonic() < _retry:
+            return None
+        if _worker is None:
+            python = Path(os.getenv("GALPI_OCR_PYTHON", _ROOT / ".venv-ocr/bin/python"))
+            weights = Path(os.getenv("GALPI_OCR_MODEL", _ROOT / ".models/ocr/ko.onnx"))
+            if not python.is_file() or not weights.is_file():
+                return None
+            threads = str(max(1, min(4, int(os.getenv("GALPI_OCR_THREADS", "1")))))
+            env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES",
+                   "GALPI_OCR_CPUS", "GALPI_OCR_DEVICE") if k in os.environ}
+            env.update(FLAGS_use_mkldnn="0", FLAGS_use_onednn="0", OMP_NUM_THREADS=threads, OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS=threads)
+            _worker = subprocess.Popen(
+                [str(python), "-I", str(Path(__file__).with_name("ocr_worker.py")), str(weights)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        child = _worker
+        assert child.stdin and child.stdout
+        timer = threading.Timer(max(0, min(35, deadline - time.monotonic())), child.kill)
+        timer.start()
+        try:
+            child.stdin.write(len(data).to_bytes(4, "big"))
+            child.stdin.write(data)
+            child.stdin.flush()
+            return json.loads(child.stdout.readline(4_000_000))
+        finally:
+            timer.cancel()
+    except (OSError, ValueError):
+        _stop()
+        _retry = time.monotonic() + 30
+        return None
+    finally:
+        _lock.release()
+
+
+class ScanBudget:
+    """One budget per upload, also shared by all members of an archive."""
+
+    def __init__(self):
+        self.cells = {}
+        self.left = 20
+        self.deadline = 0.0
+
+    def _run(self, tool, args, data):
+        command, limit = shutil.which(tool), shutil.which("prlimit")
+        if not command or not limit:
+            raise FileNotFoundError
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return subprocess.run(
+            [limit, "--as=805306368", "--cpu=10", "--", command, *args],
+            input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=min(12, remaining), check=True,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+        ).stdout
+
+    def read(self, data, warnings, page=None):
+        self.cells = {}
+        if not self.deadline:
+            self.deadline = time.monotonic() + 180
+        if not self.left or time.monotonic() >= self.deadline:
+            warnings.add("ocr_limit")
+            return ""
+        self.left -= 1
+        if not _slots.acquire(timeout=min(30, max(0, self.deadline - time.monotonic()))):
+            warnings.add("ocr_busy")
+            return ""
+        try:
+            if page is not None:
+                # pdftoppm emits a single bounded grayscale raster on stdout.
+                data = self._run("pdftoppm", ["-f", str(page), "-l", str(page),
+                                 "-singlefile", "-scale-to", "2400", "-gray", "-"], data)
+            else:
+                # Never pass an uploaded path, document or arbitrary byte stream to Tesseract.
+                with Image.open(io.BytesIO(data)) as image:
+                    if image.width * image.height > 24_000_000:
+                        raise ValueError
+                    image = ImageOps.exif_transpose(image)
+                    image.thumbnail((3200, 3200))
+                    out = io.BytesIO()
+                    image.convert("RGBA").save(out, "PNG")
+                    data = out.getvalue()
+            if os.getenv("GALPI_OCR_ENGINE", "paddle") != "tesseract":
+                result = _infer(data, self.deadline)
+                if result and result[1]:
+                    cuda, rows, degraded = result
+                    if degraded:
+                        warnings.add("ocr_grid_fallback")
+                    if os.getenv("GALPI_OCR_DEVICE") == "cuda" and not cuda:
+                        warnings.add("ocr_cpu_fallback")
+                    warnings.update(("ocr_text", "ocr_korean_v5"))
+                    self.cells = {i: box for i, (_, box) in enumerate(rows, 1) if box}
+                    return "\n".join(" ".join(line.splitlines()) for line, _ in rows)
+                warnings.add("ocr_tesseract_fallback")
+            text = self._run("tesseract", ["stdin", "stdout", "-l", "kor+eng", "--psm", "6"],
+                             data).decode("utf-8").strip()
+            warnings.add("ocr_text" if text else "ocr_empty")
+            return text
+        except FileNotFoundError:
+            warnings.add("ocr_unavailable")
+        except (subprocess.TimeoutExpired, TimeoutError):
+            warnings.add("ocr_limit")
+        except (ValueError, OSError, subprocess.CalledProcessError):
+            warnings.add("ocr_failed")
+        finally:
+            _slots.release()
+        return ""

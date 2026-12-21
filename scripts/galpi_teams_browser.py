@@ -25,6 +25,8 @@ from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
+TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+LINK_200 = "94b290f428715f7004a48a9c3f354877dbbe8fefd730a76f0225c8ece467816a"
 FIXTURE = Path(
     os.environ.get(
         "GALPI_LINK_FIXTURE",
@@ -45,6 +47,7 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
+                LINK_200,
                 "a2277ecfe9209bec0bdf1ddfba986fc7c5bc1fd06fc92f4e83a2126b364bbf54",
                 "63536b412cafc8f12bb03a8ca45412e9d873b72e51a95184b8fa553307bcdfdf",
             )
@@ -86,7 +89,11 @@ for await (const line of createInterface({input:process.stdin})){
     dev = (
         KIT.is_dir()
         and public
-        and hashlib.sha256(path.read_bytes()).hexdigest().startswith("a2277ecfe920")
+        and hashlib.sha256(path.read_bytes()).hexdigest()
+        in (
+            LINK_200,
+            "a2277ecfe9209bec0bdf1ddfba986fc7c5bc1fd06fc92f4e83a2126b364bbf54",
+        )
     )
     if dev:
         from galpi_panel_181 import workspace
@@ -137,6 +144,12 @@ for await (const line of createInterface({input:process.stdin})){
         )
         one, two = Recorder(), Recorder()
         one.key, two.key = Luna.key, "comparison/solar-mini-4-5-261203/fixture"
+        if TEST_PG:
+            from galpi.pg_primary import initialize, postgres
+            from uuid import uuid4
+
+            with postgres() as pg:
+                initialize(tmp / "work", pg, "galpi_browser" + uuid4().hex)
         work = private(tmp / "work", one, two)
         config, codes = new_access_codes()
         auth = tmp / "access.json"

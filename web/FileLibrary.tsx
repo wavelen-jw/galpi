@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { Doc, FileIndex } from "./chatTypes";
-import {Teams,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
+import {Teams,SharedHits,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
 import { Icon } from "./ui";
 import { WorkspaceOptions, workspaceTitle, type Space } from "./workspace";
 import { VersionTools, VersionHints, Comparison, type Hint, type VersionActions } from "./Versions";
@@ -15,6 +15,59 @@ const statusLabels: Record<string, string> = {
   failed: "본문 추출 실패",
 };
 
+export function AttachmentFormats() {
+  return <details className="attachment-formats">
+    <summary>지원 파일 형식</summary>
+    <div>
+      <p><strong>문서</strong> HWP · HWPX · DOCX · PPTX · PDF</p>
+      <p><strong>표와 데이터</strong> XLSX · CSV · TSV · JSON</p>
+      <p><strong>텍스트</strong> TXT · MD · MARKDOWN</p>
+      <p><strong>이미지</strong> PNG · JPG · JPEG · WEBP</p>
+      <p><strong>ZIP</strong> 위 파일을 폴더째 묶어 첨부할 수 있습니다. 암호 파일과 ZIP 안의 ZIP은 제외됩니다.</p>
+      <p>파일당 64 MiB까지, ZIP은 압축 해제 후 24 MiB와 폴더 포함 120개까지 지원합니다.</p>
+      <p>이미지와 글자가 추출되지 않는 PDF 쪽은 한글·영어 문자 인식(OCR)을 사용합니다. 첨부 한 개당 최대 20쪽 또는 이미지 20장이며 ZIP 안에서도 합산합니다. 숫자와 표는 원본을 확인하세요.</p>
+    </div>
+  </details>;
+}
+
+const scanMessages: Record<string,string> = {
+  ocr_grid_fallback: "표 검출기를 사용할 수 없어 선을 기준으로 셀을 추정했습니다.",
+  ocr_cpu_fallback: "GPU를 사용할 수 없어 CPU에서 처리했습니다.",
+  ocr_tesseract_fallback: "기본 문자 인식 결과가 없어 Tesseract를 사용했습니다.",
+  ocr_korean_v5: "한국어 PaddleOCR v5로 인식했습니다. 숫자와 표는 원본을 확인하세요.",
+  ocr_text: "문자 인식(OCR) 결과입니다. 숫자와 표는 원본을 확인하세요.",
+  ocr_empty: "글자를 인식하지 못한 이미지나 빈 쪽이 있습니다.",
+  ocr_limit: "문자 인식 분량이나 처리 시간 한도에 도달했습니다. 파일을 나눠 첨부하세요.",
+  ocr_busy: "문자 인식 요청이 많습니다. 잠시 후 다시 첨부하세요.",
+  ocr_unavailable: "서버에서 문자 인식을 사용할 수 없습니다.",
+  ocr_failed: "문자 인식에 실패한 부분이 있습니다. 더 선명한 원본을 첨부하세요.",
+  archive_members_skipped: "압축 안의 미지원 형식이나 암호 파일은 제외했습니다.",
+  archive_member_failed: "압축 안에 읽지 못한 파일이 있습니다. 개별 첨부해 확인하세요.",
+  archive_member_partial: "압축 안에 일부만 읽은 문서가 있습니다.",
+  archive_limit: "압축 해제 용량이나 항목 수가 한도를 넘었습니다. 나눠 첨부하세요.",
+  invalid_archive_path: "압축 안에 잘못되거나 중복된 경로가 있습니다.",
+  extraction_limit: "추출 한도를 넘었습니다. 나눠 첨부하세요.",
+};
+
+export function attachmentNotice(doc?: Doc) {
+  if (!doc) return "";
+  if (/\.(zip|pdf|png|jpe?g|webp)$/i.test(doc.name)) {
+    const warnings: string[] = JSON.parse(doc.warnings);
+    const info = warnings.filter(w => w !== "ocr_text" || !warnings.includes("ocr_korean_v5")).map(w => scanMessages[w]).filter(Boolean);
+    if (warnings.includes("xlsx_display_cached_v1")) info.push("엑셀은 저장된 수식 결과만 읽으며 차트는 제외됩니다.");
+    return info.join(" ") || (doc.status === "failed" ? "파일을 읽지 못했습니다. 형식과 암호 설정을 확인하세요." : "");
+  }
+  if (/\.(csv|tsv)$/i.test(doc.name) && doc.status !== "extracted") {
+    const reason = doc.warnings.includes("table_encoding") ? "문자 인코딩을 읽지 못했습니다." : "파일 형식과 크기를 확인하세요.";
+    return reason + " UTF-8과 CP949를 지원합니다. 엑셀에서 ‘다른 이름으로 저장 → CSV UTF-8’으로 저장한 뒤 다시 첨부하세요.";
+  }
+  if (!/\.xlsx$/i.test(doc.name)) return "";
+  if (doc.status === "failed") return "엑셀 파일 형식과 크기를 확인한 뒤 다시 첨부하세요.";
+  if (!doc.warnings.includes("xlsx_display_cached_v1")) return "이전 추출본입니다. 셀 표시 형식과 수식 저장값을 읽으려면 원본을 다시 첨부하세요. 차트는 제외됩니다.";
+  return (doc.status === "partial" ? "일부만 읽었습니다. " : "") +
+    "엑셀 수식은 저장된 결과만 읽으며 최신 여부는 확인할 수 없습니다. 일부 표시 형식과 차트는 지원하지 않습니다.";
+}
+
 export function fileStatus(doc: Doc) {
   const warnings: string[] = JSON.parse(doc.warnings);
   const visualOnly = doc.status === "partial" && /\.hwpx$/i.test(doc.name)
@@ -24,7 +77,7 @@ export function fileStatus(doc: Doc) {
     label: "본문 완료 · 그림 포함", state: "visual",
     detail: "본문과 표는 추출되었습니다. 그림·도형 등은 별도 시각자료이며, 지원되는 그림은 이미지 인식 모델에서 참고합니다.",
   };
-  return {label: statusLabels[doc.status] ?? doc.status, state: doc.status, detail: warnings.join(", ")};
+  return {label: statusLabels[doc.status] ?? doc.status, state: doc.status, detail: attachmentNotice(doc) || warnings.join(", ")};
 }
 
 export type LibraryFilters={query:string;latest:boolean;space?:WorkspaceSelection};
@@ -239,7 +292,7 @@ export function FileLibrary(p: Props) {
   }
   const {failed,loading}=page;
   const visible=Array.from(histories(scoped).values());
-  const caption = failed ? "검색 실패" : term ? (latest?"최신 버전 검색 결과":"검색 결과") : "문서";
+  const caption = failed ? "검색 실패" : term ? (p.teams&&scope===undefined?"개인 파일 ":"")+(latest?"최신 버전 검색 결과":"검색 결과") : "문서";
 
   function folder(name:WorkspaceSelection,label:string,count:number) {
     const key=name===undefined?"all":name===null?"original":"space:"+name;
@@ -293,7 +346,7 @@ export function FileLibrary(p: Props) {
       </details>}
       <div className="file-toolbar">
         <div className="file-tools">
-          {(!!total() || !!term) && paged && <div className="file-finder"><Icon name="search" size={18}/>
+          {(!!total() || !!term || (p.teams && scope===undefined)) && paged && <div className="file-finder"><Icon name="search" size={18}/>
             <input type="search" aria-label="파일명 또는 본문 검색" placeholder="파일명 또는 본문 검색"
               maxLength={256} value={query} onChange={e=>setQuery(e.currentTarget.value)}/>
           </div>}
@@ -302,11 +355,14 @@ export function FileLibrary(p: Props) {
           }}/>
           <button className="primary" disabled={!canUpload||scope===null} onClick={()=>filePicker.current?.click()}><Icon name="plus" size={17}/>파일 첨부</button>
         </div>
+        <AttachmentFormats/>
         {(!!total() || !!term) && <div className="file-filters">
           <span role="status">{loading ? "검색 중…" : caption+" "+(term?visible.length+(page.more?"+":""):total(scope))+"개"}</span>
           {paged && term && <label><input type="checkbox" checked={latest} disabled={failed} onChange={e=>setLatest(e.target.checked)}/> 최신 버전만</label>}
         </div>}
       </div>
+      {p.teams && paged && term && scope===undefined && <SharedHits key={JSON.stringify([term,latest])}
+        client={p.teams} term={term} latest={latest} open={target=>{clearLink(target);showTeam(true);}}/>}
       {!!progress.length && <p role="status">파일 등록 중 · {progress.filter(i=>i.id||i.error).length}/{progress.length}</p>}
       {failures && <div role="alert" className="workspace-feedback">
         {failures.items.map((item,i)=><p key={i}>{item.file.name} · {item.error}</p>)}
@@ -316,7 +372,7 @@ export function FileLibrary(p: Props) {
         <strong>저장된 파일이 없습니다</strong><span>파일을 끌어 놓거나 첨부하세요.</span></div>}
       {failed && <p role="alert">검색에 실패했습니다. 검색어와 최신 버전 필터는 유지합니다. <button onClick={()=>page.next()}>다시 검색</button></p>}
       {!!term && !failed && !loading && !scoped.length && <div className="files-empty"><Icon name="search" size={32}/>
-        <strong>일치하는 파일이 없습니다</strong>{p.teams&&<span>팀 파일은 공유 업무공간에서 검색하세요.</span>}<button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
+        <strong>{p.teams&&scope===undefined?"일치하는 개인 파일이 없습니다":"일치하는 파일이 없습니다"}</strong><button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} versions={versions}

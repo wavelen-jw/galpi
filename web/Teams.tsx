@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from "react";
 import type {Doc} from "./chatTypes";
 import {Body} from "./messages";
+import {DiffSummary, type Difference} from "./Versions";
 import {Icon} from "./ui";
 import "./teams.css";
 
@@ -403,6 +404,8 @@ function TeamDetail({client,team,link,revision,run,say,fail,back}:DetailProps){
           {detail.versions.map(v=><div key={v.source} className="team-bar team-version">
             <span>v{v.number}{v.source===detail.final?" · 확정":""} · {v.author}<small>{new Date(v.created*1000).toLocaleString("ko-KR")}</small></span>
             <button aria-label={`v${v.number} 본문 보기`} onClick={()=>chooseVersion(v.source)}>본문 보기</button>
+            {v.source!==detail.head && <TeamCompare key={detail.head} client={client}
+              path={path+"/"+v.source+"/compare?base="+detail.head} version={v.number}/>}
             <button aria-label={`v${v.number} 링크 복사`} title="구성원에게만 열리는 저장본 링크" onClick={()=>void run(async()=>{
               await navigator.clipboard.writeText(location.origin+"/#team="+team.id+"."+d.id+"."+v.source);
               say("v"+v.number+" 링크를 복사했습니다. 공간 구성원만 열 수 있습니다.");
@@ -466,4 +469,52 @@ function SavedText({client,path,download,close}:{client:TeamClient;path:string;d
       </div>
     </>:<p>본문을 여는 중입니다.</p>}
   </section>;
+}
+
+type SharedHit=TeamLink & {space:string;name:string;number:number;head:string;final:string|null};
+type Hits={items:SharedHit[];more:boolean};
+export function SharedHits({client,term,latest,open}:{client:TeamClient;term:string;latest:boolean;open:(target:TeamLink)=>void}){
+  const [offset,page]=useState(0);
+  const [result,show]=useState<Hits|null>();
+  useEffect(()=>{
+    let active=true;
+    const timer=setTimeout(()=>request(client,"/search?q="+encodeURIComponent(term)+"&latest="+latest+"&offset="+offset)
+      .then((data:Hits)=>{if(active)show(data);})
+      .catch(()=>{if(active)show(null);}),250);
+    return ()=>{active=false;clearTimeout(timer);};
+  },[client,term,latest,offset]);
+  if(result===null)return <p role="alert">공유 업무공간 검색에 실패했습니다.</p>;
+  if(!result)return <small role="status">공유 업무공간 검색 중…</small>;
+  if(!result.items.length&&!offset)return null;
+  return <section className="team-panel team-card" aria-label="공유 문서 검색 결과">
+    <div className="team-bar"><b>공유 문서 {offset?offset+1+"–":""}{offset+result.items.length}{result.more?"+":""}개</b><small>{latest?"최신본":"최신본과 확정본"}</small></div>
+    {result.items.map(hit=><button className="doc-line" key={hit.source} onClick={()=>open({team:hit.team,doc:hit.doc,source:hit.source})}>
+      <Icon name="file" size={17}/><span>{hit.name}<small>{hit.space} · v{hit.number}
+        {hit.head===hit.source?" · 최신":""}{hit.final===hit.source?" · 확정":""}</small></span>
+    </button>)}
+    {!!offset&&<button onClick={()=>page(offset-12)}>이전 공유 문서</button>}
+    {result.more&&<button onClick={()=>page(offset+12)}>다음 공유 문서</button>}
+  </section>;
+}
+
+function TeamCompare({client,path,version}:{client:TeamClient;path:string;version:number}){
+  const [open,toggle]=useState(false);
+  const [result,show]=useState<Difference>();
+  const comparison=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(result)comparison.current?.scrollIntoView({block:"nearest"});
+  },[result]);
+  const [error,fail]=useState("");
+  useEffect(()=>{
+    if(!open)return;
+    let active=true;
+    request(client,path).then((data:Difference)=>{if(active)show(data);})
+      .catch(e=>{if(active)fail(e.message);});
+    return ()=>{active=false;};
+  },[client,path,open]);
+  return <>
+    <button aria-expanded={open} aria-label={`v${version} ${open?"비교 닫기":"최신본과 비교"}`}
+      onClick={()=>{show(undefined);fail("");toggle(!open);}}>{open?"비교 닫기":"최신본과 비교"}</button>
+    {open&&<div ref={comparison} className="version-diff">{error?<p role="alert">{error}</p>:result?<DiffSummary result={result}/>:<p role="status">비교 중…</p>}</div>}
+  </>;
 }

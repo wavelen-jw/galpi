@@ -1,3 +1,4 @@
+import * as sdk from "onedit-live-sdk";
 import {useHostSave} from "./useHostSave";
 import {useLayoutEffect,useRef} from "react";
 import type {OneditHostClient,State,Proposal,Approval,Capabilities} from "onedit-live-sdk";
@@ -131,7 +132,7 @@ export class SharedEditor {
     this.loaded=true;
     await this.job(async()=>{
       const {origin,phase}=this.target;
-      const sdk=await import("onedit-live-sdk");
+
       if(this.closing)return;
       const {ticket,sessionProof,...info}:Admission=await this.rpc("join",{base:this.version});
       this.joined=true;
@@ -241,7 +242,7 @@ export class SharedEditor {
     if(!this.pin||this.invalid||!this.matches(this.pin,state))throw Error("STALE_DOCUMENT");
     const {snapshot,read}=this.pin;
     const adjacent=read.context&&{before:read.context.before,after:read.context.after};
-    return {mode:"edit" as const,panel:this.sessionId,snapshot,text:read.text,transfer:true as const,adjacent};
+    return {mode:this.pin.mode,panel:this.sessionId,snapshot,text:read.text,transfer:true as const,adjacent};
   }
   async propose(pin:Pin,turn:string,replacement:string){
     if(!this.client||pin!==this.pin)return;
@@ -394,13 +395,13 @@ export function TeamPanel({editor:e,bar,visible,busy,hide,focus,leave}:{
         <button className="mobile-back" onClick={hide}><Icon name="chat"/>대화</button>
         <span aria-live="polite" title={others}>{e.live?.role==="viewer"?"읽기 전용 · ":""}{text}
           {!e.error && e.versionStatus && <> · {e.versionStatus}</>}
-          {e.selectionHint&&<small> · 수정할 글을 먼저 선택한 뒤 ‘선택 수정’을 누르세요.</small>}
+          {e.selectionHint&&<small> · 질문하거나 수정할 글을 먼저 선택한 뒤 ‘질문·수정’을 누르세요.</small>}
           {!!others&&!e.error&&!e.selectionHint&&<small> · {others}</small>}</span>
         {!e.ended&&((e.unknown||e.previousOperation)?<>
           <button onClick={()=>void (e.canFinalize?e.settle(false):e.resolve())} disabled={locked}>결과 확인</button>
           {e.canFinalize&&<button onClick={()=>void e.settle(true)} disabled={locked}>미반영 요청 취소</button>}</>:
         e.canEdit&&<button className="use-selection" onPointerDown={ev=>ev.preventDefault()}
-           onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}>선택 수정</button>)}
+           onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}>질문·수정</button>)}
         {!e.ended&&e.canSave&&<button className="primary" disabled={saveDisabled} onClick={save}>버전 저장</button>}
         <button className="icon-btn" aria-label="공동편집 나가기" title="나만 나가기 · 다른 참여자는 계속 편집할 수 있습니다" disabled={locked||(!e.ended&&!!e.live?.pending)} onClick={leave}><Icon name="cross"/></button>
       </footer>

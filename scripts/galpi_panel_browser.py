@@ -50,10 +50,10 @@ def verify(a, b, c, site, out):
     c.get_by_label("공유 업무공간 새로고침").click()
     h = enter(c, True)
     print("reviewer connected")
-    assert not btn(c, "선택 수정").count() and not btn(c, "버전 저장").count()
+    assert not btn(c, "질문·수정").count() and not btn(c, "버전 저장").count()
     title(a, f)
     if site.team_link.phase >= 2:
-        btn(a, "선택 수정").click()
+        btn(a, "질문·수정").click()
         expect(a.locator(".shared-pane footer")).to_contain_text("먼저 선택")
         title(a, f)
     a.keyboard.type("Alpha", delay=28)
@@ -114,7 +114,12 @@ def verify(a, b, c, site, out):
     btn(a, "공유 업무공간").click()
     a.get_by_text("행정혁신팀", exact=True).first.click()
     a.get_by_role("button", name="구성원", exact=False).click()
-    a.get_by_label("이강민 권한").select_option("read")
+    if "--remove-editor" in sys.argv:
+        member = a.locator(".team-member").filter(has_text="이강민")
+        btn(member, "내보내기").click()
+        expect(member).to_have_count(0)
+    else:
+        a.get_by_label("이강민 권한").select_option("read")
     expect(b.locator(".shared-pane footer")).to_contain_text("권한 변경", timeout=8500)
     expect(btn(b, "버전 저장")).to_have_count(0)
     expect(b.locator(".shared-pane iframe")).to_have_count(0)
@@ -147,7 +152,7 @@ def changes(a, b, c, f, g, h, site, out):
             title(a, f)
         for _ in original:
             a.keyboard.press("Shift+ArrowRight")
-        btn(a, "선택 수정").click()
+        btn(a, "질문·수정").click()
         try:
             expect(a.locator(".doc-selection p")).to_have_text(original, timeout=4500)
             recorder.replies.append(result)
@@ -533,7 +538,7 @@ def rich(a, b, c, f, g, h, site, out):
         a.keyboard.press("Home")
         for _ in original:
             a.keyboard.press("Shift+ArrowRight")
-        btn(a, "선택 수정").click()
+        btn(a, "질문·수정").click()
         expect(a.locator(".doc-selection p")).to_have_text(original)
         assert a.locator(".doc-selection p").inner_text().strip() == original
 
@@ -588,6 +593,19 @@ def rich(a, b, c, f, g, h, site, out):
         page.click(position={"x": box["width"] * x, "y": box["height"] * y})
 
     try:
+        point(0.27, 0.204)
+        select("지원대상")
+        a.locator(".doc-selection").get_by_role("button", name="질문").click()
+        recorder.replies.append("대상자 자격에 관한 문구입니다.")
+        chat = a.get_by_label("메시지", exact=True)
+        chat.fill("선택한 항목은 무슨 뜻인가요?")
+        chat.press("Enter")
+        expect(a.get_by_text("대상자 자격에 관한 문구입니다.", exact=True)).to_be_visible(timeout=15000)
+        expect(a.locator(".doc-selection")).to_have_count(0)
+        assert not sent and not a.locator(".team-change").count()
+        payload = json.dumps(recorder.inputs[-1], ensure_ascii=False)
+        assert "지원대상" in payload and "targetId" not in payload
+        print("PASS shared selection question without proposal or apply")
         point(0.27, 0.204)
         select("지원대상")
         title(b, g)
@@ -803,6 +821,25 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     expect(a.get_by_text("저장본 v4", exact=False).first).to_be_visible()
     assert download(4, False) == prior
     a.screenshot(path=out / "restored.png")
+    a.get_by_text("내 파일 전체", exact=True).first.click()
+    a.get_by_label("파일명 또는 본문 검색", exact=True).fill("공동작성")
+    hit = a.get_by_label("공유 문서 검색 결과").locator("button").first
+    expect(hit).to_contain_text("v4")
+    expect(a.locator(".file-filters")).to_contain_text("개인 파일")
+    expect(a.get_by_label("공유 문서 검색 결과")).to_contain_text("공유 문서 1개")
+    a.screenshot(path=out / "found.png")
+    hit.click()
+    btn(a, "v3 최신본과 비교").press("Enter")
+    close_compare = btn(a, "v3 비교 닫기")
+    expect(close_compare).to_have_attribute("aria-expanded", "true")
+    close_compare.press("Space")
+    expect(btn(a, "v3 최신본과 비교")).to_have_attribute("aria-expanded", "false")
+    btn(a, "v3 최신본과 비교").click()
+    expect(a.locator(".diff-before").first).to_contain_text("NYQGamma")
+    expect(a.locator(".diff-after").first).to_contain_text("YQGamma")
+    expect(a.locator(".diff-before").first).to_be_in_viewport()
+    a.screenshot(path=out / "compared.png")
+    print("PASS shared library search, reopen v4 and compare v3")
     btn(a, "v2 본문 보기").click()
     target = a.get_by_label("의견 대상 버전")
     version = target.input_value()

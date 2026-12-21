@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from galpi.backend.store import digest
@@ -95,7 +95,7 @@ class Config:
         stamp = Path('dist/onedit.json').read_bytes()
         info = json.loads(stamp)
         version = info['version']
-        if not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
+        if version != "2.0.0" and not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
             raise ValueError("onedit_invalid_version")
         pair = self.kit/'releases'/version
         if pair.resolve() != self.kit.resolve()/'releases'/version or (pair/'release.json').read_bytes() != stamp:
@@ -119,7 +119,7 @@ class Config:
                 f'<meta name="onedit-host-checked-open" content="{self.editor}">'
                 '<meta name="onedit-embed-chrome" content="modern-v1">'
                 '<script defer src="/galpi-frame.js"></script>')
-        if version == '1.8.1':
+        if version in ('1.8.1', '2.0.0'):
             tags += '<meta name="onedit-host-save" content="request-v1">'
         files['/ai/editor/'] = files.pop('/ai/editor/index.html').replace(b'</head>', tags.encode()+b'</head>', 1)
         if tags.encode() not in files['/ai/editor/']:
@@ -178,10 +178,13 @@ if (window !== parent && location.pathname === '/galpi-connect') {
 
 async def body(request, limit):
     buf = bytearray()
-    async for chunk in request.stream():
-        if len(buf)+len(chunk) > limit:
-            raise HTTPException(413, "editor_size")
-        buf.extend(chunk)
+    try:
+        async for chunk in request.stream():
+            if len(buf)+len(chunk) > limit:
+                raise HTTPException(413, "editor_size")
+            buf.extend(chunk)
+    except ClientDisconnect:
+        raise HTTPException(400, "editor_interrupted") from None
     return bytes(buf)
 
 async def payload(request, limit=65_536):

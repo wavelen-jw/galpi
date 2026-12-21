@@ -68,7 +68,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
   </>;
 }
 
-type Difference={
+export type Difference={
   unavailable?:boolean;
   changed:number;
   added:number;
@@ -131,7 +131,12 @@ export function Comparison({history,read}:{history:Doc[]; read:VersionActions["r
       {choose("변경 후",right,left,setRight)}
     </div>
     {error ? <p role="alert">{error}</p> : !result ? <p role="status">비교 중…</p> :
-      result.unavailable ? <p>비교할 본문이 없습니다. 원본을 확인하세요.</p> :
+      <DiffSummary result={result}/>}
+  </div>;
+}
+
+export function DiffSummary({result}:{result:Difference}){
+  return result.unavailable ? <p>비교할 본문이 없습니다. 원본을 확인하세요.</p> :
       <>
         <p><b>{result.diff.length ?
           "변경 "+result.changed+"줄 · 추가 "+result.added+"줄 · 삭제 "+result.removed+"줄" :
@@ -142,6 +147,5 @@ export function Comparison({history,read}:{history:Doc[]; read:VersionActions["r
           <div className="diff-before"><small>변경 전</small>{part.before||"—"}</div>
           <div className="diff-after"><small>변경 후</small>{part.after||"—"}</div>
         </div>)}
-      </>}
-  </div>;
+      </>;
 }

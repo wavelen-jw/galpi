@@ -12,6 +12,7 @@ from threading import Event, Lock
 from collections import deque
 from contextvars import ContextVar
 import os
+import select
 import re
 import json
 from ..pg_primary import VERSION
@@ -361,6 +362,10 @@ class Admission:
                 self.available += 1
 
 
+class StorageUnavailable(ConnectionError):
+    """A failed checkout or connection must not cause a write to be replayed."""
+
+
 class Primary:
     def __init__(self, marker):
         self.marker = marker
@@ -376,7 +381,7 @@ class Primary:
     def connect(self, *, file_lookup=False):
         nested = self.depth.get()
         if not nested and not self.slots.acquire(timeout=10, file_lookup=file_lookup):
-            raise TimeoutError("pg_pool_timeout")
+            raise StorageUnavailable("pg_pool_timeout")
         token = self.depth.set(nested + 1)
         try:
             with self._lease(nested) as session:
@@ -384,7 +389,7 @@ class Primary:
         except import_module("psycopg").OperationalError as error:
             # Let maintenance loops retry on their next tick. A write may have
             # committed already, so never replay an interrupted request here.
-            raise ConnectionError("postgres_unavailable") from error
+            raise StorageUnavailable("postgres_unavailable") from error
         finally:
             self.depth.reset(token)
             if not nested:
@@ -395,7 +400,18 @@ class Primary:
         if self.pid != os.getpid():
             raise RuntimeError("start_pg_store_after_fork")
         try:
-            conn = self.idle.get_nowait()
+            while True:
+                conn = self.idle.get_nowait()
+                # Only check idle sockets with pending data (including server EOF).
+                if not conn.closed:
+                    try:
+                        poller = select.poll()
+                        poller.register(conn, select.POLLIN)
+                        if poller.poll(0):
+                            conn.execute("SELECT 1")
+                        break
+                    except (OSError, import_module("psycopg").OperationalError):
+                        conn.close()
         except Empty:
             conn = postgres()
             conn.autocommit = True

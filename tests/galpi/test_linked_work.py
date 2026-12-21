@@ -201,3 +201,58 @@ def test_cached_semantic_batch_requires_matching_owner_text_and_encoder(store, m
         assert cached() == {records[0]["id"]}
         cfg.key = "qa-2"
         assert not cached() and db.total_changes == before
+
+
+def test_distinct_decision_spans_in_one_long_draft(browsers, site):
+    c = browsers()
+    register(c)
+    luna, solar = site.models
+    chat = _thread(c, SOLAR)
+    first = "신청 창구는 유지"
+    second = "우편 신청 폐지"
+    draft = ("바다뜰 체험교실 운영안\n대상은 읍면동 창구\n" + first + "\n" +
+             "준비 사항 " * 690 + "\n시범 기간에만 적용\n" + second + "\n" + "참고 " * 310)
+    solar.replies = [draft]
+    origin = say(c, chat, "solar", "바다뜰 체험교실 운영안 작성")
+    keep = decide(c, SOLAR, chat, origin, first, reason="대면 안내 유지")
+    omit = decide(c, SOLAR, chat, origin, second, action="exclude", reason="접근성")
+    query = "지난번 바다뜰 체험교실 운영안의 접수 부분을 보강해줘"
+    say(c, _thread(c), "luna", query)
+    data = work(luna)
+    assert {keep, omit} <= {r.get("record") for r in data}
+    choices = {r["record"]: r["confirmed_action"] for r in data if r.get("record") in (keep, omit)}
+    assert "usage" not in choices[keep]
+    assert "제외 명시" in choices[omit]["usage"]
+    spans = [r for r in data if r.get("role") == "assistant_draft" and r["turn"] == origin]
+    excerpts = [s["excerpt"] for s in spans]
+    assert any("읍면동 창구" in e and first in e for e in excerpts)
+    assert any("시범 기간에만 적용" in e and second in e for e in excerpts)
+    for item in spans:
+        a,b = item["range"]
+        assert draft[a:b] == item["excerpt"]
+        if a:
+            assert item["read_before"] == f"{origin}@answer:{max(0,a-900)}-{a}"
+        if b < len(draft):
+            assert item["read_after"] == f"{origin}@answer:{b}-{min(b+900,len(draft))}"
+    assert luna.inputs[-1][-1]["content"][-1]["text"] == query
+
+
+def test_two_independent_corrections_to_same_source(store):
+    from galpi.recall import _chosen
+    from galpi.decisions import SCHEMA
+
+    with store.db() as db:
+        db.executescript(SCHEMA)
+        choices = []
+        for i in range(2):
+            old, new = f"m{i}", f"n{i}"
+            db.execute("INSERT INTO memories(id,owner,source,scope) VALUES(?,?,?,?)",
+                       (old, "reader", "original", ""))
+            db.execute("""INSERT INTO galpi_decisions(memory,root,action,side,quote,reason,ended,reusable)
+                          VALUES(?,?,'adopt','answer','earlier','',3,1)""", (old, old))
+            db.execute("""INSERT INTO galpi_decisions(memory,root,previous,action,side,quote,reason,reusable)
+                          VALUES(?,?,?,'correct','answer','later','',1)""", (new, old, old))
+            choices.append(dict(id=new,source=f"later{i}",decision={"supersedes":old},updated=i))
+        items, refs = _chosen(db,"reader",choices,{"original"})
+        assert {m["id"] for m in items} == {"n0","n1"} == refs["original"]
+        assert _chosen(db,"other",choices,{"original"})[0] == []

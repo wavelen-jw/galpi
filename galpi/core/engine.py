@@ -457,6 +457,9 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
             run.receipts.append(dict(operation="provider_rate_limit",
                                      seconds=round(time.monotonic()-run.started,3),
                                      retryAfter=getattr(exc, "retry_after", None)))
+        elif safe in ("provider_price_limit", "approved_zdr_route_or_capability_unavailable",
+                      "provider_route_or_model_unavailable"):
+            run.receipts.append(dict(operation="provider_error", error=safe))
         run.error = safe if isinstance(safe, str) and safe.isidentifier() and len(safe) < 64 else type(exc).__name__
     finally:
         await run.finish()

@@ -116,7 +116,7 @@ function Message(p: Props) {
   const duration=t.receipts?.find(r=>r.generationSeconds!=null)?.generationSeconds;
   const firstDelta=calls.find(r=>r.first_delta_seconds!=null)?.first_delta_seconds;
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
-  const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason")?.error;
+  const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const references=t.refs.flatMap((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web") ? [
     <button className="ref" key={i} title={r.title + " · " + r.location} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
@@ -182,7 +182,8 @@ function Message(p: Props) {
           </div>)}
         </details>}
         {!p.readOnly && !!context.size && <details className="context-sources">
-          <summary>답변에 제공한 이전 자료 {context.size}건</summary>
+          <summary>모델에 전달한 이전 자료 {new Set(t.refs.filter((_,i)=>context.has(i+1)).map(r=>r.source)).size}개 · {context.size}구간</summary>
+          <small>자동으로 찾은 참고 자료입니다. 답변에서 인용한 내용은 근거 출처에 따로 표시합니다.</small>
           {t.refs.map((r,i)=>context.has(i+1) && <button className="ref" key={i} onClick={()=>p.source(i)}>
             <strong>S{i+1}</strong> · {referenceLabel(r,p.files.get(r.source))}
           </button>)}

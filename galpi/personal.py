@@ -58,6 +58,19 @@ _fields["record"]["description"] = ("For repeat use the S reference of an earlie
 CHOICES = ("adopt", "exclude")
 
 
+EXCLUSION_USE = (
+    "최신 문안에서는 이 항목을 빼고 제외 사실·사유도 덧붙이지 않는다. "
+    "제외 명시·경위 설명·과거 원문 복원 등 현재 사용자 요청이 우선이다."
+)
+
+
+def decision_context(decision):
+    """Keep the original decision readable, including for historical questions."""
+    if decision and decision.get("action") == "exclude":
+        return dict(decision, usage=EXCLUSION_USE)
+    return decision
+
+
 def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=None):
     """Include complete memories only. Search can still reach every eligible original."""
     if memories is None:
@@ -95,6 +108,8 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
                 choice = dict(side=side, related=frame.source)
                 if m.get("decision"):
                     choice["user_choice"] = m["action"]
+                    if m["action"] == "exclude":
+                        choice["usage"] = EXCLUSION_USE
                     if m.get("reason"):
                         choice["reason"] = m["reason"]
                     if m.get("decision", {}).get("supersedes"):
@@ -155,7 +170,7 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
                 data["basis"] = "repeated_user_requests"
                 data["usage"] = "같은 종류의 작업에서 이번 요청에 다른 지정이 없을 때 적용할 작성 선호"
         if m.get("decision"):
-            data["decision"] = m["decision"]
+            data["decision"] = decision_context(m["decision"])
         size = limits(dump(data)) + 32
         if size <= room:
             data["ref"] = evidence.cite(m["id"], "record", m["scope"])

@@ -1,0 +1,3 @@
+cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b  .models/ocr/ko.onnx
+abea237f1e53d3dc3bf7ea1321dfebe78552a6070e567dfc94028b622fd575e8  .models/ocr/inference.json
+357321c2845f0a035e8d118622649685a3cdb89d28b09a64e45a5a3df7a9fedc  .models/ocr/inference.pdiparams

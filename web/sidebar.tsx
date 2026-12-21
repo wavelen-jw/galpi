@@ -167,6 +167,15 @@ const SidebarView = memo(function SidebarView(p: Props) {
   const [menu, popup]=useState<Menu|null>(null);
   const [form, edit]=useState<Form|null>(null);
 
+  const renameOrigin=useRef<string|null>(null);
+  useEffect(()=>{
+    if(form?.type==="rename") renameOrigin.current=form.row.id;
+    if(form || p.blocked || !renameOrigin.current) return;
+    const button=aside.current?.querySelector<HTMLButtonElement>(
+      `[data-anchor="${CSS.escape(renameOrigin.current)}"] .row-more`);
+    renameOrigin.current=null;
+    button?.focus({preventScroll:true});
+  },[form,p.blocked]);
   const [folded, fold]=useState<Set<string>>(new Set());
   const {projects,manual}=p.navigation;
 

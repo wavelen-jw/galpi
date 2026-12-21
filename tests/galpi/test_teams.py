@@ -799,3 +799,30 @@ def test_checkpoint_binding_requires_exact_origin_and_edition():
             with pytest.raises(HTTPException) as exc:
                 Panel.bound(db, "room", stamp | change)
             assert exc.value.status_code == 409
+
+
+def test_joint_library_search_and_diff(browsers):
+    owner, editor, reader, path = group(browsers)
+    old = upload(owner, path, "반딧불이 축제 9월").json()
+    doc = path + "/docs/" + old["doc"]
+    start = dict(doc=old["doc"], base=old["source"])
+    assert owner.post(doc+"/versions", json=dict(base=old["source"], source=old["source"],
+                                                   final=None, action="confirm")).is_success
+    head = upload(editor, path, "반딧불이 축제 10월", start).json()["source"]
+    private = API + "/" + owner.post(API, json={"title":"별도"}).json()["id"]
+    other = upload(owner, private, "반딧불이 축제 비공개").json()
+    search = OTHER + "/search"
+    params = {"q":"반딧불이 축제"}
+    assert reader.get(search, params={"q":""}).json()["items"] == []
+    hits = reader.get(search, params=params).json()["items"]
+    assert {x["source"] for x in hits} == {head,old["source"]}
+    assert all(x["head"] == head and x["final"] == old["source"] for x in hits)
+    assert [x["source"] for x in reader.get(search, params=dict(params,latest=True)).json()["items"]] == [head]
+    url = doc+"/"+old["source"]+"/compare?base="+head
+    assert reader.get(url).json()["diff"] == [dict(before="반딧불이 축제 9월",after="반딧불이 축제 10월")]
+    assert owner.get(url.replace(old["source"],other["source"])).status_code == 404
+    assert reader.get(url.replace(head,old["source"])).status_code == 409
+    grant = reader.get(API).json()[0]["grantId"]
+    assert owner.put(path+"/members/"+grant,json=dict(action="remove")).is_success
+    assert not reader.get(search,params=params).json()["items"]
+    assert reader.get(url).status_code == 404

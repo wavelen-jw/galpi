@@ -16,7 +16,7 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import excerpt, model_passage, ranked
 from galpi.backend.runtime import limits
 from galpi.backend.store import dump
-from .personal import profile
+from .personal import decision_context, profile
 from .recurrence import durable, same_subject
 from .sources import timestamp
 
@@ -308,7 +308,8 @@ def _turn(ev, db, key, field, words, width, *, offset=None, quote=None):
         start, _, _ = max(history.segments(text), key=lambda s: _score(words, text[s[0]:s[1]]))
         part = text[start:start+900].casefold()
         offset = start + min((i for w in words if (i := part.find(w)) >= 0), default=0)
-    begin = max(0, min(len(text)-width, offset - (0 if quote or offset % 900 == 0 else 100)))
+    lead = min(120, max(0, (width-len(quote))//2)) if quote else (0 if offset % 900 == 0 else 100)
+    begin = max(0, min(len(text)-width, offset - lead))
     end = min(len(text), begin+width)
     label = "사용자 원문" if field == "question" else "이전 답변"
     rec: dict = dict(turn=key, at=timestamp(r["created"]), role="user" if field == "question" else "assistant_draft",
@@ -317,6 +318,11 @@ def _turn(ev, db, key, field, words, width, *, offset=None, quote=None):
         rec["applies_to"] = "original_request_only"
     if end-begin < len(r[field]):
         rec.update(range=[begin, end], length=len(r[field]))
+        if text == r[field] and quote:
+            if begin:
+                rec["read_before"] = f"{key}@{field}:{max(0,begin-900)}-{begin}"
+            if end < len(text):
+                rec["read_after"] = f"{key}@{field}:{end}-{min(end+900,len(text))}"
     return rec
 
 
@@ -370,7 +376,7 @@ def _files(ev, db, words, rows, selected, files, ranks, hits):
 def _chosen(db, owner, choices, ids):
     # Corrections can omit all topic words. Follow an existing decision chain
     # only through already visible, non-withdrawn sources and active choices.
-    previous = {}
+    previous = defaultdict(set)
     if ids and any(m.get("decision", {}).get("supersedes") for m in choices):
         for r in db.execute("""
               SELECT current.memory,m.source FROM galpi_decisions current
@@ -379,7 +385,7 @@ def _chosen(db, owner, choices, ids):
               WHERE current.ended IS NULL AND old.withdrawn IS NULL
                 AND old.ended IS NOT NULL AND (m.scope<>'' OR old.reusable)
                 AND m.source IN (SELECT value FROM json_each(?))""", (owner, dump(list(ids)))):
-            previous[r["source"]] = r["memory"]
+            previous[r["source"]].add(r["memory"])
     # An updated status may give only a date. Its verified original still
     # connects the current value to the earlier named task.
     if ids and any(m.get("daily") and m["kind"] in ("role","background","progress") for m in choices):
@@ -388,10 +394,11 @@ def _chosen(db, owner, choices, ids):
               JOIN galpi_daily_memory d ON m.id=d.memory
               WHERE m.owner=? AND m.active AND m.confirmed AND m.kind IN ('role','background','progress')
                 AND b.turn IN (SELECT value FROM json_each(?))""", (owner,dump(list(ids)))):
-            previous.setdefault(turn, mid)
-    chosen = [m for m in choices if m["source"] in ids or m["id"] in previous.values()]
+            previous[turn].add(mid)
+    successors = {mid for group in previous.values() for mid in group}
+    chosen = [m for m in choices if m["source"] in ids or m["id"] in successors]
     chosen.sort(key=lambda m: (not m.get("decision"), -m["updated"]))
-    return chosen, {source: mid for source, mid in previous.items() if any(m["id"] == mid for m in chosen)}
+    return chosen, previous
 
 
 def project(ev, db, row, provider, frames):
@@ -442,7 +449,7 @@ def project(ev, db, row, provider, frames):
     reserved = set()
     for m in selected[:6]:
         if add(dict(record=m["id"], kind=m["kind"], text=m["body"], source=m["source"],
-                    confirmed_action=m.get("decision"), updated=m["updated"],
+                    confirmed_action=decision_context(m.get("decision")), updated=m["updated"],
                     _address=(m["id"], "record", "사용자 결정" if m.get("decision") else "저장한 기억"))):
             reserved.add(m["id"])
     normal = profile(ev, db, row, provider, frames, memories=[m for m in memories if m["id"] not in reserved
@@ -471,7 +478,7 @@ def project(ev, db, row, provider, frames):
         width = min(620, max(160, (room-1100)//5))
         add(_turn(ev, db, key, "question", words, width, offset=offsets.get((key, "question"))))
     saved = [m for m in selected if m["id"] in reserved]
-    approved = {m["source"]: m["quote"] for m in saved if m.get("side") == "answer"}
+    anchors = [m for m in saved if m.get("side") == "answer" and m["source"] in seq]
     for m in saved:
         if m.get("side") == "question" and m.get("action") == "adopt" and m["source"] in rows:
             parent = rows[m["source"]]["parent"]
@@ -482,10 +489,23 @@ def project(ev, db, row, provider, frames):
             break
         if not add(f) and len(f["passages"]) > 1:
             add(dict(f, passages=f["passages"][:1]))
-    for key in dict.fromkeys([*approved, *drafts]):
-        if room > 420 and key in seq:
+    # A turn may contain several independent decisions. Share a window only
+    # when it already contains the selected wording and its context.
+    windows = defaultdict(list)
+    for i, m in enumerate(anchors):
+        key, quote = m["source"], m["quote"]
+        if any(quote in text for text in windows[key]):
+            continue
+        width = min(900, (room//(len(anchors)-i)-300)//4)
+        if width < 80:
+            continue
+        span = _turn(ev, db, key, "answer", words, width, quote=quote)
+        if span and add(span):
+            windows[key].append(span["excerpt"])
+    for key in dict.fromkeys(drafts):
+        if room > 420 and key in seq and key not in windows:
             add(_turn(ev, db, key, "answer", words, min(900, (room-180)//4),
-                      offset=offsets.get((key, "answer")), quote=approved.get(key)))
+                      offset=offsets.get((key, "answer"))))
     if not result:
         return normal
     sent = {r["turn"] for r in result if r.get("role") == "user"}
@@ -499,9 +519,12 @@ def project(ev, db, row, provider, frames):
             data["thread"] = seq[turn][0]
             if data.get("role") == "user" and rows[turn].get("correction"):
                 data["user_marked_correction"] = True
-            if superseded.get(turn) in reserved:
-                mid = superseded[turn]
-                data["superseded_decision_by" if mid in decisions else "superseded_record_by"] = mid
+            # Only reference successors that made the final context budget.
+            updates = reserved.intersection(superseded.get(turn, ()))
+            for tag, group in (("superseded_decision_by", updates & decisions),
+                               ("superseded_record_by", updates - decisions)):
+                if group:
+                    data[tag] = next(iter(group)) if len(group)==1 else sorted(group)
         for item in (data, *data.get("passages", ())):
             if "_address" in item:
                 source, location, title = item.pop("_address")
@@ -513,7 +536,8 @@ def project(ev, db, row, provider, frames):
         "drafts or file content for that work unless a historical version is requested. "
         "Only confirmed_edition marks a user-confirmed file. A later save alone is not approval. Current request and live editor take precedence. "
         "Keep separate threads distinct unless linked. Compare conflicting dates and numbers by edition "
-        "and user corrections. Cite sources, distinguish proposals and flag unresolved differences."))]
+        "and user corrections. For verbatim restoration, return only the requested original unless asked for commentary. "
+        "Otherwise cite sources, distinguish proposals and flag unresolved differences."))]
 
 
 def receipt(item):

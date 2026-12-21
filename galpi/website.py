@@ -23,6 +23,7 @@ from galpi.backend.runtime import Luna
 from . import __version__, shared, web_access as access
 from .institution import Institution
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
+from .backend.postgres import StorageUnavailable
 from .app import build
 from .models import Destinations, LUNA, SOLAR
 from .onedit.assets import Config
@@ -42,6 +43,10 @@ def private_models(root, bindings, *, skills=()):
     from .live import configured
     app = build(root, models, skills=(*skills,*configured(models)))
     models.bind(app.state.store)
+    @app.exception_handler(StorageUnavailable)
+    async def storage_unavailable(_request, _error):
+        return JSONResponse({"detail": "storage_unavailable"}, status_code=503)
+
     app.state.provider_for_owner = models.get
     app.state.turn_models = models
     app.state.retention_days = 90  # Incomplete execution payloads only.
@@ -301,6 +306,8 @@ class Site:
                         inner["galpi.owner"].panel_login = name
                     inner["galpi.session"] = name
                     return await self.work(inner, receive, protect)
+        except StorageUnavailable:
+            response = JSONResponse({"detail": "storage_unavailable"}, status_code=503)
         except AccountError as exc:
             response = JSONResponse({"detail": exc.code}, status_code=exc.status)
         except HTTPException as exc:

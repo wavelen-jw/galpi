@@ -307,3 +307,35 @@ def test_only_outline_level_and_count_reach_instructions(api, title):
 def test_ambiguous_outline_uses_plain_instructions(draft):
     from galpi.writing.profiles import policy_format
     assert policy_format(draft) == POLICY_FORMAT
+
+
+def test_renamed_report_keeps_presentation_across_further_edits(luna):
+    from galpi.onedit.context import REPORT_STYLE
+    from galpi.writing.profiles import SHORTEN
+
+    first = "## 운영안\n\n### 운영 시간\n\n○ 오전 여덟 시 개방"
+    renamed = first.replace("운영안", "시설 운영안")
+    luna.model.replies = ["초안", first, renamed, renamed.replace("여덟 시", "8시")]
+    send(luna, luna.chat, "기획보고서", onedit=selected())
+    for prompt in ("제목만 시설 운영안으로", "시간만 짧게 고쳐줘"):
+        send(luna, luna.chat, prompt, writing_mode="auto")
+        assert SHORTEN in str(luna.model.inputs[-1])
+        receipts = last(luna)["receipts"]
+        assert receipts[-1]["presentation"] == REPORT_STYLE
+        assert all("writingSkill" not in r for r in receipts)
+
+
+def test_old_report_gets_edit_guidance_without_creating_method_proof(luna):
+    from galpi.writing.profiles import POLICY_FOLLOWUP, SHORTEN
+
+    prior = "## 신청 안내\n\n### 접수\n\n○ 오전 중 방문 접수"
+    luna.model.replies = [prior, prior.replace("오전 중", "오전"), "짧은 답", "다른 답"]
+    send(luna, luna.chat, "안내문 작성", writing_mode="auto")
+    send(luna, luna.chat, "줄여줘", writing_mode="auto")
+    assert SHORTEN in str(luna.model.inputs[-1])
+    assert POLICY_FOLLOWUP not in str(luna.model.inputs[-1])
+    assert not any(r.keys() & {"writingSkill", "presentation", "reportMethodSha256"}
+                   for r in last(luna)["receipts"])
+    send(luna, luna.chat, "일반 질문", writing_mode="auto")
+    send(luna, luna.chat, "후속 질문", writing_mode="auto")
+    assert SHORTEN not in str(luna.model.inputs[-1])

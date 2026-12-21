@@ -87,7 +87,22 @@ def build(root, provider, *, skills=()):
                     raise HTTPException(409,"history_scope")
                 return rows
             def reuse(db,h):
-                return editions.identical(db,owner,name,h,scope or "",target(db))
+                existing = editions.identical(db,owner,name,h,scope or "",target(db))
+                if existing and name.lower().endswith((".xlsx", ".csv", ".tsv", ".zip", ".pdf", ".jpg", ".jpeg", ".webp", ".png")):
+                    old = db.execute("SELECT warnings,status,approved FROM sources WHERE id=?", (existing,)).fetchone()
+                    warnings = old["warnings"]
+                    legacy = (any(w in warnings for w in ("formulas_not_evaluated_charts_not_extracted",
+                              "pdf_text_only_no_ocr", "ocr_unavailable",
+                              "ocr_busy"))
+                              or ("archive_members_skipped" in warnings and "zip_members_v2" not in warnings)
+                              or (old["status"] == "visual" and "ocr_" not in warnings)
+                              or (old["status"] == "failed" and "table_encoding" not in warnings
+                                  and name.lower().endswith((".csv", ".tsv"))))
+                    # Refresh only the latest allowed edition on an explicit re-upload.
+                    # Preserve original citations, blocked files and historical versions.
+                    if legacy and old["approved"] and editions.family(db, owner, existing)[0]["id"] == existing:
+                        return None
+                return existing
             options["reuse_lookup"]=reuse
         if account or scope is not None:
             def reserve(db,sid,status):

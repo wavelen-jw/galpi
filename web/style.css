@@ -677,3 +677,10 @@ article+article { margin-top:42px; }
   .diff-pair>div {margin-top:4px}
   .version-list {padding-left:9px;margin-left:5px}
 }
+.sheet-notice { display:block; padding:4px 12px; font-size:12px; line-height:1.5; opacity:.85; overflow-wrap:anywhere; }
+.attachment-formats { font-size:13px; line-height:1.55; color:var(--body); }
+.attachment-formats summary { cursor:pointer; padding:6px 0; color:var(--muted); }
+.attachment-formats > div { max-height:min(34dvh,285px); overflow:auto; padding-right:6px; }
+.attachment-formats p { margin:0 0 7px; overflow-wrap:anywhere; }
+.context-menu .attachment-formats { border-top:1px solid var(--line); margin:4px 10px 0; }
+.context-menu:has(.attachment-formats[open]) { width:min(355px,calc(100vw - 16px)); }

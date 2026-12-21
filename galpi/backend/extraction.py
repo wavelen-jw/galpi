@@ -11,12 +11,15 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
 import zlib
 from pathlib import PurePosixPath
 from xml.etree.ElementTree import TreeBuilder
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
+
+from .ocr import ScanBudget
 
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_XML = 24 * 1024 * 1024
@@ -725,7 +728,76 @@ def _legacy_hwp(data, blocks):
         blocks.warnings.add('hwp_layout_and_styles_unverified')
 
 
-def _pdf(data, blocks):
+_MEMBER_TYPES = {".hwp", ".hwpx", ".docx", ".pptx", ".xlsx", ".pdf", ".csv", ".tsv",
+                 ".json", ".txt", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _archive(data, blocks, scans):
+    # All members go through the normal attachment readers, without a second upload.
+    from .materials import structured
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if len(entries) > 120 or sum(f.file_size for f in entries) > MAX_XML:
+            raise ExtractionLimit('archive_limit')
+        paths = {}
+        for f in entries:
+            name = f.filename.replace('\\', '/')
+            if not f.flag_bits & 0x800 and not name.isascii():
+                try:
+                    name = name.encode('cp437').decode('cp949')
+                except UnicodeError:
+                    pass
+            path = PurePosixPath(name)
+            if (path.is_absolute() or not path.name or '..' in path.parts or path in paths
+                    or len(name) > 512 or re.match(r'^[a-zA-Z]:', name)
+                    or any(ord(c) < 32 for c in name) or stat.S_ISLNK(f.external_attr >> 16)):
+                raise ValueError('invalid_archive_path')
+            paths[path] = f
+
+        expanded = 0
+        start = time.monotonic()
+        for index, (path, entry) in enumerate(paths.items(), 1):
+            if time.monotonic() - start > 190:
+                raise ExtractionLimit("archive_limit")
+            if entry.is_dir():
+                continue
+            if path.suffix.lower() not in _MEMBER_TYPES or entry.flag_bits & 1:
+                blocks.warnings.update(('archive_members_skipped', 'zip_members_v2'))
+                continue
+            try:
+                raw = archive.read(entry)
+                if path.suffix.lower() in {'.hwpx', '.xlsx', '.pptx', '.docx', '.hwp'} and raw.startswith(b'PK'):
+                    with zipfile.ZipFile(io.BytesIO(raw)) as office:
+                        expanded += sum(i.file_size for i in office.infolist())
+                    if expanded > MAX_ARCHIVE:
+                        blocks.warnings.add('archive_limit')
+                        continue
+                result = structured(path.name, raw, scans=scans)
+            except ExtractionBusy:
+                raise
+            except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+                blocks.warnings.add('archive_member_failed')
+                continue
+            if not result['blocks']:
+                blocks.warnings.add('archive_member_failed')
+            elif result['status'] != 'extracted':
+                blocks.warnings.add('archive_member_partial')
+            blocks.warnings.update(w for w in result['warnings'] if w.startswith('ocr_') or w == 'xlsx_display_cached_v1')
+            for item in result['blocks']:
+                if 'cell' in item:
+                    # Several paragraphs may share a single cell metadata object.
+                    cell = item['cell']
+                    item['cell'] = dict(cell, locator=f"zip {index}/" + cell['locator'])
+                blocks.size += max(len(item['text']), len(item.get('gfm', '')))
+                if blocks.size > MAX_CHARS or len(blocks.items) >= MAX_BLOCKS:
+                    raise ExtractionLimit('extraction_limit')
+                item.update(id=f'b{len(blocks.items)+1}', member=str(path),
+                            locator=f"zip {index}/{path}/{item['locator']}")
+                blocks.items.append(item)
+
+
+def _pdf(data, blocks, scans):
     reader, limit = shutil.which('pdftotext'), shutil.which('prlimit')
     if not reader or not limit:
         raise ValueError('pdf_reader_unavailable')
@@ -737,13 +809,22 @@ def _pdf(data, blocks):
         if result.returncode:
             raise ValueError('pdf_conversion_failed')
         out.seek(0)
-        for page, value in enumerate(out.read(16_000_001).decode('utf-8').split('\f'), 1):
+        pages = out.read(16_000_001).decode('utf-8').split('\f')
+        if pages and not pages[-1].strip() and len(pages) > 1:
+            pages.pop()  # pdftotext appends a final form feed.
+        for page, value in enumerate(pages, 1):
+            if not value.strip():
+                text = scans.read(data, blocks.warnings, page)
+                for i, line in enumerate(text.splitlines(), 1):
+                    blocks.add(line, f'page {page}/OCR {i}')
+                    if line.strip() and i in scans.cells:
+                        blocks.items[-1]['grid_xywh'] = scans.cells[i]
+                continue
             for i, p in enumerate(re.split(r'\n\s*\n', value), 1):
                 blocks.add(p, 'page ' + str(page) + '/p' + str(i))
-    blocks.warnings.add('pdf_text_only_no_ocr')
 
 
-def extract(filename, data):
+def extract(filename, data, *, scans=None):
     if not isinstance(data, bytes) or len(data) > MAX_UPLOAD:
         raise ValueError('upload_size_limit')
     if (not isinstance(filename, str) or not filename or len(filename) > 255 or
@@ -768,30 +849,16 @@ def extract(filename, data):
                 _legacy_hwp(data, blocks)
         elif ext == 'zip':
             # Some reference reports are wrapped plain Markdown files.
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                infos = z.infolist()
-                if len(infos)>120 or sum(f.file_size for f in infos)>MAX_XML or len(set(z.namelist()))!=len(infos):
-                    raise ExtractionLimit('archive_limit_or_duplicate_paths')
-                for f in infos:
-                    path = PurePosixPath(f.filename.replace(chr(92), '/'))
-                    if path.is_absolute() or '..' in path.parts:
-                        raise ValueError('invalid_archive_path')
-                    if f.is_dir():
-                        continue
-                    if path.suffix.lower() not in ('.md','.txt','.markdown','.tsv','.csv'):
-                        blocks.warnings.add('archive_members_skipped')
-                        continue
-                    for n,line in enumerate(z.read(f).decode('utf-8-sig').splitlines(), 1):
-                        blocks.add(line, f'{path}/line {n}')
+            _archive(data, blocks, scans or ScanBudget())
         elif ext == 'pdf':
-            _pdf(data, blocks)
+            _pdf(data, blocks, scans or ScanBudget())
         else:
             status = 'unsupported'
             blocks.warnings.add('unsupported_format')
         if status == 'extracted' and not blocks.items:
             status = 'failed'
             blocks.warnings.add('no_extractable_text')
-        elif blocks.warnings - {'preview_incomplete_body_used','hwpx_detected_by_content'}:
+        elif blocks.warnings - {'preview_incomplete_body_used','hwpx_detected_by_content','ocr_text','ocr_grid_fallback','ocr_korean_v5','ocr_cpu_fallback','ocr_tesseract_fallback','xlsx_display_cached_v1'}:
             status = 'partial' if blocks.items else status
     except ExtractionBusy:
         raise

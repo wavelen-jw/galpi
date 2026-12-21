@@ -23,6 +23,9 @@ PINS = ('a052acc8b65842b59773c6d5a3c4c2c396d98a108d7eaf36640102bd7d054ce1',
 PUBLIC = {FLOOR: PINS, '1.8.0': (
     '07d02883a778d6581789b7dbe35da117069ae3197de848219472b2f16962a63a',
     'e00bf691442a375424acabb1dbbec67d36b944dc0dead694baa475e7ebbd0cde',
+), '2.0.0': (
+    '34cca462b5ebe65dd2b848ab4932e7b98a5b537f338af5381d41c878d1d9f078',
+    '87a8cfe3d4c5e618418fe07407e912e955ec0744fe188eadcf5571b9bc8e7bce',
 )}
 ROOT = Path(__file__).resolve().parents[1]/'.onedit'
 MIB = 1024 * 1024
@@ -42,7 +45,7 @@ def require(ok, reason):
 
 
 def number(version):
-    require(re.fullmatch(r'1(?:\.(?:0|[1-9][0-9]{0,7})){2}', version), 'not a stable Onedit 1.x release')
+    require(version == '2.0.0' or re.fullmatch(r'1(?:\.(?:0|[1-9][0-9]{0,7})){2}', version), 'unsupported stable Onedit release')
     result = tuple(map(int, version.split('.')))
     require(result >= (1, 5, 0), 'unsupported release')
     return result
@@ -76,7 +79,7 @@ def download(url, limit):
 def resolve(fetch, pin, local):
     if pin:
         number(pin)
-    if local and pin == '1.8.0':
+    if local and pin in ('1.8.0','2.0.0'):
         names = (f'onedit-ai-host-sdk-{pin}.tgz', RUNTIME)
         def pinned(name, limit):
             data = fetch(f'{DOWNLOAD}/v{pin}/{name}', limit)
@@ -294,7 +297,7 @@ def sync(root=ROOT, *, pin='', offline=False, directory=None, fetch=download):
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory',nargs='?',type=Path,help='offline bootstrap bundle with SHA256SUMS (latest.json also required unless pinned to 1.8.0)')
+    parser.add_argument('directory',nargs='?',type=Path,help='offline bootstrap bundle with SHA256SUMS (latest.json also required unless pinned to 1.8.0 or 2.0.0)')
     parser.add_argument('--version',default=os.getenv('GALPI_ONEDIT_VERSION',''))
     parser.add_argument('--offline',action='store_true',default=os.getenv('GALPI_ONEDIT_OFFLINE')=='1'
                         or os.getenv('npm_config_offline')=='true')

@@ -1,0 +1,221 @@
+"""Native PostgreSQL backups. Only restore administrator-authenticated archives."""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+
+from .backend.objects import object_path
+from .backend.postgres import select_schema
+from .pg_primary import MARKER
+from .pg_transfer import postgres
+from .storage import checksum, destination, manifest, tree
+
+
+def _objects(pg, root, dest=None):
+    for area, query in (
+        ("files", "SELECT DISTINCT hash FROM sources"),
+        ("drafts", "SELECT DISTINCT sha FROM galpi_desk WHERE content IS NOT NULL"),
+    ):
+        if dest:
+            (dest / area).mkdir(mode=0o700)
+        with pg.cursor(name="snapshot_objects") as cursor:
+            for (key,) in cursor.execute(query):
+                path = object_path(root, area, key)
+                if path.is_symlink():
+                    raise ValueError("linked_object")
+                if dest:
+                    path = Path(shutil.copyfile(path, dest / area / key))
+                if checksum(path) != key:
+                    raise ValueError("object_hash_mismatch")
+
+
+def _links(pg, links, quiesced):
+    nodes = {r[0] for r in pg.execute("SELECT DISTINCT node FROM team_routes")}
+    if not links:
+        if nodes or pg.execute("SELECT 1 FROM team_rooms LIMIT 1").fetchone():
+            raise ValueError("missing_link_snapshot")
+        return
+    if not quiesced:
+        raise ValueError("stop_web_workers_and_link")
+    for link in links:
+        if link.is_symlink() or not link.is_dir():
+            raise ValueError("invalid_link_directory")
+        for _ in tree(link):
+            pass
+        token = json.loads((link / "private.json").read_bytes())["token"]
+        nodes.discard(sha256(token.encode()).hexdigest())
+    if nodes:
+        raise ValueError("missing_link_peer")
+
+
+# A restored client must reauthenticate and make a new selection. The
+# confirmed file history is independent of the live room's transient state.
+TRANSIENT = (
+    "editor_transient",
+    "team_live_approvals",
+    "team_panels",
+    "team_entries",
+    "team_connections",
+)
+LIVE = (
+    "team_live_binding",
+    "team_rooms",
+    "team_routes",
+    "team_seats",
+    "team_unconfirmed",
+)
+
+
+def backup(root, dest, links=(), *, quiesced=False, saved_only=False):
+    if saved_only and links:
+        raise ValueError("choose_one_snapshot_mode")
+    marker = json.loads((root / MARKER).read_bytes())
+    with postgres() as pg:
+        pg.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        select_schema(pg, marker)
+        if not saved_only:
+            _links(pg, links, quiesced)
+        files = Path(
+            pg.execute(
+                "SELECT value FROM settings WHERE name='objects.path'"
+            ).fetchone()[0]
+        )
+        ns = marker["schema"]
+        snapshot = pg.execute("SELECT pg_export_snapshot()").fetchone()[0]
+        with destination(dest, root, files, *links) as stage:
+            work = stage / "work"
+            work.mkdir(mode=0o700)
+            for name in (MARKER, ".galpi"):
+                shutil.copyfile(root / name, work / name)
+            # Share the exact DB snapshot with the file enumeration above/below.
+            subprocess.run(
+                [
+                    "pg_dump",
+                    "-w",
+                    "-Fc",
+                    "--schema",
+                    ns,
+                    "--strict-names",
+                    *(
+                        "--exclude-table-data=" + ns + "." + table
+                        for table in TRANSIENT + (LIVE if saved_only else ())
+                    ),
+                    "--snapshot",
+                    snapshot,
+                    "--file",
+                    str(stage / "primary.dump"),
+                ],
+                check=True,
+            )
+            _objects(pg, files, work)
+            for i, link in enumerate(links):
+                shutil.copytree(link, stage / "link" / str(i))
+            (stage / "scope.json").write_text(
+                json.dumps(
+                    {
+                        "scope": "saved" if saved_only else "full",
+                        "link_nodes": len(links),
+                    }
+                )
+            )
+            (stage / "manifest.json").write_text(
+                json.dumps(manifest(stage), sort_keys=True)
+            )
+    return checksum(dest / "manifest.json")
+
+
+def restore(src, dest, expected):
+    receipt = src / "manifest.json"
+    if (
+        receipt.is_symlink()
+        or checksum(receipt) != expected
+        or manifest(src) != json.loads(receipt.read_bytes())
+    ):
+        raise ValueError("snapshot_mismatch")
+    marker = json.loads((src / "work" / MARKER).read_bytes())
+    with postgres() as pg, destination(dest, src) as stage:
+        if pg.execute(
+            "SELECT 1 FROM pg_namespace WHERE nspname=%s", (marker["schema"],)
+        ).fetchone():
+            raise ValueError("restore_requires_unused_schema")
+        shutil.copyfile(src / "scope.json", stage / "scope.json")
+        for name in ("work", "link"):
+            if (src / name).exists():
+                shutil.copytree(src / name, stage / name)
+        if manifest(stage) != {
+            k: v
+            for k, v in json.loads(receipt.read_bytes()).items()
+            if k != "primary.dump"
+        }:
+            raise ValueError("restored_bytes_mismatch")
+        # No clean/overwrite. pg_restore rolls back DDL on conflicts.
+        subprocess.run(
+            [
+                "pg_restore",
+                "-w",
+                "--no-owner",
+                "--no-privileges",
+                "--single-transaction",
+                "--dbname",
+                pg.info.dbname,
+                str(src / "primary.dump"),
+            ],
+            check=True,
+        )
+        select_schema(pg, marker)
+        _objects(pg, stage / "work")
+        pg.execute(
+            "UPDATE settings SET value=%s WHERE name='objects.path'",
+            (str((dest / "work").resolve()),),
+        )
+        pg.execute(
+            "DELETE FROM settings WHERE name LIKE 'work.account-session.%' "
+            "OR name LIKE 'work.session.%' OR name LIKE 'work.browser.%'"
+        )
+        pg.execute("DELETE FROM run_leases")
+        pg.execute("UPDATE turns SET status='interrupted' WHERE status='running'")
+        pg.commit()
+
+
+def main():
+    os.umask(0o077)
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("root", type=Path)
+    modes = cli.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--backup-dir", type=Path)
+    modes.add_argument("--restore-to", type=Path)
+    cli.add_argument("--sha256")
+    cli.add_argument("--link", action="append", type=Path, default=[])
+    cli.add_argument("--quiesced", action="store_true")
+    cli.add_argument(
+        "--saved-only",
+        action="store_true",
+        help="Online backup of persisted data without active Link rooms",
+    )
+    args = cli.parse_args()
+    if args.backup_dir:
+        prefix = "galpi-saved-" if args.saved_only else "galpi-full-"
+        dest = args.backup_dir / datetime.now(timezone.utc).strftime(
+            prefix + "%Y%m%dT%H%M%SZ"
+        )
+        digest = backup(
+            args.root,
+            dest,
+            args.link,
+            quiesced=args.quiesced,
+            saved_only=args.saved_only,
+        )
+        print(dest.name, digest)
+    elif args.sha256 and not (args.saved_only or args.link or args.quiesced):
+        restore(args.root, args.restore_to, args.sha256)
+    else:
+        cli.error("restore requires --sha256")
+
+
+if __name__ == "__main__":
+    main()

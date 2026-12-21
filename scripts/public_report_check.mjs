@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const bundle = await build({entryPoints:['web/publicReport.ts'], platform:'node', format:'esm', bundle:true, write:false});
-const {publicReport, onePageReview, reportFit, reportProblem, reportTitle, reportSource} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {archivedReport, publicReport, onePageReview, reportFit, reportProblem, reportTitle, reportSource} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 function render(answer,available=3) {
   const turn={answer,id:'abc',refs:Array(available).fill({})};
   const copy=publicReport(turn);
@@ -192,3 +192,11 @@ for (const invalid of [{adjusted:false},{resultPercent:160},{resultPercent:129},
 for (const layout of [{overflow:true},{overflow:null},{pageCount:2},{pageFit:undefined}])
   assert.equal(review({},layout).ok,false);
 console.log('PASS public report projection, provenance, table, GFM, length, layout and fit approval checks');
+
+const legacy = {id:"old",status:"completed",answer:plan.replace("○ 자료 보관","○ **(현황)** 자료 보관"),receipts:[{writingMode:"auto"}]};
+assert.equal(archivedReport(legacy).markdown, legacy.answer);
+assert.equal(archivedReport({...legacy,status:"incomplete"}), undefined);
+for (const receipt of [{writingUnavailable:true}, {writingMode:"off"}, {documentMode:"working"}, {writingSkill:{key:"speech"}}, {operation:"policy_format"}])
+  assert.equal(archivedReport({...legacy,receipts:[...legacy.receipts,receipt]}), undefined);
+for (const answer of [plan,doc,legacy.answer+"\n## 부록",legacy.answer+"\n\n---\n\n후기",legacy.answer+"\n~~~"])
+  assert.equal(archivedReport({...legacy,answer}), undefined);

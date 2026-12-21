@@ -318,3 +318,22 @@ def test_title_hints_preserve_year_department_and_subject():
     assert key != _base("2025 기획과 청사계획.txt")
     assert key != _base("2026 예산과 청사계획.txt")
     assert key != _base("2026 기획과 시설계획.txt")
+
+
+def test_legacy_sheet_refresh_preserves_block_and_history(browsers):
+    c = browsers()
+    register(c)
+    def mark_old(sid, allowed):
+        with c.web.db() as db:
+            db.execute("UPDATE sources SET status='failed',warnings='[]',approved=? WHERE id=?", (allowed, sid))
+    first = add(c, "표.csv", "01,원문")
+    mark_old(first, 0)
+    assert add(c, "표.csv", "01,원문") == first
+    mark_old(first, 1)
+    updated = add(c, "표.csv", "01,원문")
+    assert updated != first
+    assert add(c, "표.csv", "01,원문") == updated
+    latest = add(c, "표.csv", "02,정정")
+    mark_old(updated, 1)
+    assert add(c, "표.csv", "01,원문") == updated
+    assert files(c)[updated]["newest"] == latest

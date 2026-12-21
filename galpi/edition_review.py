@@ -152,6 +152,10 @@ def _read_pair(db, owner, sid, request):
     other = request.previous
     if other==sid or other not in rows:
         raise HTTPException(404,"file_unavailable")
+    return read_pair(db, rows, other, sid)
+
+
+def read_pair(db, rows, other, sid):
     if any(rows[k]["status"] not in ("extracted","partial","empty") for k in (other,sid)):
         return None
     before,cut1 = _paragraphs(db,other)
@@ -166,6 +170,10 @@ def compare(store, owner, sid, request):
     with store.db() as db:
         db.execute("BEGIN")
         pair = _read_pair(db, owner, sid, request)
+    return difference(pair)
+
+
+def difference(pair):
     if pair is None:
         return {"unavailable":True}
     before,after,incomplete = pair

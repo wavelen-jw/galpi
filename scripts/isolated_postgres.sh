@@ -12,6 +12,7 @@ cleanup() {
 }
 trap cleanup EXIT
 unset PGSERVICE PGHOSTADDR PGUSER PGOPTIONS PGPORT
+export PATH="$bin:$PATH"
 export PGHOST="$dir" PGDATABASE=postgres GALPI_TEST_PG=1
 "$bin/initdb" -D "$dir/data" -A trust -E UTF8 --no-locale >/dev/null
 "$bin/pg_ctl" -D "$dir/data" -l "$dir/server.log" -o "-c listen_addresses='' -k $dir" -w start

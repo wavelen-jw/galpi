@@ -36,6 +36,7 @@ class Library(Sources):
         self.scope = Scope(self.owner, self.workspace, self.destination.rstrip("/"),
                            self.epoch, self.history, bool(self.personal))
         self.skills = () if getattr(self.store, "thread_only", False) else skills
+        self.attachments_only = False
         self.current_files = ()
         # The citation list inherits S numbers across turns. Track fresh access
         # separately, including reuse of a number by a tool in this turn.

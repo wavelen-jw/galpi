@@ -140,7 +140,7 @@ def test_unsupported_native_pdf_is_explicit(store, monkeypatch):
 
 class Ink(Wire):
     profile = SimpleNamespace(model="thinkingmachines/inkling-2-small", version="dated",
-                              route="cloudflare", platform="OpenRouter")
+                              route="primeintellect/fp4", platform="OpenRouter")
 
     async def stream(self, inputs, tools, final, cap):
         self.last_tools = tools
@@ -149,7 +149,7 @@ class Ink(Wire):
 
 
 def empty(**kwargs):
-    return dict(status="completed", model=Ink.profile.model, provider="Cloudflare",
+    return dict(status="completed", model=Ink.profile.model, provider="PrimeIntellect",
                 finish_reason="stop", output=[],
                 usage=dict(input_tokens=2500, output_tokens=19, total_tokens=2519)) | kwargs
 

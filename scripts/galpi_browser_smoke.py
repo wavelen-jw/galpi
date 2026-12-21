@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
+TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
 for key in tuple(os.environ):
     if key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
         del os.environ[key]
@@ -131,13 +132,18 @@ def run(root, browser):
         CHATNEXT_PREVIEW_ARCHIVE=str(root / "empty.json"),
         CHATNEXT_ARCHIVE_ACCESS_FILE=str(root / "access.json"),
         CHATNEXT_DATA=str(root / "preview"),
-        GALPI_WORK_DB="sqlite",
+        GALPI_WORK_DB="postgres" if TEST_PG else "sqlite",
         GALPI_WORK_DATA=str(root / "work"),
         CHATNEXT_EMBEDDING="lexical",
         GALPI_ONEDIT_HOST_ORIGIN=SITE,
         GALPI_ONEDIT_EDITOR_ORIGIN=EDITOR,
     )
     invite_code = initialize()["invite"]
+    if TEST_PG:
+        from uuid import uuid4
+        from galpi import pg_primary
+        with pg_primary.postgres() as pg:
+            pg_primary.initialize(root / "work", pg, "galpi_smoke" + uuid4().hex)
     luna, solar = Recorder(), Recorder()
     luna.key, solar.key = LUNA.destination, SOLAR.destination + "fixture"
     inkling = Recorder()
@@ -252,6 +258,7 @@ def run(root, browser):
         p.locator("#signup-code").fill(invite_code)
         btn(p, "가입하고 비밀번호 받기").click()
         expect(p.locator("#account-name:invalid")).to_have_count(1)
+        assert "이름" in p.locator("#account-name").evaluate("el=>el.validationMessage")
         p.get_by_label("이름", exact=True).fill(name)
         btn(p, "가입하고 비밀번호 받기").click()
         password = p.locator("#issued-password").input_value()
@@ -372,12 +379,24 @@ def run(root, browser):
         expect(p.locator("article .applied-writing")).to_have_count(0)
         expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
         bridge = site.work.state.onedit
-        active = next(s for s in bridge.sessions.values() if s.active and s.active.get("turn"))
+        def active_session():
+            if bridge.distributed:
+                from galpi.onedit import transient
+                import json
+                with bridge.store.db() as db:
+                    for raw, in db.execute("SELECT data FROM editor_transient ORDER BY expires DESC"):
+                        if (json.loads(raw)["session"]["active"] or {}).get("turn"):
+                            return transient.decode(bridge,db,raw)
+                raise AssertionError("No distributed working copy")
+            return next(s for s in bridge.sessions.values() if s.active and s.active.get("turn"))
+
+        active = active_session()
         active_id = active.sid
         bridge.suspend()
         bridge.sessions.clear()
         bridge.resume(site.models)
-        assert active_id in bridge.sessions and bridge.sessions[active_id] is not active
+        restored = active_session()
+        assert active_id == restored.sid and restored is not active
         btn(p,"작업본과 대화").click()
         expect(p.locator(".doc-selection strong")).to_contain_text("작업본 연결")
         btn(p,"문서 연결 해제").click()
@@ -453,7 +472,7 @@ def run(root, browser):
         library.get_by_role("searchbox").fill("hwpx")
         latest = library.get_by_role("checkbox", name="최신 버전만")
         latest.check()
-        expect(library.get_by_role("status")).to_contain_text("최신 버전 검색 결과")
+        expect(library.locator(".file-filters").get_by_role("status")).to_contain_text("최신 버전 검색 결과")
         expect(library.locator(".file-line").first).to_be_visible()
         latest.uncheck()
         library.get_by_role("searchbox").fill("missing-test-528")
@@ -485,6 +504,11 @@ def run(root, browser):
         row.locator(".row-pin").click()
         expect(row).to_have_attribute("data-group","pinned")
         row.hover()
+        more = row.locator(".row-more")
+        more.press("Enter")
+        btn(p,"이름 변경").click()
+        p.get_by_label("대화 이름",exact=True).press("Escape")
+        expect(more).to_be_focused()
         expect(row.locator(".chat-row small")).to_have_count(0)
         row.locator(".row-more").click()
         expect(p.locator(".context-menu > .last-message:last-child time")).to_be_visible()
@@ -678,8 +702,12 @@ def run(root, browser):
         # An unclean stop or an expired connection still has a verified draft.
         # Exercise the same old iframe, then reopen the stored copy explicitly.
         p.set_viewport_size({"width":390,"height":900})
-        lost = next(s for s in bridge.sessions.values() if s.active and s.active.get("turn"))
-        bridge.sessions.pop(lost.sid)
+        lost = active_session()
+        if bridge.distributed:
+            with bridge.store.db() as db:
+                db.execute("DELETE FROM editor_transient WHERE sid=?", (lost.sid,))
+        else:
+            bridge.sessions.pop(lost.sid)
         btn(p,"작업본과 대화").click()
         expect(p.locator(".editor-status")).to_contain_text("편집 연결이 종료됐습니다")
         btn(p,"대화로 돌아가기").click()
@@ -699,7 +727,7 @@ def run(root, browser):
         assert not issues, issues
         print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
         expect(combo.locator('option[value="inkling"]')).to_contain_text("복잡한 작업")
-        expect(combo.locator('option[value="solar"]')).to_contain_text("빠른 작업")
+        expect(combo.locator('option[value="solar"]')).to_contain_text("간결한 답변")
         combo.select_option("inkling")
         expect(combo).to_have_value("inkling")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)

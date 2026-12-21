@@ -10,7 +10,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .web_access import identify
-from . import shared
+from . import edition_review, shared
 from .backend.extraction import MAX_UPLOAD
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
@@ -323,6 +323,31 @@ def install(app, routes):
             await asyncio.gather(*(link.revoke(row) for row in revoked))
         return {}
 
+    @routes.get("/teams/search")
+    def search(user: Annotated[str, user_auth], q: str, latest: bool = False, offset: int = 0):
+        """Discovery in the library only. Never copy shared bodies into personal recall."""
+        require(len(q) <= 256 and offset >= 0, 422)
+        matches = []
+        with store.db() as db:
+            db.execute("BEGIN")
+            if q.strip():
+                for team, in db.execute(
+                    "SELECT team FROM team_members WHERE account=? AND joined=1", (user,)
+                ).fetchall():
+                    matches.extend(shared._matching_files(db, "@team-" + team, q) or ())
+            if not matches:
+                return dict(items=[], more=False)
+            rows = db.execute(
+                """SELECT d.team,t.title AS space,d.id AS doc,d.name,d.head,d.final,v.source,v.number
+                   FROM team_members m JOIN teams t ON t.id=m.team JOIN team_docs d ON d.team=t.id
+                   JOIN team_versions v ON v.doc=d.id JOIN sources s ON s.id=v.source
+                   WHERE m.account=? AND m.joined=1 AND v.source IN (SELECT value FROM json_each(?))
+                   AND (v.source=d.head OR (?=0 AND v.source=d.final))
+                   ORDER BY s.created DESC,d.id,v.number DESC LIMIT 13 OFFSET ?""",
+                (user, json.dumps(matches), int(latest), offset),
+            ).fetchall()
+            return dict(items=[dict(r) for r in rows[:12]], more=len(rows)>12)
+
     @routes.get("/teams/{team}")
     def library(
         team: str,
@@ -413,7 +438,7 @@ def install(app, routes):
             and not any(ord(ch) < 32 or ch in '<>:"/\\|?*' for ch in stem),
             422,
         )
-        # Exact empty useBlank() export from the 1.8.0 editor. Do not copy a
+        # Exact empty useBlank() export from 1.8.0 and 2.0.0. Do not copy a
         # user's open frame, drafts, or other versions into the shared space.
         data = (Path(__file__).parent / "onedit" / "blank-1.8.0.hwpx").read_bytes()
         require(
@@ -473,6 +498,24 @@ def install(app, routes):
             return dict(
                 head=d["head"], final=d["final"], versions=versions, notes=notes
             )
+
+    @routes.get("/teams/{team}/docs/{doc}/{source}/compare")
+    def compare(team: str, doc: str, source: str, base: str, user: Annotated[str, user_auth]):
+        def checked_grant(db):
+            grant = member(db, team, user)["grant_id"]
+            require(document(db, team, doc)["head"] == base and base != source, 409)
+            return grant
+
+        with store.db() as db:
+            db.execute("BEGIN")
+            grant = checked_grant(db)
+            rows = {key: source_row(db, doc, key) for key in (source, base)}
+            pair = edition_review.read_pair(db, rows, source, base)
+        result = edition_review.difference(pair)
+        with store.db() as db:
+            db.execute("BEGIN")
+            require(checked_grant(db) == grant)
+        return result
 
     @routes.get("/teams/{team}/docs/{doc}/{source}/text")
     def text(

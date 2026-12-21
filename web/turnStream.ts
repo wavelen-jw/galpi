@@ -40,7 +40,11 @@ export async function* turnEvents(body: ReadableStream<Uint8Array>) {
 }
 
 const notices: Record<string, string> = {
+  conflicting_source_scope: "이번 첨부만 사용하려면 연결된 작업본이나 답변 선택을 해제하고 다시 보내세요.",
   provider_key_rejected: "모델 인증이 거부됐습니다. 관리자에게 연결 설정 확인을 요청하세요.",
+  provider_price_limit: "공급자 요금이 설정된 단가 조건과 달라 질문을 보내지 않았습니다. 다른 모델을 선택하세요.",
+  approved_zdr_route_or_capability_unavailable: "지정된 모델 경로의 지원 조건을 확인하지 못했습니다. 다른 모델을 선택하세요.",
+  provider_route_or_model_unavailable: "현재 지정된 모델에 연결할 수 없습니다. 잠시 후 다시 시도하거나 다른 모델을 선택하세요.",
   provider_rate_limit: "모델 요청이 몰려 있습니다. 잠시 후 다시 시도하세요.",
   provider_payment_or_limit: "모델 사용 한도에 도달했습니다. 관리자에게 잔액과 한도를 확인해 주세요.",
   provider_network_or_status: "모델 서버에 연결하지 못했습니다. 잠시 후 다시 시도하세요.",

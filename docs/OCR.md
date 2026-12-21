@@ -1,0 +1,43 @@
+# 한글 OCR 설치와 운영
+
+갈피의 기본값은 CPU에서 실행하는 한국어 PaddleOCR v5다. 일반 PDF에서는 문자층을 먼저 사용한다. 글자가 없는 쪽과 PNG·JPEG·WEBP에만 문자 인식을 시도한다. 문서 안에서 일부 영역만 스캔된 혼합 쪽은 빠질 수 있다. 문자 인식 결과와 표 좌표는 추정치다.
+
+## 인터넷이 연결된 준비 기기
+
+Linux x86-64, Python 3.12 기준으로 저장소 루트에서 실행한다. 서비스 서버는 모델을 자동 다운로드하지 않는다. 아래 파일과 [설치 안내](INSTALL.md)의 Poppler, Tesseract 한글·영어 패키지도 함께 준비한다.
+
+```bash
+set -eu
+mkdir -p .models/ocr output/ocr-wheels
+python3 -m pip download --only-binary=:all: -d output/ocr-wheels -r requirements-ocr.txt
+curl -fLsS https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile.onnx -o .models/ocr/ko.onnx
+curl -fLsS https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/RT-DETR-L_wired_table_cell_det_infer.tar -o output/table.tar
+tar -xf output/table.tar -C .models/ocr --strip-components=2 ./RT-DETR-L_wired_table_cell_det_infer/inference.json ./RT-DETR-L_wired_table_cell_det_infer/inference.pdiparams
+sha256sum -c docs/ocr-models.sha256
+```
+
+## 폐쇄망 서버
+
+위에서 준비한 .models/ocr와 output/ocr-wheels를 같은 상대 경로에 두고 다음을 실행한다. 가중치와 가상환경은 Git에 포함되지 않는다.
+
+```bash
+sha256sum -c docs/ocr-models.sha256
+python3 -m venv .venv-ocr
+.venv-ocr/bin/python -m pip install --no-index --find-links=output/ocr-wheels -r requirements-ocr.txt
+.venv-ocr/bin/python -m pip check
+```
+
+갈피 웹 프로세스는 첫 인식 시 전용 프로세스 하나를 띄우고 재사용한다. PP-OCRv6 small 검출기와 한국어 v5 모바일 인식기를 결합한다. 격자 후보가 4개 이상이면 PP-StructureV3의 유선 표 셀 검출기 RT-DETR-L을 추가로 불러온다. 이 구성은 문서 레이아웃 전체 복원이나 병합 범위 확정을 수행하지 않는다. 표 모델 실패 시 선 기반 추정으로, 주 OCR 실패 시 Tesseract로 보완한다. 첨부 안내에서 실제 사용한 경로를 확인한다.
+
+| 환경변수 | 설정 |
+|---|---|
+| GALPI_OCR_ENGINE | 기본 paddle, tesseract로 예전 경로 선택 |
+| GALPI_OCR_DEVICE | 기본 cpu, cuda로 문자 검출 및 인식 가속 요청. 표 검출은 CPU 유지 |
+| GALPI_OCR_THREADS | 기본 1, 최대 4. 각 프로세스의 추론 스레드 설정 |
+| GALPI_OCR_CPUS | 선택 사항. 예를 들어 2,3을 지정하면 해당 논리 CPU에만 인식 프로세스를 배정. 서버가 허용한 번호 사용 |
+| GALPI_OCR_PYTHON | 전용 Python 실행 파일. 기본 .venv-ocr/bin/python |
+| GALPI_OCR_MODEL | ko.onnx 절대 경로. 같은 디렉터리에 표 모델도 배치 |
+
+GPU 전환은 별도 OCR 환경에서 requirements-ocr.txt의 onnxruntime 행을 호환되는 onnxruntime-gpu 버전으로 대체하고 CUDA·cuDNN을 준비한다. CPU와 GPU 배포판을 동일 환경에 겹쳐 설치하지 않는다. GALPI_OCR_PYTHON과 GALPI_OCR_DEVICE=cuda를 지정해 재시작한다. CUDAExecutionProvider가 실제로 선택되지 않으면 CPU로 전환한다. GPU 실장비에서 지연과 메모리, 결과 일치 여부를 별도 확인한다.
+
+웹 프로세스 수만큼 모델이 상주할 수 있다. 단일 프로세스에서 인식은 한 번에 한 쪽, 전처리 포함 동시 2개, 첨부 하나당 20장·180초를 상한으로 삼는다. 한 쪽의 추론 제한은 35초다. ZIP은 전체에 예산을 공유한다. 대량 첨부는 프록시와 클라이언트의 업로드 시간 제한도 점검한다. 기존 색인의 일괄 변경은 수행하지 않는다.

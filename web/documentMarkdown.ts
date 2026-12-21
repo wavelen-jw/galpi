@@ -3,10 +3,24 @@ import parse from "remark-parse";
 import { unified } from "unified";
 import type { Prepared } from "onedit-ai-host-sdk";
 
-// Match the Markdown dialect of Body. This path runs only after the editor
-// rejects a document. Never edit the stored answer or strip arbitrary '>'s.
+// Match the Markdown dialect of Body for preflight and fallback.
 const reader = unified().use(parse).use(gfm);
 const shape = (tree:unknown) => JSON.stringify(tree, (key, value) => key === "position" ? undefined : value);
+
+// Check actual GFM nodes, so escaped tags, inline code and table pipes
+// aren't mistaken for unsupported block syntax.
+export function conversionIssue(text:string) {
+  if (!/[<\x60~]|^(?: {4}|\t)/m.test(text)) return "";
+  type Node = {type:string; children?:Node[]};
+  const nodes: Node[] = [...reader.parse(text).children];
+  while(nodes.length) {
+    const node=nodes.pop()!;
+    if(node.type==="code") return "코드 블록은 한글 문서로 열 수 없습니다. 답변을 복사하거나 MD 파일로 내려받으세요.";
+    if(node.type==="html") return "HTML 태그가 포함된 답변은 한글 문서로 열 수 없습니다. 태그 없이 작성하거나 답변을 복사하세요.";
+    if(node.children) nodes.push(...node.children);
+  }
+  return "";
+}
 
 // Preserve an explicit Markdown line break when checking the prepared text.
 // Raw HTML and embedded objects cannot be projected as ordinary prose.

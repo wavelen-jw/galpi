@@ -441,3 +441,29 @@ def test_new_postgres_home(tmp_path, monkeypatch):
         finally:
             pg.rollback()
             pg.execute(statement("DROP SCHEMA {} CASCADE", ns))
+
+
+def test_installation_matches_import_schema():
+    from galpi.pg_primary import installation_sql, SCHEMA_FILE
+    assert SCHEMA_FILE.read_text() == installation_sql()
+
+
+def test_unavailable_storage_web_response(browsers, monkeypatch):
+    from galpi.backend.postgres import StorageUnavailable
+    from tests.galpi.test_accounts import register, SESSION, SOLAR
+
+    client = browsers()
+    register(client)
+
+    def unavailable(*args, **kwargs):
+        raise StorageUnavailable("test")
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(client.web, "who", unavailable)
+        assert client.get(SOLAR+"/files").status_code == 503
+    with monkeypatch.context() as patcher:
+        patcher.setattr(client.web.work.state.store, "db", unavailable)
+        response = client.get(SOLAR+"/files")
+        assert response.status_code == 503
+        assert response.json() == {"detail":"storage_unavailable"}
+    assert client.get(SESSION).is_success

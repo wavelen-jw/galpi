@@ -24,7 +24,11 @@ import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, typ
 import { REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
 declare const __ONEDIT_RELEASE__: string;
 declare const __ONEDIT_FIT__: boolean;
-const loadSDK = () => import("onedit-ai-host-sdk");
+// Keep editor entry points available to already open tabs across deployments.
+import * as sdkModule from "onedit-ai-host-sdk";
+import { literalMarkdown } from "./literalMarkdown";
+import * as documentMarkdown from "./documentMarkdown";
+import * as pressModule from "./pressRelease";
 type Session = {
   checkpoints?: boolean;
   release: string;
@@ -52,7 +56,7 @@ type WorkingCopy = {mode:"working"; binding:Binding; sessionId:string; transfer:
   body:Paragraphs; cell:Paragraphs};
 export type WritingSpec = {key:string; sha256:string} | {template:string; example:string} | {reference:string};
 export type ModelSelection =
-  | {mode:"edit";panel:string;snapshot:Snapshot;text:string;transfer:true;adjacent?:{before:string;after:string}}
+  | {mode:"edit"|"ask";panel:string;snapshot:Snapshot;text:string;transfer:true;adjacent?:{before:string;after:string}}
   | { mode: "compose"; style?: typeof REPORT_STYLE; writing?: WritingSpec }
   | WorkingCopy
   | FormContext
@@ -229,7 +233,7 @@ export class Editor {
     private changed: () => void,
   ) {}
   static async start(auth: HostAccess, chat: string, changed: () => void) {
-    const sdk = await loadSDK();
+    const sdk = sdkModule;
     const info = await hostApi<Session>(auth, "session", {
       chat, ...(!chat ? {preload:true} : {}), release: __ONEDIT_RELEASE__, ...("previewFormEdits" in sdk.methods ? {forms:true} : {}),
     });
@@ -307,7 +311,7 @@ export class Editor {
         if (e.data?.type !== "galpi-ready") return;
         waiting = false;
         try {
-          const { OneditHostClient } = await loadSDK();
+          const { OneditHostClient } = sdkModule;
           const { client, connected } = await OneditHostClient.connect(frame, editorOrigin, {
             permissions,
             sessionId,
@@ -471,12 +475,11 @@ export class Editor {
         this.review={kind:"pressDraft",press,turn:choice.id,answer:choice.answer,binding};
         if (!pressDraft && !choice.openDirect) return;
       }
-      const pressTools = press ? await import("./pressRelease") : undefined;
+      const pressTools = press ? pressModule : undefined;
       const spec = press && pressTools?.pressSpec(press);
-      const {literalMarkdown}=await import("./literalMarkdown");
       const markdown=report ? reportSource(report.markdown) : literalMarkdown(choice.answer);
       const plain=!spec && !report && (markdown!==choice.answer || choice.answer.includes("\n"))
-        ? (await import("./documentMarkdown")).plainDocument(markdown) : undefined;
+        ? documentMarkdown.plainDocument(markdown) : undefined;
       let supersedesPreparedId:string|undefined;
       if (report) {
         // Only a local re-preview of this answer can retire its own pending
@@ -518,7 +521,7 @@ export class Editor {
           if (grid && this.review?.kind==="pressDraft") this.review.mergeRejected=true;
           throw Error(grid ? "press_merge" : "press_layout");
         }
-        const {documentFallback,verifyFallback,basicReport,verifyBasic,rowsAsText}=await import("./documentMarkdown");
+        const {documentFallback,verifyFallback,basicReport,verifyBasic,rowsAsText}=documentMarkdown;
         const copy=documentFallback(markdown);
         if(copy) {
           requireSame(binding,(await this.sync()).binding);
@@ -560,7 +563,7 @@ export class Editor {
       requireSame(binding, (await this.sync()).binding);
       if (report && this.review?.kind==="reportDraft")
         this.review.previous={candidateId:prepared.candidateId,expiresAt:prepared.expiresAt};
-      if (plain) (await import("./documentMarkdown")).verifyBasic(plain,prepared.blocks);
+      if (plain) documentMarkdown.verifyBasic(plain,prepared.blocks);
       if (spec && pressTools) pressTools.verifyPress(spec,prepared.blocks);
       else if (!prepared.blocks.length || prepared.blocks.some((b) => b.kind === "table" && !("rows" in b)))
         throw Error("INVALID_SPEC");
@@ -616,7 +619,7 @@ export class Editor {
       ).arrayBuffer();
       if (bytes.byteLength !== plan.file.byteLength || (await hash(bytes)) !== plan.file.sha256)
         throw Error("원본 크기나 해시가 일치하지 않습니다.");
-      const { openApprovalDigest } = await loadSDK();
+      const { openApprovalDigest } = sdkModule;
       const previewDigest = await openApprovalDigest(
         this.session.sessionId,
         plan.operationId,

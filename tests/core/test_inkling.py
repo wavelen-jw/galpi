@@ -21,23 +21,23 @@ def test_configured_account_only(monkeypatch):
     assert configured()==()
 
 
-@pytest.mark.parametrize("provider",["Cloudflare","unexpected"])
+@pytest.mark.parametrize("provider",["PrimeIntellect","unexpected","overprice"])
 def test_pinned_inkling_wire_and_tool_continuation(provider):
     seen = []
     model = Inkling.profile.model
     def handler(request):
         if request.url.path.endswith("endpoints/zdr"):
             assert "authorization" not in request.headers
-            return httpx2.Response(200,json={"data":[{"model_id":model,"tag":"cloudflare","safety_retention":False}]})
+            return httpx2.Response(200,json={"data":[{"model_id":model,"tag":"primeintellect/fp4","safety_retention":False}]})
         if request.url.path.endswith("/endpoints"):
-            return httpx2.Response(200,json={"data":{"endpoints":[{"tag":"cloudflare",
+            return httpx2.Response(200,json={"data":{"endpoints":[{"tag":"primeintellect/fp4",
                 "supported_parameters":["reasoning","tools","tool_choice","max_tokens"],
                 "supports_tool_choice":{"auto":True,"none":True},
-                "pricing":{"prompt":"0.00000015","completion":"0.00000050"},
+                "pricing":{"prompt":"0.00000030" if provider=="overprice" else "0.00000015","completion":"0.00000050"},
                 "context_length":1048576,"max_completion_tokens":16384}]}})
         body = json.loads(request.content)
         seen.append(body)
-        assert body["model"]==model and body["provider"]["only"]==["cloudflare"]
+        assert body["model"]==model and body["provider"]["only"]==["primeintellect/fp4"]
         assert body["provider"]["allow_fallbacks"] is False and body["reasoning"]=={"effort":"high"}
         if len(seen)==1:
             delta = {"reasoning_details":[{"type":"reasoning.text","index":0,"text":"lookup"}],
@@ -60,7 +60,11 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
         second = [v async for k,v in adapter.stream(inputs,tools,True,1024) if k=="response"][0]
         assert second["output"][0]["content"][0]["text"]=="확인 결과"
         assert second["usage"]["cost_usd"]==0.001
-    if provider=="unexpected":
+    if provider=="overprice":
+        with pytest.raises(ProviderProblem,match="provider_price_limit"):
+            asyncio.run(run())
+        assert not seen
+    elif provider=="unexpected":
         with pytest.raises(ProviderProblem,match="provider_route_mismatch"):
             asyncio.run(run())
     else:

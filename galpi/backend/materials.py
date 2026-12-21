@@ -8,7 +8,8 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 from PIL import Image
-from openpyxl import load_workbook
+from .ocr import ScanBudget
+from .spreadsheets import decode_table, read_excel
 from .objects import staged
 from .extraction import extract, valid_empty_hwpx
 from .store import uid, now, dump, digest
@@ -56,10 +57,10 @@ def document_vectors(name, bodies):
     return vectors
 
 
-def structured(name, data):
+def structured(name, data, *, scans=None) -> dict:
     ext = Path(name).suffix.lower()
     if ext not in {".xlsx", ".csv", ".tsv", ".png", ".jpg", ".jpeg", ".webp"}:
-        return extract(name, data)
+        return extract(name, data, scans=scans) if scans else extract(name, data)
     blocks = []
     warnings = []
     status = "extracted"
@@ -72,19 +73,27 @@ def structured(name, data):
                 ):
                     raise ValueError()
                 im.verify()
-            status = "visual"
+            notes = set()
+            scans = scans or ScanBudget()
+            text = scans.read(data, notes)
+            warnings.extend(sorted(notes))
+            blocks = [{"text": line.strip(), "locator": f"image/OCR {i}",
+                       **({"grid_xywh": scans.cells[i]} if i in scans.cells else {})}
+                      for i, line in enumerate(text.splitlines(), 1) if line.strip()]
+            status = "extracted" if blocks else "visual"
         else:
 
             def table(loc, rows):
-                for i, row in enumerate(rows, 1):
+                for i, (row, info) in enumerate(rows, 1):
                     if i > 20000 or len(blocks) > 30000 or len(row) > 512:
                         raise ValueError()
                     cells = ["" if c is None else str(c) for c in row]
-                    if any(cells):
+                    if any(cells) or info:
                         blocks.append(
                             {
                                 "locator": f"{loc}/row {i}",
-                                "text": dump(cells),
+                                "text": dump({"cells": cells, "cell_info": info} if info else cells),
+                                **({"cell_info": info} if info else {}),
                                 "cells": cells,
                             }
                         )
@@ -96,25 +105,16 @@ def structured(name, data):
                         or sum(i.file_size for i in z.infolist()) > 40_000_000
                     ):
                         raise ValueError()
-                book = load_workbook(
-                    io.BytesIO(data), read_only=True, data_only=False, keep_links=False
-                )
-                try:
-                    for s in book:
-                        if (s.max_column or 0) > 512 or (s.max_row or 0) > 20000:
-                            raise ValueError()
-                        table(s.title, s.values)
-                finally:
-                    book.close()
-                warnings.append("formulas_not_evaluated_charts_not_extracted")
+                read_excel(data, table)
+                warnings.append("xlsx_display_cached_v1")
             else:
-                table(
-                    "table",
-                    csv.reader(
-                        io.StringIO(data.decode("utf-8-sig")),
-                        delimiter="," if ext == ".csv" else "\t",
-                    ),
-                )
+                try:
+                    text = decode_table(data)
+                except ValueError:
+                    warnings.append("table_encoding")
+                    raise
+                rows = csv.reader(io.StringIO(text, newline=""), delimiter="," if ext == ".csv" else "\t")
+                table("table", ((row, {}) for row in rows))
             if not blocks:
                 raise ValueError()
     except Exception:
@@ -191,7 +191,7 @@ def _document_parts(body, notes):
 def parsed_blocks(name, data):
     result = structured(name, data)
     blocks = []
-    hangul = Path(name).suffix.lower() in {".hwp", ".hwpx"}
+    hangul = Path(name).suffix.lower() in {".hwp", ".hwpx", ".zip"}
     tables = {}
     for block in result["blocks"]:
         if hangul and "cell" in block:
@@ -207,6 +207,7 @@ def parsed_blocks(name, data):
                         "text": body[pos : pos + 10000],
                         "locator": f"{block['locator']}/extracted-char {pos + 1}-{min(pos + 10000, len(body))}",
                         **cell,
+                        **({"member": block["member"]} if "member" in block else {}),
                         **mark_window(block.get("marks"), pos, pos + 10000),
                         **note_window(block.get("notes"), pos, pos + 10000),
                     }
@@ -316,7 +317,7 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
 
 
 def block_structure(block, number, name, warnings=()):
-    meta = {k: v for k, v in block.items() if k in {"cell", "cells", "level", "marks", "notes"}}
+    meta = {k: v for k, v in block.items() if k in {"grid_xywh", "member", "cell", "cells", "cell_info", "level", "marks", "notes"}}
     # An empty span list alone cannot tell an old extraction from an unmarked file.
     # One extraction capability tag, no new table, re-ingest or duplicate text.
     if number == 1 and Path(name).suffix.lower() in {".hwpx", ".hwp"}:
@@ -649,6 +650,13 @@ def model_passage(row, *, legacy_tables=None, preview=None, rich=True):
         if legacy_tables is not None and "table" not in cell and cell.get("locator"):
             _number_table_cell(cell, legacy_tables)
         b["cell"] = {k: v for k, v in cell.items() if k != "locator"}
+    if "member" in meta:
+        b["member"] = meta["member"]
+    if "/OCR " in b.get("loc", ""):
+        b["ocr"] = True
+        if "grid_xywh" in meta:
+            b["estimated_cell_xywh"] = meta["grid_xywh"]
+            b["ocr_page"] = b["loc"].rsplit("/OCR ", 1)[0]
     if rich and "level" in meta:
         b["level"] = meta["level"]
     body = b["body"]
@@ -658,7 +666,9 @@ def model_passage(row, *, legacy_tables=None, preview=None, rich=True):
         b.update(span=[0, preview, len(body)], preview="Partial. Read ref for the complete block.")
     elif "cells" in meta:
         b["cells"] = meta["cells"]
-        if rich and body == dump(b["cells"]):
+        if "cell_info" in meta:
+            b["cell_info"] = meta["cell_info"]
+        if rich and body == dump({"cells": b["cells"], "cell_info": b["cell_info"]} if "cell_info" in b else b["cells"]):
             del b["body"]  # Do not transmit an escaped copy of this same spreadsheet row.
     if rich and meta.get("notes"):
         notes = note_window(meta["notes"], 0, len(b["body"])).get("notes")
@@ -833,7 +843,7 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
                     "layout": "unverified",
                 }
     if path.stat().st_size <= 3_000_000 and (
-        (s["status"] == "visual")
+        (s["status"] == "visual" or (ext in {".png", ".jpg", ".jpeg", ".webp"} and count))
         or (ext == ".pdf" and path.read_bytes()[:5] == b"%PDF-")
     ):
         mime = {
@@ -851,6 +861,6 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
             if ext == ".pdf"
             else dict(type="input_image", image_url=data)
         )
-    elif s["status"] == "visual":
+    elif s["status"] == "visual" or ext in {".png", ".jpg", ".jpeg", ".webp"}:
         info["warnings"].append("visual_size_limit_not_sent")
     return info, parts

@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect } from "react";
+import { conversionIssue } from "./documentMarkdown";
+import { useState, useRef, useEffect, useMemo } from "react";
 import type { Turn } from "./chatTypes";
 import type { Editor } from "./onedit";
 import { weeklyProof, weeklyParts, type Control, type useDocumentActions } from "./documents";
-import { publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
+import { archivedReport, publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
 import { Icon, Modal } from "./ui";
 import { SkillDraft } from "./WritingSkills";
 import { FormReview } from "./FormReview";
@@ -33,6 +34,7 @@ const title = (t: Turn) =>
 export function DocumentActions({ turn, docs: d, disabled }: {
   turn: Turn; docs: ReturnType<typeof useDocumentActions>; disabled: boolean;
 }) {
+  const issue = useMemo(()=>conversionIssue(turn.answer),[turn.answer]);
   const saved = d.links.find(l=>l.turn === turn.id);
   const active = d.sourceTurn === turn.id || !!(saved && saved.id === d.source);
   // Use the delivered style for this document only. Keep the original auto
@@ -70,6 +72,7 @@ export function DocumentActions({ turn, docs: d, disabled }: {
       {copies}
     </details> : copies}
   </>;
+  if (issue && !active && !saved && !pending) return <><small>{issue}</small>{format}</>;
   if (!card)
     return (
       <>
@@ -79,7 +82,7 @@ export function DocumentActions({ turn, docs: d, disabled }: {
         className="to-document"
         disabled={disabled}
         title="이 답변을 새 한글 문서로 열기"
-        onClick={() => void d.open({...turn,openDirect:true})}
+        onClick={() => void d.open({...turn,report:__ONEDIT_REPORT__ ? archivedReport(turn) : undefined,openDirect:true})}
       >
         <Icon name="file" size={16} />
         한글 문서로 열기

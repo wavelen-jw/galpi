@@ -1,5 +1,6 @@
 """Spend only unused context on the authorized originals of this conversation."""
 from collections import Counter, defaultdict
+from itertools import groupby
 import json
 import re
 
@@ -18,6 +19,11 @@ _PARTIAL = "Partial file. Use read(source,start,count) for any original range."
 
 def _groups(rows):
     """Group all cells of a table, including children, and keep split paragraphs together."""
+    for _, group in groupby(rows, key=lambda row: row.get("member")):
+        yield from _member_groups(list(group))
+
+
+def _member_groups(rows):
     last = {}
     for i, row in enumerate(rows):
         if "cells" in row:

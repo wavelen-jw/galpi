@@ -20,6 +20,7 @@ from .web_access import identify
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 RICH_APP = "07f286e93baa8fdd7d054dfb26e28f7d0866b66c35303184e11a8fa6d0e5e231"
+PUBLIC_200 = "a78a969a646c476c68d6f2ad756e9c424f8e9f4c82412caac1de36f82cbe6707"
 PUBLIC_180 = "527b9aff07f64ab2f94dc3d6ff575553ef6fed5e9fc533df8a4e9c632454a0f9"
 DEV_181 = "6513194eeb9f05b2944478eeb2f915085c07f1faff3e767c98a182e576bbf163"
 KITS: dict[tuple[str, str], tuple[str, int]] = {
@@ -35,6 +36,10 @@ KITS: dict[tuple[str, str], tuple[str, int]] = {
         "a1b22f39019847ede12830d64e9e3b328621738504ae3744a191a462cd98f5aa",
         "ed669a0bde040cdd3ddf6ac8e43b5269163ecad5cb88478731c5749a94b17963",
     ): ("d8e9a12bf0262b6fd221a941329d4c0037350d8c9b451f31552893bad208f2a0", 1),
+    (
+        PUBLIC_200,
+        "cb6e48e21874602c1c59209828c01294464a6c5d8f15fb79ff423dd8173c5928",
+    ): ("be8db75762133485752d8a7b4ba61dd2773b189e80ea30d7c13817df5f7794e7", 3),
     (
         DEV_181,
         "4a516fff0b2ac4c0cb51b0c8b227cef6ff22f4d6ac6330a0d3102b37c85afb2b",
@@ -137,17 +142,18 @@ class Panel(Link):
         pin = KITS.get((state["pin"]["app"], inventory))
         if not pin or Path("dist/onedit-live.sha256").read_text().strip() != pin[0]:
             raise ValueError("link_panel_kit_mismatch")
-        self.rich = state["pin"]["app"] in (RICH_APP, PUBLIC_180, DEV_181)
+        self.rich = state["pin"]["app"] in (RICH_APP, PUBLIC_180, DEV_181, PUBLIC_200)
         app_stamp = Path("dist/onedit-live.app")
         if (self.rich or app_stamp.exists()) and app_stamp.read_text().strip() != state[
             "pin"
         ]["app"]:
             raise ValueError("link_panel_app_mismatch")
-        self.extended = state["pin"]["app"] == DEV_181
+        version = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0"}.get(state["pin"]["app"])
+        self.extended = version is not None
         if (
             self.extended
             and json.loads(Path("dist/onedit.json").read_bytes()).get("version")
-            != "1.8.1"
+            != version
         ):
             raise ValueError("link_personal_editor_mismatch")
         self.phase = pin[1]
@@ -928,6 +934,19 @@ class Panel(Link):
             and digest(text.encode()) == snap.get("sourceSha256"),
             409,
         )
+        if data.get("mode") == "ask":
+            # Read-only questions cannot bind an answer to an approval or replace a pending edit.
+            def check_question(current):
+                pin = active(current, sid, user)
+                require(pin["role"] in EDIT and pin["login"] == row["login"]
+                        and ms() < snap["expiresAt"], 409)
+
+            return dict(
+                mode="ask",
+                data=dict(state="working_copy", selection=text, read_only_context=context),
+                _check_selection=check_question,
+            )
+
         db.execute(
             """UPDATE team_panels SET turn=?,target=?,original=?,format=?,until=?,
                preview=NULL,proposal=NULL,operation=NULL,approved=0 WHERE sid=?""",

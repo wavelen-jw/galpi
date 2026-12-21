@@ -176,7 +176,14 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
           {busy?"확인 중…":"보관했어요. 시작하기"}<Icon name="arrow" size={17}/>
         </button>
       </div> : <>
-        <form key={signup?"register":recovery?"recover":"login"} method="post" onSubmit={submit}>
+        <form key={signup?"register":recovery?"recover":"login"} method="post" onSubmit={submit}
+          onInput={e=>{if(e.target instanceof HTMLInputElement) e.target.setCustomValidity("");}}
+          onInvalid={e=>{
+            const field=e.target;
+            if(!(field instanceof HTMLInputElement)) return;
+            if(field.validity.valueMissing) field.setCustomValidity((field.labels?.[0]?.textContent || "필수 항목")+" 입력이 필요합니다.");
+            else if(field.validity.typeMismatch && field.type==="email") field.setCustomValidity("이메일 주소 형식을 확인하세요.");
+          }}>
           {signup && <>
             <label htmlFor="account-name">이름</label>
             <div className="entry-field"><Icon name="user" size={18}/>

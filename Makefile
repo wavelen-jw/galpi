@@ -18,7 +18,7 @@ install:
 	$(PY) -m playwright install chromium --only-shell
 
 build:
-	GALPI_ONEDIT_VERSION=1.8.0 npm run build -- --base /work/
+	GALPI_ONEDIT_VERSION=2.0.0 npm run build -- --base /work/
 
 lint:
 	$(QA)/ruff check galpi scripts tests
@@ -39,7 +39,7 @@ test:
 	node --test scripts/*_check.mjs scripts/reference_markdown.mjs
 
 test-e2e:
-	$(CHECK) $(PY) -m scripts.galpi_browser_smoke
+	$(CHECK) $(TEST_DB) $(PY) -m scripts.galpi_browser_smoke
 
 security:
 	mkdir -p $(TOOLS)

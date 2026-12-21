@@ -1,5 +1,6 @@
 import {useHostSave} from "./useHostSave";
-import { deferredModule } from "./deferred";
+import { Review } from "./DocumentPanels";
+export { DocumentActions } from "./DocumentPanels";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Chat, Doc, Turn } from "./chatTypes";
 import { Editor, explain, hostApi, type HostAccess, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
@@ -13,24 +14,6 @@ import {SharedEditor,TeamPanel} from "./TeamPanel";
 import type {PanelTarget,ReviewDrafts} from "./Teams";
 
 declare const __ONEDIT_REPORT__: boolean;
-
-const panels=deferredModule(()=>import("./DocumentPanels"));
-export function warmPanels() {
-  void panels.preload();
-}
-function PanelStatus({failed}:{failed:boolean}) {
-  return failed ? <span role="alert">문서 도구를 불러오지 못했습니다. 작업을 저장한 뒤 다시 접속하세요.</span>
-    : <span role="status">미리보기 준비 중</span>;
-}
-function Review(props:{d:Control; e:Editor}) {
-  const panel = panels.useModule();
-  return panel ? <panel.Review {...props}/> : <PanelStatus failed={panel===null}/>;
-}
-export function DocumentActions(props:React.ComponentProps<typeof import("./DocumentPanels").DocumentActions>) {
-  const panel = panels.useModule();
-  if (panel===undefined) return null;
-  return panel ? <panel.DocumentActions {...props}/> : <PanelStatus failed/>;
-}
 
 type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice | null;
 type Send = { context?: ModelSelection; pin?: Pin; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
@@ -605,6 +588,10 @@ export function useDocuments(o: Options) {
     if (turn?.status !== "completed" || !s.context) return;
     if (s.shared && s.pin) {
       if(s.shared===shared&&!shared.closing){
+        if (s.pin.mode==="ask") {
+          if (shared.pin===s.pin) await shared.clear();
+          return;
+        }
         reveal();
         await shared.propose(s.pin,turn.id,turn.answer);
       }
@@ -709,7 +696,11 @@ export function useDocuments(o: Options) {
     blocked: starting || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
     starting,
     changeMode: (mode: Pin["mode"]) => {
-      if (pin && e) {
+      if (shared?.pin && !shared.review && !shared.unknown && !shared.busy) {
+        shared.pin = {...shared.pin, mode};
+        shared.refresh();
+        o.focus();
+      } else if (pin && e) {
         e.pin = { ...pin, mode };
         redraw();
         o.focus();
@@ -763,7 +754,12 @@ export function SelectionCard({
   const pin = d.editor?.pin;
   if (!d.attached) return null;
   if (d.shared?.pin)return <div className="doc-selection">
-    <div><Icon name="pen" size={16}/><strong>공동 문서 · 선택 수정</strong>
+    <div><div className="selection-mode" role="group" aria-label="공동 문서 선택 영역">
+        <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="edit"} onClick={()=>d.changeMode("edit")}>
+          <Icon name="pen" size={14}/>수정</button>
+        <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="ask"} onClick={()=>d.changeMode("ask")}>
+          <Icon name="chat" size={14}/>질문</button>
+      </div><small>공동 문서 · {d.shared.pin.mode==="ask"?"답변만 받기":"선택 수정"}</small>
       <button className="icon-btn" disabled={disabled} aria-label="선택 영역 해제" onClick={d.unpin}><Icon name="cross" size={16}/></button></div>
     <p>{d.stale?"선택이 만료되었거나 문서가 바뀌었습니다. 다시 선택하세요.":d.shared.pin.read.text}</p>
   </div>;

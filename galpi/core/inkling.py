@@ -1,4 +1,4 @@
-"""Inkling 2 Small on the previously evaluated OpenRouter Cloudflare route."""
+"""Inkling 2 Small on the pinned OpenRouter PrimeIntellect route."""
 import base64
 import hashlib
 import io
@@ -28,8 +28,8 @@ class Profile:
     model: str = "thinkingmachines/inkling-2-small"
     version: str = "thinkingmachines/inkling-2-small-20261107"
     platform: str = "OpenRouter"
-    provider: str = "Cloudflare"
-    route: str = "cloudflare"
+    provider: str = "PrimeIntellect"
+    route: str = "primeintellect/fp4"
     window: int = 1048576
     prices: tuple[float, float] = (0.15, 0.50)
 
@@ -85,6 +85,8 @@ class Inkling:
                         and 0 < float(price["completion"])*1e6 <= self.profile.prices[1]+1e-9
                         and not any(float(price.get(k,0)) for k in ("request","internal_reasoning","image"))
                         and not price.get("overrides"))
+            if eligible and not price_ok:
+                raise ProviderProblem("provider_price_limit")
             features = {"reasoning","tools","tool_choice","max_tokens"}
             choices = endpoint["supports_tool_choice"]
             ready = (eligible and price_ok and features.issubset(endpoint["supported_parameters"])

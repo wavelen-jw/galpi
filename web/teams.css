@@ -51,3 +51,4 @@ b.team-section {display:block;}
 .team-panel #team-name-error{color:var(--bad);flex-basis:100%;font-size:13px}
 .team-panel [aria-invalid=true]{outline:1px solid var(--bad)}
 .team-version button,.team-section button,.team-comment button{min-height:32px;padding-inline:4px}
+.team-version .version-diff {order:1;width:100%;min-width:0;}

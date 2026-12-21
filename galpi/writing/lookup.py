@@ -7,7 +7,7 @@ from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
 from . import builtin, catalog, PROFILES
-from .profiles import EDIT_SCOPE, POLICY_FOLLOWUP, REVISION
+from .profiles import EDIT_SCOPE, POLICY_FOLLOWUP, REVISION, SHORTEN
 
 
 def previous_method(store, row, target, methods):
@@ -29,6 +29,9 @@ def previous_method(store, row, target, methods):
                 if (receipt.get("reportMethodSha256") and "policy-report" in methods
                         and receipt["reportMethodSha256"] == methods["policy-report"]["sha256"]):
                     return "policy-report", prior["answer"]
+            # An unmarked historical answer can still be edited. Its markup
+            # alone is not proof that a particular method was used.
+            return None, prior["answer"] or ""
     return None
 
 
@@ -42,7 +45,9 @@ class Lookup:
         self.reserve = 0
         self.target = None
         self.report_source = None
+        self.edit_guide = None
         self.report_title = None
+        self.report_body = None
 
     def offer(self, store, row, target):
         self.target = target
@@ -66,10 +71,16 @@ class Lookup:
         previous, original = previous_method(store, row, source, self.methods) or (None, "")
         if previous == "policy-report":
             self.report_source = source
-            first = original.strip().partition("\n")[0].strip()
+            self.edit_guide = POLICY_FOLLOWUP
+            first, _, body = original.strip().partition("\n")
+            first = first.strip()
             if first.startswith("## "):
                 self.report_title = first
+                self.report_body = body.strip()
         elif source:
+            if not previous and original.lstrip().startswith("## ") and "\n### " in original and "\n○ " in original:
+                self.report_source = source
+                self.edit_guide = SHORTEN
             description += EDIT_SCOPE + " 이미 제공된 작성법과 원자료가 충분하면 다시 조회하지 않습니다. "
         description += " ".join(f"{k}({m['title']}): {m['description']}" for k, m in self.methods.items())
         if target and previous:
@@ -78,10 +89,11 @@ class Lookup:
 
     def annotate(self, frames):
         # Keep the convention with its admitted answer, never the current user message.
-        if self.report_source:
+        source = self.report_source
+        if source:
             for frame in reversed(frames[:-1]):
-                if frame.source == self.report_source and frame.answer:
-                    frame.records.append(dict(report_style=POLICY_FOLLOWUP, source=frame.source))
+                if frame.source == source and frame.answer:
+                    frame.records.append(dict(report_style=self.edit_guide, source=source))
                     break
 
     def read(self, args):
@@ -158,8 +170,11 @@ class Lookup:
         # a fictitious skill call. Never apply it to a snippet or other method.
         revision = (self.delivered.keys() == {"policy-report"}
                     and self.delivered["policy-report"].get("delivery") == "revision")
+        # A title-only edit retains the same document even though its title changed.
+        title, _, body = answer.strip().partition("\n")
         if (self.report_title and not self.failed and (not self.delivered or revision)
-                and answer.strip().partition("\n")[0].strip() == self.report_title
+                and title.strip().startswith("## ")
+                and (title.strip() == self.report_title or body.strip() == self.report_body)
                 and "\n### " in answer and "\n○ " in answer):
             from ..onedit.context import REPORT_STYLE
             receipts[-1].update(presentation=REPORT_STYLE, reportMethodSha256=self.methods["policy-report"]["sha256"])

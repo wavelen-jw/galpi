@@ -22,11 +22,11 @@
 
 ## 신규 설치
 
-Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
+Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF와 이미지 인식에는 `pdftoppm`과 Tesseract가 필요합니다. 폐쇄망에서도 아래 패키지를 설치하고 서비스 계정으로 `tesseract --list-langs`에 kor와 eng가 있는지 확인하세요. 기본 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. Tesseract는 예비 경로입니다. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
 
 ```bash
 # Ubuntu에서 필요한 경우
-sudo apt-get install python3.12-venv poppler-utils util-linux
+sudo apt-get install python3.12-venv poppler-utils util-linux tesseract-ocr tesseract-ocr-kor tesseract-ocr-eng
 
 git clone https://github.com/wavelen-jw/galpi.git
 cd galpi
@@ -35,15 +35,15 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.lock
 npm ci --ignore-scripts
-GALPI_ONEDIT_VERSION=1.8.0 npm run build -- --base /work/
+GALPI_ONEDIT_VERSION=2.0.0 npm run build -- --base /work/
 ```
 
-빌드는 [온편집 1.8.0 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v1.8.0)의 SDK와 편집기 런타임을 다운로드하고 지문을 확인합니다. 서빙에는 빌드 결과 `dist/`와 같은 릴리스의 `.onedit/releases/1.8.0/`이 필요합니다. 이미 준비된 세트로 오프라인 빌드를 할 수 있습니다.
+빌드는 [온편집 2.0.0 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.0.0)의 SDK와 편집기 런타임을 다운로드하고 지문을 확인합니다. 서빙에는 빌드 결과 `dist/`와 같은 릴리스의 `.onedit/releases/2.0.0/`이 필요합니다. 이미 준비된 세트로 오프라인 빌드를 할 수 있습니다.
 
-폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 1.8.0 /path/to/assets`로 준비합니다. 공동편집에는 같은 버전의 `onedit-link-workspace.tar.gz`와 Node.js 22.23.1이 추가로 필요합니다. [비공개 공동편집 서버 연결과 이관 순서](../galpi/SHARING.md#선택형-온편집-연결)를 참조하세요.
+폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 2.0.0 /path/to/assets`로 준비합니다. 공동편집에는 같은 버전의 `onedit-link-workspace.tar.gz`와 Node.js 22.23.1이 추가로 필요합니다. [비공개 공동편집 서버 연결과 이관 순서](../galpi/SHARING.md#선택형-온편집-연결)를 참조하세요.
 
 ```bash
-GALPI_ONEDIT_VERSION=1.8.0 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
+GALPI_ONEDIT_VERSION=2.0.0 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
 ```
 
 ### 첫 실행에만 저장소 초기화
@@ -150,7 +150,7 @@ GPT-6 Luna는 대화 도중 필요하면 웹을 검색합니다. 폐쇄망에서
 
 ### 계정별 선택 모델
 
-Inkling 2 Small은 OpenRouter의 Cloudflare 경로로 선택적으로 연계합니다. 서버에서 `GALPI_INKLING_ACCOUNTS`에 사용을 허용할 계정의 이메일을 쉼표로 구분해 설정하고 `OPENROUTER_API_KEY` 또는 `GALPI_INKLING_KEY_FILE`로 기존 공급자 키를 지정합니다. 허용 계정에서만 모델이 표시되며, 서버도 매 요청에서 선택 권한을 검사합니다. 허용 목록이 비어 있거나 키가 없으면 모델은 등록되지 않습니다. 이메일 및 키는 서버의 비공개 설정에서 관리합니다. 기존 Solar·Luna 계정의 자료는 같은 계정에서 허용된 모델의 기존 자료 사용 설정을 따릅니다.
+Inkling 2 Small은 OpenRouter의 PrimeIntellect 경로(`primeintellect/fp4`)로 선택적으로 연계합니다. 서버에서 `GALPI_INKLING_ACCOUNTS`에 사용을 허용할 계정의 이메일을 쉼표로 구분해 설정하고 `OPENROUTER_API_KEY` 또는 `GALPI_INKLING_KEY_FILE`로 기존 공급자 키를 지정합니다. 허용 계정에서만 모델이 표시되며, 서버도 매 요청에서 선택 권한을 검사합니다. 허용 목록이 비어 있거나 키가 없으면 모델은 등록되지 않습니다. 이메일 및 키는 서버의 비공개 설정에서 관리합니다. 기존 Solar·Luna 계정의 자료는 같은 계정에서 허용된 모델의 기존 자료 사용 설정을 따릅니다.
 
 ### 의미 검색 설정
 
@@ -263,7 +263,12 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --no-index --find-links wheels -r requirements.lock
 python -m pip check
-python scripts/stage_onedit.py --offline --version 1.8.0
+python scripts/stage_onedit.py --offline --version 2.0.0
 ```
 
 빌드된 웹과 온편집 세트가 포함됩니다. 신규 설치라면 위 저장소 초기화와 서빙 단계로 이어가세요. OS 패키지, Node 런타임, 모델 가중치와 공급자 연결은 별도 준비가 필요합니다. 이 묶음만으로 외부 API 모델이 오프라인에서 실행되지는 않습니다.
+
+
+### 기존 탭을 유지하는 웹 배포
+
+새 경로에서 빌드할 때 `GALPI_PREVIOUS_DIST`를 신뢰할 수 있는 직전 배포본의 dist 절대 경로로 지정하세요. 이전 탭의 지연 로딩에 필요한 파일명에 해시가 붙은 JS·CSS·SVG를 한 세대 함께 제공합니다. 현재 빌드의 목록은 `galpi-current-assets.json`에 기록합니다. HTML과 온편집 런타임 정보는 새 빌드 기준입니다. 이미 모듈 로딩에 실패한 탭은 작업본을 보존한 뒤 새로고침하세요.

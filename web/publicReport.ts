@@ -1,3 +1,4 @@
+import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
 import { citedNumbers } from "./citations";
 import { fencedMarkdown } from "./referenceMarkdown";
@@ -215,6 +216,20 @@ export function publicReport(turn:{id:string;answer:string;refs?:unknown[]}): Re
     previousRow = row;
   }
   return {id, answer, markdown:out.join("\n"), detached, uncertain:[...new Set(uncertain)]};
+}
+
+// Old automatic revisions can lack a presentation receipt. Only recognize
+// complete report markup when opening a copy. Never infer a writing method.
+export function archivedReport(turn:Turn) {
+  const {receipts,answer}=turn;
+  if (turn.status!=="completed" || !receipts?.some(r=>r.writingMode==="auto") ||
+      receipts.some(r=>r.documentMode || r.presentation || r.writingMode==="off" ||
+        r.requestedWriting || r.writingUnavailable || r.writingSkill || r.writingSkills?.length || r.operation==="policy_format")) return;
+  if (!reportTitle(answer) || /\n#{1,2} /.test(answer) ||
+      (answer.match(/^### \S/gm)?.length ?? 0)<2 ||
+      (answer.match(/^○ \*\*\([^)\n]+\)/gm)?.length ?? 0)<2 || reportProblem(answer)) return;
+  const report=publicReport(turn);
+  if (!report.detached.length && !report.uncertain.length) return report;
 }
 
 export function reportTitle(markdown:string) {

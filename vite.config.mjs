@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 // Resolve the pair once. The running server selects the same immutable release
@@ -11,9 +11,9 @@ const kit = realpathSync(devKit ? join(".onedit/releases",devKit) : ".onedit/cur
 const sdk = join(kit, "sdk/dist/index.js");
 // An optional second, isolated SDK. Never substitute it for the personal editor.
 const stamp = readFileSync(join(kit, "release.json"));
-// The public 1.8.0 SDK covers both personal and shared sessions.
+// The public SDK covers both personal and shared sessions.
 const liveDir = devKit === "1.8.1" ? join(kit, "sdk") : process.env.GALPI_LINK_SDK ||
-  (JSON.parse(stamp).version === "1.8.0" ? join(kit, "sdk") : undefined);
+  (["1.8.0","2.0.0"].includes(JSON.parse(stamp).version) ? join(kit, "sdk") : undefined);
 const liveSdk = liveDir ? realpathSync(join(liveDir, "dist/index.js")) : sdk;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const liveManifest = liveDir && join(liveDir, "SDK-DIST-SHA256.json");
@@ -39,7 +39,24 @@ export default {
   define: { __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
   plugins: [{
     name: "galpi-onedit-release",
-    generateBundle() {
+    generateBundle(_options, bundle) {
+      // Only carry forward explicitly selected, trusted releases. Never copy
+      // HTML, runtime stamps or maps. Exclude previously retained chunks.
+      const current = Object.keys(bundle).filter(name => name.startsWith("assets/"));
+      const previous = process.env.GALPI_PREVIOUS_DIST;
+      if (previous) {
+        const files = readdirSync(join(previous, "assets"), {withFileTypes:true});
+        const listing = "galpi-current-assets.json";
+        const names = readdirSync(previous).includes(listing)
+          ? new Set(JSON.parse(readFileSync(join(previous, listing), "utf8"))) : null;
+        for (const file of files) {
+          const fileName = "assets/" + file.name;
+          if (!file.isFile() || !/^[\w.-]+-[\w-]{8}\.(js|css|svg)$/.test(file.name)
+              || (names && !names.has(fileName)) || bundle[fileName]) continue;
+          this.emitFile({type:"asset",fileName,source:readFileSync(join(previous,fileName))});
+        }
+      }
+      this.emitFile({type:"asset",fileName:"galpi-current-assets.json",source:JSON.stringify(current)});
       if (!this.getModuleInfo(sdk)) this.error("Expected the paired Onedit SDK in the chat build");
       this.emitFile({ type: "asset", fileName: "onedit.json", source: stamp });
       if (liveManifest) {

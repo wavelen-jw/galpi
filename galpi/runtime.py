@@ -3,6 +3,7 @@
 import asyncio
 from functools import partial
 import json
+import re
 import time
 
 from galpi.core import engine, nemotron, tools
@@ -158,6 +159,12 @@ class Access(tools.Access):
 
     async def _use(self, name, args):
         self.pending_read = None
+        if self.evidence.attachments_only:
+            source = args.get("source") if isinstance(args, dict) else None
+            if name != "read" or not self.evidence.current_files or not isinstance(source, str):
+                return {"error": "current_attachments_only"}
+            if source != "unread" and self.evidence._address(source) not in self.evidence.current_files:
+                return {"error": "current_attachments_only"}
         if not self.public_only and not self.params.web:
             if error := self._check_source_flow(name, args):
                 return error
@@ -301,6 +308,18 @@ def _completed_lookup(items):
     return [*items[:pos], dict(items[pos], content=[part, *items[pos]["content"]])]
 
 
+# An explicit source limit on the live request only. Never inspect documents
+# or earlier messages to set a future turn's scope.
+_ATTACHMENTS_ONLY = re.compile(
+    r"첨부(?:(?:한|된|하신)\s+[가-힣]{1,16}?|(?:한|된|하신)?\s*(?:파일|자료|문서|내용|물)?)\s*만(?:을|으로)?\s*"
+    r"(?!(?:이?\s*아니|이?\s*아닌|으로는|으로도|\w+지\s*(?:말|마|않)))"
+    r"(?:사용|활용|참고|참조|근거|확인|보고|읽|기준|바탕|검토|분석|비교|요약|답|작성|[.!?]|$)"
+    r"|(?:업무\s*공간|자료함)\s*(?:의\s*)?(?:자료|파일|문서)?(?:은|는|을|를)?\s*"
+    r"(?:사용|참조|활용|참고|검색)하지\s*(?:마|말|않)"
+    r"|\buse only (?:the )?(?:current )?(?:attachments|attached files)\b", re.I
+)
+
+
 class Run(engine.Run):
     access: Access
     evidence: Library
@@ -315,6 +334,13 @@ class Run(engine.Run):
         self.weekly_excerpts = None
 
         def active_menu(web, personal, collections):
+            self.evidence.attachments_only = bool(_ATTACHMENTS_ONLY.search(self.row["question"]))
+            if self.evidence.attachments_only:
+                if not json.loads(self.row["attachments"]):
+                    return []
+                reader = tools.available(False, False)[1]
+                reader["description"] = "Read only this message's attached file IDs or passage references." + _UNREAD
+                return [reader]
             tracking = getattr(self.store, "auto_memory", True)
             available = menu(web, personal and tracking, collections)
             if getattr(self.store, "common", False) and personal and tracking and not web:
@@ -375,6 +401,10 @@ class Run(engine.Run):
             self.emit = progress
 
     def view(self):
+        if self.evidence.attachments_only:
+            doc = getattr(self.params, "onedit", None)
+            if self.params.web or self.params.target or (doc and doc.get("mode") not in ("file", "compose")):
+                raise PermissionError("conflicting_source_scope")
         frames = super().view()
         from .packing import paired_changes
         paired_changes(frames[-1].records)
@@ -465,9 +495,9 @@ class Run(engine.Run):
             return result
         profile = getattr(self.provider, "profile", None)
         if (profile is None or getattr(profile, "model", None) != "thinkingmachines/inkling-2-small"
-                or profile.platform != "OpenRouter" or profile.route != "cloudflare"
+                or profile.platform != "OpenRouter" or profile.route != "primeintellect/fp4"
                 or result.get("model") not in {profile.model, profile.version}
-                or str(result.get("provider")).casefold() != "cloudflare"):
+                or str(result.get("provider")).casefold() != "primeintellect"):
             return result
         usage = result.get("usage") or {}
         used, out = usage.get("input_tokens"), usage.get("output_tokens")

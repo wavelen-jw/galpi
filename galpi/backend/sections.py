@@ -1,6 +1,7 @@
 """Derived navigation ranges. Only stored original blocks can be cited."""
 
 from datetime import date
+from itertools import groupby
 import json
 import re
 from pathlib import Path
@@ -49,6 +50,17 @@ def outline(name, blocks):
     """Inclusive bounds. Typographic candidates are kept distinct from document markup."""
     if not blocks:
         return []
+    if blocks[0].get("member"):
+        # Members have independent heading hierarchies, including identically named files.
+        sections = []
+        offset = 0
+        for member, group in groupby(blocks, key=lambda b: b.get("member")):
+            rows = list(group)
+            sections.append(dict(start=offset+1, end=offset+len(rows), level=1,
+                                 title=member, basis="archive_member", parents=[],
+                                 location=rows[0].get("locator", rows[0].get("loc"))))
+            offset += len(rows)
+        return sections
     views = [_outline_text(b).strip().replace("**", "") for b in blocks]
     entries = {}
     fence = ""

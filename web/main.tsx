@@ -9,7 +9,7 @@ import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
 import { Body, Transcript, warmMarkdown } from "./messages";
-import { warmPanels, useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
+import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
 import { explain, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, preferredModel, type Model } from "./site";
@@ -21,7 +21,7 @@ import "./documents.css";
 import "./navigation.css";
 
 import { mergeDocs } from "./libraryPages";
-import { FileLibrary, fileStatus, sameFiles } from "./FileLibrary";
+import { FileLibrary, fileStatus, AttachmentFormats, attachmentNotice, sameFiles } from "./FileLibrary";
 import {teamLocation,useInvitationCount} from "./Teams";
 import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
 type TrashChat=Chat & {deleted:number;expires:number};
@@ -247,6 +247,8 @@ function App() {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!r.ok) {
+      if (r.status===503 && (await r.clone().json().catch(()=>null))?.detail==="storage_unavailable")
+        throw Error("저장소에 연결하지 못했습니다. 잠시 후 처리 결과를 확인해 주세요.");
       if (r.status===409 && (path.includes("/versions") || (method==="DELETE" && path.startsWith("/files/")))) {
         const {detail}=await r.json().catch(()=>({}));
         if(detail==="history_draft")throw Error("온편집에 임시본이 있습니다. 먼저 저장하고 다시 시도해 주세요.");
@@ -686,13 +688,11 @@ function App() {
   const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
   const invitations=useInvitationCount(teams);
   const documentActions = useDocumentActions(work);
-  // Do not delay the login screen on the Markdown or editor review bundles.
-  // Warm them after the chat shell appears, before a long thread is opened.
+  // Warm Markdown after the chat shell appears, before a long thread is opened.
   useEffect(()=>{
     if (!session || !me || gate || reader) return;
     const idle=()=>{
       warmMarkdown();
-      if (me.onedit) warmPanels();
     };
     if (typeof requestIdleCallback === "function") {
       const handle=requestIdleCallback(idle,{timeout:1000});
@@ -1043,7 +1043,7 @@ function App() {
     EV("");
     if (pinned) {
       work.repeatMode(doc);
-      E(doc === "working" ? "최신 작업본을 연결해 다시 보내세요." : "최신 문서에서 필요한 부분을 다시 선택한 뒤 보내세요.");
+      E(doc === "working" ? (work.intent==="working" ? "현재 작업본이 연결되어 있습니다. 질문을 확인한 뒤 보내세요." : "최신 작업본을 연결해 다시 보내세요.") : "최신 문서에서 필요한 부분을 다시 선택한 뒤 보내세요.");
       requestComposerFocus(true);
       return;
     }
@@ -1395,7 +1395,9 @@ function App() {
                 setCopied(id);
               })}
               repeat={(t,regen)=>{
-                if(work.attached) E(work.writing ? "입력창의 작성 스킬을 해제한 뒤 다시 시도하세요." :
+                const retryWorking = work.intent==="working" && !work.stale && !work.editor?.pin &&
+                  t.receipts?.some(r=>r.documentMode==="working");
+                if(work.attached && !retryWorking) E(work.writing ? "입력창의 작성 스킬을 해제한 뒤 다시 시도하세요." :
                   work.editor?.pin || work.stale ? "입력창의 선택 영역을 해제한 뒤 다시 시도하세요." : "입력창의 문서 연결을 해제한 뒤 다시 시도하세요.");
                 else void act(()=>repeatQuestion(t,regen));
               }}/>}
@@ -1462,7 +1464,9 @@ function App() {
                     </label>}
                   </> : <span>자료를 불러올 수 없습니다.</span>}
                   <button className="icon-btn" aria-label="제외" aria-description={d && d.name+" v"+d.version} title={d ? d.name+" v"+d.version+" 제외" : "첨부에서 제외"} disabled={blocked}
-                    onClick={() => { if (id===linked) work.unpin(); select(selected.filter(k => k !== id)); }}>
+                    onClick={() => { if (id===linked) work.unpin(); select(selected.filter(k => k !== id));
+                      if(d) E(d.approved ? "첨부에서 제외했습니다. 업무공간에는 남아 자동 참조될 수 있습니다." :
+                        "첨부에서 제외했습니다. 업무공간에 보관되며 현재 자동 참조되지 않습니다."); }}>
                     <Icon name="cross" size={17}/></button>
                 </div>;
               })}
@@ -1482,6 +1486,8 @@ function App() {
                   onClick={()=>dismissFailure(item)}><Icon name="cross" size={17}/></button>
               </div>)}
             </div>}
+            {[...new Set(outgoing.map(id => attachmentNotice(filesById.get(id))))].map(note =>
+              note && <small key={note} role="status" className="sheet-notice">{note}</small>)}
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
@@ -1519,6 +1525,7 @@ function App() {
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library")}><Icon name="folder"/>업무공간에서 선택</button>
                   {work.enabled && <button disabled={work.blocked} onClick={()=>void work.open("blank")}><Icon name="editor"/>한글 문서 열기</button>}
+                  <AttachmentFormats/>
                 </Popover>}
               </>}
               {canPickSkill &&
@@ -1529,7 +1536,7 @@ function App() {
               {hosted ? <label className="model work-model" title="다음 답변에 사용할 모델">
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
-                  {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{m.id==="inkling"?" - 복잡한 작업":m.id==="solar"?" - 빠른 작업":""}</option>)}
+                  {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{m.id==="inkling"?" - 복잡한 작업":m.id==="solar"?" - 간결한 답변":""}</option>)}
                 </select><Icon name="down" size={14}/>
               </label> : <span className="model" title={currentModel}>
                 <Brand size={18}/>{directChat ? <span>{currentModel}</span> : currentModel}

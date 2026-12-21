@@ -32,7 +32,7 @@ CREATE TRIGGER IF NOT EXISTS galpi_turn_removed AFTER DELETE ON turns
 class Bridge(Policy):
     def for_model(self, db, owner, cid, rid, params, destination, workspace, *, turn_store=None):
         data=params.onedit
-        if data.get("mode") == "edit" and "panel" in data:
+        if data.get("mode") in ("edit", "ask") and "panel" in data:
             panel = getattr(self, "team_panel", None)
             if panel is None:
                 raise HTTPException(403, "editor_unavailable")

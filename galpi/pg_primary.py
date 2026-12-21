@@ -197,60 +197,93 @@ def promote(root, pg, namespace):
                 ).format(driver.Identifier(name)),
                 (name, auto),
             )
-        for kind, name, sql in ddl:
-            if kind == "index":
-                pg.execute(_ddl(sql))
-            if kind == "view":
-                pg.execute(re.sub(r",\s*\w\.rowid AS rowid", "", sql, flags=re.I))
-            if kind == "trigger":
-                trigger(pg, name, sql)
-        pg.execute(
-            "CREATE INDEX block_trigram ON blocks USING gin(body public.gin_trgm_ops)"
-        )
-        pg.execute("CREATE VIEW idx AS SELECT id AS rowid, body FROM blocks")
-        pg.execute(
-            "CREATE VIEW sqlite_master AS SELECT tablename AS name,'table'::text AS type FROM pg_tables WHERE schemaname=current_schema()"
-        )
-        pg.execute("""CREATE FUNCTION json_each(text) RETURNS TABLE(key bigint,value text) LANGUAGE sql IMMUTABLE
-            AS $$ SELECT ord-1,v FROM jsonb_array_elements_text($1::jsonb) WITH ORDINALITY j(v,ord) $$""")
-        pg.execute(
-            "CREATE FUNCTION instr(text,text) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT strpos($1,$2) $$"
-        )
-        pg.execute("""CREATE UNLOGGED TABLE editor_transient(
-              sid text PRIMARY KEY, ticket text, cookie text, expires bigint, data text NOT NULL)""")
-        pg.execute("CREATE INDEX editor_tickets ON editor_transient(ticket)")
-        pg.execute("CREATE INDEX editor_cookies ON editor_transient(cookie)")
-        pg.execute("CREATE INDEX editor_expiry ON editor_transient(expires)")
-        pg.execute(
-            "CREATE TABLE _galpi_primary(token text PRIMARY KEY,version integer)"
-        )
-        pg.execute("INSERT INTO _galpi_primary VALUES(%s,%s)", (token, VERSION))
-        pg.execute(
-            "DELETE FROM settings WHERE name IN ('search.generation','editor.restart.v1')"
-        )
-        pg.execute("INSERT INTO index_clock(tick) VALUES (1) ON CONFLICT DO NOTHING")
-        pg.execute(
-            "INSERT INTO settings VALUES('objects.path',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
-            (str(root_for(src).resolve()),),
-        )
-        pg.execute("ANALYZE sources")
-        pg.execute("ANALYZE blocks")
-        pg.execute("ANALYZE chat_nav")
-        pg.commit()
-        with TemporaryDirectory(dir=root) as staging:
-            pending = Path(staging) / MARKER
-            with pending.open("x") as f:
-                os.fchmod(f.fileno(), 0o600)
-                json.dump(dict(schema=namespace, token=token, version=VERSION), f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.link(pending, root / MARKER)
-        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        _relations(pg, ddl)
+        _finish(pg, root, root_for(src), namespace, token)
         return info
+
+
+def _relations(pg, ddl):
+    for kind, name, sql in ddl:
+        if kind == "index":
+            pg.execute(_ddl(sql))
+        if kind == "view":
+            pg.execute(re.sub(r",\s*\w\.rowid AS rowid", "", sql, flags=re.I))
+        if kind == "trigger":
+            trigger(pg, name, sql)
+    pg.execute(
+        "CREATE INDEX block_trigram ON blocks USING gin(body public.gin_trgm_ops)"
+    )
+    pg.execute("CREATE VIEW idx AS SELECT id AS rowid, body FROM blocks")
+    pg.execute(
+        "CREATE VIEW sqlite_master AS SELECT tablename AS name,'table'::text AS type FROM pg_tables WHERE schemaname=current_schema()"
+    )
+    pg.execute("""CREATE FUNCTION json_each(text) RETURNS TABLE(key bigint,value text) LANGUAGE sql IMMUTABLE
+        AS $$ SELECT ord-1,v FROM jsonb_array_elements_text($1::jsonb) WITH ORDINALITY j(v,ord) $$""")
+    pg.execute(
+        "CREATE FUNCTION instr(text,text) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT strpos($1,$2) $$"
+    )
+    pg.execute("""CREATE UNLOGGED TABLE editor_transient(
+          sid text PRIMARY KEY, ticket text, cookie text, expires bigint, data text NOT NULL)""")
+    pg.execute("CREATE INDEX editor_tickets ON editor_transient(ticket)")
+    pg.execute("CREATE INDEX editor_cookies ON editor_transient(cookie)")
+    pg.execute("CREATE INDEX editor_expiry ON editor_transient(expires)")
+    pg.execute("CREATE TABLE _galpi_primary(token text PRIMARY KEY,version integer)")
+
+
+def _finish(pg, root, objects, namespace, token):
+    pg.execute("INSERT INTO _galpi_primary VALUES(%s,%s)", (token, VERSION))
+    pg.execute(
+        "DELETE FROM settings WHERE name IN ('search.generation','editor.restart.v1')"
+    )
+    pg.execute("INSERT INTO index_clock(tick) VALUES (1) ON CONFLICT DO NOTHING")
+    pg.execute(
+        "INSERT INTO settings VALUES('objects.path',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+        (str(objects.resolve()),),
+    )
+    pg.execute("ANALYZE sources")
+    pg.execute("ANALYZE blocks")
+    pg.execute("ANALYZE chat_nav")
+    pg.commit()
+    with TemporaryDirectory(dir=root) as staging:
+        pending = Path(staging) / MARKER
+        with pending.open("x") as f:
+            os.fchmod(f.fileno(), 0o600)
+            json.dump(dict(schema=namespace, token=token, version=VERSION), f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.link(pending, root / MARKER)
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+SCHEMA_FILE = Path(__file__).with_name("postgres.sql")
+
+
+def installation_sql():
+    """Build-time only. Reuse the exact schema conversion used for imports."""
+    statements = []
+
+    class Writer:
+        def execute(self, sql):
+            statements.append(
+                "\n".join(line.rstrip() for line in sql.strip().splitlines()) + ";"
+            )
+
+    writer = Writer()
+    with template() as local:
+        ddl = schema(local)
+        for kind, name, sql in ddl:
+            if kind == "table" and name != "idx":
+                create_table(writer, name, sql)
+        _relations(writer, ddl)
+    return (
+        "-- Generated by galpi.pg_primary.installation_sql. No application data.\n"
+        + "\n".join(statements)
+        + "\n"
+    )
 
 
 def check_work_store(root):
@@ -268,26 +301,26 @@ def check_work_store(root):
 
 
 def initialize(root, pg, namespace):
-    """Install the schema on PostgreSQL. Use SQLite only for the empty DDL template."""
+    """Provision a fresh PostgreSQL account store without a local database."""
     from .models import Destinations
     from .backend.store import digest
-    from .storage import destination
 
+    if not re.fullmatch(r"galpi_[a-z0-9_]{1,48}", namespace):
+        raise ValueError("new_galpi_namespace_required")
     root = root.absolute()
-    with destination(root) as stage, TemporaryDirectory() as tmp:
+    with destination(root) as stage:
         for area in ("files", "drafts"):
             (stage / area).mkdir(mode=0o700)
-        local = Store(Path(tmp))
-        with local.db() as db:
-            db.execute(
-                "INSERT INTO settings VALUES ('objects.path',?)", (str(root.resolve()),)
-            )
-        counts = promote(local.root, pg, namespace)
+        ns = ident(namespace)
+        pg.execute(f"CREATE SCHEMA {ns}")
+        pg.execute(f"SET LOCAL search_path={ns},pg_temp")
+        pg.execute(SCHEMA_FILE.read_text(encoding="utf-8"))
+        pg.execute("INSERT INTO settings VALUES('navigation.v1','1')")
         (stage / ".galpi").write_text(
             digest(Destinations.key.encode()) + "\n", encoding="ascii"
         )
-        (stage / MARKER).write_bytes((local.root / MARKER).read_bytes())
-        return counts
+        _finish(pg, stage, root, namespace, secrets.token_hex(24))
+        return {"schema": namespace, "version": VERSION}
 
 
 def export_current(root, out, pg):

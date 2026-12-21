@@ -1,0 +1,9 @@
+[Unit]
+Description=Galpi PostgreSQL and file snapshot
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=%h/chat-next
+EnvironmentFile=%h/.config/galpi/backup.env
+ExecStart=%h/chat-next/.venv/bin/python -m galpi.pg_backup ${GALPI_WORK_DATA} --backup-dir ${GALPI_BACKUPS} --saved-only
