@@ -293,3 +293,15 @@ def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
     (dist / "onedit.json").write_bytes(encode({"version": "2.0.2" if version == "2.0.4" else "2.0.1"}))
     with pytest.raises(ValueError, match="link_personal_editor_mismatch"):
         Panel(None, state, inventory)
+
+
+def test_known_public_pin_checks_direct_download_without_metadata_api():
+    def fetch(url, limit):
+        assert url.startswith(release.DOWNLOAD + "/v2.0.2/")
+        return b"untrusted"
+
+    version, hashes, names, read = release.resolve(fetch, "2.0.2", False)
+    assert hashes == release.PUBLIC[version]
+    for name in names:
+        with pytest.raises(ValueError, match="digest mismatch"):
+            read(name, 100)

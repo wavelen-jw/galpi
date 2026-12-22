@@ -107,7 +107,9 @@ def download(url, limit):
 def resolve(fetch, pin, local):
     if pin:
         number(pin)
-    if local and pin in ('1.8.0','2.0.0','2.0.2'):
+    # Known versions already have both expected digests. Direct downloads
+    # avoid the unauthenticated release API limit on shared build runners.
+    if pin in PUBLIC:
         names = (f'onedit-ai-host-sdk-{pin}.tgz', RUNTIME)
         def pinned(name, limit):
             data = fetch(f'{DOWNLOAD}/v{pin}/{name}', limit)

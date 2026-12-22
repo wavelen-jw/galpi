@@ -123,3 +123,10 @@ def test_destination_change_disables_only_inkling(tmp_path):
     b=load("test/second")
     assert list(b.available("user@example.org"))==["luna"]
     assert "inkling" in load("test/first").available("user@example.org")
+
+
+def test_account_binding_survives_instruction_updates(monkeypatch):
+    first = Inkling("fixture")
+    monkeypatch.setattr(Inkling, "instructions", "updated guidance")
+    second = Inkling("fixture")
+    assert first.key == second.key != Inkling("other").key
