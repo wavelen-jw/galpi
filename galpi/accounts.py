@@ -117,6 +117,15 @@ class Accounts:
             self._issue(db, current, token, device, uid, now, age, binding)
         return {"ok": True}, (token, device, age)
 
+    def set_improvement(self, session, workspace, enabled):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not workspace or access.identify(db, session) != workspace:
+                return False
+            db.execute("INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)",
+                       ("work.improvement." + workspace, "1" if enabled else "0"))
+            return True
+
     def describe(self, name, device):
         renew = False
         with self.db() as db:
@@ -139,7 +148,10 @@ class Accounts:
                         renew = bool(db.execute(
                             "UPDATE settings SET value=? WHERE name=? AND value=?",
                             (f"{uid}:{now + REGISTERED_AGE}", name, row["value"])).rowcount)
+            preference = db.execute("SELECT value FROM settings WHERE name=?",
+                                    ("work.improvement." + uid,)).fetchone() if email and uid else None
             return dict(workspace=uid if email else None, email=email,
+                        modelImprovement=preference is None or preference[0]=="1",
                         previous=not email and bool(_previous(db, device)),
                         delivery="email" if self.mailer else "screen",
                         **({"name":row["display_name"], "signupDevice":row["signup_browser"]==access.key("signup",device)}

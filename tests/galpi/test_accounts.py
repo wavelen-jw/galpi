@@ -614,3 +614,21 @@ def test_account_file_change_while_generating(browsers,site,affected,delete):
     assert turns[-1]["question"]=="Revise"
     assert bool(turns[-1]["answer"])!=affected
     assert pc.get(SOLAR+"/turns/"+parent+"/references/1").is_success!=affected
+
+
+def test_model_improvement_account_preference(browsers):
+    a, b, other = browsers(), browsers(), browsers()
+    path = "/work/model-improvement"
+    assert a.put(path, content="true").status_code in (401,403)
+    password = register(a)
+    register(other, SECOND)
+    assert a.get(SESSION).json()["modelImprovement"] is True
+    assert a.put(path,content="false",headers={"Origin":"https://other.invalid"}).status_code==403
+    assert a.put(path,content="false",headers={"X-Galpi-Workspace":other.headers["X-Galpi-Workspace"]}).status_code==403
+    assert a.put(path,content="1").status_code==400
+    assert a.put(path,content="false").status_code==204
+    login(b,password)
+    assert b.get(SESSION).json()["modelImprovement"] is False
+    assert other.get(SESSION).json()["modelImprovement"] is True
+    assert b.put(path,content="true").status_code==204
+    assert a.get(SESSION).json()["modelImprovement"] is True

@@ -185,7 +185,7 @@
 .intro-features button:nth-child(2) .intro-symbol { background:#e7f2ff; color:#307eef; }
 .intro-features button:nth-child(3) .intro-symbol { background:#dcf7f2; color:#009d91; }
 .intro-foot { border-top:1px solid var(--line); color:#707589; font-size:13px; margin-top:auto; }
-.intro-foot .intro-wrap { min-height:82px; gap:24px; }
+.intro-foot .intro-wrap { min-height:82px; gap:12px 24px; flex-wrap:wrap; padding-block:16px; }
 .intro-foot span { margin-right:auto; gap:6px; font-weight:700; font-size:15px; }
 .intro-foot .emblem { filter:grayscale(1); opacity:.75; }
 
@@ -260,7 +260,7 @@
   .intro-symbol svg { width:25px; }
   .intro-features strong { width:100%; justify-content:space-between; font-size:18px; margin-bottom:6px; }
   .intro-features button>span+span { flex:1; }
-  .intro-foot .intro-wrap { justify-content:center; min-height:70px; gap:28px; }
+  .intro-foot .intro-wrap { justify-content:center; min-height:70px; gap:10px 18px; }
   .intro-foot span { display:none; }
   .intro-example .panel-body { padding:16px; }
   .example-steps button { font-size:13px; }

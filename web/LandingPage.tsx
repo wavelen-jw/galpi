@@ -245,6 +245,8 @@ export function LandingPage({institution}:{institution?:boolean}) {
       <div className="intro-wrap">
         <span><Brand size={22}/>{SERVICE_NAME}</span>
         <a href="/about/">서비스 소개</a>
+        <a href="/about/#terms">서비스 이용약관</a>
+        <a href="/about/#privacy">개인정보 처리방침</a>
         <a href="/about/#architecture">기술 문서</a>
       </div>
     </footer>

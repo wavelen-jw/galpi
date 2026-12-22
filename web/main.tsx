@@ -1816,6 +1816,24 @@ function App() {
           </label>}
           {threadOnly&&<p>지금 선택한 모델에는 이 계정의 기억이 전달되지 않습니다.</p>}
           {!me.personalize&&<p>꺼 두어도 저장된 기억은 남습니다.</p>}
+          {hosted && demo?.accountLogin && <>
+            <label className="personal-switch">
+              <span><b>모두를 위한 AI 모델 개선</b>
+                <small>끄면 이후 대화를 모델 개선 대상에서 제외합니다. 자동 기억과 서비스 운영 기록에는 영향을 주지 않습니다.</small>
+              </span>
+              <input type="checkbox" role="switch" aria-label="모두를 위한 AI 모델 개선"
+                checked={demo.modelImprovement !== false} disabled={blocked}
+                onChange={ev=>{
+                  const enabled=ev.currentTarget.checked;
+                  void navigate(async()=>{
+                    const res=await fetch("/work/model-improvement",{method:"PUT",headers:auth,body:String(enabled),redirect:"error"});
+                    if(res.status!==204) throw Error("모델 개선 설정을 저장하지 못했습니다.");
+                    setDemo(prev=>prev?.workspace===demo.workspace && prev ? {...prev,modelImprovement:enabled}:prev);
+                  });
+                }}/>
+            </label>
+            <small className="policy-note"><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a> · <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a></small>
+          </>}
           <div className="memory-heading"><h3>저장한 기억</h3>
             {!editingMemory&&<button className="secondary" disabled={blocked} onClick={()=>{MB("");setEditingMemory("new");}}>
               <Icon name="plus" size={15}/>선호 추가</button>}

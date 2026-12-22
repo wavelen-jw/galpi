@@ -284,6 +284,22 @@ class Site:
                     raise HTTPException(405)
                 elif path in ("/work/ops","/work/ops/data","/work/ops/event"):
                     response = await self.operations(req,name)
+                elif path == "/work/model-improvement":
+                    if not self.accounts or not name:
+                        raise HTTPException(401)
+                    if req.method != "PUT":
+                        raise HTTPException(405)
+                    value = bytearray()
+                    async for chunk in req.stream():
+                        if len(value)+len(chunk)>5:
+                            raise HTTPException(400)
+                        value.extend(chunk)
+                    if value not in (b"true",b"false"):
+                        raise HTTPException(400)
+                    if not await asyncio.to_thread(self.accounts.set_improvement, name,
+                                                   req.headers.get("x-galpi-workspace"), value==b"true"):
+                        raise HTTPException(403)
+                    response = Response(status_code=204)
                 elif path == "/work/sidebar":
                     workspace = req.headers.get("x-galpi-workspace")
                     if not name or not workspace:
