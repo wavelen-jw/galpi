@@ -68,6 +68,7 @@ def step(store):
         return False
     sid, owner, fingerprint, pages, failed, stamp = job
     page = pages.pop(0)
+    started=time.monotonic()
     scans, notes = ScanBudget(), set()
     try:
         data = (store.file_dir / fingerprint).read_bytes()
@@ -113,6 +114,9 @@ def step(store):
         db.execute("UPDATE sources SET status=?,warnings=? WHERE id=?",
                    ("partial" if partial else "extracted",dump(sorted(marks)),sid))
         save(db,sid,pages,failed)
+    if (ops:=getattr(store,"ops",None)):
+        ops.record("ocr.page",status=422 if page in failed else 200,
+                   ms=(time.monotonic()-started)*1000,data={"pages":1,"count":len(entries)})
     index = getattr(store,"history_index",None)
     if index and entries:
         index.submit_file(owner,sid)

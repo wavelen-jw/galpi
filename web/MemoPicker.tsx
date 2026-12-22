@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import type {Binding,OneditHostClient} from "onedit-ai-host-sdk";
-import {Modal} from "./ui";
+import {Icon,Modal} from "./ui";
 import {readMemos,type MemoChoice,type MemoBatch,type MemoPage} from "./onedit";
 
 export function MemoPicker({client,disabled,pick,initial,openedOnce}:{initial?:boolean;openedOnce?:()=>void;client:OneditHostClient;disabled:boolean;pick:(choice:MemoChoice)=>void}){
@@ -28,7 +28,7 @@ export function MemoPicker({client,disabled,pick,initial,openedOnce}:{initial?:b
     openedOnce?.();void load(0);
   },[initial,disabled,opened,openedOnce,client]);
   return <>
-    <button className="use-selection" disabled={disabled} onClick={()=>void load(0)}>메모로 수정</button>
+    <button className="icon-btn memo-edit" aria-label="메모로 수정" title="메모로 수정" disabled={disabled} onClick={()=>void load(0)}><Icon name="memoEdit" size={17}/></button>
     {opened&&<Modal title="메모로 수정" close={close}>
       <p>메모를 선택하고 대화에서 수정 요청을 보내세요. 수정안을 승인하면 해당 원문만 바뀌고 메모는 남습니다.</p>
       {error?<p role="alert">최신 메모를 확인할 수 없습니다. <button onClick={()=>void load(0)}>다시 읽기</button></p>:

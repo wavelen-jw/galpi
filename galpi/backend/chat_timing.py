@@ -10,7 +10,8 @@ def _ms(seconds):
 
 
 class ChatTiming:
-    def __init__(self, model):
+    def __init__(self, model, attachments=0):
+        self.attachments = attachments
         self.start = time.monotonic()
         self.model = model if model in ("luna", "solar", "inkling") else "other"
         self.admitted = self.first_text = None
@@ -33,6 +34,20 @@ class ChatTiming:
         # Even provider response ids and content digests are deliberately absent.
         try:
             row = self.sample(data, listening)
+            from ..ops_log import emit
+            usages=[r["usage"] for r in data.get("receipts") or [] if isinstance(r.get("usage"),dict)]
+            metrics=dict(row,attachments=self.attachments,
+                         skills=sum(bool(r.get("writingSkill")) for r in data.get("receipts") or []))
+            reasoning=[u.get("output_tokens_details") or {} for u in usages]
+            counts=[d["reasoning_tokens"] for d in reasoning if isinstance(d,dict) and type(d.get("reasoning_tokens")) is int]
+            if counts:
+                metrics["reasoningTokens"]=sum(counts)
+            for key,field in (("input_tokens","inputTokens"),("output_tokens","outputTokens")):
+                counts=[u[key] for u in usages if type(u.get(key)) is int]
+                if counts:
+                    metrics[field]=sum(counts)
+            emit("chat.timing",status={"completed":200,"cancelled":499}.get(str(row["status"]),500),
+                 model=self.model,ms=row["totalMs"],data=metrics)
             sys.stderr.write(json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n")
         except (OSError, TypeError, ValueError, AttributeError, OverflowError):
             # A closed log sink or a malformed optional metric cannot break SSE.

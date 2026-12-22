@@ -36,6 +36,7 @@ def personal(page, out):
     assert pane.bounding_box()["width"] > chat.bounding_box()["width"]
     expect(page.get_by_placeholder("문서 작성을 요청하거나 편집할 내용을 선택하세요")).to_be_visible()
     page.screenshot(path=out / "personal.png")
+    pane.locator(".editor-status").screenshot(path=out / "toolbar.png")
 
     def save(name):
         btn(page, "저장").click()
@@ -43,7 +44,7 @@ def personal(page, out):
         modal.get_by_label("파일명").fill(name)
         btn(modal, "저장").click()
         expect(modal).to_have_count(0, timeout=18000)
-        expect(btn(page, "저장")).to_be_disabled()
+        expect(btn(pane, "저장")).to_be_disabled()
 
     save("공백")
     btn(page, "업무공간").click()
@@ -56,6 +57,17 @@ def personal(page, out):
     title(page, frame)
     page.keyboard.type("Galpi First Document")
     expect(pane.locator(".editor-status")).to_contain_text("임시 저장됨", timeout=15000)
+    # Simulate a suspended tab returning after a missed renewal tick.
+    with page.expect_response(lambda r: r.url.endswith("/onedit/renew")) as renewal:
+        page.evaluate("""() => {
+          const now = Date.now;
+          try {
+            Date.now = () => now() + 240000;
+            document.dispatchEvent(new Event("visibilitychange"));
+          } finally { Date.now = now; }
+        }""")
+    assert renewal.value.ok
+    expect(btn(page, "저장")).to_be_enabled()
     page.locator(".document-divider").press("ArrowRight")
     width = chat.bounding_box()["width"]
     original = page.locator('iframe[title="온편집"]').element_handle().content_frame()
@@ -66,7 +78,8 @@ def personal(page, out):
     assert not original.is_detached()
     assert abs(chat.bounding_box()["width"] - width) < 1
     find(page, frame, "Galpi First Document")
-    save("공백")
+    btn(page,"저장").click()
+    expect(pane.locator(".editor-status")).to_contain_text("v2", timeout=18000)
     expect(page.locator("#chat-workspace")).to_be_visible()
     expect(page.locator(".thread-item")).to_have_count(0)
     find(page, frame, "Galpi First Document")
@@ -94,8 +107,8 @@ def personal(page, out):
     title(page, frame)
     page.keyboard.type("Pending")
     expect(pane.locator(".editor-status")).to_contain_text("임시 저장됨", timeout=15000)
-    page.reload()
     page.set_viewport_size({"width": 1340, "height": 860})
+    page.reload()
     btn(page, "업무공간").click()
     page.locator(".workspace-drafts summary").click()
     page.locator(".workspace-drafts button").first.click()

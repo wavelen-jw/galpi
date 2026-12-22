@@ -93,6 +93,9 @@ class Site:
         self.models = work.state.turn_models
         self.config = work.state.onedit.config
         self.db = work.state.store.db
+        from .ops_log import Operations
+        self.ops = Operations(work.state.store,work.state.onedit.release)
+        work.state.store.ops = self.ops
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
@@ -109,7 +112,7 @@ class Site:
                 # Lifespans are nested manually. Use the same encoder for
                 # the history thread as for authenticated foreground requests.
                 with selected():
-                    async with work.router.lifespan_context(work):
+                    async with work.router.lifespan_context(work), self.ops.running():
                         if self.daily:
                             async with self.daily.attached():
                                 yield
@@ -121,6 +124,12 @@ class Site:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             return await self.lifespan(scope, receive, send)
+        if (self.ops.enabled and scope["type"]=="http" and scope["path"].startswith("/work/")
+                and not scope["path"].startswith(("/work/assets/","/work/ops"))):
+            return await self.ops.observe(self.dispatch,scope,receive,send)
+        return await self.dispatch(scope,receive,send)
+
+    async def dispatch(self,scope,receive,send):
         if self.team_link and (scope["path"].startswith(("/link/", "/r/", "/ai/live/"))
                                or scope["path"] == "/api/feature-usage"):
             hosts = [v.decode("latin-1") for k, v in scope["headers"] if k.lower() == b"host"]
@@ -237,6 +246,10 @@ class Site:
                         details, renew = await asyncio.to_thread(self.accounts.describe, name, browser)
                         uid = details.pop("workspace")
                         details["accountLogin"] = True
+                        if uid and self.ops.enabled:
+                            details["diagnostics"]=True
+                        if self.ops.admin(uid):
+                            details["operations"] = True
                         if self.institution:
                             details.update(institutionLogin=True, previous=False, signupDevice=False)
                             renew = False
@@ -269,6 +282,8 @@ class Site:
                     response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 elif path == "/work/session":
                     raise HTTPException(405)
+                elif path in ("/work/ops","/work/ops/data","/work/ops/event"):
+                    response = await self.operations(req,name)
                 elif path == "/work/sidebar":
                     workspace = req.headers.get("x-galpi-workspace")
                     if not name or not workspace:
@@ -337,6 +352,53 @@ class Site:
             response = JSONResponse({"detail": "work_access" if exc.status_code == 401 else "work_request"},
                                     status_code=exc.status_code)
         await response(scope, receive, protect)
+
+    async def operations(self,req,name):
+        from .ops_log import BROWSER, TRACE
+        if not self.accounts or not name or not self.ops.enabled:
+            raise HTTPException(403)
+        accounts = self.accounts
+        def identify():
+            with accounts.db() as db:
+                return access.identify(db,name)
+        uid = await asyncio.to_thread(identify)
+        if not uid:
+            raise HTTPException(403)
+        if req.url.path == "/work/ops/event":
+            if req.method!="POST" or req.headers.get("x-galpi-workspace")!=uid:
+                raise HTTPException(403)
+            raw = bytearray()
+            async for part in req.stream():
+                if len(raw)+len(part)>1536:
+                    raise HTTPException(413)
+                raw.extend(part)
+            try:
+                item=json.loads(raw)
+                event, trace=item["event"],item["trace"]
+                if event not in BROWSER or not TRACE.fullmatch(trace):
+                    raise ValueError()
+                ms=item.get("durationMs",0)
+                if type(ms) not in (float,int) or not 0<=ms<=86400000:
+                    raise ValueError()
+            except (ValueError,TypeError,KeyError,RecursionError):
+                raise HTTPException(400) from None
+            self.ops.record("browser."+event,trace=trace,ms=ms,data=item,
+                            status=503 if event in ("editor.closed","live.drop") else 200)
+            return Response(status_code=204)
+        if req.method!="GET" or not self.ops.admin(uid):
+            raise HTTPException(403)
+        try:
+            from .ops_log import dashboard
+            trace=req.query_params.get("trace","")
+            hours=int(req.query_params.get("hours","24"))
+            result=await asyncio.to_thread(self.ops.report,trace,hours)
+            if req.url.path=="/work/ops":
+                return Response(dashboard(result,trace,hours),media_type="text/html")
+            return JSONResponse(result)
+        except ValueError:
+            raise HTTPException(400) from None
+        except Exception:
+            raise HTTPException(503) from None
 
     async def archive_unlock(self, req):
         if req.method != "POST":

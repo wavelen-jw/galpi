@@ -1,3 +1,4 @@
+import { FileIcon } from "./FileIcon";
 import { attachmentNotice } from "./attachmentNotice";
 export { attachmentNotice };
 import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
@@ -561,8 +562,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
     d.status !== "extracted" ? status : d.pending ? "첨부 시 사용" : d.approved ? "AI 검색가능" : status;
   return <div className="data-row file-entry">
     <div className="file-line" draggable={canMove} onDragStart={e=>{dragged.current=true;dragStart(e,d);}} onDragEnd={dragEnd}>
-      <span className="file-kind" aria-hidden="true">
-        {d.name.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() ?? <Icon name="file"/>}</span>
+      <FileIcon name={d.name}/>
       <div className="file-caption">
         {p.open && /\.hwpx?$/i.test(d.name) ?
           <button type="button" className="file-title-open" disabled={p.blocked||p.web}

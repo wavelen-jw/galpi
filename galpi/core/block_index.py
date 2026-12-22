@@ -1,6 +1,7 @@
 """Incremental indexing of approved uploads. No derived vector grants read access."""
 
 import hashlib
+import time
 
 from galpi.backend import materials
 from galpi.backend.store import digest
@@ -93,6 +94,7 @@ def step(index, owner, source, cursor):
     if c.model == materials.E5:
         texts = {k: t[:3500] for k, t in texts.items()}
     vectors = {k: v for k, v in cached.items() if v and len(v) == 8 * c.dim}
+    started=time.monotonic()
     need = [k for k in texts if k not in vectors]
     plain = [k for k in need if not cached[k]]
     if need:
@@ -128,6 +130,9 @@ def step(index, owner, source, cursor):
                 for r in group
             ],
         )
+    if (ops:=getattr(index.store,"ops",None)):
+        ops.record("index.batch",ms=(time.monotonic()-started)*1000,
+                   data={"count":len(group),"reused":2*len(group)-len(need)-len(plain)})
     index.committed += len(group)
     index.reused += 2 * len(group) - len(need) - len(plain)
     if len(rows) > len(group):

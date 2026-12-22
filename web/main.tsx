@@ -1,3 +1,4 @@
+import {traceId,measureOps,enableOps} from "./operations";
 import { cellText } from "./citationDisplay";
 import { composerDrafts } from "./composerDraft";
 import { composeHint } from "./composeHints";
@@ -232,6 +233,7 @@ function App() {
   const inputEl = useRef<HTMLTextAreaElement>(null),
     transcript = useRef<HTMLElement>(null);
   const [focusComposer, requestComposerFocus] = useState(false);
+  useLayoutEffect(()=>{enableOps(!!demo?.diagnostics);},[demo?.diagnostics]);
   const auth = React.useMemo((): Record<string,string> => {
     if (hosted && demo?.workspace) return {"X-Galpi-Workspace":demo.workspace};
     if (token && demo && !demo.enabled) return {Authorization:"Bearer " + token};
@@ -1021,7 +1023,8 @@ function App() {
         : edit.context?.mode==="form" || edit.context?.mode==="working"
           ? files.filter(id=>id!==edit.editor?.source) : files;
       const requestWeb = !retry && web, requestCorrection = !retry && correction;
-      const res = await postTurn(apiRoot + "/chats/" + (id ?? "new") + "/send", auth, {
+      const turnHeaders={...auth,"X-Galpi-Trace":traceId()};
+      const res = await postTurn(apiRoot + "/chats/" + (id ?? "new") + "/send", turnHeaders, {
         text:edit.pin?.memo && !edit.pin.memoBatch ? text+"\n\n참고할 검토 메모 "+JSON.stringify(edit.pin.memo) : text,
         model: hosted ? model : undefined,
         parent,
@@ -1053,7 +1056,8 @@ function App() {
       const done = await readReply(res.body, {
         start:turn=>{started=turn; R(turn);}, progress:G, text:value=>{
           L(value);
-          if(!visible && value){visible=true;mark("첫 출력");}
+          if(!visible && value){visible=true;mark("첫 출력");
+            requestAnimationFrame(()=>measureOps(turnHeaders,"chat.paint",{durationMs:performance.now()-sentAt}));}
         },
       });
       if(done.commitSeconds!=null)performance.measure("대화 · 저장 및 색인 요청",{

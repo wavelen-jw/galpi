@@ -377,7 +377,10 @@ def install(app):
                 raw=await body(request,review.EDITOR_BYTES)
                 if action=='checkpoint':
                     return await asyncio.to_thread(checkpoints.write,bridge,owner,meta,raw)
-                return await asyncio.to_thread(bridge.persist,owner,meta,raw)
+                result = await asyncio.to_thread(bridge.persist,owner,meta,raw)
+                from ..ops_log import emit
+                emit("editor.saved", data={"version":result.get("version"), "bytes":len(raw)})
+                return result
             d=await payload(request,forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536)
             if action == "writing-save":
                 exact(d, "turn markdown")
@@ -394,6 +397,12 @@ def install(app):
                     if bridge.distributed:
                         bridge.sessions.pop(result["sessionId"])
                 return result
+        except HTTPException as exc:
+            if exc.detail in ("editor_session", "editor_access_changed", "editor_changed",
+                              "editor_release_changed", "editor_save_verify"):
+                from ..ops_log import emit
+                emit("error." + exc.detail, status=exc.status_code)
+            raise
         except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
             raise HTTPException(422,'editor_input') from None
 

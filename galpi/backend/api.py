@@ -456,7 +456,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"id": id, "target": target} if target else {"id": id}
 
     async def send(cid: str, p: Send, o: str):
-        timing = ChatTiming(getattr(p, "model", None)) if direct_chat else None
+        timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
         default_provider = provider = app.state.provider_for_owner(o)
         selected = getattr(p, "model", None)
         models = getattr(app.state, "turn_models", None)
@@ -759,6 +759,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(503, "office_extraction_busy", headers={"Retry-After": "1"}) from None
         except ValueError:
             raise HTTPException(422, "invalid_file") from None
+        from ..ops_log import emit
+        emit("files.upload",data={"bytes":len(buf)})
         return {"id": sid, **options.get("receipt",{})}
 
     @app.get("/api/files")

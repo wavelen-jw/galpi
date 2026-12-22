@@ -1,3 +1,4 @@
+import {traceId,measureOps,diagnostics} from "./operations";
 import {answerView,documentBody} from "./citations";
 import { explain, friendly } from "./editorErrors";
 export { explain };
@@ -307,7 +308,48 @@ export class Editor {
   connected = false;
   closed = false;
   private unlisten?: () => void;
+  private endMetrics?:ReturnType<typeof diagnostics>;
   private clock = 0;
+  private renewing = false;
+  private renewedAt = 0;
+  private renewWarning = "";
+  opened(ms:number) {
+    measureOps(this.auth.headers,"editor.open",{durationMs:ms});
+  }
+  get trace(){return this.auth.headers["X-Galpi-Trace"];}
+  private resume = () => {
+    if (document.visibilityState === "visible" && this.connected && Date.now()-this.renewedAt >= 60000) {
+      measureOps(this.auth.headers,"editor.resume",{dirty:this.unsaved});
+      void this.keepAlive();
+    }
+  };
+  private async keepAlive() {
+    if (this.closed || !this.connected || this.renewing) return;
+    // Background timers may be throttled. Keep an open document alive, but
+    // don't extend an unused preload while its tab is hidden.
+    if (!this.chat && document.visibilityState !== "visible") return;
+    this.renewing = true;
+    try {
+      await this.call("renew");
+      this.renewedAt = Date.now();
+      if (!this.closed && this.connected && this.renewWarning && this.invalid === this.renewWarning) {
+        this.invalid = "";
+        this.changed();
+      }
+      this.renewWarning = "";
+    } catch (error) {
+      if (this.closed || !this.connected) return;
+      if (this.connectionLost(error)) {
+        this.connected = false;
+        this.invalid = explain(error);
+      } else if (!this.invalid) {
+        this.invalid = this.renewWarning = "연결 확인이 지연되고 있습니다. 창을 닫지 마세요.";
+      }
+      this.changed();
+    } finally {
+      this.renewing = false;
+    }
+  }
   private finish?: (e?: Error) => void;
   constructor(
     private auth: HostAccess,
@@ -316,6 +358,7 @@ export class Editor {
     private changed: () => void,
   ) {}
   static async start(auth: HostAccess, chat: string, changed: () => void) {
+    auth={...auth,headers:{...auth.headers,"X-Galpi-Trace":traceId()}};
     const sdk = sdkModule;
     const info = await hostApi<Session>(auth, "session", {
       chat, ...(!chat ? {preload:true} : {}), release: __ONEDIT_RELEASE__, ...("previewFormEdits" in sdk.methods ? {forms:true} : {}),
@@ -421,6 +464,7 @@ export class Editor {
             throw Error("편집 권한이 부족합니다.");
           this.unlisten = client.subscribe((evt) => {
             if (evt.event === "session-closed") {
+              measureOps(this.auth.headers,"editor.closed",{dirty:this.unsaved,hidden:document.hidden});
               this.connected = false;
               this.invalid = "편집 연결이 종료되었습니다.";
               this.changed();
@@ -437,16 +481,14 @@ export class Editor {
           this.caps = await client.request("getCapabilities", {});
           if (!this.caps.methods.includes("releaseExport"))
             throw Error("편집기와 SDK의 버전이 다릅니다. 연결을 확인하세요.");
+          this.endMetrics=diagnostics(client,this.caps.notes,this.auth.headers);
           await this.sync();
           this.connected = true;
-          this.clock = window.setInterval(() => {
-            if (!this.closed && this.connected && document.visibilityState === "visible")
-              void this.call("renew").catch((e) => {
-                if (this.connectionLost(e)) this.connected = false;
-                this.invalid = explain(e);
-                this.changed();
-              });
-          }, 240000);
+          this.renewedAt = Date.now();
+          this.clock = window.setInterval(() => void this.keepAlive(), 240000);
+          document.addEventListener("visibilitychange", this.resume);
+          window.addEventListener("pageshow", this.resume);
+          window.addEventListener("online", this.resume);
           this.changed();
           finish();
         } catch (err) {
@@ -463,8 +505,12 @@ export class Editor {
     void this.pause().catch(()=>{});
     this.finish?.(Error("편집 연결이 취소됐습니다."));
     this.unlisten?.();
-    this.client?.close();
+    if(this.endMetrics)void this.endMetrics("close").catch(()=>false).finally(()=>this.client?.close());
+    else this.client?.close();
     window.clearInterval(this.clock);
+    document.removeEventListener("visibilitychange", this.resume);
+    window.removeEventListener("pageshow", this.resume);
+    window.removeEventListener("online", this.resume);
     void fetch(this.auth.apiRoot + "/onedit/close", {
       method: "POST",
       headers: { ...this.auth.headers, "Content-Type": "application/json" },

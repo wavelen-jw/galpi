@@ -361,6 +361,7 @@ class Daily:
         count=0
         while (job:=await asyncio.to_thread(self._claim,boundary)):
             count+=1
+            started=asyncio.get_running_loop().time()
             state="incomplete"
             try:
                 while (page:=await asyncio.to_thread(self._page,job)):
@@ -378,6 +379,9 @@ class Daily:
                 state="failed"
             finally:
                 await asyncio.to_thread(self._finish,job,state)
+                if (ops:=getattr(self.store,"ops",None)):
+                    ops.record("memory.daily."+state,status=500 if state=="failed" else 200,
+                               ms=(asyncio.get_running_loop().time()-started)*1000)
         return count
 
     async def _loop(self):

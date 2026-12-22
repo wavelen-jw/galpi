@@ -101,6 +101,19 @@ class ScanBudget:
         ).stdout
 
     def read(self, data, warnings, page=None):
+        from ..ops_log import current, emit
+        if not current.get():
+            return self._read(data,warnings,page)
+        start=time.monotonic()
+        text=""
+        try:
+            text=self._read(data,warnings,page)
+            return text
+        finally:
+            emit("ocr.read",ms=(time.monotonic()-start)*1000,status=200 if text else 422,
+                 data={"pages":1,"count":len(self.cells)})
+
+    def _read(self,data,warnings,page):
         self.cells = {}
         if not self.deadline:
             self.deadline = time.monotonic() + 180

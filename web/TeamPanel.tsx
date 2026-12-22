@@ -1,3 +1,4 @@
+import {traceId,measureOps,diagnostics} from "./operations";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,memoPayload,memoOptions,selectMemo,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
@@ -55,6 +56,10 @@ export class SharedEditor {
   private loaded=false;
   stage="편집기 준비 중";
   private since=performance.now();
+  private endMetrics?:ReturnType<typeof diagnostics>;
+  private startedAt=this.since;
+  private lastSample=0;
+  private pendingSince=0;
   private advance(next:string){
     const now=performance.now();
     performance.measure("공동편집 · "+this.stage,{start:this.since,end:now});
@@ -115,11 +120,13 @@ export class SharedEditor {
   review?:Change;
   unknown?:{pin:Pin;review:Change};
   constructor(readonly target:PanelTarget,private access:TeamClient,private redraw:()=>void){
+    this.access={...access,headers:{...access.headers,"X-Galpi-Trace":traceId()}};
     this.reviewMemos=!!target.reviewMemos;
     this.path="/"+target.team+"/docs/"+target.doc.id;
     this.version=target.doc.head;
     this.savedNumber=target.doc.number;
   }
+  get trace(){return this.access.headers["X-Galpi-Trace"];}
   get account(){return this.access.headers["X-Galpi-Workspace"];}
   refresh(){this.redraw();}
   get ended(){return !!this.live && ["ended","revoked","restored"].includes(this.live.status);}
@@ -186,6 +193,23 @@ export class SharedEditor {
       if(v.head!==this.live?.head||v.status!=="online")this.notice="";
       if (!v.pending && !state.composition) this.leaveBlocked=false;
       this.composing=!!state.composition;
+      const now=performance.now();
+      if(v.status==="online" && !this.lastSample){
+        this.lastSample=now;
+        measureOps(this.access.headers,"live.enter",{durationMs:now-this.startedAt,peers:v.peers.length});
+      }
+      if(this.live?.status==="online" && ["reconnecting","error","revoked"].includes(v.status))
+        measureOps(this.access.headers,"live.drop",{pending:v.pending});
+      if(v.pending && !this.pendingSince)this.pendingSince=now;
+      const elapsed=this.pendingSince?now-this.pendingSince:0;
+      const slow=!v.pending && elapsed>=2000;
+      if(slow || (this.lastSample && now-this.lastSample>=30000)){
+        this.lastSample=now;
+        measureOps(this.access.headers,slow?"live.slow":"live.sync",{durationMs:elapsed,
+          peers:v.peers.length,pending:v.pending,queued:v.sync?.queued??0,awaitingAck:v.sync?.awaitingAck??0,
+          receiving:v.sync?.receiving??0,parked:v.sync?.parked??0});
+      }
+      if(!v.pending)this.pendingSince=0;
       this.live=v;
       if(this.ended){
         this.error="";
@@ -241,6 +265,7 @@ export class SharedEditor {
       const caps:Capabilities=await client.request("getCapabilities",{});
       if(!caps.notes.includes("live-embed-v1")||!caps.notes.includes("live-"+info.role+"-v1")||
          !caps.methods.includes("getState"))throw Error("이 편집기는 공동 작업을 지원하지 않습니다.");
+      this.endMetrics=diagnostics(client,caps.notes,this.access.headers);
       this.memoEnabled=supportsMemos(caps);
       this.hostOpen=!!this.target.hostOpen&&caps.notes.includes("host-open-request-v1");
       this.rich=!!this.target.rich && caps.notes.includes("live-rich-selection-v1") && caps.notes.includes("live-paragraph-rebase-v1");
@@ -332,6 +357,8 @@ export class SharedEditor {
   }
   async close(){
     this.closing=true;
+    await this.endMetrics?.("close").catch(()=>false);
+    this.endMetrics=undefined;
     this.client?.close();
     await this.release();
   }
@@ -648,7 +675,7 @@ export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry
       <div className={"editor-status"+(e.error?" warn":"")}>
         <button className="mobile-back" onClick={hide}><Icon name="chat"/>대화</button>
         <EditorStatus alert={!!e.error} urgent={!!(e.selectionHint||e.leaveBlocked||e.unknown||e.previousOperation||e.backupNeeded||e.ended)}>
-          {e.live?.role==="viewer"?(e.target.downgraded?"읽기 전용으로 변경되었습니다 · ":"읽기 전용 · "):""}{text}
+          {e.live?.role==="viewer"?(e.target.downgraded?"읽기 전용으로 변경되었습니다 · ":"읽기 전용 · "):""}{text}{e.error && <small> · 작업번호 {e.trace}</small>}
           {!e.error && e.versionStatus && <> · {e.versionStatus}</>}
           {e.selectionHint&&<small> · 질문하거나 수정할 글을 먼저 선택한 뒤 ‘질문·수정’을 누르세요.</small>}
           {!!others&&!e.error&&!e.selectionHint&&!e.leaveBlocked&&<small> · {others}</small>}

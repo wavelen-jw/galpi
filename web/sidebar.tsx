@@ -307,6 +307,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <hr/>
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
+      {hosted&&p.demo.operations&&<a href="/work/ops" target="_blank" rel="noreferrer"><Icon name="report"/>운영 현황</a>}
       {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>서비스 소개</a>}
       {!p.demo.enabled&&<><hr/><button disabled={p.blocked} onClick={p.logout}><Icon name="logout"/>로그아웃</button></>}
     </>;

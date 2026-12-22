@@ -10,6 +10,7 @@ export function useAction<Args extends unknown[], Result>(fn: (...args: Args) =>
 
 // Shared line icons stay local, including on networks without a font or icon CDN.
 const paths = {
+  memoEdit:"M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M9 15l1-4 9-9 3 3-9 9-4 1Z",
   plus:"M12 4v16M4 12h16",
   dots:"M5 12h.01M12 12h.01M19 12h.01",
   pin:"M8 3h8l-1 7 4 4v1H5v-1l4-4-1-7ZM12 15v6",

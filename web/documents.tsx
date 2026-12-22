@@ -501,8 +501,10 @@ export function useDocuments(o: Options) {
     try {
       if (!current.closed) {
         await current.run(()=>choice==="blank" ? current.useBlank() : current.prepare(choice));
-        if(openingAt.current && current.connected)
+        if(openingAt.current && current.connected) {
+          current.opened(performance.now()-openingAt.current);
           performance.measure("문서 · 열기 완료",{start:openingAt.current});
+        }
       }
     } catch (err) {
       if (choice==="blank") {
@@ -1204,7 +1206,8 @@ function Find({ d, e }: { d: Control; e: Editor }) {
 function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
-  const [separate,setSeparate]=useState(false);
+  const [saveMode,setSaveMode]=useState<"first"|"copy"|"rename">("first");
+  const separate=saveMode==="copy";
   const renamed=e.versionBase && saveName!==undefined &&
     saveName.trim().replace(/\.hwpx?$/i,"").trimEnd()+".hwpx"!==e.name;
   useEffect(() => {
@@ -1239,7 +1242,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   }
   function requestSave(){
     setSharingAfterSave(false);
-    setSeparate(false);
+    setSaveMode("first");
     if(e.pendingSave || (e.versionBase && e.source))void saveCurrent();
     else setSaveName(e.name);
   }
@@ -1286,7 +1289,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
           <EditorStatus alert={!!(e.invalid||e.draftIssue)} urgent={!!(e.operation||e.pendingSave)}>
-            {e.invalid || <>
+            {e.invalid ? <>{e.invalid} {e.trace && <small>작업번호 {e.trace}</small>}</> : <>
               {versionLabel && <span className="stored-version" data-short={e.unsaved?"미저장":"v"+stored?.version}>
                 {versionLabel}{(e.draftLabel||notice)?" · ":""}</span>}
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}
@@ -1309,6 +1312,12 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <button className="icon-btn receive" aria-label="한글 파일 받기" title="한글 파일 받기" disabled={locked} onClick={()=>void d.download()}>
             <Icon name="download" size={16}/>
           </button>
+          {share&&<button className="icon-btn" aria-label="파일 공유" title="파일 공유" disabled={locked} onClick={()=>{
+            if(e.pendingSave){void d.save().then(ok=>{if(ok)void inviteSaved();});return;}
+            if(e.source&&e.versionBase&&e.unsaved){void saveCurrent(true);return;}
+            if(!e.source||e.unsaved){requestSave();setSharingAfterSave(true);return;}
+            void inviteSaved();
+          }}><Icon name="people" size={18}/></button>}
           <div className="doc-save-group">
           <button
             className="primary"
@@ -1324,19 +1333,13 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               aria-expanded={options} onClick={()=>setOptions(!options)}><Icon name="down" size={15}/></button>
             {options && <div className="doc-save-options">
               {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave} onClick={()=>{
-                setOptions(false);setSharingAfterSave(false);setSeparate(copy);
+                setOptions(false);setSharingAfterSave(false);setSaveMode(copy?"copy":"rename");
                 setSaveName(copy?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
               }}>{copy?"사본으로 저장":"이름 변경"}</button>)}
             </div>}
           </div>}
           </div>
-          {share&&<button className="icon-btn" aria-label="파일 공유" title="파일 공유" disabled={locked} onClick={()=>{
-            if(e.pendingSave){void d.save().then(ok=>{if(ok)void inviteSaved();});return;}
-            if(e.source&&e.versionBase&&e.unsaved){void saveCurrent(true);return;}
-            if(!e.source||e.unsaved){requestSave();setSharingAfterSave(true);return;}
-            void inviteSaved();
-          }}><Icon name="people" size={18}/></button>}
-          <button className="icon-btn" aria-label="문서 닫기" title="문서 닫기" disabled={e.working || busy} onClick={d.departure}>
+          <button className="icon-btn doc-close" aria-label="문서 닫기" title="문서 닫기" disabled={e.working || busy} onClick={d.departure}>
             <Icon name="cross" size={16}/>
           </button>
           <DocumentControls d={d}/>
@@ -1372,10 +1375,10 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           )}
         </div>
       </aside>
-      {saveName!==undefined && <Modal title={separate?"사본으로 저장":e.versionBase?"이름 변경":"문서 저장"} variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
+      {saveName!==undefined && <Modal title={separate?"사본으로 저장":saveMode==="rename"?"이름 변경":"문서 저장"} variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
         <form className="panel-body" onSubmit={async ev=>{
           ev.preventDefault();
-          if(e.versionBase && !renamed && !e.pendingSave)return;
+          if(saveMode!=="first" && !renamed && !e.pendingSave)return;
           if(await d.save(saveName,renamed && !separate)){
             setRetrySave(false);
             setSaveName(undefined);
@@ -1385,13 +1388,13 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <label>파일명<input data-initial-focus required maxLength={200} value={saveName}
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
             onFocus={ev=>ev.target.select()}/></label>
-          {stored && !separate && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
+          {stored && saveMode==="rename" && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
           {separate && <small>기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
-          {e.versionBase && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}
+          {saveMode!=="first" && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}
           {e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
             <button className="secondary" type="button" disabled={e.working} onClick={()=>setSaveName(undefined)}>취소</button>
-            <button className="primary" type="submit" disabled={e.working || !saveName.trim() || (e.versionBase && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
+            <button className="primary" type="submit" disabled={e.working || !saveName.trim() || (saveMode!=="first" && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
           </div>
         </form>
       </Modal>}

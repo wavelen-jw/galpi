@@ -379,3 +379,17 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .memo-choice[aria-pressed=true] {outline:2px solid var(--accent);background:var(--hover)}
 .memo-choice[aria-pressed=true] small::before {content:"✓ "}
 .memo-result {padding:14px 0; border-top:1px solid var(--line); overflow-wrap:anywhere}
+
+/* Keep document actions visually separate from pane controls. */
+.onedit-pane .editor-status { gap:3px; padding-inline:8px; }
+.editor-status .icon-btn { color:var(--sub); border-radius:7px; }
+.editor-status .icon-btn:hover:not(:disabled) { color:var(--strong); background:var(--tint); }
+.editor-status .doc-save-group { margin-inline:4px; }
+.editor-status .doc-save-group > .primary { border-radius:7px; padding-inline:13px; }
+.editor-status .doc-close { position:relative; margin-left:7px; }
+.editor-status .doc-close::before { content:""; position:absolute; left:-6px; height:16px; border-left:1px solid var(--line); }
+.editor-status .quote-selection { border-radius:7px; }
+@media(max-width:600px) {
+  .onedit-pane .editor-status { padding-inline:4px; gap:2px; }
+  .editor-status .doc-save-group { margin-inline:0; }
+}

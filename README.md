@@ -115,6 +115,8 @@
 
 ## 직접 설치하고 운영하려면
 
+응답 지연과 편집 연결 오류를 조사하려면 [운영 현황 설정과 작업번호 조회](docs/OPERATIONS-LOG.md)를 참고하세요.
+
 [설치·서빙 안내](docs/INSTALL.md)에서 Linux 환경 준비, 초기화, 모델 연결, HTTPS 설정과 검사를 순서대로 따라갈 수 있습니다. 회원 계정과 대화, 문서 판본, 기억은 PostgreSQL에서 관리합니다. 첨부 원본과 미저장 작업본은 파일로 보관하므로 DB와 함께 백업하세요. 갈피 2.3의 [온편집 연동 개발본](docs/ONEDIT-A-EMBED-FILE-MENU.md)은 문서 메모를 지원합니다. 온편집 2.0.19 연동본은 한/글의 빈 체크박스 이벤트가 남은 HWPX도 열 수 있습니다. 공개판 빌드는 별도 경로를 사용합니다. 실시간 공동편집에는 별도 내부 서버 연결이 필요합니다.
 
 [저장소 구조](docs/INSTALL.md#저장소-구조) · [백업·복원과 PostgreSQL 전환](docs/STORAGE.md) · [오프라인 설치](docs/INSTALL.md#오프라인-설치-묶음) · [계정과 검색 설정](galpi/README.md) · [온편집 연동](galpi/onedit/README.md) · [검증 방법](docs/INSTALL.md#검증)

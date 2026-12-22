@@ -55,7 +55,9 @@ def test_recheck_selection_before_tool_followup(api, mode, change):
     assert turn["receipts"][-1]["documentMode"] == mode
     if change == "timeout":
         assert len(calls) == 1 and turn["status"] == "incomplete"
-        assert turn["receipts"][-1]["operation"] == "request_options"
+        # The provider was called. Preserve its latency and the retry document mode.
+        assert turn["receipts"][-1]["operation"] == "stream_interrupted"
+        assert turn["receipts"][-1]["seconds"] >= 0
         assert done["value"]["error"] == "time_budget"
     elif change == "stable":
         assert len(calls) == 2 and original in str(calls[-1])
