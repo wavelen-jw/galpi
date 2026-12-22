@@ -37,6 +37,8 @@ class Library(Sources):
         super().__init__(*args, **kw)
         self.scope = Scope(self.owner, self.workspace, self.destination.rstrip("/"),
                            self.epoch, self.history, bool(self.personal))
+        # Shallow probes share this turn's vectors, never its search results.
+        self.query_cache = {}
         self.skills = () if getattr(self.store, "thread_only", False) else skills
         self.attachments_only = False
         self.current_files = ()
@@ -249,6 +251,11 @@ class Library(Sources):
                          WHERE memory IN (SELECT value FROM json_each(?))""",(ids,))}
             daily = dict(db.execute("""SELECT memory,location FROM galpi_daily_memory
                          WHERE memory IN (SELECT value FROM json_each(?))""",(ids,)))
+        # Recheck all originating turns under the same live grants, in one
+        # query. Never retain the result across requests or permission changes.
+        origins = {m["source"] for m in records if (m["source"] or "").startswith("T")}
+        visible = ({r[0] for r in self.history_records(db, visible_ids=list(origins))}
+                   if origins and (self.history or self.head) else set())
         for item in records:
             if item["id"] in daily and not item.get("decision"):
                 item["daily"] = bool(daily[item["id"]])
@@ -258,8 +265,7 @@ class Library(Sources):
             if item["kind"] in ("work_method", "role", "background", "progress"):
                 item["matchingWork"] = True
             key = item["source"] or ""
-            if key.startswith("T") and not ((self.history or self.head)
-                    and self.history_records(db, key).fetchone()):
+            if key in origins and key not in visible:
                 item["source"] = None
         return records
 
@@ -434,13 +440,11 @@ class Library(Sources):
         for name in live:
             kinds.pop(name)
         results, failed, more = {}, [], []
-        query_cache = {}
         for kind in kinds:
             if check:
                 check()
             # Publish handles only for displayed hits, with no renumbering of older references.
             probe = copy(self)
-            probe.query_cache = query_cache
             probe.refs = self.refs.copy()
             space = 78000 // max(1, len(kinds))
             try:

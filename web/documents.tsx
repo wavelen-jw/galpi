@@ -1062,7 +1062,7 @@ function OpenDocument({d}:{d:Control}){
             const file=ev.target.files?.[0];ev.target.value="";if(file)void local(file);
           }}/>
           <button className="doc-line" disabled={uploading} onClick={()=>input.current?.click()}>
-            <Icon name="file"/><span><b>이 기기에서</b><small>HWP·HWPX 파일을 내 기본 업무공간에 올려 엽니다.</small></span>
+            <Icon name="file"/><span><b>이 기기에서</b><small>HWP·HWPX 파일을 미분류에 올려 엽니다.</small></span>
           </button>
         </>}
         <button className="doc-line" disabled={uploading} onClick={()=>setLibrary(true)}>

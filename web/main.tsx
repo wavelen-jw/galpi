@@ -147,8 +147,6 @@ function App() {
   const [loadingOlder,setLoadingOlder]=useState(false);
   const olderRequest=useRef<string|undefined>(undefined);
   const prependAnchor=useRef<{chat:string;turn:string;top:number}|undefined>(undefined);
-  const [currentOnly,setCurrentOnly]=useState(false);
-  useEffect(()=>setCurrentOnly(false),[chat?.id,storage]);
   const [adding, addMenu] = useState<HTMLElement|null>(null);
   const [navigation, setNavigation] = useState<Navigation>({version:0,projects:[],manual:[]});
   const [listState, setListState] = useState<"loading"|"ready"|"failed">(hosted?"loading":"ready");
@@ -276,6 +274,7 @@ function App() {
       if (path.includes("workspace") && [404,409,422].includes(r.status)) {
         const {detail}=await r.clone().json().catch(()=>({}));
         if(detail==="workspace_name_exists")throw Error("같은 이름의 업무공간이 있습니다.");
+        if(detail==="workspace_has_children")throw Error("하위 업무공간이 남아 있어 삭제할 수 없습니다.");
         if(detail==="workspace_not_empty")throw Error("연결된 파일·대화·기억이 있는 업무공간은 삭제할 수 없습니다.");
         if(detail==="work_scope_unavailable")throw Error("업무공간을 찾을 수 없습니다. 목록을 다시 불러와 주세요.");
         if(detail==="invalid_workspace_title")throw Error("사용할 수 있는 업무공간 이름을 입력해 주세요.");
@@ -1013,12 +1012,10 @@ function App() {
         const c = await createChat();
         id = c.id;
       }
-      const only=directChat && (currentOnly || retry?.receipts?.some(r=>r.currentOnly));
-      const edit=only && !retry && work.intent==="working"
-        ? {writingMode:work.off?"off" as const:"auto" as const}
-        : await work.beforeSend(id ?? "",retry);
+      const only=directChat && retry?.receipts?.some(r=>r.currentOnly);
+      const edit=await work.beforeSend(id ?? "",retry);
       if(only && edit.context && edit.context.mode!=="compose")
-        throw Error("이번 질문·첨부만 사용하려면 편집 중인 문서 선택을 해제해 주세요.");
+        throw Error("이전 답변과 같은 자료로 다시 시도하려면 편집 중인 문서 선택을 해제해 주세요.");
       const requestFiles = edit.context?.mode==="file" && work.current
         ? [...new Set([...files,work.current.id])]
         : edit.context?.mode==="form" || edit.context?.mode==="working"
@@ -1053,7 +1050,6 @@ function App() {
         setAcceptedChat(id);
       }
       work.accepted();
-      setCurrentOnly(false);
       const done = await readReply(res.body, {
         start:turn=>{started=turn; R(turn);}, progress:G, text:value=>{
           L(value);
@@ -1603,9 +1599,7 @@ function App() {
             </div>}
             {[...new Set(outgoing.map(id => attachmentNotice(filesById.get(id))))].map(note =>
               note && <small key={note} role="status" className="sheet-notice">{note}</small>)}
-            {work.enabled&&!(currentOnly && work.intent==="working")&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
-            {currentOnly && <div className="active-tools"><button disabled={blocked}
-              onClick={()=>setCurrentOnly(false)}>이번 질문·첨부만<Icon name="cross" size={14}/></button></div>}
+            {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
@@ -1660,8 +1654,6 @@ function App() {
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
                   {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
-                  {directChat && <button aria-pressed={currentOnly} onClick={()=>{setCurrentOnly(!currentOnly);addMenu(null);}}>
-                    <Icon name="book"/>{currentOnly?"이전 자료 자동 참조 켜기":"이번 질문·첨부만 사용"}</button>}
                   <AttachmentFormats/>
                 </Popover>}
               </>}
@@ -1671,6 +1663,7 @@ function App() {
                   <Icon name="book" size={16}/><span>스킬</span><small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>
                 </button>}
               {hosted ? <label className="model work-model" title="다음 답변에 사용할 모델">
+                <span aria-hidden="true">{currentModel}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
                   {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{m.id==="inkling"?" - 복잡한 작업":m.id==="solar"?" - 간결한 답변":""}</option>)}
@@ -1731,14 +1724,13 @@ function App() {
         </div>)}
       </div>
     </Modal>}
-    {settings && me && !demo.enabled && <Modal title={settings==="library"?(inTeam?"공동작업":"업무공간"):"개인화"}
-      navigation={settings==="library" && teams && <nav className="library-switch" aria-label="작업 영역">
-        <button aria-pressed={!inTeam} onClick={()=>{if(inTeam)switchLibrary(false);}}>
-          <Icon name="folder" size={18}/>업무공간</button>
-        <button aria-pressed={inTeam} onClick={()=>{if(!inTeam)switchLibrary(true);}}>
-          <Icon name="people" size={18}/>공동작업
-          {invitations.count>0&&<small aria-hidden="true">{invitations.count}</small>}</button>
-      </nav>}
+    {settings && me && !demo.enabled && <Modal key={settings==="library"&&inTeam?"team":settings} title={settings==="library"?(inTeam?"공동작업":"업무공간"):"개인화"}
+      navigation={settings==="library" && teams && <div className="library-heading">
+        <strong>{inTeam?"공동작업":"업무공간"}</strong>
+        <button className="team-link" onClick={()=>switchLibrary(!inTeam)}>
+          <Icon name={inTeam?"folder":"people"} size={16}/>{inTeam?"업무공간":"공동작업"}
+          {!inTeam&&invitations.count>0&&<small>{invitations.count}</small>}</button>
+      </div>}
       close={()=>{resetMemory();setSharedVersion(undefined);setTeamView(false);showSettings(null);}} variant={"settings "+settings}>
       <div className="panel-body" ref={libraryBody} key={settings}>
         {notice}

@@ -269,7 +269,7 @@ def check_original(page, model, directory):
     print("evidence candidates",citation.locator("button").all_text_contents(),flush=True)
     citation.locator("button").filter(has_text="2번째 문단").first.click()
     origin=page.get_by_role("dialog",name="출처 원문")
-    expect(origin.locator("pre")).to_contain_text("기본 업무공간 · v1 · 확정본")
+    expect(origin.locator("pre")).to_contain_text("미분류 · v1 · 확정본")
     expect(origin.locator("pre")).to_contain_text("모집 정원은 36명입니다.")
     expect(origin.locator("pre")).not_to_contain_text("Contents/section")
     expect(origin.locator("details:not([open]) code")).to_contain_text("Contents/section")
@@ -313,7 +313,7 @@ def check_original(page, model, directory):
     expect(status).to_contain_text("저장 전 · 마지막 저장본 v1")
     btn(page,"저장").click()
     dialog=page.get_by_role("dialog",name="문서 저장")
-    expect(dialog).to_contain_text("기본 업무공간에 새 버전으로 저장 · 확정본 v1 유지")
+    expect(dialog).to_contain_text("미분류에 새 버전으로 저장 · 확정본 v1 유지")
     page.screenshot(path=directory/"save.png")
     btn(dialog,"저장").click()
     expect(status).to_contain_text("v2 저장됨")
@@ -648,14 +648,15 @@ def run(root, browser):
         luna.replies = [DOC]
         msg = p.get_by_label("메시지", exact=True)
         btn(p,"첨부").click()
-        btn(p,"이번 질문·첨부만 사용").click()
-        expect(p.locator(".active-tools")).to_contain_text("이번 질문·첨부만")
-        msg.fill("독서 모임 한글 문서 만들어줘")
+        expect(btn(p,"업무공간에서 선택")).to_be_visible()
+        expect(btn(p,"이번 질문·첨부만 사용")).to_have_count(0)
+        p.keyboard.press("Escape")
+        msg.fill("이번 메시지에 적은 사실만 사용해. 독서 모임 한글 문서 만들어줘")
         btn(p, "전송").click()
         expect(p.locator("article .markdown").last).to_contain_text("토요일")
         expect(p.locator("article .author").last).to_have_text("모행AI")
-        expect(p.locator("article .turn-origin").last).to_contain_text("이번 질문·첨부만")
-        expect(p.locator("article details.turn-timing:not([open])")).to_have_count(1)
+        expect(p.locator("article").last).not_to_contain_text("이번 질문·첨부만")
+        expect(p.locator("article details.turn-timing")).to_have_count(0)
         expect(p.locator(".active-tools")).to_have_count(0)
         btn(p, "한글 문서로 열기").click()
         expect(p.locator(".editor-status")).to_contain_text("먼저 작업 중인 문서를 저장하세요")
@@ -1033,9 +1034,11 @@ def run(root, browser):
             "독서 모임을 12월부터 시범 운영하고 신청을 받습니다.",
             report,
         ]
+        count_before = p.locator(".doc-card").count()
         msg.fill("독서 모임 기획보고서를 작성해 줘.")
         btn(p, "전송").click()
-        expect(p.locator("article .applied-writing").last).to_have_text("사용한 스킬 · 기획보고서")
+        expect(p.locator(".doc-card")).to_have_count(count_before+1)
+        expect(p.locator("article .applied-writing")).to_have_count(0)
         expect(p.locator("article .author").last).to_have_text("모행AI")
         assert "‘함’·‘됨’을 반복해서 붙이지 않는다" in str(solar.inputs[-1])
         expect(btn(p,"공공보고서 미리보기")).to_have_count(0)
@@ -1093,6 +1096,8 @@ def run(root, browser):
         for model_id,provider in (("solar",solar),("luna",luna),("inkling",inkling)):
             p.locator("#chat-sidebar .new-chat").click()
             combo.select_option(model_id)
+            names = {"solar": "Solar Mini 4.5", "luna": "GPT-6 Luna", "inkling": "Inkling 2 Small"}
+            expect(p.locator(".work-model > span")).to_have_text(names[model_id])
             p.locator('input[type=file][multiple]').first.set_input_files({
                 "name":"출처 시험.txt","mimeType":"text/plain","buffer":"공개 시험 자료의 일정은 금요일입니다.".encode()})
             expect(p.locator(".uploads")).to_contain_text("출처 시험.txt")
@@ -1198,9 +1203,11 @@ def run(root, browser):
         combo.select_option("luna")
         press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
         luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),press]
+        count_before = p.locator(".doc-card").count()
         msg.fill("도서관 프로그램 확대 보도자료 작성")
         btn(p,"전송").click()
-        expect(p.locator("article .applied-writing").last).to_have_text("사용한 스킬 · 보도자료")
+        expect(p.locator(".doc-card")).to_have_count(count_before+1)
+        expect(p.locator("article .applied-writing")).to_have_count(0)
         expect(btn(p,"보도자료 서식")).to_have_count(0)
         watch_document_previews(p)
         p.locator(".doc-card").last.click()
@@ -1290,7 +1297,7 @@ def run(root, browser):
         btn(file,"이동").click()
         file.get_by_label("업무공간시험.txt 업무공간 이동",exact=True).select_option("")
         expect(file).to_have_count(0)
-        library.locator(".workspace-folder").filter(has_text="기본 업무공간").click()
+        library.locator(".workspace-views .workspace-folder").filter(has_text="미분류").click()
         expect(file).to_be_visible()
         start=len(visits)
         library.get_by_label("업무공간 파일 첨부",exact=True).set_input_files([
@@ -1300,7 +1307,7 @@ def run(root, browser):
         second.click()
         expect(library.locator(".file-entry")).to_have_count(2)
         start=len(visits)
-        library.locator(".workspace-folder").filter(has_text="기본 업무공간").click()
+        library.locator(".workspace-views .workspace-folder").filter(has_text="미분류").click()
         expect(library.locator(".file-entry")).to_have_count(40)
         assert sum(u.endswith("/library/page") for _,u in visits[start:])==1
         btn(library,"다음 문서 보기").scroll_into_view_if_needed()

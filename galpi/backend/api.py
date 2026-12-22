@@ -1,4 +1,5 @@
 from . import runs
+from .chat_timing import ChatTiming
 from .compaction import context_settings
 from .embeddings import EmbeddingError
 import asyncio
@@ -455,6 +456,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"id": id, "target": target} if target else {"id": id}
 
     async def send(cid: str, p: Send, o: str):
+        timing = ChatTiming(getattr(p, "model", None)) if direct_chat else None
         default_provider = provider = app.state.provider_for_owner(o)
         selected = getattr(p, "model", None)
         models = getattr(app.state, "turn_models", None)
@@ -637,16 +639,22 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         listening = True
 
         async def emit(kind, data):
+            if timing:
+                timing.event(kind, data, listening)
             if listening:
                 events.put_nowait((kind, data))
             if common and kind == "phase" and data in ("policy_content", "policy_format"):
                 await asyncio.to_thread(runs.report_phase, store, o, cid, rid, data)
 
+        if timing:
+            timing.admit()
         job = asyncio.create_task(generate(turn_store, o, rid, p, provider, emit))
         active[rid] = (o, job)
 
         def completed(t):
             active.pop(rid, None)
+            if timing and not timing.finished:
+                timing.event("done", {"status": "interrupted"}, listening)
             # Covers cancellation before the coroutine starts and unexpected process errors.
             with store.db() as db:
                 changed = db.execute(

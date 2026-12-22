@@ -377,7 +377,7 @@ def excerpt(db, sid, start, limit, *, model_view=False):
 
 def _query_embedding(query, cache):
     # A single combined search can visit documents, conversations and memories.
-    # Cache only inside this lookup. No shared cache of users' questions.
+    # The caller owns this turn-local dictionary. Never share raw questions.
     if cache is None:
         return embed([query], "query")[0]
     key = (contract().key, query)

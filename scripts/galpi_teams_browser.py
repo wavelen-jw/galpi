@@ -27,9 +27,19 @@ from galpi.website import Site, private
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 if "--open" in sys.argv:
-    kit_version=json.loads((KIT.parent/"DEV-PIN.json").read_bytes())["version"]
+    kit_version=json.loads((OUT/"dist/onedit.json").read_bytes())["version"]
+    if kit_version in ("2.0.21", "2.0.26"):
+        pin = json.loads((KIT/"PIN.json").read_bytes())
+        assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
+    else:
+        assert kit_version == json.loads((KIT.parent/"DEV-PIN.json").read_bytes())["version"]
     plain_hwp=(Path(".onedit/releases")/kit_version/"sdk/fixtures/plain.hwp").read_bytes()
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+LINK_BURST_219 = "b2f8199034ece1845e08530a98605d84d2525c34cee1de2f4937f78b710745e2"
+LINK_LIGHT_219 = "afa15604327858658c34e9afde9da4ad57ff95655485f67a7291d5252232da6b"
+LINK_PEER_219 = "d572c3a2afa1c13ebe274a9b385a55a325103d3e14e38cbd1683defb86b1f9da"
+LINK_226 = "70de37ca657d158f4e22917de0b8a17d9ae3f70a996cb525c3621bfaf56bc95b"
+LINK_221 = "74f16e77512c28c35af97b277b81f18041f13410c1f4149036a7d7e3da03e95f"
 LINK_219 = '7e92a7b3aef0fd76e48f8d70228a6b3e58c0be195aa3788f61f93fa208c364ad'
 LINK_218 = 'dbdcd8de8d0e42812deeaeca82e736ed96de307032fa19a22045f971f6665757'
 LINK_217 = '2c578bc571e688875f416e6f127bf041af66c483bc9b9005df3956065698bb83'
@@ -48,6 +58,9 @@ FIXTURE = Path(
     )
 ).resolve()
 assert (OUT / "dist" / "index.html").is_file(), "Build Galpi first"
+FIXTURE_SHA256 = "20c60c2b7fb844fa779d168a7658a443a4625b517a82e8067fbd66bbdabb15f8"
+if "--presence" in sys.argv and os.environ.get("GALPI_LINK_FIXTURE"):
+    FIXTURE_SHA256 = os.environ.get("GALPI_PRESENCE_FIXTURE_SHA256", FIXTURE_SHA256)
 for env_key in tuple(os.environ):
     if env_key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
         del os.environ[env_key]
@@ -60,7 +73,7 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
-                LINK_219, LINK_218, LINK_217, LINK_210,
+                LINK_226, LINK_221, LINK_BURST_219, LINK_LIGHT_219, LINK_PEER_219, LINK_219, LINK_218, LINK_217, LINK_210,
                 LINK_209,
                 LINK_207,
                 LINK_205,
@@ -87,10 +100,7 @@ def init(tmp):
             ["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True
         )
         original = FIXTURE.read_bytes()
-        assert (
-            hashlib.sha256(original).hexdigest()
-            == "20c60c2b7fb844fa779d168a7658a443a4625b517a82e8067fbd66bbdabb15f8"
-        )
+        assert hashlib.sha256(original).hexdigest() == FIXTURE_SHA256
         (kit / "공동작성.hwpx").write_bytes(original)
         (OUT / "공동작성-v1.hwpx").write_bytes(original)
     else:
@@ -307,6 +317,9 @@ def run(kit, host, code, site, browser):
         )
         if not existing:
             c.on("page", watch)
+            if "--presence" in sys.argv:
+                from galpi_presence_browser import METER
+                c.add_init_script(METER)
         p = existing or c.new_page()
         if (
             (KIT / "READY.json").is_file()
@@ -321,7 +334,7 @@ def run(kit, host, code, site, browser):
             """async data=>(await fetch('/work/account/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})).status""",
             {
                 "email": i + "@example.org",
-                "name": {"a": "김하늘", "b": "이강민", "c": "정수진"}[i],
+                "name": {"a": "김하늘", "b": "이강민", "c": "정수진"}.get(i, "시험"+i),
                 "code": code,
             },
         )
@@ -334,7 +347,6 @@ def run(kit, host, code, site, browser):
         if i == "a":
             dialog = p.get_by_role("dialog", name="업무공간", exact=True)
             expect(dialog.locator(".workspace-rail")).to_be_visible()
-            expect(btn(dialog, "업무공간")).to_have_attribute("aria-pressed", "true")
             p.screenshot(path=OUT / "personal-space.png")
             btn(dialog, "공동작업").click()
             shared = p.get_by_role("dialog", name="공동작업", exact=True)
@@ -349,7 +361,6 @@ def run(kit, host, code, site, browser):
         shared = p.get_by_role("dialog", name="공동작업", exact=True)
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_have_count(0)
-        expect(btn(shared, "공동작업")).to_have_attribute("aria-pressed", "true")
         return p
 
     if "--mobile-save" in sys.argv:
@@ -386,7 +397,7 @@ def run(kit, host, code, site, browser):
         entries=frame.locator('[role="menuitem"]:visible').evaluate_all(
             "els=>els.map(e=>[e.querySelector('.menu-row-label')?.textContent || e.innerText,e.disabled])")
         print(mode,entries)
-        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19")
+        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26")
         for label in ("새 문서","다른 이름으로 저장하기…","문서 닫기"):
             assert [label,True] in entries
         assert ["PDF로 저장…",not native] in entries
@@ -438,7 +449,11 @@ def run(kit, host, code, site, browser):
             a.get_by_label("초대할 이메일").fill("b@example.org")
             a.get_by_label("초대 권한").select_option("edit")
             btn(a,label).click()
-            expect(a.locator(".team-member").filter(has_text="이강민")).to_be_visible()
+            if label=="파일에 초대":
+                expect(a.get_by_text("초대를 보냈습니다.",exact=False)).to_be_visible()
+                expect(a.locator(".team-member")).to_have_count(0)
+            else:
+                expect(a.locator(".team-member").filter(has_text="이강민")).to_be_visible()
             b.bring_to_front()
             b.reload()
             btn(b,"공유 초대 1건 보기").click()
@@ -451,13 +466,47 @@ def run(kit, host, code, site, browser):
                 panel.get_by_label("업무공간 이름",exact=True).fill("문서검토")
                 btn(panel,"만들기").click()
                 expect(panel.get_by_role("heading",name="문서검토")).to_be_visible()
+                btn(panel,"문서검토 옵션").click()
+                btn(a,"하위 업무공간 만들기").click()
+                child_name = panel.locator(".space-row:has(.selected) + .workspace-name-form input")
+                expect(child_name).to_be_focused()
+                child_name.fill("초안")
+                btn(panel,"만들기").click()
+                expect(panel.get_by_role("heading",name="초안")).to_be_visible()
+                btn(panel,"문서검토 접기").click()
+                expect(btn(panel,"초안 옵션")).to_have_count(0)
+                btn(panel,"문서검토 펼치기").click()
+                expect(btn(panel,"초안 옵션")).to_be_visible()
+                panel.locator(".workspace-folder").filter(has_text="문서검토").click()
                 picker=panel.get_by_label("업무공간 파일 첨부",exact=True)
                 picker.set_input_files(str(kit/"공동작성.hwpx"))
-                expect(btn(panel,"파일 공유 · 공동작성.hwpx")).to_be_visible()
+                expect(btn(panel,"공동편집 · 공동작성.hwpx")).to_be_visible()
                 picker.set_input_files({"name":"추가자료.txt","mimeType":"text/plain","buffer":b"workspace-only"})
                 expect(panel.locator(".file-entry")).to_have_count(2)
-                btn(panel,"파일 공유 · 공동작성.hwpx").click()
-                invite("파일에 초대")
+                a.screenshot(path=OUT/"tree.png")
+                a.set_viewport_size({"width":390,"height":844})
+                btn(panel,"문서검토 접기").click()
+                btn(panel,"문서검토 펼치기").click()
+                expect(btn(panel,"초안 옵션")).to_be_visible()
+                assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                a.screenshot(path=OUT/"tree-mobile.png")
+                a.set_viewport_size({"width":1340,"height":860})
+                btn(panel,"공동편집 · 공동작성.hwpx").click()
+                if "--invite-link" in sys.argv:
+                    panel.get_by_text("링크로 초대",exact=True).click()
+                    expect(panel.get_by_label("링크 참여 권한")).to_have_value("edit")
+                    btn(panel,"초대 링크 만들기").click()
+                    url=panel.get_by_label("초대 링크",exact=True).input_value()
+                    b.goto("about:blank")
+                    b.goto(url)
+                    btn(b,"초대 수락").click()
+                    expect(btn(b,"공동편집")).to_be_visible()
+                    a.reload()
+                    btn(a,"공동작업").click()
+                    expect(a.locator(".team-list-row")).to_have_count(1)
+                    a.locator(".team-list-row").click()
+                else:
+                    invite("파일에 초대")
                 expect(btn(b,"공동편집")).to_be_visible()
                 expect(b.locator(".team-panel")).not_to_contain_text("추가자료")
                 for page in (a,b):
@@ -466,9 +515,18 @@ def run(kit, host, code, site, browser):
                     permit.click()
                     expect(permit).to_be_checked()
                 a.screenshot(path=OUT/"file-invite.png")
+                btn(a,"‹ 공동작업 목록").click()
+                expect(a.locator(".team-list-row")).to_have_count(1)
+                expect(a.locator(".team-list-row")).to_contain_text("내 업무공간 · 문서검토")
+                a.screenshot(path=OUT/"shared-files.png")
+                a.locator(".team-list-row").click()
                 print("file invitation accepted + both permits")
                 f=enter(a)
                 g=enter(b)
+                if "--presence" in sys.argv:
+                    from galpi_presence_browser import measure
+                    measure(OUT, user, a, b, f, g, ten="--ten" in sys.argv)
+                    return
                 title(a,f)
                 a.keyboard.type("Alpha",delay=40)
                 find(b,g,"Alpha")
@@ -649,7 +707,7 @@ def run(kit, host, code, site, browser):
                     msg.press("Enter")
                     card=b.locator(".doc-card").last
                     expect(card).to_be_enabled(timeout=15000)
-                    expect(b.locator("article .applied-writing").last).to_contain_text("보도자료")
+                    expect(b.locator("article .applied-writing")).to_have_count(0)
                     card.click()
                     expect(b.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다",timeout=30000)
                     with b.expect_download() as dl:
@@ -785,7 +843,7 @@ def run(kit, host, code, site, browser):
                         b.set_viewport_size({"width":390,"height":844})
                         dialog=b.get_by_role("dialog",name="불러오기",exact=True)
                         def open_button():
-                            if kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19"):
+                            if kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26"):
                                 b.frame_locator(".onedit-pane:not(.tucked) iframe").locator("#host-open-button").click(timeout=7000)
                             else:
                                 btn(b,"불러오기").click()
@@ -953,7 +1011,7 @@ def run(kit, host, code, site, browser):
             print(page.locator("body").inner_text()[-440:])
             raise
     a, b, c = user("a"), user("b"), user("c")
-    expect(a.get_by_text("공유 공간을 만들고 동료를 초대하세요.")).to_be_visible()
+    expect(a.get_by_text("업무공간에서 파일 옆 공동편집 버튼으로 동료를 초대하세요.")).to_be_visible()
     btn(a, "＋ 새 공유 공간").click()
     name = a.get_by_label("공유 공간 이름")
     name.fill("   ")
@@ -964,14 +1022,14 @@ def run(kit, host, code, site, browser):
     btn(a, "만들기").click()
     a.get_by_role("button", name="구성원", exact=False).click()
     expect(a.get_by_text("이 공간의 모든 문서와 이전 버전", exact=False)).to_be_visible()
-    expect(a.get_by_label("초대 권한")).to_have_value("read")
-    for email, role in [("b", "edit"), ("c", "read")]:
+    expect(a.get_by_label("초대 권한")).to_have_value("edit")
+    for email, role in [("b", "edit"), ("c", "view")]:
         a.get_by_label("초대할 이메일").fill(email + "@example.org")
         a.get_by_label("초대 권한").select_option(role)
         btn(a, "공간에 초대").click()
         expect(a.get_by_text(email + "@example.org", exact=True)).to_be_visible()
     a.get_by_role("button", name="구성원", exact=False).click()
-    btn(a, "‹ 공간 목록").click()
+    btn(a, "‹ 공동작업 목록").click()
     expect(a.locator(".team-open")).to_be_visible()
     for width in (1340, 390):
         a.set_viewport_size({"width": width, "height": 844})
@@ -1274,12 +1332,7 @@ def run(kit, host, code, site, browser):
     btn(c, "수락").click()
     c.get_by_text("공동작성.hwpx", exact=True).click()
     assert not btn(c, "공동편집").count()
-    c.get_by_label("검토 의견").fill("추진일정을 확인해 주세요.")
-    for _ in range(2):
-        c.get_by_text("공동작성.hwpx", exact=True).click()
-    expect(c.get_by_label("검토 의견")).to_have_value("추진일정을 확인해 주세요.")
-    btn(c, "등록").click()
-    expect(c.get_by_text("추진일정을 확인해 주세요.", exact=True)).to_be_visible()
+    expect(c.get_by_label("검토 의견")).to_have_count(0)
     c.set_viewport_size({"width": 390, "height": 844})
     c.screenshot(path=OUT / "review-mobile.png")
     print("read-only review")
@@ -1369,7 +1422,7 @@ def run(kit, host, code, site, browser):
     raw = download(3)
     assert "Alpha" in raw and "Beta" not in raw
     a.get_by_role("button", name="구성원", exact=False).click()
-    a.get_by_label("이강민 권한").select_option("read")
+    a.get_by_label("이강민 권한").select_option("view")
     q.wait_for_timeout(1800)
     print("revoked", q.locator("#co-bar").inner_text()[:150])
     assert q.reload().status == 403

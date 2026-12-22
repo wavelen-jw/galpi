@@ -581,6 +581,7 @@ class Run(engine.Run):
             return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
 
     async def execute(self):
+        self.setup_seconds = time.monotonic() - self.started_at
         await super().execute()
         if not self.drafting or self.status != "completed":
             return
@@ -757,6 +758,8 @@ class Run(engine.Run):
         if self.receipts:
             if self.evidence.attachments_only:
                 self.receipts[-1]["currentOnly"] = True
+            self.receipts[-1].update(getattr(self.evidence, "recall_timings", {}))
+            self.receipts[-1]["setupSeconds"] = round(getattr(self, "setup_seconds", 0.), 4)
             self.receipts[-1]["contextSeconds"] = round(self.context_seconds, 3)
             self.receipts[-1]["toolSeconds"] = round(self.tool_seconds, 3)
             self.receipts[-1]["generationSeconds"] = round(time.monotonic()-self.started_at, 3)

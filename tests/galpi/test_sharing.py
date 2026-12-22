@@ -207,3 +207,69 @@ def test_open_local_file_is_private_even_when_name_and_bytes_match(browsers):
     result=a.post(LUNA+"/account/library/page",json={"hancom":True}).json()
     assert {d["id"] for d in result["docs"]}=={head,first,other}
     assert a.post(LUNA+"/files?workspace=",headers=local[1],content=b"broken").status_code==422
+
+
+def test_tree_visibility_and_file_invite_rollback(browsers, site):
+    a, b = browsers(), browsers()
+    register(a, EMAIL)
+    register(b, SECOND)
+    base = LUNA + "/workspaces"
+    parent = a.post(base, json={"title": "사업"}).json()["name"]
+    child = {"title": "초안", "parent": parent}
+    assert b.post(base, json=child).status_code == 404
+    assert b.get(base).json() == []
+    sub = a.post(base, json=child).json()["name"]
+    assert a.request("DELETE", base, json={"workspace": parent}).status_code == 409
+    assert a.put(base, json={"workspace": parent, "title": "계획"}).is_success
+    assert next(s for s in a.get(SOLAR + "/workspaces").json() if s["name"] == sub)["parent"] == parent
+    source = upload(a, "file.txt", "draft", sub)
+    body = {"source": source, "invitation": {"email": "missing@example.org", "role": "edit"}}
+    assert a.post(API + "/bind", json=body).status_code == 404
+    assert a.get(API).json() == []
+    team = a.post(API + "/bind", json={"workspace": parent}).json()["team"]
+    invite(a, b, API + "/" + team, "view")
+    assert [t["id"] for t in b.get(API).json()] == [team]
+    body["invitation"]["email"] = SECOND
+    assert a.post(API + "/bind", json=body).is_success
+    pending = [t for t in b.get(API).json() if not t["joined"]]
+    assert [t["kind"] for t in pending] == ["file"]
+    assert pending[0].get("location") is None
+    assert next(t["location"] for t in a.get(API).json() if t["kind"] == "file") == "초안"
+
+
+def test_scoped_invitation_link(browsers, site, monkeypatch):
+    a, b, c = browsers(), browsers(), browsers()
+    for client, email in [(a, EMAIL), (b, SECOND), (c, "third@example.org")]:
+        register(client, email)
+    src = upload(a, "one.txt", "only")
+    upload(a, "other.txt", "private")
+    invitation = a.post(API+"/bind", json={"source":src, "linkRole":"edit"}).json()
+    path = API+"/"+invitation["team"]
+    redeem = API+"/redeem-link"
+    link = path+"/invite-link"
+    assert b.post(link, json={}).status_code == 404
+    assert b.post(redeem,json=dict(invitation,accept=False)).json()["title"]=="one.txt"
+    assert b.get(path).status_code == 404
+    assert a.delete(link).is_success
+    assert b.post(redeem,json=dict(invitation,accept=True)).status_code == 410
+    token = a.post(link, json={}).json()
+    fresh = a.post(link, json={}).json()
+    assert b.post(redeem,json=dict(token,accept=True)).status_code == 410
+    with monkeypatch.context() as patch:
+        from galpi import teams
+        later = teams.now()+86401
+        patch.setattr(teams, "now", lambda: later)
+        assert b.post(redeem,json=dict(fresh,accept=True)).status_code == 410
+    assert b.post(redeem,json=dict(fresh,accept=True)).is_success
+    token = fresh
+    assert c.post(redeem,json=dict(token,accept=True)).status_code == 410
+    assert b.get(path).json()["role"]=="edit"
+    assert [d["name"] for d in b.get(path).json()["docs"]]==["one.txt"]
+    assert b.delete(link).status_code==403
+    folder = a.post(LUNA+"/workspaces",json={"title":"공유"}).json()["name"]
+    upload(a,"child.txt","in folder",folder)
+    team = a.post(API+"/bind",json={"workspace":folder}).json()["team"]
+    token = a.post(API+"/"+team+"/invite-link",json={"role":"view"}).json()
+    assert c.post(redeem,json=dict(token,accept=True)).is_success
+    assert {t["kind"] for t in c.get(API).json()}=={"workspace","file"}
+    assert all(t["role"]=="view" for t in c.get(API).json())

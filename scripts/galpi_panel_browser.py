@@ -154,7 +154,9 @@ def verify(a, b, c, site, out):
         a.keyboard.type("Alpha", delay=28)
         expect(a.locator(".shared-pane .editor-status")).to_contain_text("입력 동기화 중")
         if site.team_link.panel.get("liveSync"):
-            expect(a.locator(".shared-pane .editor-status")).to_contain_text("전송 대기 4 · 응답 대기 1")
+            from galpi.team_panel import BURST_219, DEV_221, DEV_226
+            queued = 1 if site.team_link.bundle_prefix in (f"assets/{BURST_219}-", f"assets/{DEV_221}-", f"assets/{DEV_226}-") else 4
+            expect(a.locator(".shared-pane .editor-status")).to_contain_text(f"전송 대기 {queued} · 응답 대기 1")
             expect(btn(a, "버전 저장")).to_be_disabled()
             with a.expect_download() as download:
                 f.locator("#co-unsent").click()
@@ -229,7 +231,7 @@ def verify(a, b, c, site, out):
         btn(member, "내보내기").click()
         expect(member).to_have_count(0)
     else:
-        a.get_by_label("이강민 권한").select_option("read")
+        a.get_by_label("이강민 권한").select_option("view")
     if "--remove-editor" in sys.argv:
         expect(b.locator(".shared-pane .editor-status")).to_contain_text("권한 변경", timeout=8500)
         expect(b.locator(".shared-pane iframe")).to_have_count(0)
@@ -987,7 +989,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     assert download(4, False) == prior
     a.screenshot(path=out / "restored.png")
     btn(a.get_by_role("dialog"), "업무공간").click()
-    a.get_by_text("내 파일 전체", exact=True).first.click()
+    a.get_by_text("모든 파일", exact=True).first.click()
     a.get_by_label("파일명 또는 본문 검색", exact=True).fill("공동작성")
     hit = a.get_by_label("공유 문서 검색 결과").locator("button").first
     expect(hit).to_contain_text("v4")

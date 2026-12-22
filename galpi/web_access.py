@@ -24,9 +24,14 @@ def key(kind, value):
 def identify(db, name):
     row = db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()
     if row:
-        uid, _, expires = row[0].partition(":")
-        if re.fullmatch(r"[0-9a-f]{32}", uid) and expires.isdecimal() and int(expires) > time.time():
-            return uid
+        return session_owner(row[0])
+
+
+def session_owner(value):
+    """Validate the same stored identity when the caller already joined settings."""
+    uid, _, expires = value.partition(":")
+    if re.fullmatch(r"[0-9a-f]{32}", uid) and expires.isdecimal() and int(expires) > time.time():
+        return uid
 
 
 def owner(db, session, browser):

@@ -5,6 +5,7 @@ from types import ModuleType
 import json
 import os
 import threading
+from contextlib import contextmanager
 from contextvars import ContextVar
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -29,6 +30,13 @@ local_backend: ContextVar[tuple["Contract", Callable[[], tuple]] | None] = Conte
 
 class EmbeddingError(RuntimeError):
     pass
+
+
+@contextmanager
+def query_slot():
+    """Serialize a query's cache recheck and encode with preload and indexing."""
+    with _lock:
+        yield
 
 
 @dataclass(frozen=True)

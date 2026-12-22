@@ -31,6 +31,13 @@ from .sidebar import sidebar
 
 ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
 READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
+# Match the two inline blocks in the reviewed public report. Keep other pages
+# and the archive on their own policies, including after a static file swap.
+ASSESSMENT_CSP = (
+    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+    "style-src 'sha256-4qfFcsD4B5g6fkSoN55GbMGkrWnyNmsFYvu+XobY4jo='; "
+    "script-src 'sha256-YX9axvB6AFwNteZWqUbH+2CkljQ/1oI+9Jp7QfH1Ml4='"
+)
 
 
 def private(root, luna, solar, *, skills=()):
@@ -168,7 +175,7 @@ class Site:
                         "default-src 'self';", "default-src 'self'; connect-src 'self' "+self.config.editor+"/link/open;")
                 if path in {"/about", "/about/"} or path in ASSESSMENT:
                     headers["Cache-Control"] = "private, no-store, no-transform"
-                    headers["Content-Security-Policy"] = (
+                    headers["Content-Security-Policy"] = ASSESSMENT_CSP if path in ASSESSMENT else (
                         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
                     )
@@ -291,7 +298,21 @@ class Site:
                 elif archive_path:
                     if not grant or not await asyncio.to_thread(self.archive_allowed, archive_name, browser):
                         raise HTTPException(401)
-                    return await self.legacy(scope, receive, protect)
+                    if path.startswith("/api/demo/archive/reassessment/"):
+                        if req.method != "GET":
+                            raise HTTPException(405)
+                        # Never serve the source archive from the public static directory.
+                        position = path.rsplit("/", 1)[-1]
+                        if not re.fullmatch(r"/api/demo/archive/reassessment/[WACR][1-9][0-9]?", path):
+                            raise HTTPException(404)
+                        source = self.archive.path.parent / "reassessment" / (position + ".json")
+                        try:
+                            body = await asyncio.to_thread(source.read_bytes)
+                        except FileNotFoundError:
+                            raise HTTPException(404) from None
+                        response = Response(body, media_type="application/json")
+                    else:
+                        return await self.legacy(scope, receive, protect)
                 else:
                     match = re.fullmatch(r"/work/([^/]+)(/api/.*)", path)
                     if not match or match[1] not in self.models.allowed or match[2].startswith("/api/demo"):

@@ -75,16 +75,27 @@ def create_app(root: str | Path, provider, *, generator=None, upload=None, marke
 
         async with lifespan(app) as state:
             store = app.state.store
+            preload = None
             if marker == ".galpi" and os.getenv("GALPI_INDEX_MODE") == "worker":
                 from .worker import Jobs
                 store.history_index = Jobs(store)
+                # The separate file indexer cannot warm the web process's
+                # query encoder. Do not block readiness or the event loop.
+                if os.getenv("GALPI_QUERY_PRELOAD", "1") != "0":
+                    from .nemotron import prepare_queries
+                    preload = asyncio.create_task(asyncio.to_thread(prepare_queries))
             else:
                 store.history_index = HistoryIndex(store, recover=marker == ".galpi")
+            if marker == ".galpi":
+                from .query_vectors import QueryVectors
+                store.history_index.query_vectors = QueryVectors()
             try:
                 yield state
             finally:
                 index, store.history_index = store.history_index, None
                 await asyncio.to_thread(index.close)
+                if preload is not None:
+                    await preload
 
     app.router.lifespan_context = with_history_index
     return app

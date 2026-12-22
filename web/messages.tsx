@@ -103,10 +103,6 @@ function Message(p: Props) {
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
-  const usedSkills = t.status === "completed" ? [...new Set(t.receipts?.flatMap(r =>
-    (r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : [])).flatMap(method =>
-      method.kind === "draft" || method.delivery === "revision" ? [] :
-      method.title ? [method.title] : [])))] : [];
   const {answer, clean, preview, cited, broken} = useMemo(() => {
     const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
     const clean=reportCopy(answer,t.refs.length);
@@ -116,11 +112,6 @@ function Message(p: Props) {
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
     return {answer, clean, preview, broken, cited: citedNumbers(preview ?? answer, t.refs.length)};
   }, [t.answer,t.refs.length,t.receipts]);
-  const start=t.receipts?.find(r=>r.documentStart)?.documentStart;
-  const calls=t.receipts?.filter(r=>r.seconds!=null && "first_delta_seconds" in r) ?? [];
-  const timing=t.receipts?.find(r=>r.generationSeconds!=null);
-  const duration=timing?.generationSeconds;
-  const firstDelta=calls.find(r=>r.first_delta_seconds!=null)?.first_delta_seconds;
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
@@ -157,26 +148,6 @@ function Message(p: Props) {
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
-      {!p.readOnly && (t.model || start) && <small className="turn-origin">
-        {t.model && ({solar:"Solar Mini 4.5",luna:"GPT-6 Luna",inkling:"Inkling 2 Small"}[t.model] ?? t.model)}
-        {t.receipts?.some(r=>r.currentOnly) && " · 이번 질문·첨부만"}
-      </small>}
-      {!p.readOnly && (duration!=null || !!calls.length || !!usedSkills.length || !!context.size || start) && <details className="turn-timing">
-        <summary>처리 상세</summary>
-        {!!context.size && <div>모델에 전달한 이전 자료 · {context.size}구간</div>}
-        {start && <div>작업본 본문 {start.body}번 / 표 {start.cell}번부터 · F는 이번 조회 번호</div>}
-        {!!usedSkills.length && <p className="applied-writing">
-          <Icon name="file" size={14}/><span>사용한 스킬 · {usedSkills.join(" · ")}</span>
-        </p>}
-        {duration!=null && <span title="자료 준비부터 생성 종료까지, 저장 및 화면 표시 제외">서버 처리 {duration.toFixed(1)}초</span>}
-        {!!calls.length && <span title="도구 조회와 저장 시간은 모델 호출 합계에서 제외됩니다">
-          {" · 모델 "+calls.length+"회 "+calls.reduce((sum,r)=>sum+(r.seconds??0),0).toFixed(1)+"초"}
-          {firstDelta!=null && " · 모델 첫 출력 "+firstDelta.toFixed(1)+"초"}
-        </span>}
-        {timing?.contextSeconds!=null && <span> · 자료 준비 {timing.contextSeconds.toFixed(2)}초</span>}
-        {timing?.toolSeconds!=null && <span> · 도구 실행 {timing.toolSeconds.toFixed(2)}초</span>}
-        {timing?.postSeconds!=null && <span> · 응답 정리 {timing.postSeconds.toFixed(2)}초</span>}
-      </details>}
       {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={preview ?? answer}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}

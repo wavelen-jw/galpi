@@ -46,16 +46,16 @@ GALPI_ONEDIT_VERSION=2.0.2 npm run build -- --base /work/
 GALPI_ONEDIT_VERSION=2.0.2 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
 ```
 
-### 선택 사항 · 온편집 검토 메모 시험
+### 선택 사항 · 온편집 공동편집과 검토 메모 시험
 
-온편집 2.0.19 연동 개발본을 시험하려면 SDK, 임베드 런타임, 공동편집 서버가 모두 들어 있는 인계 디렉터리를 `KIT`로 지정합니다. 다음 명령은 공개판 선택 링크를 변경하지 않습니다.
+온편집 2.0.26 개발본은 `PIN.json`, `SHA256SUMS`, SDK, 임베드 런타임, 공동편집 서버가 함께 있는 폴더를 `KIT`로 지정합니다. 공동편집 커서와 입력 전송 개선 사항이 포함되어 있습니다. 이전 시험용 패치나 `GALPI_ONEDIT_PEER_RUNTIME`을 추가로 적용하지 마세요. 아래 명령은 공개판 선택 링크를 변경하지 않습니다.
 
 ```bash
-python3 scripts/stage_onedit.py --dev-219 "$KIT"
-GALPI_ONEDIT_DEV_KIT=2.0.19 node_modules/.bin/vite build --base /work/ --outDir output/playwright/editor219/dist
+python3 scripts/stage_onedit.py --dev-226 "$KIT"
+GALPI_ONEDIT_DEV_KIT=2.0.26 node_modules/.bin/vite build --base /work/ --outDir output/playwright/editor226/dist
 ```
 
-격리 환경에서 위 빌드 결과를 갈피 서버의 `dist`로 사용하고 공동편집 서버는 같은 키트의 `assets/onedit-link-workspace.tar.gz`로 구동합니다. [메모 사용법과 지원 범위](../galpi/SHARING.md)를 참고하세요. 2.0.17 키트를 재검사할 때는 `--dev-217`과 `GALPI_ONEDIT_DEV_KIT=2.0.17`을 함께 사용합니다. 2.0.17 이전 키트에는 메모 연동 옵션을 요청하지 않습니다.
+격리 환경에서 위 빌드 결과를 갈피 서버의 `dist`로 사용하고 공동편집 서버는 같은 키트의 `onedit-link-workspace.tar.gz`로 구동합니다. [메모 사용법과 지원 범위](../galpi/SHARING.md)를 참고하세요. 이전 2.0.19 키트는 `--dev-219`와 `GALPI_ONEDIT_DEV_KIT=2.0.19`를 사용하고 서버 파일은 `assets/`에서 찾습니다. 2.0.17 이전 키트에는 메모 연동 옵션을 요청하지 않습니다.
 
 ### 첫 실행에만 저장소 초기화
 
@@ -196,6 +196,28 @@ unset CHATNEXT_EMBEDDING
 인증된 `/api/embedding-index`에서 본인의 완료·남은 구간 수를 확인합니다. `warming`은 모델 준비 중이며 `embedding_worker_unavailable`은 작업자 초기화 실패입니다. 실패 시 CPU 번호, 가중치와 실행 환경을 점검하고 재시작하세요. 웹 프로세스를 늘리면 모델과 작업자가 중복될 수 있어 저장소당 한 프로세스를 권장합니다.
 
 **GPU 전환 전 검사**는 CUDA와 BF16을 지원하는 대상 장비의 별도 프로세스에서 `python -m scripts.check_embedding_device`로 실행합니다. 로컬 합성 문구로 CPU·GPU의 질문과 두 본문 표현을 대조합니다. 종료 코드 0은 최소 코사인 유사도 0.995 이상 및 1위 일치, 1은 불일치, 2는 장치 미지원입니다. 이 검사는 운영 데이터를 수정하지 않습니다. 통과 후 대표 업무 원문 검색 결과도 검증하고 기존 벡터를 유지한 채 `CHATNEXT_EMBED_DEVICE=cuda`로 전환하세요. 호환성이 확인되지 않으면 CPU 설정을 유지하세요. 이 절차는 운영자 확인 사항이며 `auto`는 GPU가 있으면 자동 선택합니다.
+
+### 채팅 지연 확인
+
+색인 작업자를 따로 실행하는 `GALPI_INDEX_MODE=worker` 구성에서는 웹 프로세스도 질문 검색용 Nemotron을 백그라운드에서 미리 불러옵니다. 웹 시작은 이를 기다리지 않습니다. 준비 중에 의미 검색이 필요한 첫 요청은 기다릴 수 있습니다. 프로세스마다 모델 메모리를 별도로 사용하므로 용량을 확인하세요. `GALPI_QUERY_PRELOAD=0`이면 첫 검색까지 로딩을 미룹니다. 키워드 전용 모드에는 적용되지 않습니다.
+
+갈피는 동일한 검색 입력의 Nemotron 벡터만 웹 프로세스별로 최대 64개, 계산 후 120초 동안 재사용합니다. 계정·업무공간·전송 대상·개인화 세대와 대화 및 기억 이용 설정이 일치해야 합니다. 키에는 검색 입력의 해시를 쓰며 만료한 항목은 다음 조회 때 정리합니다. 같은 요청에서 도구가 같은 검색어를 쓰면 이미 계산한 값을 사용합니다. 문서·대화·검색 순위·답변을 이 캐시에 넣지 않습니다. 접근 가능한 원문과 판본은 매번 새로 확인합니다. 파일을 올린 직후의 색인 작업도 계속 진행합니다.
+
+처리 대상으로 접수된 채팅마다 표준 오류에 `galpi.chat.timing` JSON 한 줄을 남깁니다. 이 로그에는 질문, 답변, 파일명, 기억 내용, 계정·대화 식별자, 공급자의 요청 번호를 넣지 않습니다. `GALPI_CHAT_TIMING=0`이면 이 별도 로그를 끕니다. 보관 기간과 접근 권한은 웹 프로세스의 로그 설정을 따릅니다.
+
+표준 오류를 저장한 파일이나 서비스의 메시지만 출력한 로그를 사용합니다. 다음 명령은 모델별 표본 수와 각 시간의 중앙값 및 95백분위를 밀리초로 집계합니다.
+
+```sh
+python scripts/chat_latency.py < web-stderr.log
+```
+
+- `firstTextMs`는 서버의 전송 처리 시작부터 첫 답변 본문 이벤트까지입니다. `totalMs`는 결과 저장 후 완료 이벤트까지입니다. 브라우저·네트워크와 앞단 인증 시간은 제외됩니다.
+- `admissionMs`는 접수 검사와 대화 등록, `prepMs`는 실행 시작부터 첫 답변 모델 호출 직전까지입니다. `setupMs`와 `contextMs`가 후자에 포함됩니다.
+- `contextMs` 안에서 `memoryReadMs`는 기억 조회, `profileMs`는 선호·관련 사실 선별, `vectorMs`는 질문 벡터 준비, `searchMs`는 문서와 대화 검색입니다. `documentsMs`와 `historyMs`는 검색의 세부 항목입니다. 포함 관계가 있는 시간을 다시 더하지 마세요.
+- `vectorReused`가 참이면 기존 벡터를 사용했습니다. 새 계산의 편차는 이 항목이 거짓인 요청끼리 비교하세요. `vectorQueueMs`는 색인 작업과 다른 계산을 기다린 시간, `vectorEncodeMs`는 실제 계산 시간으로 필요시 초기 로딩을 포함합니다. `vectorCold`는 대기 시작 시 모델 로딩 미완료 여부입니다. 지원하는 운영체제에서 `vectorMajorFaults`는 계산을 요청한 스레드에서 메모리 페이지를 디스크 등에서 다시 읽은 횟수입니다. 이 값만으로 지연 원인을 단정할 수 없습니다.
+- `calls`와 `interruptedCalls`는 답변 모델의 호출과 중단 횟수입니다. `modelFirstTextMs`는 첫 호출에서 텍스트 조각이 도착하기까지, `modelMs`는 여러 호출을 합한 시간입니다. 도구 사용이나 두 단계 작성에서는 첫 호출의 문안이 곧바로 사용자에게 보이지 않을 수 있습니다. `toolsMs`, `postMs`, `commitMs`는 각각 도구, 후처리, 저장에 걸린 시간입니다.
+- 마지막 모델 호출에서 `terminalWaitMs`는 마지막 본문 조각부터 공급자의 최종 결과까지, `streamCloseMs`는 그 뒤 스트림과 연결을 정리하는 시간입니다. 두 시간은 `modelMs`에 포함됩니다. 루나는 완료·미완료 정보를 수신한 시점에 연결을 정리합니다. 도구 응답과 본문 마지막 조각만으로 답변 완료를 판정하지 않습니다.
+- `search`와 `no_search`는 과거 자료를 사전에 자동 검색한 경로와 나머지 경로입니다. 모델이 나중에 직접 호출한 도구는 여기에 포함되지 않습니다. 연결 종료, 미완료, 본문 이벤트 없음은 분리해 집계합니다. 측정되지 않은 항목은 `null`이며 시간 통계에서 제외합니다.
 
 ## 폐쇄망 기관 로그인 연동
 

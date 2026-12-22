@@ -2,7 +2,7 @@
 import re
 from dataclasses import replace
 
-from galpi.core.context import excerpt, fit as fit_originals, flatten
+from galpi.core.context import excerpt, fit as fit_originals, flatten, history_notice
 from galpi.backend.runtime import limits
 from galpi.backend.store import dump
 
@@ -140,6 +140,14 @@ def fit(frames, budget, target, *, as_frames=False, estimated_size=None):
     """Reserve output and tools upstream. Spend only remaining input on a history digest."""
     def size(f):
         return limits(list(f.items(include_media=estimated_size is None))) - 1
+
+    def preview_saving():
+        previous = replace(frames[-2], shortened={})
+        for side in ("answer", "question"):
+            if len(getattr(previous, side) or "") >= 600:
+                excerpt(previous, side)
+        return max(0, sizes[-2] - size(previous))
+
     sizes = [size(f) for f in frames]
     total = sum(sizes) + 1
     if estimated_size is not None:
@@ -147,19 +155,25 @@ def fit(frames, budget, target, *, as_frames=False, estimated_size=None):
     latest = frames[-1]
     trimmed = 0
     protected = total
+    previewed = False
     # A large list of other files or optional memories must not displace a
     # selected passage, a working copy, the current question or recent dialogue.
     if total > budget:
         protected = 1 + sum(b for i, b in enumerate(sizes)
                             if i >= len(frames) - 2 or frames[i].source == target)
         for field in ("available_documents", "confirmed_records_available", "related_work", "memory"):
+            if (field == "memory" and len(frames) >= 2 and frames[-2].source != target
+                    and sizes[-2] >= budget):
+                # The preceding exchange must be excerpted even with an empty
+                # request. Charge the actual excerpt and missing-history notice
+                # before deciding which whole preferences still fit.
+                protected -= preview_saving()
+                previewed = True
+                if len(frames) > 2:
+                    notice = history_notice(len(frames) - 2)
+                    protected += size(replace(latest, records=[*latest.records, notice])) - sizes[-1]
             for i in range(len(latest.records)-1, -1, -1):
                 if protected <= budget:
-                    break
-                # If the previous draft alone cannot fit, deleting a small
-                # profile cannot save it. Fit that draft with the profile in place.
-                if (field == "memory" and protected - sizes[-1] >= budget
-                        and sizes[-1] <= budget // 3):
                     break
                 rec = latest.records[i]
                 if field in rec:
@@ -176,12 +190,8 @@ def fit(frames, budget, target, *, as_frames=False, estimated_size=None):
     if originals:
         # An oversized last reply will be shortened by fit_originals anyway.
         # Account for its real preview before discarding earlier confirmed work.
-        if protected > budget and len(frames) >= 3 and frames[-2].source != target:
-            previous = replace(frames[-2], shortened={})
-            for side in ("answer", "question"):
-                if len(getattr(previous, side) or "") >= 600:
-                    excerpt(previous, side)
-            protected -= max(0, sizes[-2] - size(previous))
+        if not previewed and protected > budget and len(frames) >= 3 and frames[-2].source != target:
+            protected -= preview_saving()
         # The working copy, current request, selected answer and immediate
         # predecessor are already counted. Spend only real remaining space.
         costs = {f.source:cost for f,cost in zip(frames[:-2],sizes) if f.addressable}

@@ -62,3 +62,19 @@ b.team-section {display:block;}
 .team-memos .memo-event {padding-left:10px;border-left:2px solid var(--line);margin-top:8px;}
 .team-panel .team-memos input {background:var(--surface,transparent);}
 .team-memos blockquote {border-left:3px solid var(--brand);margin:6px 0;padding:3px 10px;color:var(--sub);}
+
+.team-panel .team-list-row {margin:0;padding:12px 10px;border:0;border-radius:9px}
+.team-list-row>svg:first-child {color:var(--brand)}
+.team-list-row>svg:last-child {color:var(--muted)}
+.team-list-row>span {display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.team-list-row b {flex:1 1 220px}
+.team-list-row small {margin:0}
+
+.library-heading {display:flex;flex:1;align-items:center;justify-content:space-between;padding-right:18px;font-size:20px}
+.library-heading button {display:flex;align-items:center;gap:6px}
+.invite-link {margin:14px 0;padding:12px;border-radius:10px;background:var(--well)}
+.invite-link summary {cursor:pointer;color:var(--brand);font-weight:600}
+.invite-link .team-bar {margin-top:10px}
+.team-panel .sharing-group {margin-top:22px}
+.team-panel .sharing-group h3 {font-size:16px}
+.team-panel .sharing-group .team-section {color:var(--sub);font-size:13px;margin:9px 0 2px;padding-top:10px}

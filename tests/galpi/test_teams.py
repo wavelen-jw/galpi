@@ -25,7 +25,7 @@ def group(browsers):
     path = API + "/" + team
     for c, email, role in [
         (editor, SECOND, "edit"),
-        (reader, "reader@example.org", "read"),
+        (reader, "reader@example.org", "view"),
     ]:
         assert (
             owner.post(path + "/members", json=dict(email=email, role=role)).status_code
@@ -74,7 +74,8 @@ def test_published_version_and_revocation(browsers):
     )
     assert not c.get(path, params={"q": "private"}).json()["docs"]
     assert upload(c, path, "차단").status_code == 403
-    assert c.post(doc + "/notes", json=dict(source=first, body="근거 보완")).is_success
+    assert c.post(doc + "/notes", json=dict(source=first, body="근거 보완")).status_code == 403
+    assert b.post(doc + "/notes", json=dict(source=first, body="근거 보완")).is_success
     note = b.get(doc).json()["notes"][0]
     assert b.put(doc + "/notes/" + note["id"] + "?done=true").is_success
     assert c.get(doc).json()["notes"][0]["done"]
@@ -936,11 +937,12 @@ def test_native_memo_discussion_by_saved_version(browsers):
     assert m["text"] == "일정 확인\n예산 검토" and child["parent"] == m["number"]
     target = url + "/" + m["key"]
     reply = dict(action="reply", body="일정 유지")
-    assert reader.post(target, json=reply).is_success
+    assert reader.post(target, json=reply).status_code == 403
+    assert editor.post(target, json=reply).is_success
     assert reader.post(target, json={"action":"resolve"}).status_code == 403
     assert editor.post(target, json={"action":"resolve"}).is_success
     assert editor.post(target, json={"action":"resolve"}).status_code == 409
-    assert reader.post(target, json=reply).status_code == 409
+    assert editor.post(target, json=reply).status_code == 409
     assert owner.post(target, json={"action":"reopen"}).is_success
     assert owner.get(v1+"/download").content == raw
     history = editor.get(url).json()["items"][0]

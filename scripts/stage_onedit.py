@@ -52,9 +52,15 @@ DEV_218 = ('b9aeaea1f60787932ba0b2dc463162ac619661caf5a5d908bdc3b3753df59301', '
 DEV_LINK_218 = 'dbdcd8de8d0e42812deeaeca82e736ed96de307032fa19a22045f971f6665757'
 DEV_219 = ('92200be75513b79c245299e674a2c3835c00bd859f03101d342f325c9b7a7771', '996666d361ab44c6855d6bd780dd1bcc40f06bf204aed0bd55863b2611c6d1fd')
 DEV_LINK_219 = '7e92a7b3aef0fd76e48f8d70228a6b3e58c0be195aa3788f61f93fa208c364ad'
-DEV_LINKS = {'2.0.19': DEV_LINK_219, '2.0.18': DEV_LINK_218, '2.0.17': DEV_LINK_217, '2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
-DEV_PAIRS = {'2.0.19': DEV_219, '2.0.18': DEV_218, '2.0.17': DEV_217, '2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
-DEV_SOURCES = {'2.0.19': '97f3d551f9bd2c73ad2b90bb91e3a2f3b6fce03c',
+DEV_221 = ('00c99418bd6258c5f3b3b3b81d683ed6dee785f64dd52ebddc7058242f444802', '36a42cc563542b8c0595de11bbae7f657e29f13628dbb3c197366571c24d46bb')
+DEV_LINK_221 = '74f16e77512c28c35af97b277b81f18041f13410c1f4149036a7d7e3da03e95f'
+DEV_226 = ('64b78f79a9719d2f0571bd869be73f955d35834ceed70462c427ac84810a75ff', 'b9b155af5f753593789acca300b419f764cdbe31646f9fa649404a0a2e50bf03')
+DEV_LINK_226 = '70de37ca657d158f4e22917de0b8a17d9ae3f70a996cb525c3621bfaf56bc95b'
+DEV_LINKS = {'2.0.26': DEV_LINK_226, '2.0.21': DEV_LINK_221, '2.0.19': DEV_LINK_219, '2.0.18': DEV_LINK_218, '2.0.17': DEV_LINK_217, '2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
+DEV_PAIRS = {'2.0.26': DEV_226, '2.0.21': DEV_221, '2.0.19': DEV_219, '2.0.18': DEV_218, '2.0.17': DEV_217, '2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
+DEV_SOURCES = {'2.0.26': 'ba9768e9ff201f0c7f2c23d38f10088bbfa1af91',
+               '2.0.21': '61f1f68991e4ae822e1dfe16f4d9b82daae2ab71',
+               '2.0.19': '97f3d551f9bd2c73ad2b90bb91e3a2f3b6fce03c',
                '2.0.18': '3e950e09888ea313a7bb645e7cfcba401de58ec9',
                '2.0.17': 'e5a29e912f4b857d43015bdc19fded854bf8fd45',
                '2.0.10': 'bf007de80d2d3c13f02627a45cd1135a7e488d4f',
@@ -301,12 +307,19 @@ def stage_dev_204(directory, root=ROOT):
 
 def stage_handoff(directory, version, root=ROOT):
     """Accept only the complete local SDK, runtime and collaboration handoff."""
-    assets = directory/'assets'
+    flat = version in ('2.0.21', '2.0.26')
+    assets = directory if flat else directory/'assets'
     names = (f'onedit-ai-host-sdk-{version}.tgz', RUNTIME)
     expected: dict[str, str] = dict(zip(names, DEV_PAIRS[version], strict=True))
     expected['onedit-link-workspace.tar.gz'] = DEV_LINKS[version]
-    pin = json.loads((directory/'DEV-PIN.json').read_bytes())
-    require(pin['version']==version and pin['artifacts']==expected, 'unexpected development kit')
+    if flat:
+        pin = json.loads((directory/'PIN.json').read_bytes())
+        require(pin.get('productionSource') == DEV_SOURCES[version] and pin.get('sdkEditor') == pin.get('app')
+                and bool(pin.get('app')), 'unexpected development kit')
+        pin['source'] = pin['productionSource']
+    else:
+        pin = json.loads((directory/'DEV-PIN.json').read_bytes())
+        require(pin['version']==version and pin['artifacts']==expected, 'unexpected development kit')
     sums = (assets/'SHA256SUMS').read_bytes()
     require(sorted(line.split() for line in sums.decode('ascii').splitlines())
             == sorted([value, name] for name,value in expected.items()), 'invalid SHA256SUMS')
@@ -332,6 +345,10 @@ def _stage_dev(root, version, hashes, names, read, pin=None):
             meta = json.loads((Path(td)/'sdk/METADATA.json').read_bytes())['editor']
             require(pin['source']==DEV_SOURCES[version] and meta['source']==pin['app']
                     and all(meta[k]==pin[k] for k in ('app','wasm','ui')), 'development identity mismatch')
+            if version in ('2.0.21', '2.0.26'):
+                manifest = (Path(td)/'runtime/asset-manifest.json').read_bytes()
+                require(sha(manifest) == pin.get('manifest') and
+                        len(json.loads(manifest)['files']) == pin.get('assetCount'), 'development manifest mismatch')
         if not target.exists():
             Path(td).rename(target)
     require(not target.is_symlink() and check_pair(target, hashes)==target.name, 'mismatched development kit')
@@ -407,6 +424,8 @@ if __name__ == '__main__':
                         or os.getenv('npm_config_offline')=='true')
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
     dev = parser.add_mutually_exclusive_group()
+    dev.add_argument('--dev-226', type=Path, help='verify the 2.0.26 isolated handoff')
+    dev.add_argument('--dev-221', type=Path, help='verify the 2.0.21 isolated handoff')
     dev.add_argument('--dev-219', type=Path, help='verify the 2.0.19 isolated handoff')
     dev.add_argument('--dev-218', type=Path, help='verify the 2.0.18 isolated handoff')
     dev.add_argument('--dev-217', type=Path, help='verify the 2.0.17 isolated handoff')
@@ -418,7 +437,11 @@ if __name__ == '__main__':
     dev.add_argument('--dev-201', type=Path, help='stage only the pinned A handoff in an isolated directory')
     args=parser.parse_args()
     try:
-        if args.dev_219:
+        if args.dev_226:
+            print('Verified development kit', stage_handoff(args.dev_226, '2.0.26'))
+        elif args.dev_221:
+            print('Verified development kit', stage_handoff(args.dev_221, '2.0.21'))
+        elif args.dev_219:
             print('Verified development kit', stage_handoff(args.dev_219, '2.0.19'))
         elif args.dev_218:
             print('Verified development kit', stage_handoff(args.dev_218, '2.0.18'))

@@ -459,6 +459,10 @@ class Luna:
                                 )
                             },
                         )
+                        # The terminal event already contains the complete output,
+                        # status and usage. Close both contexts without a further
+                        # network read for the optional stream trailer.
+                        return
                     elif e.type in {"response.failed", "error"}:
                         raise RuntimeError("provider_failure")
 

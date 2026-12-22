@@ -10,6 +10,7 @@ from difflib import SequenceMatcher
 from itertools import batched, takewhile
 import json
 import re
+import time
 
 from galpi.backend import history, materials
 from galpi.backend.compaction import policy
@@ -17,7 +18,7 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import excerpt, model_passage, ranked
 from galpi.backend.runtime import limits
 from galpi.backend.store import dump
-from .personal import decision_context, profile
+from .personal import decision_context, no_topic, profile
 from .recurrence import durable, same_subject
 from .sources import timestamp
 
@@ -35,7 +36,6 @@ _END = re.compile(r"(.{2,}?)(?:으로|에서|에게|처럼|까지|부터|에는|
 # Applies only to optional, proactive retrieval. Explicit search remains open
 # to all allowed results and can build missing vector entries on demand.
 _SEMANTIC = 0.32
-
 
 _DRAFT = re.compile(
     r"초안|문안|(?:지난|앞선|전|기존|이전|직전|그|너의|지난번)\s*(?:답변|응답)|원고|작성했|작성한|써\s*준|써줬|제안한|수정|바꿔|보강|보완|고쳐|다듬|재작성|다시\s*써|이어\s*서|복원|되돌"
@@ -73,8 +73,15 @@ def _vector(ev, db, query):
                 WHERE s.owner=? AND s.approved=1 AND b.vec IS NOT NULL LIMIT 1""",
                           (ev.owner, ev.owner)).fetchone():
             return None
-        with index.foreground(None) if index else nullcontext():
-            return materials.embed([query], "query")[0]
+        cache = getattr(index, "query_vectors", None)
+        if cache is not None:
+            vector = cache.get(ev.scope, query, ev.recall_timings, index)
+        else:
+            with index.foreground(None) if index else nullcontext():
+                vector = materials.embed([query], "query")[0]
+        if vector is not None and ev.query_cache is not None:
+            ev.query_cache[materials.contract().key, query] = vector
+        return vector
     except EmbeddingError:
         return None
 
@@ -161,7 +168,7 @@ def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, d
             dense[key] = max((dense[s] for s in sources), default=0.)
             yield from history.records([r if allow_drafts else dict(r, answer=None)])
 
-    visible = ev.history_records(db, recall_before=row["id"])
+    visible = ev.history_records(db, recall_before=row["id"], with_answers=allow_drafts)
     best: dict[tuple, float] = {}
     for page in batched((part for r in visible for part in spans(r)), 128):
         cached = materials.record_vectors(db, ev.owner, ev.epoch, page, cached_only=True)
@@ -471,6 +478,49 @@ def _files(ev, db, words, rows, selected, files, ranks, hits, named):
             yield data
 
 
+def _supporting_notes(db, document, words, room):
+    """Keep short definitions and matching notes with a focused passage.
+
+    Use only spare space after all primary evidence has been fitted. Do not
+    expand into a different document, edition or conversation.
+    """
+    passages = document["passages"]
+    if room < 200 or len(passages) > 2:
+        return
+    anchors = [p for p in passages if p.get("body") and "cell" not in p
+               and not p["body"].lstrip().startswith(("※", "*", "＊"))]
+    if not anchors:
+        return
+    # Prefer a marked paragraph over a high-scoring document title.
+    def marked(p):
+        return bool(re.search(r"(?<![*＊])[*＊](?![*＊])", p["body"]))
+
+    anchor = max(anchors, key=lambda p: (marked(p), _score(words, p["body"])))
+    if not marked(anchor) and len(_matched(words, anchor["body"])) < 2:
+        return
+    key, n = document["source"], anchor["n"]
+    seen = {p["n"] for p in passages}
+    notes = []
+    start = max(1, n - 4)
+    for row in excerpt(db, key, start, n + 5 - start, model_view=True):
+        body = row["body"].strip()
+        if row["n"] in seen or not body.startswith(("※", "*", "＊")) or len(body) > 160:
+            continue
+        definition = row["n"] == n + 1 and body.startswith(("*", "＊")) and marked(anchor)
+        if not definition and len(_matched(words, body)) < 2:
+            continue
+        note = model_passage(row)
+        if "cell" in note:
+            continue
+        note["_address"] = (key, row["loc"], document["title"])
+        notes.append((not definition, abs(row["n"] - n), note))
+    for _, _, note in sorted(notes, key=lambda x: x[:2])[:2]:
+        size = limits(note) + 32
+        if size <= room:
+            passages.append(note)
+            room -= size
+
+
 def _chosen(db, owner, choices, ids):
     # Corrections can omit all topic words. Follow an existing decision chain
     # only through already visible, non-withdrawn sources and active choices.
@@ -500,20 +550,32 @@ def _chosen(db, owner, choices, ids):
 
 
 def project(ev, db, row, provider, frames):
+    started = time.monotonic()
     memories = ev.memory_rows(db)
+    ev.recall_timings = {"memoryReadSeconds": round(time.monotonic() - started, 4)}
     q = row["question"]
     past, words = bool(_HISTORY.search(q)), terms(q)
     previous = _previous(ev, frames, q)
-    if ev.store.explicit_target or not (words or past or previous):
+    if ev.store.explicit_target or not (words or past or previous) or no_topic(ev, q):
         return profile(ev, db, row, provider, frames, memories=memories)
     choices = [m for m in memories if m.get("decision") or m["kind"] in ("role", "background", "progress", "fact")]
     previous.update(m["source"] for m in choices if m["id"] in previous and m.get("source"))
     # Current originals and their authorized ranges are already available.
     # Do not stall their first delivery behind unrelated background work.
     local = bool(ev.current_files and not (past or previous))
+    started = time.monotonic()
     vector = _vector(ev, db, q[:700]) if words and not local else None
+    after_vector = time.monotonic()
     files, scores, dense, hits = _documents(ev, db, words, vector)
+    after_files = time.monotonic()
     rows, offsets = _matches(ev, db, row, frames, words, past, choices, vector, files, scores, dense)
+    after_history = time.monotonic()
+    ev.recall_timings.update(
+        queryVectorSeconds=round(after_vector - started, 4),
+        documentSearchSeconds=round(after_files - after_vector, 4),
+        historySearchSeconds=round(after_history - after_files, 4),
+        sourceSearchSeconds=round(after_history - after_vector, 4),
+    )
     ranks = _rank(scores, dense, past, previous)
     # An unambiguous multi-part filename is stronger than repeated boilerplate
     # in other questions. Retain versions and conversations tied to that file.
@@ -629,6 +691,8 @@ def project(ev, db, row, provider, frames):
     sent = {r["turn"] for r in result if r.get("role") == "user"}
     if ids - sent:
         add(dict(omitted_turns=len(ids - sent), available_via="related"))
+    if len(result) == 1 and result[0].get("passages") and not broad:
+        _supporting_notes(db, result[0], words, room)
     result.sort(key=lambda m: (rows[m["turn"]]["seq"] if m.get("turn") else 0,
                                m.get("role") == "assistant_draft"))
     decisions = {m["id"] for m in saved if m.get("decision")}

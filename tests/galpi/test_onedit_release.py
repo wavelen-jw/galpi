@@ -33,8 +33,9 @@ def repository(version, *, wire=2, omit='', swapped=False, sums_ok=True):
     app = release.sha(version.encode())
     wasm = b'wasm '+version.encode()
     files = {'index.html': b'<head></head>'+version.encode(), 'assets/test.wasm': wasm,
-             'asset-manifest.json': encode({'app': app}), 'licenses/note.html': b'notice'}
-    editor = dict(app=app, source=app, wasm=release.sha(wasm))
+             'asset-manifest.json': encode({'app': app, 'files': {'assets/test.wasm': release.sha(wasm)}}),
+             'licenses/note.html': b'notice'}
+    editor = dict(app=app, source=app, wasm=release.sha(wasm), ui=release.sha(files['index.html']))
     match = encode(dict(**editor, files=manifest(files)))
     proto = dict(protocol='onedit-host', contractVersion='onedit-ai/1.0')
     surface = dict(identity=dict(**proto, apiVersion='1.0', transportVersion=wire, source=app),
@@ -240,16 +241,54 @@ def test_pinned_offline_import_refuses_mixed_pair(tmp_path, version):
     assert not (root / "current").exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19"])
+def test_flat_handoff_checks_identity_and_runtime_before_install(tmp_path, monkeypatch):
+    version = "2.0.21"
+    root = tmp_path / "kit"
+    sdk = f"onedit-ai-host-sdk-{version}.tgz"
+    link = "onedit-link-workspace.tar.gz"
+    routes = repository(version)[-1]
+    files = {n: routes[f"{release.DOWNLOAD}/v{version}/{n}"] for n in (sdk, release.RUNTIME)}
+    files[link] = b"test link server"
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    hashes = manifest(files)
+    monkeypatch.setitem(release.DEV_PAIRS, version, (hashes[sdk], hashes[release.RUNTIME]))
+    monkeypatch.setitem(release.DEV_LINKS, version, hashes[link])
+    (tmp_path / "SHA256SUMS").write_text("".join(f"{h}  {name}\n" for name, h in hashes.items()))
+    with tarfile.open(fileobj=BytesIO(files[sdk])) as archive:
+        editor = json.loads(release.member_bytes(archive, "package/METADATA.json"))["editor"]
+    with tarfile.open(fileobj=BytesIO(files[release.RUNTIME])) as archive:
+        asset_data = release.member_bytes(archive, "runtime/asset-manifest.json")
+    pin = {k: editor[k] for k in ("app", "ui", "wasm")}
+    pin.update(productionSource=release.DEV_SOURCES[version], sdkEditor=editor["app"],
+               manifest=release.sha(asset_data), assetCount=1)
+    for field in ("productionSource", "ui", "manifest", "assetCount"):
+        (tmp_path / "PIN.json").write_bytes(encode({**pin, field: "mismatch"}))
+        with pytest.raises(ValueError, match="development"):
+            release.stage_handoff(tmp_path, version, root)
+        assert not (root / "releases" / version).exists()
+    (tmp_path / "PIN.json").write_bytes(encode(pin))
+    assert release.stage_handoff(tmp_path, version, root) == root / "releases" / version
+    assert not (root / "current").exists()
+
+
+@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21","2.0.26"])
 def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     root = tmp_path / "kit"
-    assets = tmp_path / "assets"
-    assets.mkdir()
+    assets = tmp_path if version in ("2.0.21", "2.0.26") else tmp_path / "assets"
+    assets.mkdir(exist_ok=True)
     names = (f"onedit-ai-host-sdk-{version}.tgz", release.RUNTIME, "onedit-link-workspace.tar.gz")
     hashes = (*release.DEV_PAIRS[version], release.DEV_LINKS[version])
-    (tmp_path / "DEV-PIN.json").write_bytes(encode({
-        "version": version, "artifacts": dict(zip(names, hashes, strict=True)),
-    }))
+    if version in ("2.0.21", "2.0.26"):
+        pin = {"productionSource": release.DEV_SOURCES[version], "app": "test", "sdkEditor": "other"}
+        (tmp_path / "PIN.json").write_bytes(encode(pin))
+        with pytest.raises(ValueError, match="unexpected development kit"):
+            release.stage_handoff(tmp_path, version, root)
+        (tmp_path / "PIN.json").write_bytes(encode({**pin, "sdkEditor": "test"}))
+    else:
+        (tmp_path / "DEV-PIN.json").write_bytes(encode({
+            "version": version, "artifacts": dict(zip(names, hashes, strict=True)),
+        }))
     sums = assets / "SHA256SUMS"
     lines = [f"{value}  {name}\n" for name, value in zip(names, hashes, strict=True)]
     sums.write_text("".join(lines[:2]))
@@ -262,11 +301,13 @@ def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     assert not root.exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19"])
+@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21","2.0.26"])
 def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
-    from galpi.team_panel import DEV_204, DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219, KITS, PUBLIC_200, PUBLIC_202, Panel
+    from galpi.team_panel import DEV_204, DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219, DEV_221, DEV_226, KITS, PUBLIC_200, PUBLIC_202, Panel
 
     current, old_app = {
+        "2.0.26": (DEV_226, DEV_221),
+        "2.0.21": (DEV_221, DEV_219),
         "2.0.19": (DEV_219, DEV_218),
         "2.0.18": (DEV_218, DEV_217),
         "2.0.17": (DEV_217, DEV_210),

@@ -6,9 +6,9 @@ import {DiffSummary, type Difference} from "./Versions";
 import {Icon,Modal} from "./ui";
 import "./teams.css";
 
-type Role="owner"|"edit"|"read"|"view";
+type Role="owner"|"edit"|"view";
 type Member={inherited?:number;direct?:Role;grantId:string;role:Role;joined:number;name:string;email?:string};
-type Team=Member & {kind?:"file"|"workspace";parent?:string;id:string; title:string;creator:string};
+type Team=Member & {location?:string;kind?:"file"|"workspace";parent?:string;id:string; title:string;creator:string};
 type FileRow={approved?:number;id:string;name:string;head:string;number:number;confirmed?:number;notes:number;opened?:number;generation?:string;status:string};
 type PanelConfig={hostOpen?:boolean;handoff?:boolean;liveSync?:boolean;extended?:boolean;origin:string;phase:number;rich?:boolean};
 type Library={aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
@@ -18,17 +18,20 @@ type History={head:string;final:string|null;versions:{number:number;source:strin
 // One cache per signed-in workspace, never persisted or sent before submission.
 export type ReviewDrafts=Map<string,{source:string;byVersion:Map<string,string>}>;
 export type TeamClient={apiRoot:string;headers:Record<string,string>;drafts?:ReviewDrafts;openPanel?:(target:PanelTarget)=>Promise<void>};
-export type TeamLink={invite?:boolean;team:string;doc:string;source:string};
-export async function bindShare(client:TeamClient, payload:{source:string}|{workspace:string}):Promise<TeamLink>{
+export type TeamLink={token?:string;invited?:boolean;invite?:boolean;team:string;doc:string;source:string};
+export async function bindShare(client:TeamClient, payload:{source:string;invitation?:{email:string;role:string}}|{workspace:string}):Promise<TeamLink>{
   const {team}=await request(client,"/bind","POST",payload);
-  return {team,doc:"",source:"",invite:true};
+  const invited="invitation" in payload&&!!payload.invitation;
+  return {team,doc:"",source:"",invited,invite:!invited};
 }
 export function teamLocation():TeamLink|undefined{
+  const invite=/^#invite=(W[a-f0-9]{16})\.([0-9a-f]{64})$/.exec(location.hash);
+  if(invite)return {team:invite[1],token:invite[2],doc:"",source:""};
   const match=/^#team=(W[a-f0-9]{16})\.(T[a-f0-9]{16})\.(D[a-f0-9]{16})$/.exec(location.hash);
   if(match)return {team:match[1],doc:match[2],source:match[3]};
 }
-const roleName={owner:"관리자",edit:"편집자",read:"검토자",view:"열람자"};
-const roles=<><option value="read">검토자</option><option value="edit">편집자</option><option value="view">열람자</option></>;
+const roleName={owner:"관리자",edit:"편집자",view:"열람자"};
+const roles=<><option value="edit">편집자</option><option value="view">열람자</option></>;
 const koreanClock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const localTime=(ms:number)=>koreanClock.format(ms)+" (한국시간)";
 const canEdit=(role:Role)=>role==="edit"||role==="owner";
@@ -39,7 +42,8 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
   const r=await fetch(client.apiRoot+"/teams"+path,{method,headers:{...client.headers,...headers},
     body:file??JSON.stringify(body)});
   if(!r.ok){
-    const invite=path.endsWith("/members");
+    if(path==="/redeem-link")throw Error(r.status===409?"이미 참여 중이거나 받은 초대가 있습니다.":"유효하지 않거나 이미 사용한 초대 링크입니다.");
+    const invite=path.endsWith("/members")||(path==="/bind"&&!!body&&typeof body==="object"&&"invitation" in body);
     if(invite && r.status===404)throw Error("가입한 계정의 이메일을 확인해 주세요.");
     if(invite && r.status===409)throw Error("이미 초대했거나 참여 중인 계정입니다.");
     if(r.status===409){
@@ -84,6 +88,64 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
   return path.endsWith("/download")? r.blob():r.json();
 }
 
+export function LinkInvite({client,team,source}:{client:TeamClient;team?:string;source?:string}){
+  const [value,set]=useState("");
+  const [id,identify]=useState(team);
+  const [role,change]=useState("edit");
+  const [status,say]=useState("");
+  const [busy,lock]=useState(false);
+  async function issue(revoke=false){
+    lock(true);say("");
+    try{
+      if(revoke){
+        await request(client,"/"+id+"/invite-link","DELETE");
+        set("");say("기존 링크를 해제했습니다.");return;
+      }
+      const result=id?await request(client,"/"+id+"/invite-link","POST",{role}):
+        await request(client,"/bind","POST",{source,linkRole:role});
+      identify(result.team);
+      set(location.origin+"/#invite="+result.team+"."+result.token);
+    }catch(e){say((e as Error).message);}
+    finally{lock(false);}
+  }
+  return <details className="invite-link">
+    <summary>링크로 초대</summary>
+    <p>링크를 가진 로그인 사용자 한 명이 24시간 안에 참여할 수 있습니다. 새 링크를 만들면 이전 링크는 만료됩니다.</p>
+    <div className="team-bar">
+      <select aria-label="링크 참여 권한" disabled={busy} value={role} onChange={e=>{change(e.target.value);set("");say("");}}>{roles}</select>
+      <button className="secondary" type="button" disabled={busy} onClick={()=>void issue()}>초대 링크 만들기</button>
+      {id&&<button className="team-link" type="button" disabled={busy} onClick={()=>void issue(true)}>링크 해제</button>}
+    </div>
+    {value&&<div className="team-bar"><input aria-label="초대 링크" readOnly value={value} onFocus={e=>e.target.select()}/>
+      <button type="button" className="primary" onClick={async()=>{try{await navigator.clipboard.writeText(value);say("복사했습니다.");}
+        catch{say("링크를 선택해 복사하세요.");}}}>링크 복사</button></div>}
+    {status&&<small role="status">{status}</small>}
+  </details>;
+}
+
+function AcceptLink({client,link,done}:{client:TeamClient;link:TeamLink;done:(id:string)=>void}){
+  const [info,set]=useState<{title:string;file:boolean;role:Role}>();
+  const [error,fail]=useState("");
+  const [busy,lock]=useState(false);
+  const {team,token}=link;
+  useEffect(()=>{
+    let active=true;
+    request(client,"/redeem-link","POST",{team,token,accept:false}).then(r=>{if(active)set(r);})
+      .catch(e=>{if(active)fail(e.message);});
+    return ()=>{active=false;};
+  },[client,team,token]);
+  return <div className="team-card">
+    {error?<p role="alert">{error}</p>:info?<><h3>{info.title}</h3>
+      <p>{info.file?"이 문서":"이 업무공간"}에 {roleName[info.role]}로 참여합니다.</p>
+      <button className="primary" disabled={busy} onClick={async()=>{
+        lock(true);
+        try{await request(client,"/redeem-link","POST",{team,token,accept:true});done(team);}
+        catch(e){fail((e as Error).message);lock(false);}
+      }}>초대 수락</button></>:<p>초대를 확인하고 있습니다.</p>}
+    <button className="secondary" disabled={busy} onClick={()=>done("")}>목록으로</button>
+  </div>;
+}
+
 export function useInvitationCount(client?:TeamClient){
   const [result,set]=useState<{client:TeamClient;count:number}>();
   const [inPanel,panel]=useState(false);
@@ -112,12 +174,12 @@ export function useInvitationCount(client?:TeamClient){
 type Props={client:TeamClient;invitations:ReturnType<typeof useInvitationCount>;publish?:Doc;link?:TeamLink};
 export function Teams({client,publish,link,invitations:{update,panel}}:Props){
   const [teams,list]=useState<Team[]>([]);
-  const [id,select]=useState(link?.team??"");
+  const [id,select]=useState(link?.token?"":link?.team??"");
   const [target,forgetTarget]=useState(link);
   const [creating,create]=useState(false);
   const [invalidName,markName]=useState(false);
   const [error,fail]=useState("");
-  const [notice,say]=useState("");
+  const [notice,say]=useState(link?.invited?"초대를 보냈습니다. 상대방이 공동작업에서 수락하면 함께 작업할 수 있습니다.":"");
   const [busy,lock]=useState(false);
   const [revision,reload]=useState(0);
   const team=teams.find(t=>t.id===id&&t.joined);
@@ -166,11 +228,14 @@ export function Teams({client,publish,link,invitations:{update,panel}}:Props){
         shared(true);select(t.id);say("팀 문서 v1으로 공유했습니다. 개인 원본은 그대로 유지됩니다.");});
     }else{select(t.id);say("");fail("");}
   }
+  if(target?.token)return <div className="team-panel"><AcceptLink client={client} link={target} done={next=>{
+    forgetTarget(undefined);select(next);reload(n=>n+1);
+  }}/></div>;
   const pending=teams.filter(t=>!t.joined);
   return <div className="team-panel">
     <div className="team-bar">
       {id?<button className="team-link" onClick={()=>{select("");forgetTarget(undefined);say("");fail("");}}>
-        ‹ 공간 목록</button>:<p>초대한 구성원과 문서를 공유하고 함께 편집하세요.</p>}
+        ‹ 공동작업 목록</button>:<p>업무공간에서 공유한 문서와 초대받은 업무공간을 모아 봅니다.</p>}
       <button className="icon-btn" aria-label="공동작업 새로고침" onClick={()=>void run(async()=>{})}><Icon name="refresh" size={17}/></button>
     </div>
     <span className="team-sr" role="status" aria-atomic="true">받은 초대 {pending.length}건</span>
@@ -188,7 +253,7 @@ export function Teams({client,publish,link,invitations:{update,panel}}:Props){
             await request(client,"/"+t.id+"/members/"+t.grantId,"PUT",{action:"accept"});say("초대를 수락했습니다.");if(!publish||sent)select(t.id);
           })}>수락</button>
         </div>)}
-        <div className="team-bar"><h3>{publish&&!sent?"복사할 공유 공간 선택":"공유 공간"}</h3>
+        <div className="team-bar"><h3>{publish&&!sent?"복사할 공유 공간 선택":"공동작업"}</h3>
           <button className="secondary" onClick={()=>{markName(false);create(true);}}>＋ 새 공유 공간</button></div>
         {publish&&!sent&&<p>{publish.name} · v{publish.version}만 복사합니다. 다른 버전과 대화는 공유되지 않습니다.</p>}
         {creating&&<form noValidate className="team-bar team-card" onSubmit={e=>{
@@ -202,16 +267,21 @@ export function Teams({client,publish,link,invitations:{update,panel}}:Props){
           <button type="button" onClick={()=>create(false)}>취소</button><button className="primary">만들기</button>
           {invalidName&&<span id="team-name-error" role="alert">공유 공간 이름을 입력해 주세요.</span>}
         </form>}
-        {(["received","mine"] as const).map(group=>{
-          const items=teams.filter(t=>t.joined&&!t.parent&&(group==="mine")===(t.role==="owner")&&(!publish||sent||(!t.kind&&canEdit(t.role))));
+        {(["received","mine"] as const).map(side=>{
+          const rows=teams.filter(t=>t.joined&&!t.parent&&(side==="mine")===(t.role==="owner")&&(!publish||sent||(!t.kind&&canEdit(t.role))));
+          return rows.length>0&&<section className="sharing-group" key={side}>
+          <h3>{side==="mine"?"내가 공유한 항목":"공유받은 항목"}</h3>
+          {(["file","space"] as const).map(group=>{
+          const items=rows.filter(t=>(group==="file")===(t.kind==="file"));
           return items.length>0&&<section key={group}>
-          <b className="team-section">{group==="received"?"공유받은 문서와 업무공간":"내가 관리하는 공유"}</b>
-          {items.map(t=><button className="team-card team-bar team-open" key={t.id} onClick={()=>choose(t)}>
-          <Icon name="people"/><span><b>{t.title}</b><small>{t.kind==="file"?"파일 · ":t.kind==="workspace"?"업무공간 · ":""}{t.role!=="owner" && roleName[t.role]+" · "}관리자 {t.creator}</small></span><Icon name="right" size={17}/>
+          <b className="team-section">{group==="file"?"문서":"업무공간"} · {items.length}</b>
+          {items.map(t=><button className="team-card team-bar team-open team-list-row" key={t.id} onClick={()=>choose(t)}>
+          <Icon name={group==="file"?"file":"folder"}/><span><b>{t.title}</b><small>{t.role==="owner"?(t.location?"내 업무공간 · "+t.location:"내가 관리함"):t.creator+" · "+roleName[t.role]}</small></span><Icon name="right" size={17}/>
         </button>)}
           </section>;
         })}
-        {!teams.length&&!creating&&<p className="team-empty">공유 공간을 만들고 동료를 초대하세요.</p>}
+          </section>;})}
+        {!teams.length&&!creating&&<p className="team-empty">업무공간에서 파일 옆 공동편집 버튼으로 동료를 초대하세요.</p>}
       </>}
     </fieldset>
   </div>;
@@ -398,8 +468,8 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
     }).catch(e=>fail(e.message));
   }
   return <>
-    {team.kind&&<p>{team.kind==="file"?"파일 공유 · 원본과 같은 저장본을 사용합니다.":"업무공간 공유 · 현재 파일과 앞으로 추가하는 파일이 함께 보입니다."}</p>}
-    <div className="team-bar"><h3>{team.title}</h3>
+    {team.kind==="workspace"&&<p>이 업무공간에 직접 올린 파일만 공유됩니다. 하위 업무공간은 별도로 초대하세요.</p>}
+    <div className="team-bar"><h3>{team.kind==="file"?"공동 문서":team.title}</h3>
       {!owner&&!team.parent&&<button className="icon-btn" aria-label="공유공간 메뉴" aria-expanded={spaceMenu} onClick={()=>menu(!spaceMenu)}><Icon name="dots" size={18}/></button>}
       <button className="secondary" aria-expanded={people} onClick={()=>invite(!people)}><Icon name="user" size={16}/> 구성원 {data.members.filter(m=>m.joined).length}{owner?" · 초대":""}</button>
     </div>
@@ -421,16 +491,16 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
         e.preventDefault();const f=e.currentTarget;const fields=new FormData(f);
         void run(async()=>{await request(client,url+"/members","POST",{email:fields.get("email"),role:fields.get("role")});f.reset();say("상대방의 공동작업 메뉴에 초대가 표시됩니다.");});
       }}>
-        <strong style={{flexBasis:"100%"}}>{team.kind==="file"?"이 파일만 초대합니다. 공유 이력과 이후 저장본을 내려받을 수 있습니다.":team.kind==="workspace"?"현재와 앞으로 추가할 모든 파일의 공유 이력과 원본을 내려받을 수 있습니다.":"초대받은 사람은 이 공간의 모든 문서와 이전 버전, 검토 의견을 볼 수 있고 원본을 내려받을 수 있습니다."}</strong>
+        <strong style={{flexBasis:"100%"}}>{team.kind==="file"?"이 파일만 초대합니다. 공유 이력과 이후 저장본을 내려받을 수 있습니다.":team.kind==="workspace"?"이 업무공간에 직접 올린 파일과 이후 추가할 파일을 공유합니다. 하위 업무공간은 제외됩니다.":"초대받은 사람은 이 공간의 모든 문서와 이전 버전, 검토 의견을 볼 수 있고 원본을 내려받을 수 있습니다."}</strong>
         <input type="email" name="email" placeholder="가입한 이메일 주소" required aria-label="초대할 이메일"/>
         <select name="role" aria-label="초대 권한">
-          <option value="read">검토자 · 의견도 작성</option>
           <option value="edit">편집자 · 문서 수정{!team.kind&&"과 파일 올리기"}</option>
           <option value="view">열람자 · 보기와 다운로드</option>
         </select>
         <button className="primary">{team.kind==="file"?"파일에 초대":team.kind?"업무공간에 초대":"공간에 초대"}</button>
       </form>}
       {team.kind&&<p>개인 대화, 기억, 임시본과 공유 전 개인 판본은 포함되지 않습니다.</p>}
+      {owner&&<LinkInvite client={client} team={team.id}/>}
       {data.members.map(m=><div key={m.grantId} className="team-bar team-member">
         <span>{m.name}{!m.joined&&" · 보낸 초대 · 수락 대기"}<small>{m.email}{!!m.inherited&&(m.direct?" · 업무공간 + 파일 초대":" · 업무공간에서 관리")}</small></span>
         {owner&&!m.inherited&&m.role!=="owner"?<>

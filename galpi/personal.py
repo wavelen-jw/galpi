@@ -6,6 +6,8 @@ with no model, and explicit decision timelines keep their own existing contract.
 from contextlib import nullcontext
 from copy import deepcopy
 import json
+import re
+import time
 
 from galpi.backend.compaction import policy
 from galpi.backend.embeddings import EmbeddingError
@@ -71,10 +73,26 @@ def decision_context(decision):
     return decision
 
 
+# Only entire, topic-free courtesy expressions are retrieval noise. Don't
+# strip a prefix from a request, treat acknowledgements as greetings or use
+# length as a proxy for relevance. This never alters the actual model input.
+_COURTESY = re.compile(
+    r"(?:안녕(?:하세요|하십니까)?|반갑습니다|고마워(?:요)?|고맙습니다|감사합니다"
+    r"|hi|hello|thanks|thank you)[\s!?.~…！。]*", re.I
+)
+
+
+def no_topic(ev, query):
+    return not getattr(ev, 'current_files', ()) and bool(_COURTESY.fullmatch(query.strip()))
+
+
 def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=None):
     """Include complete memories only. Search can still reach every eligible original."""
+    started = time.monotonic()
     if memories is None:
         memories = evidence.memory_rows(db)
+        evidence.recall_timings = {"memoryReadSeconds": round(time.monotonic() - started, 4)}
+        started = time.monotonic()
     if not memories:
         return []
     # The user's chosen work label is not necessarily in the question. Without
@@ -125,9 +143,9 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
     # does not make a decision about a different task pertinent.
     # An unlabelled work fact may be looked up when needed, but it is not a
     # personal default for a different, explicitly named assignment.
-    query = row["question"].strip()[:700]
+    query = "" if no_topic(evidence, row["question"]) else row["question"].strip()[:700]
     facts = [dict(m, title=m["scope"] + " · " + m["kind"]) for m in eligible
-             if not default(m)
+             if query and not default(m)
              and (m["kind"] != "work_method" or recurrence.same_subject(m["body"], query))
              and (m.get("matchingWork") or not evidence.workspace or m["scope"].casefold() == evidence.workspace)]
     matches = []
@@ -178,6 +196,8 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
             room -= size
     if sum("memory" in entry for entry in result) < len(memories):
         result.append({"confirmed_records_available": "search memory for other relevant records"})
+    if hasattr(evidence, "recall_timings"):
+        evidence.recall_timings["profileSeconds"] = round(time.monotonic() - started, 4)
     return result
 
 

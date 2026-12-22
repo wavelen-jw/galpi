@@ -161,7 +161,7 @@ class Sources(Evidence):
     def collections(self, db):
         """Never advertise empty archives as alternate editions of an accessible text."""
         kinds = []
-        if (self.head or self.history) and self.history_records(db).fetchone() is not None:
+        if (self.head or self.history) and self.history_records(db, exists=True).fetchone() is not None:
             kinds.append("conversations")
         if db.execute("select 1 from sources where owner=? and approved=1 limit 1",
                       (self.owner,)).fetchone():
@@ -331,11 +331,14 @@ class Sources(Evidence):
         return value
 
     def history_records(self, db, source=None, *, outline=False, containing=None, user_before=None,
-                        recall_before=None):
+                        recall_before=None, with_answers=True, exists=False, visible_ids=None):
         # Match the visible-answer policies of this turn, including older
         # text-only personal chats. No execution items are read here.
         policies = (self.policy_id, *getattr(self.store, "visible_policies", ()))
-        if user_before:
+        if exists or visible_ids is not None:
+            sql = "SELECT id FROM turns WHERE "
+            args = []
+        elif user_before:
             # A writing preference must be supported by the user's own original.
             # Do not load answer text or count a later/concurrent request.
             sql = """SELECT id,question FROM turns WHERE epoch=? AND workspace=? AND length(question)<=4000
@@ -345,7 +348,8 @@ class Sources(Evidence):
         elif recall_before:
             # Use the same grants for matching and reopening. Only the visible
             # text, never provider items, later turns or an older answer epoch.
-            sql = """SELECT id,parent,created,rowid AS seq,question,attachments,answer,
+            answer = "answer" if with_answers else "NULL AS answer"
+            sql = f"""SELECT id,parent,created,rowid AS seq,question,attachments,{answer},
                        CASE WHEN instr(receipts,'"contextReferences"')>0
                        THEN json_extract(receipts,'$[#-1].contextReferences') END AS used,refs
                      FROM turns WHERE epoch=? AND rowid < (
@@ -388,6 +392,10 @@ class Sources(Evidence):
                 union all select t.id,t.parent from turns t join lineage l on t.id=l.parent where t.owner=?
             ) select id from lineage)"""
             args.extend((self.owner, self.head, self.owner))
+        if exists:
+            return db.execute(sql + " LIMIT 1", args)
+        if visible_ids is not None:
+            return db.execute(sql + " AND id IN (SELECT value FROM json_each(?))", [*args, dump(visible_ids)])
         if containing:
             sql += " AND epoch=? AND instr(question,?)>0"
             args.extend((self.epoch, containing))

@@ -129,13 +129,19 @@ def test_local_default_auto_lookup_keeps_history_opt_out(tmp_path):
     p = Recorder()
     with opened(create_app(tmp_path/"a",local(p))) as (c, _, _, path):
         file(c,"notice.txt","해오름 부두 번호는 37",approve=False)
+        # Ordinary discovery uses the user's original, not the model's unapproved draft.
         p.replies = ["해오름 준비 날짜는 금요일"]
-        send(c,path,"해오름 행사 안내")
+        send(c,path,"해오름 행사 안내. 행사는 목요일이야.")
         p.replies = [action("search","s",query="해오름"),"안내"]
         send(c,chat(c),"언제 어디에 모이면 돼?")
+        assert "목요일" in dump(result(p,"s")) and "번호는 37" in dump(result(p,"s"))
+        assert "금요일" not in dump(result(p,"s"))
+        p.replies = [action("search","s",query="해오름"),"안내"]
+        send(c,chat(c),"이전 답변과 자료를 비교해줘")
         assert "금요일" in dump(result(p,"s")) and "번호는 37" in dump(result(p,"s"))
         p.replies = [action("search","s",query="해오름"),"안내"]
-        send(c,chat(c),"어디에 모이면 돼?",history=False)
+        send(c,chat(c),"이전 답변과 자료를 비교해줘",history=False)
+        assert "목요일" not in dump(result(p,"s"))
         assert "금요일" not in dump(result(p,"s")) and "번호는 37" in dump(result(p,"s"))
 
 

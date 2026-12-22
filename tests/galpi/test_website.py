@@ -474,14 +474,21 @@ def test_assessment_and_protected_readers(site):
     target = Path("dist/model-assessment")
     target.mkdir()
     source = (root/"model-assessment/index.html").read_text()
-    style = source.split("<style>", 1)[1].split("</style>", 1)[0]
-    style_hash = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
-    assert f"style-src 'sha256-{style_hash}'" in source
     (target/"index.html").write_text(source)
     assert site.get("/model-assessment").text == source
     assert site.get("/model-assessment/index.html").text == source
     assert not site.cookies and "model-evaluation/" not in source + (root/"about/index.html").read_text()
-    assert "default-src 'none'" in site.get("/model-assessment/").headers["content-security-policy"]
+    policy = site.get("/model-assessment/").headers["content-security-policy"]
+    assert "default-src 'none'" in policy and "frame-ancestors 'none'" in policy
+    assert "'unsafe-inline'" not in policy and "'unsafe-eval'" not in policy
+    for kind in ("style", "script"):
+        assert source.count(f"<{kind}>") == 1
+        block = source.split(f"<{kind}>", 1)[1].split(f"</{kind}>", 1)[0]
+        digest = base64.b64encode(hashlib.sha256(block.encode()).digest()).decode()
+        rule = f"{kind}-src 'sha256-{digest}'"
+        assert rule in source and rule in policy
+    assert "raw={},hasRaw=false" in source
+    assert site.get("/model-assessment/index.html").headers["content-security-policy"] == policy
     for section in ("reference", "compare"):
         path = f"/model-assessment/{section}/"
         assert path in source and site.get(path).text == "login"
@@ -490,6 +497,23 @@ def test_assessment_and_protected_readers(site):
     assert site.get(ARCHIVE+"/files/"+STAMP).status_code == 401
     login(site)
     assert site.get(ARCHIVE).status_code == 200
+
+
+def test_reassessment_turns_use_existing_archive_grant(site, tmp_path):
+    directory = tmp_path / "reassessment"
+    directory.mkdir()
+    (directory / "W1.json").write_text('{"position":"W1"}')
+    url = ARCHIVE + "/reassessment/"
+    assert site.get(url + "W1").status_code == 401
+    login(site)
+    result = site.get(url + "W1")
+    assert result.json() == {"position": "W1"}
+    assert "no-store" in result.headers["cache-control"]
+    assert site.post(url + "W1").status_code == 405
+    for key in ("W2", "access", "C0", "nested/W1", "W1.json", "W001"):
+        assert site.get(url + key).status_code == 404
+    assert site.post(ARCHIVE + "/lock").status_code == 200
+    assert site.get(url + "W1").status_code == 401
 
 
 def test_sidebar_projects_pins_and_manual_order(site):

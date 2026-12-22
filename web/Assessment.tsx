@@ -4,6 +4,7 @@ import { exampleTitle, groupOf, sections } from "./sidebar";
 import type { Example } from "./chatTypes";
 import { hosted } from "./site";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
+import { Reassessment } from "./Reassessment";
 
 const reference="/model-assessment/reference/";
 const compare="/model-assessment/compare/";
@@ -33,6 +34,7 @@ export function Assessment({items,open,issue,logout,separate}:{items:Example[]|n
         <label className="search-field"><Icon name="search" size={17}/><input type="search" aria-label="평가 대화 검색"
           placeholder="제목 또는 내용 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
       </div>
+      {!ref && items && !issue && !q && <Reassessment/>}
       {issue?<div role="alert">{issue} <button className="secondary" onClick={()=>location.reload()}>다시 시도</button></div>:
         !items?<p role="status">대화를 불러오는 중…</p>:!groups.length?<p>표시할 대화가 없습니다.</p>:null}
       {groups.map(g=><section key={g.name}>

@@ -163,8 +163,17 @@ export class SharedEditor {
     // The live engine revalidates the original paragraph range. Only the revision may move.
     return same(original,this.rich&&!pin.memo?{...state.binding,mutationRevision:original.mutationRevision}:state.binding);
   }
+  private panelView(){
+    const live=this.live;
+    if(!live || live.status!=="online" || this.pin || this.batch || this.unknown || this.review)return;
+    // Keep the exact version for save, exit and selection validation. A peer's
+    // next character rarely changes the visible host controls or the chat.
+    return JSON.stringify([live.peers,live.pending,live.sync,this.composing,this.stage,
+      this.error,this.notice,this.selectionHint,this.leaveBlocked,this.versionStatus]);
+  }
   private update(state:State & {live?:Live}){
     if(this.closing||this.ended)return;
+    const before=this.panelView();
     const v=state.live, a=this.admission;
     if(!v || !a || a.room!==v.room || v.documentId!==this.target.doc.id || v.role!==a.role ||
        v.generation!==a.linkGeneration || v.edition!==a.edition){
@@ -188,7 +197,7 @@ export class SharedEditor {
       this.stale=true;
       this.error="공동 문서가 변경됐습니다. 최신 원문을 다시 선택해 주세요.";
     }
-    this.redraw();
+    if(before===undefined || before!==this.panelView())this.redraw();
   }
   private async job(fn:()=>Promise<void>){
     if(this.busy||this.closing)return;

@@ -2,8 +2,8 @@ import { attachmentNotice } from "./attachmentNotice";
 export { attachmentNotice };
 import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { Doc, FileIndex } from "./chatTypes";
-import {bindShare,Teams,SharedHits,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
-import { Icon, Popover } from "./ui";
+import {bindShare,LinkInvite,Teams,SharedHits,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
+import { Icon, Modal, Popover } from "./ui";
 import { WorkspaceOptions, workspaceTitle, type Space } from "./workspace";
 import { VersionTools, VersionHints, Comparison, type Hint, type VersionActions } from "./Versions";
 import {useLibraryPages} from "./libraryPages";
@@ -109,6 +109,9 @@ export function FileLibrary(p: Props) {
   const [selectedSpace, setSelectedSpace] = useState<WorkspaceSelection>(p.filters.current.space);
   useEffect(()=>{p.filters.current={query,latest,space:selectedSpace};},[query,latest,selectedSpace,p.filters]);
   const [editing,setEditing] = useState<"create"|"rename">();
+  const [parent,setParent]=useState<Space>();
+  const [collapsed,fold]=useState(new Set<string>());
+  const [inviting,setInviting]=useState<Doc>();
   const [title,setTitle] = useState("");
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -159,8 +162,14 @@ export function FileLibrary(p: Props) {
     finally {operation.current=false;setBusy(false);}
   }
   function editWorkspace(kind:"create"|"rename", space?:Space) {
+    setParent(kind==="create"?space:undefined);
+    if(kind==="create" && space)fold(old=>{
+      const next=new Set(old);
+      next.delete(space.name);
+      return next;
+    });
     if(space)setSelectedSpace(space.name);
-    setTitle(space ? space.title||space.name : "");
+    setTitle(kind==="rename"&&space ? space.title||space.name : "");
     setEditing(kind);
     setError("");
   }
@@ -168,12 +177,14 @@ export function FileLibrary(p: Props) {
     if(!title.trim() || !editing) return;
     void perform(async()=>{
       const value = await p.manage("/workspaces",editing==="create"?"POST":"PUT",
-        editing==="create"?{title}:{workspace:active?.name,title}) as Space;
+        editing==="create"?{title,parent:parent?.name}:{workspace:active?.name,title}) as Space;
+      if(parent)fold(old=>{const next=new Set(old);next.delete(parent.name);return next;});
       setSelectedSpace(value.name);
       setEditing(undefined);
     });
   }
   function deleteWorkspace(space:Space) {
+    if(spaces?.some(s=>s.parent===space.name)){setError("하위 업무공간이 남아 있어 삭제할 수 없습니다.");return;}
     if(!confirm(`‘${space.title||space.name}’ 업무공간을 삭제할까요? 연결된 파일·대화·기억이 있으면 삭제되지 않습니다.`)) return;
     void perform(async()=>{
       await p.manage("/workspaces","DELETE",{workspace:space.name});
@@ -272,15 +283,41 @@ export function FileLibrary(p: Props) {
 
   function reorder(workspace:string,anchor:string,after:boolean) {
     if(blocked || !workspace || workspace===anchor)return;
+    if(spaces?.find(s=>s.name===workspace)?.parent!==spaces?.find(s=>s.name===anchor)?.parent){
+      setError("같은 단계의 업무공간끼리 순서를 바꿀 수 있습니다.");return;
+    }
     void perform(async()=>{await p.manage("/workspaces/order","PUT",{workspace,anchor,after});});
   }
-  function folder(name:WorkspaceSelection,label:string,count:number,space?:Space) {
+  const children=new Map<string,Space[]>();
+  for(const space of spaces??[]){
+    const key=space.parent??"";
+    if(!children.has(key))children.set(key,[]);
+    children.get(key)!.push(space);
+  }
+  function nameForm(depth:number) {
+    return editing && <form className="workspace-name-form" style={parent?{marginLeft:Math.min(depth,6)*15}:undefined} onSubmit={e=>{e.preventDefault();persistWorkspace();}}>
+        {parent&&<small>공유 권한은 별도로 설정합니다.</small>}
+        <label>업무공간 이름<input aria-label="업무공간 이름" autoFocus required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)} disabled={blocked}/></label>
+        <div><button className="secondary" type="button" disabled={blocked} onClick={()=>setEditing(undefined)}>취소</button>
+          <button className="primary" type="submit" disabled={blocked||!title.trim()}> {editing==="create"?"만들기":"저장"}</button></div>
+      </form>;
+  }
+  function tree(key="",depth=0):ReactNode{
+    return children.get(key)?.map(s=><div key={s.name}>
+      {folder(s.name,s.title||s.name,total(s.name),s,depth)}
+      {parent?.name===s.name && nameForm(depth+1)}
+      {!collapsed.has(s.name)&&tree(s.name,depth+1)}
+    </div>);
+  }
+  function folder(name:WorkspaceSelection,label:string,count:number,space?:Space,depth=0) {
     const key=name===undefined?"all":name===null?"original":"space:"+name;
+    const icon=name===undefined?"file":space?.shared?"people":"folder";
     const button=<button key={key} type="button" className={"workspace-folder"+(scope===name?" selected":"")}
+      data-icon={icon}
       aria-pressed={scope===name} data-workspace={typeof name==="string"?name:undefined}
       data-drag-over={dropTarget===key?"true":undefined} onClick={()=>{setSelectedSpace(name);setEditing(undefined);}}
       onDragOver={e=>dragOver(e,name,key)} onDragLeave={()=>setDropTarget(undefined)} onDrop={e=>drop(e,name)}>
-      <Icon name={name===undefined?"file":space?.shared?"people":"folder"} size={17}/><span title={label}>{label}</span><small>{count}</small>
+      <Icon name={icon} size={17}/><span title={label}>{label}</span><small>{count}</small>
     </button>;
     if(!space)return button;
     function position(e:DragEvent){
@@ -288,7 +325,7 @@ export function FileLibrary(p: Props) {
       const horizontal=getComputedStyle(e.currentTarget.parentElement!).flexDirection==="row";
       return horizontal?e.clientX>=r.left+r.width/2:e.clientY>=r.top+r.height/2;
     }
-    return <div key={key} className="space-row" draggable={!blocked}
+    return <div key={key} className="space-row" style={{paddingLeft:Math.min(depth,6)*15}} draggable={!blocked}
       data-placement={placement?.name===space.name?(placement.after?"after":"before"):undefined}
       onDragStart={e=>{
         movingSpace.current=space.name;
@@ -307,33 +344,35 @@ export function FileLibrary(p: Props) {
         reorder(movingSpace.current,space.name,position(e));
         movingSpace.current="";place(undefined);
       }}>
+      {children.has(space.name)?<button className="tree-toggle" aria-label={label+(collapsed.has(space.name)?" 펼치기":" 접기")}
+        aria-expanded={!collapsed.has(space.name)} onClick={()=>fold(old=>{
+          const next=new Set(old);if(!next.delete(space.name))next.add(space.name);return next;
+        })}><Icon name={collapsed.has(space.name)?"right":"down"} size={14}/></button>:<span className="tree-toggle"/>}
       {button}
       <button className="icon-btn space-more" aria-label={label+" 옵션"} aria-expanded={menu?.space.name===space.name}
         disabled={blocked} onClick={e=>setMenu(menu?.space.name===space.name?undefined:{space,anchor:e.currentTarget})}>
         <Icon name="dots" size={16}/></button>
     </div>;
   }
-  const menuIndex=spaces?.findIndex(s=>s.name===menu?.space.name)??-1;
+  const siblings=children.get(menu?.space.parent??"")??[];
+  const menuIndex=siblings.findIndex(s=>s.name===menu?.space.name);
   return <section id="library" className={spaces&&!team?"workspace-library":undefined}>
     {spaces && !team && <nav className="workspace-rail" aria-label="업무공간 관리">
-      <div className="workspace-rail-head"><b>내 업무공간</b>
-        <button className="icon-btn" aria-label="새 업무공간" title="새 업무공간" disabled={blocked} onClick={()=>editWorkspace("create")}><Icon name="plus"/></button></div>
-      {editing && <form className="workspace-name-form" onSubmit={e=>{e.preventDefault();persistWorkspace();}}>
-        <label>업무공간 이름<input aria-label="업무공간 이름" autoFocus required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)} disabled={blocked}/></label>
-        <div><button className="secondary" type="button" disabled={blocked} onClick={()=>setEditing(undefined)}>취소</button>
-          <button className="primary" type="submit" disabled={blocked||!title.trim()}> {editing==="create"?"만들기":"저장"}</button></div>
-      </form>}
-      <div className="workspace-folders">
-        {folder(undefined,"내 파일 전체",total())}
-        {folder("","기본 업무공간",total(""))}
-        {spaces.map(s=>folder(s.name,s.title||s.name,total(s.name),s))}
+      <div className="workspace-views" role="group" aria-label="파일 보기">
+        {folder(undefined,"모든 파일",total())}
+        {folder("","미분류",total(""))}
         {total(null)>0 && folder(null,"원래 대화만",total(null))}
       </div>
+      <div className="workspace-rail-head"><b>내 업무공간</b>
+        <button className="icon-btn" aria-label="새 업무공간" title="새 업무공간" disabled={blocked} onClick={()=>editWorkspace("create")}><Icon name="plus"/></button></div>
+      {!parent && nameForm(0)}
+      <div className="workspace-folders">{tree()}</div>
       {menu&&menuIndex>=0&&<Popover anchor={menu.anchor} label="업무공간 옵션" close={()=>setMenu(undefined)}>
+        <button onClick={()=>editWorkspace("create",menu.space)}><Icon name="plus" size={16}/>하위 업무공간 만들기</button>
         <button onClick={()=>editWorkspace("rename",menu.space)}><Icon name="pen" size={16}/>이름 변경</button>
-        {spaces.length>1&&<>
-          <button disabled={menuIndex===0} onClick={()=>reorder(menu.space.name,spaces[menuIndex-1].name,false)}><Icon name="up"/>위로 이동</button>
-          <button disabled={menuIndex===spaces.length-1} onClick={()=>reorder(menu.space.name,spaces[menuIndex+1].name,true)}><Icon name="down"/>아래로 이동</button>
+        {siblings.length>1&&<>
+          <button disabled={menuIndex===0} onClick={()=>reorder(menu.space.name,siblings[menuIndex-1].name,false)}><Icon name="up"/>위로 이동</button>
+          <button disabled={menuIndex===siblings.length-1} onClick={()=>reorder(menu.space.name,siblings[menuIndex+1].name,true)}><Icon name="down"/>아래로 이동</button>
         </>}
         <button className="danger" onClick={()=>deleteWorkspace(menu.space)}><Icon name="trash" size={16}/>삭제</button>
       </Popover>}
@@ -344,7 +383,7 @@ export function FileLibrary(p: Props) {
       onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(undefined);}}
       onDrop={e=>{if(e.dataTransfer.types.includes("Files"))drop(e,scope===null?null:uploadScope);}} data-drag-over={dropTarget==="files"?"true":undefined}>
       {spaces && <div className="workspace-heading">
-        <h3>{scope===undefined?"내 파일 전체":workspaceTitle(spaces,scope)}</h3>
+        <h3>{scope===undefined?"모든 파일":workspaceTitle(spaces,scope)}</h3>
         {active&&p.teams&&<button className="secondary" disabled={blocked} onClick={()=>invite({workspace:active.name})}><Icon name="people" size={16}/>{active.shared?"공유 관리":"업무공간 초대"}</button>}
       </div>}
       {active?.shared&&<p className="workspace-feedback">새로 올리는 파일도 이 업무공간 구성원에게 공유됩니다.</p>}
@@ -389,8 +428,30 @@ export function FileLibrary(p: Props) {
         <strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
+      {inviting&&p.teams&&<Modal title="공동편집 초대" close={()=>{if(!blocked){setInviting(undefined);setError("");}}}>
+        <form className="panel-body team-panel" onSubmit={e=>{
+          e.preventDefault();
+          const fields=new FormData(e.currentTarget);
+          void perform(async()=>{
+            const target=await bindShare(p.teams!,{source:inviting.id,invitation:{email:String(fields.get("email")),role:String(fields.get("role"))}});
+            setInviting(undefined);p.switchLibrary(true,target);
+          });
+        }}>
+          <b>{inviting.name}</b>
+          <p>이 파일과 이후 저장본만 공유됩니다. 같은 업무공간의 다른 파일은 공개되지 않습니다.</p>
+          <div className="team-bar">
+            <input data-initial-focus required type="email" name="email" aria-label="초대할 이메일" placeholder="가입한 이메일 주소"/>
+            <select name="role" aria-label="초대 권한" defaultValue="edit">
+              <option value="edit">편집자 · 문서 수정</option><option value="view">열람자 · 보기 및 다운로드</option>
+            </select>
+            <button className="primary" disabled={blocked}>파일에 초대</button>
+          </div>
+          {error&&<p role="alert">{error}</p>}
+          <LinkInvite client={p.teams} source={inviting.id}/>
+        </form>
+      </Modal>}
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} versions={versions}
-        library={{...p,blocked,invite:p.teams?d=>invite({source:d.id}):undefined,share:p.teams?d=>p.switchLibrary(d):undefined}} history={history} canMove={canMove} move={moveFile} dragStart={dragStart} dragEnd={clearDrag}/>)}
+        library={{...p,blocked,invite:p.teams?d=>d.sharedTeam?p.switchLibrary(true,{team:d.sharedTeam,doc:"",source:""}):setInviting(d):undefined,share:p.teams?d=>p.switchLibrary(d):undefined}} history={history} canMove={canMove} move={moveFile} dragStart={dragStart} dragEnd={clearDrag}/>)}
       {page.more && !failed && <button className="secondary" ref={page.marker} onClick={page.next}>다음 문서 보기</button>}
       {p.children}
     </div>}
@@ -405,11 +466,11 @@ function openFile(p:Props,d:Doc) {
 
 function quickActions(p: Props, d: Doc) {
   return <>
-    {p.invite&&(!d.newest||d.newest===d.id)&&d.workspace!==null&&<button className="icon-btn" title="파일 공유" aria-label={"파일 공유 · "+d.name}
-      disabled={p.blocked} onClick={()=>p.invite?.(d)}><Icon name="people" size={17}/><span>파일 공유</span></button>}
     {p.open && /\.hwpx?$/i.test(d.name) &&
       <button className="icon-btn file-open" title="온편집에서 열기" aria-label={"온편집에서 열기"+" · "+d.name+" v"+d.version} disabled={p.blocked || p.web}
-        onClick={()=>openFile(p,d)}><Icon name="editor"/><span>온편집에서 열기</span></button>}
+        onClick={()=>openFile(p,d)}><Icon name="editor"/></button>}
+    {p.invite&&(!d.newest||d.newest===d.id)&&d.workspace!==null&&<button className="icon-btn file-collab" title="공동편집" aria-label={"공동편집 · "+d.name}
+      disabled={p.blocked} onClick={()=>p.invite?.(d)}><Icon name="people" size={17}/></button>}
     <button className="icon-btn" title="원본 다운로드" aria-label={"원본 다운로드"+" · "+d.name+" v"+d.version}
       onClick={()=>p.download(d)}><Icon name="download"/><span>원본 다운로드</span></button>
   </>;

@@ -17,7 +17,7 @@
 
 ### 편집 중인 문서에서 검토하기
 
-온편집 2.0.17과 2.0.19 연동 개발본의 개인 문서와 편집 권한이 있는 공동 문서에서 사용할 수 있습니다.
+온편집 2.0.17, 2.0.18, 2.0.19, 2.0.26 연동 개발본의 개인 문서와 편집 권한이 있는 공동 문서에서 사용할 수 있습니다.
 
 1. 문장이나 셀 안의 글을 선택하고 온편집의 **메모**에서 의견을 추가합니다. 기존 메모는 **수정·삭제**에서 관리합니다. 단순한 중첩 표는 3단까지 메모 편집을 지원합니다.
 2. **메모로 수정**에서 원문과 메모를 확인합니다. 선택한 메모가 대화 입력창 위에 표시됩니다. 요청을 보내면 해당 메모 내용이 대화에 남습니다. 메모 작성자 정보나 다른 메모 목록을 수정 요청에 덧붙이지 않습니다.
@@ -90,6 +90,23 @@ PYTHONPATH="$PWD" python scripts/galpi_teams_browser.py /path/to/assets --rich -
 ```
 
 검사는 A의 Link 압축 파일과 합성 HWPX 지문을 먼저 확인하고 임시 경로에 풀어 실행한 뒤 종료합니다. Chrome 위치가 다르면 `CHROME_BIN`을 지정하세요. 독립판 검사는 마지막 인자에 기존 1.7.16 ZIP을 지정합니다.
+
+## 2.0.26 공동편집 개발 키트
+
+[개발본 설치 방법](../docs/INSTALL.md)에 따라 세 파일을 한 세트로 확인합니다. 개인 편집과 공동편집에 같은 SDK를 사용합니다. 서버의 런타임 파일 목록, 브라우저에 배포할 앱과 SDK, 개인 편집기 버전이 모두 일치해야 공동편집을 시작합니다.
+
+아래 예시는 로컬 Chrome과 임시 PostgreSQL에서 합성 문서를 사용합니다. 작업 디렉터리마다 원본 사본과 화면 기록이 남으므로 공개 저장소에는 올리지 마세요.
+
+```sh
+export GALPI_QA_OUT="$(mktemp -d)"
+export GALPI_LINK_FIXTURE=/path/to/fixtures/team-v1.hwpx
+GALPI_ONEDIT_DEV_KIT=2.0.26 node_modules/.bin/vite build --base /work/ --outDir "$GALPI_QA_OUT/dist" || exit 1
+for mode in --pending-exit --remove-editor; do
+  PYTHONPATH="$PWD:${PYTHONPATH:-}" bash scripts/isolated_postgres.sh python scripts/galpi_teams_browser.py "$KIT" "$mode" || exit 1
+done
+```
+
+본문 전달 시험은 별도 폴더에서 `--unified --invite-link --presence`에 두 계정은 `--wire-delay`를, 열 계정은 `--ten`을 추가합니다. 전자는 작성자 송신에 160ms 지연을 넣습니다. 한 사람이 입력하고 나머지 계정에서 확인합니다. `copies.json`은 창별 본문 일치 여부, `samples.json`은 시간과 이벤트 수, `metrics.json`은 지연 분포입니다. 실행 종료까지 성공해야 저장과 퇴장을 포함한 시험을 통과한 것입니다.
 
 ## 2.0.5 공동편집 개발 키트
 

@@ -7,6 +7,7 @@ from itertools import islice
 from threading import Condition, Thread
 
 from . import block_index, index_resources
+from .query_vectors import QueryVectors
 
 from galpi.backend import history, materials
 from galpi.backend.embeddings import local_backend
@@ -31,6 +32,8 @@ class Job:
 
 class HistoryIndex:
     """One store-local writer. Durable originals also serve as the recovery queue."""
+
+    query_vectors: QueryVectors | None = None
 
     def __init__(self, store, *, recover=False):
         self.store = store

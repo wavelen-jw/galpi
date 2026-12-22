@@ -1,6 +1,8 @@
 """Pinned local BF16 encoder for the independent agent only."""
 import json
+import logging
 import os
+import time
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -53,6 +55,21 @@ def selected():
         yield
     finally:
         embeddings.local_backend.reset(token)
+
+
+def prepare_queries():
+    """Prime the existing process-local model under the shared inference lock."""
+    if os.getenv("CHATNEXT_EMBEDDING") == "lexical":
+        return
+    start = time.monotonic()
+    try:
+        with selected():
+            embeddings.encode([""], "query")
+    except embeddings.EmbeddingError:
+        # Existing on-demand search handles retry and lexical fallback.
+        logging.getLogger(__name__).warning("galpi.query_encoder.unavailable")
+        return
+    logging.getLogger(__name__).info("galpi.query_encoder.ready ms=%d", (time.monotonic() - start) * 1000)
 
 
 class EmbeddingScope:

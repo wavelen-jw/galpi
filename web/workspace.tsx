@@ -3,13 +3,13 @@ import type { Chat, Doc } from "./chatTypes";
 import { hosted, type Model } from "./site";
 
 type Save = (path:string, method:string, body?:unknown) => void;
-export type Space = {shared?:boolean;name:string; title?:string; discoverable:boolean};
+export type Space = {parent?:string;shared?:boolean;name:string; title?:string; discoverable:boolean};
 export function workspaceTitle(spaces:Space[]|undefined,name:string|null|undefined) {
   if (name===null) return "원래 대화만";
-  return name ? spaces?.find(s=>s.name===name)?.title || name : "기본 업무공간";
+  return name ? spaces?.find(s=>s.name===name)?.title || name : "미분류";
 }
 export function WorkspaceOptions({spaces}:{spaces:Space[]}) {
-  return <><option value="">기본 업무공간</option>{spaces.map(s=><option key={s.name} value={s.name}>{s.title||s.name}</option>)}</>;
+  return <><option value="">미분류</option>{spaces.map(s=><option key={s.name} value={s.name}>{s.title||s.name}</option>)}</>;
 }
 export type Decision = {
   id:string; scope:string; source:string; side:"question"|"answer"|"manual"; updated:number;

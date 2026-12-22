@@ -16,11 +16,17 @@ from .backend.store import digest, now
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
 from .teams import document, member, original, require, save, source_row
-from .web_access import identify
+from .web_access import identify, session_owner
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 RICH_APP = "07f286e93baa8fdd7d054dfb26e28f7d0866b66c35303184e11a8fa6d0e5e231"
+DEV_226 = "f1b13c0c24430d9b886ec00fc6b4f50c874a9f69b2c7ad6311fb3bd933c8359b"
+DEV_221 = "86401fe1611a572e4be0c5b0d240fbd0df3eb3cd10835047125ce2ddb92cae81"
+BURST_219 = "63f941da407f25d60530161ca88c047db77488d8c388e69e77762c1cfca2d7e4"
+LIGHT_219 = "8ee40c8e3ab879fa2b319b50b7bfcb7b8984b8a576670a18519ec10da68173c7"
+PEER_219 = "b50d94d6529be9115a40eb81ea315c808563bff8b7ce97b32bce2997e382ffed"
 DEV_219 = "3486c7229e8be563cb72848e8d3f7f428f355cd33040a3a1ae25a0b7bf3b5b05"
+BUILDS_219 = (DEV_219, PEER_219, LIGHT_219, BURST_219)
 DEV_218 = "bd0982a1de307f15f5fa9fa83fdaa990f0e46d724b60442ca51491ff90c96e22"
 DEV_217 = "73d6d132ce2c35f04c9aac9cb4a9c846196da1aec5f67e1d851c276b3e78e612"
 DEV_210 = "9620bb9c55a7b7f47c785be1d11da6ff66fe07f44d62a601d312f39183ce4928"
@@ -46,6 +52,11 @@ KITS: dict[tuple[str, str], tuple[str, int]] = {
         "a1b22f39019847ede12830d64e9e3b328621738504ae3744a191a462cd98f5aa",
         "ed669a0bde040cdd3ddf6ac8e43b5269163ecad5cb88478731c5749a94b17963",
     ): ("d8e9a12bf0262b6fd221a941329d4c0037350d8c9b451f31552893bad208f2a0", 1),
+    (PEER_219, "fba6964b0ed058d043767828710981b56c20d8e3e9d5f43b4932d005d5363a7a"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
+    (LIGHT_219, "6d2a53440c838aa6cd237f5ad961d114b09e8ec334898bc9ed86caaded1158bd"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
+    (DEV_226, "4948e7d9e397fd0f05c28c106b313372ff55c593c408bdcf62b0cbcf03ded50e"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
+    (DEV_221, "c953ed7aa60f40b947e8c260d32072851aec5310399f37b04895b13d7f9c4212"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
+    (BURST_219, "9481c13dd16a6dc5ab6a3d91ae0aa30d5bd9c6073209d4725aa93cf7d4e38dd2"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
     (DEV_219, "66e6af9c15828b619bb59befc99ddcdf45c3dfee5c4d43f17ff7a17e5c6d2699"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
     (DEV_218, "692b58b29ff53f4bc3aa81405be16647277980a9e089d960e12b9190ce78354d"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
     (DEV_217, "2aeea6e6ef992e1ae7043ba4b9208d3ed91852fdd9b25b70dce18f59c0e14ce9"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
@@ -178,7 +189,7 @@ class Panel(Link):
         if not pin or Path("dist/onedit-live.sha256").read_text().strip() != pin[0]:
             raise ValueError("link_panel_kit_mismatch")
         app = state["pin"]["app"]
-        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4", DEV_205: "2.0.5", DEV_207: "2.0.7", DEV_209: "2.0.9", DEV_210: "2.0.10", DEV_217: "2.0.17", DEV_218: "2.0.18", DEV_219: "2.0.19"}
+        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4", DEV_205: "2.0.5", DEV_207: "2.0.7", DEV_209: "2.0.9", DEV_210: "2.0.10", DEV_217: "2.0.17", DEV_218: "2.0.18", **dict.fromkeys(BUILDS_219, "2.0.19"), DEV_221: "2.0.21", DEV_226: "2.0.26"}
         self.rich = app in (RICH_APP, PUBLIC_180) or app in versions
         app_stamp = Path("dist/onedit-live.app")
         if (self.rich or app_stamp.exists()) and app_stamp.read_text().strip() != state[
@@ -193,10 +204,10 @@ class Panel(Link):
             != version
         ):
             raise ValueError("link_personal_editor_mismatch")
-        self.host_open = app in (DEV_209, DEV_210, DEV_217, DEV_218, DEV_219)
+        self.host_open = app in (DEV_209, DEV_210, DEV_217, DEV_218, *BUILDS_219, DEV_221, DEV_226)
         self.phase = pin[1]
         super().__init__(site, state["port"], state["token"])
-        if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219):
+        if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, *BUILDS_219, DEV_221, DEV_226):
             self.bundle_prefix = f"assets/{app}-"
         self.panel = {
             "origin": self.config.editor,
@@ -204,8 +215,8 @@ class Panel(Link):
             **({"hostOpen": True} if self.host_open else {}),
             "rich": self.rich,
             "extended": self.extended,
-            **({"handoff": True} if app in (DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219) else {}),
-            **({"liveSync": True} if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219) else {}),
+            **({"handoff": True} if app in (DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, *BUILDS_219, DEV_221, DEV_226) else {}),
+            **({"liveSync": True} if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, *BUILDS_219, DEV_221, DEV_226) else {}),
         }
         with self.store.db() as db:
             db.executescript(SCHEMA)
@@ -810,16 +821,23 @@ class Panel(Link):
         browser = digest(req.cookies.get(COOKIE, "").encode())
         with self.store.db() as db:
             row = db.execute(
-                """SELECT c.*,p.sid FROM team_connections c JOIN team_panels p
-                      ON c.seat=p.seat AND c.session=p.login JOIN team_seats s ON s.id=p.seat
-                      WHERE c.browser=? AND s.room=? AND p.expires>?""",
+                """SELECT c.*,p.sid,r.doc,m.role,m.account,login.value AS login_value
+                   FROM team_connections c JOIN team_panels p
+                     ON c.seat=p.seat AND c.session=p.login
+                   JOIN settings login ON login.name=c.session
+                   JOIN team_seats s ON s.id=p.seat
+                   JOIN team_rooms r ON r.room=s.room
+                   JOIN team_docs d ON d.id=r.doc
+                   JOIN team_members m ON m.grant_id=s.grant_id AND m.team=d.team
+                   WHERE c.browser=? AND s.room=? AND p.expires>? AND m.joined=1""",
                 (browser, room, ms()),
             ).fetchone()
+            # One snapshot of membership, grant and login per frame. Never
+            # reuse a decision across frames or retain the stored login value.
             require(row, 403)
-            actor = identify(db, row["session"])
-            require(actor, 403)
-            info = active(db, row["sid"], actor)
-            return dict(row, room=room, role=info["role"], doc=info["doc"])
+            grant = dict(row, room=room)
+            require(session_owner(grant.pop("login_value")) == grant["account"], 403)
+            return grant
 
     async def http(self, req):
         path = req.url.path

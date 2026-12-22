@@ -96,6 +96,8 @@ class Run:
     async def consume_stream(self, events, replace_partial):
         """Keep replacement text private until the complete response passes the run guard."""
         result = first = None
+        self.last_delta_at = None
+        self.response_at = None
         replacement = []
         async with aclosing(events) as stream:
             async for event, value in stream:
@@ -104,12 +106,14 @@ class Run:
                 if event == "response":
                     if not isinstance(value, dict):
                         raise RuntimeError("invalid_response")
+                    self.response_at = time.monotonic()
                     result = value
                 elif event == "delta":
                     if not isinstance(value, str):
                         raise RuntimeError("invalid_text_delta")
+                    self.last_delta_at = time.monotonic()
                     if first is None:
-                        first = round(time.monotonic() - self.started, 3)
+                        first = round(self.last_delta_at - self.started, 3)
                     if replace_partial:
                         replacement.append(value)
                     else:
@@ -131,9 +135,18 @@ class Run:
             self.guard(db)
         start = time.monotonic()
         tools = [] if omit_tools else self.request_tools(items)
-        events = (self.provider.recover_tool_only(items, cap) if text_recovery else
-                  self.provider.stream(items, tools, final, cap))
-        result, first, replacement = await self.consume_stream(events, replace_partial)
+        try:
+            events = (self.provider.recover_tool_only(items, cap) if text_recovery else
+                      self.provider.stream(items, tools, final, cap))
+            result, first, replacement = await self.consume_stream(events, replace_partial)
+        except (Exception, asyncio.CancelledError):
+            # Count interrupted attempts too. A later retry must not hide the
+            # time already spent waiting for the provider.
+            self.receipts.append(dict(operation="stream_interrupted",
+                                      modelStartSeconds=round(start - self.started, 4),
+                                      seconds=round(time.monotonic() - start, 4)))
+            raise
+        stream_end = time.monotonic()
         usage = result.get("usage") or {}
         self.remaining -= usage.get("total_tokens") or (count + cap)
         self.receipts.append(dict(
@@ -144,7 +157,15 @@ class Run:
             wire_input_sha256=result.get("wire_input_sha256"), model=result.get("model"),
             output_cap=cap, tool_choice="none" if final else "auto", text_recovery=text_recovery,
             incomplete_reason=(result.get("incomplete_details") or {}).get("reason"),
-            seconds=round(time.monotonic()-start, 3), first_delta_seconds=first,
+            seconds=round(stream_end-start, 3), first_delta_seconds=first,
+            modelStartSeconds=round(start - self.started, 4),
+            modelFirstTextSeconds=(max(0., round(first - (start - self.started), 3))
+                                   if first is not None else None),
+            last_delta_seconds=round(self.last_delta_at-self.started, 3) if self.last_delta_at is not None else None,
+            stream_tail_seconds=round(stream_end-self.last_delta_at, 3) if self.last_delta_at is not None else None,
+            terminal_wait_seconds=(round(self.response_at-self.last_delta_at, 4)
+                                   if self.last_delta_at is not None and self.response_at is not None else None),
+            stream_close_seconds=(round(stream_end-self.response_at, 4) if self.response_at is not None else None),
             usage=usage, status=result.get("status"), types=[x["type"] for x in result["output"]]))
         if replace_partial and result["status"] == "completed":
             body = "".join(replacement)

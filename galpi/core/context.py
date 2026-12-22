@@ -295,6 +295,10 @@ def excerpt(frame, side, width=350):
     setattr(frame, side, text[:stop])
 
 
+def history_notice(count):
+    return dict(older_turns_not_in_view=count, access="search conversations")
+
+
 def fit(frames, budget, target, *, as_frames=False, estimated_size=None, continuity=False,
         preserve=()):
     """Spend space on complete exchanges. Reclaim bulky items before evicting short turns."""
@@ -390,6 +394,5 @@ def fit(frames, budget, target, *, as_frames=False, estimated_size=None, continu
         if priority == 3:
             apply(i, part)
     if removed:
-        kept[-1].records.append(dict(older_turns_not_in_view=len(removed),
-                                     access="search conversations for missing originals"))
+        kept[-1].records.append(history_notice(len(removed)))
     return (kept if as_frames else flatten(kept)), dict(operation="view", reduced=changes, omitted_turns=len(removed))

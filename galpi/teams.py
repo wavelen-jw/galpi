@@ -54,11 +54,26 @@ class Title(BaseModel):
 
 class Invitation(BaseModel):
     email: str = Field(max_length=254)
-    role: Literal["edit", "read", "view"]
+    role: Literal["edit", "view"] = "edit"
+
+
+class ShareRequest(sharing.Bind):
+    invitation: Invitation | None = None
+    linkRole: Literal["edit", "view"] | None = None
+
+
+class InviteRole(BaseModel):
+    role: Literal["edit", "view"] = "edit"
+
+
+class Redeem(BaseModel):
+    team: str = Field(pattern=r"^W[a-f0-9]{16}$")
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    accept: bool = Field(strict=True)
 
 
 class Change(BaseModel):
-    action: Literal["accept", "remove", "read", "edit", "view", "transfer"]
+    action: Literal["accept", "remove", "edit", "view", "transfer"]
 
 
 class Publish(BaseModel):
@@ -260,6 +275,10 @@ def install(app, routes):
     store = app.state.store
     with store.db() as db:
         db.executescript(SCHEMA)
+        # Merge legacy reviewers, including pending invitations and direct grants
+        # temporarily shadowed by a workspace membership.
+        db.execute("UPDATE team_members SET role='edit' WHERE role='read'")
+        db.execute("UPDATE galpi_inherited SET direct='edit' WHERE direct='read'")
     auth = Depends(app.state.identity)
 
     def account(o: Annotated[str, auth]):
@@ -268,11 +287,67 @@ def install(app, routes):
 
     user_auth = Depends(account)
 
-    @routes.post("/teams/bind")
-    def bind(user: Annotated[str, user_auth], change: sharing.Bind):
+    def issue(db, team, user, role):
+        owner = member(db, team, user, ("owner",))
+        token = secrets.token_hex(32)
+        record = dict(hash=digest(token.encode()), role=role, expires=now()+86400,
+                      grant=owner["grant_id"])
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                   ("galpi.invite."+team, json.dumps(record)))
+        return dict(team=team, token=token)
+
+    @routes.post("/teams/{team}/invite-link")
+    def issue_link(team: str, user: Annotated[str, user_auth], change: InviteRole):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            return {"team": sharing.bind(db, "@account-" + user, change)}
+            return issue(db, team, user, change.role)
+
+    @routes.delete("/teams/{team}/invite-link")
+    def revoke_link(team: str, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner",))
+            db.execute("DELETE FROM settings WHERE name=?", ("galpi.invite."+team,))
+        return {}
+
+    @routes.post("/teams/redeem-link")
+    def redeem(user: Annotated[str, user_auth], change: Redeem):
+        team = change.team
+        key = "galpi.invite."+team
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
+            require(row, 410)
+            record = json.loads(row[0])
+            require(record["expires"] > now() and secrets.compare_digest(
+                record["hash"], digest(change.token.encode())), 410)
+            target = db.execute("""SELECT t.title, m.account, b.doc FROM teams t
+                JOIN team_members m ON m.team=t.id AND m.role='owner' AND m.joined=1
+                LEFT JOIN galpi_shares b ON b.team=t.id
+                WHERE t.id=? AND m.grant_id=?""", (team, record["grant"])).fetchone()
+            require(target, 410)
+            require(not db.execute("SELECT 1 FROM team_members WHERE team=? AND account=?",
+                                   (team, user)).fetchone(), 409)
+            if change.accept:
+                require(db.execute("DELETE FROM settings WHERE name=? AND value=?",
+                                   (key, row[0])).rowcount == 1, 410)
+                db.execute("INSERT INTO team_members VALUES(?,?,?,1,?)",
+                           (team, user, record["role"], uid()))
+                if not target["doc"]:
+                    sharing.propagate(db, team, user)
+            return dict(title=target["title"], role=record["role"], file=bool(target["doc"]))
+
+    @routes.post("/teams/bind")
+    def bind(user: Annotated[str, user_auth], change: ShareRequest):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            team = sharing.bind(db, "@account-" + user, change)
+            if change.linkRole:
+                require(not change.invitation, 422)
+                return issue(db, team, user, change.linkRole)
+            if change.invitation:
+                add_member(db, team, user, change.invitation)
+            return {"team": team}
 
     @routes.delete("/teams/{team}/binding")
     def end_share(team: str,user: Annotated[str,user_auth]):
@@ -281,6 +356,7 @@ def install(app, routes):
             member(db,team,user,("owner",))
             link=sharing.binding(db,team)
             require(link)
+            db.execute("DELETE FROM settings WHERE name=?", ("galpi.invite."+team,))
             sharing.end(db,store,link)
         return {}
 
@@ -311,10 +387,13 @@ def install(app, routes):
                     """SELECT t.id,t.title,m.role,m.joined,m.grant_id AS grantId,
                  CASE WHEN b.doc IS NOT NULL THEN 'file' WHEN b.team IS NOT NULL THEN 'workspace' END AS kind,
                  pm.team AS parent, b.doc,
+                 CASE WHEN m.role='owner' AND b.doc IS NOT NULL
+                      THEN coalesce(w.title,nullif(b.space,''),'미분류') END AS location,
                  coalesce(nullif(a.display_name,''),a.email) AS creator FROM teams t
                  JOIN team_members m ON m.team=t.id JOIN team_members creator ON creator.team=t.id
                  JOIN galpi_accounts a ON creator.account=a.workspace
                  LEFT JOIN galpi_shares b ON b.team=t.id
+                 LEFT JOIN galpi_workspaces w ON w.owner=b.owner AND w.name=b.space
                  LEFT JOIN team_members pm ON pm.team=b.parent AND pm.account=m.account AND pm.joined=1
                  WHERE m.account=? AND creator.role='owner' ORDER BY t.rowid DESC""",
                     (user,),
@@ -340,23 +419,26 @@ def install(app, routes):
             db.execute("UPDATE teams SET title=? WHERE id=?", (change.title, team))
         return {}
 
+    def add_member(db, team, user, change):
+        member(db, team, user, ("owner",))
+        dest = db.execute(
+            "SELECT workspace FROM galpi_accounts WHERE email=?",
+            (change.email.strip().lower(),),
+        ).fetchone()
+        require(dest)
+        require(
+            db.execute(
+                "INSERT OR IGNORE INTO team_members VALUES(?,?,?,0,?)",
+                (team, dest[0], change.role, uid()),
+            ).rowcount,
+            409,
+        )
+
     @routes.post("/teams/{team}/members")
     def invite(team: str, user: Annotated[str, user_auth], change: Invitation):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            member(db, team, user, ("owner",))
-            dest = db.execute(
-                "SELECT workspace FROM galpi_accounts WHERE email=?",
-                (change.email.strip().lower(),),
-            ).fetchone()
-            require(dest)
-            require(
-                db.execute(
-                    "INSERT OR IGNORE INTO team_members VALUES(?,?,?,0,?)",
-                    (team, dest[0], change.role, uid()),
-                ).rowcount,
-                409,
-            )
+            add_member(db, team, user, change)
         return {}
 
     @routes.put("/teams/{team}/members/{grant}")
@@ -393,6 +475,7 @@ def install(app, routes):
                 if change.action == "remove":
                     db.execute("DELETE FROM team_members WHERE grant_id=?", (grant,))
                 elif change.action == "transfer":
+                    db.execute("DELETE FROM settings WHERE name=?", ("galpi.invite."+team,))
                     require(target["joined"] and target["role"] == "edit", 409)
                     db.execute(
                         "UPDATE team_members SET role='edit' WHERE team=? AND account=?",
