@@ -9,7 +9,7 @@ from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
 from galpi.core.solar import ProviderProblem
 from galpi.backend.compaction import policy
-from galpi.backend.request_models import restricted_input
+from galpi.backend.request_models import conversation_only, restricted_input
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
@@ -159,7 +159,7 @@ class Access(tools.Access):
 
     async def _use(self, name, args):
         self.pending_read = None
-        if self.evidence.attachments_only and not (name == "writing_method" and self.writing):
+        if (self.evidence.attachments_only or self.evidence.conversation_only) and not (name == "writing_method" and self.writing):
             source = args.get("source") if isinstance(args, dict) else None
             if name != "read" or not self.evidence.current_files or not isinstance(source, str):
                 return {"error": "current_attachments_only"}
@@ -327,7 +327,8 @@ class Run(engine.Run):
 
         def active_menu(web, personal, collections):
             self.evidence.attachments_only = self.current_input_only()
-            if self.evidence.attachments_only:
+            self.evidence.conversation_only = conversation_only(self.params)
+            if self.evidence.attachments_only or self.evidence.conversation_only:
                 self.evidence.personal = self.evidence.history = False
                 limited = []
                 if json.loads(self.row["attachments"]):
@@ -385,9 +386,10 @@ class Run(engine.Run):
             # Leave room for one actual method plus the call/result envelopes.
             self.tool_reserve = self.writing.reserve
         context = getattr(self.params, "onedit", None)
-        self.evidence.document_only = bool(context and context.get("mode") in ("working", "ask", "edit"))
+        self.evidence.document_only = self.evidence.conversation_only or bool(context and context.get("mode") in ("working", "ask", "edit"))
         self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
-        from .recall import terms
+        from .recall import reuse_draft, terms
+        self.evidence.include_drafts = reuse_draft(self.row["question"])
         self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
         self.form = context if context and context.get("mode") in ("form", "working") else None
         if self.form:
@@ -800,7 +802,7 @@ class Run(engine.Run):
             if self.status == "completed":
                 if self.form['mode']=='working':
                     from .onedit.working import finish
-                    result = finish(self.form,self.answer)
+                    result = finish(self.form,self.answer,self.row["question"])
                 else:
                     result = finalize(self.form, self.turn, self.answer, self.evidence.refs)
                 if not isinstance(result, str):

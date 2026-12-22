@@ -82,6 +82,7 @@ class Lookup:
                 self.report_source = source
                 self.edit_guide = SHORTEN
             description += EDIT_SCOPE + " 이미 제공된 작성법과 원자료가 충분하면 다시 조회하지 않습니다. "
+        description += "주민 공지·일반 안내문은 기본 문서로 작성합니다. press-release는 언론용 보도자료에만 사용합니다. "
         description += " ".join(f"{k}({m['title']}): {m['description']}" for k, m in self.methods.items())
         if target and previous:
             description += f" 지정한 원문의 작성 이력은 {previous}입니다. 이번 요청이 우선입니다."

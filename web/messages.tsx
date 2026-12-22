@@ -105,7 +105,7 @@ function Message(p: Props) {
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
   const usedSkills = t.status === "completed" ? [...new Set(t.receipts?.flatMap(r =>
     (r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : [])).flatMap(method =>
-      method.kind === "draft" ? [] : method.delivery === "revision" ? ["부분 수정 공통 원칙"] :
+      method.kind === "draft" || method.delivery === "revision" ? [] :
       method.title ? [method.title] : [])))] : [];
   const {answer, clean, preview, cited, broken} = useMemo(() => {
     const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
@@ -158,11 +158,16 @@ function Message(p: Props) {
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
       {!p.readOnly && (t.model || start) && <small className="turn-origin">
-        {t.model && ({solar:"Solar Mini 4.5",luna:"GPT-6 Luna",inkling:"Inkling 2 Small"}[t.model] ?? t.model)}{start && " · 작업본 본문 "+start.body+"번 / 표 "+start.cell+"번부터 · F는 이번 조회 번호"}
+        {t.model && ({solar:"Solar Mini 4.5",luna:"GPT-6 Luna",inkling:"Inkling 2 Small"}[t.model] ?? t.model)}
         {t.receipts?.some(r=>r.currentOnly) && " · 이번 질문·첨부만"}
       </small>}
-      {!p.readOnly && (duration!=null || !!calls.length) && <details className="turn-timing">
+      {!p.readOnly && (duration!=null || !!calls.length || !!usedSkills.length || !!context.size || start) && <details className="turn-timing">
         <summary>처리 상세</summary>
+        {!!context.size && <div>모델에 전달한 이전 자료 · {context.size}구간</div>}
+        {start && <div>작업본 본문 {start.body}번 / 표 {start.cell}번부터 · F는 이번 조회 번호</div>}
+        {!!usedSkills.length && <p className="applied-writing">
+          <Icon name="file" size={14}/><span>사용한 스킬 · {usedSkills.join(" · ")}</span>
+        </p>}
         {duration!=null && <span title="자료 준비부터 생성 종료까지, 저장 및 화면 표시 제외">서버 처리 {duration.toFixed(1)}초</span>}
         {!!calls.length && <span title="도구 조회와 저장 시간은 모델 호출 합계에서 제외됩니다">
           {" · 모델 "+calls.length+"회 "+calls.reduce((sum,r)=>sum+(r.seconds??0),0).toFixed(1)+"초"}
@@ -175,9 +180,6 @@ function Message(p: Props) {
       {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={preview ?? answer}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
-      {!!usedSkills.length && <p className="applied-writing">
-        <Icon name="file" size={14}/><span>사용한 스킬 · {usedSkills.join(" · ")}</span>
-      </p>}
       <div className="references">
         {p.memories && t.status === "completed" && !!changes?.length &&
           <button className="ref" type="button" onClick={p.memories}>
@@ -196,7 +198,7 @@ function Message(p: Props) {
           </div>)}
         </details>}
         {!p.readOnly && !!context.size && <details className="context-sources">
-          <summary>모델에 전달한 이전 자료 {new Set(t.refs.filter((_,i)=>context.has(i+1)).map(r=>r.source)).size}개 · {context.size}구간</summary>
+          <summary>이전 자료 {new Set(t.refs.filter((_,i)=>context.has(i+1)).map(r=>r.source)).size}개 전달됨</summary>
           <small>자동으로 찾은 참고 자료입니다. 답변에서 인용한 내용은 근거 출처에 따로 표시합니다.</small>
           {t.refs.map((r,i)=>context.has(i+1) && <button className="ref" key={i} onClick={()=>p.source(i)}>
             <strong>S{i+1}</strong> · {referenceLabel(r,p.files.get(r.source))}

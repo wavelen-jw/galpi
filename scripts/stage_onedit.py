@@ -46,9 +46,12 @@ DEV_209 = ('d3d8fc96bed4b0e63cc6d18259f5ab4164b2b66c491c09d315e518d2d1413b69', '
 DEV_LINK_209 = '232b3bd436bf2983b209d608ff26ee1156be23b2b27c6969cc7f83b60bdbfe64'
 DEV_210 = ('92ce4769acd3ba3c0cfebbb6972aa64aaa2f755287240ee3ad643af094c9ea30', '854c15d0886654a1bfb9632dca6e4fc5c95474aabe2eb1f3bce00cd6a65e8cf6')
 DEV_LINK_210 = 'ff854fe7d34d2da1cd09ac7e358e212fb17a8b4ca313aa7b622b3c4073a279cc'
-DEV_LINKS = {'2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
-DEV_PAIRS = {'2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
-DEV_SOURCES = {'2.0.10': 'bf007de80d2d3c13f02627a45cd1135a7e488d4f',
+DEV_217 = ('4abcebc88ed5aded57b4d66dc578ad590a4df9ff29dc72dca87e231cdc10fc47', 'aa004157ff1dfdddd9fc0f5a9795a7fdd40b34eff2ffafe07cd3d36a95ef5c2a')
+DEV_LINK_217 = '2c578bc571e688875f416e6f127bf041af66c483bc9b9005df3956065698bb83'
+DEV_LINKS = {'2.0.17': DEV_LINK_217, '2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
+DEV_PAIRS = {'2.0.17': DEV_217, '2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
+DEV_SOURCES = {'2.0.17': 'e5a29e912f4b857d43015bdc19fded854bf8fd45',
+               '2.0.10': 'bf007de80d2d3c13f02627a45cd1135a7e488d4f',
                '2.0.9': '8535faff2c73cf6419be7595df1468ce8fa61092',
                '2.0.7': 'b47f3ca4f39ec8021b472378ce2956cc42144400',
                '2.0.4': '1e8fca251099e54a4e58583aecf2da885c96f779',
@@ -396,6 +399,7 @@ if __name__ == '__main__':
                         or os.getenv('npm_config_offline')=='true')
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
     dev = parser.add_mutually_exclusive_group()
+    dev.add_argument('--dev-217', type=Path, help='verify the 2.0.17 isolated handoff')
     dev.add_argument('--dev-210', type=Path, help='verify the 2.0.10 isolated handoff')
     dev.add_argument('--dev-209', type=Path, help='verify the 2.0.9 isolated handoff')
     dev.add_argument('--dev-207', type=Path, help='verify the 2.0.7 isolated handoff')
@@ -404,7 +408,9 @@ if __name__ == '__main__':
     dev.add_argument('--dev-201', type=Path, help='stage only the pinned A handoff in an isolated directory')
     args=parser.parse_args()
     try:
-        if args.dev_210:
+        if args.dev_217:
+            print('Verified development kit', stage_handoff(args.dev_217, '2.0.17'))
+        elif args.dev_210:
             print('Verified development kit', stage_handoff(args.dev_210, '2.0.10'))
         elif args.dev_209:
             print('Verified development kit', stage_handoff(args.dev_209, '2.0.9'))

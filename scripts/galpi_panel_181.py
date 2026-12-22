@@ -249,6 +249,10 @@ def expiry(a, b, c, f, g, site, out, resume):
     forbidden("export", 410, recover=True, **stamp(st))
     assert api(a, "recover") == 409
     assert len(calls) == (2 if resume else 1)
+    history = a.locator(".team-history")
+    expect(history.locator("summary")).to_be_visible()
+    if not history.evaluate("el => el.open"):
+        history.locator("summary").click()
     expect(a.locator(".team-version")).to_have_count(3)
     results = {}
     for n in (2, 3):
@@ -569,8 +573,8 @@ def personal_save(p, out, site):
         "Edited Document", timeout=12000
     )
     p.screenshot(path=out / "private-review.png")
-    btn(p, "선택 부분에 적용").click()
-    expect(p.locator(".editor-status")).to_contain_text("수정했습니다")
+    btn(p, "문서에 반영").click()
+    expect(p.locator(".editor-status")).to_contain_text("문서에 반영했습니다")
     title(p, f)
     p.keyboard.press("Control+s")
     btn(modal, "저장").click()

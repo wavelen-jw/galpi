@@ -226,3 +226,21 @@ def test_inherited_memory_reference_does_not_cancel_working_copy(api):
         finally:
             deleted.set()
         assert pending.result(timeout=8)["status"] == "completed"
+
+
+def test_literal_edit_only_when_entire_paragraph_matches():
+    from galpi.onedit.working import finish
+    q = "문서에서 5월 16일을 5월 19일로 바꿔 줘. 날짜만 수정해."
+    before = "5월 16일 교육 3회"
+    after = "5월 19일 교육 3회"
+    scope = {"body":dict(start=1,more=False)}
+    ticket = {}
+    context = dict(data=dict(scope=scope,entries=[dict(ref="F1",kind="body",ordinal=1)]),
+                   _original={"F1":before},_known={"F1"},_ticket=ticket)
+    assert finish(context, "예시 "+after,q) == "예시 "+after and not ticket
+    assert finish(context, dump(dict(ref="F1",replacement="5월 19일 교육 4회")),q) is None
+    assert not ticket
+    scope["body"]["more"] = True
+    assert finish(context,after,q)==after and not ticket
+    scope["body"]["more"] = False
+    assert finish(context,after,q)==after and ticket["replacement"]==after

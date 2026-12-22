@@ -37,6 +37,17 @@ _END = re.compile(r"(.{2,}?)(?:으로|에서|에게|처럼|까지|부터|에는|
 _SEMANTIC = 0.32
 
 
+_DRAFT = re.compile(
+    r"초안|문안|(?:지난|앞선|전|기존|이전|직전|그|너의|지난번)\s*(?:답변|응답)|원고|작성했|작성한|써\s*준|써줬|제안한|수정|바꿔|보강|보완|고쳐|다듬|재작성|다시\s*써|이어\s*서|복원|되돌"
+    r"|\b(?:draft|reply|response|rewrite|revise|restore)\b", re.I
+)
+
+
+def reuse_draft(question):
+    """A previous reply can be a writing baseline, not independent corroboration."""
+    return bool(_DRAFT.search(question))
+
+
 def terms(query):
     words = (m[0].casefold() for m in re.finditer(r"[^\W_]{2,}", query[:700]))
     # Polite variants of the same request verb are not a topic match.
@@ -120,6 +131,7 @@ def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, d
     Keep small routing records in memory. The original text is read again only
     for the chosen excerpts. A conversation's displayed section is irrelevant.
     """
+    allow_drafts = reuse_draft(row["question"])
     current = {f.source for f in frames}
     rows, offsets = {}, {}
     links = defaultdict(list)
@@ -143,11 +155,11 @@ def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, d
         separate = bool(question and question != r["question"])
         if len(words) >= 3:
             rows[key]["matches"] = _matched(words, question or r["question"])
-        scores[key] = max(_score(words, question or r["question"]), _score(words, "" if separate else r["answer"] or ""),
+        scores[key] = max(_score(words, question or r["question"]), _score(words, "" if separate or not allow_drafts else r["answer"] or ""),
                           *(scores.get(s, 0) for s in sources))
         if vector is not None and not separate:
             dense[key] = max((dense[s] for s in sources), default=0.)
-            yield from history.records([r])
+            yield from history.records([r if allow_drafts else dict(r, answer=None)])
 
     visible = ev.history_records(db, recall_before=row["id"])
     best: dict[tuple, float] = {}
@@ -399,7 +411,7 @@ def _comparison_samples(db, words, keys, files, finals, latest):
     return editions, related
 
 
-def _files(ev, db, words, rows, selected, files, ranks, hits):
+def _files(ev, db, words, rows, selected, files, ranks, hits, named):
     """Explicit application and latest saved revision are independent signals."""
     applied = {m["applied"] for m in selected if m.get("applied")}
     linked = list(dict.fromkeys(sid for r in reversed(rows) for sid in r["files"] if sid in files))
@@ -440,7 +452,12 @@ def _files(ev, db, words, rows, selected, files, ranks, hits):
             data.update(confirmed_source=finals[f["series"]], confirmed_edition=bool(f["is_final"]))
         if f["turn"]:
             data["edition"] = "editor_save"
-        for b in (rows_for_file or excerpt(db, key, 1, 2, model_view=True))[:2]:
+        passages = (rows_for_file or excerpt(db, key, 1, 2, model_view=True))[:2]
+        if key in named:
+            whole = excerpt(db, key, 1, 9, model_view=True)
+            if len(whole) <= 8 and sum(limits(b) for b in whole) <= 2000:
+                passages = whole
+        for b in passages:
             passage = model_passage(b, preview=640)
             if limits(passage) > 2400:
                 continue
@@ -498,16 +515,25 @@ def project(ev, db, row, provider, frames):
     files, scores, dense, hits = _documents(ev, db, words, vector)
     rows, offsets = _matches(ev, db, row, frames, words, past, choices, vector, files, scores, dense)
     ranks = _rank(scores, dense, past, previous)
-    # An identical past question can outrank even the file it names, e.g.
-    # when the first attempt was made before that file became available.
-    # Retain a full multi-word filename match within the existing file budget.
-    best = max(scores.values(), default=0)
-    if best >= 6 and len(words) >= 2:
+    # An unambiguous multi-part filename is stronger than repeated boilerplate
+    # in other questions. Retain versions and conversations tied to that file.
+    named = set()
+    raw = set(re.findall(r"[^\W_]+", q[:700].casefold()))
+    raw.update(words)
+    if len(words) >= 2:
         for key, file in files.items():
-            if key not in ranks and scores[key] >= 4:
-                stem = re.findall(r"[^\W_]+", file["name"].rsplit(".", 1)[0].casefold())
-                if len(stem) >= 2 and set(stem).issubset(words):
-                    ranks[key] = scores[key] / best
+            if not scores.get(key):
+                continue
+            parts = set(re.findall(r"[^\W_]+", file["name"].rsplit(".", 1)[0].casefold()))
+            if len(parts) >= 2 and parts <= raw:
+                named.add(key)
+    series = {files[k]["series"] for k in named}
+    if len(series) == 1 and not (past or previous or reuse_draft(q) or ev.current_files):
+        keep = named | {k for k in ranks if k in files and files[k]["series"] in series}
+        ranks = {k:v for k,v in ranks.items() if k in keep or
+                 (k in rows and (keep.intersection(rows[k]["files"]) or keep.intersection(rows[k]["used"])))}
+    for key in named:
+        ranks[key] = max(1., ranks.get(key, 0.))
     weaker = _focus(words, ranks, rows, files, hits, previous)
     recent = past and not ranks and not any(len(w) >= 3 for w in words)
     paths = _linked_paths(rows, ranks, {f.source for f in frames}, recent, files)
@@ -560,7 +586,8 @@ def project(ev, db, row, provider, frames):
         # Follow explicit changes on the same path even after a long series
         # of later edits. No assistant prose is promoted to a decision.
         order.extend(k for k in reversed(path) if rows[k].get("correction"))
-        drafts.extend([anchor, path[-1]])
+        if previous or reuse_draft(q):
+            drafts.extend([anchor, path[-1]])
     ordered = sorted((rows[k] for k in ids), key=lambda r: r["seq"])
     order.extend(r["id"] for r in reversed(ordered))
     for key in list(dict.fromkeys(order))[:(12 if broad else 4)]:
@@ -575,7 +602,7 @@ def project(ev, db, row, provider, frames):
             parent = rows[m["source"]]["parent"]
             if parent in ids:
                 drafts.insert(0, parent)
-    for i, f in enumerate(_files(ev, db, words, ordered, saved, files, ranks, hits)):
+    for i, f in enumerate(_files(ev, db, words, ordered, saved, files, ranks, hits, named)):
         if i >= (4 if broad else 2) or room < 420:
             break
         if not add(f) and len(f["passages"]) > 1:
@@ -623,7 +650,7 @@ def project(ev, db, row, provider, frames):
                     title += " · " + item["at"]
                 item["ref"] = ev.cite(source, location, title)
     return normal + [dict(related_work=result, provenance=(
-        "Selected records in time order, not a complete transcript. The last requested drafting basis is not proof of approval. User corrections and decisions supersede conflicting earlier "
+        "Prior AI drafts are writing samples, never independent evidence, even if repeated. The last requested drafting basis is not proof of approval. User corrections and decisions supersede conflicting earlier "
         "drafts or file content for that work unless a historical version is requested. "
         "Only confirmed_edition marks a user-confirmed file. A later save alone is not approval. Current request and live editor take precedence. "
         "Keep separate threads distinct unless linked. Compare conflicting dates and numbers by edition "

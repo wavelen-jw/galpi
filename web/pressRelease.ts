@@ -8,6 +8,16 @@ import gfm from "remark-gfm";
 import {fencedMarkdown} from "./referenceMarkdown";
 import {withoutCitations} from "./publicReport";
 
+// A method lookup is a writing aid, not consent to insert a newsroom masthead.
+export function pressLayoutRequested(question:string, selection?:"manual"|"auto") {
+  if (selection==="manual") return true;
+  const q=question.replace(/\s+/gu,"");
+  if (/(?:보도자료|언론용)(?:서식|양식|형식)?(?:은|는|을|를)?(?:없이|제외|빼|말고|아니|넣지|쓰지|사용하지)/u.test(q)) return false;
+  // Prefer the destination when converting between two named genres.
+  const genres=q.match(/보도자료|보도문|언론(?:사)?(?:배포|제공|홍보|용)|기자(?:단)?(?:배포|제공|용)|pressrelease|안내문|공지문|게시문|게시판|가정통신문/giu);
+  return /^(?:보도|언론|기자|press)/iu.test(genres?.at(-1) ?? "");
+}
+
 export const PRESS_STYLE="press-release-v1";
 export const layouts = {split:"온라인·지면 분리",joint:"온라인·지면 공통",edition:"지면 판종·온라인 별도"};
 export const contactLabels=["담당 부서","구분","직위","성명","연락처"];

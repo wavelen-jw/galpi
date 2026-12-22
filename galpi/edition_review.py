@@ -135,7 +135,10 @@ def _paragraphs(db, sid):
     # Bound both work and response size. Never claim that unexamined text matches.
     texts = []
     size = 0
-    for body, in db.execute("SELECT body FROM blocks WHERE source=? ORDER BY n", (sid,)):
+    # The extractor stores the exact plain counterpart when adding GFM.
+    # Don't strip literal asterisks from the user's own text.
+    for rendered, plain in db.execute("SELECT body,vec_plain FROM blocks WHERE source=? ORDER BY n", (sid,)):
+        body = plain[1:] if plain and plain.startswith("=") else rendered
         for line in body.splitlines():
             if not line.strip():
                 continue

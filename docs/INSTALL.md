@@ -46,6 +46,17 @@ GALPI_ONEDIT_VERSION=2.0.2 npm run build -- --base /work/
 GALPI_ONEDIT_VERSION=2.0.2 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
 ```
 
+### 선택 사항 · 온편집 검토 메모 시험
+
+온편집 2.0.17 연동 개발본을 시험하려면 SDK, 임베드 런타임, 공동편집 서버가 모두 들어 있는 인계 디렉터리를 `KIT`로 지정합니다. 다음 명령은 공개판 선택 링크를 변경하지 않습니다.
+
+```bash
+python3 scripts/stage_onedit.py --dev-217 "$KIT"
+GALPI_ONEDIT_DEV_KIT=2.0.17 node_modules/.bin/vite build --base /work/ --outDir output/playwright/memo217/dist
+```
+
+격리 환경에서 위 빌드 결과를 갈피 서버의 `dist`로 사용하고 공동편집 서버는 같은 키트의 `assets/onedit-link-workspace.tar.gz`로 구동합니다. [메모 사용법과 지원 범위](../galpi/SHARING.md)를 참고하세요. 이전 키트에서는 메모 연동 옵션을 요청하지 않습니다.
+
 ### 첫 실행에만 저장소 초기화
 
 ```bash
@@ -64,6 +75,8 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 신규 설치에는 빈 평가 자료 목록이 들어갑니다. 운영 DB, 기존 계정, 첨부, 비공개 평가 원문, 모델 가중치, API 키는 Git에 포함하지 않습니다. 기존 운영 환경은 기존 저장소를 연결해서 사용하세요.
 
 ### 회원 데이터베이스 준비
+
+기존 PostgreSQL에서 문서 메모 기능이 포함된 개발본으로 갱신할 때는 백업 후 스키마 소유자 계정으로 대상 갈피 스키마를 확인하고 `search_path`를 해당 스키마로 지정합니다. 새 버전 기동 전에 [메모 이력 추가 SQL](../scripts/galpi_memo_upgrade.sql)을 한 번 실행합니다. 새로 초기화하는 경우 이미 포함되어 있습니다.
 
 회원 웹과 색인 작업자의 기본 저장소는 PostgreSQL입니다. 백업에서 이관할 때는 아래 신규 설치 단계를 건너뛰고 [기존 회원 데이터 이관](STORAGE.md#회원용-업무-원장을-postgresql로-전환하기)을 따르세요.
 

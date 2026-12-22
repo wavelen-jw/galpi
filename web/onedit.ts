@@ -50,7 +50,7 @@ export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
-export type Pin = { place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
+export type Pin = { memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
 type Paragraphs = {start:number; more:boolean; entries:{
@@ -104,7 +104,7 @@ async function checkResponse(r: Response) {
 }
 // The editor session stays bound to the document's storage route even when
 // another model answers a question about the same working copy.
-export type HostAccess = { apiRoot: string; headers: Record<string, string> };
+export type HostAccess = { memoAuthor?:string; apiRoot: string; headers: Record<string, string> };
 export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: string, p: unknown): Promise<T> {
   return (
     await checkResponse(
@@ -135,6 +135,39 @@ export function same(a: Binding, b: Binding) {
 function requireSame(a: Binding, b: Binding) {
   if (!same(a, b)) throw Error("STALE_DOCUMENT");
 }
+declare const __ONEDIT_MEMOS__:boolean;
+export function memoOptions(author?:string){
+  return __ONEDIT_MEMOS__?{memos:true,...(author && author.length<=64?{memoAuthor:author}:{})}:{};
+}
+export function supportsMemos(caps?:Capabilities){
+  return __ONEDIT_MEMOS__ && !!caps && ["memo-v1","memo-range-edit-v1"].every(n=>caps.notes.includes(n))
+    && ["selectMemo","listMemos","captureSelection","previewEdits"].every(n=>caps.methods.some(m=>m===n));
+}
+
+type Entry={id:string;author:string|null;quote:string|null;text:string;cell:boolean};
+export type MemoPage={binding:Binding;entries:Entry[];more:boolean};
+export type MemoChoice={entry:Entry;binding:Binding};
+// The default public SDK types predate these two optional methods.
+type MemoClient={
+  request(method:"listMemos",data:{start:number},opt:{binding:Binding}):Promise<MemoPage>;
+  request(method:"selectMemo",data:{id:string},opt:{binding:Binding}):Promise<{state:State}>;
+};
+export async function selectMemo(client:OneditHostClient,choice:MemoChoice){
+  const {entry,binding}=choice;
+  if(!entry.quote||!same((await client.request("getState",{})).binding,binding))throw Error("STALE_DOCUMENT");
+  const {state}=await (client as unknown as MemoClient).request("selectMemo",{id:entry.id},{binding});
+  if(!same(state.binding,binding)||!state.hasSelection)throw Error("STALE_DOCUMENT");
+  return state.selectionRevision;
+}
+
+
+export async function readMemos(client:OneditHostClient,start:number,bound?:Binding) {
+  const binding=bound??(await client.request("getState",{})).binding;
+  const result=await (client as unknown as MemoClient).request("listMemos",{start},{binding});
+  requireSame(result.binding,binding);
+  return result;
+}
+
 function checkPin(snap: Snapshot) {
   if (snap.expiresAt <= Date.now()) throw Error("PREVIEW_EXPIRED");
 }
@@ -227,6 +260,7 @@ export class Editor {
   source?: string;
   sourceHash?: string;
   sourceTurn?: string;
+  createdPages?: number;
   templateCopy = false;
   name = "";
   versionBase = false;
@@ -338,6 +372,7 @@ export class Editor {
             sessionId,
             sessionProof: this.session.sessionProof,
             checkedOpen: true,
+            ...memoOptions(this.auth.memoAuthor),
             ...(this.printAllowed?{print:true}:{}),
           });
           this.session.sessionProof = "";
@@ -747,7 +782,7 @@ export class Editor {
       throw Error("SOURCE_MISMATCH");
     return read;
   }
-  async capture(target?: string) {
+  async capture(target?: string,memo?:MemoChoice) {
     const old = this.pin;
     const binding = (await this.sync()).binding;
     if (target) {
@@ -755,17 +790,20 @@ export class Editor {
       requireSame(binding, this.window.binding);
       await this.call("targets", { method: "pinTarget", query: { id: target }, binding });
     }
+    const selected=memo?await selectMemo(this.client,memo):undefined;
     const snap = target
       ? await this.client.request("pinTarget", { id: target }, { binding })
       : await this.client.request("captureSelection", {}, { binding });
     try {
       const read = await this.read(snap);
       requireSame(binding, (await this.sync()).binding);
+      if(memo&&(selected!==snap.selectionRevision||memo.entry.quote!==read.text||!same(memo.binding,snap.binding)))
+        throw Error("STALE_DOCUMENT");
       const entry=target && this.window?.entries.find(v=>v.supported && v.id===target);
       const place=entry ? (entry.cell ? "표 "+(entry.cellLocation?entry.cellLocation.table+" · ":"")+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
         : [read.context?.before.slice(-28),read.context?.after.slice(0,28)].filter(Boolean).join(" … ");
       this.forgetCancelled();
-      this.pin = { read, snapshot: snap, mode: old?.mode ?? this.staleMode ?? "edit", place };
+      this.pin = { read, snapshot: snap, memo:memo?.entry.text, mode: memo?"edit":old?.mode ?? this.staleMode ?? "edit", place };
       this.staleMode=undefined;
       this.window = undefined;
     } catch (err) {
@@ -1169,6 +1207,7 @@ export class Editor {
       this.versionBase = item.kind==="open" && !!item.plan.versionBase;
       this.emptyAt=item.kind==="create" && !item.turn ? newest.binding : undefined;
       this.sourceTurn = item.turn || undefined;
+      this.createdPages = item.kind==="create" && item.turn ? item.prepared.layout.pageCount : undefined;
       this.templateCopy = item.kind==="open" && !!item.plan.template;
       this.sourceHash=item.kind==="open" && item.plan.versionBase ? item.plan.file.sha256 : undefined;
       this.source = item.kind === "open" && !this.templateCopy ?
@@ -1184,10 +1223,10 @@ export class Editor {
         (item.draft.holds.length ? retained(item.draft.holds).summary+". " : "") +
         "저장하면 새 판본이 남습니다."
       : item.kind === "edit"
-        ? "선택한 부분을 수정했습니다."
+        ? "문서에 반영했습니다. 업무공간에 저장하려면 저장을 누르세요."
         : item.kind === "open"
           ? this.needsSave ? "저장하면 업무공간에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : item.plan.file.format==="hwp" ? "HWP 원본은 유지됩니다. 저장하면 새 HWPX 파일이 생깁니다." : "저장한 원본을 열었습니다."
-          : "새 문서를 만들었습니다.";
+          : this.createdPages ? `새 문서를 만들었습니다 · ${this.createdPages}쪽` : "새 문서를 만들었습니다.";
   }
   async recover() {
     const unknown = this.operation;
@@ -1205,9 +1244,10 @@ export class Editor {
     await this.release();
     throw Error(op.receipt && !op.receipt.ok ? op.receipt.error.code : "문서 적용이 취소되었습니다.");
   }
-  async history(method: "undo" | "redo") {
+  async history(method: "undo" | "redo", expectedTurn?:string) {
     const { binding } = await this.sync();
     const last=this.lastEdit;
+    if(expectedTurn && (last?.turn!==expectedTurn || last.label==="실행 취소됨")) throw Error("STALE_DOCUMENT");
     const result = await this.client.request(method, {}, { binding });
     const current=await this.sync();
     // Only follow the immediately adjacent undo/redo of this exact edit.

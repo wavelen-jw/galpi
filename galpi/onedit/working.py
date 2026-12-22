@@ -104,7 +104,26 @@ def read(context, args):
     return page
 
 
-def finish(context, text: str) -> str | None:
+def _literal_target(context, question):
+    """One exact user substitution in a fully visible, unambiguous document."""
+    pairs = _PAIR.findall(question)
+    if len(pairs) != 1 or any(lane['start'] != 1 or lane['more'] for lane in context['data']['scope'].values()):
+        return None
+    before, after = pairs[0]
+    originals = context['_original']
+    if len(originals) != len(context['data']['entries']) or sum(s.count(before) for s in originals.values()) != 1:
+        return None
+    ref, source = next((r,s) for r,s in originals.items() if before in s)
+    if ref not in context['_known']:
+        return None
+    from fastapi import HTTPException
+    try:
+        return dict(ref=ref, replacement=literal_replacement(question, source, source.index(before)))
+    except HTTPException:
+        return None
+
+
+def finish(context, text: str, question: str = "") -> str | None:
     """An answer is ordinary text unless the model proposes a single replacement."""
     raw = text.strip()
     # Providers may put explanatory prose outside one explicit JSON fence.
@@ -112,13 +131,18 @@ def finish(context, text: str) -> str | None:
     fence = (re.search(r'(?m)^\x60{3}(?:json)?[ \t]*\r?\n(.*?)^\x60{3}[ \t]*$', raw, re.S)
              if raw.count('\x60\x60\x60') == 2 else None)
     payload = fence[1].strip() if fence else raw
+    literal = _literal_target(context, question)
     if not payload.startswith('{') or '"replacement"' not in payload or '"ref"' not in payload:
-        return text
+        if not literal or raw != literal["replacement"]:
+            return text
+        payload = dump(literal)
     from .form_skill import unique
     from fastapi import HTTPException
     try:
         change = json.loads(payload, object_pairs_hook=unique)
         exact(change, 'ref replacement')
+        if literal and re.search(r"(?:날짜|일자|수치|금액|숫자)만", question):
+            check(change == literal)
         ref, value = change['ref'], change['replacement']
         check(ref in context['_known'])
         original = context['_original'][ref]
@@ -161,15 +185,18 @@ def bind(db, s, d):
 
 # A user-initiated shortcut. The server derives the single change from the
 # current user turn and the pinned original, never from an assistant reply.
+_VALUE = r"([0-9]{1,2}월\s*[0-9]{1,2}일|[0-9][0-9,.]*(?:[가-힣]{1,4}?|%)?)"
+_PAIR = re.compile(r"(?:^|\s)" + _VALUE + r"(?:만|을|를|에서)\s+" + _VALUE +
+                   r"(?:으로|로)\s*(?:바꿔|바꾸|변경|고쳐|수정|교체|정정)")
+
+
 def literal_replacement(question, text, offset):
-    number = r"([0-9][0-9,.]*(?:[가-힣]{1,4}?|%)?)"
-    pairs = re.findall(r"(?:^|\s)" + number + r"(?:만|을|를|에서)\s+" + number +
-                       r"(?:으로|로)\s*(?:바꿔|바꾸|변경|고쳐|수정|교체|정정)", question)
+    pairs = _PAIR.findall(question)
     check(len(pairs) == 1 and type(offset) is int and 0 <= offset < len(text), "editor_selection", 409)
     before, after = pairs[0]
     end = offset + len(before)
     check(before != after and text[offset:end] == before
-          and before.lstrip("0123456789,.") == after.lstrip("0123456789,.")
+          and re.sub(r"[0-9,.\s]", "", before) == re.sub(r"[0-9,.\s]", "", after)
           and not (offset and text[offset-1] in "0123456789,.")
           and not text[end:end+1].isdigit(), "editor_selection", 409)
     return text[:offset] + after + text[end:]

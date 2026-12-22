@@ -36,8 +36,16 @@ def btn(p, name):
 
 
 def save_doc(page, name=None):
-    btn(page,"저장").click()
-    dialog=page.get_by_role("dialog",name="문서 저장")
+    if btn(page,"저장 옵션").count():
+        if not name:
+            btn(page,"저장").click()
+            return
+        btn(page,"저장 옵션").click()
+        btn(page,"이름 변경").click()
+        dialog=page.get_by_role("dialog",name="이름 변경",exact=True)
+    else:
+        btn(page,"저장").click()
+        dialog=page.get_by_role("dialog",name="문서 저장",exact=True)
     expect(dialog).to_be_visible()
     if name is not None:
         dialog.get_by_label("파일명").fill(name)
@@ -283,8 +291,8 @@ def check_original(page, model, directory):
     btn(page.get_by_role("dialog",name="선택한 부분 수정"),"취소").click()
     btn(page,"수정안 다시 보기").click()
     expect(page.locator(".edit-compare.after")).to_contain_text("40명")
-    btn(page,"선택 부분에 적용").click()
-    expect(page.get_by_text("적용됨",exact=True)).to_be_visible()
+    btn(page,"문서에 반영").click()
+    expect(page.get_by_text("문서에 반영했습니다",exact=True)).to_be_visible()
     for command,label in (("실행 취소","실행 취소됨"),("다시 실행","다시 적용됨")):
         btn(page,command).click()
         expect(page.get_by_text(label,exact=True)).to_be_visible()
@@ -390,7 +398,7 @@ def check_original(page, model, directory):
     expect(btn(page,"수정안 다시 보기")).to_have_count(0)
     btn(page,"요청 복원 후 다시 선택").click()
     expect(msg).to_have_value("정원만 48명으로 수정해줘")
-    expect(btn(page,"선택 부분에 적용")).to_have_count(0)
+    expect(btn(page,"문서에 반영")).to_have_count(0)
     receive("manual.hwpx")
     assert "manual" in str(inspect("manual.hwpx")) and "48명" not in str(inspect("manual.hwpx"))
     print("PASS table text, selected original, manual change invalidates cancelled edit, request retained",flush=True)
@@ -579,6 +587,10 @@ def run(root, browser):
         assert not any(m=="POST" and url.endswith("/chats") for m,url in visits)
         btn(p,"첨부").click()
         btn(p,"한글 문서 열기").click()
+        picker = p.get_by_role("dialog",name="불러오기",exact=True)
+        expect(picker.get_by_text("업무공간에서",exact=True)).to_be_visible()
+        btn(picker,"닫기").click()
+        btn(p,"새 한글 문서").click()
         expect(p.locator("iframe")).to_be_visible()
         expect(p.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
         expect(p.get_by_role("dialog",name="한글 문서")).to_have_count(0)
@@ -661,11 +673,11 @@ def run(root, browser):
         blank.click(position={"x":140,"y":130},force=True)
         p.keyboard.type("Copy ")
         expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
-        btn(p,"저장").click()
-        dialog=p.get_by_role("dialog",name="문서 저장")
+        btn(p,"저장 옵션").click()
+        btn(p,"사본으로 저장").click()
+        dialog=p.get_by_role("dialog",name="사본으로 저장")
         dialog.get_by_label("파일명").fill("독립 사본")
-        dialog.get_by_role("checkbox",name="별도 문서로 저장").check()
-        btn(dialog,"저장").click()
+        btn(dialog,"사본으로 저장").click()
         expect(dialog).to_have_count(0)
         expect(p.locator(".editor-status")).to_contain_text("독립 사본.hwpx")
         btn(p,"문서 닫기").click()
@@ -695,7 +707,7 @@ def run(root, browser):
         bridge.resume(site.models)
         restored = active_session()
         assert active_id == restored.sid and restored is not active
-        expect(p.locator(".doc-selection strong")).to_contain_text("작업본 연결")
+        expect(p.locator(".doc-selection strong")).to_contain_text("편집 중")
         btn(p,"문서 연결 해제").click()
         p.set_viewport_size({"width":1363,"height":936})
         def check_view(stage):
@@ -734,8 +746,8 @@ def run(root, browser):
         btn(p,"수정안 다시 보기").click()
         expect(p.locator(".edit-compare.after p")).to_have_text("토요일 두 시 책방 모임")
         assert len(solar.inputs)==calls
-        btn(p, "선택 부분에 적용").click()
-        expect(p.get_by_text("적용됨",exact=True)).to_be_visible()
+        btn(p, "문서에 반영").click()
+        expect(p.get_by_text("문서에 반영했습니다",exact=True)).to_be_visible()
         for command,label in (("실행 취소","실행 취소됨"),("다시 실행","다시 적용됨")):
             btn(p,command).click()
             expect(p.get_by_text(label,exact=True)).to_be_visible()
@@ -743,7 +755,7 @@ def run(root, browser):
         print("PASS cancel and reopen with no model call, applied, undo, redo",flush=True)
         expect(p.locator(".editor-status")).to_contain_text("다시 실행했습니다")
         check_view("applied")
-        expect(p.locator(".doc-selection")).to_have_count(0,timeout=2000)
+        expect(p.locator(".doc-selection .selection-mode")).to_have_count(0,timeout=2000)
         save_doc(p)
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
         check_view("saved")
@@ -999,6 +1011,11 @@ def run(root, browser):
         phone.keyboard.press("Escape")
         btn(phone, "첨부").click()
         btn(phone, "한글 문서 열기").click()
+        picker = phone.get_by_role("dialog",name="불러오기",exact=True)
+        expect(picker.get_by_text("업무공간에서",exact=True)).to_be_visible()
+        btn(picker,"닫기").click()
+        btn(phone, "대화 목록").click()
+        btn(phone,"새 한글 문서").click()
         expect(phone.locator("iframe")).to_be_visible()
         expect(phone.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
         expect(phone.get_by_role("dialog",name="한글 문서")).to_have_count(0)

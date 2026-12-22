@@ -1,3 +1,5 @@
+import {MemoPicker} from "./MemoPicker";
+import {supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
 import {flushSync} from "react-dom";
 import {bindShare,type TeamLink as SharingTarget} from "./Teams";
@@ -43,7 +45,9 @@ type Options = {
   auth: HostAccess;
   docs: Doc[];
   writingFiles: WritingFiles;
+  suggestMemo: () => void;
   suggestDraft: () => void;
+  suggestShorter: () => void;
   issue: (s: string) => void;
   source: (turn: string, id: number) => void;
   focus: () => void;
@@ -74,6 +78,7 @@ export function useDocuments(o: Options) {
   const [off, setOff] = useState(false);
   const [starting, start] = useState(false);
   const [, redraw] = useReducer((v: number) => v + 1, 0);
+  const [unapplied,markUnapplied]=useState<string>();
   const [dismissed,dismiss] = useState<ReadonlySet<string>>(new Set());
   const [intent, setIntent] = useState<Intent>(null);
   const [range,setRange] = useState("1");
@@ -537,6 +542,7 @@ export function useDocuments(o: Options) {
       await e.approve();
       if(item?.kind==="edit"&&item.turn&&e.lastEdit?.turn===item.turn){
         const id=item.turn;
+        markUnapplied(undefined);
         dismiss(prev=>{const next=new Set(prev);next.delete(id);return next;});
       }
       if (!keep) setIntent(null);
@@ -565,11 +571,12 @@ export function useDocuments(o: Options) {
     o.issue("");
     o.focus();
   }
-  function capture(ordinal?: number) {
+  function capture(ordinal?: number,memo?:MemoChoice) {
     if (!e) return;
     void work(async () => {
-      const selection=await (ordinal===undefined?e.capture():e.captureEntry(ordinal));
-      if(requestedMode.current) selection.mode=requestedMode.current;
+      const selection=await (ordinal===undefined?e.capture(undefined,memo):e.captureEntry(ordinal));
+      if(memo)o.suggestMemo();
+      if(!memo&&requestedMode.current) selection.mode=requestedMode.current;
       requestedMode.current=undefined;
       detached.current=selection.snapshot.binding.documentInstanceId;
       useChat();
@@ -610,6 +617,9 @@ export function useDocuments(o: Options) {
   }
   const linkedTurn = e?.sourceTurn ?? (e?.source ? links.find(l=>l.id===e.source)?.turn : null);
   const weeklyTurn = o.chat?.turns.find(t=>t.id===linkedTurn && weeklyParts(t));
+  const shrinkPages = !weeklyTurn && e?.createdPages && e.createdPages>1 && !e.edited && !e.source &&
+    e.sourceTurn===o.chat?.head && o.chat?.turns.some(t=>/(?:한|(?<!\d)1)\s*(?:쪽|페이지)/.test(t.question))
+    ? e.createdPages : undefined;
   async function withSummary() {
     const turn = weeklyTurn;
     const parts=weeklyParts(turn);
@@ -666,12 +676,12 @@ export function useDocuments(o: Options) {
   // A visible, removable link; only the working window is read at send time.
   useEffect(()=>{
     if(!e || !e.connected || !openId || !o.common || !e.canLink || !e.name || e.working || e.review || pin || intent ||
-       detached.current===openId || !(e.edited || e.needsSave || (e.source && current?.approved)) ||
+       detached.current===openId || !(e.edited || e.needsSave || (e.sourceTurn && !e.source) || (e.source && current?.approved)) ||
        (e.source && !current?.pending && !current?.approved)) return;
     instance.current=openId;
     setRange("1");
     setIntent("working");
-  },[e,e?.connected,openId,e?.edited,e?.needsSave,e?.working,e?.review,e?.name,current?.approved,current?.pending,pin,intent,o.common]);
+  },[e,e?.connected,openId,e?.edited,e?.needsSave,e?.sourceTurn,e?.source,e?.working,e?.review,e?.name,current?.approved,current?.pending,pin,intent,o.common]);
   const stale = !!shared?.invalid || (!intent && !!e?.staleMode);
   const normalizedRange=range.trim().replace(/\s*,\s*/g,",");
   const invalidRange=intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
@@ -759,6 +769,11 @@ export function useDocuments(o: Options) {
       return;
     }
     if (s.context.mode==="working") {
+      markUnapplied(turn.id);
+      if (!e || s.editor!==e || e.closed || !e.state || !same(s.context.binding,e.state.binding)){
+        o.issue("작업 문서가 바뀌어 반영하지 않았습니다. 최신 문서와 수정 위치를 다시 확인하세요.");
+        return;
+      }
       if (e && s.editor===e && !e.closed) {
         const doc=s.context;
         const refs=new Set(turn.answer.match(/(?<![a-zA-Z0-9])F[1-9]\d*(?![a-zA-Z0-9])/g));
@@ -801,13 +816,13 @@ export function useDocuments(o: Options) {
       reveal();
       await work(()=>e.reopen(id));
     },
-    dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
+    unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
     editor: e, reopenSaved,
     shared, candidate, teamClient,
     solo: available && visible && solo && !!(e||shared),
     setSolo,
-    focusShared:useChat,
+    focusShared:(memo?:boolean)=>{if(memo)o.suggestMemo();useChat();},
     frame: e ?? standby, standby,
     visible: available && visible,
     show,
@@ -847,7 +862,8 @@ export function useDocuments(o: Options) {
     linkFile,
     linkScope, range, setRange, clearIssue:()=>o.issue(""), source:o.source,
     save,
-    download, withSummary, weeklyTurn,
+    download, withSummary, weeklyTurn, shrinkPages,
+    shorten:()=>{useChat();o.suggestShorter();},
     repeatMode:(mode:"ask"|"edit"|"working")=>{
       requestedMode.current=mode==="working" ? undefined : mode;
       if(e?.pin && mode!=="working") e.pin={...e.pin,mode};
@@ -883,7 +899,7 @@ export type Control = ReturnType<typeof useDocuments>;
 // Isolate the small subset of editor state displayed alongside past answers.
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
-  const {auth, dismissed, composed, links, desk, checking, show, saveMarkdown} = d;
+  const {auth, unapplied, dismissed, composed, links, desk, checking, show, saveMarkdown} = d;
   const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
   const {current, layoutSource} = d.shelf;
   const home = d.writingFiles.home;
@@ -892,6 +908,11 @@ export function useDocumentActions(d: Control) {
   const openTemplate = useAction(d.shelf.open);
   const refreshFiles = useAction(d.refreshFiles);
   const lastEdit=d.editor?.lastEdit;
+  const undoEdit=useAction((turn:string)=>{
+    const editor=d.editor;
+    if(editor?.lastEdit?.turn!==turn || editor.working || d.blocked)return;
+    void d.work(()=>editor.history("undo",turn));
+  });
   const reopen=useAction(d.reopenEdit);
   const retry=d.editor?.cancelled?.turn;
   const reviewing=d.editor?.review?.kind==="edit"?d.editor.review.turn:undefined;
@@ -904,9 +925,9 @@ export function useDocumentActions(d: Control) {
     void d.work(()=>e.find(pos.kind,pos.ordinal,link.binding));
   });
   return useMemo(() => ({
-    lastEdit, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
+    lastEdit, undoEdit, unapplied, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
     current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate,
-  }), [lastEdit, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
+  }), [lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
        current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
 }
 
@@ -920,7 +941,10 @@ export function SelectionCard({
   settings: () => void;
 }) {
   const pin = d.editor?.pin;
-  if (!d.attached) return null;
+  if (!d.attached) return d.editor?.canLink && d.editor.name && !d.shared && !d.editor.state?.readonly ?
+    <div className="doc-selection"><div><strong>편집 중 · {d.editor.name}</strong>
+      <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>현재 문서에 연결</button>
+    </div></div> : null;
   if (d.shared?.pin)return <div className="doc-selection">
     <div><div className="selection-mode" role="group" aria-label="공동 문서 선택 영역">
         <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="edit"} onClick={()=>d.changeMode("edit")}>
@@ -930,6 +954,7 @@ export function SelectionCard({
       </div><small>공동 문서 · {d.shared.pin.mode==="ask"?"답변만 받기":"선택 수정"}</small>
       <button className="icon-btn" disabled={disabled} aria-label="선택 영역 해제" onClick={d.unpin}><Icon name="cross" size={16}/></button></div>
     {!d.stale&&d.shared.changedSinceSelection&&<small role="status">선택 이후 변경 있음 · 전송 전 선택 원문 재확인</small>}
+    {d.shared.pin.memo&&<small>함께 전달할 메모 · {d.shared.pin.memo}</small>}
     <p>{d.stale?"선택이 만료되었거나 문서가 바뀌었습니다. 다시 선택하세요.":d.shared.pin.read.text}</p>
   </div>;
   if (d.stale) return <div className="doc-selection"><div role="alert">
@@ -953,23 +978,24 @@ export function SelectionCard({
           </small>
         </> : <>
           <Icon name="file" size={16} />
-          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? "작업본 연결 · "+d.editor?.name :
+          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? "편집 중 · "+d.editor?.name :
             d.intent === "form" ? "서식 채우기 · "+d.editor?.name : d.intent === "file" ? "현재 저장본 참조" : "한글 문서 작성"}</strong>
         </>}
         <button className="icon-btn" disabled={disabled} aria-label={d.writing?"작성 스킬 해제":pin?"선택 영역 해제":"문서 연결 해제"} onClick={d.unpin}>
           <Icon name="cross" size={16} />
         </button>
       </div>
+      {pin?.memo&&<small>함께 전달할 메모 · {pin.memo}</small>}
       {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
         {d.missingFile ? (d.writing.weekly?"제출본 목록이 달라졌습니다. 주간업무보고 취합에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
       </p> : d.intent==="working" ? <details className="working-scope">
-        <summary>본문·표 {d.range}번부터 · 최신 목록과 필요한 원문 참조</summary>
+        <summary>{d.range==="1"?"위치 지정":"시작 문단 "+d.range}</summary>
         <label className="form-range">시작 문단
           <input aria-label="참조 범위" value={d.range} onChange={ev=>{d.setRange(ev.target.value);d.clearIssue();}} disabled={disabled}/>
           {d.invalidRange ? <small role="alert">시작 번호를 1 또는 1,65처럼 입력하세요.</small> : <small>본문,표 순서 · 예시 1,65</small>}
         </label>
-        <p>연결 중에는 매번 본문과 표 안 문단을 각각 최대 64개까지 확인합니다. 한 번에 한 문단만 미리보기 승인 후 수정합니다.</p>
+        <p>예시 · 표 1의 4행 2열을 수정해 줘. 한 번에 한 문단씩 확인 후 반영합니다.</p>
       </details> : d.intent==="form" ? <>
         <label className="form-range">작성 구역
           <input aria-label="작성 구역" value={d.range} onChange={ev=>d.setRange(ev.target.value)} disabled={disabled}/>
@@ -1189,10 +1215,17 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
       share(link);
     });
   }
+  const [retrySave,setRetrySave]=useState(false);
+  const [options,setOptions]=useState(false);
+  async function saveCurrent(invitations=false){
+    const saved=await d.save();
+    setRetrySave(!saved);
+    if(saved&&invitations)await inviteSaved();
+  }
   function requestSave(){
     setSharingAfterSave(false);
     setSeparate(false);
-    if(e.pendingSave)void d.save();
+    if(e.pendingSave || (e.versionBase && e.source))void saveCurrent();
     else setSaveName(e.name);
   }
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
@@ -1217,14 +1250,19 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <button className="mobile-back" aria-label="대화로 돌아가기" onClick={() => d.show(false)}>
             <Icon name="chat" size={16} />대화
           </button>
+          {d.shrinkPages && !selected && !e.pin && !d.intent &&
+            <button className="use-selection" disabled={locked} onClick={d.shorten}
+              title="한 쪽 분량으로 다듬는 요청을 대화 입력창에 넣습니다">{d.shrinkPages}쪽 · 한 쪽으로 줄이기</button>}
           {weekly && !selected && !e.pin && d.intent!=="working" && (
             <button className="use-selection" disabled={locked || state?.readonly || !!e.pendingSave}
               onClick={()=>void d.withSummary()} title="첫 장 요약을 저장하고 부서별 원본을 붙여 내려받습니다">
               <Icon name="download" size={15}/>{!e.unsaved && e.source?"요약 포함 취합":"요약 저장·취합"}
             </button>
           )}
+          {active&&supportsMemos(e.caps)&&!state?.readonly&&!e.review&&!e.pin&&
+            <MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>}
           {selected && (
-            <button className="use-selection" disabled={locked}
+            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="선택한 글로 대화" disabled={locked}
               onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>
               <Icon name="quote" size={15} />선택한 글로 대화
             </button>
@@ -1233,7 +1271,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
           <EditorStatus alert={!!(e.invalid||e.draftIssue)} urgent={!!(e.operation||e.pendingSave)}>
             {e.invalid || <>
-              {versionLabel && <span className="stored-version">{versionLabel}{(e.draftLabel||notice)?" · ":""}</span>}
+              {versionLabel && <span className="stored-version" data-short={e.unsaved?"미저장":"v"+stored?.version}>
+                {versionLabel}{(e.draftLabel||notice)?" · ":""}</span>}
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}
               {!e.draftIssue && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
@@ -1246,7 +1285,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           {e.lastEdit && (e.lastEdit.label==="실행 취소됨" ?
             <button className="icon-btn" aria-label="다시 실행" title="AI 수정 다시 실행" disabled={locked || !state?.canRedo}
               onClick={()=>void d.work(()=>e.history("redo"))}><Icon name="redo" size={16}/></button> :
-            <button className="icon-btn" aria-label="실행 취소" title="AI 수정 실행 취소" disabled={locked || !state?.canUndo}
+            <button className="icon-btn" aria-label="AI 수정 실행 취소" title="AI 수정 실행 취소" disabled={locked || !state?.canUndo}
               onClick={()=>void d.work(()=>e.history("undo"))}><Icon name="undo" size={16}/></button>)}
           {e.name && !e.caps?.notes.includes("host-open-request-v1") && <button className="icon-btn" aria-label="불러오기" title="불러오기" disabled={locked} onClick={()=>d.choose("open")}>
             <Icon name="folder" size={16}/>
@@ -1254,15 +1293,30 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <button className="icon-btn receive" aria-label="한글 파일 받기" title="한글 파일 받기" disabled={locked} onClick={()=>void d.download()}>
             <Icon name="download" size={16}/>
           </button>
+          <div className="doc-save-group">
           <button
             className="primary"
             disabled={saveDisabled}
             onClick={requestSave}
           >
-            {e.pendingSave && !e.working ? "저장 확인" : "저장"}
+            {e.pendingSave && !e.working ? "저장 확인" : retrySave?"다시 저장":"저장"}
           </button>
+          {e.versionBase && e.source && <div style={{position:"relative"}} onBlur={ev=>{
+            if(!ev.currentTarget.contains(ev.relatedTarget))setOptions(false);
+          }} onKeyDown={ev=>{if(ev.key==="Escape")setOptions(false);}}>
+            <button className="icon-btn" aria-label="저장 옵션" title="저장 옵션" disabled={locked||!!e.pendingSave}
+              aria-expanded={options} onClick={()=>setOptions(!options)}><Icon name="down" size={15}/></button>
+            {options && <div className="doc-save-options">
+              {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave} onClick={()=>{
+                setOptions(false);setSharingAfterSave(false);setSeparate(copy);
+                setSaveName(copy?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
+              }}>{copy?"사본으로 저장":"이름 변경"}</button>)}
+            </div>}
+          </div>}
+          </div>
           {share&&<button className="icon-btn" aria-label="파일 공유" title="파일 공유" disabled={locked} onClick={()=>{
             if(e.pendingSave){void d.save().then(ok=>{if(ok)void inviteSaved();});return;}
+            if(e.source&&e.versionBase&&e.unsaved){void saveCurrent(true);return;}
             if(!e.source||e.unsaved){requestSave();setSharingAfterSave(true);return;}
             void inviteSaved();
           }}><Icon name="people" size={18}/></button>}
@@ -1302,10 +1356,12 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           )}
         </div>
       </aside>
-      {saveName!==undefined && <Modal title="문서 저장" variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
+      {saveName!==undefined && <Modal title={separate?"사본으로 저장":e.versionBase?"이름 변경":"문서 저장"} variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
         <form className="panel-body" onSubmit={async ev=>{
           ev.preventDefault();
+          if(e.versionBase && !renamed && !e.pendingSave)return;
           if(await d.save(saveName,renamed && !separate)){
+            setRetrySave(false);
             setSaveName(undefined);
             if(sharingAfterSave)await inviteSaved();
           }
@@ -1314,14 +1370,12 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
             onFocus={ev=>ev.target.select()}/></label>
           {stored && !separate && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
-          {renamed && <div className="version-save">
-            <label><input type="checkbox" checked={separate} onChange={ev=>setSeparate(ev.target.checked)} disabled={e.working || !!e.pendingSave}/>별도 문서로 저장</label>
-            <small>{separate?"원래 문서의 버전은 그대로 유지됩니다.":"파일명이 바뀌어도 같은 문서의 새 버전으로 저장됩니다."}</small>
-          </div>}
+          {separate && <small>기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
+          {e.versionBase && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}
           {e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
             <button className="secondary" type="button" disabled={e.working} onClick={()=>setSaveName(undefined)}>취소</button>
-            <button className="primary" type="submit" disabled={e.working || !saveName.trim()}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":"저장"}</button>
+            <button className="primary" type="submit" disabled={e.working || !saveName.trim() || (e.versionBase && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
           </div>
         </form>
       </Modal>}

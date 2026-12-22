@@ -397,13 +397,19 @@ export function FileLibrary(p: Props) {
   </section>;
 }
 
+function openFile(p:Props,d:Doc) {
+  if(!p.open || p.blocked || p.web)return;
+  p.remember([d]);
+  p.open(d);
+}
+
 function quickActions(p: Props, d: Doc) {
   return <>
     {p.invite&&(!d.newest||d.newest===d.id)&&d.workspace!==null&&<button className="icon-btn" title="파일 공유" aria-label={"파일 공유 · "+d.name}
       disabled={p.blocked} onClick={()=>p.invite?.(d)}><Icon name="people" size={17}/><span>파일 공유</span></button>}
     {p.open && /\.hwpx?$/i.test(d.name) &&
       <button className="icon-btn file-open" title="온편집에서 열기" aria-label={"온편집에서 열기"+" · "+d.name+" v"+d.version} disabled={p.blocked || p.web}
-        onClick={()=>{p.remember([d]);p.open?.(d);}}><Icon name="editor"/><span>온편집에서 열기</span></button>}
+        onClick={()=>openFile(p,d)}><Icon name="editor"/><span>온편집에서 열기</span></button>}
     <button className="icon-btn" title="원본 다운로드" aria-label={"원본 다운로드"+" · "+d.name+" v"+d.version}
       onClick={()=>p.download(d)}><Icon name="download"/><span>원본 다운로드</span></button>
   </>;
@@ -469,6 +475,7 @@ function referenceHint(p:Props,d:Doc,index?:FileIndex){
 
 const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStart, dragEnd, history, children, versions}:
     Row & {history:Doc[];children?:ReactNode}) {
+  const dragged=useRef(false);
   // Load index details only when opened.
   const [index,setIndex]=useState<FileIndex>();
   const [inspecting,setInspecting]=useState(false);
@@ -492,11 +499,16 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
   const subtitle = p.paged && !d.approved && !d.pending ? "모델 사용 차단됨" :
     d.status !== "extracted" ? status : d.pending ? "첨부 시 사용" : d.approved ? "AI 검색가능" : status;
   return <div className="data-row file-entry">
-    <div className="file-line" draggable={canMove} onDragStart={e=>dragStart(e,d)} onDragEnd={dragEnd}>
+    <div className="file-line" draggable={canMove} onDragStart={e=>{dragged.current=true;dragStart(e,d);}} onDragEnd={dragEnd}>
       <span className="file-kind" aria-hidden="true">
         {d.name.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() ?? <Icon name="file"/>}</span>
       <div className="file-caption">
-        <b title={d.name}>{d.name}</b>
+        {p.open && /\.hwpx?$/i.test(d.name) ?
+          <button type="button" className="file-title-open" disabled={p.blocked||p.web}
+            onPointerDown={()=>{dragged.current=false;}}
+            onClick={ev=>{if(!ev.detail||!dragged.current)openFile(p,d);}}>
+            <b title={d.name}>{d.name}</b>
+          </button> : <b title={d.name}>{d.name}</b>}
         <div className="file-caption-meta">
           {children}
           {d.sharedTeam&&<button className="team-link" onClick={()=>p.switchLibrary(true,{team:d.sharedTeam!,doc:"",source:""})}>공동작업 열기</button>}

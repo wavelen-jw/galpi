@@ -18,7 +18,7 @@ WIRE = {'protocol': 'onedit-host', 'transportVersion': 2, 'apiVersion': '1.0'}
 SCOPES = ('read', 'edit', 'lifecycle', 'save', 'targets-v1', 'release-export-v1')
 FORM_SCOPE = 'form-fill-v1'
 METHODS = {
-    'read': 'connect getState getCapabilities getLayoutReport getCatalog captureSelection readSelection releaseSelection getOperation',
+    'read': 'connect getState getCapabilities getLayoutReport getCatalog listMemos selectMemo captureSelection readSelection releaseSelection getOperation',
     'edit': 'previewEdits discardProposal applyProposal cancelOperation undo redo',
     'lifecycle': 'prepareDocument commitPreparedDocument openDocument',
     'save': 'exportDocument acknowledgeSaved',

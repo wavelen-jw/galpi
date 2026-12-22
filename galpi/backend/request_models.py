@@ -26,10 +26,21 @@ _CURRENT_INPUT = re.compile(
 )
 
 
+_THIS_CHAT = re.compile(
+    r"(?:이번|이|현재)\s*(?:대화|채팅)(?:방)?(?:에서|에|로)만"
+    r"(?!\s*(?:이?\s*아니|이?\s*아닌|국한하지|한정하지|쓰지|사용하지|적용하지))"
+    r"|\bonly (?:in|for) this (?:chat|conversation)\b", re.I
+)
+
+
+def conversation_only(request):
+    return bool(_THIS_CHAT.search(getattr(request, "text", "")))
+
+
 def restricted_input(request):
     return bool(getattr(request, "current_only", False)
-                or _ATTACHMENTS_ONLY.search(request.text)
-                or _CURRENT_INPUT.search(request.text))
+                or _ATTACHMENTS_ONLY.search(getattr(request, "text", ""))
+                or _CURRENT_INPUT.search(getattr(request, "text", "")))
 
 
 class Send(BaseModel):

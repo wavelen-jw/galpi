@@ -899,3 +899,49 @@ def test_shared_edge_spaces_and_roster(browsers):
     assert owner.put(path + "/members/" + grant, json=dict(action="remove")).is_success
     assert reader.get(path + "?roster=true").status_code == 404
     assert reader.get(url).status_code == 404
+
+
+def test_native_memo_discussion_by_saved_version(browsers):
+    from tests.galpi.test_review import doc, memo, run
+
+    owner, editor, reader, path = group(browsers)
+    raw = doc(run("기존")+memo(run("일정 확인"), run("예산 검토")+memo(run("하위 의견")))+run("본문"))
+    def put(data, **params):
+        result = owner.post(path + "/upload", params=params, content=data,
+                            headers={"x-filename":quote("계획.hwpx")})
+        assert result.is_success, result.text
+        return result.json()
+    first = put(raw)
+    base = path + "/docs/" + first["doc"]
+    v1 = base + "/" + first["source"]
+    saved = reader.get(v1 + "/text").json()
+    assert saved["blocks"][0]["body"] == "기존본문"
+    url = v1 + "/memos"
+    page = reader.get(url).json()
+    m, child = page["items"]
+    assert not page["partial"] and "PRIVATE-AUTHOR" not in str(page)
+    assert m["text"] == "일정 확인\n예산 검토" and child["parent"] == m["number"]
+    target = url + "/" + m["key"]
+    reply = dict(action="reply", body="일정 유지")
+    assert reader.post(target, json=reply).is_success
+    assert reader.post(target, json={"action":"resolve"}).status_code == 403
+    assert editor.post(target, json={"action":"resolve"}).is_success
+    assert editor.post(target, json={"action":"resolve"}).status_code == 409
+    assert reader.post(target, json=reply).status_code == 409
+    assert owner.post(target, json={"action":"reopen"}).is_success
+    assert owner.get(v1+"/download").content == raw
+    history = editor.get(url).json()["items"][0]
+    assert not history["done"]
+    assert [e["action"] for e in history["events"]] == ["reply","resolve","reopen"]
+    second = put(doc(run("정정")+memo(run("일정 확인"))),doc=first["doc"],base=first["source"])
+    v2 = base + "/" + second["source"] + "/memos"
+    assert not owner.get(v2).json()["items"][0]["events"]
+    assert editor.post(v2+"/"+m["key"], json=reply).status_code == 409
+    assert owner.get(base).json()["notes"] == []
+    assert editor.get(url).json()["items"][0] == history
+    grant = reader.get(API).json()[0]["grantId"]
+    assert owner.put(path + "/members/" + grant, json={"action":"view"}).is_success
+    assert reader.post(target, json=reply).status_code == 403
+    grant = reader.get(API).json()[0]["grantId"]
+    assert owner.put(path + "/members/" + grant, json={"action":"remove"}).is_success
+    assert reader.get(url).status_code == reader.post(target,json=reply).status_code == 404

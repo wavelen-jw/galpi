@@ -30,6 +30,7 @@ if "--open" in sys.argv:
     kit_version=json.loads((KIT.parent/"DEV-PIN.json").read_bytes())["version"]
     plain_hwp=(Path(".onedit/releases")/kit_version/"sdk/fixtures/plain.hwp").read_bytes()
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+LINK_217 = '2c578bc571e688875f416e6f127bf041af66c483bc9b9005df3956065698bb83'
 LINK_210 = 'ff854fe7d34d2da1cd09ac7e358e212fb17a8b4ca313aa7b622b3c4073a279cc'
 LINK_209 = "232b3bd436bf2983b209d608ff26ee1156be23b2b27c6969cc7f83b60bdbfe64"
 LINK_207 = "5f380cb23634b45e0d5c29e0b1913401a16cae1f8cff73d1bfcaf1c44a532eb1"
@@ -57,7 +58,7 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
-                LINK_210,
+                LINK_217, LINK_210,
                 LINK_209,
                 LINK_207,
                 LINK_205,
@@ -161,6 +162,10 @@ for await (const line of createInterface({input:process.stdin})){
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
+        if "--page-review" in sys.argv:
+            for model in (one,two):
+                model.replies=["## 검토안\n\n|구분|금액|\n|---|---|\n|합계|950|\n\n"+
+                               "\n\n".join(f"○ 제{i}항의 시행 시기는 장소 협의 전까지 미정" for i in range(46))]
         one.key, two.key = Luna.key, "comparison/solar-mini-4-5-261203/fixture"
         if TEST_PG:
             from galpi.pg_primary import initialize, postgres
@@ -379,7 +384,7 @@ def run(kit, host, code, site, browser):
         entries=frame.locator('[role="menuitem"]:visible').evaluate_all(
             "els=>els.map(e=>[e.querySelector('.menu-row-label')?.textContent || e.innerText,e.disabled])")
         print(mode,entries)
-        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10")
+        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17")
         for label in ("새 문서","다른 이름으로 저장하기…","문서 닫기"):
             assert [label,True] in entries
         assert ["PDF로 저장…",not native] in entries
@@ -521,6 +526,173 @@ def run(kit, host, code, site, browser):
                 b.set_viewport_size({"width":390,"height":844})
             b.reload()
             b.bring_to_front()
+            if "--document-flow" in sys.argv:
+                import xml.etree.ElementTree as ET
+                msg=b.get_by_label("메시지",exact=True)
+                original="4월 6일 교육 2회"
+                updated=original.replace("6일","9일")
+                def ask(question,reply):
+                    for model in site.recorders:
+                        model.replies=[reply]
+                    msg.fill(question)
+                    msg.press("Enter")
+                def export_doc(name,line):
+                    with b.expect_download() as dl:
+                        btn(b,"한글 파일 받기").click()
+                    dest=OUT/(name+".hwpx")
+                    dl.value.save_as(dest)
+                    with zipfile.ZipFile(dest) as z:
+                        assert not z.testzip()
+                        root=ET.fromstring(z.read("Contents/section0.xml"))
+                    text="".join(root.itertext())
+                    print(name,text[:150])
+                    assert all(s in text for s in (line,"정원 48명","장소 미정","315만원 협의 전"))
+                    return [(p.get("paraPrIDRef"),[r.get("charPrIDRef") for r in p.findall("{*}run")]) for p in root.findall(".//{*}p")]
+                ask("별뜰 주민교육 계획을 한글 보고서로 작성해줘. 제목과 본문 3줄만. 4월 6일 교육 2회, 정원 48명, 장소 미정, 예산 315만원 협의 전.",
+                    "## 별뜰 주민교육 계획\n\n"+original+"\n\n정원 48명, 장소 미정\n\n예산 315만원 협의 전")
+                b.locator(".doc-card,.to-document").first.click()
+                expect(b.locator(".doc-selection strong")).to_contain_text("편집 중",timeout=20000)
+                base=export_doc("before",original)
+                ask("지금 열린 문서에서 4월 6일을 4월 9일로 바꿔줘. 날짜만 수정해.",updated)
+                expect(b.locator(".edit-compare.after p")).to_have_text(updated,timeout=14000)
+                b.screenshot(path=OUT/"review.png")
+                btn(b,"취소").click()
+                assert export_doc("cancel",original)==base
+                btn(b,"수정안 다시 보기").click()
+                btn(b,"문서에 반영").click()
+                expect(b.locator("article").last).to_contain_text("문서에 반영했습니다")
+                assert export_doc("approved",updated)==base
+                btn(b.locator("article").last,"실행 취소").click()
+                expect(b.locator("article").last).to_contain_text("실행 취소됨")
+                assert export_doc("undo",original)==base
+                btn(b,"다시 실행").click()
+                expect(b.locator("article").last).to_contain_text("다시 적용됨")
+                btn(b,"저장").click()
+                dialog=b.get_by_role("dialog",name="문서 저장",exact=True)
+                dialog.get_by_label("파일명").fill("별뜰")
+                btn(dialog,"저장").click()
+                status=b.locator(".editor-status")
+                expect(status).to_contain_text("v1 저장됨",timeout=15000)
+                def reopen(version):
+                    btn(b,"문서 닫기").click()
+                    btn(b,"업무공간").click()
+                    if version=="v1":
+                        btn(b,"별뜰.hwpx").press("Enter")
+                    else:
+                        b.get_by_role("searchbox",name="파일명 또는 본문 검색").fill("별뜰")
+                        btn(b,"별뜰.hwpx").click()
+                    expect(status).to_contain_text(version+" 저장됨",timeout=20000)
+                reopen("v1")
+                assert export_doc("reopen",updated)==base
+                ask("현재 문서에서 4월 9일을 4월 10일로 바꿔줘. 날짜만 수정해.",updated.replace("9일","10일"))
+                btn(b,"문서에 반영").click(timeout=13000)
+                expect(btn(b,"저장")).to_be_enabled()
+                b.route("**/onedit/save",lambda route:route.fulfill(status=503,json={"detail":"editor_index_failed"}),times=1)
+                btn(b,"저장").click()
+                expect(btn(b,"다시 저장")).to_be_enabled()
+                assert export_doc("failed-save","4월 10일 교육 2회")==base
+                btn(b,"다시 저장").click()
+                expect(status).to_contain_text("v2 저장됨",timeout=15000)
+                btn(b,"저장 옵션").click()
+                btn(b,"사본으로 저장").click()
+                copy=b.get_by_role("dialog",name="사본으로 저장")
+                copy.get_by_label("파일명").fill("별뜰 복사")
+                btn(copy,"사본으로 저장").click()
+                expect(status).to_contain_text("v1 저장됨",timeout=15000)
+                reopen("v2")
+                export_doc("original-v2","4월 10일 교육 2회")
+                print("document approval, cancel, undo, reopen, retry and copy passed")
+                import asyncio
+                attempted=threading.Event()
+                release=threading.Event()
+                def delayed(stream):
+                    async def gate(*args,**kwargs):
+                        attempted.set()
+                        for _ in range(180):
+                            if release.is_set():
+                                break
+                            await asyncio.sleep(.1)
+                        async for event in stream(*args,**kwargs):
+                            yield event
+                    return gate
+                for model in site.recorders:
+                    model.stream=delayed(model.stream)
+                ask("4월 10일을 4월 11일로 바꿔줘. 날짜만 수정해.","4월 11일 교육 2회")
+                for _ in range(100):
+                    if attempted.is_set():
+                        break
+                    b.wait_for_timeout(80)
+                assert attempted.is_set()
+                personal=b.frame_locator('iframe[title="온편집"]')
+                title(b,personal)
+                b.keyboard.type("Manual",delay=40)
+                release.set()
+                expect(b.locator("article").last).to_contain_text("문서에 반영되지 않았습니다",timeout=12000)
+                expect(b.locator(".edit-compare")).to_have_count(0)
+                export_doc("stale","4월 10일 교육 2회")
+                print("manual change while waiting blocked old edit")
+                return
+            if "--press-check" in sys.argv:
+                from tests.galpi.test_application import action
+                import xml.etree.ElementTree as ET
+                # Deliberately use the same automatic lookup for both deliverables.
+                msg=b.get_by_label("메시지",exact=True)
+                for kind,question in (("notice","주민에게 배포할 안내문을 작성해 줘."),
+                                      ("press","언론 배포용 보도자료를 작성해 줘.")):
+                    for recorder in site.recorders:
+                        recorder.replies=[action("writing_method",kind,method="press-release",scope="document"),
+                                          (OUT/"sample.md").read_text() if (OUT/"sample.md").exists() else
+                                          "## 도서관 이용 안내\n\n정원은 40명이며 신청일은 미정입니다.\n\n문의: 문화과"]
+                    msg.fill(question)
+                    msg.press("Enter")
+                    card=b.locator(".doc-card").last
+                    expect(card).to_be_enabled(timeout=15000)
+                    expect(b.locator("article .applied-writing").last).to_contain_text("보도자료")
+                    card.click()
+                    expect(b.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다",timeout=30000)
+                    with b.expect_download() as dl:
+                        btn(b,"한글 파일 받기").click()
+                    out=OUT/(kind+".hwpx")
+                    dl.value.save_as(out)
+                    with zipfile.ZipFile(out) as archive:
+                        assert archive.testzip() is None
+                        root=ET.fromstring(archive.read("Contents/section0.xml"))
+                        tables=len(root.findall(".//{*}tbl"))
+                        body="".join(root.itertext())
+                        print(kind,tables,len(body))
+                        assert "40명" in body and ("보도시점" in body)==(kind=="press")
+                        assert (tables>0)==(kind=="press")
+                    if kind=="notice":
+                        btn(b,"문서 닫기").click()
+                        expect(b.locator(".onedit-pane:visible")).to_have_count(0)
+                        b.locator("#chat-sidebar .new-chat").click()
+                return
+            if "--page-review" in sys.argv:
+                msg=b.get_by_label("메시지",exact=True)
+                msg.fill("한 쪽 보고서의 표를 유지해 줘")
+                msg.press("Enter")
+                b.locator(".to-document,.doc-card").first.click(timeout=16000)
+                reduce_page=b.get_by_role("button", name="한 쪽으로 줄이기")
+                expect(reduce_page).to_be_visible(timeout=18000)
+                print("layout",reduce_page.inner_text())
+                msg.fill("제목 유지")
+                reduce_page.click()
+                expect(msg).to_have_value("제목 유지\n직전 보고서를 한 쪽 분량으로 줄여 줘. 표와 수치, 미확정 조건, 핵심 결론을 유지하고 중복된 설명부터 정리해 줘.")
+                b.screenshot(path=OUT/"page-review.png")
+                print("page review draft passed")
+                return
+            if "--picker" in sys.argv:
+                draft=b.locator("textarea:visible").first
+                draft.fill("작성 중인 질문")
+                btn(b,"첨부").click()
+                btn(b,"한글 문서 열기").click()
+                picker=b.get_by_role("dialog",name="불러오기",exact=True)
+                for label in ("이 기기에서","업무공간에서"):
+                    expect(picker.get_by_text(label,exact=True)).to_be_visible()
+                btn(picker,"닫기").click()
+                expect(draft).to_have_value("작성 중인 질문")
+                draft.fill("")
+                print("open picker preserved draft")
             if mobile_entry:
                 btn(b,"대화 목록").click()
             btn(b,"새 한글 문서").click()
@@ -575,7 +747,6 @@ def run(kit, host, code, site, browser):
                     with b.expect_download() as dl:
                         btn(b,"업무공간").click()
                         btn(b,"원본 다운로드 · 편집창공유.hwpx v1").click()
-                    import zipfile
                     with zipfile.ZipFile(dl.value.path()) as saved:
                         xml=saved.read("Contents/section0.xml")
                         assert b"OwnerDraft" in xml and b"PrivateOnly" not in xml
@@ -590,6 +761,18 @@ def run(kit, host, code, site, browser):
                 find(b,g,"OwnerDraft")
                 b.screenshot(path=OUT/"handoff.png")
                 print("same saved file handoff passed")
+                print("join ms", b.evaluate("""performance.getEntriesByType('measure')
+                    .filter(e=>e.name.startsWith('공동편집 · ')).map(e=>[e.name, Math.round(e.duration)])"""))
+                if "--rejoin" in sys.argv:
+                    for attempt in range(10):
+                        btn(b,"문서 닫기").click()
+                        expect(btn(b,"공동편집")).to_be_enabled()
+                        started=time.monotonic()
+                        g=enter(b)
+                        print("rejoin",attempt+1,round(1000*(time.monotonic()-started)),
+                              b.evaluate("""performance.getEntriesByType('measure')
+                                .filter(e=>e.name.startsWith('공동편집 · ')).slice(-5).map(e=>Math.round(e.duration))"""))
+                        find(b,g,"OwnerDraft")
                 if "--menu" in sys.argv:
                     title(b,g)
                     b.keyboard.type("Shared",delay=45)
@@ -600,7 +783,7 @@ def run(kit, host, code, site, browser):
                         b.set_viewport_size({"width":390,"height":844})
                         dialog=b.get_by_role("dialog",name="불러오기",exact=True)
                         def open_button():
-                            if kit_version in ("2.0.9","2.0.10"):
+                            if kit_version in ("2.0.9","2.0.10","2.0.17"):
                                 b.frame_locator(".onedit-pane:not(.tucked) iframe").locator("#host-open-button").click(timeout=7000)
                             else:
                                 btn(b,"불러오기").click()
@@ -803,12 +986,212 @@ def run(kit, host, code, site, browser):
             a.screenshot(path=OUT / "joint-error.png")
             print(a.locator("body").inner_text()[-440:])
             raise
+    if "--memo-live" in sys.argv or "--memo-personal" in sys.argv:
+        from galpi_panel_browser import enter
+        from galpi.document_memos import project
+        original = KIT.parent / "input/memo-source.hwpx"
+        assert hashlib.sha256(original.read_bytes()).hexdigest()=="6b19b590ba6fe06ae489d06d74de76be5fcdc8cadbff0e1b169c0eecd5d89211"
+        shared = "--memo-live" in sys.argv
+        stage="shared" if shared else "personal"
+        stale=shared and "--stale-memo" in sys.argv
+        if stale:
+            stage+="-stale"
+        nested="--nested" in sys.argv
+        if nested:
+            stage+="-nested"
+            original=KIT.parent / "input/native-nested3.hwpx"
+            assert hashlib.sha256(original.read_bytes()).hexdigest()=="d4836412261b192faec7932914c2609f5e8da514730d9f3315a5e47e3364e187"
+        def source_memos(dest):
+            data=dest.read_bytes()
+            with zipfile.ZipFile(dest) as z:
+                assert not z.testzip()
+            return [(m["text"],m["target"]["text"]) for m in project("doc",dict(id="qa",number=1,hash=hashlib.sha256(data).hexdigest()),data)["items"]]
+        def pick(p,quote):
+            btn(p,"메모로 수정").click(timeout=12000)
+            card=p.locator(".memo-choice").filter(has_text="NOTEFIRST")
+            expect(card).to_contain_text(quote)
+            card.click()
+            expect(p.locator(".doc-selection p")).to_contain_text(quote,timeout=8000)
+            expect(p.locator(".doc-selection")).to_contain_text("NOTEFIRST")
+        try:
+            a.bring_to_front()
+            if shared:
+                a.get_by_label("팀 파일 선택").set_input_files(original)
+                expect(btn(a,"공동편집")).to_be_visible()
+                b.reload()
+                btn(b,"공유 초대 1건 보기").click()
+                btn(b,"수락").click()
+                expect(btn(b,"공동편집")).to_be_visible()
+                frame=enter(a)
+                peer=enter(b)
+                a.bring_to_front()
+            else:
+                btn(a.get_by_role("dialog"),"업무공간").click()
+                a.get_by_label("업무공간 파일 첨부",exact=True).set_input_files(original)
+                btn(a,original.name).click()
+                frame=a.frame_locator('iframe[title="온편집"]')
+            expect(frame.locator("#review-memos")).to_be_visible(timeout=16000)
+            frame.locator("#review-memos").click()
+            item=frame.locator("dialog[open] section").filter(has_text="NOTEFIRST")
+            btn(item,"수정·삭제").click()
+            item.locator("textarea").fill("NOTEFIRST revised")
+            btn(item,"수정 적용").click()
+            expect(item).not_to_be_visible()
+            if shared:
+                expect(a.locator(".shared-pane .editor-status")).to_contain_text("동기화됨")
+            if not nested:
+                if "--memo-narrow" in sys.argv:
+                    stage+="-narrow"
+                    a.set_viewport_size({"width":390,"height":844})
+                    a.screenshot(path=OUT/(stage+"-toolbar.png"))
+                pick(a,"KEEPWORD")
+                print(stage,"memo selected")
+                for model in site.recorders:
+                    model.replies=["NEXTWORD"]
+                a.get_by_label("메시지",exact=True).press("Enter")
+                approval=btn(a,"적용" if shared else "문서에 반영")
+                expect(approval).to_be_visible(timeout=14000)
+                assert "NEXTWORD" in a.get_by_role("dialog").inner_text()
+                recorded=json.dumps([r.inputs for r in site.recorders],ensure_ascii=False)
+                assert "NOTEFIRST revised" in recorded and "NOTESECOND" not in recorded
+                a.screenshot(path=OUT/(stage+"-preview.png"))
+                if stale:
+                    b.bring_to_front()
+                    peer.locator("#review-memos").click()
+                    other=peer.locator("dialog[open] section").filter(has_text="NOTESECOND")
+                    btn(other,"수정·삭제").click()
+                    other.locator("textarea").fill("NOTESECOND by peer")
+                    btn(other,"수정 적용").click()
+                    a.bring_to_front()
+                    expect(approval).to_be_disabled(timeout=12000)
+                    expect(a.get_by_role("dialog")).to_contain_text("다시 선택")
+                    a.screenshot(path=OUT/(stage+"-blocked.png"))
+                    btn(a.get_by_role("dialog"),"취소").click()
+                    frame.locator("#review-memos").click()
+                    dialog=frame.locator("dialog[open]")
+                    expect(dialog).to_contain_text("NOTESECOND by peer")
+                    expect(dialog).to_contain_text("KEEPWORD")
+                    expect(dialog).not_to_contain_text("NEXTWORD")
+                    print("stale proposal blocked, cancellation preserved quote and peer memo")
+                    return
+                approval.click()
+                if shared:
+                    expect(a.locator(".shared-pane .editor-status")).to_contain_text("공동 문서에 반영됨",timeout=15000)
+                    b.bring_to_front()
+                    peer.locator("#review-memos").click()
+                    expect(peer.locator("dialog[open]")).to_contain_text("NEXTWORD")
+                    b.keyboard.press("Escape")
+                    a.bring_to_front()
+                else:
+                    expect(a.locator("article").last).to_contain_text("문서에 반영했습니다")
+            if shared:
+                btn(a,"버전 저장").click()
+                expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨",timeout=15000)
+                btn(b,"문서 닫기").click()
+                btn(a,"문서 닫기").click()
+                with a.expect_download() as dl:
+                    btn(a,original.name+" 저장본 다운로드").click()
+            else:
+                btn(a,"저장").click()
+                expect(a.locator(".editor-status")).to_contain_text("v2 저장됨",timeout=15000)
+                btn(a,"문서 닫기").click()
+                if "--memo-narrow" in sys.argv:
+                    btn(a,"대화 목록").click()
+                btn(a,"업무공간").click()
+                btn(a,original.name).click()
+                expect(a.locator(".editor-status")).to_contain_text("v2 저장됨",timeout=15000)
+                with a.expect_download() as dl:
+                    btn(a,"한글 파일 받기").click()
+            dest=OUT/(stage+"-v2.hwpx")
+            dl.value.save_as(dest)
+            if shared:
+                frame=enter(a)
+            if nested:
+                assert source_memos(dest)==[("NOTEFIRST revised","KEEPWORD")]
+                frame.locator("#review-memos").click()
+                expect(frame.locator("dialog[open]")).to_contain_text("NOTEFIRST revised")
+                a.screenshot(path=OUT/(stage+"-reopened.png"))
+                print(stage,"nested memo, v2, preserved quote and reopen passed")
+                return
+            assert source_memos(dest)==[("NOTEFIRST revised","NEXTWORD"),("NOTESECOND","ABCD EFGH")]
+            pick(a,"NEXTWORD")
+            a.screenshot(path=OUT/(stage+"-reopened.png"))
+            print(stage,"memo selection, approval, v2, preserved memo and reopen passed")
+        except Exception:
+            print(a.locator("body").inner_text()[-550:])
+            a.screenshot(path=OUT/(stage+"-error.png"))
+            raise
+        return
+    if "--review-flow" in sys.argv:
+        a.bring_to_front()
+        def upload_revision(i):
+            a.get_by_label("팀 파일 선택" if i==1 else "새 버전 파일",exact=True).set_input_files(
+                dict(name="검토.txt",mimeType="text/plain",buffer=f"검토 {i}".encode()))
+            if i==1:
+                a.get_by_text("검토.txt",exact=True).click()
+            expect(a.locator(".team-history summary")).to_have_text(f"버전 기록 {i}개",timeout=12000)
+        for i in range(1,11):
+            upload_revision(i)
+            if i not in (2,10):
+                continue
+            expect(a.locator(".team-version").first).not_to_be_visible()
+            field=a.get_by_label("검토 의견",exact=True)
+            expect(field).to_be_visible()
+            versions=a.get_by_label("의견 대상 버전",exact=True)
+            versions.select_option(label="v1")
+            expect(a.get_by_text("v1에 의견 남기기",exact=False)).to_be_visible()
+            field.fill(f"확인 요청 {i}")
+            btn(a,"등록").click()
+            expect(a.get_by_text(f"확인 요청 {i}",exact=True)).to_be_visible()
+            a.get_by_text("검토.txt",exact=True).click()
+            btn(a,"미해결 의견 1개" if i==2 else "미해결 의견 2개").click()
+            expect(a.locator(".team-comment:focus")).to_have_count(1)
+            a.screenshot(path=OUT/f"notes-{i}.png")
+            print("review before history",i)
+        a.locator(".team-history summary").click()
+        expect(btn(a,"v1 새 버전으로 복원")).to_be_visible()
+        btn(a,"v10 확정본 지정").click()
+        expect(btn(a,"v10 확정 해제")).to_be_visible()
+        btn(a,"v1 새 버전으로 복원").click()
+        expect(a.locator(".team-history summary")).to_have_text("버전 기록 11개")
+        print("confirm and restore passed")
+        from tests.galpi.test_review import doc as memo_doc, memo, run as fragment
+        def memo_upload(i):
+            a.get_by_label("팀 파일 선택" if i==1 else "새 버전 파일",exact=True).set_input_files(
+                dict(name="의견.hwpx",mimeType="application/octet-stream",
+                     buffer=memo_doc(fragment(f"계획 {i}")+memo(fragment("일정 확인"))+
+                                     fragment("4월 6일")+'<run><ctrl><fieldEnd beginIDRef="77"/></ctrl></run>')))
+            if i==1:
+                a.get_by_text("의견.hwpx",exact=True).click()
+            expect(a.locator(".team-history summary")).to_have_text(f"버전 기록 {i}개",timeout=12000)
+        memo_upload(1)
+        section=a.locator(".team-memos")
+        section.locator("summary").click()
+        expect(section.get_by_text("일정 확인",exact=True)).to_be_visible()
+        expect(section.locator("blockquote")).to_have_text("4월 6일")
+        section.get_by_label("메모 1 답글").fill("일정은 유지합니다")
+        btn(section,"답글 등록").click()
+        expect(section.locator(".memo-event")).to_contain_text("일정은 유지합니다")
+        btn(section,"해결").click()
+        expect(btn(section,"다시 열기")).to_be_visible()
+        memo_upload(2)
+        versions=section.get_by_label("메모를 볼 저장본")
+        expect(section.locator("summary")).to_contain_text("v2 미해결 1개")
+        expect(section.locator(".memo-event")).to_have_count(0)
+        versions.select_option(label="v1")
+        expect(section.locator(".memo-event")).to_have_count(2)
+        btn(section,"다시 열기").click()
+        expect(section.locator("summary")).to_contain_text("v1 미해결 1개")
+        section.scroll_into_view_if_needed()
+        a.screenshot(path=OUT / "memo-review.png")
+        print("memo reply, resolve, separate v2, reopen v1 passed")
+        return
     a.get_by_label("팀 파일 선택").set_input_files(str(kit / "공동작성.hwpx"))
     expect(a.get_by_text("공동작성.hwpx", exact=True)).to_be_visible()
     a.get_by_text("공동작성.hwpx", exact=True).click()
+    a.locator(".team-history summary").click()
     expect(btn(a, "v1 본문 보기")).to_be_visible()
-    btn(a, "공동작성.hwpx 저장본 다운로드").press("Tab")
-    expect(btn(a, "새 버전 올리기")).to_be_focused()
+    expect(btn(a, "새 버전 올리기")).to_be_visible()
     a.get_by_text("공동작성.hwpx", exact=True).click()
     print("created + invited + file")
     b.bring_to_front()
@@ -929,6 +1312,10 @@ def run(kit, host, code, site, browser):
     expect(btn(a, "버전 저장")).to_have_count(0)
     a.get_by_text("공동작성.hwpx", exact=True).click()
     expect(a.get_by_text("추진일정을 확인해 주세요.", exact=True)).to_be_visible()
+    history = a.locator(".team-history")
+    expect(history.locator("summary")).to_be_visible()
+    if not history.evaluate("el => el.open"):
+        history.locator("summary").click()
     btn(a, "v2 확정본 지정").click()
     expect(a.get_by_text("저장본 v3 · 확정 v2", exact=False)).to_be_visible()
     a.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)

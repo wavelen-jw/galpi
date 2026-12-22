@@ -249,11 +249,11 @@ def _number(path):
     return int(match.group(1))
 
 
-def _office(data, ext, blocks):
+def _office(data, ext, blocks, *, review=None):
     if not _OFFICE_SLOTS.acquire(blocking=False):
         raise ExtractionBusy('office_extraction_busy')
     try:
-        _office_content(data, ext, blocks)
+        _office_content(data, ext, blocks, review=review)
     finally:
         _OFFICE_SLOTS.release()
 
@@ -298,7 +298,7 @@ def valid_empty_hwpx(data):
         return False
 
 
-def _office_content(data, ext, blocks):
+def _office_content(data, ext, blocks, *, review=None):
     budget = _XmlBudget()
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         infos = z.infolist()
@@ -391,6 +391,8 @@ def _office_content(data, ext, blocks):
                     return
                 if ext == 'hwpx' and tag == 'fieldBegin' and node.get('type') == 'MEMO':
                     memo_number += 1
+                    if review is not None:
+                        review.field(memo_number, node, locator)
                     number, paragraph_no = memo_number, 0
                     # Parameters may contain private authors or other metadata.
                     # Neither the closing field nor subsequent body runs are a comment.
@@ -511,7 +513,11 @@ def _office_content(data, ext, blocks):
                     walk(c, locator + '/' + str(k), note)
 
         for n in sections:
-            walk(_xml(z, n, budget), n)
+            root = _xml(z, n, budget)
+            if review is not None:
+                review.section(root)
+            walk(root, n)
+            del root
         blocks.no_underline = all_clear and bool(clear) and not blocks.mark_count
         if ext == 'hwpx' and 'Preview/PrvText.txt' in names:
             if z.getinfo('Preview/PrvText.txt').file_size > MAX_XML:

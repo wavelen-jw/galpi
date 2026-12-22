@@ -256,3 +256,34 @@ def test_two_independent_corrections_to_same_source(store):
         items, refs = _chosen(db,"reader",choices,{"original"})
         assert {m["id"] for m in items} == {"n0","n1"} == refs["original"]
         assert _chosen(db,"other",choices,{"original"})[0] == []
+
+
+def test_unapproved_repeated_answers_are_not_independent_sources(browsers, site):
+    c = browsers()
+    register(c)
+    luna, solar = site.models
+    question = "숲길학교 자료에서 규모는 미정이야. 한 줄로 요약해."
+    for _ in range(3):
+        solar.replies = ["숲길학교는 해변 행사 7282를 준비 중입니다."]
+        say(c, _thread(c, SOLAR), "solar", question)
+    say(c, _thread(c, LUNA), "luna", question)
+    assert "7282" not in str(luna.inputs[-1])
+    say(c, _thread(c, LUNA), "luna", "숲길학교 규모를 한 줄로 답변해.")
+    assert "7282" not in str(luna.inputs[-1])
+    say(c, _thread(c, LUNA), "luna", "지난번 숲길학교 답변을 다시 써줘")
+    assert "7282" in str(luna.inputs[-1])
+
+
+def test_chat_scope_keeps_this_lineage_only(browsers, site):
+    c = browsers()
+    register(c)
+    luna, solar = site.models
+    upload(c, SOLAR, "숲길학교 예산 9274", "not-here.txt")
+    solar.replies = ["숲길학교 예산은 9274"]
+    say(c, _thread(c, SOLAR), "solar", "숲길학교 예산 9274")
+    path = _thread(c, LUNA)
+    say(c, path, "luna", "이 대화에서만 숲길학교 예산은 1294로 해.")
+    say(c, path, "luna", "이 대화에서만 앞선 예산을 요약해.")
+    for packet in luna.inputs:
+        assert "1294" in str(packet)
+        assert "9274" not in str(packet) and "not-here.txt" not in str(packet)

@@ -735,3 +735,6 @@ article+article { margin-top:42px; }
   .space-row[data-placement=after]::before {inset:0 -3px 0 auto;width:2px;height:auto}
   .file-actions button {min-height:40px;padding-inline:8px}
 }
+.file-title-open {display:block;max-width:100%;padding:0;text-align:left;color:inherit}
+.file-title-open:is(:hover,:focus-visible) {color:var(--brand);text-decoration:underline}
+.team-history > summary {cursor:pointer;font-weight:600;padding:10px 0}

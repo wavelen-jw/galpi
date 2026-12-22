@@ -1,3 +1,5 @@
+import {MemoPicker} from "./MemoPicker";
+import {memoOptions,selectMemo,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
 import * as sdk from "onedit-live-sdk";
 import {useHostSave} from "./useHostSave";
@@ -100,6 +102,8 @@ export class SharedEditor {
   selectionHint=false;
   canEdit=false;
   rich=false;
+  memoEnabled=false;
+  get memoClient(){return this.memoEnabled&&this.canEdit?this.client:undefined;}
   hostOpen=false;
   get printAllowed(){return !!(this.target.hostOpen&&this.target.allowPrint&&!this.target.downgraded);}
   canSave=false;
@@ -154,7 +158,7 @@ export class SharedEditor {
   private matches(pin:Pin,state:State){
     const original=pin.snapshot.binding;
     // The live engine revalidates the original paragraph range. Only the revision may move.
-    return same(original,this.rich?{...state.binding,mutationRevision:original.mutationRevision}:state.binding);
+    return same(original,this.rich&&!pin.memo?{...state.binding,mutationRevision:original.mutationRevision}:state.binding);
   }
   private update(state:State & {live?:Live}){
     if(this.closing||this.ended)return;
@@ -216,6 +220,7 @@ export class SharedEditor {
       this.advance("편집기 연결 중");
       const {client}=await sdk.OneditHostClient.connect(frame,origin,{
         ...(this.printAllowed&&info.role==="editor"?{print:true}:{}),
+        ...memoOptions(),
         ...(this.target.liveSync?{liveSync:true}:{}),
         sessionProof,sessionId:this.sessionId,permissions:info.role==="editor"?["read","edit"]:["read"]
       });
@@ -224,6 +229,7 @@ export class SharedEditor {
       const caps:Capabilities=await client.request("getCapabilities",{});
       if(!caps.notes.includes("live-embed-v1")||!caps.notes.includes("live-"+info.role+"-v1")||
          !caps.methods.includes("getState"))throw Error("이 편집기는 공동 작업을 지원하지 않습니다.");
+      this.memoEnabled=supportsMemos(caps);
       this.hostOpen=!!this.target.hostOpen&&caps.notes.includes("host-open-request-v1");
       this.rich=!!this.target.rich && caps.notes.includes("live-rich-selection-v1") && caps.notes.includes("live-paragraph-rebase-v1");
       this.canEdit=phase>=2 && (!this.target.rich||this.rich) && info.role==="editor" && caps.notes.includes("live-selection-v1")
@@ -395,11 +401,12 @@ export class SharedEditor {
     if(change)await this.client.request("discardProposal",{proposalId:change.proposal.proposalId},{binding}).catch(()=>{});
     await this.client.request("releaseSnapshot",{snapshotId},{binding}).catch(()=>{});
   }
-  async capture(focus:()=>void){
+  async capture(focus:(memo?:boolean)=>void,memo?:MemoChoice){
     const client=this.client;
     if(!this.canEdit||!client||!this.ready||this.unknown||this.previousOperation)return;
     await this.job(async()=>{
       if(this.pin)await this.clear();
+      const selected=memo?await selectMemo(client,memo):undefined;
       const state=await client.request("getState",{});
       this.update(state);
       if(!this.ready || state.composition)throw Error("입력과 동기화가 끝난 뒤 다시 선택해 주세요.");
@@ -409,9 +416,11 @@ export class SharedEditor {
       try{
         const read=await client.request("readSelection",{snapshotId:snapshot.snapshotId,context:{before:80,after:80}},{binding:snapshot.binding});
         if(this.closing || !this.ready || (!this.rich&&head!==this.live?.head) || !read.text)throw Error("공동 문서의 최신 원문을 다시 선택하세요.");
+        if(memo&&(selected!==snapshot.selectionRevision||read.text!==memo.entry.quote||!same(snapshot.binding,memo.binding)||head!==this.live?.head))
+          throw Error(staleMessage);
         checkText(read.text,this.rich);
-        this.pin={mode:"edit",snapshot,read};this.head=head;
-        focus();
+        this.pin={mode:"edit",snapshot,read,memo:memo?.entry.text};this.head=head;
+        focus(!!memo);
       }catch(e){
         await client.request("releaseSnapshot",{snapshotId:snapshot.snapshotId},{binding:snapshot.binding}).catch(()=>{});
         throw e;
@@ -545,7 +554,7 @@ export class SharedEditor {
 }
 
 export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry,openFile}:{
-  editor:SharedEditor;openFile?:()=>void;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:()=>void;leave:()=>void;retry:()=>void;
+  editor:SharedEditor;openFile?:()=>void;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:(memo?:boolean)=>void;leave:()=>void;retry:()=>void;
 }){
   const [attempt,setAttempt]=useState(0);
   const status=e.live?labels[e.live.status]:e.stage;
@@ -615,6 +624,8 @@ export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry
           {e.canFinalize&&<button onClick={()=>void e.settle(true)} disabled={locked}>미반영 요청 취소</button>}</>:
         e.canEdit&&<button className="use-selection" onPointerDown={ev=>ev.preventDefault()}
            onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}>질문·수정</button>)}
+        {visible&&!e.ended&&e.memoClient&&!e.pin&&!e.previousOperation&&!e.unknown&&
+          <MemoPicker client={e.memoClient} disabled={locked||!e.ready} pick={m=>void e.capture(focus,m)}/>}
         {!e.ended&&!e.hostOpen&&openFile&&<button className="icon-btn" title="불러오기" aria-label="불러오기" disabled={locked||!e.ready}
           onClick={openFile}><Icon name="folder" size={16}/></button>}
         {!e.ended&&e.canSave&&<button className="primary" disabled={saveDisabled} onClick={save}>버전 저장</button>}
@@ -624,7 +635,8 @@ export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry
         {!e.closing&&(!e.ended||e.backupNeeded)&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox={"allow-scripts allow-same-origin"+(e.target.liveSync?" allow-downloads":"")+(e.printAllowed?" allow-modals":"")}
           referrerPolicy="no-referrer" allow="clipboard-read 'none'; clipboard-write 'none'"
           ref={frame}/>}
-        {(!e.live||(e.ended&&!e.backupNeeded))&&<div className="editor-placeholder"><b>{text}</b>
+        {(!e.live||(e.ended&&!e.backupNeeded))&&<div className="editor-placeholder">
+          {!e.error&&!e.ended&&<progress aria-hidden="true"/>}
           {!e.live&&e.error&&<button className="primary" disabled={locked} onClick={retry}>다시 연결</button>}
           {(e.ended||e.error)&&<button className="secondary" onClick={leave}>공동작업 목록으로 돌아가기</button>}</div>}
       </div>

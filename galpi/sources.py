@@ -27,6 +27,8 @@ def timestamp(value):
 
 class Library(Sources):
     document_only: bool = False
+    conversation_only: bool = False
+    include_drafts: bool = True
     structured_documents = True
     reading: Reading | None = None
     select_passages: Callable | None = None
@@ -456,6 +458,9 @@ class Library(Sources):
                 data = data["passages"]
             group["hits"] = []
             for hit in data:
+                # Explicit conversation lookup and exact reads remain available.
+                if kind == "conversations" and hit.get("role") == "assistant" and not self.include_drafts:
+                    continue
                 size = limits(hit)
                 if size > space or len(group["hits"]) >= _GROUP_HITS:
                     more.append(kind)

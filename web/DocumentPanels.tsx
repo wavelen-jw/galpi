@@ -10,7 +10,7 @@ import { Icon, Modal } from "./ui";
 import { SkillDraft } from "./WritingSkills";
 import { FormReview } from "./FormReview";
 import { PressEditor } from "./PressEditor";
-import { cellsFor, layouts, pressDraft } from "./pressRelease";
+import { cellsFor, layouts, pressDraft, pressLayoutRequested } from "./pressRelease";
 
 declare const __ONEDIT_REPORT__: boolean;
 
@@ -47,9 +47,9 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   const report = __ONEDIT_REPORT__ && turn.receipts?.some(r => r.presentation === REPORT_STYLE || staged || weeklyParts(turn)?.length ||
     (r.documentMode === "compose" && r.writingSkill?.selection === "auto" &&
      r.writingSkill.style === "public-report" && r.writingSkill.delivery !== "revision"));
-  const writing = turn.receipts?.find(r=>r.writingSkill)?.writingSkill;
+  const writing = turn.receipts?.find(r=>r.writingSkill && r.writingSkill.delivery!=="revision")?.writingSkill;
   const methods = turn.receipts?.flatMap(r=>r.writingSkills || (r.writingSkill?.version ? [r.writingSkill] : [])) || [];
-  const press = writing?.key==="press-release" && writing.delivery!=="revision";
+  const press = writing?.key==="press-release" && pressLayoutRequested(turn.question,writing.selection);
   const templates = d.current.filter(f=>methods.some(m=>m.delivery!=="revision" && m.key===f.method));
   function draft() {
     const paper=pressDraft(turn);
@@ -62,20 +62,26 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
     return paper;
   }
   if (!body.trim() && !active && !saved) return null;
-  if(d.lastEdit?.turn===turn.id)return <small role="status">{d.lastEdit.label}</small>;
+  if(d.lastEdit?.turn===turn.id)return d.lastEdit.label==="실행 취소됨" ? <small role="status">실행 취소됨</small> :
+    <><small role="status">{d.lastEdit.label==="다시 적용됨"?"다시 적용됨":"문서에 반영했습니다"}</small><button className="to-document" disabled={disabled} onClick={()=>d.undoEdit(turn.id)}>실행 취소</button></>;
   if(d.reviewing===turn.id&&d.dismissed.has(turn.id))return <small>수정안 검토 중</small>;
   if (d.dismissed.has(turn.id) || turn.receipts?.some(r=>r.operation==="edit_discarded")) return <>
     <small>취소한 수정안 · 미적용</small>
     {d.retry===turn.id ? <button disabled={disabled} onClick={()=>void d.reopen(turn.id)}>수정안 다시 보기</button> :
       <button disabled={disabled} onClick={restore}>요청 복원 후 다시 선택</button>}
   </>;
+  if (turn.receipts?.some(r=>r.documentMode==="working") &&
+      (d.reviewing===turn.id || /수정|교체|정정|바[꿔꾸]|변경|고쳐|고치|추가|삭제|반영/.test(turn.question))) {
+    return <small role="status">{d.reviewing===turn.id?"아직 문서에 반영되지 않았습니다.":
+      d.unapplied===turn.id?"문서에 반영되지 않았습니다. 수정할 부분을 선택해 다시 요청하세요.":"이전 작업본 수정 요청 · 최신 문서에서 확인하세요."}</small>;
+  }
   if (turn.receipts?.some(r=>r.documentMode==="edit")) return <small>선택 영역 수정안 · 반영 여부는 작업본에서 확인</small>;
   if (writing?.kind==="draft") return <SkillDraft key={turn.id} turn={turn} disabled={disabled} download={d.saveMarkdown}
     auth={d.auth} home={d.home} refresh={d.refreshFiles}/>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
   const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
     turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(m=>m.delivery!=="revision");
-  const copies = templates.map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
+  const copies = templates.filter(f=>f.method!=="press-release" || press).map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
     onClick={()=>d.openTemplate(f,turn)}>사본 열기 · {f.name} v{f.version}</button>);
   const format = !active && <>
     {copies.length>1 ? <details className="template-picker">
@@ -131,7 +137,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
         <b>{pending?.name || saved?.name || title(turn)}</b>
         <small>
           {active ? "편집 중인 문서" : pending ? "임시본 이어서 편집" : saved ? "한글 문서 · v" + saved.version :
-            [writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
+            [writing?.key==="press-release" && !press ? "" : writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
         </small>
       </span>
       <Icon name="external" size={17} />
@@ -279,7 +285,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
               </span>
             </div>
             <div className="edit-compare">
-              <h3>수정 전</h3>
+              <strong>{e.name} · 아직 문서에 반영되지 않았습니다.</strong><h3>수정 전</h3>
               <p>{r.proposal.before}</p>
             </div>
             <div className="edit-compare after">
@@ -303,7 +309,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
           취소
         </button>
         <button className="primary" disabled={e.working || blocked} onClick={() => void d.approve()}>
-          {edit ? "선택 부분에 적용" : r.kind === "open" ? (r.plan.recovered?"승인하고 복원":"승인하고 열기") : "승인하고 새 문서 열기"}
+          {edit ? "문서에 반영" : r.kind === "open" ? (r.plan.recovered?"승인하고 복원":"승인하고 열기") : "승인하고 새 문서 열기"}
         </button>
       </div>
     </Modal>

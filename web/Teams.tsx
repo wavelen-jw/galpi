@@ -220,6 +220,15 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
   const [reading,read]=useState(link?.source??"");
   const [detail,info]=useState<History>();
   const [roomState,roomInfo]=useState<{key:string;closed:boolean;recoverable:boolean;reason?:string;expiresAt?:number;recoverUntil?:number}>();
+  const [jumpToNotes,jump]=useState("");
+  useEffect(()=>{
+    if (!jumpToNotes || !detail || current!==jumpToNotes)return;
+    const section=document.getElementById("notes-"+current);
+    const target=section?.querySelector<HTMLElement>("[data-unresolved]")??section;
+    target?.focus();
+    target?.scrollIntoView({block:"center"});
+    jump("");
+  },[detail,current,jumpToNotes]);
   const versionPicker=useRef<HTMLInputElement>(null);
   const [localDrafts]=useState<ReviewDrafts>(()=>new Map());
   const drafts=client.drafts??localDrafts;
@@ -278,6 +287,17 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
     },5000);
     return ()=>{active=false;clearInterval(timer);};
   },[client,url,data,refreshTeam]);
+  // Warm only the editor origin. Admission still requires a ready frame and a click.
+  const liveOrigin=data?.panel?.origin;
+  const [joining,setJoining]=useState("");
+  useEffect(()=>{
+    if(!liveOrigin || !client.openPanel)return;
+    const link=document.createElement("link");
+    link.rel="preconnect";
+    link.href=liveOrigin;
+    document.head.append(link);
+    return ()=>link.remove();
+  },[liveOrigin,client.openPanel]);
   const selected=data?.docs.find(d=>d.id===current);
   useEffect(()=>{
     if(!selected?.opened||!data?.panel?.extended||data.role!=="owner")return;
@@ -334,7 +354,11 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
   function live(doc:FileRow,action:string){
     if(action==="join"&&data?.panel&&client.openPanel){
       const target={team:team.id,doc,...data.panel,allowPrint:canEdit(data.role)};
-      return void run(()=>client.openPanel!(target));
+      return void run(async()=>{
+        setJoining(doc.id);
+        try {await client.openPanel!(target);}
+        finally {setJoining("");}
+      });
     }
     if(action==="recover"&&!confirm("서버에 마지막으로 동기화된 내용을 버전으로 저장하고 만료된 공동편집을 종료할까요? 전송되지 않은 입력은 복구할 수 없습니다."))return;
     if(action==="end"&&!confirm("서버에 반영된 내용을 저장하고 모두의 편집을 종료할까요? 참여자 전원의 편집이 중단됩니다. 각자 전송 중인 입력이 없는지 먼저 확인하세요."))return;
@@ -451,12 +475,16 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
       return <div className="team-card" key={d.id}>
         <div className="team-bar">
           <button className="team-title" aria-expanded={open} onClick={()=>{expand(open?"":d.id);info(undefined);read("");}}>
-            <b>{d.name}</b><small>저장본 v{d.number}{d.confirmed?" · 확정 v"+d.confirmed:""}{state?.closed?" · 공동편집 종료":d.opened?" · 공동편집 중":""} · 미해결 의견 {d.notes}개 <Icon name={open?"up":"down"} size={12}/></small>
+            <b>{d.name}</b><small>저장본 v{d.number}{d.confirmed?" · 확정 v"+d.confirmed:""}{state?.closed?" · 공동편집 종료":d.opened?" · 공동편집 중":""} <Icon name={open?"up":"down"} size={12}/></small>
             {d.status==="failed"&&<small>본문 검색 불가 · 원본 다운로드 가능</small>}
           </button>
+          <button className="team-link" onClick={()=>{
+            if(!open){expand(d.id);info(undefined);read("");}
+            jump(d.id);
+          }}>{/\.hwpx$/i.test(d.name)?"전체 의견 · ":""}미해결 의견 {d.notes}개</button>
           {canJoin&&<div className="team-open-live">
             {!edit&&<small>읽기 전용</small>}
-            <button className="primary" onClick={()=>live(d,"join")}>공동편집{!data.panel&&<Icon name="external" size={14}/>}</button>
+            <button className="primary" onClick={()=>live(d,"join")}>{joining===d.id?"공동편집 여는 중":"공동편집"}{!data.panel&&<Icon name="external" size={14}/>}</button>
           </div>}
           <button className="icon-btn" title="저장본 다운로드" aria-label={d.name+" 저장본 다운로드"} onClick={()=>download(d,d.head)}><Icon name="download"/></button>
         </div>
@@ -472,14 +500,36 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
           {owner&&<button className="secondary" aria-expanded={manage===d.id} onClick={()=>manageDoc(manage===d.id?"":d.id)}>문서 관리 <Icon name="down" size={14}/></button>}
           {owner&&manage===d.id&&<button className="danger" onClick={()=>{manageDoc("");live(d,"end");}}>저장하고 모두의 편집 종료</button>}</div>}
         {open&&detail&&<>
-          {reading&&<SavedText key={reading} client={client} path={path+"/"+reading} download={()=>download(d,reading)} close={()=>{remember(reading);read("");}}/>}
-          <div className="team-bar team-section"><b>버전 기록</b>{edit&&!d.opened&&<>
-            <button className="team-link" onClick={()=>versionPicker.current?.click()}>새 버전 올리기</button>
-            <input hidden type="file" ref={versionPicker} aria-label="새 버전 파일" onChange={e=>{upload(Array.from(e.target.files??[]),d);e.target.value="";}}/></>}</div>
+          <section id={"notes-"+d.id} tabIndex={-1}>
+          {/\.hwpx$/i.test(d.name)&&<DocumentMemos key={team.grantId+"/"+d.id} client={client} history={detail}
+            initial={reading||detail.head} path={path} role={data.role} revision={revision} refresh={refreshTeam}/>}
+          <b className="team-section">전체 의견</b>
           {detail.notes.some(n=>!n.done)&&<small>미해결 의견 · {Array.from(detail.notes.reduce((counts,n)=>{
             if(!n.done)counts.set(n.number,(counts.get(n.number)??0)+1);
             return counts;
           },new Map<number,number>()),([v,count])=>"v"+v+" "+count+"개").join(" · ")}</small>}
+          {data.role!=="view"&&<form className="team-bar" onSubmit={e=>{e.preventDefault();void run(async()=>{
+            await request(client,path+"/notes","POST",{source:commentBase,body:draft});remember(commentBase,"");
+          });}}>
+            <small style={{flexBasis:"100%"}}>현재 저장본 v{d.number} · v{detail.versions.find(v=>v.source===commentBase)?.number}에 의견 남기기</small>
+            <select aria-label="의견 대상 버전" value={commentBase} onChange={e=>{remember(e.target.value);read("");}}>
+              {detail.versions.map(v=><option key={v.source} value={v.source}>v{v.number}{v.source===detail.final?" 확정":""}</option>)}
+            </select>
+            <input value={draft} onChange={e=>remember(commentBase,e.target.value)} required maxLength={4000} aria-label="검토 의견" placeholder="의견 남기기"/>
+            <button className="secondary" disabled={!draft.trim()||!detail.versions.some(v=>v.source===commentBase)}>등록</button>
+          </form>}
+          {detail.notes.map((n,i)=><div className="team-comment" tabIndex={-1} data-unresolved={!n.done||undefined} key={n.id}>
+            <div className="team-bar"><span>{n.author} · v{n.number} {n.done?" · 해결됨":""}</span>
+              {edit&&<button className="team-link" aria-label={`v${n.number} 의견 ${i+1} ${n.done?"다시 열기":"해결"}`} onClick={()=>void run(async()=>{await request(client,path+"/notes/"+n.id+"?done="+(!n.done),"PUT");})}>{n.done?"다시 열기":"해결"}</button>}</div>
+            <div>{n.body}</div>
+          </div>)}
+          </section>
+          {reading&&<SavedText key={reading} client={client} path={path+"/"+reading} download={()=>download(d,reading)} close={()=>{remember(reading);read("");}}/>}
+          <div className="team-bar team-section">{edit&&!d.opened&&<>
+            <button className="team-link" onClick={()=>versionPicker.current?.click()}>새 버전 올리기</button>
+            <input hidden type="file" ref={versionPicker} aria-label="새 버전 파일" onChange={e=>{upload(Array.from(e.target.files??[]),d);e.target.value="";}}/></>}</div>
+          <details className="team-history">
+            <summary>버전 기록 {detail.versions.length}개</summary>
           {detail.versions.map(v=><div key={v.source} className="team-bar team-version">
             <span>v{v.number}{v.source===detail.final?" · 확정":""} · {v.author}<small>{localTime(v.created*1000)}</small></span>
             <button aria-label={`v${v.number} 본문 보기`} onClick={()=>chooseVersion(v.source)}>본문 보기</button>
@@ -497,22 +547,7 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
               }}>{label}</button>;
             })}
           </div>)}
-          <b className="team-section">검토 의견</b>
-          {detail.notes.map((n,i)=><div className="team-comment" key={n.id}>
-            <div className="team-bar"><span>{n.author} · v{n.number} {n.done?" · 해결됨":""}</span>
-              {edit&&<button className="team-link" aria-label={`v${n.number} 의견 ${i+1} ${n.done?"다시 열기":"해결"}`} onClick={()=>void run(async()=>{await request(client,path+"/notes/"+n.id+"?done="+(!n.done),"PUT");})}>{n.done?"다시 열기":"해결"}</button>}</div>
-            <div>{n.body}</div>
-          </div>)}
-          {data.role!=="view"&&<form className="team-bar" onSubmit={e=>{e.preventDefault();void run(async()=>{
-            await request(client,path+"/notes","POST",{source:commentBase,body:draft});remember(commentBase,"");
-          });}}>
-            <small style={{flexBasis:"100%"}}>현재 저장본 v{d.number} · 의견 대상 v{detail.versions.find(v=>v.source===commentBase)?.number}</small>
-            <select aria-label="의견 대상 버전" value={commentBase} onChange={e=>chooseVersion(e.target.value)}>
-              {detail.versions.map(v=><option key={v.source} value={v.source}>v{v.number}{v.source===detail.final?" 확정":""}</option>)}
-            </select>
-            <input value={draft} onChange={e=>remember(commentBase,e.target.value)} required maxLength={4000} aria-label="검토 의견" placeholder="의견 남기기"/>
-            <button className="secondary" disabled={!draft.trim()||!detail.versions.some(v=>v.source===commentBase)}>등록</button>
-          </form>}
+          </details>
         </>}
       </div>;
     })}
@@ -522,7 +557,80 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
   </>;
 }
 
-type Excerpt={number:number;blocks:{n:number;loc:string;body:string}[];more:boolean};
+type MemoEvent={action:"reply"|"resolve"|"reopen";author:string;created:number;body:string};
+type MemoPage={number:number;partial:boolean;items:{
+  number:number;parent?:number;text:string;key:string;done:boolean;events:MemoEvent[];
+  author:string|null;created:string|null;target:{text:string;start:number;end:number}|null
+}[]};
+
+function DocumentMemos({client,path,history,role,initial,revision,refresh}:{
+  client:TeamClient;path:string;history:History;role:Role;initial:string;revision:number;refresh:()=>void
+}){
+  const [opened,open]=useState(false);
+  const [selected,select]=useState("");
+  const source=selected||initial;
+  const version=history.versions.find(v=>v.source===source);
+  const url=path+"/"+source+"/memos";
+  const [page,show]=useState<{url:string;data:MemoPage}>();
+  const [error,fail]=useState("");
+  const [busy,lock]=useState(false);
+  const [epoch,reload]=useState(0);
+  const [drafts,write]=useState<Record<string,string>>({});
+  const data=page?.url===url&&page.data.number===version?.number?page.data:undefined;
+  useEffect(()=>{
+    if(!opened)return;
+    let active=true;
+    request(client,url).then((data:MemoPage)=>{if(active)show({url,data});})
+      .catch(e=>{if(active){show(undefined);fail(e.message);}});
+    return ()=>{active=false;};
+  },[client,url,opened,revision,epoch]);
+  async function send(key:string,action:MemoEvent["action"]){
+    if(busy)return;
+    lock(true);fail("");
+    try{
+      await request(client,url+"/"+key,"POST",{action,body:action==="reply"?drafts[key].trim():""});
+      if(action==="reply")write(prev=>({...prev,[key]:""}));
+      reload(n=>n+1);
+    }catch(e){
+      show(undefined);fail(e instanceof Error?e.message:"다시 시도해 주세요.");refresh();
+    }finally{lock(false);}
+  }
+  return <details className="team-section team-memos" onToggle={e=>{open(e.currentTarget.open);if(!e.currentTarget.open)show(undefined);}}>
+    <summary>문서 메모{opened&&data?" · v"+data.number+" 미해결 "+data.items.filter(m=>!m.done).length+"개":""}</summary>
+    {opened&&<>
+      <div className="team-bar">
+        <select aria-label="메모를 볼 저장본" value={source} disabled={busy} onChange={e=>{fail("");select(e.target.value);}}>
+          {history.versions.map(v=><option key={v.source} value={v.source}>v{v.number}{v.source===history.head?" 최신":""}{v.source===history.final?" 확정":""}</option>)}
+        </select>
+        <button className="team-link" disabled={busy} onClick={()=>{fail("");reload(n=>n+1);}}>메모 새로고침</button>
+      </div>
+      <small>한글 파일에서 읽은 메모입니다. 답글과 해결 상태는 이 저장본의 공동작업에만 남습니다.</small>
+      {error?<p role="alert">{error}</p>:!data||!version?<p>메모를 확인하고 있습니다.</p>:<>
+        {data.partial?<p role="status">일부 메모를 확인할 수 없습니다. 원본을 확인하세요.</p>:
+          !data.items.length&&<p>이 저장본에서 읽은 메모가 없습니다.</p>}
+        {data.items.map(m=><div className="team-comment" key={m.key}>
+          <div className="team-bar"><span>메모 {m.number}{m.parent?" · 메모 "+m.parent+"의 답글":""}{m.done?" · 해결됨":""}</span>
+            {(role==="owner"||role==="edit")&&<button className="team-link" disabled={busy}
+              onClick={()=>void send(m.key,m.done?"reopen":"resolve")}>{m.done?"다시 열기":"해결"}</button>}
+          </div>
+          {m.target?<blockquote>{m.target.text}</blockquote>:<small>원문 위치를 확인할 수 없습니다.</small>}
+          {(m.author||m.created)&&<small>파일에 기록된 정보 · {[m.author,m.created].filter(Boolean).join(" · ")}</small>}
+          <div>{m.text}</div>
+          {m.events.map((e,i)=><div className="memo-event" key={i}><small>{e.author} · {localTime(e.created*1000)}
+            {e.action==="resolve"?" · 해결":e.action==="reopen"?" · 다시 열기":""}</small>{e.body}</div>)}
+          {role!=="view"&&!m.done&&<form className="team-bar" onSubmit={e=>{e.preventDefault();void send(m.key,"reply");}}>
+            <input aria-label={"메모 "+m.number+" 답글"} disabled={busy} maxLength={4000}
+              placeholder={"v"+version.number+"에 답글 남기기"} value={drafts[m.key]??""}
+              onChange={e=>write({...drafts,[m.key]:e.target.value})}/>
+            <button className="secondary" disabled={busy||!drafts[m.key]?.trim()}>답글 등록</button>
+          </form>}
+        </div>)}
+      </>}
+    </>}
+  </details>;
+}
+
+type Excerpt={number:number;blocks:{n:number;loc:string;body:string;review?:"unknown"|"separated"}[];more:boolean};
 function SavedText({client,path,download,close}:{client:TeamClient;path:string;download:()=>void;close:()=>void}){
   const [page,show]=useState<Excerpt>();
   const [after,next]=useState([-1]);
@@ -541,6 +649,8 @@ function SavedText({client,path,download,close}:{client:TeamClient;path:string;d
       <button className="team-link" onClick={close}>닫기</button>
     </div>
     {failed?<p role="alert">본문을 열 수 없습니다. 접근 권한을 확인하세요.</p>:page?<>
+      {page.blocks.some(b=>b.review)&&<small>{page.blocks.some(b=>b.review==="unknown")?
+        "본문과 메모를 구분하기 어려운 구간은 생략했습니다. 원본을 확인하세요.":"메모를 제외한 본문입니다. 문서 메모에서 확인하세요."}</small>}
       <div className="team-comment team-text" key={after.length} tabIndex={0}>
         {page.blocks.length?<Body text={page.blocks.map(b=>b.body).join("\n\n")}/>:"추출된 본문이 없습니다. 저장본을 내려받아 확인하세요."}
       </div>

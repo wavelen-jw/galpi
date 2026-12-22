@@ -150,3 +150,27 @@ def test_original_heading_and_content_detected_hwpx(store):
     block, = read(view(store),sid)
     assert "memo" in block["format"]
     assert group(block,"review_comment") == ["노출금지"]
+
+
+def test_saved_memo_targets_are_exact_and_not_guessed():
+    from galpi.document_memos import project
+    from galpi.backend.store import digest
+
+    def extract(section):
+        raw = package(section)
+        return project("doc", dict(id="v", hash=digest(raw), number=1), raw)["items"]
+
+    def para(inner):
+        return "<p>"+inner+"</p>"
+
+    begin = memo(run("확인")).replace("<stringParam>", '<stringParam name="Author">가람').replace(
+        "<t>PRIVATE-AUTHOR</t>", "")
+    end = '<run><ctrl><fieldEnd beginIDRef="77"/></ctrl></run>'
+    sequence = run("😀")+begin+run("동일")+run("문구")+end+run("동일문구")
+    item, = extract(table(para(sequence)))
+    assert item["author"] == "가람" and item["created"] is None
+    assert item["target"] == dict(start=1, end=5, text="동일문구")
+    for section in (para(sequence)*2, para(sequence.replace(end, "")),
+                    para(begin+run("동일문구"))+para(end), para(sequence+end)):
+        rows = extract(section)
+        assert rows and all(r["target"] is None for r in rows)

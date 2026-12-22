@@ -239,7 +239,7 @@ function App() {
     if (token && demo && !demo.enabled) return {Authorization:"Bearer " + token};
     return {};
   }, [demo, token]);
-  const editorAuth = React.useMemo(()=>({apiRoot, headers:auth}), [apiRoot, auth]);
+  const editorAuth = React.useMemo(()=>({apiRoot, headers:auth,memoAuthor:demo?.name}), [apiRoot, auth,demo?.name]);
   const showExample = (item: Example | null) => {
     setExample(item);
     EV("");
@@ -687,6 +687,8 @@ function App() {
       keep:fileUpload,
       pending:navigating,
     },
+    suggestShorter:()=>I(prev=>[prev.trimEnd(),"직전 보고서를 한 쪽 분량으로 줄여 줘. 표와 수치, 미확정 조건, 핵심 결론을 유지하고 중복된 설명부터 정리해 줘."].filter(Boolean).join("\n")),
+    suggestMemo:()=>I(prev=>prev.trim()?prev:"검토 메모를 반영해 선택한 글만 수정해 줘."),
     suggestDraft:()=>I(prev=>prev.trim() ? prev : "서식과 제출본을 비교해 다음 업무에도 쓸 작성 스킬을 만들어 줘."),
     auth:editorAuth, docs, issue:E, refresh,
     read:req, remember,
@@ -1023,7 +1025,7 @@ function App() {
           ? files.filter(id=>id!==edit.editor?.source) : files;
       const requestWeb = !retry && web, requestCorrection = !retry && correction;
       const res = await postTurn(apiRoot + "/chats/" + (id ?? "new") + "/send", auth, {
-        text,
+        text:edit.pin?.memo ? text+"\n\n참고할 검토 메모 "+JSON.stringify(edit.pin.memo) : text,
         model: hosted ? model : undefined,
         parent,
         files:requestFiles,
@@ -1513,6 +1515,7 @@ function App() {
               <div className="from-user"><p className="question">{pending}</p></div>
               <div className="author"><Brand size={22}/>{SERVICE_SHORT_NAME}
                 <Progress step={live && progress==="답변 작성 중" ? "답변 수신 중" : progress}/>
+                {directChat && !acceptedChat && !rid && <small>접수 확인 전입니다. 접수 후 중지할 수 있습니다.</small>}
               </div>
               <Body text={live}/>
             </article>}
@@ -1656,7 +1659,7 @@ function App() {
                 {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료">
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
-                  {work.enabled && <button disabled={work.blocked} onClick={()=>void work.open("blank")}><Icon name="editor"/>한글 문서 열기</button>}
+                  {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
                   {directChat && <button aria-pressed={currentOnly} onClick={()=>{setCurrentOnly(!currentOnly);addMenu(null);}}>
                     <Icon name="book"/>{currentOnly?"이전 자료 자동 참조 켜기":"이번 질문·첨부만 사용"}</button>}
                   <AttachmentFormats/>

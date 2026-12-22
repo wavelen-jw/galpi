@@ -240,7 +240,7 @@ def test_pinned_offline_import_refuses_mixed_pair(tmp_path, version):
     assert not (root / "current").exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10"])
+@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17"])
 def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     root = tmp_path / "kit"
     assets = tmp_path / "assets"
@@ -262,11 +262,12 @@ def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     assert not root.exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10"])
+@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17"])
 def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
-    from galpi.team_panel import DEV_204, DEV_205, DEV_207, DEV_209, DEV_210, KITS, PUBLIC_200, PUBLIC_202, Panel
+    from galpi.team_panel import DEV_204, DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, KITS, PUBLIC_200, PUBLIC_202, Panel
 
     current, old_app = {
+        "2.0.17": (DEV_217, DEV_210),
         "2.0.10": (DEV_210, DEV_209),
         "2.0.9": (DEV_209, DEV_207),
         "2.0.7": (DEV_207, DEV_205),

@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .web_access import identify
-from . import edition_review, shared, sharing
+from . import document_memos, edition_review, shared, sharing
 from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS team_versions(
 CREATE TABLE IF NOT EXISTS team_notes(
  id TEXT PRIMARY KEY, doc TEXT, source TEXT, author TEXT, body TEXT, created INTEGER, done INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS team_thread ON team_notes(doc);
+CREATE TABLE IF NOT EXISTS team_memo_events(
+ id TEXT PRIMARY KEY, doc TEXT NOT NULL, source TEXT NOT NULL, memo TEXT NOT NULL,
+ author TEXT NOT NULL, action TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS team_memo_thread ON team_memo_events(doc,source,memo);
 CREATE TABLE IF NOT EXISTS team_rooms(
  doc TEXT PRIMARY KEY, base TEXT NOT NULL, room TEXT UNIQUE, owner_key TEXT, invite TEXT, opened INTEGER,
  reservation TEXT NOT NULL);
@@ -73,6 +77,12 @@ class Version(BaseModel):
 class Note(BaseModel):
     source: str
     body: str = Field(min_length=1, max_length=4000)
+
+
+class MemoAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    action: Literal["reply", "resolve", "reopen"]
+    body: str = Field(default="", max_length=4000)
 
 
 def require(ok, status=404):
@@ -649,6 +659,48 @@ def install(app, routes):
             require(checked_grant(db) == grant)
         return result
 
+    @routes.get("/teams/{team}/docs/{doc}/{source}/memos")
+    def memos(team: str, doc: str, source: str, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            grant = member(db, team, user)["grant_id"]
+            document(db, team, doc)
+            version = source_row(db, doc, source)
+            require(version["name"].lower().endswith(".hwpx"), 422)
+        page = document_memos.project(doc, version, original(store, version))
+        with store.db() as db:
+            db.execute("BEGIN")
+            require(member(db, team, user)["grant_id"] == grant, 409)
+            document(db, team, doc)
+            require(source_row(db, doc, source)["number"] == page["number"], 409)
+            return document_memos.with_events(db, doc, source, page)
+
+    @routes.post("/teams/{team}/docs/{doc}/{source}/memos/{key}")
+    def memo_event(team: str, doc: str, source: str, key: str, user: Annotated[str, user_auth], change: MemoAction):
+        reply = change.action == "reply"
+        require(reply == bool(change.body), 422)
+        roles = ("owner", "edit", "read") if reply else ("owner", "edit")
+        with store.db() as db:
+            db.execute("BEGIN")
+            grant = member(db, team, user, roles)["grant_id"]
+            document(db, team, doc)
+            version = source_row(db, doc, source)
+            require(version["name"].lower().endswith(".hwpx"), 422)
+        page = document_memos.project(doc, version, original(store, version))
+        require(any(m["key"] == key for m in page["items"]), 409)
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            require(member(db, team, user, roles)["grant_id"] == grant, 409)
+            document(db, team, doc)
+            require(source_row(db, doc, source)["number"] == page["number"], 409)
+            last = db.execute("""SELECT action FROM team_memo_events
+                WHERE doc=? AND source=? AND memo=? ORDER BY rowid DESC LIMIT 1""",
+                (doc, source, key)).fetchone()
+            require(bool(last and last[0] == "resolve") == (change.action == "reopen"), 409)
+            db.execute("INSERT INTO team_memo_events VALUES(?,?,?,?,?,?,?,?)",
+                       (uid(), doc, source, key, user, change.action, change.body, now()))
+        return {}
+
     @routes.get("/teams/{team}/docs/{doc}/{source}/text")
     def text(
         team: str,
@@ -665,10 +717,12 @@ def install(app, routes):
             blocks = [
                 dict(row)
                 for row in db.execute(
-                    "SELECT n,loc,body FROM blocks WHERE source=? AND n>? ORDER BY n LIMIT 25",
+                    "SELECT n,loc,body,structure FROM blocks WHERE source=? AND n>? ORDER BY n LIMIT 25",
                     (source, after),
                 )
             ]
+            for block in blocks:
+                document_memos.separate(block)
             return dict(
                 number=version["number"], blocks=blocks[:24], more=len(blocks) > 24
             )

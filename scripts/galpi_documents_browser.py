@@ -143,6 +143,10 @@ def joint(a, b, c, out):
     btn(a, "문서 관리").click()
     btn(a, "저장하고 모두의 편집 종료").click()
     expect(btn(a, "저장하고 모두의 편집 종료")).to_have_count(0)
+    history = a.locator(".team-history")
+    expect(history.locator("summary")).to_be_visible()
+    if not history.evaluate("el => el.open"):
+        history.locator("summary").click()
     with a.expect_download() as download:
         btn(a, "v2 원본 다운로드").click()
     path = out / "공동계획.hwpx"

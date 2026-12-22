@@ -724,7 +724,7 @@ def rich(a, b, c, f, g, h, site, out):
         chat.fill("선택한 항목은 무슨 뜻인가요?")
         chat.press("Enter")
         expect(a.get_by_text("대상자 자격에 관한 문구입니다.", exact=True)).to_be_visible(timeout=15000)
-        expect(a.locator(".doc-selection")).to_have_count(0)
+        expect(a.locator(".doc-selection .selection-mode")).to_have_count(0)
         assert not sent and not a.locator(".team-change").count()
         payload = json.dumps(recorder.inputs[-1], ensure_ascii=False)
         assert "지원대상" in payload and "targetId" not in payload
@@ -952,6 +952,10 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     a.screenshot(path=out / "resumed.png")
     print("v3 after restart, pending review gone")
     btn(a, "문서 닫기").click()
+    history = a.locator(".team-history")
+    expect(history.locator("summary")).to_be_visible()
+    if not history.evaluate("el => el.open"):
+        history.locator("summary").click()
     expect(a.locator(".team-version").first).to_contain_text("한국시간")
     btn(a, "문서 관리").click()
     btn(a, "저장하고 모두의 편집 종료").click()

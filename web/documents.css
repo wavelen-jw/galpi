@@ -189,7 +189,8 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 }
 
 .editor-status > button { flex:none; white-space:nowrap; }
-.editor-status > .primary,.editor-status > .secondary { min-height:29px; padding:4px 10px; font-size:13px; }
+.doc-save-group {display:flex;align-items:center;flex:none;white-space:nowrap}
+.editor-status > .primary,.doc-save-group > .primary,.editor-status > .secondary { min-height:29px; padding:4px 10px; font-size:13px; }
 .editor-status > .icon-btn { width:29px; height:29px; }
 .editor-status > .editor-info {
   flex:1 1 55px; min-width:0; padding:3px 0; color:inherit; font:inherit;
@@ -211,7 +212,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
   .mobile-back { display:inline-flex; min-height:38px; padding:6px; }
   .editor-status { padding:2px 6px; min-height:43px; }
   .editor-status .tuck { display:none; }
-  .editor-status > button,.editor-status > .icon-btn { min-height:38px; }
+  .editor-status > button,.editor-status > .icon-btn,.doc-save-group > .primary { min-height:38px; }
   .editor-status > .icon-btn { width:36px; }
   .editor-status > .primary,.editor-status > .secondary { padding-inline:10px; }
   .editor-status .use-selection { min-height:38px; }
@@ -355,6 +356,21 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 @container editor (max-width:420px) {
   .editor-status { gap:2px; padding-inline:4px; }
   .editor-status .mobile-back { font-size:0; gap:0; width:36px; }
-  .editor-status > .primary,.editor-status .use-selection { padding-inline:7px; }
+  .editor-status > .primary,.doc-save-group > .primary,.editor-status .use-selection { padding-inline:7px; }
   .editor-status .use-selection svg { display:none; }
+  .editor-status .quote-selection {font-size:0;gap:0;width:34px}
+  .editor-status .quote-selection svg {display:block}
+  .editor-status > .editor-info[aria-expanded=false]:has(.stored-version) {flex-basis:36px;container:save-status / inline-size}
 }
+@container save-status (max-width:90px) {
+  .editor-info > span {font-size:0}
+  .stored-version::before {content:attr(data-short);font-size:12px}
+  .editor-info > svg {display:none}
+}
+.doc-save-options {position:absolute;right:0;top:100%;z-index:8;display:grid;min-width:145px;background:var(--panel,Canvas);border:1px solid var(--line);border-radius:12px;padding:5px;box-shadow:0 5px 18px #18203b22}
+.doc-save-options button {padding:9px;text-align:left;white-space:nowrap}
+.doc-save-options button:hover {background:var(--soft)}
+.panel .memo-choice {display:grid;width:100%;gap:6px;margin:10px 0;padding:12px 16px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:12px}
+.panel .memo-choice small,.panel .memo-choice span {color:var(--sub)}
+.panel .memo-choice:hover:not(:disabled) {background:var(--tint)}
+.doc-selection > small {display:block;max-height:min(84px,12dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
