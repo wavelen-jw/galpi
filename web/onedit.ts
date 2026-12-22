@@ -50,7 +50,7 @@ export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
-export type Pin = { memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
+export type Pin = { memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
 type Paragraphs = {start:number; more:boolean; entries:{
@@ -144,9 +144,44 @@ export function supportsMemos(caps?:Capabilities){
     && ["selectMemo","listMemos","captureSelection","previewEdits"].every(n=>caps.methods.some(m=>m===n));
 }
 
-type Entry={id:string;author:string|null;quote:string|null;text:string;cell:boolean};
+type Entry={id:string;fieldId:number;section:number;paragraph:number;author:string|null;quote:string|null;text:string;cell:boolean};
 export type MemoPage={binding:Binding;entries:Entry[];more:boolean};
-export type MemoChoice={entry:Entry;binding:Binding};
+export type MemoChoice={entry:Entry;binding:Binding;batch?:Entry[]};
+export function memoPayload({fieldId,section,paragraph,cell,quote,text}:Entry){
+  return {fieldId,section,paragraph,cell,quote,text};
+}
+export class MemoBatch {
+  readonly proposals:string[];
+  readonly done=new Set<number>();
+  readonly excluded=new Set<number>();
+  active?:number;
+  constructor(readonly turn:string,public binding:Binding,readonly entries:Entry[],answer:string){
+    const lines=answer.split("\n").map(v=>v.trim()).filter(Boolean);
+    const matches=lines.map(v=>v.match(/^(\d+)[.)]\s+(.+)$/u));
+    this.proposals=matches.length===entries.length&&matches.every((m,i)=>m&&Number(m[1])===i+1)?
+      matches.map(m=>m![2].trim()):[];
+  }
+  async fresh(client:OneditHostClient,i:number){
+    const expected=JSON.stringify(memoPayload(this.entries[i]));
+    const page=await readMemos(client,0,this.binding);
+    let found=page.entries;
+    let more=page.more;
+    while(more && found.length<4096){
+      const next=await readMemos(client,found.length,this.binding);
+      if(!next.entries.length)throw Error("STALE_DOCUMENT");
+      found=found.concat(next.entries);more=next.more;
+    }
+    const match=found.filter(e=>JSON.stringify(memoPayload(e))===expected);
+    if(more||match.length!==1||this.done.has(i)||this.excluded.has(i))throw Error("메모나 원문이 바뀌었습니다. 다시 선택해 주세요.");
+    return {entry:match[0],binding:this.binding};
+  }
+  applied(turn:string,binding:Binding){
+    if(this.turn!==turn||this.active===undefined)return;
+    this.done.add(this.active);
+    this.active=undefined;
+    this.binding=binding;
+  }
+}
 // The default public SDK types predate these two optional methods.
 type MemoClient={
   request(method:"listMemos",data:{start:number},opt:{binding:Binding}):Promise<MemoPage>;
@@ -176,6 +211,7 @@ export class Editor {
   state?: State;
   caps?: Capabilities;
   review?: Review;
+  batch?:MemoBatch;
   pin?: Pin;
   staleMode?: Pin["mode"];
   cancelled?: {turn:string;pin:Pin;replacement:string;place?:string};
@@ -733,7 +769,7 @@ export class Editor {
       }
     }
     // Keep only the original read handle. The old proposal and approval are unusable.
-    if(item?.kind==="edit"&&item.turn&&this.pin&&item.proposal.targetId===this.pin.snapshot.targetId){
+    if(item?.kind==="edit"&&item.turn&&this.batch?.turn!==item.turn&&this.pin&&item.proposal.targetId===this.pin.snapshot.targetId){
       this.forgetCancelled();
       this.cancelled={turn:item.turn,pin:this.pin,replacement:item.proposal.after,place:item.place};
       this.pin=undefined;
@@ -803,7 +839,7 @@ export class Editor {
       const place=entry ? (entry.cell ? "표 "+(entry.cellLocation?entry.cellLocation.table+" · ":"")+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
         : [read.context?.before.slice(-28),read.context?.after.slice(0,28)].filter(Boolean).join(" … ");
       this.forgetCancelled();
-      this.pin = { read, snapshot: snap, memo:memo?.entry.text, mode: memo?"edit":old?.mode ?? this.staleMode ?? "edit", place };
+      this.pin = { read, snapshot: snap, memo:memo?.entry.text, memoBatch:memo?.batch, mode:memo?.batch?"ask":memo?"edit":old?.mode ?? this.staleMode ?? "edit", place };
       this.staleMode=undefined;
       this.window = undefined;
     } catch (err) {
@@ -985,6 +1021,20 @@ export class Editor {
         ? { adjacent: { before: adjacent.before, after: adjacent.after } }
         : {}),
     };
+  }
+  async reviewMemo(i:number) {
+    const batch=this.batch;
+    if(!batch||this.pin||this.review)return;
+    const choice=await batch.fresh(this.client,i);
+    const pin=await this.capture(undefined,choice);
+    try{
+      const {replacement}=await this.call<{replacement:string}>("memo-pin",{
+        turn:batch.turn,binding:choice.binding,snapshot:pin.snapshot,memo:memoPayload(choice.entry)
+      });
+      if(replacement!==batch.proposals[i]||batch!==this.batch)throw Error("STALE_DOCUMENT");
+      await this.propose(pin,replacement,undefined,batch.turn);
+      batch.active=i;
+    }catch(err){if(this.pin===pin)await this.release();throw err;}
   }
   async propose(pin: Pin, replacement: string,place?:string,turn?:string) {
     const binding = (await this.sync()).binding;
@@ -1193,7 +1243,8 @@ export class Editor {
         a.mutationRevision <= b.mutationRevision
       )
         throw Error("STALE_DOCUMENT");
-      if(item.kind==="edit"&&item.turn)this.lastEdit={turn:item.turn,label:"적용됨",binding:a};
+      if(item.kind==="edit"&&item.turn)this.batch?.applied(item.turn,a);
+      if(item.kind==="edit"&&item.turn&&this.batch?.turn!==item.turn)this.lastEdit={turn:item.turn,label:"적용됨",binding:a};
     } else {
       const dest = item.plan.destination;
       if (newest.binding.documentId !== dest.documentId || newest.binding.workingCopyId !== dest.workingCopyId)
@@ -1203,6 +1254,7 @@ export class Editor {
       this.edited=false;
       this.needsSave=item.kind==="open" && !!item.plan.recovered;
       if(this.needsSave) this.written=newest.binding;
+      this.batch=undefined;
       this.name = item.plan.name;
       this.versionBase = item.kind==="open" && !!item.plan.versionBase;
       this.emptyAt=item.kind==="create" && !item.turn ? newest.binding : undefined;

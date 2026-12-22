@@ -781,6 +781,9 @@ class Run(engine.Run):
             receipt = self.receipts[-1]
             if retry_document:
                 receipt["documentMode"] = document
+                if context and context.get("_memoProofs"):
+                    receipt["memoReview"] = {"targets": context["_memoProofs"],
+                                             "until": int(time.time()*1000) + 900000}
                 if document == "working" and context:
                     receipt["documentStart"] = {k: v["start"] for k, v in context["data"]["scope"].items()}
             if mode:

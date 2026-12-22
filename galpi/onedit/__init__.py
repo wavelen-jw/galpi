@@ -36,7 +36,8 @@ class Bridge(Policy):
             panel = getattr(self, "team_panel", None)
             if panel is None:
                 raise HTTPException(403, "editor_unavailable")
-            return panel.for_model(db, owner, cid, rid, data)
+            from .memo_batch import attach
+            return attach(panel.for_model(db, owner, cid, rid, data), data, data["panel"])
         if data in ({'mode':'compose'}, {'mode':'compose','style':REPORT_STYLE}):
             return data
         if data.get("mode") == "compose":
@@ -85,7 +86,8 @@ class Bridge(Policy):
                                   (cid, s.source)).fetchone()
                 if link:
                     resolved["_writing_turn"] = link[0]
-            return resolved
+            from .memo_batch import attach
+            return attach(resolved, data, s.sid)
         except (ValueError, TypeError, AttributeError, KeyError):
             raise HTTPException(422,'editor_input') from None
 
@@ -139,6 +141,9 @@ class Bridge(Policy):
         if name=='plan':
             check(not s.receipt,'editor_save_pending',409)
             return review.plan(self.store,db,s,d)
+        if name=="memo-pin":
+            from .memo_batch import personal
+            return personal(db,s,d)
         if name=='literal-pin':
             from .working import literal_pin
             return literal_pin(db,s,d)

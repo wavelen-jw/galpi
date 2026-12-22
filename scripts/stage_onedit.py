@@ -48,9 +48,15 @@ DEV_210 = ('92ce4769acd3ba3c0cfebbb6972aa64aaa2f755287240ee3ad643af094c9ea30', '
 DEV_LINK_210 = 'ff854fe7d34d2da1cd09ac7e358e212fb17a8b4ca313aa7b622b3c4073a279cc'
 DEV_217 = ('4abcebc88ed5aded57b4d66dc578ad590a4df9ff29dc72dca87e231cdc10fc47', 'aa004157ff1dfdddd9fc0f5a9795a7fdd40b34eff2ffafe07cd3d36a95ef5c2a')
 DEV_LINK_217 = '2c578bc571e688875f416e6f127bf041af66c483bc9b9005df3956065698bb83'
-DEV_LINKS = {'2.0.17': DEV_LINK_217, '2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
-DEV_PAIRS = {'2.0.17': DEV_217, '2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
-DEV_SOURCES = {'2.0.17': 'e5a29e912f4b857d43015bdc19fded854bf8fd45',
+DEV_218 = ('b9aeaea1f60787932ba0b2dc463162ac619661caf5a5d908bdc3b3753df59301', '65e4bac565c7b9ad1d198860c5f1fc1594bb8408af0e9260cec574736459cfc9')
+DEV_LINK_218 = 'dbdcd8de8d0e42812deeaeca82e736ed96de307032fa19a22045f971f6665757'
+DEV_219 = ('92200be75513b79c245299e674a2c3835c00bd859f03101d342f325c9b7a7771', '996666d361ab44c6855d6bd780dd1bcc40f06bf204aed0bd55863b2611c6d1fd')
+DEV_LINK_219 = '7e92a7b3aef0fd76e48f8d70228a6b3e58c0be195aa3788f61f93fa208c364ad'
+DEV_LINKS = {'2.0.19': DEV_LINK_219, '2.0.18': DEV_LINK_218, '2.0.17': DEV_LINK_217, '2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
+DEV_PAIRS = {'2.0.19': DEV_219, '2.0.18': DEV_218, '2.0.17': DEV_217, '2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
+DEV_SOURCES = {'2.0.19': '97f3d551f9bd2c73ad2b90bb91e3a2f3b6fce03c',
+               '2.0.18': '3e950e09888ea313a7bb645e7cfcba401de58ec9',
+               '2.0.17': 'e5a29e912f4b857d43015bdc19fded854bf8fd45',
                '2.0.10': 'bf007de80d2d3c13f02627a45cd1135a7e488d4f',
                '2.0.9': '8535faff2c73cf6419be7595df1468ce8fa61092',
                '2.0.7': 'b47f3ca4f39ec8021b472378ce2956cc42144400',
@@ -401,6 +407,8 @@ if __name__ == '__main__':
                         or os.getenv('npm_config_offline')=='true')
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
     dev = parser.add_mutually_exclusive_group()
+    dev.add_argument('--dev-219', type=Path, help='verify the 2.0.19 isolated handoff')
+    dev.add_argument('--dev-218', type=Path, help='verify the 2.0.18 isolated handoff')
     dev.add_argument('--dev-217', type=Path, help='verify the 2.0.17 isolated handoff')
     dev.add_argument('--dev-210', type=Path, help='verify the 2.0.10 isolated handoff')
     dev.add_argument('--dev-209', type=Path, help='verify the 2.0.9 isolated handoff')
@@ -410,7 +418,11 @@ if __name__ == '__main__':
     dev.add_argument('--dev-201', type=Path, help='stage only the pinned A handoff in an isolated directory')
     args=parser.parse_args()
     try:
-        if args.dev_217:
+        if args.dev_219:
+            print('Verified development kit', stage_handoff(args.dev_219, '2.0.19'))
+        elif args.dev_218:
+            print('Verified development kit', stage_handoff(args.dev_218, '2.0.18'))
+        elif args.dev_217:
             print('Verified development kit', stage_handoff(args.dev_217, '2.0.17'))
         elif args.dev_210:
             print('Verified development kit', stage_handoff(args.dev_210, '2.0.10'))

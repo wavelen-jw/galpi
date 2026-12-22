@@ -48,14 +48,14 @@ GALPI_ONEDIT_VERSION=2.0.2 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
 
 ### 선택 사항 · 온편집 검토 메모 시험
 
-온편집 2.0.17 연동 개발본을 시험하려면 SDK, 임베드 런타임, 공동편집 서버가 모두 들어 있는 인계 디렉터리를 `KIT`로 지정합니다. 다음 명령은 공개판 선택 링크를 변경하지 않습니다.
+온편집 2.0.19 연동 개발본을 시험하려면 SDK, 임베드 런타임, 공동편집 서버가 모두 들어 있는 인계 디렉터리를 `KIT`로 지정합니다. 다음 명령은 공개판 선택 링크를 변경하지 않습니다.
 
 ```bash
-python3 scripts/stage_onedit.py --dev-217 "$KIT"
-GALPI_ONEDIT_DEV_KIT=2.0.17 node_modules/.bin/vite build --base /work/ --outDir output/playwright/memo217/dist
+python3 scripts/stage_onedit.py --dev-219 "$KIT"
+GALPI_ONEDIT_DEV_KIT=2.0.19 node_modules/.bin/vite build --base /work/ --outDir output/playwright/editor219/dist
 ```
 
-격리 환경에서 위 빌드 결과를 갈피 서버의 `dist`로 사용하고 공동편집 서버는 같은 키트의 `assets/onedit-link-workspace.tar.gz`로 구동합니다. [메모 사용법과 지원 범위](../galpi/SHARING.md)를 참고하세요. 이전 키트에서는 메모 연동 옵션을 요청하지 않습니다.
+격리 환경에서 위 빌드 결과를 갈피 서버의 `dist`로 사용하고 공동편집 서버는 같은 키트의 `assets/onedit-link-workspace.tar.gz`로 구동합니다. [메모 사용법과 지원 범위](../galpi/SHARING.md)를 참고하세요. 2.0.17 키트를 재검사할 때는 `--dev-217`과 `GALPI_ONEDIT_DEV_KIT=2.0.17`을 함께 사용합니다. 2.0.17 이전 키트에는 메모 연동 옵션을 요청하지 않습니다.
 
 ### 첫 실행에만 저장소 초기화
 

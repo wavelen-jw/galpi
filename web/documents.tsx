@@ -1,5 +1,5 @@
-import {MemoPicker} from "./MemoPicker";
-import {supportsMemos,type MemoChoice} from "./onedit";
+import {MemoPicker,BatchDialog} from "./MemoPicker";
+import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
 import {flushSync} from "react-dom";
 import {bindShare,type TeamLink as SharingTarget} from "./Teams";
@@ -45,7 +45,7 @@ type Options = {
   auth: HostAccess;
   docs: Doc[];
   writingFiles: WritingFiles;
-  suggestMemo: () => void;
+  suggestMemo: (batch?:boolean) => void;
   suggestDraft: () => void;
   suggestShorter: () => void;
   issue: (s: string) => void;
@@ -575,7 +575,7 @@ export function useDocuments(o: Options) {
     if (!e) return;
     void work(async () => {
       const selection=await (ordinal===undefined?e.capture(undefined,memo):e.captureEntry(ordinal));
-      if(memo)o.suggestMemo();
+      if(memo)o.suggestMemo(!!memo.batch);
       if(!memo&&requestedMode.current) selection.mode=requestedMode.current;
       requestedMode.current=undefined;
       detached.current=selection.snapshot.binding.documentInstanceId;
@@ -752,6 +752,15 @@ export function useDocuments(o: Options) {
   async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit) {
     if (s.context?.mode !== "working") setIntent(null);
     if (turn?.status !== "completed" || !s.context) return;
+    if(s.pin?.memoBatch){
+      const batch=new MemoBatch(turn.id,s.pin.snapshot.binding,s.pin.memoBatch,turn.answer);
+      if(s.shared && s.shared===shared && !shared.closing && shared.pin===s.pin){
+        shared.batch=batch;await shared.clear();reveal();
+      }else if(!s.shared&&e&&s.editor===e&&!e.closed&&e.pin===s.pin){
+        e.batch=batch;await e.release();reveal();
+      }
+      return;
+    }
     if (s.shared && s.pin) {
       if(s.shared===shared&&!shared.closing){
         if (s.pin.mode==="ask") {
@@ -822,7 +831,7 @@ export function useDocuments(o: Options) {
     shared, candidate, teamClient,
     solo: available && visible && solo && !!(e||shared),
     setSolo,
-    focusShared:(memo?:boolean)=>{if(memo)o.suggestMemo();useChat();},
+    focusShared:(memo?:boolean,batch?:boolean)=>{if(memo)o.suggestMemo(batch);useChat();},
     frame: e ?? standby, standby,
     visible: available && visible,
     show,
@@ -945,6 +954,12 @@ export function SelectionCard({
     <div className="doc-selection"><div><strong>편집 중 · {d.editor.name}</strong>
       <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>현재 문서에 연결</button>
     </div></div> : null;
+  const multiple=(d.shared?.pin??pin)?.memoBatch;
+  if(multiple)return <div className="doc-selection">
+    <button disabled={disabled} onClick={d.unpin}>선택 해제</button>
+    <details><summary>검토 메모 {multiple.length}개 · 반영 전 개별 확인</summary>
+      {multiple.map(m=><p key={m.id}>{m.quote} · {m.text}</p>)}</details>
+  </div>;
   if (d.shared?.pin)return <div className="doc-selection">
     <div><div className="selection-mode" role="group" aria-label="공동 문서 선택 영역">
         <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="edit"} onClick={()=>d.changeMode("edit")}>
@@ -1260,7 +1275,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             </button>
           )}
           {active&&supportsMemos(e.caps)&&!state?.readonly&&!e.review&&!e.pin&&
-            <MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>}
+            (e.batch?<BatchDialog batch={e.batch} disabled={locked||!!e.operation||!!e.pendingSave} check={i=>void d.work(()=>e.reviewMemo(i))}
+              finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
           {selected && (
             <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="선택한 글로 대화" disabled={locked}
               onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>

@@ -1,5 +1,5 @@
-import {MemoPicker} from "./MemoPicker";
-import {memoOptions,selectMemo,supportsMemos,type MemoChoice} from "./onedit";
+import {MemoPicker,BatchDialog} from "./MemoPicker";
+import {MemoBatch,memoPayload,memoOptions,selectMemo,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
 import * as sdk from "onedit-live-sdk";
 import {useHostSave} from "./useHostSave";
@@ -103,16 +103,19 @@ export class SharedEditor {
   canEdit=false;
   rich=false;
   memoEnabled=false;
+  reviewMemos=false;
   get memoClient(){return this.memoEnabled&&this.canEdit?this.client:undefined;}
   hostOpen=false;
   get printAllowed(){return !!(this.target.hostOpen&&this.target.allowPrint&&!this.target.downgraded);}
   canSave=false;
   canFinalize=false;
   previousOperation?:string;
+  batch?:MemoBatch;
   pin?:Pin;
   review?:Change;
   unknown?:{pin:Pin;review:Change};
   constructor(readonly target:PanelTarget,private access:TeamClient,private redraw:()=>void){
+    this.reviewMemos=!!target.reviewMemos;
     this.path="/"+target.team+"/docs/"+target.doc.id;
     this.version=target.doc.head;
     this.savedNumber=target.doc.number;
@@ -242,7 +245,7 @@ export class SharedEditor {
       if(info.previousApply)this.notice=info.previousApply==="committed"?"이전 수정이 반영됐습니다.":"이전 수정의 반영 여부가 불확실합니다. 최신 문서와 이력을 확인해 주세요.";
     });
     if(this.error&&!this.live){
-      this.error=this.stage+" · "+(this.error===staleMessage?"공동편집 연결에 실패했습니다.":this.error);
+      if(this.error===staleMessage)this.error="공동편집 연결에 실패했습니다.";
       this.client?.close();await this.release();this.redraw();
     }
   }
@@ -401,7 +404,7 @@ export class SharedEditor {
     if(change)await this.client.request("discardProposal",{proposalId:change.proposal.proposalId},{binding}).catch(()=>{});
     await this.client.request("releaseSnapshot",{snapshotId},{binding}).catch(()=>{});
   }
-  async capture(focus:(memo?:boolean)=>void,memo?:MemoChoice){
+  async capture(focus:(memo?:boolean,batch?:boolean)=>void,memo?:MemoChoice){
     const client=this.client;
     if(!this.canEdit||!client||!this.ready||this.unknown||this.previousOperation)return;
     await this.job(async()=>{
@@ -419,8 +422,8 @@ export class SharedEditor {
         if(memo&&(selected!==snapshot.selectionRevision||read.text!==memo.entry.quote||!same(snapshot.binding,memo.binding)||head!==this.live?.head))
           throw Error(staleMessage);
         checkText(read.text,this.rich);
-        this.pin={mode:"edit",snapshot,read,memo:memo?.entry.text};this.head=head;
-        focus(!!memo);
+        this.pin={mode:memo?.batch?"ask":"edit",memoBatch:memo?.batch,snapshot,read,memo:memo?.entry.text};this.head=head;
+        focus(!!memo,!!memo?.batch);
       }catch(e){
         await client.request("releaseSnapshot",{snapshotId:snapshot.snapshotId},{binding:snapshot.binding}).catch(()=>{});
         throw e;
@@ -451,6 +454,25 @@ export class SharedEditor {
       }
       throw Error("STALE_DOCUMENT",{cause:err});
     }
+  }
+  async reviewMemo(i:number){
+    const batch=this.batch,client=this.client;
+    if(!batch||!client||this.busy||!this.ready)return;
+    let choice:MemoChoice|undefined;
+    await this.job(async()=>{choice=await batch.fresh(client,i);});
+    if(!choice||batch!==this.batch)return;
+    await this.capture(()=>{},choice);
+    const pin=this.pin;
+    if(!pin||pin.read.text!==choice.entry.quote)return;
+    const memo=memoPayload(choice.entry);
+    await this.job(async()=>{
+      try{
+        const {replacement}=await this.rpc("memo-pin",{turn:batch.turn,snapshot:pin.snapshot,memo});
+        if(replacement!==batch.proposals[i]||batch!==this.batch)throw Error("STALE_DOCUMENT");
+        await this.preview(pin,batch.turn,replacement,false);
+        batch.active=i;
+      }catch(err){await this.clear();throw err;}
+    });
   }
   async propose(pin:Pin,turn:string,replacement:string){
     if(!this.client||pin!==this.pin)return;
@@ -540,6 +562,10 @@ export class SharedEditor {
             {binding:pin.snapshot.binding,operationId});
         if(!result.applied)throw Error("반영되지 않았습니다. 최신 원문을 확인해 주세요.");
         this.notice="공동 문서에 반영됨";
+        if(this.batch?.turn===review.turn){
+          const latest=await client.request("getState",{}).catch(()=>null);
+          if(latest)this.batch.applied(review.turn,latest.binding);
+        }
       }catch(e){
         if(this.canFinalize||(e as {code?:string}).code==="OUTCOME_UNKNOWN")await this.recover(pin,review);
         else throw e;
@@ -554,7 +580,7 @@ export class SharedEditor {
 }
 
 export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry,openFile}:{
-  editor:SharedEditor;openFile?:()=>void;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:(memo?:boolean)=>void;leave:()=>void;retry:()=>void;
+  editor:SharedEditor;openFile?:()=>void;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:(memo?:boolean,batch?:boolean)=>void;leave:()=>void;retry:()=>void;
 }){
   const [attempt,setAttempt]=useState(0);
   const status=e.live?labels[e.live.status]:e.stage;
@@ -625,7 +651,8 @@ export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry
         e.canEdit&&<button className="use-selection" onPointerDown={ev=>ev.preventDefault()}
            onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}>질문·수정</button>)}
         {visible&&!e.ended&&e.memoClient&&!e.pin&&!e.previousOperation&&!e.unknown&&
-          <MemoPicker client={e.memoClient} disabled={locked||!e.ready} pick={m=>void e.capture(focus,m)}/>}
+          (e.batch?<BatchDialog batch={e.batch} disabled={locked||!e.ready} check={i=>void e.reviewMemo(i)}
+            finish={()=>{e.batch=undefined;e.refresh();}}/>:<MemoPicker initial={e.reviewMemos&&e.ready} openedOnce={()=>{e.reviewMemos=false;}} client={e.memoClient} disabled={locked||!e.ready} pick={m=>void e.capture(focus,m)}/>)}
         {!e.ended&&!e.hostOpen&&openFile&&<button className="icon-btn" title="불러오기" aria-label="불러오기" disabled={locked||!e.ready}
           onClick={openFile}><Icon name="folder" size={16}/></button>}
         {!e.ended&&e.canSave&&<button className="primary" disabled={saveDisabled} onClick={save}>버전 저장</button>}

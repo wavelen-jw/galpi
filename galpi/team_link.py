@@ -171,6 +171,17 @@ class Link:
             ):
                 raise HTTPException(409, r.text)
             if r.status_code == 422 and r.content in (
+                b"OPEN_UNSUPPORTED_CONTENT",
+                b"OPEN_INVALID_IMAGE",
+                b"OPEN_INVALID_XML",
+                b"OPEN_RESOURCE_LIMIT",
+                b"OPEN_IMAGE_PIXEL_LIMIT",
+                b"OPEN_IMAGE_TOTAL_LIMIT",
+                b"OPEN_UNSAFE_ENTRY",
+                b"OPEN_DUPLICATE_ENTRY",
+                b"OPEN_CORRUPT_CONTAINER",
+                b"OPEN_FORMAT_MISMATCH",
+                b"OPEN_CHECK_FAILED",
                 b"NO_SAFE_TARGET",
                 b"ROUNDTRIP_DRIFT",
                 b"READ_ONLY",

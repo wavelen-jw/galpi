@@ -825,7 +825,7 @@ def install(app, routes):
         team: str,
         doc: str,
         action: Literal[
-            "join", "leave", "review", "approve", "lookup", "reconcile", "finalize", "checkpoint"
+            "join", "leave", "memo-pin", "review", "approve", "lookup", "reconcile", "finalize", "checkpoint"
         ],
         data: dict,
         user: Annotated[str, user_auth],

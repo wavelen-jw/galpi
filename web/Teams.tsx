@@ -12,7 +12,7 @@ type Team=Member & {kind?:"file"|"workspace";parent?:string;id:string; title:str
 type FileRow={approved?:number;id:string;name:string;head:string;number:number;confirmed?:number;notes:number;opened?:number;generation?:string;status:string};
 type PanelConfig={hostOpen?:boolean;handoff?:boolean;liveSync?:boolean;extended?:boolean;origin:string;phase:number;rich?:boolean};
 type Library={aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
-export type PanelTarget=PanelConfig & {allowPrint?:boolean;team:string;doc:FileRow;downgraded?:boolean};
+export type PanelTarget=PanelConfig & {reviewMemos?:boolean;allowPrint?:boolean;team:string;doc:FileRow;downgraded?:boolean};
 type History={head:string;final:string|null;versions:{number:number;source:string;author:string;created:number}[];
   notes:{id:string;number:number;body:string;author:string;done:number}[]};
 // One cache per signed-in workspace, never persisted or sent before submission.
@@ -54,6 +54,17 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
     if(r.status===422){
       if(!path||(method==="PUT"&&/^\/W[a-f0-9]+$/.test(path)))throw Error("공유 공간 이름을 확인해 주세요.");
       const reasons:Record<string,string>={
+        OPEN_UNSUPPORTED_CONTENT:"온편집이 지원하지 않는 요소가 있어 공동편집을 시작하지 못했습니다. 업무공간의 원본은 그대로입니다.",
+        OPEN_INVALID_IMAGE:"파일의 그림이나 미리보기를 읽을 수 없습니다.",
+        OPEN_INVALID_XML:"한글 문서 내부 구조를 확인할 수 없습니다.",
+        OPEN_RESOURCE_LIMIT:"문서 크기 또는 복잡도가 공동편집 처리 한도를 넘었습니다.",
+        OPEN_IMAGE_PIXEL_LIMIT:"내장 그림 한 장이 공동편집 처리 한도를 넘었습니다.",
+        OPEN_IMAGE_TOTAL_LIMIT:"미리보기를 포함한 그림 전체가 공동편집 처리 한도를 넘었습니다.",
+        OPEN_UNSAFE_ENTRY:"파일 내부 구성을 안전하게 확인할 수 없습니다.",
+        OPEN_DUPLICATE_ENTRY:"파일 내부에 중복된 항목이 있어 공동편집을 시작하지 못했습니다.",
+        OPEN_CORRUPT_CONTAINER:"문서 압축을 풀 수 없습니다. 원본을 다시 확인하세요.",
+        OPEN_FORMAT_MISMATCH:"파일 내용이 HWPX 형식과 일치하지 않습니다.",
+        OPEN_CHECK_FAILED:"온편집이 문서 내용과 배치를 확인하지 못해 공동편집을 시작하지 않았습니다.",
         NO_SAFE_TARGET:"함께 편집할 수 있는 본문이 없습니다. 원본을 내려받아 확인하세요.",
         READ_ONLY:"읽기 전용 문서입니다. 저장본을 내려받아 확인하세요.",
         ROUNDTRIP_DRIFT:"다시 저장할 때 원문이 달라질 수 있어 공동편집을 시작하지 않았습니다.",
@@ -61,7 +72,10 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
         FILENAME:"온편집에서 열 수 없는 파일 이름입니다. 파일 이름을 확인하세요."
       };
       const error=await r.json().catch(()=>null);
-      throw Error(reasons[error?.detail]??"파일 이름이나 문서 형식을 확인하세요. 이 문서는 공동편집이 제한될 수 있습니다.");
+      const reason=error?.detail;
+      if(typeof reason==="string"&&Object.hasOwn(reasons,reason))throw Error(reasons[reason]);
+      if(path.endsWith("/panel/join"))throw Error("온편집에서 이 문서를 확인하지 못해 공동편집을 시작하지 못했습니다.");
+      throw Error("요청 내용을 확인해 주세요.");
     }
     if(r.status===410)throw Error("공동편집 연결이 만료되었거나 종료되었습니다. 마지막 저장본을 확인하고, 이후 작업은 관리자에게 복구를 요청하세요.");
     if(r.status>=500)throw Error("연결하지 못했습니다. 저장 상태를 확인한 뒤 다시 시도해 주세요.");
@@ -351,9 +365,9 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
       if(files.length>failed.length){say((files.length-failed.length)+"개 파일을 공유했습니다.");query("");page(0);filter("");}
     });
   }
-  function live(doc:FileRow,action:string){
+  function live(doc:FileRow,action:string,reviewMemos=false){
     if(action==="join"&&data?.panel&&client.openPanel){
-      const target={team:team.id,doc,...data.panel,allowPrint:canEdit(data.role)};
+      const target={team:team.id,doc,...data.panel,reviewMemos,allowPrint:canEdit(data.role)};
       return void run(async()=>{
         setJoining(doc.id);
         try {await client.openPanel!(target);}
@@ -502,6 +516,7 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
         {open&&detail&&<>
           <section id={"notes-"+d.id} tabIndex={-1}>
           {/\.hwpx$/i.test(d.name)&&<DocumentMemos key={team.grantId+"/"+d.id} client={client} history={detail}
+            review={canJoin&&edit&&data.panel&&data.panel.phase>=2?()=>live(d,"join",true):undefined}
             initial={reading||detail.head} path={path} role={data.role} revision={revision} refresh={refreshTeam}/>}
           <b className="team-section">전체 의견</b>
           {detail.notes.some(n=>!n.done)&&<small>미해결 의견 · {Array.from(detail.notes.reduce((counts,n)=>{
@@ -563,7 +578,8 @@ type MemoPage={number:number;partial:boolean;items:{
   author:string|null;created:string|null;target:{text:string;start:number;end:number}|null
 }[]};
 
-function DocumentMemos({client,path,history,role,initial,revision,refresh}:{
+function DocumentMemos({client,path,history,role,initial,revision,refresh,review}:{
+  review?:()=>void;
   client:TeamClient;path:string;history:History;role:Role;initial:string;revision:number;refresh:()=>void
 }){
   const [opened,open]=useState(false);
@@ -603,6 +619,7 @@ function DocumentMemos({client,path,history,role,initial,revision,refresh}:{
           {history.versions.map(v=><option key={v.source} value={v.source}>v{v.number}{v.source===history.head?" 최신":""}{v.source===history.final?" 확정":""}</option>)}
         </select>
         <button className="team-link" disabled={busy} onClick={()=>{fail("");reload(n=>n+1);}}>메모 새로고침</button>
+        {source===history.head&&review&&!!data?.items.length&&<button className="secondary" disabled={busy} onClick={review}>공동편집에서 메모 검토</button>}
       </div>
       <small>한글 파일에서 읽은 메모입니다. 답글과 해결 상태는 이 저장본의 공동작업에만 남습니다.</small>
       {error?<p role="alert">{error}</p>:!data||!version?<p>메모를 확인하고 있습니다.</p>:<>

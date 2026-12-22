@@ -20,6 +20,8 @@ from .web_access import identify
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 RICH_APP = "07f286e93baa8fdd7d054dfb26e28f7d0866b66c35303184e11a8fa6d0e5e231"
+DEV_219 = "3486c7229e8be563cb72848e8d3f7f428f355cd33040a3a1ae25a0b7bf3b5b05"
+DEV_218 = "bd0982a1de307f15f5fa9fa83fdaa990f0e46d724b60442ca51491ff90c96e22"
 DEV_217 = "73d6d132ce2c35f04c9aac9cb4a9c846196da1aec5f67e1d851c276b3e78e612"
 DEV_210 = "9620bb9c55a7b7f47c785be1d11da6ff66fe07f44d62a601d312f39183ce4928"
 DEV_209 = "dd0fe09b285e8605a09c10be31fe6894d9b098174c08387b400a4073ace4cba8"
@@ -44,6 +46,8 @@ KITS: dict[tuple[str, str], tuple[str, int]] = {
         "a1b22f39019847ede12830d64e9e3b328621738504ae3744a191a462cd98f5aa",
         "ed669a0bde040cdd3ddf6ac8e43b5269163ecad5cb88478731c5749a94b17963",
     ): ("d8e9a12bf0262b6fd221a941329d4c0037350d8c9b451f31552893bad208f2a0", 1),
+    (DEV_219, "66e6af9c15828b619bb59befc99ddcdf45c3dfee5c4d43f17ff7a17e5c6d2699"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
+    (DEV_218, "692b58b29ff53f4bc3aa81405be16647277980a9e089d960e12b9190ce78354d"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
     (DEV_217, "2aeea6e6ef992e1ae7043ba4b9208d3ed91852fdd9b25b70dce18f59c0e14ce9"): ("af102342008445dfa47857e4801c59039517113d0aaa60fd0ccb6d9536aea745", 3),
     (DEV_210, "280d0dac8ad45de3bafd55053d8e410c73662734cddb9a2e446f061446aaf0e8"): ("ab54a6cfc1ff79d2550175865965e04e95de32645873b462e8890bcf56b67ae0", 3),
     (DEV_209, "54edeeced4aad180e11df4a6cf2b22266d517c6d5045041fa2d29dfc0f733416"): ("ab54a6cfc1ff79d2550175865965e04e95de32645873b462e8890bcf56b67ae0", 3),
@@ -174,7 +178,7 @@ class Panel(Link):
         if not pin or Path("dist/onedit-live.sha256").read_text().strip() != pin[0]:
             raise ValueError("link_panel_kit_mismatch")
         app = state["pin"]["app"]
-        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4", DEV_205: "2.0.5", DEV_207: "2.0.7", DEV_209: "2.0.9", DEV_210: "2.0.10", DEV_217: "2.0.17"}
+        versions = {DEV_181: "1.8.1", PUBLIC_200: "2.0.0", DEV_201: "2.0.1", PUBLIC_202: "2.0.2", DEV_204: "2.0.4", DEV_205: "2.0.5", DEV_207: "2.0.7", DEV_209: "2.0.9", DEV_210: "2.0.10", DEV_217: "2.0.17", DEV_218: "2.0.18", DEV_219: "2.0.19"}
         self.rich = app in (RICH_APP, PUBLIC_180) or app in versions
         app_stamp = Path("dist/onedit-live.app")
         if (self.rich or app_stamp.exists()) and app_stamp.read_text().strip() != state[
@@ -189,10 +193,10 @@ class Panel(Link):
             != version
         ):
             raise ValueError("link_personal_editor_mismatch")
-        self.host_open = app in (DEV_209, DEV_210, DEV_217)
+        self.host_open = app in (DEV_209, DEV_210, DEV_217, DEV_218, DEV_219)
         self.phase = pin[1]
         super().__init__(site, state["port"], state["token"])
-        if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217):
+        if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219):
             self.bundle_prefix = f"assets/{app}-"
         self.panel = {
             "origin": self.config.editor,
@@ -200,8 +204,8 @@ class Panel(Link):
             **({"hostOpen": True} if self.host_open else {}),
             "rich": self.rich,
             "extended": self.extended,
-            **({"handoff": True} if app in (DEV_207, DEV_209, DEV_210, DEV_217) else {}),
-            **({"liveSync": True} if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217) else {}),
+            **({"handoff": True} if app in (DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219) else {}),
+            **({"liveSync": True} if app in (DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219) else {}),
         }
         with self.store.db() as db:
             db.executescript(SCHEMA)
@@ -348,6 +352,18 @@ class Panel(Link):
                     )
                 else:
                     require(self.phase >= 2 and row["role"] in EDIT, 403)
+                    if action == "memo-pin":
+                        from .onedit.memo_batch import bind
+                        from .onedit.policy import ident, sha as memo_sha
+                        require(not row["operation"] or row["approved"] in (0, RETIRED, COMMITTED, REJECTED), 409)
+                        require(not db.execute("SELECT 1 FROM team_unconfirmed WHERE seat=?", (row["seat"],)).fetchone(), 409)
+                        replacement = bind(db, "@account-" + user, sid, data)
+                        snap = data["snapshot"]
+                        db.execute("""UPDATE team_panels SET turn=?,target=?,original=?,format=?,until=?,
+                            preview=NULL,proposal=NULL,operation=NULL,approved=0 WHERE sid=?""",
+                            (data["turn"], ident(snap["targetId"]), memo_sha(snap["sourceSha256"]),
+                             memo_sha(snap["formatDigest"]), snap["expiresAt"], sid))
+                        return {"replacement": replacement}
                     if action == "review":
                         return self.review(db, row, data)
                     require(
@@ -1052,18 +1068,16 @@ class Panel(Link):
 
     def answer(self, db, row):
         result = db.execute(
-            """SELECT t.answer FROM turns t JOIN active_chats c ON c.head=t.id AND c.owner=t.owner
+            """SELECT t.answer,t.receipts FROM turns t JOIN active_chats c ON c.head=t.id AND c.owner=t.owner
                    WHERE t.owner=? AND t.status='completed' AND t.id=? AND NOT EXISTS
                    (SELECT 1 FROM withheld w WHERE w.owner=t.owner AND w.turn=t.id)""",
             ("@account-" + row["account"], row["turn"]),
         ).fetchone()
-        require(
-            result
-            and live_text(result["answer"], self.rich)
-            and result["answer"].strip(),
-            409,
-        )
-        return result["answer"]
+        from .onedit.memo_batch import proposal
+        require(result, 409)
+        answer = proposal(result["answer"], result["receipts"], row["original"])
+        require(live_text(answer, self.rich) and answer.strip(), 409)
+        return answer
 
     def review(self, db, row, data):
         from .onedit.policy import ident, sha

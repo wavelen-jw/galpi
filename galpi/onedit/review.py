@@ -180,6 +180,8 @@ def for_model(store, db, s, rid, params, destination, workspace):
         check(s.source and s.source in params.files and s.current['hostVersion']==s.source)
         return dict(mode=mode,data={'source':s.source})
     fields='sessionId mode binding snapshot text transfer'
+    if mode == "ask" and "memoBatch" in d:
+        fields += " memoBatch"
     exact(d,fields+' adjacent' if 'adjacent' in d else fields)
     check('readSelection' in s.observed and d.get('transfer') is True)
     snap=snapshot(s,d['snapshot'])

@@ -34,7 +34,10 @@ class DocumentExchange(Exchange):
 
 def document_frame(frame, context, *, lookup=False):
     result = DocumentExchange(**vars(frame))
-    if context["mode"] == "compose" and "guide" in context:
+    if context.get("_memoProofs"):
+        from .memo_batch import GUIDE as memo_guide
+        result.intent = memo_guide
+    elif context["mode"] == "compose" and "guide" in context:
         # Only server-resolved guides. User-provided files stay inside the ordinary data boundary.
         result.intent = context["guide"]
     else:

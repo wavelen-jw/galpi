@@ -249,6 +249,8 @@ def test_join_race_ticket_and_failed_checkpoint(browsers, monkeypatch):
             return httpx.Response(201, json={"id": room, "owner": "owner-secret"})
         if url.endswith("/start"):
             assert req.content == first
+            if "rejection" in state:
+                return httpx.Response(422, text=state["rejection"])
             return httpx.Response(201, text="f" * 36)
         if url.endswith("/save"):
             return httpx.Response(
@@ -303,6 +305,17 @@ def test_join_race_ticket_and_failed_checkpoint(browsers, monkeypatch):
     adapter.socket = socket
     a.web.team_link = adapter
     a.web.work.state.team_link = adapter
+    # A rejected file must not strand the reservation or leak upstream details.
+    for code in ("OPEN_UNSUPPORTED_CONTENT", "OPEN_INVALID_XML", "internal-secret"):
+        state["rejection"] = code
+        rejected = a.post(root, params=start)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"] == (
+            "link_unavailable" if code == "internal-secret" else code
+        )
+        assert "secret" not in rejected.text
+    del state["rejection"]
+    requests.clear()
     with ThreadPoolExecutor(2) as pool:
         calls = [pool.submit(user.post, root, params=start) for user in (a, b)]
     results = [f.result() for f in calls]

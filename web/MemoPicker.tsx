@@ -1,23 +1,32 @@
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import type {Binding,OneditHostClient} from "onedit-ai-host-sdk";
 import {Modal} from "./ui";
-import {readMemos,type MemoChoice,type MemoPage} from "./onedit";
+import {readMemos,type MemoChoice,type MemoBatch,type MemoPage} from "./onedit";
 
-export function MemoPicker({client,disabled,pick}:{client:OneditHostClient;disabled:boolean;pick:(choice:MemoChoice)=>void}){
+export function MemoPicker({client,disabled,pick,initial,openedOnce}:{initial?:boolean;openedOnce?:()=>void;client:OneditHostClient;disabled:boolean;pick:(choice:MemoChoice)=>void}){
   const [opened,open]=useState(false);
   const [page,set]=useState<MemoPage>();
   const [offset,move]=useState(0);
   const [error,fail]=useState(false);
+  const [ids,choose]=useState<string[]>();
+  const chosen=page?.entries.filter(m=>ids?.includes(m.id))??[];
+  const duplicate=new Set(chosen.map(m=>m.quote)).size!==chosen.length;
   const seq=useRef(0);
-  function close(){seq.current++;open(false);set(undefined);}
+  const consumed=useRef(false);
+  function close(){seq.current++;choose(undefined);open(false);set(undefined);}
   async function load(start:number,bound?:Binding){
     const ticket=++seq.current;
-    open(true);set(undefined);fail(false);
+    choose(undefined);open(true);set(undefined);fail(false);
     try{
       const result=await readMemos(client,start,bound);
       if(ticket===seq.current){set(result);move(start);}
     }catch{if(ticket===seq.current)fail(true);}
   }
+  useEffect(()=>{
+    if(!initial||disabled||opened||consumed.current)return;
+    consumed.current=true;
+    openedOnce?.();void load(0);
+  },[initial,disabled,opened,openedOnce,client]);
   return <>
     <button className="use-selection" disabled={disabled} onClick={()=>void load(0)}>메모로 수정</button>
     {opened&&<Modal title="메모로 수정" close={close}>
@@ -25,8 +34,21 @@ export function MemoPicker({client,disabled,pick}:{client:OneditHostClient;disab
       {error?<p role="alert">최신 메모를 확인할 수 없습니다. <button onClick={()=>void load(0)}>다시 읽기</button></p>:
         !page?<p>메모를 읽고 있습니다.</p>:!page.entries.length?<p>온편집에서 글을 선택한 뒤 ‘메모’를 눌러 의견을 추가하세요.</p>:<>
         {page.entries.some(e=>e.cell)&&<p>표 안에서는 최상위 표의 일반 셀만 AI로 수정할 수 있습니다.</p>}
+        {page.entries.length>1&&<div className="memo-controls">
+          <button className="secondary" onClick={()=>choose(ids?undefined:[])}>{ids?"한 개씩 선택":"여러 메모 검토"}</button>
+          {ids&&<>
+            <button onClick={()=>choose(page.entries.filter(e=>e.quote&&!e.quote.includes("\n")&&e.text.trim()).map(e=>e.id))}>이 페이지 전체 선택</button>
+            <button className="primary" disabled={disabled||chosen.length<2||duplicate} onClick={()=>{
+              close();pick({entry:chosen[0],batch:chosen,binding:page.binding});
+            }}>선택한 메모 {chosen.length}개 검토</button>
+            {duplicate&&<small>원문이 같은 메모는 한 번에 하나만 선택하세요.</small>}
+          </>}
+        </div>}
         {page.entries.map(entry=><button key={entry.id} className="memo-choice"
-          disabled={disabled||!entry.quote||!entry.text.trim()} onClick={()=>{close();pick({entry,binding:page.binding});}}>
+          aria-pressed={ids?.includes(entry.id)}
+          disabled={disabled||!entry.quote||!entry.text.trim()||!!(ids&&entry.quote.includes("\n"))} onClick={()=>{
+            if(ids){choose(ids.includes(entry.id)?ids.filter(id=>id!==entry.id):[...ids,entry.id]);return;}
+            close();pick({entry,binding:page.binding});}}>
           <small>{entry.cell?"표":"본문"}{entry.author?" · "+entry.author:""}</small>
           <span>{entry.quote||"원문 위치를 확인할 수 없습니다."}</span>
           <strong>{entry.text}</strong>
@@ -34,6 +56,35 @@ export function MemoPicker({client,disabled,pick}:{client:OneditHostClient;disab
         {offset>0&&<button onClick={()=>void load(Math.max(0,offset-16),page.binding)}>이전 메모</button>}
         {page.more&&<button onClick={()=>void load(offset+page.entries.length,page.binding)}>다음 메모</button>}
       </>}
+    </Modal>}
+  </>;
+}
+
+export function BatchDialog({batch,disabled,check,finish}:{batch:MemoBatch;disabled:boolean;check:(i:number)=>void;finish:()=>void}){
+  const [opened,open]=useState(true);
+  const [excluded,skip]=useState(()=>new Set(batch.excluded));
+  return <>
+    <button className="use-selection" onClick={()=>open(true)}>메모 검토 {batch.done.size}/{batch.entries.length}</button>
+    {opened&&<Modal title="메모 일괄 검토" close={()=>open(false)}>
+      <p>원문을 확인한 뒤 한 건씩 승인하세요. 반영한 뒤에도 메모는 남습니다.</p>
+      {!batch.proposals.length&&<p role="alert">답변을 메모별로 구분할 수 없습니다. 문서에는 반영되지 않았습니다.</p>}
+      {batch.entries.map((entry,i)=>{
+        const text=batch.proposals[i],done=batch.done.has(i),hidden=excluded.has(i);
+        return <section className="memo-result" key={entry.id}>
+          <strong>{i+1}. {entry.text}</strong>
+          <p>{entry.quote}</p>
+          {text&&<p>→ {text}</p>}
+          {done?<strong>반영됨</strong>:<div className="memo-controls">
+            {text&&!text.startsWith("보류")&&text!==entry.quote&&!hidden&&
+              <button className="secondary" disabled={disabled} onClick={()=>{open(false);check(i);}}>수정안 확인</button>}
+            <button onClick={()=>{
+              if(hidden)batch.excluded.delete(i);else batch.excluded.add(i);
+              skip(new Set(batch.excluded));
+            }}>{hidden?"제외 취소":"제외"}</button>
+          </div>}
+        </section>;
+      })}
+      <button className="secondary" disabled={disabled} onClick={finish}>검토 끝내기</button>
     </Modal>}
   </>;
 }

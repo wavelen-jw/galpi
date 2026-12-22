@@ -14,7 +14,7 @@ import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, typ
 import { Body, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
-import { explain, type WorkingEdit } from "./onedit";
+import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
@@ -688,7 +688,7 @@ function App() {
       pending:navigating,
     },
     suggestShorter:()=>I(prev=>[prev.trimEnd(),"직전 보고서를 한 쪽 분량으로 줄여 줘. 표와 수치, 미확정 조건, 핵심 결론을 유지하고 중복된 설명부터 정리해 줘."].filter(Boolean).join("\n")),
-    suggestMemo:()=>I(prev=>prev.trim()?prev:"검토 메모를 반영해 선택한 글만 수정해 줘."),
+    suggestMemo:batch=>I(prev=>prev.trim()?prev:batch?"선택한 메모를 함께 검토하고 항목별 수정안을 제시해 줘.":"검토 메모를 반영해 선택한 글만 수정해 줘."),
     suggestDraft:()=>I(prev=>prev.trim() ? prev : "서식과 제출본을 비교해 다음 업무에도 쓸 작성 스킬을 만들어 줘."),
     auth:editorAuth, docs, issue:E, refresh,
     read:req, remember,
@@ -1025,12 +1025,12 @@ function App() {
           ? files.filter(id=>id!==edit.editor?.source) : files;
       const requestWeb = !retry && web, requestCorrection = !retry && correction;
       const res = await postTurn(apiRoot + "/chats/" + (id ?? "new") + "/send", auth, {
-        text:edit.pin?.memo ? text+"\n\n참고할 검토 메모 "+JSON.stringify(edit.pin.memo) : text,
+        text:edit.pin?.memo && !edit.pin.memoBatch ? text+"\n\n참고할 검토 메모 "+JSON.stringify(edit.pin.memo) : text,
         model: hosted ? model : undefined,
         parent,
         files:requestFiles,
         current_only:only || undefined,
-        onedit:edit.context,
+        onedit:edit.pin?.memoBatch ? {...edit.context,memoBatch:edit.pin.memoBatch.map(memoPayload)}:edit.context,
         writing_mode:requestWeb || requestCorrection ? undefined : edit.writingMode,
         approve: approvedForSend,
         use_attached: directChat && requestFiles.length ? true : undefined,

@@ -374,3 +374,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .panel .memo-choice small,.panel .memo-choice span {color:var(--sub)}
 .panel .memo-choice:hover:not(:disabled) {background:var(--tint)}
 .doc-selection > small {display:block;max-height:min(84px,12dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.memo-controls {display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0}
+.memo-choice[aria-pressed=true] {outline:2px solid var(--accent);background:var(--hover)}
+.memo-choice[aria-pressed=true] small::before {content:"✓ "}
+.memo-result {padding:14px 0; border-top:1px solid var(--line); overflow-wrap:anywhere}

@@ -30,6 +30,8 @@ if "--open" in sys.argv:
     kit_version=json.loads((KIT.parent/"DEV-PIN.json").read_bytes())["version"]
     plain_hwp=(Path(".onedit/releases")/kit_version/"sdk/fixtures/plain.hwp").read_bytes()
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+LINK_219 = '7e92a7b3aef0fd76e48f8d70228a6b3e58c0be195aa3788f61f93fa208c364ad'
+LINK_218 = 'dbdcd8de8d0e42812deeaeca82e736ed96de307032fa19a22045f971f6665757'
 LINK_217 = '2c578bc571e688875f416e6f127bf041af66c483bc9b9005df3956065698bb83'
 LINK_210 = 'ff854fe7d34d2da1cd09ac7e358e212fb17a8b4ca313aa7b622b3c4073a279cc'
 LINK_209 = "232b3bd436bf2983b209d608ff26ee1156be23b2b27c6969cc7f83b60bdbfe64"
@@ -58,7 +60,7 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
-                LINK_217, LINK_210,
+                LINK_219, LINK_218, LINK_217, LINK_210,
                 LINK_209,
                 LINK_207,
                 LINK_205,
@@ -384,7 +386,7 @@ def run(kit, host, code, site, browser):
         entries=frame.locator('[role="menuitem"]:visible').evaluate_all(
             "els=>els.map(e=>[e.querySelector('.menu-row-label')?.textContent || e.innerText,e.disabled])")
         print(mode,entries)
-        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17")
+        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19")
         for label in ("새 문서","다른 이름으로 저장하기…","문서 닫기"):
             assert [label,True] in entries
         assert ["PDF로 저장…",not native] in entries
@@ -783,7 +785,7 @@ def run(kit, host, code, site, browser):
                         b.set_viewport_size({"width":390,"height":844})
                         dialog=b.get_by_role("dialog",name="불러오기",exact=True)
                         def open_button():
-                            if kit_version in ("2.0.9","2.0.10","2.0.17"):
+                            if kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19"):
                                 b.frame_locator(".onedit-pane:not(.tucked) iframe").locator("#host-open-button").click(timeout=7000)
                             else:
                                 btn(b,"불러오기").click()
@@ -993,6 +995,9 @@ def run(kit, host, code, site, browser):
         assert hashlib.sha256(original.read_bytes()).hexdigest()=="6b19b590ba6fe06ae489d06d74de76be5fcdc8cadbff0e1b169c0eecd5d89211"
         shared = "--memo-live" in sys.argv
         stage="shared" if shared else "personal"
+        batch="--memo-batch" in sys.argv
+        if batch:
+            stage+="-batch"
         stale=shared and "--stale-memo" in sys.argv
         if stale:
             stage+="-stale"
@@ -1022,7 +1027,16 @@ def run(kit, host, code, site, browser):
                 btn(b,"공유 초대 1건 보기").click()
                 btn(b,"수락").click()
                 expect(btn(b,"공동편집")).to_be_visible()
-                frame=enter(a)
+                if batch and "--from-review" in sys.argv:
+                    a.get_by_text(original.name, exact=True).click()
+                    a.locator(".team-memos summary").click()
+                    btn(a,"공동편집에서 메모 검토").click()
+                    expect(a.locator(".memo-choice")).to_have_count(2,timeout=24000)
+                    a.keyboard.press("Escape")
+                    expect(a.locator(".memo-choice")).to_have_count(0)
+                    frame=a.frame_locator('iframe[title="온편집 공동편집"]')
+                else:
+                    frame=enter(a)
                 peer=enter(b)
                 a.bring_to_front()
             else:
@@ -1034,12 +1048,57 @@ def run(kit, host, code, site, browser):
             frame.locator("#review-memos").click()
             item=frame.locator("dialog[open] section").filter(has_text="NOTEFIRST")
             btn(item,"수정·삭제").click()
-            item.locator("textarea").fill("NOTEFIRST revised")
+            note="NOTEFIRST 교육일을 4월 9일로 정정. 날짜만 표시" if batch else "NOTEFIRST revised"
+            item.locator("textarea").fill(note)
             btn(item,"수정 적용").click()
             expect(item).not_to_be_visible()
             if shared:
                 expect(a.locator(".shared-pane .editor-status")).to_contain_text("동기화됨")
-            if not nested:
+            if batch:
+                frame.locator("#review-memos").click()
+                second=frame.locator("dialog[open] section").filter(has_text="NOTESECOND")
+                note2="NOTESECOND 교육 정원 48명으로 수정. 숫자와 단위만 표시"
+                btn(second,"수정·삭제").click()
+                second.locator("textarea").fill(note2)
+                btn(second,"수정 적용").click()
+                expect(second).not_to_be_visible()
+                if shared:
+                    expect(a.locator(".shared-pane .editor-status")).to_contain_text("동기화됨")
+                btn(a,"메모로 수정").click()
+                btn(a,"여러 메모 검토").click()
+                btn(a,"이 페이지 전체 선택").click()
+                btn(a,"선택한 메모 2개 검토").click()
+                expect(a.locator(".doc-selection")).to_contain_text("검토 메모 2개")
+                for model in site.recorders:
+                    model.replies=["1. 4월 9일\n2. 48명"]
+                a.get_by_label("메시지",exact=True).press("Enter")
+                results=a.locator(".memo-result")
+                expect(results).to_have_count(2,timeout=95000)
+                print("AI",results.all_inner_texts())
+                a.screenshot(path=OUT/(stage+"-plan.png"))
+                for idx,value in enumerate(("4월 9일","48명")):
+                    expect(results.nth(idx)).to_contain_text(value)
+                    if not idx:
+                        btn(results.last,"제외").click()
+                        expect(btn(results.last,"수정안 확인")).not_to_be_visible()
+                        btn(results.last,"제외 취소").click()
+                    btn(results.nth(idx),"수정안 확인").click()
+                    approval=btn(a,"적용" if shared else "문서에 반영")
+                    expect(approval).to_be_visible(timeout=10000)
+                    assert value in a.get_by_role("dialog").inner_text()
+                    a.screenshot(path=OUT/(stage+f"-approval-{idx}.png"))
+                    approval.click()
+                    expect(results.nth(idx)).to_contain_text("반영됨",timeout=15000)
+                    if shared:
+                        b.bring_to_front()
+                        peer.locator("#review-memos").click()
+                        expect(peer.locator("dialog[open]")).to_contain_text(value)
+                        if not idx:
+                            expect(peer.locator("dialog[open]")).to_contain_text("ABCD EFGH")
+                        b.keyboard.press("Escape")
+                        a.bring_to_front()
+                btn(a,"검토 끝내기").click()
+            elif not nested:
                 if "--memo-narrow" in sys.argv:
                     stage+="-narrow"
                     a.set_viewport_size({"width":390,"height":844})
@@ -1112,6 +1171,13 @@ def run(kit, host, code, site, browser):
                 expect(frame.locator("dialog[open]")).to_contain_text("NOTEFIRST revised")
                 a.screenshot(path=OUT/(stage+"-reopened.png"))
                 print(stage,"nested memo, v2, preserved quote and reopen passed")
+                return
+            if batch:
+                print(source_memos(dest))
+                assert source_memos(dest)==[(note,"4월 9일"),(note2,"48명")]
+                pick(a,"4월 9일")
+                a.screenshot(path=OUT/(stage+"-reopened.png"))
+                print(stage,"two approvals, v2, preserved notes and reopen passed")
                 return
             assert source_memos(dest)==[("NOTEFIRST revised","NEXTWORD"),("NOTESECOND","ABCD EFGH")]
             pick(a,"NEXTWORD")

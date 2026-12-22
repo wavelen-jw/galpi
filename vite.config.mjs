@@ -12,7 +12,7 @@ const sdk = join(kit, "sdk/dist/index.js");
 // An optional second, isolated SDK. Never substitute it for the personal editor.
 const stamp = readFileSync(join(kit, "release.json"));
 // The public SDK covers both personal and shared sessions.
-const useBundledSdk = ["1.8.1","2.0.1","2.0.4","2.0.5","2.0.7","2.0.9","2.0.10","2.0.17"].includes(devKit) || JSON.parse(stamp).version === "2.0.2";
+const useBundledSdk = ["1.8.1","2.0.1","2.0.4","2.0.5","2.0.7","2.0.9","2.0.10","2.0.17","2.0.18","2.0.19"].includes(devKit) || JSON.parse(stamp).version === "2.0.2";
 const liveDir = useBundledSdk ? join(kit, "sdk") : process.env.GALPI_LINK_SDK ||
   (["1.8.0","2.0.0"].includes(JSON.parse(stamp).version) ? join(kit, "sdk") : undefined);
 const liveSdk = liveDir ? realpathSync(join(liveDir, "dist/index.js")) : sdk;
@@ -37,7 +37,7 @@ const fitPage = prepare.some(x => x.properties?.reportMode?.const === "public-re
 
 export default {
   resolve: { alias: { "onedit-ai-host-sdk": sdk, "onedit-live-sdk": liveSdk } },
-  define: { __ONEDIT_MEMOS__: JSON.parse(stamp).version==="2.0.17", __ONEDIT_HOST_OPEN__: ["2.0.9","2.0.10","2.0.17"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
+  define: { __ONEDIT_MEMOS__: ["2.0.17","2.0.18","2.0.19"].includes(JSON.parse(stamp).version), __ONEDIT_HOST_OPEN__: ["2.0.9","2.0.10","2.0.17","2.0.18","2.0.19"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
   plugins: [{
     name: "galpi-onedit-release",
     generateBundle(_options, bundle) {
