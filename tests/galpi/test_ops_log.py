@@ -145,3 +145,28 @@ def test_daily_metrics(browsers, site):
     rows = list(ops.q.queue)
     assert any(r[2]=="memory.daily.done" for r in rows)
     assert FIRST not in str(rows) and SECONDARY not in str(rows)
+
+
+@pytest.mark.skipif(os.getenv("GALPI_TEST_PG")!="1",reason="isolated PostgreSQL")
+def test_existing_schema_no_database_create(monkeypatch):
+    from types import SimpleNamespace
+    from galpi import pg_transfer
+    from galpi.ops_log import Operations
+    base = "galpi_" + uuid.uuid4().hex
+    role = "ops_" + uuid.uuid4().hex
+    connect = pg_transfer.postgres
+    with connect() as pg:
+        if not pg.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user").fetchone()[0]:
+            pytest.skip("requires disposable cluster admin")
+        pg.execute("CREATE ROLE " + role)
+        pg.execute("CREATE SCHEMA " + base + "_ops AUTHORIZATION " + role)
+    def restricted():
+        db = connect()
+        db.execute("SET ROLE " + role)
+        return db
+    monkeypatch.setattr(pg_transfer, "postgres", restricted)
+    ops = Operations(SimpleNamespace(connections=SimpleNamespace(marker={"schema":base})), "test")
+    with ops.connect() as pg:
+        ops.record("chat.timing", ms=5)
+        ops.flush(pg, [ops.q.get_nowait()])
+    assert ops.report()["summary"][0][2] == 1

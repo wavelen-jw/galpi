@@ -73,10 +73,14 @@ class Operations:
             raise RuntimeError("PostgreSQL required")
         pg = postgres()
         try:
-            schema = ident(self.marker["schema"] + "_ops")
+            name = self.marker["schema"] + "_ops"
+            schema = ident(name)
             pg.execute("SET statement_timeout='3s'")
             pg.execute("SET lock_timeout='1s'")
-            if not self.ready:
+            # Even CREATE SCHEMA IF NOT EXISTS requires database-wide CREATE.
+            if not self.ready and not pg.execute(
+                "SELECT 1 FROM pg_namespace WHERE nspname=%s", (name,)
+            ).fetchone():
                 pg.execute("CREATE SCHEMA IF NOT EXISTS " + schema)
             pg.execute("SET search_path=" + schema + ",pg_temp")
             if not self.ready:
