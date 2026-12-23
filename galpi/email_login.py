@@ -90,7 +90,7 @@ def prune(db, now):
                    (SELECT 1 FROM settings s WHERE s.name=substr(settings.name,18))""")
 
 
-def login(accounts, action, data, device, current, peer, agent=""):
+def login(accounts, action, data, device, current, peer, agent="", *, audit=None):
     if not isinstance(data, dict):
         raise AccountError(400, "request")
     email = address(data.get("email"))
@@ -118,6 +118,8 @@ def login(accounts, action, data, device, current, peer, agent=""):
             ).fetchone()
             allowed = known or eligibility(db, email) != "blocked"
             write(db, key, json.dumps(record if allowed else {"sent": now}))
+        if audit is not None:
+            audit["result"] = "member" if known else "new" if allowed else "blocked"
         if allowed:
             try:
                 deliver(accounts, email, code)
@@ -290,6 +292,8 @@ def login(accounts, action, data, device, current, peer, agent=""):
             platform + " " + browser,
         )
         write(db, "work.last-login." + uid, str(now))
+    if audit is not None:
+        audit["result"] = "login" if row else "signup"
     return {"ok": True}, (token, device, age)
 
 

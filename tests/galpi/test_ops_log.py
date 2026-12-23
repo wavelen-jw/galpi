@@ -47,20 +47,34 @@ def test_ops_db(browsers,monkeypatch):
     key="e"*24
     async def write():
         async with ops.running():
+            ops.record("files.upload",data={"bytes":1024})
+            ops.record("index.batch",data={"count":4,"reused":6})
+            ops.record("browser.live.sdk",data={"participantsMax":4,"ack.max":250,"cursorMissingMs":0})
+            ops.record("browser.live.sdk",data={"participantsMax":2,"receiveToFrame.max":300,"ack.max":False})
             ops.record("editor.save",trace=key,data={"count":1,"text":"PRIVATE"},ms=187)
             ops.record("editor.resume",trace=key,status=503,ms=200)
+            ops.record("chat.timing",model="solar",ms=2000,data={"firstTextMs":200,"inputTokens":300,
+                "outputTokens":70,"calls":2,"prepMs":150,"vectorMs":50,"modelMs":1800})
+            ops.record("chat.timing",model="solar",ms=4000,data={"firstTextMs":400})
+            ops.record("chat.timing",model="solar",status=499,ms=99000)
+            ops.record("chat.timing",model="luna",status=500,ms=1000)
     asyncio.run(write())
     assert ops.failures==0
     r=c.get("/work/ops/data?trace="+key)
     assert r.status_code==200 and len(r.json()["rows"])==2
     assert "PRIVATE" not in r.text
+    assert r.json()["chat"]==[["luna",0,1,0,None,None,None],["solar",2,0,1,300,3000,3900]]
+    assert r.json()["usage"][1]==["solar",150,50,1800,2,300,70,None,1,3]
+    assert r.json()["telemetry"]==dict(bytes=1024,blocks=4,reused=6,peers=4,ack=250,missing=0,render=300)
+    assert [row[3] for row in r.json()["slow"]]==[4000,2000]
+    assert any(row[2]=="auth.register.signup" for row in r.json()["auth"])
     assert c.get("/work/ops/data?trace=bad").status_code==400
     assert "서비스 운영 현황" in c.get("/work/ops").text
     assert key in dashboard(r.json(),key,24)
     with ops.connect() as pg:
         pg.execute("UPDATE events SET stamp=stamp-%s",(31*DAY*1000,))
         ops.prune(pg)
-        assert pg.execute("SELECT status FROM events").fetchall()==[(503,)]
+        assert pg.execute("SELECT status FROM events ORDER BY status").fetchall()==[(499,),(500,),(503,)]
         pg.execute("UPDATE events SET stamp=0")
         ops.prune(pg)
         assert pg.execute("SELECT count(*) FROM events").fetchone()[0]==0
@@ -170,3 +184,60 @@ def test_existing_schema_no_database_create(monkeypatch):
         ops.record("chat.timing", ms=5)
         ops.flush(pg, [ops.q.get_nowait()])
     assert ops.report()["summary"][0][2] == 1
+
+
+def test_auth_stages(browsers,monkeypatch):
+    from tests.galpi.test_email_login import BASE, EMAIL, enable, verify
+    import time
+    c=browsers()
+    mail=enable(c)
+    ops=c.web.ops
+    ops.enabled=True
+    args=verify(c,EMAIL,mail)
+    assert c.post(BASE+"complete",json=dict(args,name="시험",code=c.invite)).is_success
+    assert c.post(BASE+"send-code",json=dict(email=EMAIL)).status_code==429
+    now=time.time()
+    monkeypatch.setattr(time,"time",lambda:now+80)
+    assert c.post(BASE+"complete",json=verify(c,EMAIL,mail)).is_success
+    rows=list(ops.q.queue)
+    assert EMAIL not in str(rows) and args["challenge"] not in str(rows)
+    assert [r[2] for r in rows if r[2].startswith("auth.")]==[
+        "auth.send-code.new","auth.verify-code.ok","auth.verify-code.otp","auth.complete.signup",
+        "auth.send-code.limited","auth.send-code.member","auth.verify-code.ok","auth.verify-code.otp",
+        "auth.complete.login"]
+
+
+def test_alert_mail(browsers, monkeypatch):
+    from tests.galpi.test_email_login import BASE, EMAIL, enable, verify
+    from galpi.ops_alerts import Alerts
+    c=browsers()
+    mail=enable(c)
+    args=verify(c,EMAIL,mail)
+    assert c.post(BASE+"complete",json=dict(args,name="시험",code=c.invite)).is_success
+    uid=c.get("/work/session").json()["workspace"]
+    monkeypatch.setenv("GALPI_OPS_ADMINS",uid)
+    sent=[]
+    mail.sender="service@example.org"
+    mail.send=lambda msg,to: sent.append((msg,to))
+    ops=c.web.ops
+    ops.enabled=True
+    alerts=ops.alerts=Alerts(c.web.accounts)
+    for _ in range(25):
+        ops.record("browser.live.drop",status=503)
+        ops.record("chat.timing",status=499)
+    for _ in range(2):
+        ops.record("chat.timing",status=500)
+    assert not alerts.samples["server"] and len(alerts.samples["chat"])==2
+    assert not sent
+    for _ in range(10):
+        ops.record("chat.timing",status=500,data={"input":"PRIVATE"})
+        ops.record("error.editor_save_verify",status=409)
+        ops.record("chat.timing",data={"firstTextMs":30000})
+    alerts.pool.shutdown()
+    assert len(sent)==3
+    for msg,to in sent:
+        assert to == EMAIL and msg["To"]==EMAIL
+        assert "PRIVATE" not in msg.get_content() and uid not in msg.get_content()
+    monkeypatch.setenv("GALPI_OPS_ADMINS","unknown")
+    alerts.deliver("server")
+    assert len(sent)==3 and "발송 실패" in alerts.last

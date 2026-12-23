@@ -66,8 +66,15 @@ export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;init
 type Member={name:string;email:string;id:string;models:string[];last:string;created:number;admin:boolean;verified:boolean;suspended:boolean};
 type Listing={devices?:{label:string;expires:number;id:string;current:boolean}[];members?:Member[];models?:string[];mode:string;domains:string[]};
 const date=(t:string|number)=>new Date(Number(t)*1000).toLocaleString("ko-KR");
-export function AccountManager({admin,close,workspace}:{workspace:string;admin:boolean;close:()=>void}){
+const policies:Record<string,string>={code:"가입코드",invite:"초대 전용",domain:"허용 도메인",open:"자유 가입"};
+const memberStatus=(m:Member)=>m.suspended?"이용 정지":m.verified?"인증 완료":"이메일 미인증";
+export function AccountManager({admin,close,workspace,operations}:{operations?:boolean;workspace:string;admin:boolean;close:()=>void}){
   const [list,show]=useState<Listing>(),[busy,lock]=useState(false),[message,notify]=useState("");
+  const [settings,setSettings]=useState(false),[query,search]=useState(""),[filter,select]=useState("");
+  const [policy,setPolicy]=useState("");
+  const members=list?.members??[];
+  const visible=members.filter(m=>(!filter||memberStatus(m)===filter)&&
+    (m.name+" "+m.email).toLowerCase().includes(query.trim().toLowerCase()));
   const action=admin?"members":"devices";
   useEffect(()=>{let active=true;post("manage",{action},workspace).then(v=>{if(active)show(v);}).catch(e=>notify(e.message));return()=>{active=false;};},[action,workspace]);
   async function change(data:object){
@@ -77,31 +84,67 @@ export function AccountManager({admin,close,workspace}:{workspace:string;admin:b
       show(await post("manage",{action},workspace));notify("처리했습니다.");
     }catch(e){notify(String(e));}finally{lock(false);}
   }
-  return <Modal title={admin?"회원 관리":"로그인 기기"} close={close}>
+  return <Modal variant={admin?"member-panel":""} title={admin?"회원 관리":"로그인 기기"} close={close}>
+    <div className="panel-body">
     <fieldset className="email-auth" disabled={busy}>
+      {!list&&!message&&<span>불러오는 중…</span>}
       {message&&<div role="status">{message}</div>}
       {list?.devices?.map(d=><div className="login-device" key={d.id}><span>{d.label||"브라우저"}<small>{date(d.expires)} 만료</small></span>
         {d.current?"현재 기기":<button className="secondary" onClick={()=>void change({action:"revoke",id:d.id})}>로그아웃</button>}</div>)}
       {(list?.devices?.length??0)>1&&<button className="secondary" onClick={()=>void change({action:"revoke",id:"others"})}>다른 모든 기기 로그아웃</button>}
       {list?.members&&<>
+        <div className="member-nav">
+          <button aria-pressed={!settings} onClick={()=>setSettings(false)}>회원 목록</button>
+          <button aria-pressed={settings} onClick={()=>setSettings(true)}>초대·가입 설정</button>
+          {operations&&<a href="/work/ops" target="_blank" rel="noreferrer">운영 현황 ↗</a>}
+        </div>
+        {settings?<div className="member-settings" key={list.mode}>
+        <h3>회원 초대</h3>
         <form onSubmit={e=>{e.preventDefault();void change({action:"invite",email:new FormData(e.currentTarget).get("email")});}}>
           <label>이메일 초대 · 24시간 유효<input type="email" name="email" required/></label><button className="secondary">초대 보내기</button>
         </form>
+        <h3>가입 설정</h3>
         <form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void change({action:"policy",mode:f.get("mode"),domains:f.get("domains")});}}>
-          <label>가입 방식 <select name="mode" defaultValue={list.mode}><option value="code">가입코드</option><option value="invite">초대 전용</option><option value="domain">허용 도메인</option><option value="open">자유 가입</option></select></label>
-          <label>허용 도메인 (쉼표로 구분)<input name="domains" placeholder="korea.kr" defaultValue={list.domains.join(", ")}/></label>
+          <label>가입 방식<select name="mode" value={policy||list.mode} onChange={e=>setPolicy(e.target.value)}>
+            {Object.entries(policies).map(([k,label])=><option key={k} value={k}>{label}</option>)}
+          </select></label>
+          <label hidden={(policy||list.mode)!=="domain"}>허용 도메인 (쉼표로 구분)<input name="domains" placeholder="korea.kr" defaultValue={list.domains.join(", ")}/></label>
           <button className="secondary">가입 방식 저장</button>
         </form>
-        <b>회원 {list.members.length}명</b>
-        {list.members.map(m=><details key={m.id}><summary>{m.name} · {m.email} {m.admin?"관리자":m.suspended?"이용 정지":m.verified?"":"전환 전"}</summary>
-          <small>가입 {date(m.created)} · 마지막 인증 {m.last?date(m.last):"기록 없음"}</small>
+        </div>:<>
+        <div className="member-counts">
+          <span>전체 회원<b>{members.length}명</b></span>
+          <span>이메일 미인증<b>{members.filter(m=>memberStatus(m)==="이메일 미인증").length}명</b></span>
+          <span>이용 정지<b>{members.filter(m=>m.suspended).length}명</b></span>
+          <span>가입 방식<b>{policies[list.mode]}</b></span>
+        </div>
+        <div className="member-search">
+          <input type="search" aria-label="회원 검색" placeholder="이름 또는 이메일 검색" value={query} onChange={e=>search(e.target.value)}/>
+          <select aria-label="회원 상태" value={filter} onChange={e=>select(e.target.value)}>
+            <option value="">모든 상태</option><option>인증 완료</option><option>이메일 미인증</option><option>이용 정지</option>
+          </select>
+        </div>
+        <div className="member-list">
+        {!visible.length&&<p>조건에 맞는 회원이 없습니다.</p>}
+        {visible.map(m=><details key={m.id}>
+          <summary>
+            <span><b>{m.name||"이름 없음"} {m.admin&&"· 관리자"}</b><small>{m.email}</small></span>
+            <span className="member-last">마지막 로그인<small>{m.last?date(m.last):"기록 없음"}</small></span>
+            <span className={m.suspended?"member-state suspended":"member-state"}>{memberStatus(m)}</span>
+          </summary>
+          <div className="member-permissions">
+          <small>가입 {date(m.created)} · 마지막 로그인 {m.last?date(m.last):"기록 없음"}</small>
+          <b>사용 가능한 모델</b>
           <form onSubmit={e=>{e.preventDefault();const models=new FormData(e.currentTarget).getAll("models");if(models.length)void change({action:"models",id:m.id,models});else notify("모델을 하나 이상 선택하세요.");}}>
             {list.models?.map(k=><label key={k}><input type="checkbox" name="models" value={k} defaultChecked={m.models.includes(k)}/> {k} </label>)}
             <button className="secondary">모델 저장</button>
           </form>
           {!m.admin&&<button className="secondary" onClick={()=>{if(m.suspended||confirm(m.email+" 계정을 정지하고 모든 기기에서 로그아웃할까요?"))void change({action:"suspend",id:m.id,enabled:!m.suspended});}}>{m.suspended?"정지 해제":"이용 정지"}</button>}
+          </div>
         </details>)}
+        </div>
+        </>}
       </>}
-    </fieldset>
+    </fieldset></div>
   </Modal>;
 }

@@ -1,5 +1,6 @@
 """Content-free operational diagnostics. Never enqueue requests, bodies or exceptions."""
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 import hashlib
@@ -13,6 +14,7 @@ import secrets
 import threading
 import time
 from . import __version__
+from .ops_alerts import Alerts, classify
 
 current: ContextVar[tuple["Operations", str] | None] = ContextVar("galpi_operations", default=None)
 BROWSER = {"live.sdk","editor.sdk","editor.open", "editor.closed", "editor.resume", "live.enter", "live.sync", "live.drop", "live.slow", "chat.paint"}
@@ -29,9 +31,35 @@ ACTIONS = set("""login register session recover sidebar send chats stop restore 
 memories personalize teams members invite-link redeem-link bind binding ai docs versions comments
 live join open save leave end approve apply review preview checkpoint checkpoint-start checkpoint-open
 renew close bind-chat plan commit discard operation lookup workspace workspaces upload move
-delete share edit rollback publish confirm export import drafts""".split())
+delete share edit rollback publish confirm export import drafts manage""".split())
 TRACE = re.compile("[0-9a-f]{24}")
 DAY = 86400
+
+
+STAGES = {"send-code":"인증번호 요청","verify-code":"번호 확인","complete":"최종 확인",
+          "login":"기존 로그인","register":"기존 가입","institution":"기관 로그인"}
+OUTCOMES = {"member":"기존 회원 · 발송","new":"미가입 주소 · 발송","blocked":"가입 제한 · 미발송",
+            "signup":"가입 완료","login":"로그인 성공","ok":"확인 성공",
+            "otp":"번호 불일치 또는 만료","legacy":"기존 계정 확인 실패","unavailable":"계정 이용 제한",
+            "code":"가입코드 확인 실패","delivery":"메일 발송 실패","enrollment":"가입 조건 불충족",
+            "email":"주소 형식 오류","limited":"요청 횟수 제한","error":"요청 실패","server":"서비스 오류"}
+
+
+def auth_event(scope, status):
+    stage = scope["path"].rsplit("/",1)[-1]
+    if stage not in STAGES or scope["path"] != "/work/account/"+stage:
+        return None
+    if status >= 400:
+        outcome = scope.get("galpi.account_error")
+        if status == 429:
+            outcome = "limited"
+        elif outcome not in ("otp","legacy","unavailable","code","delivery","enrollment","email"):
+            outcome = "server" if status >= 500 else "error"
+    else:
+        outcome = scope.get("galpi.auth",{}).get("result")
+        if outcome not in ("member","new","blocked","signup","login"):
+            outcome = {"register":"signup","login":"login","institution":"login"}.get(stage,"ok")
+    return f"auth.{stage}.{outcome}"
 
 
 def numbers(data):
@@ -48,6 +76,7 @@ def emit(event, **kw):
 
 class Operations:
     def __init__(self, store, release):
+        self.alerts: Alerts | None = None
         self.marker = getattr(store.connections, "marker", None)
         self.enabled = bool(self.marker) and os.getenv("GALPI_OPS", "1") != "0"
         self.build = __version__ + "/" + str(release)[:16]
@@ -108,9 +137,12 @@ class Operations:
         if not self.enabled:
             return
         try:
+            metrics = numbers(data or {})
+            if self.alerts:
+                self.alerts.note(classify(event,status,metrics))
             row = (int(time.time()*1000),trace or secrets.token_hex(12),event,status,
                    round(ms,1),model if model in ("solar","luna","inkling") else "",
-                   self.build,json.dumps(numbers(data or {}),allow_nan=False))
+                   self.build,json.dumps(metrics,allow_nan=False))
             self.q.put_nowait(row)
         except (queue.Full,ValueError,TypeError,OverflowError):
             self.dropped += 1
@@ -159,6 +191,8 @@ class Operations:
                     self.flush(pg,batch)
             except Exception:
                 self.failures += 1
+                if self.alerts:
+                    self.alerts.note("logs")
                 self.dropped += len(batch)
                 if pg is not None:
                     pg.close()
@@ -209,7 +243,8 @@ class Operations:
             if method in ("GET","POST","PUT","DELETE","PATCH") and (
                 method!="GET" or status>=400 or action in ("open","download","files","memories")
             ):
-                self.record(area+"."+action+"."+method,trace=trace,status=status,
+                auth = auth_event(scope,status) if method == "POST" else None
+                self.record(auth or area+"."+action+"."+method,trace=trace,status=status,
                             ms=(time.monotonic()-start)*1000,model=parts[2] if len(parts)>2 else "")
 
     def admin(self,uid):
@@ -223,7 +258,18 @@ class Operations:
         since = int(time.time()*1000)-hours*3600000
         with self.connect() as pg:
             summary = pg.execute("""SELECT event,model,count(*),count(*) FILTER (WHERE status>=400),
-                round(avg(ms)::numeric,1),round(percentile_cont(0.95) WITHIN GROUP (ORDER BY ms)::numeric,1)
+                round(avg(ms)::numeric,1),round(percentile_cont(0.95) WITHIN GROUP (ORDER BY ms)::numeric,1),
+                sum((metrics->>'bytes')::float) FILTER (WHERE event='files.upload'),
+                sum((metrics->>'count')::float) FILTER (WHERE event='index.batch'),
+                sum((metrics->>'reused')::float) FILTER (WHERE event='index.batch'),
+                max((metrics->>'participantsMax')::float) FILTER (WHERE event='browser.live.sdk'
+                    AND jsonb_typeof(metrics->'participantsMax')='number'),
+                max((metrics->>'cursorMissingMs')::float) FILTER (WHERE event='browser.live.sdk'
+                    AND jsonb_typeof(metrics->'cursorMissingMs')='number'),
+                max((metrics->>'receiveToFrame.max')::float) FILTER (WHERE event='browser.live.sdk'
+                    AND jsonb_typeof(metrics->'receiveToFrame.max')='number'),
+                max((metrics->>'ack.max')::float) FILTER (WHERE event='browser.live.sdk'
+                    AND jsonb_typeof(metrics->'ack.max')='number')
                 FROM events WHERE stamp>=%s GROUP BY event,model ORDER BY 3 DESC""",(since,)).fetchall()
             cols = "SELECT stamp,trace,event,status,ms,model,build,metrics FROM events "
             # Validated schema identifier or constant projection with bound filters.
@@ -233,9 +279,55 @@ class Operations:
             # Validated schema identifier or constant projection with bound filters.
             # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             latest = pg.execute(cols+"WHERE stamp>=%s ORDER BY stamp DESC LIMIT 100",(since,)).fetchall()
-            return dict(summary=[[*r[:4],float(r[4]),float(r[5])] for r in summary],
+            auth = pg.execute("""SELECT stamp,trace,event,status FROM events
+                WHERE stamp>=%s AND event LIKE 'auth.%%' ORDER BY stamp DESC LIMIT 100""",(since,)).fetchall()
+            timings = pg.execute("""SELECT model,count(*) FILTER (WHERE status=200),
+                count(*) FILTER (WHERE status>=500),count(*) FILTER (WHERE status=499),
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY (metrics->>'firstTextMs')::float)
+                    FILTER (WHERE status=200 AND jsonb_typeof(metrics->'firstTextMs')='number'),
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE status=200),
+                percentile_cont(0.95) WITHIN GROUP (ORDER BY ms) FILTER (WHERE status=200),
+                avg((metrics->>'prepMs')::float) FILTER (WHERE status=200),
+                avg((metrics->>'vectorMs')::float) FILTER (WHERE status=200),
+                avg((metrics->>'modelMs')::float) FILTER (WHERE status=200),
+                sum((metrics->>'calls')::float), sum((metrics->>'inputTokens')::float),
+                sum((metrics->>'outputTokens')::float),sum((metrics->>'reasoningTokens')::float),
+                count(*) FILTER (WHERE metrics ? 'inputTokens' AND metrics ? 'outputTokens'),count(*)
+                FROM events WHERE stamp>=%s AND event='chat.timing' GROUP BY model ORDER BY model""",
+                (since,)).fetchall()
+            slow = pg.execute("""SELECT stamp,trace,model,ms,metrics FROM events
+                WHERE stamp>=%s AND event='chat.timing' AND status=200
+                ORDER BY ms DESC,stamp DESC LIMIT 10""",(since,)).fetchall()
+            telemetry = {}
+            for event,_,*values in summary:
+                for field,value in zip(("bytes","blocks","reused","peers","missing","render","ack"),values[4:]):
+                    if value is not None:
+                        telemetry[field] = (telemetry.get(field,0)+value if event != "browser.live.sdk"
+                                            else max(telemetry.get(field,0),value))
+            return dict(chat=[r[:7] for r in timings],usage=[[r[0],*r[7:]] for r in timings],
+                        telemetry=telemetry,slow=slow,alerts=self.alerts.last if self.alerts else "꺼짐",auth=auth,summary=[[*r[:4],float(r[4]),float(r[5])] for r in summary],
                         rows=rows.fetchall(),latest=latest,queued=self.q.qsize(),
                         dropped=self.dropped,failures=self.failures,build=self.build)
+
+
+STYLE = """
+:root{color-scheme:light dark;--bg:#f5f6fb;--card:#fff;--text:#22243a;--sub:#606780;--line:#e5e7f0;--accent:#5244bf;--ok:#156854;--bad:#ac3345}
+@media(prefers-color-scheme:dark){:root{--bg:#151621;--card:#202231;--text:#f4f5fb;--sub:#b8bfd4;--line:#36394e;--accent:#bab2ff;--ok:#77ddbd;--bad:#ffa7ad}}
+*{box-sizing:border-box}body{max-width:1100px;margin:auto;padding:28px 16px 60px;background:var(--bg);color:var(--text);font:14px/1.6 system-ui;word-break:keep-all}
+header,nav,form,.stats{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,nav{justify-content:space-between}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}small,p,header,th{color:var(--sub)}small{display:block}
+h1{font-size:26px;letter-spacing:-1px}h2{font-size:18px;margin:0}.stats+h2{margin:18px 0 10px}p{margin:6px 0 16px}
+article,details,.stats div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-top:14px;min-width:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stats div{margin:0;color:var(--sub)}strong{display:block;font-size:28px;color:var(--text)}
+summary{font-weight:650;cursor:pointer}section{overflow:auto;max-height:440px;margin-top:12px}table{border-collapse:collapse;width:100%;text-align:left;font-variant-numeric:tabular-nums}
+th,td{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}th{position:sticky;top:0;background:var(--bg);font-size:13px}
+td:last-child{white-space:normal;overflow-wrap:anywhere}em{font-style:normal;font-weight:600;color:var(--ok);background:color-mix(in srgb,currentColor 9%,transparent);padding:4px 9px;border-radius:10px}
+.bad{color:var(--bad)}input,button,nav a{border-radius:9px;padding:8px 12px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;max-width:100%}
+button,nav a[aria-current]{background:#5948c5;color:white;cursor:pointer}form{margin:14px 0}
+@media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}article,details,.stats div{padding:12px}body{padding:16px 10px;font-size:13px}td,th{padding:9px 4px}em{padding:3px}h1{margin:10px 0}nav{margin-bottom:15px}}
+"""
+STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
+DASHBOARD_CSP = f"default-src 'none'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 
 def dashboard(result,trace,hours):
@@ -259,23 +351,108 @@ def dashboard(result,trace,hours):
     labels=["시각 (한국)","기능 · 작업번호","상태","시간(ms)","처리 수치 · 빌드"]
     summary=table(["기능","모델","건수","오류","평균(ms)","95백분위(ms)"],(
         "<tr>"+"".join("<td>"+safe(x)+"</td>" for x in row)+"</tr>" for row in result["summary"]))
+    totals = [0,0,0,0]
+    other_errors = 0
+    for event,_,count,errors,*_ in result["summary"]:
+        if event.startswith("auth."):
+            totals[0] += count if event.startswith("auth.send-code.") else 0
+            totals[1] += count if event.endswith(".login") else 0
+            totals[2] += count if event.endswith(".signup") else 0
+            totals[3] += count if event.endswith(".blocked") else errors
+        else:
+            other_errors += errors
+    cards = "".join(f'<div>{label}<strong class="{cls}">{n:,}</strong></div>'
+                    for label,n,cls in zip(["인증번호 요청","로그인 성공","신규 가입","인증 실패·제한"],
+                                           totals,["","","","bad" if totals[3] else ""]))
+    counts = {}
+    for event,_,count,errors,*_ in result["summary"]:
+        counts[event] = counts.get(event,0) + count - errors
+    usage = "".join(f"<div>{label}<strong>{counts.get(event,0):,}</strong></div>" for event,label in (
+        ("chat.timing","채팅 완료"),("editor.saved","개인 문서 저장"),
+        ("browser.live.enter","공동편집 입장")))
+    def seconds(value):
+        return "—" if value is None else f"{value/1000:,.2f}초"
+    names = {"solar":"Solar Mini", "luna":"GPT-6 Luna", "inkling":"Inkling 2 Small"}
+    chat = table(["모델","완료","실패","취소","첫 글자","전체 시간","전체 상위 5% 경계"],(
+        "<tr>"+"".join("<td>"+safe(item)+"</td>" for item in
+        [names.get(model,"기타"),done,failed,cancelled,*map(seconds,times)])+"</tr>"
+        for model,done,failed,cancelled,*times in result.get("chat",[])))
+    def number(value):
+        return "—" if value is None else f"{value:,.0f}"
+    def when_link(stamp,key):
+        when = datetime.fromtimestamp(stamp/1000,timezone(timedelta(hours=9))).strftime("%m.%d %H:%M:%S")
+        return f'<a href="?trace={safe(key)}&amp;hours={hours}#trace">{when}</a>'
+    def cells(*items):
+        return "<tr>"+"".join(f"<td>{item}</td>" for item in items)+"</tr>"
+    def usage_rows():
+        for model,prep,vector,model_ms,calls,inputs,outputs,reasoning,reported,total in result.get("usage",[]):
+            yield cells(names.get(model,"기타"),seconds(prep),seconds(vector),seconds(model_ms),
+                        number(calls),number(inputs),number(outputs),number(reasoning),f"{reported}/{total}")
+    breakdown = table(["모델","호출 전","검색 벡터","모델 처리","호출 수","입력 토큰","출력 토큰","추론 토큰","토큰 보고"],usage_rows())
+    slow = table(["시각","모델","첨부","첫 글자","완료","모델 호출"],(
+        cells(when_link(stamp,key),names.get(model,"기타"),number(data.get("attachments")),
+              seconds(data.get("firstTextMs")),seconds(ms),number(data.get("calls")))
+        for stamp,key,model,ms,data in result.get("slow",[])))
+    def activity(events):
+        rows = []
+        for event,title in events:
+            matched = [r for r in result["summary"] if r[0]==event]
+            if matched:
+                n = sum(r[2] for r in matched)
+                failed = sum(r[3] for r in matched)
+                duration = sum(r[2]*r[4] for r in matched)/n
+                rows.append(cells(title,number(n),number(failed),seconds(duration)))
+        return table(["작업","건수","오류","평균 시간"],rows)
+    files = activity([("ocr.read","문자 인식 요청"),("ocr.page","백그라운드 인식 쪽"),
+                      ("index.batch","검색 색인 묶음"),("memory.daily.done","기억 정리 완료"),
+                      ("memory.daily.changed","정리 대상 변경"),("memory.daily.incomplete","기억 정리 미완료"),
+                      ("memory.daily.failed","기억 정리 실패")])
+    editing = activity([("browser.chat.paint","채팅 첫 화면 출력"),("browser.editor.open","개인 편집기 열기"),
+                        ("browser.live.enter","공동편집 입장"),("browser.live.slow","동기화 2초 이상")])
+    t = result.get("telemetry",{})
+    size = f"{t['bytes']/1048576:,.2f} MiB" if "bytes" in t else "—"
+    def attempts():
+        for stamp,key,event,status in result.get("auth",[]):
+            _,stage,outcome = event.split(".",2)
+            when = datetime.fromtimestamp(stamp/1000,timezone(timedelta(hours=9))).strftime("%m.%d %H:%M:%S")
+            cls = "bad" if status >= 400 or outcome == "blocked" else ""
+            yield (f'<tr><td><a href="?trace={safe(key)}&amp;hours={hours}#trace">{when}</a></td>'
+                   f'<td>{STAGES.get(stage,"인증")}</td><td><em class="{cls}">{OUTCOMES.get(outcome,"기타")}</em></td></tr>')
+    periods = "".join(f'<a href="?hours={h}" {attr}>{name}</a>' for h,name in
+                      [(1,"1시간"),(24,"24시간"),(168,"7일")] for attr in ['aria-current="page"' if h==hours else ""])
+    warn = "bad" if result["dropped"] or result["failures"] else ""
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>운영 현황 · 모두의 행정AI</title>
-    <style>body{{max-width:1160px;margin:auto;padding:4vw;color:#212436;background:#f7f8fc;font:14px/1.6 system-ui}}
-    a{{color:#5344be}}small{{display:block;color:#676880}}section{{overflow:auto;border:1px solid #e4e3ef;border-radius:12px;background:white}}
-    table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:10px;border-bottom:1px solid #efeff6}}
-    th{{color:#504992;background:#efedff;white-space:nowrap}}.bad{{color:#ba263a}}input,select,button{{padding:9px;border:1px solid #cbcadd;border-radius:8px}}
-    button{{background:#5344be;color:white}}form{{margin:18px 0}}td:nth-child(2){{white-space:nowrap}}</style>
-    <header>모두의 행정AI　/　관리자</header><h1>서비스 운영 현황</h1>
-    {safe(result['build'])}　·　기록 대기 {result['queued']}건　·　누락 {result['dropped']}건　·　수집 실패 {result['failures']}회
-    <form><select aria-label="조회 기간" name="hours">{''.join(f'<option value="{h}" {"selected" if h==hours else ""}>최근 {h}시간</option>' for h in (1,24,168))}</select>
-    <input name="trace" value="{safe(trace)}" placeholder="작업번호 24자리" size="27" maxlength="24">
-    <button>조회</button>　<a href="/work/ops">초기화</a></form>
-    <h2>{'작업 흐름 · 보관 기간 전체에서 최초 300건' if trace else '최근 오류 · 최대 100건'}</h2>
-    {table(labels,details(result['rows']))}
-    <h2>기능별 처리 현황 · 최근 {hours}시간</h2>
-    <p>한 작업에 여러 기록이 남습니다. 오류에는 취소와 권한 거절도 포함됩니다.</p>
-    <p>채팅은 chat.timing에서 첫 글자(firstTextMs)와 전체 시간(totalMs)을 확인하세요.
-    browser 항목은 기기 측정값입니다. sdk 행의 시간은 수집 구간 길이입니다.
-    공동편집은 전송 대기(queue), 응답 대기(ack), 수신 후 화면 표시(receiveToFrame)를 각각 확인하세요.</p>
-    {summary}<h2>최근 작업 100건</h2>{table(labels,details(result['latest']))}</html>"""
+    <style>{STYLE}</style><header><b>모두의 행정AI　/　관리자</b><a href="/">서비스로 돌아가기</a></header>
+    <nav><h1>서비스 운영 현황</h1><div>{periods}</div></nav>
+    <div class="stats">{usage}<div>공동편집 연결 끊김<strong>{sum(r[2] for r in result["summary"] if r[0]=="browser.live.drop"):,}</strong></div></div>
+    <article><h2>채팅 응답 속도</h2>
+    <p>완료된 답변의 서버 측 중앙값입니다. 가장 느린 5%의 경계도 함께 표시합니다.</p>{chat}</article>
+    <details><summary>모델별 처리 시간과 토큰 사용량</summary>
+    <p>시간은 완료된 채팅의 평균이며 일부 구간은 겹칩니다. 호출 수와 토큰은 실패·취소를 포함한 보고값 합계입니다.
+    마지막 열은 전체 기록 중 입출력 토큰이 모두 기록된 건수입니다.</p>{breakdown}</details>
+    <details><summary>완료까지 가장 오래 걸린 채팅 10건</summary>
+    <p>시각을 누르면 해당 작업의 처리 순서를 확인할 수 있습니다.</p>{slow}</details>
+    <details><summary>파일·문자 인식·기억 정리 · 업로드 {counts.get("files.upload",0):,}건</summary>
+    <p>업로드 {size} · 색인 처리 {number(t.get("blocks"))}구간 · 벡터 재사용 {number(t.get("reused"))}개</p>
+    {files}<small>인식 요청과 백그라운드 처리 쪽은 겹칠 수 있습니다. 구간당 최대 두 벡터를 사용합니다.</small></details>
+    <details><summary>화면 응답과 공동편집 · 동기화 2초 이상 {counts.get("browser.live.slow",0):,}건</summary>
+    <p>편집기 보고 구간별 최댓값 · 참여자 {number(t.get("peers"))}명 · 서버 응답 {seconds(t.get("ack"))} ·
+    수신 후 표시 {seconds(t.get("render"))} · 구간 내 커서 누락 {seconds(t.get("missing"))}</p>
+    {editing}<small>브라우저에서 수신한 표본 기준입니다. — 표시는 측정값이 없는 경우입니다.</small></details>
+    <h2>로그인 및 가입</h2><div class="stats">{cards}</div>
+    <p class="{warn}">수집 대기 {result['queued']}건 · 누락 {result['dropped']}건 · 수집 실패 {result['failures']}회 (현재 서버 기준)</p>
+    <p>긴급 메일 · {safe(result.get("alerts","꺼짐"))}</p>
+    <article><h2>로그인·가입 기록</h2>
+    <p>최근 100건 · 한국 시간 기준으로 각 단계를 따로 집계합니다. 미가입 주소로 번호를 보내도 가입을 마쳐야 신규 가입에 포함됩니다.</p>
+    {table(["시각","단계","결과"],attempts())}
+    <small>시각을 누르면 처리 내역을 볼 수 있습니다. 단계별 기록을 시작하기 전의 요청은 집계에서 제외됩니다.</small></article>
+    <details><summary>기능별 처리 현황 · 인증 외 오류 {other_errors:,}건</summary>
+    <p>작업 하나에 여러 기록이 남으며 오류에는 취소와 권한 거절도 포함됩니다.</p>{summary}</details>
+    <details id="trace" {'open' if trace else ''}><summary>{'작업 흐름 · 보관 기간 전체에서 최초 300건' if trace else '최근 오류 및 작업번호 조회'}</summary>
+    <form><input type="hidden" name="hours" value="{hours}">
+    <input aria-label="작업번호" name="trace" value="{safe(trace)}" placeholder="작업번호 24자리" size="27" maxlength="24">
+    <button>조회</button> <a href="?hours={hours}">초기화</a></form>{table(labels,details(result['rows']))}</details>
+    <details><summary>최근 작업 100건 · 기술 정보</summary>
+    <p>채팅 첫 글자 firstTextMs · 전체 totalMs / 공동편집 전송 대기 queue · 응답 대기 ack · 수신 후 화면 표시 receiveToFrame</p>
+    {table(labels,details(result['latest']))}</details><p>빌드 {safe(result['build'])}</p></html>"""

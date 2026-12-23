@@ -28,7 +28,7 @@ OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 if "--open" in sys.argv:
     kit_version=json.loads((OUT/"dist/onedit.json").read_bytes())["version"]
-    if kit_version in ("2.0.21", "2.0.26", "2.0.27"):
+    if kit_version in ("2.0.21", "2.0.26", "2.0.27", "2.0.29"):
         pin = json.loads((KIT/"PIN.json").read_bytes())
         assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
     else:
@@ -400,7 +400,7 @@ def run(kit, host, code, site, browser):
         entries=frame.locator('[role="menuitem"]:visible').evaluate_all(
             "els=>els.map(e=>[e.querySelector('.menu-row-label')?.textContent || e.innerText,e.disabled])")
         print(mode,entries)
-        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27")
+        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29")
         for label in ("새 문서","다른 이름으로 저장하기…","문서 닫기"):
             assert [label,True] in entries
         assert ["PDF로 저장…",not native] in entries
@@ -539,7 +539,7 @@ def run(kit, host, code, site, browser):
                 a.bring_to_front()
                 btn(a,"버전 저장").click()
                 expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨",timeout=18000)
-                if "--ops" in sys.argv and kit_version=="2.0.27":
+                if "--ops" in sys.argv and kit_version in ("2.0.27","2.0.29"):
                     a.wait_for_timeout(36100)
                     samples=site.ops.report()["latest"]
                     frames=[r for r in samples if r[2]=="browser.live.sdk"]
@@ -852,7 +852,7 @@ def run(kit, host, code, site, browser):
                         b.set_viewport_size({"width":390,"height":844})
                         dialog=b.get_by_role("dialog",name="불러오기",exact=True)
                         def open_button():
-                            if kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27"):
+                            if kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29"):
                                 b.frame_locator(".onedit-pane:not(.tucked) iframe").locator("#host-open-button").click(timeout=7000)
                             else:
                                 btn(b,"불러오기").click()
@@ -1022,13 +1022,13 @@ def run(kit, host, code, site, browser):
                 assert page.evaluate("async ()=> (await fetch('/work/ops')).status")==403
                 uid=read("/work/session")["workspace"]
                 os.environ["GALPI_OPS_ADMINS"]=uid
-                page.wait_for_timeout(36100 if kit_version=="2.0.27" else 5500)
+                page.wait_for_timeout(36100 if kit_version in ("2.0.27","2.0.29") else 5500)
                 assert page.goto(host+"/work/ops").status==200
                 expect(page.get_by_role("heading",name="서비스 운영 현황")).to_be_visible()
                 expect(page.get_by_text("browser.editor.resume",exact=True).first).to_be_visible()
                 page.screenshot(path=OUT/"ops.png")
                 data=read("/work/ops/data")
-                if kit_version=="2.0.27":
+                if kit_version in ("2.0.27","2.0.29"):
                     assert any(row[2]=="browser.editor.sdk" for row in data["latest"])
                     print("PASS personal diagnostics")
                 trace=next(row[1] for row in data["latest"] if row[2]=="browser.editor.resume")

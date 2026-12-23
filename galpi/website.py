@@ -95,6 +95,10 @@ class Site:
         self.db = work.state.store.db
         from .ops_log import Operations
         self.ops = Operations(work.state.store,work.state.onedit.release)
+        if self.ops.enabled and accounts and accounts.otp:
+            from .ops_alerts import Alerts
+            if os.getenv("GALPI_OPS_ADMINS") and "," not in os.environ["GALPI_OPS_ADMINS"]:
+                self.ops.alerts = Alerts(accounts)
         work.state.store.ops = self.ops
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
@@ -189,6 +193,9 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
+                if path == "/work/ops":
+                    from .ops_log import DASHBOARD_CSP
+                    headers["Content-Security-Policy"] = DASHBOARD_CSP
                 if self.team_link and path in ("/","/index.html"):
                     headers["Content-Security-Policy"] = headers["Content-Security-Policy"].replace(
                         "default-src 'self';", "default-src 'self'; connect-src 'self' "+self.config.editor+"/link/open;")
@@ -349,6 +356,7 @@ class Site:
         except StorageUnavailable:
             response = JSONResponse({"detail": "storage_unavailable"}, status_code=503)
         except AccountError as exc:
+            scope["galpi.account_error"] = exc.code
             response = JSONResponse({"detail": exc.code}, status_code=exc.status)
         except HTTPException as exc:
             response = JSONResponse({"detail": "work_access" if exc.status_code == 401 else "work_request"},
@@ -491,7 +499,10 @@ class Site:
                 return JSONResponse(await asyncio.to_thread(email_login.manage,self.accounts,name,data,peer,req.headers.get("x-galpi-workspace")))
             if action not in ("send-code","verify-code","complete"):
                 raise HTTPException(403)
-            body,session=await asyncio.to_thread(email_login.login,self.accounts,action,data,browser,name,peer,req.headers.get("user-agent",""))
+            audit: dict[str,str] = {}
+            req.scope["galpi.auth"] = audit
+            body,session=await asyncio.to_thread(email_login.login,self.accounts,action,data,browser,name,peer,
+                                                 req.headers.get("user-agent",""),audit=audit)
         else:
             if action in ("send-code","verify-code","complete","manage"):
                 raise HTTPException(403)

@@ -413,7 +413,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {menu && <Popover label={menu.type==="account"?"내 대화 메뉴":"목록 관리"} anchor={menu.anchor} close={()=>popup(null)}>
       {actions(menu)}
     </Popover>}
-    {manage&&<AccountManager workspace={p.demo.workspace!} admin={manage==="members"} close={()=>manager(null)}/>}
+    {manage&&<AccountManager operations={p.demo.operations} workspace={p.demo.workspace!} admin={manage==="members"} close={()=>manager(null)}/>}
     {form && <Modal key={form.type} variant="organize" title={form.type==="move"?"섹션으로 이동":form.type==="addProject"?
       "새 섹션":form.type==="deleteProject"?"섹션 삭제":"이름 변경"} close={()=>edit(null)}>
       <div className="panel-body">

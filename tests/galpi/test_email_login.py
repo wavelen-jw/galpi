@@ -213,8 +213,10 @@ def test_registration_modes_and_delivery_failure(browsers, monkeypatch):
         ).is_success
 
     policy("invite")
+    b.web.ops.enabled = True
     assert b.post(BASE + "send-code", json=dict(email=SECOND)).is_success
     assert SECOND not in m.sent
+    assert b.web.ops.q.queue[-1][2] == "auth.send-code.blocked"
     other = "invite@sample.invalid"
     assert a.post(BASE + "manage", json=dict(action="invite", email=other)).is_success
     assert b.post(
@@ -236,6 +238,7 @@ def test_registration_modes_and_delivery_failure(browsers, monkeypatch):
         scoped.setattr(m, "notify", fail)
         r = b.post(BASE + "send-code", json=dict(email="fresh@sample.invalid"))
         assert r.status_code == 503 and "diagnostic" not in r.text
+        assert b.web.ops.q.queue[-1][2] == "auth.send-code.delivery"
     assert b.post(
         BASE + "complete", json=dict(verify(b, "fresh@sample.invalid", m), name="신규")
     ).is_success
