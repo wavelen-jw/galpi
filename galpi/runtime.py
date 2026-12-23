@@ -318,6 +318,7 @@ class Run(engine.Run):
         return restricted_input(self.params)
 
     def __init__(self, *args, skills=()):
+        self.local_collections_only = False
         self.native_web = False
         self.writing = None
         self.drafting = False
@@ -431,7 +432,7 @@ class Run(engine.Run):
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
         from .reference_scope import self_contained
-        if getattr(self, "local_collections_only", False) and self_contained(self.store, self.params, items):
+        if self.local_collections_only and self_contained(self.store, self.params, items):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]

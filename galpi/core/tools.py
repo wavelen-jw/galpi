@@ -395,7 +395,7 @@ class Sources(Evidence):
         # Internal validation of stored preferences must still see their
         # evidence across chats. Only user-authored requests support recurrence.
         local = scope and not scope.history and not user_before and visible_ids is None
-        if local and scope.linked and self.history:
+        if scope is not None and local and scope.linked and self.history:
             allowed = [r["id"] for r in self.store.rows if r["access"] in ("raw", "shared")]
             allowed.extend(s for s in scope.linked if s.startswith("T"))
             allowed.extend(getattr(self, "linked_origins", ()))

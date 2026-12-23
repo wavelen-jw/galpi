@@ -127,10 +127,12 @@ class Site:
         if scope["type"] == "http" and scope.get("scheme") == "https":
             downstream = send
 
-            async def send(message):
+            async def send_https(message):
                 if message["type"] == "http.response.start":
                     MutableHeaders(scope=message)["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
                 await downstream(message)
+
+            send = send_https
 
         if (self.ops.enabled and scope["type"]=="http" and scope["path"].startswith("/work/")
                 and not scope["path"].startswith(("/work/assets/","/work/ops"))):
