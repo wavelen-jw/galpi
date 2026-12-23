@@ -92,6 +92,8 @@ def action(store, db, owner, name, data):
     check(type(scope) is str and len(scope)<=200, "editor_template", 422)
     scope=label(scope)
     if name=="templates":
+        # Constant LIST query; template and workspace keys are bound.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         return [describe(db,row) for row in db.execute(LIST+" AND t.workspace=? ORDER BY t.rowid DESC", (owner, scope))]
     method=ident(data["method"])
     check(method in PROFILES,"editor_template",422)
@@ -111,6 +113,8 @@ def action(store, db, owner, name, data):
         check(False,"editor_template",422)
     values=(file["id"],method,scope)
     db.execute("INSERT OR IGNORE INTO galpi_templates VALUES(?,?,?,?)",(uid("tpl"),*values))
+    # Constant LIST query; template and workspace keys are bound.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     return describe(db,db.execute(LIST+" AND t.source=? AND t.method=? AND t.workspace=?", (owner,*values)).fetchone())
 
 
@@ -120,6 +124,8 @@ def validate(db, session, plan):
     pin=plan.get("template")
     if not pin:
         return
+    # Constant LIST query; template and workspace keys are bound.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     row=db.execute(LIST+" AND t.source=? AND t.handle=?",(session.owner,plan["source"],pin)).fetchone()
     check(row and row["workspace"]==plan["scope"],"editor_template_gone",409)
     turn=db.execute("""SELECT c.head,t.workspace FROM active_chats c LEFT JOIN turns t

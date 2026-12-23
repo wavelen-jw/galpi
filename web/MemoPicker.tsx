@@ -32,7 +32,7 @@ export function MemoPicker({client,disabled,pick,initial,openedOnce}:{initial?:b
     {opened&&<Modal title="메모로 수정" close={close}>
       <p>메모를 선택하고 대화에서 수정 요청을 보내세요. 수정안을 승인하면 해당 원문만 바뀌고 메모는 남습니다.</p>
       {error?<p role="alert">최신 메모를 확인할 수 없습니다. <button onClick={()=>void load(0)}>다시 읽기</button></p>:
-        !page?<p>메모를 읽고 있습니다.</p>:!page.entries.length?<p>온편집에서 글을 선택한 뒤 ‘메모’를 눌러 의견을 추가하세요.</p>:<>
+        !page?<p>메모를 읽고 있습니다.</p>:!page.entries.length?<p>온편집에서 글을 선택한 뒤 메모를 추가하세요.</p>:<>
         {page.entries.some(e=>e.cell)&&<p>표 안에서는 최상위 표의 일반 셀만 AI로 수정할 수 있습니다.</p>}
         {page.entries.length>1&&<div className="memo-controls">
           <button className="secondary" onClick={()=>choose(ids?undefined:[])}>{ids?"한 개씩 선택":"여러 메모 검토"}</button>

@@ -48,6 +48,8 @@ def workspace_drafts(db, owner, *, recent=False):
     scope = "ORDER BY d.touched DESC,d.rowid DESC LIMIT 1" if recent else (
         "AND c.head IS NULL AND c.title='' ORDER BY d.touched DESC,d.rowid DESC"
     )
+    # Two literal sort/filter variants; owner is bound.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     return [dict(row) for row in db.execute("""
         SELECT d.chat,d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
                s.version AS edition FROM galpi_desk d

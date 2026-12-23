@@ -102,7 +102,15 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
     # A ceiling for optional input, never a reduction in the provider's output cap.
     room = min(6144, (caps.window - caps.output) // 12)
     eligible = [m for m in memories if m["scope"].casefold() in ("global", evidence.workspace)]
+    # Only a standalone profession can generalize. A role that names a
+    # department, project or responsibility stays subject to work matching.
+    def occupation(m):
+        return (m["kind"] == "role" and m["scope"].casefold() == "global"
+                and re.fullmatch(r"(?:(?:저는|나는|난|내 직업은|직무[:：])\s*)?(?:공무원|공공기관 직원|행정직 공무원|교사|연구원|개발자)(?:입니다|이에요|이야|이다)?[.!]?", m["body"].strip()))
+
     def default(m):
+        if occupation(m) and not no_topic(evidence, row["question"]):
+            return True
         # An inferred convention for one kind of work needs a relevant request.
         # An unlabelled chat alone cannot make it a personal default.
         return m["kind"] in ("preference","method") and not m.get("matchingWork")
@@ -176,7 +184,7 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
         data = dict(memory=m["body"], record=m["id"], kind=m["kind"], scope=m["scope"] or "current_branch",
                     updated=m["updated"], source=m["source"])
         if m["kind"] in WORK_FACTS:
-            data.update(basis="user_statement", applies_to="matching_work_only")
+            data.update(basis="user_statement", applies_to="professional_context" if occupation(m) else "matching_work_only")
         elif m.get("daily") and not m.get("decision"):
             data["basis"] = "daily_user_pattern"
             data["applies_to"] = "personal_default" if m["kind"]=="preference" else "matching_work_only"
@@ -194,7 +202,8 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
             data["ref"] = evidence.cite(m["id"], "record", m["scope"])
             result.append(data)
             room -= size
-    if sum("memory" in entry for entry in result) < len(memories):
+    scope = getattr(evidence.store, "references", None)
+    if (not scope or scope.history or scope.documents) and sum("memory" in entry for entry in result) < len(memories):
         result.append({"confirmed_records_available": "search memory for other relevant records"})
     if hasattr(evidence, "recall_timings"):
         evidence.recall_timings["profileSeconds"] = round(time.monotonic() - started, 4)

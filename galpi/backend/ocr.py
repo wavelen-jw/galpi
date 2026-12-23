@@ -52,6 +52,8 @@ def _infer(data, deadline):
                    "GALPI_OCR_CPUS", "GALPI_OCR_DEVICE") if k in os.environ}
             env.update(FLAGS_use_mkldnn="0", FLAGS_use_onednn="0", OMP_NUM_THREADS=threads, OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS=threads)
             _worker = subprocess.Popen(
+                # Operator-configured interpreter, fixed worker and argv, no shell or upload path.
+                # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
                 [str(python), "-I", str(Path(__file__).with_name("ocr_worker.py")), str(weights)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         child = _worker

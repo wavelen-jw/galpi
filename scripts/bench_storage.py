@@ -133,6 +133,8 @@ def run(root):
                 + sidebar._ROWS
                 + " AND n.owner=? AND n.bucket=? AND (n.pos,n.tie,n.chat)>(?,?,?) ORDER BY n.pos,n.tie,n.chat LIMIT 31"
             )
+            # Fixed benchmark query with bound test values.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             print([r[3] for r in db.execute(sql, (owner(0), "recent", -1, -1, "a"))])
 
 

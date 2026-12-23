@@ -331,8 +331,6 @@ const SidebarView = memo(function SidebarView(p: Props) {
           <Icon name="pin"/>{row.pinned?"고정 해제":"고정하기"}</button>
         <button onClick={()=>edit({type:"rename",row})}><Icon name="pen"/>이름 변경</button>
         <button onClick={()=>edit({type:"move",row})}><Icon name="folder"/>섹션으로 이동</button>
-        <button disabled title="준비 중"><Icon name="external"/>공유</button>
-        <button disabled title="준비 중"><Icon name="copy"/>복사</button>
         <hr/>
       </>}
       <button className="danger" onClick={()=>p.remove(row)}><Icon name="trash"/>대화 삭제</button>

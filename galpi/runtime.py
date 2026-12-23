@@ -342,6 +342,7 @@ class Run(engine.Run):
                     if option:
                         limited.append(option)
                 return limited
+            self.local_collections_only = bool(collections) and set(collections) <= {"memory", "conversations"}
             tracking = getattr(self.store, "auto_memory", True)
             available = menu(web, personal and tracking, collections)
             if getattr(self.store, "common", False) and personal and tracking and not web:
@@ -389,7 +390,8 @@ class Run(engine.Run):
         self.evidence.document_only = self.evidence.conversation_only or bool(context and context.get("mode") in ("working", "ask", "edit"))
         self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
         from .recall import reuse_draft, terms
-        self.evidence.include_drafts = reuse_draft(self.row["question"])
+        scope = getattr(self.store, "references", None)
+        self.evidence.include_drafts = scope.drafts if scope else reuse_draft(self.row["question"])
         self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
         self.form = context if context and context.get("mode") in ("form", "working") else None
         if self.form:
@@ -428,6 +430,9 @@ class Run(engine.Run):
         if self.access.public_only:
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
+        from .reference_scope import self_contained
+        if getattr(self, "local_collections_only", False) and self_contained(self.store, self.params, items):
+            menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
         reading = getattr(self.evidence, "reading", None)
@@ -555,7 +560,7 @@ class Run(engine.Run):
 
     async def _format_with_recovery(self, items, cap, size, window, info):
         try:
-            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
+            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True, formatting=True)
         except ProviderProblem as exc:
             # Only transport/service failures qualify. No new search, draft,
             # provider or quality review. An interrupted response may be billed.
@@ -578,7 +583,7 @@ class Run(engine.Run):
             self.answer = ""
             await self.emit("phase", "policy_format_retry")
             await asyncio.sleep(delay)
-            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True)
+            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True, formatting=True)
 
     async def execute(self):
         self.setup_seconds = time.monotonic() - self.started_at
@@ -640,7 +645,7 @@ class Run(engine.Run):
                 self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
                                           next_cap=larger, finish_only=True, partial_chars=len(self.answer)))
                 self.answer = ""
-                result = await self._attempt(items, True, larger, size, omit_tools=True, buffer=True)
+                result = await self._attempt(items, True, larger, size, omit_tools=True, buffer=True, formatting=True)
             output = result["output"]
             if (result.get("status") != "completed" or not self.answer.strip()
                     or not any(x["type"] == "message" for x in output)

@@ -124,6 +124,14 @@ class Site:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             return await self.lifespan(scope, receive, send)
+        if scope["type"] == "http" and scope.get("scheme") == "https":
+            downstream = send
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    MutableHeaders(scope=message)["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+                await downstream(message)
+
         if (self.ops.enabled and scope["type"]=="http" and scope["path"].startswith("/work/")
                 and not scope["path"].startswith(("/work/assets/","/work/ops"))):
             return await self.ops.observe(self.dispatch,scope,receive,send)
@@ -174,7 +182,7 @@ class Site:
                     "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
                     "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
                     "Content-Security-Policy": (
-                        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                        "default-src 'self'; script-src 'self'; style-src 'self'; "
                         "img-src 'self' data: blob:; frame-src " + self.config.editor +
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
@@ -185,7 +193,7 @@ class Site:
                 if path in {"/about", "/about/"} or path in ASSESSMENT:
                     headers["Cache-Control"] = "private, no-store, no-transform"
                     headers["Content-Security-Policy"] = ASSESSMENT_CSP if path in ASSESSMENT else (
-                        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                        "default-src 'none'; style-src 'sha256-gQqvBKmVslFWijhivBKYKbZKfHRdxAbrVRkZWwAd0Pk='; img-src data:; "
                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
                     )
             await send(message)

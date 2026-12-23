@@ -207,7 +207,7 @@ def active(db, evidence):
                 branch = evidence._branch(db)
             if r["source"] not in branch:
                 continue
-        original = evidence.history_records(db,r["source"]).fetchone()
+        original = evidence.history_records(db,r["source"], proof=True).fetchone()
         if not original or (r["side"]=="answer" and not original["answer"]):
             continue
         info = dict(action=r["action"], original_side=r["side"], original_time=r["created"],
@@ -217,7 +217,7 @@ def active(db, evidence):
                 branch = evidence._branch(db)
             if predecessor(db, evidence, r, branch):
                 info["supersedes"] = r["previous"]
-        if (r["proposal"] and (origin := evidence.history_records(db, r["proposal"]).fetchone())
+        if (r["proposal"] and (origin := evidence.history_records(db, r["proposal"], proof=True).fetchone())
                 and origin["answer"]):
             info["proposal_turn"]=r["proposal"]
         if r["applied"]:
@@ -239,7 +239,7 @@ def predecessor(db, evidence, current, branch):
         (evidence.owner, current["previous"], current["scope"])).fetchone()
     if not row or (not current["scope"] and not row["reusable"] and row["source"] not in branch):
         return None
-    origin = evidence.history_records(db, row["source"]).fetchone()
+    origin = evidence.history_records(db, row["source"], proof=True).fetchone()
     if not origin or (row["side"] != "manual" and row["quote"] not in (origin[row["side"]] or "")):
         return None
     if row["applied"] and (

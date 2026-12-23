@@ -15,10 +15,12 @@ def test_configured_account_only(monkeypatch):
     assert configured()==()
     monkeypatch.setenv("GALPI_INKLING_ACCOUNTS","Allowed@Example.org")
     ((spec,adapter),) = configured()
+    assert spec.scoped_writing
     assert spec.accounts==frozenset({"allowed@example.org"})
     assert spec.matches(adapter.key) and "fictional-key" not in adapter.key
     monkeypatch.setenv("GALPI_INKLING_ROUTE","cloudflare")
     ((legacy,client),) = configured()
+    assert not legacy.scoped_writing
     assert legacy.destination != spec.destination
     assert client.params()["provider"]["only"] == ["cloudflare"]
     assert client.summary_settings["route"] == "cloudflare"
@@ -47,8 +49,12 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
         body = json.loads(request.content)
         seen.append(body)
         assert body["model"]==model and body["provider"]["only"]==["primeintellect/fp4"]
-        assert body["provider"]["allow_fallbacks"] is False and body["reasoning"]=={"effort":"high"}
-        if len(seen)==1:
+        assert body["provider"]["allow_fallbacks"] is False
+        if len(seen)==3:
+            assert body["reasoning"]=={"effort":"low"} and "tools" not in body
+            assert body["max_tokens"]==1024
+            delta,finish = {"reasoning":"private","content":"정비 결과"},"stop"
+        elif len(seen)==1:
             delta = {"reasoning_details":[{"type":"reasoning.text","index":0,"text":"lookup"}],
                      "tool_calls":[{"index":0,"id":"call1","function":{"name":"search","arguments":"{}"}}]}
             finish = "tool_calls"
@@ -56,6 +62,8 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
             assert body["messages"][-2]["reasoning_details"][0]["text"]=="lookup"
             assert body["messages"][-1]["tool_call_id"]=="call1"
             delta,finish = {"content":"확인 결과"},"stop"
+        if len(seen)!=3:
+            assert body["reasoning"]=={"effort":"high"}
         event = {"model":model,"provider":provider,"id":"response1",
                  "choices":[{"index":0,"finish_reason":finish,"delta":delta}],
                  "usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25,"cost":0.001}}
@@ -69,6 +77,10 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
         second = [v async for k,v in adapter.stream(inputs,tools,True,1024) if k=="response"][0]
         assert second["output"][0]["content"][0]["text"]=="확인 결과"
         assert second["usage"]["cost_usd"]==0.001
+        formatted = [v async for k,v in adapter.format_stream(inputs[:1],1024) if k=="response"][0]
+        assert formatted["reasoning_request"]=="low"
+        assert [item["type"] for item in formatted["output"]]==["message"]
+        assert adapter.params()["reasoning"]=={"effort":"high"}
     if provider=="overprice":
         with pytest.raises(ProviderProblem,match="provider_price_limit"):
             asyncio.run(run())
@@ -130,3 +142,18 @@ def test_account_binding_survives_instruction_updates(monkeypatch):
     monkeypatch.setattr(Inkling, "instructions", "updated guidance")
     second = Inkling("fixture")
     assert first.key == second.key != Inkling("other").key
+
+
+@pytest.mark.parametrize("tools,final", [([], False), ([{"name": "search"}], True)])
+def test_formatting_cannot_change_normal_or_tool_calls(tools, final):
+    def unexpected(request):
+        pytest.fail("invalid formatting must stop before contacting the provider")
+
+    adapter = Inkling("fictional", transport=httpx2.MockTransport(unexpected))
+
+    async def run():
+        with pytest.raises(ValueError, match="format_requires_tool_free_call"):
+            async for _ in adapter.request([], tools, final, 1024, formatting=True):
+                pytest.fail("unexpected event")
+
+    asyncio.run(run())

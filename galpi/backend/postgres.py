@@ -23,6 +23,8 @@ def select_schema(pg, marker):
     ns = marker["schema"]
     if not re.fullmatch(r"galpi_[a-z0-9_]{1,48}", ns) or marker["version"] != VERSION:
         raise RuntimeError("wrong_store_version")
+    # Validated schema identifier or internal view template with separately bound settings.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     pg.execute("SET search_path=" + ident(ns) + ",pg_temp")
     if pg.execute("SELECT token,version FROM _galpi_primary").fetchone() != (
         marker["token"],
@@ -249,11 +251,12 @@ class Session:
             ):
                 raise RuntimeError("upgrade_schema_required:" + table)
 
-    def scope(self, view, files, blocked, spaces):
+    def scope(self, view, files, blocked, spaces, linked=()):
         self.scoped = True
         view = view.replace("main.sources", ident(self.namespace) + ".sources")
         for fn, values in (
             ("in_thread", files),
+            ("in_recall", linked),
             ("previous_private", blocked),
             ("in_space", spaces),
         ):
@@ -268,6 +271,8 @@ class Session:
                     view,
                 )
         self.pg.execute(view)
+        # Validated schema identifier or internal view template with separately bound settings.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         self.pg.execute("SET search_path=" + ident(self.namespace))
 
     def cursor(self):

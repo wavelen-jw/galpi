@@ -93,6 +93,9 @@ def test_long_answer_and_new_attachment_do_not_hide_prior_sources(browsers, site
     new = upload(c, LUNA, "반영할 추가 조건 6319")
     current = _thread(c, LUNA)
     say(c, current, "luna", "갈대숲 생태교실 참여 방안을 보완해 줘", files=[new])
+    assert quote not in str(luna.inputs[-1]) and "6319" in str(luna.inputs[-1])
+    # A generic edit with a new attachment no longer retrieves earlier AI text.
+    say(c, current, "luna", "지난번 갈대숲 생태교실 답변 원고를 찾아서 함께 보완해 줘", files=[new])
     rows = work(luna)
     draft = next(r for r in rows if r.get("turn") == t and r["role"] == "assistant_draft")
     assert quote in draft["excerpt"] and draft["range"][0] > 0

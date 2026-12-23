@@ -194,3 +194,20 @@ def test_lookup_recovery_has_one_unchanged_guide_no_live_calls(tmp_path, transpo
     answer=body["messages"][-1]["content"]
     assert "synthetic evidence" in answer and answer.endswith("자료를 확인해 줘.")
     assert p.recovery_size(items)>len(requests[0])
+
+
+def test_format_effort_is_scoped_to_one_tool_free_call(tmp_path, transport):
+    requests, responses = transport
+    provider = _new(tmp_path)
+    responses.extend([_response({"reasoning": "private"}, {"content": "정리"}),
+                      _response({"content": "다음"})])
+    formatting = provider.format_stream(QUESTION, 4096)
+    normal = provider.stream(QUESTION, TOOLS, False, 4096)
+    _, formatted = _collect(formatting)[-1]
+    _, following = _collect(normal)[-1]
+    first, second = map(json.loads, requests)
+    assert first["reasoning_effort"] == formatted["reasoning_request"] == "low"
+    assert not first.get("tools")
+    assert all(item["type"] != "lab_reasoning" for item in formatted["output"])
+    assert second["reasoning_effort"] == following["reasoning_request"] == "high"
+    assert second["tools"] and first["max_tokens"] == second["max_tokens"] == 4096

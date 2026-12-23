@@ -144,6 +144,8 @@ def _load(model, folder, device, dtype):
     if hashlib.sha256(code).hexdigest() != json.loads(spec_file.read_text())[src.name]:
         raise EmbeddingError("embedding_code_checksum")
     module = ModuleType("chatnext_kanana_pinned")
+    # Only the model bytes checked against the pinned SHA-256 above are executed.
+    # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
     exec(compile(code, str(src), "exec"), module.__dict__)
     cfg = module.Qwen3BidirectionalConfig.from_json_file(root / "config.json")
     tok = PreTrainedTokenizerFast.from_pretrained(str(root), local_files_only=True)

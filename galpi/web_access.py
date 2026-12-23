@@ -135,6 +135,10 @@ class ThreadView:
                 self.correction_at_start = correction(db, owner, self.search_spaces)
         from . import file_access
         self.file_revision = file_access.revision(db, owner) if self.common else None
+        self.references = None
+        if self.common and params.auto_tools and not thread_only and not params.web:
+            from .reference_scope import references
+            self.references = references(params, workspace, self.rows)
         self.files = set(params.files)
         self.editor_origins = set()
         for t in self.rows:
@@ -177,7 +181,13 @@ class ThreadView:
         # No persistent ACL, copy of a file or process-global model is changed.
         with self.store.db() as db:
             if self.thread_only or self.shared or self.workspace_links:
-                conditions = ["in_thread(s.id)"] if self.thread_only else []
+                local_files = self.references and not self.references.documents
+                conditions = ["in_thread(s.id)"] if self.thread_only or local_files else []
+                # Previously supplied files are pointers, not grants. They
+                # must pass today's workspace and approval checks again.
+                linked = self.references.linked if self.references and local_files else ()
+                if linked:
+                    conditions[0] = "(in_thread(s.id) OR (s.approved=1 AND in_recall(s.id)))"
                 if self.blocked:
                     conditions.append("NOT previous_private(s.id)")
                 join = ""
@@ -194,9 +204,11 @@ class ThreadView:
                                 ELSE s.approved END AS approved,s.status,s.warnings,s.created
                     FROM main.sources s""",join,condition))
                 if hasattr(db,"scope"):
-                    db.scope(view,self.files,self.blocked,self.search_spaces if self.workspace_links else ())
+                    db.scope(view,self.files,self.blocked,self.search_spaces if self.workspace_links else (), linked)
                 else:
                     db.create_function("in_thread", 1, self.files.__contains__)
+                    if linked:
+                        db.create_function("in_recall", 1, linked.__contains__)
                     if self.blocked:
                         db.create_function("previous_private", 1, self.blocked.__contains__)
                     if self.workspace_links:

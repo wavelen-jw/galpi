@@ -439,6 +439,8 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
 
     expr = " OR ".join('"' + w + '"' for w in words)
     add(
+        # Fixed filters and placeholders only; search terms and scope are bound.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         db.execute(
             """select b.id from idx join blocks b on b.id=idx.rowid join sources s on s.id=b.source
     where idx match ? and s.owner=? and s.approved=1"""
@@ -450,6 +452,8 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
     if not candidates or similarities is not None:
         like = " or ".join(["instr(lower(b.body),lower(?))>0"] * len(words))
         add(
+            # Fixed filters and placeholders only; search terms and scope are bound.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             db.execute(
                 f"select b.id from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1 {clause} and ({like}) limit 60",
                 (owner, *scope, *words),
@@ -478,6 +482,8 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
                 if permitted == len(ids):
                     clause = " and b.id in (select value from json_each(?))"
                     scope = (dump(ids),)
+        # Fixed filters and placeholders only; search terms and scope are bound.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         vecs = db.execute(
             "select b.id,b.vec from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1 and b.vec_contract=? and length(b.vec)=?"
             + clause,

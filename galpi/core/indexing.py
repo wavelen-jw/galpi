@@ -324,6 +324,8 @@ class HistoryIndex:
                       select 1 from withheld w where w.owner=t.owner and w.turn=t.id)"""
         args = (owner, turn, epoch)
         with self.store.db() as db:
+            # Fixed WHERE clause; owner, turn and epoch are bound.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             row = db.execute(
                 "select t.id,t.question,t.answer,t.created" + where, args
             ).fetchone()
@@ -338,6 +340,8 @@ class HistoryIndex:
                 def check():
                     if (
                         self.closed
+                        # Fixed WHERE clause; owner, turn and epoch are bound.
+                        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                         or not db.execute("select 1" + where, args).fetchone()
                     ):
                         raise _Stale

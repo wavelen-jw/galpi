@@ -23,8 +23,11 @@ export function referenceMarkdown(answer: string): string {
 export function fencedMarkdown(answer: string): string | null {
   const match = /^\s*(`{3,}|~{3,})(?:markdown|md|gfm)[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*\s*$/i.exec(answer);
   if (!match || !match[2].trim()) return null;
-  const closing = new RegExp("^ {0,3}" + match[1][0] + "{" + match[1].length + ",}[ \\t]*\\r?$", "m");
-  return closing.test(match[2]) ? null : match[2];
+  const closesEarly = match[2].split(/\r?\n/).some(line => {
+    const fence = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
+    return fence && fence[0] === match[1][0] && fence.length >= match[1].length;
+  });
+  return closesEarly ? null : match[2];
 }
 
 // A soft GFM break can swallow a circle bullet into the preceding list.

@@ -81,7 +81,10 @@ class Lookup:
             if not previous and original.lstrip().startswith("## ") and "\n### " in original and "\n○ " in original:
                 self.report_source = source
                 self.edit_guide = SHORTEN
-            description += EDIT_SCOPE + " 이미 제공된 작성법과 원자료가 충분하면 다시 조회하지 않습니다. "
+            description += EDIT_SCOPE + (
+                " 기존 문안의 축약·부분 수정은 현재 원문으로 바로 처리하고, 새 작성법이 필요할 때만 조회합니다. "
+                if self.scoped else " 이미 제공된 작성법과 원자료가 충분하면 다시 조회하지 않습니다. "
+            )
         description += "주민 공지·일반 안내문은 기본 문서로 작성합니다. press-release는 언론용 보도자료에만 사용합니다. "
         description += " ".join(f"{k}({m['title']}): {m['description']}" for k, m in self.methods.items())
         if target and previous:

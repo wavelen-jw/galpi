@@ -149,10 +149,14 @@ def _snapshot(db, job, ids, scope, readers):
                AND NOT EXISTS(SELECT 1 FROM galpi_memory_basis b WHERE b.turn=i.turn)
                AND t.id NOT IN (SELECT value FROM json_each(?)) AND """
     args = (owner,job.epoch,scope,dump(grants),job.slot,dump(sorted(blocked)))
+    # Constant selection clauses; owner and turn IDs are parameters.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     fresh = db.execute(sql+"""i.done=0 AND i.turn IN (SELECT value FROM json_each(?))
                               ORDER BY t.rowid""", (*args,dump(ids))).fetchall()
     if not fresh:
         return review.Packet({}, {})
+    # Constant selection clauses; owner and turn IDs are parameters.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     past = db.execute(sql+"i.done=1 ORDER BY i.ready DESC,t.rowid DESC LIMIT 96",args).fetchall()
     query = " ".join(dict.fromkeys(w for row in fresh for w in terms(row["body"])))
     prior = _priority(db,owner,job.epoch,query,past,10,recent=2)

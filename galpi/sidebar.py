@@ -323,6 +323,8 @@ def sidebar(
             batch = []
             for owner in owners:
                 batch.extend(
+                    # Constant query fragments; pagination and filters are bound.
+                    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                     db.execute(
                         _ROWS
                         + " AND n.owner=? AND n.bucket=? "
@@ -345,6 +347,8 @@ def sidebar(
                     hit
                     for owner in owners
                     if (
+                        # Constant query fragments; pagination and filters are bound.
+                        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                         hit := db.execute(
                             _ROWS + " AND n.chat=? AND n.owner=?", (focus, owner)
                         ).fetchone()
@@ -366,6 +370,8 @@ def sidebar(
             owner = shared.library(uid, "solar")
             entries = runs.pending(db, owner) if owner in owners else {}
             if entries:
+                # Constant query fragments; pagination and filters are bound.
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                 hits = db.execute(
                     _ROWS + " AND n.owner=? AND n.chat IN (SELECT value FROM json_each(?))",
                     (owner, json.dumps(list(entries))),

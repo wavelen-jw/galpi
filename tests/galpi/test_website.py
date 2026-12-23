@@ -314,6 +314,14 @@ def test_selected_provider_requires_valid_explicit_send(site):
     assert not any(m.inputs for m in c.models)
 
 
+def test_https_policy(site):
+    for url in ("/", "/work/missing", FRAME + "/missing"):
+        response = site.get(url, follow_redirects=False)
+        assert response.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
+    assert "unsafe-inline" not in site.get("/").headers["content-security-policy"]
+    assert "strict-transport-security" not in site.get("http://galpi.test/", follow_redirects=False).headers
+
+
 def test_intro_is_public_read_only_no_login_or_external_content(site):
     from pathlib import Path
     base=Path('dist/about')
@@ -324,6 +332,10 @@ def test_intro_is_public_read_only_no_login_or_external_content(site):
     assert c.get('/about',follow_redirects=False).headers["location"]=='/about/'
     r=c.get('/about/')
     assert r.status_code==200 and r.content==content
+    import hashlib, base64
+    style = content.split(b"<style>")[1].split(b"</style>")[0]
+    digest = base64.b64encode(hashlib.sha256(style).digest()).decode()
+    assert f"style-src 'sha256-{digest}'" in r.headers["content-security-policy"]
     assert not c.cookies and "set-cookie" not in r.headers
     assert "default-src 'none'" in r.headers['content-security-policy']
     assert all(unsafe not in r.text.lower() for unsafe in ("<script","<form","https://","/api/","<iframe"))

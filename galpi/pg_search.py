@@ -38,12 +38,18 @@ def build(store, pg, namespace):
         db.execute("""CREATE TRIGGER IF NOT EXISTS expire_search_sources_delete AFTER delete ON sources
                      BEGIN DELETE FROM settings WHERE name='search.generation'; END""")
         db.commit()
+        # Validated namespace and constant projection; query values are bound.
+        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         pg.execute(f"CREATE SCHEMA {ns}")
+        # Validated namespace and constant projection; query values are bound.
+        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         pg.execute(f"CREATE TABLE {ns}.stamp (generation text, contract text)")
         pg.execute(
             statement("INSERT INTO {}.stamp VALUES (%s,%s)", namespace),
             (token, CONTRACT.key),
         )
+        # Validated namespace and constant projection; query values are bound.
+        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         pg.execute(f"""CREATE TABLE {ns}.candidates (owner text, block bigint, view_no smallint,
              v public.vector(2048) NOT NULL, PRIMARY KEY(block,view_no))""")
         count = last = 0
@@ -68,10 +74,16 @@ def build(store, pg, namespace):
             (token,),
         ).fetchone():
             raise ValueError("changed_during_build")
+    # Validated namespace and constant projection; query values are bound.
+    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     pg.execute(f"CREATE INDEX ON {ns}.candidates(owner,view_no)")
     for i in (0, 1):
+        # Validated namespace and constant projection; query values are bound.
+        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         pg.execute(f"""CREATE INDEX ON {ns}.candidates USING hnsw ({PROJECTION} public.vector_cosine_ops)
                       WHERE view_no={i}""")
+    # Validated namespace and constant projection; query values are bound.
+    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     pg.execute(f"ANALYZE {ns}.candidates")
     return count
 
@@ -81,6 +93,8 @@ def shortlist(pg, namespace, owner, q):
     pg.execute("SET LOCAL hnsw.ef_search=200")
     ids = set()
     for i in (0, 1):
+        # Validated namespace and constant projection; query values are bound.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         rows = pg.execute(
             sql.SQL("""SELECT block FROM {}.candidates WHERE owner=%s AND view_no={}
           ORDER BY {} OPERATOR(public.<=>) %s::public.vector(2000) LIMIT 120""").format(
@@ -103,6 +117,8 @@ def install(store):
                   v public.vector(2048) NOT NULL, PRIMARY KEY(block,view_no))""")
             pg.execute("CREATE INDEX ON candidates(owner,view_no)")
             for i in (0, 1):
+                # Validated namespace and constant projection; query values are bound.
+                # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                 pg.execute(f"""CREATE INDEX ON candidates USING hnsw ({PROJECTION} public.vector_cosine_ops)
                       WHERE view_no={i}""")
             pg.execute("CREATE TABLE pending_vectors(block bigint PRIMARY KEY)")

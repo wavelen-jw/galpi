@@ -81,7 +81,11 @@ class Operations:
             if not self.ready and not pg.execute(
                 "SELECT 1 FROM pg_namespace WHERE nspname=%s", (name,)
             ).fetchone():
+                # Validated schema identifier or constant projection with bound filters.
+                # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                 pg.execute("CREATE SCHEMA IF NOT EXISTS " + schema)
+            # Validated schema identifier or constant projection with bound filters.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             pg.execute("SET search_path=" + schema + ",pg_temp")
             if not self.ready:
                 pg.execute("""CREATE TABLE IF NOT EXISTS events(
@@ -222,8 +226,12 @@ class Operations:
                 round(avg(ms)::numeric,1),round(percentile_cont(0.95) WITHIN GROUP (ORDER BY ms)::numeric,1)
                 FROM events WHERE stamp>=%s GROUP BY event,model ORDER BY 3 DESC""",(since,)).fetchall()
             cols = "SELECT stamp,trace,event,status,ms,model,build,metrics FROM events "
+            # Validated schema identifier or constant projection with bound filters.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             rows = pg.execute(cols+"WHERE trace=%s ORDER BY stamp LIMIT 300",(trace,)) if trace else pg.execute(
                 cols+"WHERE stamp>=%s AND status>=400 ORDER BY stamp DESC LIMIT 100",(since,))
+            # Validated schema identifier or constant projection with bound filters.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             latest = pg.execute(cols+"WHERE stamp>=%s ORDER BY stamp DESC LIMIT 100",(since,)).fetchall()
             return dict(summary=[[*r[:4],float(r[4]),float(r[5])] for r in summary],
                         rows=rows.fetchall(),latest=latest,queued=self.q.qsize(),

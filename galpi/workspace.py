@@ -251,6 +251,8 @@ def install(app):
                 origins += """ UNION SELECT l.source,t.workspace FROM galpi_file_links l
                             JOIN chats c ON l.chat=c.id JOIN turns t ON t.id=c.head
                             JOIN sources s ON s.id=l.source AND s.owner=t.owner AND s.owner=c.owner"""
+            # Migration selects from fixed internal tables only.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             db.execute("""INSERT OR IGNORE INTO galpi_work_files
                        SELECT file,CASE WHEN min(workspace)=max(workspace) THEN max(workspace) ELSE '' END
                        FROM (""" + origins + """) GROUP BY file HAVING max(workspace)<>''""")

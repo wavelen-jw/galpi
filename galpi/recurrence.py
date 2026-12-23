@@ -75,6 +75,9 @@ def qualified(quote):
 
 def same_subject(text, query):
     """Matching the formatting operation alone cannot activate a scoped rule."""
+    title = re.search(r"""(?:제목|파일명|문서명)(?:이|은|는|가)?\s*['"‘“「〈]([^'"’”」〉\n]+)['"’”」〉].{0,24}?(?:에만|에서만|에 한해)""", text)
+    if title:
+        return normalize("NFC", title[1]).casefold() in normalize("NFC", query).casefold()
     clause = re.search(r"([\w-]{2,})(?:에서는|에선|에서만)\s", text)
     if not clause or not qualified(text) or not _format(text):
         return True

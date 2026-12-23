@@ -1,0 +1,17 @@
+**
+!requirements.lock
+!requirements-link.txt
+!galpi/
+!galpi/**
+!dist/
+!dist/**
+!.onedit/
+!.onedit/releases/
+!.onedit/releases/*/
+!.onedit/releases/*/release.json
+!.onedit/releases/*/runtime/**
+!.onedit/releases/*/sdk/**
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.sqlite*

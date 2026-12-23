@@ -107,8 +107,12 @@ class Store:
                 ("record_vectors", "contract", ""),
             ):
                 if column not in {
+                    # Migration identifiers and defaults come from the literal tuple above.
+                    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                     r["name"] for r in db.execute(f"pragma table_info({table})")
                 }:
+                    # Migration identifiers and defaults come from the literal tuple above.
+                    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                     db.execute(
                         f"alter table {table} add column {column} text not null default '{default}'"
                     )

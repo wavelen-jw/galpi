@@ -29,6 +29,7 @@ class Library(Sources):
     document_only: bool = False
     conversation_only: bool = False
     include_drafts: bool = True
+    linked_origins: set[str]
     structured_documents = True
     reading: Reading | None = None
     select_passages: Callable | None = None
@@ -45,6 +46,7 @@ class Library(Sources):
         # The citation list inherits S numbers across turns. Track fresh access
         # separately, including reuse of a number by a tool in this turn.
         self.used_memories: set[str] = set()
+        self.linked_origins = set()
 
     def cite(self, source, location, title):
         if source.startswith("M"):
@@ -162,6 +164,8 @@ class Library(Sources):
         if len(getattr(self.store, "search_spaces", ())) > 1:
             data["workspace"] = db.execute("select workspace from turns where id=? and owner=?",
                                            (source, self.owner)).fetchone()[0]
+        if source not in branch and row["answer"] and getattr(self.store, "references", None):
+            data["answer_status"] = "assistant_draft"
         if self._marked(db, row):
             data["user_marked_correction"] = True
         if parent and self.history_records(db, parent).fetchone():
@@ -267,6 +271,10 @@ class Library(Sources):
             key = item["source"] or ""
             if key in origins and key not in visible:
                 item["source"] = None
+        scope = getattr(self.store, "references", None)
+        if scope and scope.fresh:
+            return [m for m in records if m["kind"] in ("method", "preference")
+                    and m["scope"].casefold() == "global" and not m.get("matchingWork")]
         return records
 
     def personal_context(self, db, row, provider, frames):
@@ -616,6 +624,8 @@ class Library(Sources):
                         else:
                             group = " AND (SELECT workspace FROM galpi_work_files WHERE source=s.id) IS ?"
                             args.append(space or None)
+                    # Fixed workspace predicate; name, ID and scope are bound.
+                    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                     for r in db.execute("""SELECT s.id FROM sources s WHERE s.owner=? AND s.approved=1
                               AND s.name=? AND s.id<>?""" + group + " ORDER BY s.version DESC LIMIT 11", args):
                         cards.append(dict(relation="same_filename", **self._doc(db, r[0])))

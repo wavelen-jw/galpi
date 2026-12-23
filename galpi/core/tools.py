@@ -331,10 +331,11 @@ class Sources(Evidence):
         return value
 
     def history_records(self, db, source=None, *, outline=False, containing=None, user_before=None,
-                        recall_before=None, with_answers=True, exists=False, visible_ids=None):
+                        recall_before=None, with_answers=True, exists=False, visible_ids=None, proof=False):
         # Match the visible-answer policies of this turn, including older
         # text-only personal chats. No execution items are read here.
         policies = (self.policy_id, *getattr(self.store, "visible_policies", ()))
+        scope = getattr(self.store, "references", None)
         if exists or visible_ids is not None:
             sql = "SELECT id FROM turns WHERE "
             args = []
@@ -355,17 +356,22 @@ class Sources(Evidence):
                      FROM turns WHERE epoch=? AND rowid < (
                        SELECT rowid FROM turns WHERE owner=? AND id=?) AND """
             args = [self.epoch, self.owner, recall_before]
-        elif outline:
-            # Exact originals are re-read by id through this same live grant.
-            sql = """SELECT id,parent,created,substr(question,1,360) AS question,attachments,
-                            substr(answer,1,240) AS preview
-                     FROM turns WHERE epoch=? AND """
-            args = [self.epoch]
         else:
-            sql = """select id, question, case when epoch=? and
-                     substr(provider,instr(provider,'/history=')+9) in (select value from json_each(?))
-                     then answer end as answer, created from turns where """
-            args = [self.epoch, dump(policies)]
+            # Both sides of this branch remain available. Tool reads of
+            # other chats cannot expand a decision into an entire AI draft.
+            answer, args = "answer", []
+            if scope and not scope.drafts and not proof and (scope.history or scope.linked):
+                answer = "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN answer END"
+                args.append(dump([r["id"] for r in self.store.rows if r["access"] in ("raw", "shared")]))
+            if outline:
+                sql = f"""SELECT id,parent,created,substr(question,1,360) AS question,attachments,
+                                substr({answer},1,240) AS preview FROM turns WHERE epoch=? AND """
+                args.append(self.epoch)
+            else:
+                sql = f"""select id, question, case when epoch=? and
+                         substr(provider,instr(provider,'/history=')+9) in (select value from json_each(?))
+                         then {answer} end as answer, created from turns where """
+                args = [self.epoch, dump(policies), *args]
         sql += """owner=? and status='completed'
                   and workspace in (select value from json_each(?))
                   and id not in (select turn from withheld where owner=?)"""
@@ -386,23 +392,42 @@ class Sources(Evidence):
                 sql += " or id in (select value from json_each(?))"
                 args.append(dump(extra))
             sql += ")"
-        if not self.history or getattr(self.store, "thread_only", False):
+        # Internal validation of stored preferences must still see their
+        # evidence across chats. Only user-authored requests support recurrence.
+        local = scope and not scope.history and not user_before and visible_ids is None
+        if local and scope.linked and self.history:
+            allowed = [r["id"] for r in self.store.rows if r["access"] in ("raw", "shared")]
+            allowed.extend(s for s in scope.linked if s.startswith("T"))
+            allowed.extend(getattr(self, "linked_origins", ()))
+            sql += " and id in (select value from json_each(?))"
+            args.append(dump(allowed))
+        elif not self.history or getattr(self.store, "thread_only", False) or local:
             sql += """ and id in (with recursive lineage(id,parent) as (
                 select id,parent from turns where owner=? and id=?
                 union all select t.id,t.parent from turns t join lineage l on t.id=l.parent where t.owner=?
             ) select id from lineage)"""
             args.extend((self.owner, self.head, self.owner))
         if exists:
+            # Fixed access predicates; variable IDs and filters are bound.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             return db.execute(sql + " LIMIT 1", args)
         if visible_ids is not None:
+            # Fixed access predicates; variable IDs and filters are bound.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             return db.execute(sql + " AND id IN (SELECT value FROM json_each(?))", [*args, dump(visible_ids)])
         if containing:
             sql += " AND epoch=? AND instr(question,?)>0"
             args.extend((self.epoch, containing))
         if source:
+            # Fixed access predicates; variable IDs and filters are bound.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             return db.execute(sql + " and id=?", [*args, source])
         if user_before:
             # The (owner,epoch) index is already ordered by rowid. Avoid
             # sorting the entire account's receipts in the commit transaction.
+            # Fixed access predicates; variable IDs and filters are bound.
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             return db.execute(sql + " ORDER BY rowid DESC LIMIT 80", args)
+        # Fixed access predicates; variable IDs and filters are bound.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         return db.execute(sql + " order by created desc,rowid desc", args)

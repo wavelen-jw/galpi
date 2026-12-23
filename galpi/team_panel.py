@@ -156,6 +156,8 @@ def preview_key(proposal, rich):
 
 
 def active(db, sid, account):
+    # Constant PANEL query; session and account are bound.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     row = db.execute(
         PANEL + "AND p.sid=? AND m.account=?", (ms(), sid, account)
     ).fetchone()

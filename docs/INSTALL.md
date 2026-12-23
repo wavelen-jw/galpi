@@ -332,3 +332,17 @@ python scripts/stage_onedit.py --offline --version 2.0.2
 새 경로에서 빌드할 때 `GALPI_PREVIOUS_DIST`를 신뢰할 수 있는 직전 배포본의 dist 절대 경로로 지정하세요. 이전 탭의 지연 로딩에 필요한 파일명에 해시가 붙은 JS·CSS·SVG를 한 세대 함께 제공합니다. 현재 빌드의 목록은 `galpi-current-assets.json`에 기록합니다. HTML과 온편집 런타임 정보는 새 빌드 기준입니다. 이미 모듈 로딩에 실패한 탭은 작업본을 보존한 뒤 새로고침하세요.
 
 기존 Cloudflare에 등록한 Inkling 계정은 서버에 `GALPI_INKLING_ROUTE=cloudflare`를 명시해 기존 전송 대상을 유지한다. 신규 설치 기본값은 `primeintellect/fp4`다. 기존 계정의 공급자 변경은 별도 이관이 필요하다. 가격 상한은 두 경로에 동일하게 적용한다.
+
+### 웹 서버 이미지 만들기
+
+위 절차로 생성한 깨끗한 `dist/`와 동일한 버전의 `.onedit/releases/` 키트를 사용합니다. 공개판 2.0.2 예시는 다음과 같습니다.
+
+```bash
+docker build --pull --no-cache --build-arg ONEDIT_VERSION=2.0.2 -t galpi:web .
+```
+
+개발 키트 2.0.27로 빌드한 경우 인자도 2.0.27로 맞춥니다. 빌드 중 온편집 지문 파일이 일치하는지 확인합니다. 배포 전에 이미지 검사 결과와 이미지 ID를 보관하세요. 새 보안 업데이트를 받으려면 기반 이미지와 패키지 설치 단계를 캐시 없이 다시 빌드합니다.
+
+웹 프로세스는 UID/GID 10001로 실행합니다. 해당 계정이 쓸 수 있는 영속 볼륨을 `/data`에 연결하고 신규 설치에 한해 같은 볼륨에서 `python -m galpi.standalone`으로 초기화하세요. 발급 정보는 비공개로 관리합니다. 기존 설치에서는 원래 데이터와 PostgreSQL 연결 설정을 유지합니다. 기본 경로는 `GALPI_HOME=/data/galpi`입니다. 본문의 origin, DB 및 모델 인증 설정은 실행 시 주입하세요. 포트 8000 앞에 HTTPS 프록시를 두고 실제 프록시 주소만 신뢰하도록 Uvicorn의 `FORWARDED_ALLOW_IPS`를 설정하세요. HTTPS 응답은 하위 도메인을 포함해 1년간 HSTS를 적용합니다.
+
+이 이미지는 웹 실행용입니다. PostgreSQL, 공동편집 서버와 선택형 OCR·임베딩 모델 환경은 별도 준비합니다. OCR 사용 시 컨테이너와 호환되는 Python 환경 및 가중치를 읽기 전용으로 연결하고 `GALPI_OCR_PYTHON`과 `GALPI_OCR_MODEL`을 지정하세요. 설치 시 `requirements-ocr.txt`를 사용하고 OCR 환경에서 `python -m pip check` 및 Pillow 버전을 확인합니다.

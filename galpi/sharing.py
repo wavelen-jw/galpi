@@ -308,6 +308,8 @@ ACCESS = """ FROM team_members m JOIN galpi_shares a ON a.team=m.team
 def allowed(db, scope):
     if scope.workspace or not scope.owner.startswith("@account-"):
         return []
+    # Constant ACCESS join; owner and destination are bound.
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     return db.execute(
         "SELECT s.id,s.name,s.version,s.created,x.token "
         + ACCESS

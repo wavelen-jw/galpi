@@ -94,6 +94,8 @@ def init(tmp):
                 "606e81915bbed15b2aae4832a2f689af301da472bee0ba446c5914bf05a13471",
             }
             assert key == meta["artifacts"][path.name]
+        # Pinned test archive with explicit data-only extraction filter.
+        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
         with tarfile.open(path) as archive:
             archive.extractall(tmp / "server" if public else tmp, filter="data")
         kit = tmp / "server"

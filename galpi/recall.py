@@ -91,10 +91,11 @@ def _sources(refs, numbers):
             if i in numbers and ref.get("source")} if numbers else set()
 
 
-def _previous(ev, frames, q):
-    if not frames or not frames[-1].addressable or not _FOLLOW.search(q.strip()):
-        return set()
-    prior = ev.store.rows[-1]
+def previous_sources(prior, q):
+    # An explicit S address belongs to this conversation only.
+    numbers = {int(n) for n in re.findall(r"(?<![a-zA-Z0-9])S([1-9][0-9]{0,5})(?![0-9])", q)}
+    if numbers or not _FOLLOW.search(q.strip()):
+        return _sources(prior["refs"], numbers)
     receipts = json.loads(prior["receipts"])
     numbers = receipts[-1].get("contextReferences", ()) if receipts else ()
     return _sources(prior["refs"], numbers)
@@ -138,7 +139,9 @@ def _matches(ev, db, row, frames, words, past, choices, vector, files, scores, d
     Keep small routing records in memory. The original text is read again only
     for the chosen excerpts. A conversation's displayed section is irrelevant.
     """
-    allow_drafts = reuse_draft(row["question"])
+    # Searching for a project name in a prior reply may locate a later
+    # user correction. Matching it does not authorize sending that reply.
+    allow_drafts = ev.include_drafts or (past and reuse_draft(row["question"]))
     current = {f.source for f in frames}
     rows, offsets = {}, {}
     links = defaultdict(list)
@@ -328,7 +331,7 @@ def _linked_paths(rows, ranks, current, recent, files):
 
 
 def _turn(ev, db, key, field, words, width, *, offset=None, quote=None):
-    r = ev.history_records(db, key).fetchone()
+    r = ev.history_records(db, key, proof=bool(quote)).fetchone()
     if not r or not r[field]:
         return None
     text = r[field]
@@ -351,6 +354,8 @@ def _turn(ev, db, key, field, words, width, *, offset=None, quote=None):
     label = "사용자 원문" if field == "question" else "이전 답변"
     rec: dict = dict(turn=key, at=timestamp(r["created"]), role="user" if field == "question" else "assistant_draft",
                      excerpt=text[begin:end], _address=(key, f"{field}:{begin}-{end}", label))
+    if field == "answer":
+        rec["usage"] = "다른 대화의 AI 원고. 사용자가 선택한 구절에만 해당 결정을 적용"
     if not retained:
         rec["applies_to"] = "original_request_only"
     if end-begin < len(r[field]):
@@ -555,14 +560,22 @@ def project(ev, db, row, provider, frames):
     ev.recall_timings = {"memoryReadSeconds": round(time.monotonic() - started, 4)}
     q = row["question"]
     past, words = bool(_HISTORY.search(q)), terms(q)
-    previous = _previous(ev, frames, q)
+    scope = getattr(ev.store, "references", None)
+    previous = set(scope.linked) if scope else set()
+    if not scope and frames and frames[-1].addressable:
+        previous = previous_sources(ev.store.rows[-1], q)
+    if scope and not scope.documents and not previous:
+        return profile(ev, db, row, provider, frames, memories=memories)
     if ev.store.explicit_target or not (words or past or previous) or no_topic(ev, q):
         return profile(ev, db, row, provider, frames, memories=memories)
     choices = [m for m in memories if m.get("decision") or m["kind"] in ("role", "background", "progress", "fact")]
-    previous.update(m["source"] for m in choices if m["id"] in previous and m.get("source"))
+    # A confirmed fact may have occupied a memory slot without a second
+    # citation to its author. Carry the authorized origin, not a topic search.
+    ev.linked_origins = {m["source"] for m in choices if m["id"] in previous and m.get("source")}
+    previous.update(ev.linked_origins)
     # Current originals and their authorized ranges are already available.
     # Do not stall their first delivery behind unrelated background work.
-    local = bool(ev.current_files and not (past or previous))
+    local = bool((scope and not scope.documents) or (ev.current_files and not (past or previous)))
     started = time.monotonic()
     vector = _vector(ev, db, q[:700]) if words and not local else None
     after_vector = time.monotonic()
@@ -648,7 +661,7 @@ def project(ev, db, row, provider, frames):
         # Follow explicit changes on the same path even after a long series
         # of later edits. No assistant prose is promoted to a decision.
         order.extend(k for k in reversed(path) if rows[k].get("correction"))
-        if previous or reuse_draft(q):
+        if ev.include_drafts:
             drafts.extend([anchor, path[-1]])
     ordered = sorted((rows[k] for k in ids), key=lambda r: r["seq"])
     order.extend(r["id"] for r in reversed(ordered))
