@@ -77,7 +77,7 @@ class Site:
     def members(cls, preview, work, archive):
         institution = Institution.configured()
         accounts = Accounts(work.state.store.db, archive, work.state.turn_models,
-                            mailer=None if institution else MailDelivery.configured())
+                            mailer=None if institution else MailDelivery.configured(), institution=bool(institution))
         if institution:
             with accounts.db() as db:
                 institution.validate(db)
@@ -240,34 +240,10 @@ class Site:
                 if self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",
                                               "/work/account/recovery-code", "/work/account/recover"):
                     response = await self.account_request(req, name, browser)
+                elif path in ("/work/account/send-code","/work/account/verify-code","/work/account/complete","/work/account/manage"):
+                    response = await self.account_request(req,name,browser)
                 elif path == "/work/session" and req.method == "GET":
-                    details, device, renew = {}, None, False
-                    if self.accounts:
-                        details, renew = await asyncio.to_thread(self.accounts.describe, name, browser)
-                        uid = details.pop("workspace")
-                        details["accountLogin"] = True
-                        if uid and self.ops.enabled:
-                            details["diagnostics"]=True
-                        if self.ops.admin(uid):
-                            details["operations"] = True
-                        if self.institution:
-                            details.update(institutionLogin=True, previous=False, signupDevice=False)
-                            renew = False
-                        details["archiveOpen"] = bool(grant and await asyncio.to_thread(
-                            self.archive_allowed, archive_name, browser))
-                    else:
-                        uid, device = (await asyncio.to_thread(self.bind, name, browser, expiry)
-                                       if grant else (None, None))
-                    allowed = self.models.available(details.get("email"))
-                    response = JSONResponse(dict(enabled=False, archive=True, examples=[],
-                                                 workspace=uid, version=__version__, models=list(allowed),
-                                                 modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],
-                                                 **details))
-                    if renew:
-                        self.member_cookies(response, account_token, browser, REGISTERED_AGE)
-                    elif device:
-                        response.set_cookie(access.COOKIE, device, secure=True, httponly=True,
-                                            samesite="strict", max_age=access.DEVICE_AGE, path="/")
+                    response = await self.session_response(name, browser, grant, archive_name, expiry, account_token)
                 elif ((path == "/work/session" and req.method == "DELETE") or
                       (path == "/api/demo/archive/lock" and req.method == "POST")):
                     if path == "/work/session" and (not name or not req.headers.get("x-galpi-workspace") or
@@ -437,6 +413,41 @@ class Site:
                             secure=True, httponly=True, samesite="strict")
         return response
 
+    async def session_response(self, name, browser, grant, archive_name, expiry, account_token):
+        details, device, renew = {}, None, False
+        if self.accounts:
+            details, renew = await asyncio.to_thread(self.accounts.describe, name, browser)
+            uid = details.pop("workspace")
+            details["accountLogin"] = True
+            if uid and self.ops.enabled:
+                details["diagnostics"]=True
+            if self.ops.admin(uid):
+                details["operations"] = True
+            if self.institution:
+                details.update(institutionLogin=True, previous=False, signupDevice=False)
+                renew = False
+            details["archiveOpen"] = bool(grant and await asyncio.to_thread(
+                self.archive_allowed, archive_name, browser))
+        else:
+            uid, device = (await asyncio.to_thread(self.bind, name, browser, expiry)
+                           if grant else (None, None))
+        if uid and self.accounts and self.accounts.otp:
+            from .email_login import root
+            details["manageAccounts"]=root(uid) and details["verified"]
+            if not details["verified"]:
+                uid=None
+        allowed = await asyncio.to_thread(self.account_models,uid) if uid and self.accounts else self.models.available()
+        response = JSONResponse(dict(enabled=False, archive=True, examples=[],
+                                     workspace=uid, version=__version__, models=list(allowed),
+                                     modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],
+                                     **details))
+        if renew:
+            self.member_cookies(response, account_token, browser, REGISTERED_AGE)
+        elif device:
+            response.set_cookie(access.COOKIE, device, secure=True, httponly=True,
+                                samesite="strict", max_age=access.DEVICE_AGE, path="/")
+        return response
+
     async def account_request(self, req, name, browser):
         if req.method != "POST":
             raise HTTPException(405)
@@ -464,7 +475,17 @@ class Site:
             response = JSONResponse(body)
             self.member_cookies(response, *session)
             return response
-        body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
+        if self.accounts.otp:
+            from . import email_login
+            if action=="manage":
+                return JSONResponse(await asyncio.to_thread(email_login.manage,self.accounts,name,data,peer,req.headers.get("x-galpi-workspace")))
+            if action not in ("send-code","verify-code","complete"):
+                raise HTTPException(403)
+            body,session=await asyncio.to_thread(email_login.login,self.accounts,action,data,browser,name,peer,req.headers.get("user-agent",""))
+        else:
+            if action in ("send-code","verify-code","complete","manage"):
+                raise HTTPException(403)
+            body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
         response = JSONResponse(body, status_code=201 if action == "register" else 200)
         if session:
             self.member_cookies(response, *session)

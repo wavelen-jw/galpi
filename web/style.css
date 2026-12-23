@@ -748,3 +748,9 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 
 .policy-note {display:block;line-height:1.6;font-size:13px;overflow-wrap:anywhere}
 .policy-note a {color:inherit;text-decoration:underline;text-underline-offset:3px}
+.email-auth {display:grid;gap:16px;padding:0;border:0;min-width:0;overflow-wrap:anywhere}
+.email-auth input:not([type=checkbox]),.email-auth select {background:var(--surface,white);color:inherit;border:1px solid var(--line);border-radius:12px;width:100%;padding:12px;margin:6px 0;font-size:16px}
+.email-auth details,.email-auth form,.login-device {border-bottom:1px solid var(--line);padding-bottom:12px}
+.email-auth summary {cursor:pointer}
+.email-auth small {display:block;margin:8px 0}
+.login-device {display:flex;align-items:center;justify-content:space-between;gap:12px}

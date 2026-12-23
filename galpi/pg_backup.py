@@ -175,7 +175,8 @@ def restore(src, dest, expected):
         )
         pg.execute(
             "DELETE FROM settings WHERE name LIKE 'work.account-session.%' "
-            "OR name LIKE 'work.session.%' OR name LIKE 'work.browser.%'"
+            "OR name LIKE 'work.session.%' OR name LIKE 'work.browser.%' "
+            "OR name LIKE 'work.legacy.%' OR name LIKE 'work.email-otp.%' OR name LIKE 'work.device-info.%'"
         )
         pg.execute("DELETE FROM run_leases")
         pg.execute("UPDATE turns SET status='interrupted' WHERE status='running'")

@@ -1,9 +1,11 @@
+import {EmailLogin} from "./EmailLogin";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Brand, Icon } from "./ui";
 import { LandingPage } from "./LandingPage";
 import { SERVICE_NAME } from "./serviceName";
 
 type Props = {
+  emailLogin?:boolean; initialEmail?:string|null;
   institution?:boolean;
   previous?:boolean;
   delivery?:"email"|"screen";
@@ -38,7 +40,7 @@ async function request(mode:"institution"|"login"|"register"|"recover", body:Rec
 
 // A server session already exists when the one-time credential is displayed.
 // Never replay the password or copy it to URLs, storage or the chat model.
-export function AccountEntry({institution,previous,delivery,initialError,connected}:Props) {
+export function AccountEntry({emailLogin,initialEmail,institution,previous,delivery,initialError,connected}:Props) {
   const [home,showHome]=useState(!initialError && !["#login","#signup","#new"].includes(location.hash));
   const [signup,signingUp]=useState(!institution && location.hash==="#signup");
   const [recovery,reset]=useState(false);
@@ -140,6 +142,7 @@ export function AccountEntry({institution,previous,delivery,initialError,connect
     });
   }
   if (home) return <LandingPage institution={institution}/>;
+  if (emailLogin && !institution) return <EmailLogin initial={initialEmail||""} connected={connected}/>;
   const wordmark = <><Brand size={33}/>{SERVICE_NAME}</>;
   const header = busy || issued ? <div className="wordmark">{wordmark}</div> :
     <a href="#home" className="wordmark" aria-label="첫 화면으로">{wordmark}</a>;

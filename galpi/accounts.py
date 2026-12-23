@@ -75,8 +75,9 @@ def _claim(db, device, expected):
 
 class Accounts:
     """Use the existing work database. Model libraries are linked only after authentication."""
-    def __init__(self, db, archive, models, *, mailer=None):
+    def __init__(self, db, archive, models, *, mailer=None, institution=False):
         from . import daily
+        self.otp = getattr(mailer, "otp", False) is True
         self.db, self.archive, self.models, self.mailer = db, archive, models, mailer
         with db() as conn:
             conn.executescript(shared.SCHEMA + daily.SCHEMA)
@@ -97,6 +98,15 @@ class Accounts:
             conn.execute("""CREATE TABLE IF NOT EXISTS galpi_auth_limits(
                 bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL)""")
 
+            if self.otp:
+                # An old login proves continuity only. It no longer grants data access.
+                conn.execute("""INSERT OR REPLACE INTO settings(name,value) VALUES('work.gmail.required','1')""")
+                conn.execute("""UPDATE settings SET name='work.legacy.'||name
+                    WHERE name GLOB 'work.account-session.*' AND NOT EXISTS
+                    (SELECT 1 FROM settings v WHERE v.name='work.verified.'||substr(settings.value,1,32))""")
+            elif not institution and conn.execute("SELECT 1 FROM settings WHERE name='work.gmail.required'").fetchone():
+                raise ValueError("email_login_configuration_required")
+
     def session(self, token, device, binding=""):
         return _session(token, device, binding)
 
@@ -107,9 +117,9 @@ class Accounts:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT email FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL
                               AND delivering=0 AND claim IS NULL AND temporary_until IS NULL""", (uid,)).fetchone()
-            if not row:
+            if not row or db.execute("SELECT 1 FROM settings WHERE name=? AND value='1'", ("work.suspended."+uid,)).fetchone():
                 raise AccountError(401, "institution_unavailable")
-            shared.ensure(db, uid, self.models.available(row["email"]))
+            shared.ensure(db, uid, self.models.for_workspace(db,uid))
             now = int(time.time())
             age = min(LOGIN_AGE, expires_at - now)
             if age <= 0:
@@ -138,10 +148,10 @@ class Accounts:
                                  (name, uid)).fetchone()
                 if row:
                     email = row["email"]
-                    shared.ensure(db, uid, self.models.available(email))
+                    shared.ensure(db, uid, self.models.for_workspace(db,uid))
                     now = int(time.time())
                     expires = int(row["value"].partition(":")[2])
-                    if (row["signup_browser"] == access.key("signup", device)
+                    if (not self.otp and row["signup_browser"] == access.key("signup", device)
                             and now < expires <= now + REGISTERED_AGE - 86400):
                         # Only a still-valid login can slide its own expiry. A device
                         # marker by itself must never restore a logged-out session.
@@ -150,7 +160,8 @@ class Accounts:
                             (f"{uid}:{now + REGISTERED_AGE}", name, row["value"])).rowcount)
             preference = db.execute("SELECT value FROM settings WHERE name=?",
                                     ("work.improvement." + uid,)).fetchone() if email and uid else None
-            return dict(workspace=uid if email else None, email=email,
+            verified = bool(uid and db.execute("SELECT 1 FROM settings WHERE name=?",("work.verified."+uid,)).fetchone()) if self.otp else False
+            return dict(workspace=uid if email else None, email=email, emailLogin=self.otp, verified=verified,
                         modelImprovement=preference is None or preference[0]=="1",
                         previous=not email and bool(_previous(db, device)),
                         delivery="email" if self.mailer else "screen",
@@ -299,7 +310,7 @@ class Accounts:
         db.execute("""UPDATE galpi_accounts SET workspace=?, first_login=coalesce(first_login,?),
                       claim=NULL,temporary_until=NULL,verifier=? WHERE email=?""",
                    (uid, now, replacement or verifier, email))
-        shared.ensure(db, uid, self.models.available(email))
+        shared.ensure(db, uid, self.models.for_workspace(db,uid))
         token = secrets.token_urlsafe(32)
         age = REGISTERED_AGE if match["signup_browser"] == access.key("signup", device) else LOGIN_AGE
         self._issue(db, current, token, device, uid, now, age)

@@ -137,6 +137,10 @@ class Destinations:
             return self.available()
         row = db.execute("SELECT email FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL",
                          (uid,)).fetchone()
+        if row:
+            override=db.execute("SELECT value FROM settings WHERE name=?",("work.models."+uid,)).fetchone()
+            if override:
+                return {k:v for k,v in self.allowed.items() if k in override[0].split(",")}
         return self.available(row[0] if row else None)
 
     def get(self, owner):

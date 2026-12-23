@@ -1,3 +1,4 @@
+import {AccountManager} from "./EmailLogin";
 import { memo, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
 import { SERVICE_NAME } from "./serviceName";
@@ -207,6 +208,7 @@ export function Sidebar(p: Props) {
 const SidebarView = memo(function SidebarView(p: Props) {
   const aside=useRef<HTMLElement>(null);
   const [menu, popup]=useState<Menu|null>(null);
+  const [manage,manager]=useState<"members"|"devices"|null>(null);
   const [form, edit]=useState<Form|null>(null);
 
   const renameOrigin=useRef<string|null>(null);
@@ -307,6 +309,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <hr/>
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
+      {hosted&&p.demo.emailLogin&&<button onClick={()=>{popup(null);manager("devices");}}><Icon name="lock"/>로그인 기기</button>}
+      {hosted&&p.demo.manageAccounts&&<button onClick={()=>{popup(null);manager("members");}}><Icon name="user"/>회원 관리</button>}
       {hosted&&p.demo.operations&&<a href="/work/ops" target="_blank" rel="noreferrer"><Icon name="report"/>운영 현황</a>}
       {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>서비스 소개</a>}
       {!p.demo.enabled&&<><hr/><button disabled={p.blocked} onClick={p.logout}><Icon name="logout"/>로그아웃</button></>}
@@ -411,6 +415,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {menu && <Popover label={menu.type==="account"?"내 대화 메뉴":"목록 관리"} anchor={menu.anchor} close={()=>popup(null)}>
       {actions(menu)}
     </Popover>}
+    {manage&&<AccountManager workspace={p.demo.workspace!} admin={manage==="members"} close={()=>manager(null)}/>}
     {form && <Modal key={form.type} variant="organize" title={form.type==="move"?"섹션으로 이동":form.type==="addProject"?
       "새 섹션":form.type==="deleteProject"?"섹션 삭제":"이름 변경"} close={()=>edit(null)}>
       <div className="panel-body">
