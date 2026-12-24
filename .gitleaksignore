@@ -1,0 +1,2 @@
+# Fixed synthetic guest password in the link revocation test only
+58a4fbe7bc1a26f9b33d13c463a605f411c9bb22:tests/galpi/test_sharing.py:generic-api-key:309
