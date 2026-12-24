@@ -3,14 +3,17 @@
 import asyncio
 import json
 import secrets
+import unicodedata
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote, unquote
 
 from fastapi import Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.datastructures import UploadFile
 
 from .web_access import identify
+from . import work_review
 from . import document_memos, edition_review, shared, sharing
 from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
@@ -52,8 +55,32 @@ class Title(BaseModel):
     title: str = Field(min_length=1, max_length=200)
 
 
+class MemberSearch(BaseModel):
+    query: str = Field(max_length=80)
+
+
+def matching_people(db, user, query):
+    term = unicodedata.normalize("NFC", query.strip())
+    if not term:
+        return
+    rows = db.execute("""SELECT a.workspace,a.display_name,a.email FROM galpi_accounts a
+        WHERE a.workspace<>? AND a.first_login IS NOT NULL AND instr(lower(a.display_name),lower(?))>0
+        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.name=('work.suspended.' || a.workspace) AND s.value='1')
+        ORDER BY CASE WHEN lower(a.display_name)=lower(?) THEN 0
+                      WHEN instr(lower(a.display_name),lower(?))=1 THEN 1 ELSE 2 END,
+                 a.display_name,a.workspace LIMIT 10""",(user,term,term,term))
+    for workspace,name,email in rows:
+        local,_,domain=email.partition("@")
+        hint=local[:min(2,max(1,len(local)-2))]+"***@"+domain
+        # Avoid returning account IDs and complete addresses in the directory.
+        key=digest(json.dumps([user,workspace,"invite"]).encode())
+        yield workspace,dict(name=name,hint=hint,key=key)
+
+
 class Invitation(BaseModel):
-    email: str = Field(max_length=254)
+    email: str = Field(default="",max_length=254)
+    person: str = Field(default="",max_length=64)
+    query: str = Field(default="",max_length=80)
     role: Literal["edit", "view"] = "edit"
 
 
@@ -100,6 +127,7 @@ class Version(BaseModel):
 
 
 class Note(BaseModel):
+    mention: str = ""
     source: str
     body: str = Field(min_length=1, max_length=4000)
 
@@ -296,6 +324,12 @@ def install(app, routes):
         return o.removeprefix("@account-")
 
     user_auth = Depends(account)
+    work_review.install(routes,store,user_auth)
+
+    @routes.post("/teams/member-search")
+    def member_search(search:MemberSearch,user:Annotated[str,user_auth]):
+        with store.db() as db:
+            return [person for _,person in matching_people(db,user,search.query)]
 
     def issue(db, team, user, role):
         owner = member(db, team, user, ("owner",))
@@ -410,6 +444,51 @@ def install(app, routes):
                 )
             ]
 
+    @routes.get("/teams/recent-documents")
+    def recent_documents(user: Annotated[str, user_auth], focus: str = "", before: int | None = None, key: str = ""):
+        from .recent_documents import history_page, rows
+        with store.db() as db:
+            items = rows(db, user)
+            if before is not None:
+                return history_page(items, (before, key))
+            return [dict(d, recent=i < 50, more=i == 49 and len(items) > 50) for i,d in enumerate(items)
+                    if i < 50 or d["pinned"] or d["bucket"] not in (None,"recent") or focus in d["chats"]]
+
+    @routes.put("/teams/recent-documents/{key}")
+    def pin_document(key: str, user: Annotated[str, user_auth], pinned: bool):
+        from .recent_documents import rows
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            items = rows(db,user)
+            require(any(d["key"]==key for d in items),404)
+            pins = [d["key"] for d in items if (pinned if d["key"]==key else d["pinned"])]
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                       ("galpi.docpins."+user,json.dumps(pins)))
+        return {}
+
+    @routes.get("/teams/shortcuts")
+    def shortcuts(user: Annotated[str, user_auth]):
+        with store.db() as db:
+            return [dict(r) for r in db.execute(
+                """SELECT t.id,t.title FROM teams t JOIN team_members m ON m.team=t.id
+                   JOIN settings s ON s.name=('galpi.shortcut.' || m.grant_id)
+                   WHERE m.account=? AND m.joined=1 AND m.role!='owner'
+                   ORDER BY t.title,t.id""", (user,))]
+
+    @routes.put("/teams/{team}/shortcut")
+    @routes.delete("/teams/{team}/shortcut")
+    def shortcut(team: str, request: Request, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant = member(db, team, user, ("edit", "view", "read"))
+            key = "galpi.shortcut." + grant["grant_id"]
+            if request.method == "PUT":
+                require(not db.execute("SELECT 1 FROM galpi_shares WHERE team=? AND doc IS NOT NULL", (team,)).fetchone(), 422)
+                db.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (key, "1"))
+            else:
+                db.execute("DELETE FROM settings WHERE name=?", (key,))
+        return {}
+
     @routes.post("/teams")
     def create(user: Annotated[str, user_auth], change: Title):
         key = uid("W")
@@ -431,15 +510,19 @@ def install(app, routes):
 
     def add_member(db, team, user, change):
         member(db, team, user, ("owner",))
-        dest = db.execute(
-            "SELECT workspace FROM galpi_accounts WHERE email=?",
-            (change.email.strip().lower(),),
-        ).fetchone()
+        if change.person:
+            require(not change.email,422)
+            dest=next((account for account,person in matching_people(db,user,change.query)
+                       if person["key"]==change.person),None)
+        else:
+            row=db.execute("SELECT workspace FROM galpi_accounts WHERE email=?",
+                           (change.email.strip().lower(),)).fetchone()
+            dest=row[0] if row else None
         require(dest)
         require(
             db.execute(
                 "INSERT OR IGNORE INTO team_members VALUES(?,?,?,0,?)",
-                (team, dest[0], change.role, uid()),
+                (team, dest, change.role, uid()),
             ).rowcount,
             409,
         )
@@ -569,7 +652,7 @@ def install(app, routes):
                 items.append(item)
             return dict(items=items, more=len(rows)>12)
 
-    def blank_file(change):
+    def document_name(change):
         stem = change.title
         if stem.lower().endswith(".hwpx"):
             stem = stem[:-5].strip()
@@ -578,6 +661,9 @@ def install(app, routes):
             and not any(ord(ch) < 32 or ch in '<>:"/\\|?*' for ch in stem),
             422,
         )
+        return stem + ".hwpx"
+
+    def blank_file(change):
         # Exact empty useBlank() export from 1.8.0 and 2.0.0. Do not copy a
         # user's open frame, drafts, or other versions into the shared space.
         data = (Path(__file__).parent / "onedit" / "blank-1.8.0.hwpx").read_bytes()
@@ -586,7 +672,7 @@ def install(app, routes):
             == "2ef577f1c10c0148af1cc9517d0aa72edfcdfe52011b7e499d086782a7ed5027",
             503,
         )
-        return stem + ".hwpx", data
+        return document_name(change), data
 
     @routes.get("/teams/coauthor")
     def recent(user: Annotated[str, user_auth]):
@@ -602,9 +688,31 @@ def install(app, routes):
 
     @routes.post("/teams/coauthor")
     def quick(user: Annotated[str, user_auth], change: QuickDocument):
+        return make_document(user, change, *blank_file(change))
+
+    @routes.post("/teams/coauthor/upload")
+    async def quick_upload(user: Annotated[str, user_auth], request: Request):
+        length = request.headers.get("content-length", "")
+        require(length.isdecimal() and len(length) < 12 and int(length) <= MAX_UPLOAD + 16384, 413)
+        async with request.form(max_files=1, max_fields=2, max_part_size=2048) as form:
+            file = form.get("file")
+            if not isinstance(file, UploadFile) or not (file.filename or "").lower().endswith(".hwpx"):
+                raise HTTPException(422)
+            try:
+                change = QuickDocument.model_validate({
+                    "title": form.get("title"), "guest": {"password": form.get("password")}
+                })
+            except ValidationError:
+                raise HTTPException(422) from None
+            data = await file.read(MAX_UPLOAD + 1)
+            require(len(data) <= MAX_UPLOAD, 413)
+        from .backend.extraction import valid_empty_hwpx
+        require(data and await asyncio.to_thread(valid_empty_hwpx, data), 422)
+        return await asyncio.to_thread(make_document, user, change, document_name(change), data)
+
+    def make_document(user, change, name, data):
         require(getattr(getattr(app.state, "team_link", None), "panel", None), 503)
         from . import guest_edit
-        name, data = blank_file(change)
         verifier = guest_edit.password_hash(change.guest.password) if change.guest else None
         owner = "@account-" + user
         result = {}
@@ -622,7 +730,7 @@ def install(app, routes):
                 result.update(guest_edit.issue(db, team, result["doc"], user, verifier))
 
         try:
-            ingest(store, owner, name, data, reserve_version=reserve, defer_vectors=True, allow_empty_hwpx=True)
+            ingest(store, owner, name, data, reserve_version=reserve, upload_limit=MAX_UPLOAD, defer_vectors=True, allow_empty_hwpx=True)
         except ValueError as exc:
             raise HTTPException(422, "team_file") from exc
         return result
@@ -686,6 +794,7 @@ def install(app, routes):
                 for r in db.execute(
                     """SELECT d.id,d.name,d.head,d.final,v.number,s.approved,
                 f.number AS confirmed,s.created,s.status,r.opened,r.reservation AS generation,
+                EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head) AS reviewing,
                 (SELECT count(*) FROM team_notes n WHERE n.doc=d.id AND NOT n.done) AS notes
                 FROM team_docs d JOIN sources s ON s.id=d.head JOIN team_versions v ON v.source=d.head
                 LEFT JOIN team_versions f ON f.source=d.final LEFT JOIN team_rooms r ON r.doc=d.id
@@ -856,6 +965,9 @@ def install(app, routes):
             require(bool(last and last[0] == "resolve") == (change.action == "reopen"), 409)
             db.execute("INSERT INTO team_memo_events VALUES(?,?,?,?,?,?,?,?)",
                        (uid(), doc, source, key, user, change.action, change.body, now()))
+            if change.action=="reply":
+                for row in db.execute("SELECT DISTINCT author FROM team_memo_events WHERE doc=? AND source=? AND memo=?",(doc,source,key)).fetchall():
+                    work_review.notify(db,team,doc,source,user,"메모 답글",recipient=row[0])
         return {}
 
     @routes.get("/teams/{team}/docs/{doc}/{source}/text")
@@ -923,6 +1035,9 @@ def install(app, routes):
                     "UPDATE team_docs SET final=? WHERE id=?",
                     (change.source if change.source != change.final else None, doc),
                 )
+                if change.source!=change.final:
+                    db.execute("DELETE FROM settings WHERE name=? AND value=?",("galpi.review."+doc,change.source))
+                    work_review.notify(db,team,doc,change.source,user,"문서 확정")
                 return {}
             check_base(db, team, doc, change.base, d["name"])
             data = original(store, row)
@@ -942,6 +1057,9 @@ def install(app, routes):
                 "INSERT INTO team_notes VALUES(?,?,?,?,?,?,0)",
                 (uid(), doc, change.source, user, change.body.strip(), now()),
             )
+            if change.mention:
+                require(db.execute("SELECT 1 FROM team_members WHERE team=? AND joined=1 AND grant_id=?",(team,change.mention)).fetchone(),409)
+                work_review.notify(db,team,doc,change.source,user,"의견에서 지정",grant=change.mention)
         return {}
 
     @routes.put("/teams/{team}/docs/{doc}/notes/{note_id}")

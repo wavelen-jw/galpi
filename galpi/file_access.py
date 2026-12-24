@@ -35,6 +35,10 @@ def record_inputs(db, run):
 
 
 def revoke(db, owner, source):
+    return revoke_many(db,owner,[source])
+
+
+def revoke_many(db, owner, sources):
     # No account-wide epoch change. Retire opaque replay and all descendant
     # answers, including auto-retrieved but uncited material and other chats.
     db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("galpi.files."+owner, uid()))
@@ -49,7 +53,7 @@ def revoke(db, owner, source):
             if key.startswith(("T","D")):
                 users[key].append(row["id"])
     affected = set()
-    queue = deque([source])
+    queue = deque(sources)
     while queue:
         for tid in users.pop(queue.popleft(), ()):
             if tid not in affected:

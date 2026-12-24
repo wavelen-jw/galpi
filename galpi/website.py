@@ -321,7 +321,7 @@ class Site:
                     response = JSONResponse(await asyncio.to_thread(
                         sidebar, self.db, name, browser, workspace, allowed, change,
                         req.headers.get("x-sidebar-pages"), req.headers.get("x-sidebar-focus"),
-                        req.headers.get("x-sidebar-cursor")))
+                        req.headers.get("x-sidebar-cursor"), self.work.state.store))
                 elif archive_path:
                     if not grant or not await asyncio.to_thread(self.archive_allowed, archive_name, browser):
                         raise HTTPException(401)

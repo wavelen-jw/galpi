@@ -195,7 +195,7 @@ def expiry(a, b, c, f, g, site, out, resume):
 
     def library():
         btn(a, "업무공간").click()
-        btn(a.get_by_role("dialog"), "공동작업").click()
+        btn(a.get_by_role("dialog"), "공유 문서함").click()
         a.get_by_text("행정혁신팀", exact=True).first.click()
         a.get_by_text("공동작성.hwpx", exact=True).click()
 
@@ -415,7 +415,7 @@ def receipts(a, b, f, g, site, out, propose):
     site.restart()
     a.reload(wait_until="domcontentloaded")
     btn(a, "업무공간").click()
-    btn(a.get_by_role("dialog"), "공동작업").click()
+    btn(a.get_by_role("dialog"), "공유 문서함").click()
     a.get_by_text("행정혁신팀", exact=True).first.click()
     f = enter(a)
     expect(footer).to_contain_text("이전 수정이 반영")

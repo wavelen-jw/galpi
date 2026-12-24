@@ -20,7 +20,7 @@ export function mergeDocs(old:Doc[],updates:Doc[]){
 }
 
 export function useLibraryPages(read:VersionActions["read"],enabled:boolean,workspace:string|null|undefined,
-  query:string, latest:boolean, revision:number, counts=false) {
+  query:string, latest:boolean, revision:number, counts=false, order="latest", kind="all") {
   const [page,setPage]=useState<Page>();
   const [totals,setTotals]=useState<Counts>([]);
   const [failed,setFailed]=useState(false);
@@ -54,10 +54,10 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
     setLoading(true);
     setFailed(false);
     try{
-      const data=await read("/account/library/page","POST",{workspace,query,latest,before,counts:counts&&!before}) as Page;
+      const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:kind==="shared",archived:kind==="archived",counts:counts&&!before}) as Page;
       if(id!==request.current)return;
       if(data.counts)setTotals(data.counts);
-      setPage(old=>before&&old?{...data,docs:mergeDocs(old.docs,data.docs)}:data);
+      setPage(old=>before&&old?{...data,docs:order==="oldest"?mergeDocs(old.docs,data.docs).reverse():mergeDocs(old.docs,data.docs)}:data);
     }catch{ if(id===request.current)setFailed(true); }
     finally{ if(id===request.current){pending.current=false;setLoading(false);} }
   };
@@ -67,7 +67,7 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
     setFailed(false);
     const timer=window.setTimeout(()=>void load(),query?160:0);
     return ()=>{request.current++;pending.current=false;window.clearTimeout(timer);};
-  },[read,enabled,workspace,query,latest,revision,retry,counts]);
+  },[read,enabled,workspace,query,latest,revision,retry,counts,order,kind]);
 
   useEffect(()=>{
     const node=marker.current;
@@ -81,7 +81,7 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
 
   function apply(items:UploadItem[]){
     if(!enabled)return;
-    if(query||!page||pending.current||items.some(item=>item.id&&!item.doc)){
+    if(order!=="latest"||kind!=="all"||query||!page||pending.current||items.some(item=>item.id&&!item.doc)){
       reload(n=>n+1);
       return;
     }

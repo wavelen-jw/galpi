@@ -236,6 +236,93 @@ def workspace_title(db, owner, title, *, existing=None):
     return value, entries
 
 
+
+def bucket(space):
+    from .backend.store import digest
+    return "W" + digest(space.encode())[:32]
+
+
+def release_chats(db, owner, space):
+    db.execute("UPDATE chat_nav SET section='recent',manual=NULL WHERE owner=? AND section=?",
+               (owner,bucket(space)))
+
+
+def create_space(db, o, change):
+    from .backend.store import uid
+    title, entries = workspace_title(db, o, change.title)
+    name = label(title)
+    if any(s["name"] == name for s in entries):
+        name = uid("w")
+    db.execute("INSERT INTO galpi_workspaces VALUES (?,?,?)", (o, name, title))
+    result = dict(name=name, title=title, discoverable=False)
+    if change.parent:
+        if not any(s["name"] == change.parent for s in entries):
+            raise HTTPException(404, "work_scope_unavailable")
+        # Parentage is navigation only. Pin implicit legacy parents too.
+        db.execute("INSERT OR IGNORE INTO galpi_workspaces VALUES (?,?,?)",
+                   (o, change.parent, change.parent))
+        parents = _parents(db, o)
+        parents[name] = change.parent
+        _save_parents(db, o, parents)
+        result["parent"] = change.parent
+    return result
+
+
+def move_space(db, o, change):
+    entries = {s["name"]:s for s in catalog(db, o)}
+    name, anchor = change.workspace, change.anchor
+    if name not in entries or anchor not in entries:
+        raise HTTPException(404, "workspace_unavailable")
+    if name == anchor or entries[name].get("parent") != entries[anchor].get("parent"):
+        raise HTTPException(422, "invalid_workspace_order")
+    names = list(entries)
+    names.remove(name)
+    names.insert(names.index(anchor) + int(change.after), name)
+    _save_order(db, o, names)
+    return [entries[n] for n in names]
+
+
+def rename_space(db, o, change):
+    from . import sharing
+    name = label(change.workspace)
+    require_workspace(db, o, name)
+    if not name:
+        raise HTTPException(422, "invalid_workspace_title")
+    title, _ = workspace_title(db, o, change.title, existing=name)
+    db.execute("""INSERT INTO galpi_workspaces VALUES (?,?,?)
+               ON CONFLICT(owner,name) DO UPDATE SET title=excluded.title""", (o, name, title))
+    link = sharing.lookup(db,o,name)
+    if link:
+        db.execute("UPDATE teams SET title=? WHERE id=?", (title,link["team"]))
+    return next(s for s in catalog(db, o) if s["name"] == name)
+
+
+def delete_space(db, o, change, store):
+    from . import sharing
+    name = label(change.workspace)
+    require_workspace(db, o, name)
+    if not name:
+        raise HTTPException(422, "invalid_workspace_title")
+    parents = _parents(db, o)
+    if name in parents.values():
+        raise HTTPException(409, "workspace_has_children")
+    if (sharing.lookup(db,o,name) or db.execute("SELECT 1 FROM turns WHERE owner=? AND workspace=? LIMIT 1", (o,name)).fetchone()
+        or db.execute("SELECT 1 FROM memories WHERE owner=? AND scope=? LIMIT 1", (o,name)).fetchone()
+        or db.execute("""SELECT 1 FROM galpi_work_files f JOIN sources s ON s.id=f.source
+                     WHERE s.owner=? AND f.workspace=? LIMIT 1""", (o,name)).fetchone()
+        or any(getattr(r,"_scope",())[:2] == (o,name) for r in getattr(store,"live_sources",()))):
+        raise HTTPException(409, "workspace_not_empty")
+    if parents.pop(name, None):
+        _save_parents(db, o, parents)
+    _save_order(db, o, [s["name"] for s in catalog(db, o) if s["name"] != name])
+    db.execute("DELETE FROM galpi_workspaces WHERE owner=? AND name=?", (o,name))
+    db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?", (o,name))
+    from . import work_memo
+    db.execute("DELETE FROM settings WHERE name=?", (work_memo.key(o,name),))
+    release_chats(db, o, name)
+    return {"ok":True}
+
+
 def install(app):
     from . import decisions, daily
     store = app.state.store
@@ -264,10 +351,17 @@ def install(app):
         edition_review.index_file(db,sid,name)
         sharing.published(db,sid,store)
     store.index_file = index_file
+    store.next_edition_number = editions.next_number
     authenticated = Depends(app.state.identity)
     routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
     from . import teams
     teams.install(app, routes)
+    from . import work_bin
+    work_bin.install(routes,store,authenticated)
+    from . import work_hub
+    work_hub.install(routes,store,authenticated)
+    from . import work_memo
+    work_memo.install(routes,store,authenticated)
 
     @routes.get("/turns/{tid}/origin")
     def origin(tid: str, o: Annotated[str, authenticated]):
@@ -414,42 +508,15 @@ def install(app):
 
     @routes.post("/workspaces")
     def create_workspace(change: WorkspaceCreate, o: Annotated[str, authenticated]):
-        from galpi.backend.store import uid
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            title, entries = workspace_title(db, o, change.title)
-            name = label(title)
-            if any(s["name"] == name for s in entries):
-                name = uid("w")
-            db.execute("INSERT INTO galpi_workspaces VALUES (?,?,?)", (o, name, title))
-            result = dict(name=name, title=title, discoverable=False)
-            if change.parent:
-                if not any(s["name"] == change.parent for s in entries):
-                    raise HTTPException(404, "work_scope_unavailable")
-                # Parentage is navigation only. Pin implicit legacy parents too.
-                db.execute("INSERT OR IGNORE INTO galpi_workspaces VALUES (?,?,?)",
-                           (o, change.parent, change.parent))
-                parents = _parents(db, o)
-                parents[name] = change.parent
-                _save_parents(db, o, parents)
-                result["parent"] = change.parent
-            return result
+            return create_space(db, o, change)
 
     @routes.put("/workspaces/order")
     def move_workspace(change: WorkspaceMove, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            entries = {s["name"]:s for s in catalog(db, o)}
-            name, anchor = change.workspace, change.anchor
-            if name not in entries or anchor not in entries:
-                raise HTTPException(404, "workspace_unavailable")
-            if name == anchor or entries[name].get("parent") != entries[anchor].get("parent"):
-                raise HTTPException(422, "invalid_workspace_order")
-            names = list(entries)
-            names.remove(name)
-            names.insert(names.index(anchor) + int(change.after), name)
-            _save_order(db, o, names)
-            return [entries[n] for n in names]
+            return move_space(db, o, change)
 
     @routes.put("/workspaces")
     def rename_workspace(change: WorkspaceRename, o: Annotated[str, authenticated]):
@@ -457,41 +524,13 @@ def install(app):
         # document, invalidating a citation, or changing the search scope.
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            name = label(change.workspace)
-            require_workspace(db, o, name)
-            if not name:
-                raise HTTPException(422, "invalid_workspace_title")
-            title, _ = workspace_title(db, o, change.title, existing=name)
-            db.execute("""INSERT INTO galpi_workspaces VALUES (?,?,?)
-                       ON CONFLICT(owner,name) DO UPDATE SET title=excluded.title""", (o, name, title))
-            link = sharing.lookup(db,o,name)
-            if link:
-                db.execute("UPDATE teams SET title=? WHERE id=?", (title,link["team"]))
-            return next(s for s in catalog(db, o) if s["name"] == name)
+            return rename_space(db, o, change)
 
     @routes.delete("/workspaces")
     def delete_workspace(change: WorkspaceKey, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            name = label(change.workspace)
-            require_workspace(db, o, name)
-            if not name:
-                raise HTTPException(422, "invalid_workspace_title")
-            parents = _parents(db, o)
-            if name in parents.values():
-                raise HTTPException(409, "workspace_has_children")
-            if (sharing.lookup(db,o,name) or db.execute("SELECT 1 FROM turns WHERE owner=? AND workspace=? LIMIT 1", (o,name)).fetchone()
-                or db.execute("SELECT 1 FROM memories WHERE owner=? AND scope=? LIMIT 1", (o,name)).fetchone()
-                or db.execute("""SELECT 1 FROM galpi_work_files f JOIN sources s ON s.id=f.source
-                             WHERE s.owner=? AND f.workspace=? LIMIT 1""", (o,name)).fetchone()
-                or any(getattr(r,"_scope",())[:2] == (o,name) for r in getattr(store,"live_sources",()))):
-                raise HTTPException(409, "workspace_not_empty")
-            if parents.pop(name, None):
-                _save_parents(db, o, parents)
-            _save_order(db, o, [s["name"] for s in catalog(db, o) if s["name"] != name])
-            db.execute("DELETE FROM galpi_workspaces WHERE owner=? AND name=?", (o,name))
-            db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?", (o,name))
-            return {"ok":True}
+            return delete_space(db, o, change, store)
 
     @routes.put("/chats/{cid}/workspace")
     def move_chat(cid: str, change: ChatLink, o: Annotated[str, authenticated]):

@@ -70,6 +70,32 @@ def family(db, owner, sid, *, approved=False):
     raise HTTPException(404, "file_unavailable")
 
 
+def next_number(db, owner, sid, name, *, series=None):
+    """Allocate inside the write transaction, after the host reserves a series."""
+    from .backend.materials import next_file_version, file_version_key
+    if series is None and not str(owner).startswith('@account-'):
+        return next_file_version(db, owner, name)
+    if series is None:
+        row = db.execute("SELECT series FROM galpi_editions WHERE source=?", (sid,)).fetchone()
+        if not row:
+            return next_file_version(db, owner, name)
+        series = row[0]
+    # A rename must not reset vN. Never renumber historical citations or
+    # recycle numbers after a version has been discarded.
+    key = "galpi.series-number." + digest(dump([owner,series]).encode())
+    maximum, count = db.execute("""SELECT max(s.version),count(*) FROM galpi_editions e JOIN sources s
+                            ON s.id=e.source WHERE e.series=? AND s.owner=?""",(series,owner)).fetchone()
+    mark = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
+    last = max(maximum or 0, count, int(mark[0]) if mark else 0)
+    if not last:
+        removed=db.execute("SELECT value FROM settings WHERE name=?",(file_version_key(owner,name),)).fetchone()
+        if removed:
+            last=int(removed[0])
+    number=last+1
+    db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",(key,str(number)))
+    return number
+
+
 def stamp(group):
     # Detect edits, moves and other-device changes before mutating a history.
     return digest(dump([(r["id"],r["series"],r["workspace"],r["is_final"]) for r in group]).encode())
@@ -81,8 +107,9 @@ def annotate(db, owner, docs):
     by_id = {d["id"]: d for d in docs}
     for group in families(db, owner):
         revision = stamp(group)
+        confirmed = next((v["id"] for v in group if v["is_final"]),None)
         for row in group:
-            by_id[row["id"]].update(newest=group[0]["id"], historyToken=revision,
+            by_id[row["id"]].update(editions=len(group),confirmed=confirmed,newest=group[0]["id"], historyToken=revision,
                 final=bool(row["is_final"]), restored=bool(row["restored_from"]),
                 saved=bool(row["editor"]))
     return docs
@@ -140,9 +167,9 @@ def restore(store, db, owner, group, row):
         raise HTTPException(409, "original_unavailable")
     new = uid("D")
     db.execute("""INSERT INTO sources(id,owner,name,hash,version,approved,status,warnings,created)
-        SELECT ?,owner,name,hash,(SELECT max(version)+1 FROM sources WHERE owner=? AND name=?),
+        SELECT ?,owner,name,hash,?,
         approved,status,warnings,? FROM sources WHERE id=? AND owner=?""",
-        (new,owner,src["name"],now(),sid,owner))
+        (new,next_number(db,owner,new,src["name"],series=row["series"]),now(),sid,owner))
     db.execute("""INSERT INTO blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain)
         SELECT ?,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain FROM blocks WHERE source=?""",(new,sid))
     db.execute("""INSERT INTO source_media SELECT ?,name,loc,mime,data
@@ -186,12 +213,17 @@ def change(store, owner, sid, op):
                 raise HTTPException(409, "two_finals")
             guard_drafts(db,owner,list(seen))
             guard(db,list(seen))
-            reassign(db,combined,uid("G"))
+            reassign(db,combined,group[0]["series"] or group[0]["id"])
         else:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
                 db.execute("""UPDATE team_docs SET final=(SELECT source FROM team_versions
                     WHERE doc=team_docs.id AND source=?) WHERE head=?""",
                     (sid if op.action=="confirm" else "",group[0]["id"]))
+                if op.action=="confirm" and not row["is_final"]:
+                    from .work_review import notify
+                    for team,doc in db.execute("SELECT team,id FROM team_docs WHERE final=? AND head=?",(sid,group[0]["id"])).fetchall():
+                        db.execute("DELETE FROM settings WHERE name=? AND value=?",("galpi.review."+doc,sid))
+                        notify(db,team,doc,sid,owner.removeprefix("@account-"),"문서 확정")
             if op.action=="unconfirm" and not row["is_final"]:
                 raise HTTPException(409,"history_changed")
             db.executemany("UPDATE galpi_edition_marks SET is_final=0 WHERE source=?",

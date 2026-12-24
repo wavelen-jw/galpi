@@ -410,7 +410,7 @@ def test_choice_correction_withdraw_and_followup(browsers,site):
     assert new not in str(solar.inputs[-1]) and q not in str(solar.inputs[-1])
 
 
-def test_sections_are_only_navigation_and_survive_login(browsers,site):
+def test_workspace_navigation_preserves_history_and_survives_login(browsers,site):
     pc,phone=browsers(),browsers()
     login(phone,register(pc))
     path=_thread(pc,SOLAR)
@@ -430,7 +430,10 @@ def test_sections_are_only_navigation_and_survive_login(browsers,site):
     q=update('addProject',title='두 번째')['projects'][1]['id']
     update('renameProject',id=p,title='이름 변경')
     update('collapseProject',id=p,collapsed=True)
-    assert phone.get(SIDEBAR).json()['projects'][0]==dict(id=p,title='이름 변경',collapsed=True)
+    folder=phone.get(SIDEBAR).json()['projects'][0]
+    assert folder==dict(id=p,title='이름 변경',collapsed=True,space='기존')
+    assert phone.get(LUNA+'/workspaces').json()[0]['title']=='이름 변경'
+    assert pc.get(LUNA+'/workspace-hub',params=dict(workspace=folder['space'])).json()['chats'][0]['id']==cid
     update('moveProject',id=q,anchor=p,after=False)
     assert phone.get(SIDEBAR).json()['projects'][0]['id']==q
     update('move',id=cid,to=q)
@@ -438,7 +441,8 @@ def test_sections_are_only_navigation_and_survive_login(browsers,site):
     row=update('deleteProject',id=q)['chats'][0]
     assert row['id']==cid and row['project'] is None and row['pinned']
     update('unpin',id=cid)
-    assert saved==snapshot()
+    assert saved[:-1]==snapshot()[:-1]
+    assert [w['title'] for w in snapshot()[-1]]==['이름 변경']
 
 
 def test_file_index_query_versions_and_owners(browsers):
@@ -884,3 +888,28 @@ def test_workspace_sort_across_devices_and_models(browsers, site):
     assert pc.request("DELETE", base, json={"workspace": b}).is_success
     assert pc.put(base + "/order", json=dict(move, anchor=b)).status_code == 404
     assert [s["name"] for s in phone.get(SOLAR + "/workspaces").json()] == [a, c]
+
+
+def test_legacy_section_and_same_title_workspace_stay_separate(browsers,site):
+    pc=browsers()
+    register(pc)
+    path=_thread(pc,SOLAR)
+    cid=path.split('/')[-1]
+    say(pc,path,'solar','private planning')
+    old=pc.post(LUNA+'/workspaces',json={'title':'기획'}).json()['name']
+    key=web_access.key("sidebar",pc.headers["X-Galpi-Workspace"])
+    with site.web.db() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",(key,json.dumps(dict(
+            version=3,projects=[dict(id='Pold',title='기획',collapsed=True)],manual=['Pold']))))
+        db.execute("UPDATE chat_nav SET section='Pold' WHERE chat=?",(cid,))
+    result=pc.get(SIDEBAR).json()
+    assert result==pc.get(SIDEBAR).json()
+    new,existing=result["projects"]
+    assert existing["space"]==old and new["space"]!=old
+    assert new["title"]=="기획 (2)" and new["collapsed"]
+    assert result["chats"][0]['project']==new["id"]==result["manual"][0]
+    assert not pc.get(LUNA+'/workspace-hub',params={'workspace':old}).json()['chats']
+    child=pc.post(LUNA+'/workspaces',json={'title':'하위','parent':old}).json()['name']
+    assert next(p for p in pc.get(SIDEBAR).json()['projects'] if p['space']==child)['parent']==existing['id']
+    assert pc.put(LUNA+'/workspaces',json={'workspace':old,'title':'새 이름'}).is_success
+    assert next(p for p in pc.get(SIDEBAR).json()['projects'] if p['id']==existing['id'])['title']=='새 이름'

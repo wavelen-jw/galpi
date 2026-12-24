@@ -16,3 +16,16 @@
 .guest-editor iframe {flex:1;min-height:0;width:100%;border:0}
 .coauthor label.with-password{display:flex;align-items:center;gap:8px;cursor:pointer}
 .coauthor .with-password input{width:16px;height:16px;margin:0;padding:0;accent-color:var(--brand)}
+.coauthor fieldset{border:0;margin:0;padding:0;min-width:0}
+.coauthor-guide{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;align-items:center;color:var(--sub);font-size:13px;font-weight:600;margin:0 0 18px}
+.coauthor-guide svg{grid-column:1/-1;width:100%;color:var(--brand);margin-bottom:4px}
+.coauthor .coauthor-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;width:100%;min-height:112px;margin:14px 0;padding:12px;border:1.5px dashed var(--brand);color:var(--brand);border-radius:14px;font-size:14px;background:var(--canvas)}
+.coauthor-drop>*{pointer-events:none;max-width:100%;overflow-wrap:anywhere}
+.coauthor-drop:hover,.coauthor-drop[data-drag=true]{background:var(--tint);border-style:solid}
+.coauthor-drop[data-drag=true]{outline:2px solid var(--brand)}
+.coauthor .coauthor-drop small{font-size:12px}
+.coauthor-source{display:flex;background:var(--well);border-radius:12px;padding:4px}
+.coauthor-source button{flex:1;padding:9px;border-radius:9px;font-weight:600}
+.coauthor-source [aria-pressed=true]{background:var(--canvas);color:var(--brand);box-shadow:0 1px 4px #20204024}
+.coauthor input[type=file][hidden]{display:none}
+.coauthor .invite-ready [role=status]{min-height:28px;color:var(--brand);font-size:14px;margin-top:6px}

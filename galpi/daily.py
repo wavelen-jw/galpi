@@ -392,6 +392,8 @@ class Daily:
         while True:
             try:
                 await self.run_due()
+                from .work_bin import purge
+                await asyncio.to_thread(purge,self.store)
             except Exception:
                 # A transient store error must not stop the next scheduled run.
                 await asyncio.sleep(60)

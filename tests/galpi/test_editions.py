@@ -49,6 +49,7 @@ def test_immutable_history_across_models_and_restoration(browsers,site):
     restored = edit(c,old,"restore").json()["id"]
     assert edit(c,old,"restore").status_code == 409
     docs = files(c)
+    assert [docs[x]["version"] for x in (first,second,restored)]==[1,2,3]
     assert docs[restored]["restored"] and docs[restored]["hash"] == old["hash"]
     assert docs[first]["final"] and docs[first]["newest"] == restored
     assert c.get(SOLAR+"/files/"+restored+"/download").content=="첫 계획 문장".encode()
@@ -68,6 +69,7 @@ def test_bulk_merge_same_scope_only_and_split(browsers):
     x = add(c,"one.txt","one",home)
     docs=files(c)
     assert x!=a and docs[x]["newest"]==x
+    assert docs[x]["version"]==docs[a]["version"]==1
     assert edit(c,docs[a],"merge",docs[b],docs[x]).status_code==409
     assert files(c)[a]["newest"]==a
     assert upload(c,"one.txt","one",home,docs[a]).status_code==409
@@ -173,7 +175,9 @@ def test_suggestions_are_local_nonbinding_and_scoped(browsers,site):
     assert c.post(path,json={"ids":[b]}).json()==[dict(id=b,other=a,token=docs[b]["historyToken"],
         otherToken=docs[a]["historyToken"],similar=False)]
     assert files(c)==docs and not any(m.inputs for m in site.models)
-    assert edit(c,docs[b],"merge",docs[a]).is_success
+    assert edit(c,docs[a],"merge",docs[b]).is_success
+    with c.web.db() as db:
+        assert db.execute("SELECT series FROM galpi_editions WHERE source=?",(b,)).fetchone()[0]==a
     assert c.post(path,json={"ids":[b]}).json()==[]
     assert add(c,"도서관 운영계획_최종.txt",plan+" 10월에 시행")==b
 
@@ -315,6 +319,7 @@ def test_title_hints_preserve_year_department_and_subject():
     key = _base("2026 기획과 청사계획.txt")
     assert key == _base("260125_기획과 청사계획_v1.2.txt")
     assert key == _base("2026-02-26 기획과 청사계획(최종).txt")
+    assert key == _base("2026 기획과 청사계획_국장검토본_수정안.hwpx")
     assert key != _base("2025 기획과 청사계획.txt")
     assert key != _base("2026 예산과 청사계획.txt")
     assert key != _base("2026 기획과 시설계획.txt")

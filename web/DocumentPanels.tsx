@@ -39,8 +39,11 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
 }) {
   const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs.length).body),[turn.answer,turn.refs.length]);
   const issue = useMemo(()=>conversionIssue(body),[body]);
-  const saved = d.links.find(l=>l.turn === turn.id);
-  const active = d.sourceTurn === turn.id || !!(saved && saved.id === d.source);
+  // Saves are newest first. Anchor this answer to its first saved edition,
+  // even if the user later saved a separate copy from the same turn.
+  const linked = d.links.reduce<typeof d.links[number]|undefined>((first,l)=>l.turn===turn.id?l:first,undefined);
+  const saved = linked?.latest ?? linked;
+  const active = saved ? saved.id === d.source : d.sourceTurn === turn.id;
   // Use the delivered style for this document only. Keep the original auto
   // choice on retry and leave partial edits and mixed methods in plain chat.
   const staged = turn.receipts?.some(r=>r.operation==="policy_format" && r.result==="completed");
@@ -136,12 +139,14 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
       <span>
         <b>{pending?.name || saved?.name || title(turn)}</b>
         <small>
-          {active ? "편집 중인 문서" : pending ? "임시본 이어서 편집" : saved ? "한글 문서 · v" + saved.version :
+          {active ? "편집 중인 문서" : pending ? "임시본 이어서 편집" : saved ? (linked?.latest?"최신본 · v":"한글 문서 · v") + saved.version + (linked?.latest?.final?" · 확정본":"") :
             [writing?.key==="press-release" && !press ? "" : writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
         </small>
       </span>
       <Icon name="external" size={17} />
     </button>
+    {linked?.latest && !pending && <button className="secondary" disabled={disabled}
+      onClick={()=>void d.open({...linked,openDirect:true})}>이 대화의 저장본 v{linked.version} 열기</button>}
     {format}</>
   );
 }

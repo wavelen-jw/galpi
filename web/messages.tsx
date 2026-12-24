@@ -1,3 +1,5 @@
+import {appendNote,NoteReview} from "./WorkspaceNote";
+import type {TeamClient} from "./Teams";
 import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -42,6 +44,8 @@ export const Body = memo(function Body({text,source,count}:{text:string;source?:
 
 type Props = {
   earlier: boolean;
+  noteClient?:TeamClient;
+  noteReview?:{turn:string;revision:string};
   documentActions?: React.ReactNode;
   memories?: () => void;
   turn: Turn; index: number; files: ReadonlyMap<string,Doc>; readOnly: boolean; archiveFiles: boolean; author: string;
@@ -51,7 +55,7 @@ type Props = {
   save: (answer: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
 };
 
-type TranscriptProps = Pick<Props,"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
+type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
   label: string;
   documents?: ReturnType<typeof useDocumentActions>;
@@ -73,7 +77,7 @@ export function Transcript(p: TranscriptProps) {
 }
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
-  return p.turns.map((t,index)=><Message key={t.id} turn={t} index={index} files={p.files}
+  return p.turns.map((t,index)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
@@ -99,6 +103,14 @@ function Message(p: Props) {
   }, [ready,p.earlier]);
   const full=ready || !p.earlier;
   const t = p.turn;
+  const [selection,select]=useState("");
+  const [noteStatus,notify]=useState("");
+  function selectedText(){
+    if(!p.noteClient||!t.workspace)return;
+    const sel=window.getSelection(),body=box.current?.querySelector(".markdown");
+    select(sel&&body?.contains(sel.anchorNode)&&body.contains(sel.focusNode)?sel.toString().trim():"");
+    notify("");
+  }
   const formatFailure = t.status==="incomplete" && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
@@ -120,7 +132,7 @@ function Message(p: Props) {
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
     </button>] : []);
   return (
-    <article id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
+    <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
         {p.readOnly && <small>{p.index + 1}번째 질문</small>}
         <Question text={t.question}/>
@@ -185,6 +197,18 @@ function Message(p: Props) {
         {answer && <>
           <button title="원문 복사" aria-label={p.copied ? "복사됨" : "원문 복사"}
             onClick={() => p.copy(answer)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
+          {t.status==="completed"&&p.noteReview?.turn===t.id&&t.workspace&&p.noteClient&&
+            <NoteReview client={p.noteClient} space={t.workspace} revision={p.noteReview.revision} text={clean}/>}
+          {selection&&t.workspace&&p.noteClient&&<button onMouseUp={e=>e.stopPropagation()} onClick={async()=>{
+            if(noteStatus==="추가 중…")return;
+            notify("추가 중…");
+            try{
+              if(await appendNote(p.noteClient!,t.workspace!,selection)){
+                notify("업무 메모에 추가했습니다.");select("");
+              }else notify("");
+            }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
+          }}>업무 메모에 추가</button>}
+          {noteStatus&&<small role="status">{noteStatus}</small>}
           {clean!==answer && <button onClick={()=>p.copy(clean)} title="줄 끝의 출처 번호와 공백 제외">보고용 복사</button>}
           <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(answer)}>
             <Icon name="download" size={18}/>

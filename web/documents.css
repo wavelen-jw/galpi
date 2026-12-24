@@ -393,3 +393,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
   .onedit-pane .editor-status { padding-inline:4px; gap:2px; }
   .editor-status .doc-save-group { margin-inline:0; }
 }
+.save-location {display:block;width:100%;min-height:40px;margin-top:6px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;color:inherit;background:var(--panel)}
+.editor-history section {padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.editor-history section>div {margin-top:6px}
+.editor-history section small {color:var(--muted)}

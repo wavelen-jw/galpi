@@ -9,6 +9,8 @@ export type Doc = {
   version: number;
   newest?: string;
   sharedTeam?: string;
+  reviewing?:boolean;
+  archived?:boolean;
   seq?: number;
   series?: string;
   editions?: number;

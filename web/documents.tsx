@@ -1,3 +1,4 @@
+import {EditorHistory} from "./Versions";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
@@ -6,7 +7,7 @@ import {GuestLink} from "./Coauthor";
 import {bindShare,type TeamLink as SharingTarget} from "./Teams";
 type ShareAction={share?:(link:SharingTarget)=>void};
 import {friendly} from "./editorErrors";
-import {workspaceTitle, type Space} from "./workspace";
+import {workspaceTitle,WorkspaceOptions, type Space} from "./workspace";
 import {notifyLibraryChanged,useLibraryPages} from "./libraryPages";
 import {useHostSave} from "./useHostSave";
 import { Review } from "./DocumentPanels";
@@ -35,7 +36,8 @@ type WarmEditor = {
   cancel:()=>void;
 };
 type Options = {
-  importLocal:(file:File)=>Promise<string>;
+  saveSpace:string;
+  importLocal:(file:File,space:string)=>Promise<string>;
   read:Parameters<typeof useLibraryPages>[0];
   remember:(files:Doc[])=>void;
   leftTeam:(target:import("./Teams").TeamLink)=>void;
@@ -54,7 +56,7 @@ type Options = {
   focus: () => void;
   prepare: () => void;
   refresh: () => Promise<void>;
-  ensureChat: (standalone?:boolean, resume?:string) => Promise<string>;
+  ensureChat: (standalone?:boolean, resume?:string,space?:string) => Promise<string>;
   download: (b: Blob, name: string) => void;
 };
 const narrow = () => matchMedia("(max-width:960px)").matches;
@@ -389,17 +391,31 @@ export function useDocuments(o: Options) {
     if(shared||e)return switchToPersonal(shared,choice);
     return open(choice);
   });
-  async function openWorkspace(choice: Choice | "blank", resumeChat?:string) {
+  async function openWorkspace(choice: Choice | "blank", resumeChat?:string,space?:string) {
     if (starting || opening.current || e?.working) return;
     if (choice!=="blank" && !("answer" in choice) && !choice.resume && e?.connected && e.source===choice.id) {
       setSolo(false);
       return reveal();
     }
+    if(o.common && !shared && choice!=="blank" && !("answer" in choice) && choice.openDirect &&
+       !choice.resume && !choice.template && /\.hwpx$/i.test(choice.name)){
+      opening.current=true;
+      try{
+        const [draft]=await hostApi<(DeskItem & {chat:string})[]>(o.auth,"workspace-drafts",{source:choice.id});
+        if(draft){
+          choice={...choice,resume:draft};
+          resumeChat=draft.chat;
+        }
+      }catch{
+        o.issue("임시본을 확인하지 못했습니다. 문서를 다시 열어 주세요.");
+        return;
+      }finally{opening.current=false;}
+    }
     if(shared?.target.handoff && choice!=="blank" && !("answer" in choice) && choice.openDirect &&
        !choice.resume&&!choice.template&&choice.id===shared.savedSource)return switchToPersonal(shared,choice);
     if ((e||shared) && !await departure()) return;
     o.issue("");
-    return startEditor(choice,true,resumeChat);
+    return startEditor(choice,true,resumeChat,space);
   }
   async function reopenSaved(file:{id:string;name:string}) {
     if (!e || e.source!==file.id || e.review || e.operation || e.pendingSave || e.working) return;
@@ -460,13 +476,13 @@ export function useDocuments(o: Options) {
     return startEditor(choice,false);
   }
   const openingAt=useRef(0);
-  async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string) {
+  async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string,space?:string) {
     openingAt.current=performance.now();
     setSolo(false);
     opening.current=true;
     start(true);
     try {
-      const id = standalone && o.common ? await o.ensureChat(true,resumeChat) : o.chat?.id || await o.ensureChat();
+      const id = standalone && o.common ? await o.ensureChat(true,resumeChat,space) : o.chat?.id || await o.ensureChat();
       const cached=warm.current;
       if (cached) {
         try {
@@ -604,12 +620,17 @@ export function useDocuments(o: Options) {
       setIntent(mode);
     });
   }
-  async function save(fileName?: string, keepHistory=false) {
+  async function save(fileName?: string, keepHistory=false,place?:{workspace:string;shared:boolean}) {
     if (!e) return false;
     let saved=false;
     await work(async () => {
       try {
-        await e.save(fileName,keepHistory);
+        const result=await e.save(fileName,keepHistory,place);
+        if(o.common && result) {
+          void o.read("/account/library/lookup","POST",{ids:[result.hostVersion]})
+            .then(rows=>o.remember(rows as Doc[])).catch(()=>{});
+          refreshDesk();
+        }
         notifyLibraryChanged();
         saved=true;
       } finally {
@@ -844,6 +865,14 @@ export function useDocuments(o: Options) {
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
     writing, missingFile, writingFiles:o.writingFiles, auth:o.auth, saveMarkdown:o.download,
     refreshFiles:o.refresh,
+    changedHistory:useAction((rows:Doc[],restored?:Doc)=>{
+      if(!e?.source||!rows.some(row=>row.id===e.source))return;
+      o.remember(rows);
+      refreshDesk();
+      notifyLibraryChanged();
+      if(restored&&!e.working&&!e.unsaved&&!e.pendingSave&&!e.operation&&!e.review&&!opening.current)
+        void switchToPersonal(undefined,{id:restored.id,name:restored.name,openDirect:true});
+    }),
     choose,
     recent, checking:available && !!o.chat && verifiedChat!==o.chat.id,
     links, desk, resume:(item:DeskItem)=>open({id:item.source ?? item.slot,name:item.name,resume:item}),
@@ -884,7 +913,7 @@ export function useDocuments(o: Options) {
     intent,
     attached, stale, invalidRange,
     needsGrant,
-    current, destination:workspaceTitle(o.spaces,current?.workspace),
+    current,saveSpace:o.saveSpace, destination:workspaceTitle(o.spaces,current?.workspace),
     blocked: starting || !!shared?.checkingExit || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
     starting,
     changeMode: (mode: Pin["mode"]) => {
@@ -1044,6 +1073,8 @@ function OpenDocument({d}:{d:Control}){
   const files=d.importLocal?page.docs.filter(f=>isFile(f.name)):d.docs.filter(f=>f.name.includes(query));
   const active=useRef(true);
   useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
+  const privateSpaces=d.spaces?.filter(s=>!s.shared)??[];
+  const [localSpace,pickLocalSpace]=useState(()=>privateSpaces.some(s=>s.name===d.saveSpace)?d.saveSpace:"");
   async function local(file:File){
     if(!d.importLocal||uploading)return;
     if(d.editor?.unsaved){setError("현재 문서를 먼저 저장한 후 불러오세요.");return;}
@@ -1051,7 +1082,7 @@ function OpenDocument({d}:{d:Control}){
     setUploading(true);
     setError("");
     try{
-      const id=await d.importLocal(file);
+      const id=await d.importLocal(file,localSpace);
       if(active.current)await d.openPicked({id,name:file.name},d.shared??d.editor);
     }catch(err){setError(err instanceof Error?err.message:"파일을 열 수 없습니다.");}
     finally{setUploading(false);}
@@ -1061,11 +1092,13 @@ function OpenDocument({d}:{d:Control}){
       {!library ? <>
         {d.shared&&<p>선택한 문서를 개인 편집으로 엽니다. 다른 참여자는 계속 공동편집할 수 있습니다.</p>}
         {d.importLocal&&<>
+          {!!privateSpaces.length&&<label>기기 파일 저장 위치<select disabled={uploading} value={localSpace} onChange={e=>pickLocalSpace(e.target.value)}>
+            <WorkspaceOptions spaces={privateSpaces}/></select></label>}
           <input ref={input} hidden type="file" accept=".hwp,.hwpx" onChange={ev=>{
             const file=ev.target.files?.[0];ev.target.value="";if(file)void local(file);
           }}/>
           <button className="doc-line" disabled={uploading} onClick={()=>input.current?.click()}>
-            <Icon name="file"/><span><b>이 기기에서</b><small>HWP·HWPX 파일을 미분류에 올려 엽니다.</small></span>
+            <Icon name="file"/><span><b>이 기기에서</b><small>HWP·HWPX 파일을 {workspaceTitle(d.spaces,localSpace)}에 올려 엽니다.</small></span>
           </button>
         </>}
         <button className="doc-line" disabled={uploading} onClick={()=>setLibrary(true)}>
@@ -1207,6 +1240,8 @@ function Find({ d, e }: { d: Control; e: Editor }) {
 function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
+  const [place,pickPlace]=useState("");
+  const sharedPlace=!!d.spaces?.find(s=>s.name===place)?.shared;
   const [saveMode,setSaveMode]=useState<"first"|"copy"|"rename">("first");
   const separate=saveMode==="copy";
   const renamed=e.versionBase && saveName!==undefined &&
@@ -1236,6 +1271,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   }
   const [retrySave,setRetrySave]=useState(false);
   const [options,setOptions]=useState(false);
+  const [history,setHistory]=useState<string>();
   async function saveCurrent(invitations=false){
     const saved=await d.save();
     setRetrySave(!saved);
@@ -1245,7 +1281,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     setSharingAfterSave(false);
     setSaveMode("first");
     if(e.pendingSave || (e.versionBase && e.source))void saveCurrent();
-    else setSaveName(e.name);
+    else {pickPlace(d.current?.workspace??d.saveSpace);setSaveName(e.name);}
   }
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
     active && !saveDisabled && saveName===undefined ? requestSave : undefined,
@@ -1254,7 +1290,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   const destination = d.current ? d.destination : "업무공간";
   const confirmed=d.current?.final ? d.current : d.docs.find(f=>f.id===d.current?.confirmed);
   const versionLabel = !e.name ? "" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
-    : stored ? destination+" · v"+stored.version+" 저장됨" : "";
+    : stored ? destination+" · v"+stored.version+" 저장됨"+(d.current?.final?" · 확정본":"") : "";
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
   return (
     <>
@@ -1333,8 +1369,9 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             <button className="icon-btn" aria-label="저장 옵션" title="저장 옵션" disabled={locked||!!e.pendingSave}
               aria-expanded={options} onClick={()=>setOptions(!options)}><Icon name="down" size={15}/></button>
             {options && <div className="doc-save-options">
+              {d.importLocal&&<button onClick={()=>{setOptions(false);setHistory(e.source);}}>버전 기록</button>}
               {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave} onClick={()=>{
-                setOptions(false);setSharingAfterSave(false);setSaveMode(copy?"copy":"rename");
+                setOptions(false);setSharingAfterSave(false);setSaveMode(copy?"copy":"rename");pickPlace(d.current?.workspace??d.saveSpace);
                 setSaveName(copy?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
               }}>{copy?"사본으로 저장":"이름 변경"}</button>)}
             </div>}
@@ -1376,11 +1413,17 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           )}
         </div>
       </aside>
+      {history&&history===e.source&&<Modal title="버전 기록" variant="doc-library" close={()=>setHistory(undefined)}>
+        <EditorHistory source={history} read={d.read} locked={!!(locked||e.unsaved||e.pendingSave)} changed={(rows,restored)=>{
+          if(restored)setHistory(undefined);
+          d.changedHistory(rows,restored);
+        }}/>
+      </Modal>}
       {saveName!==undefined && <Modal title={separate?"사본으로 저장":saveMode==="rename"?"이름 변경":"문서 저장"} variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
         <form className="panel-body" onSubmit={async ev=>{
           ev.preventDefault();
           if(saveMode!=="first" && !renamed && !e.pendingSave)return;
-          if(await d.save(saveName,renamed && !separate)){
+          if(await d.save(saveName,renamed && !separate,d.importLocal&&saveMode!=="rename"?{workspace:place,shared:sharedPlace}:undefined)){
             setRetrySave(false);
             setSaveName(undefined);
             if(sharingAfterSave)await inviteSaved();
@@ -1389,6 +1432,11 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <label>파일명<input data-initial-focus required maxLength={200} value={saveName}
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
             onFocus={ev=>ev.target.select()}/></label>
+          {d.importLocal&&saveMode!=="rename"&&<>
+            <label>저장 위치<select className="save-location" value={place} disabled={e.working||!!e.pendingSave||e.templateCopy}
+              onChange={ev=>pickPlace(ev.target.value)}><WorkspaceOptions spaces={d.spaces??[]}/></select></label>
+            {sharedPlace&&<p role="status">이 업무공간 구성원에게 문서와 이후 저장본이 공유됩니다.</p>}
+          </>}
           {stored && saveMode==="rename" && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
           {separate && <small>기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
           {saveMode!=="first" && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}

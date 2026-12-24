@@ -218,7 +218,7 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
             {previous && <label className="account-link">
               <input type="checkbox" name="link" disabled={busy}/>
               <span>이 브라우저의 기존 작업 연결
-                <small>내 대화·자료·기억·섹션이 맞을 때만 선택하세요.{emailMode?" 첫 로그인은 이 브라우저에서 해 주세요.":""}</small>
+                <small>내 대화·자료·기억·업무공간이 맞을 때만 선택하세요.{emailMode?" 첫 로그인은 이 브라우저에서 해 주세요.":""}</small>
               </span>
             </label>}
           </> : <>

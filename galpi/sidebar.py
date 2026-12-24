@@ -103,7 +103,61 @@ def _rank(db, owners, group, item, anchor, after):
     raise HTTPException(409)
 
 
-def _change(db, state, owners, op):
+def _workspace_tree(db, owner, state, allowed):
+    """Use one catalog. Preserve legacy chat order without moving turns or files."""
+    from . import workspace as ws
+    from .backend.store import uid
+    entries = ws.catalog(db, owner)
+    titles = {ws.label(s.get("title", s["name"])) for s in entries}
+    migrated = []
+    by_id = {}
+    for row in state["projects"]:
+        if "space" not in row:
+            # Never merge folders by display name, especially shared folders.
+            title = row["title"][:200].strip()
+            base = title[:180]
+            suffix = 1
+            while ws.label(title) in titles | {"global","미분류","기본 업무공간","전체 파일","모든 파일"}:
+                title = f"{base} ({suffix+1})"
+                suffix += 1
+            titles.add(ws.label(title))
+            name = uid("w")
+            db.execute("INSERT INTO galpi_workspaces VALUES (?,?,?)",(owner,name,title))
+            new = ws.bucket(name)
+            db.execute("""UPDATE chat_nav SET section=? WHERE section=?
+                          AND owner IN (SELECT value FROM json_each(?))""",(new,row["id"],allowed))
+            state["manual"] = [new if k==row["id"] else k for k in state["manual"]]
+            row.update(id=new,space=name,title=title)
+            migrated.append(dict(name=name,title=title))
+        by_id[row["id"]] = row
+    if migrated:
+        entries = migrated + entries
+        ws._save_order(db,owner,[s["name"] for s in entries])
+    # Only on upgrade, place previously scoped chats without an explicit folder.
+    upgrading = not state.get("workspaceTree")
+    if upgrading:
+        state["workspaceTree"] = True
+        for chat,space in db.execute("""SELECT c.id,t.workspace FROM chats c JOIN turns t
+                ON t.id=c.head AND t.owner=c.owner JOIN chat_nav n ON n.chat=c.id
+                WHERE c.owner=? AND n.section='recent' AND t.workspace<>''""",(owner,)).fetchall():
+            db.execute("UPDATE chat_nav SET section=?,manual=NULL WHERE owner=? AND chat=?",
+                       (ws.bucket(space),owner,chat))
+    projects = []
+    for entry in entries:
+        name = entry["name"]
+        key = ws.bucket(name)
+        item = dict(id=key,space=name,title=entry.get("title",name))
+        if entry.get("parent"):
+            item["parent"] = ws.bucket(entry["parent"])
+        if by_id.get(key,{}).get("collapsed"):
+            item["collapsed"] = True
+        projects.append(item)
+    state["projects"] = projects
+    return upgrading or bool(migrated)
+
+
+def _change(db, state, owners, op, home=None, storage=None):
+    from . import workspace as ws
     if not isinstance(op, dict) or type(op.get("version")) is not int:
         raise HTTPException(400)
     if op["version"] != state["version"]:
@@ -114,6 +168,12 @@ def _change(db, state, owners, op):
     manual = state["manual"]
     if action == "addProject":
         project = {"id": "P" + secrets.token_hex(10), "title": _name(op.get("title"))}
+        if home:
+            if len(project["title"])>200:
+                raise HTTPException(422)
+            entry = ws.create_space(db, home, ws.WorkspaceCreate(title=project["title"]))
+            project.update(id=ws.bucket(entry["name"]),space=entry["name"])
+            ws._save_order(db,home,[p["space"] for p in projects]+[entry["name"]])
         projects.append(project)
         if "id" not in op:
             return
@@ -136,15 +196,26 @@ def _change(db, state, owners, op):
             names[item]["collapsed"] = op["collapsed"]
         elif action == "renameProject":
             names[item]["title"] = _name(op.get("title"))
+            if home:
+                if len(names[item]["title"])>200:
+                    raise HTTPException(422)
+                ws.rename_space(db,home,ws.WorkspaceRename(workspace=names[item]["space"],title=names[item]["title"]))
         elif action == "moveProject":
             ids = list(names)
             _insert(ids, item, op.get("anchor"), op.get("after") is True)
+            if home:
+                if not op.get("anchor"):
+                    raise HTTPException(400)
+                ws.move_space(db,home,ws.WorkspaceMove(workspace=names[item]["space"],
+                              anchor=names[op["anchor"]]["space"],after=op.get("after") is True))
             projects[:] = [names[i] for i in ids]
         else:
             if item in manual:
                 manual.remove(item)
             dest = item
             if action == "deleteProject":
+                if home:
+                    ws.delete_space(db,home,ws.WorkspaceKey(workspace=names[item]["space"]),storage)
                 projects.remove(names[item])
                 dest = RECENT
             db.execute(
@@ -215,6 +286,7 @@ def sidebar(
     pages=None,
     focus=None,
     previous=None,
+    storage=None,
 ):
     if pages is not None and (
         not pages.isascii()
@@ -225,10 +297,9 @@ def sidebar(
         raise HTTPException(400)
     with store() as db:
         key = web_access.key("sidebar", expected or "")
-        old = db.execute(
-            "SELECT 1 FROM settings WHERE name=? AND instr(value,'\"members\"')>0",
-            (key,),
-        ).fetchone()
+        previous_state = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
+        prior = json.loads(previous_state[0]) if previous_state else {}
+        old = "members" in prior or (session.startswith("work.account-session.") and not prior.get("workspaceTree"))
         db.execute("BEGIN IMMEDIATE" if op is not None or old else "BEGIN")
         uid = web_access.owner(db, session, browser)
         if not uid or uid != expected:
@@ -252,8 +323,11 @@ def sidebar(
         legacy = "members" in state
         if legacy:
             _layout(db, state, allowed)
+        home = "@account-"+uid if member else None
+        if home and _workspace_tree(db, home, state, allowed):
+            legacy = True
         if op is not None:
-            _change(db, state, allowed, op)
+            _change(db, state, allowed, op, home, storage)
             state["version"] += 1
         if op is not None or legacy:
             db.execute(
@@ -288,7 +362,7 @@ def sidebar(
             )
         )
         stamp = hashlib.sha256(
-            json.dumps([allowed, rev, state["version"]]).encode()
+            json.dumps([allowed, rev, state["version"], state["projects"]]).encode()
         ).hexdigest()
         page = int(pages or 1)
         bookmarks = None
@@ -313,9 +387,14 @@ def sidebar(
         limit = 30 if bookmarks is not None else (30 * page if pages else -1)
         rows = []
         more = {}
-        for group in [PINNED, RECENT] + [
-            p["id"] for p in state["projects"] if not pages or not p.get("collapsed")
-        ]:
+        # A file-only folder needs no chat page. Probe the navigation index in one query.
+        folder_ids = [p["id"] for p in state["projects"] if not pages or not p.get("collapsed")]
+        if folder_ids:
+            used = {r[0] for r in db.execute("""SELECT f.value FROM json_each(?) f
+                WHERE EXISTS (SELECT 1 FROM chat_nav n WHERE n.bucket=f.value
+                AND n.owner IN (SELECT value FROM json_each(?)))""",(json.dumps(folder_ids),allowed))}
+            folder_ids = [k for k in folder_ids if k in used]
+        for group in [PINNED, RECENT] + folder_ids:
             if bookmarks is not None and group not in bookmarks:
                 continue
             mark = bookmarks[group] if bookmarks else []
@@ -380,8 +459,18 @@ def sidebar(
                 for cid, (turn, kind) in reversed(entries.items()):
                     if (row := current.get(cid)) and row["head"] == turn and row["head_status"]:
                         activity.append(dict(public(row), kind=kind, started=row["started"]))
+        # A collapsed section has no loaded rows. Check presence without fetching its history.
+        collapsed = [p["id"] for p in state["projects"] if p.get("collapsed")]
+        populated = [] if not collapsed else [r[0] for r in db.execute(
+            """SELECT f.value FROM json_each(?) f WHERE EXISTS (
+                SELECT 1 FROM chat_nav n JOIN active_chats c ON c.id=n.chat AND c.owner=n.owner
+                WHERE n.owner IN (SELECT value FROM json_each(?)) AND n.bucket=f.value
+                AND (c.title<>'' OR c.head IS NOT NULL))""",
+            (json.dumps(collapsed), allowed),
+        )]
         return dict(
             state,
+            populatedCollapsed=populated,
             chats=rows,
             activity=activity,
             append=bookmarks is not None,

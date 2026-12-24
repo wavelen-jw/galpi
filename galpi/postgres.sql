@@ -142,6 +142,7 @@ CREATE INDEX galpi_page_key ON galpi_file_keys(owner,created DESC,seq DESC);
 CREATE INDEX galpi_resume ON galpi_desk(owner,chat,touched DESC);
 CREATE INDEX galpi_title_key ON galpi_file_keys(owner,space,title,created DESC,seq DESC);
 CREATE INDEX galpi_turn_scope ON turns(owner,workspace);
+CREATE INDEX galpi_unsaved ON galpi_desk(owner,touched DESC) WHERE head IS NOT NULL;
 CREATE INDEX galpi_upload_hash ON sources(owner,hash);
 CREATE INDEX galpi_upload_name ON sources(owner,name,version DESC);
 CREATE INDEX galpi_workspace_files ON galpi_work_files(workspace,source);

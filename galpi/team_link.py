@@ -220,6 +220,11 @@ class Link:
                     "SELECT room FROM team_rooms WHERE doc=?", (doc,)
                 ).fetchone()
                 if not existing:
+                    # Reserve under the same write lock used by personal checkpoints.
+                    from . import editions, sharing
+                    link = sharing.binding(db, team)
+                    if link:
+                        editions.guard_drafts(db, link["owner"], [base])
                     row = source_row(db, doc, base)
                     db.execute(
                         "INSERT INTO team_rooms(doc,base,reservation,opened) VALUES(?,?,?,?)",

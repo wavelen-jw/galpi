@@ -1,0 +1,150 @@
+"""Recycle personal files without copying blobs, editing versions or changing any team grant."""
+import json
+import os
+from typing import Annotated
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+from . import edition_pages, editions, file_access, sharing, workspace, work_memo
+from .backend.store import dump, now, uid
+
+PREFIX = "galpi.bin."
+
+
+class Target(BaseModel):
+    source: str = ""
+    workspace: str = ""
+
+
+def prefix(owner):
+    return PREFIX + owner + "."
+
+
+def archive(db, owner, target):
+    edition_pages.member(owner)
+    space = target.workspace
+    if bool(space) == bool(target.source):
+        raise HTTPException(422)
+    folder = None
+    if space:
+        folder = next((x for x in workspace.catalog(db,owner) if x["name"] == space), None)
+        if not folder:
+            raise HTTPException(404)
+        if space in workspace._parents(db,owner).values():
+            raise HTTPException(409,"workspace_has_children")
+        if (folder.get("shared") or db.execute("""SELECT 1 FROM turns WHERE owner=? AND workspace=?
+             UNION ALL SELECT 1 FROM memories WHERE owner=? AND scope=? LIMIT 1""",
+             (owner,space,owner,space)).fetchone()):
+            raise HTTPException(409,"workspace_not_empty")
+        ids = [r[0] for r in db.execute("SELECT source FROM galpi_file_keys WHERE owner=? AND space=?",(owner,space))]
+        name = folder.get("title",space)
+    else:
+        row = db.execute("""SELECT s.name,k.space,s.version FROM sources s JOIN galpi_file_keys k ON s.id=k.source
+                            WHERE s.owner=? AND s.id=?""",(owner,target.source)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        name,space,version = row
+        name += " · v"+str(version)
+        ids = [target.source]
+    editions.guard_drafts(db,owner,ids,deleting=True)
+    token = uid()
+    key = prefix(owner)+token
+    if folder:
+        db.execute("UPDATE settings SET name=? WHERE name=?", ("galpi.trashed-note."+token,work_memo.key(owner,space)))
+        workspace.release_chats(db,owner,space)
+        parents = workspace._parents(db,owner)
+        parents.pop(space,None)
+        workspace._save_parents(db,owner,parents)
+        db.execute("DELETE FROM galpi_workspaces WHERE owner=? AND name=?",(owner,space))
+        db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?",(owner,space))
+    if ids:
+        from .backend.materials import file_version_key
+        for filename,version in db.execute("""SELECT name,max(version) FROM sources
+                WHERE owner=? AND id IN (SELECT value FROM json_each(?)) GROUP BY name""",(owner,dump(ids))).fetchall():
+            mark=file_version_key(owner,filename)
+            prev=db.execute("SELECT value FROM settings WHERE name=?",(mark,)).fetchone()
+            if not prev or int(prev[0])<version:
+                db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",(mark,str(version)))
+        file_access.revoke_many(db,owner,ids)
+        db.execute("UPDATE sources SET owner=? WHERE owner=? AND id IN (SELECT value FROM json_each(?))",
+                   (key,owner,dump(ids)))
+    days = max(1,int(os.getenv("GALPI_FILE_TRASH_DAYS","30")))
+    record = dict(id=token,name=name,space=space,folder=folder,count=len(ids),expires=now()+days*86400)
+    db.execute("INSERT INTO settings VALUES(?,?)",(key,dump(record)))
+    return record
+
+
+def restore(db,owner,token):
+    edition_pages.member(owner)
+    key = prefix(owner)+token
+    row = db.execute("SELECT value FROM settings WHERE name=?",(key,)).fetchone()
+    if not row or (item:=json.loads(row[0]))["expires"]<=now():
+        raise HTTPException(404)
+    folder, space = item["folder"],item["space"]
+    if folder:
+        title, entries = workspace.workspace_title(db,owner,item["name"])
+        if any(x["name"]==space for x in entries):
+            raise HTTPException(409,"workspace_name_exists")
+        db.execute("INSERT INTO galpi_workspaces VALUES(?,?,?)",(owner,space,title))
+        db.execute("UPDATE settings SET name=? WHERE name=?", (work_memo.key(owner,space),"galpi.trashed-note."+token))
+        if folder["discoverable"]:
+            db.execute("INSERT INTO galpi_discovery VALUES(?,?)",(owner,space))
+        if folder.get("parent") in {x["name"] for x in entries}:
+            parents=workspace._parents(db,owner)
+            parents[space]=folder["parent"]
+            workspace._save_parents(db,owner,parents)
+    elif space:
+        workspace.require_workspace(db,owner,space)
+    if sharing.lookup(db,owner,space or "") or db.execute("""SELECT 1 FROM sources s
+            LEFT JOIN galpi_editions e ON e.source=s.id JOIN galpi_shares a ON a.series=coalesce(e.series,s.id)
+            WHERE s.owner=? AND a.owner=? AND a.space=? LIMIT 1""",(key,owner,space or "")).fetchone():
+        raise HTTPException(409,"shared_history")
+    db.execute("UPDATE sources SET owner=? WHERE owner=?",(owner,key))
+    db.execute("DELETE FROM settings WHERE name=?",(key,))
+    return item
+
+
+def purge(store):
+    from .backend.objects import collect
+    with store.db() as db:
+        expired = [r[0] for r in db.execute("SELECT name,value FROM settings WHERE name LIKE ?",(PREFIX+"%",))
+                   if json.loads(r[1])["expires"]<=now()]
+    for key in expired:
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("DELETE FROM settings WHERE name=?",(key,)).rowcount:
+                continue
+            db.execute("DELETE FROM settings WHERE name=?", ("galpi.trashed-note."+key.split(".")[-1],))
+            from .backend.scan_jobs import save
+            for sid, in db.execute("SELECT id FROM sources WHERE owner=?",(key,)).fetchall():
+                save(db,sid,[],[])
+                db.execute("DELETE FROM settings WHERE name=?",("galpi.archived."+sid,))
+            db.execute("DELETE FROM blocks WHERE source IN (SELECT id FROM sources WHERE owner=?)",(key,))
+            db.execute("DELETE FROM sources WHERE owner=?",(key,))
+    if expired:
+        collect(store)
+
+
+def install(routes,store,auth):
+    @routes.post("/workspace-bin")
+    def discard(target:Target,o:Annotated[str,auth]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if target.workspace and any(getattr(r,"_scope",())[:2]==(o,target.workspace)
+                                        for r in getattr(store,"live_sources",())):
+                raise HTTPException(409,"workspace_not_empty")
+            return archive(db,o,target)
+
+    @routes.get("/workspace-bin")
+    def listing(o:Annotated[str,auth]):
+        edition_pages.member(o)
+        with store.db() as db:
+            return [item for key,raw in db.execute("SELECT name,value FROM settings WHERE name LIKE ? ORDER BY rowid DESC",
+                    (prefix(o)+"%",)) if key.startswith(prefix(o)) and (item:=json.loads(raw))["expires"]>now()]
+
+    @routes.post("/workspace-bin/{token}/restore")
+    def undo(token:str,o:Annotated[str,auth]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return restore(db,o,token)

@@ -197,3 +197,109 @@ def test_stale_device_cannot_use_earlier_working_copy_for_ai(draft):
             bridge.for_model(db, s.owner, s.chat, uid("request"), params, "", "")
         assert (exc.value.status_code, exc.value.detail) == (409, desk.CONFLICT)
         assert not db.execute("SELECT 1 FROM turns WHERE owner=?", (s.owner,)).fetchone()
+
+
+def test_save_destination_and_identical_export(draft):
+    from tests.galpi.test_onedit import fake_export
+    c,bridge,s=draft
+    s.observed.add("exportDocument")
+    m,blob,_=fake_export(c,s.sid,s.current)
+    with pytest.raises(HTTPException, match="editor_destination"):
+        bridge.persist(s.owner,dict(m,fileName="계획",destination=dict(workspace="없는 공간",shared=False)),blob)
+    result=bridge.persist(s.owner,dict(m,fileName="계획",destination=dict(workspace="",shared=False)),blob)
+    sid=result["hostVersion"]
+    assert result["version"]==1
+    s.current=dict(s.current,hostVersion=sid)
+    s.active.update(source=sid,base=sid,name=result["name"],head=None,destination=edition(s.current))
+    s.receipt=None
+    s.observed.add("exportDocument")
+    again=bridge.persist(s.owner,dict(m,binding=s.current,exportId="repeat"),blob)
+    assert again["hostVersion"]==sid and again["version"]==1
+    with c.web.db() as db:
+        assert db.execute("SELECT count(*) FROM sources WHERE owner=?",(s.owner,)).fetchone()[0]==1
+
+
+def test_chat_link_tracks_newest_but_keeps_original(draft):
+    from tests.galpi.test_onedit import fake_export
+    from tests.galpi.test_editions import files
+    c,bridge,s=draft
+    s.observed.add("exportDocument")
+    m,blob,_=fake_export(c,s.sid,s.current)
+    first=bridge.persist(s.owner,dict(m,fileName="업무계획",destination=dict(workspace="",shared=False)),blob)
+    sid=first["hostVersion"]
+    from urllib.parse import quote
+    newer=fake_export(c,s.sid,s.current,padding=1)[1]
+    def add(space):
+        r=c.post(SOLAR+"/files",headers={"x-filename":quote("업무계획.hwpx")},
+                 params={"workspace":space},content=newer)
+        r.raise_for_status()
+        return r.json()["id"]
+    second=add("")
+    other=add(c.post(LUNA+"/workspaces",json={"title":"다른 공간"}).json()["name"])
+    assert files(c)[other]["version"]==1
+    with c.web.db() as db:
+        link,=bridge.action(db,s.owner,"list",{"chat":s.chat})
+        assert link["id"]==sid and link["version"]==1
+        assert link["latest"]["id"]==second and link["latest"]["version"]==2
+    s.current=dict(s.current,hostVersion=sid)
+    s.active.update(source=sid,base=sid,name=first["name"],head=None,destination=edition(s.current))
+    s.receipt=None
+    s.observed.add("exportDocument")
+    with pytest.raises(HTTPException,match="editor_save_conflict"):
+        bridge.persist(s.owner,dict(m,binding=s.current,exportId="repeat"),blob)
+
+
+def test_repeated_checkpoint_reuses_blob_but_rotates_writer_token(draft):
+    from galpi.backend.objects import object_path
+    c,bridge,s=draft
+    blob=transport("same content")
+    s.released=s.current
+    first=put(c,meta(s,blob),blob).json()["version"]
+    path=object_path(bridge.store.objects,"drafts",digest(blob))
+    original=path.stat().st_ino
+    s.released=s.current
+    second=put(c,meta(s,blob),blob).json()["version"]
+    assert first!=second and path.stat().st_ino==original
+    path.write_bytes(b"invalid")
+    s.released=s.current
+    assert put(c,meta(s,blob),blob).is_success
+    assert path.read_bytes()==blob
+
+
+def test_document_draft_discovery_and_room_exclusion(draft,browsers):
+    from tests.galpi.test_onedit import fake_export
+    from tests.galpi.test_sharing import API
+    from galpi.team_link import Link
+    import asyncio
+    from types import SimpleNamespace
+    c,bridge,s=draft
+    folder=c.post(LUNA+"/workspaces",json={"title":"업무"}).json()["name"]
+    s.observed.add("exportDocument")
+    m,data,_=fake_export(c,s.sid,s.current)
+    result=bridge.persist(s.owner,dict(m,fileName="사업계획",destination=dict(workspace=folder,shared=False)),data)
+    sid=result["hostVersion"]
+    s.current=dict(s.current,hostVersion=sid)
+    s.active.update(source=sid,base=sid,name=result["name"],head=None,destination=edition(s.current))
+    s.receipt=None
+    team=c.post(API+"/bind",json={"source":sid}).json()["team"]
+    doc=c.get(API+"/"+team).json()["docs"][0]["id"]
+    with c.web.db() as db:
+        db.execute("UPDATE chats SET title='업무 검토' WHERE id=?",(s.chat,))
+        db.execute("INSERT INTO team_rooms(doc,base,reservation,opened,room) VALUES(?,?,?,?,?)",
+                   (doc,sid,"reserved",ms(),"live"))
+    blob=transport("private")
+    s.released=s.current
+    assert put(c,meta(s,blob),blob).json()["detail"]=="editor_live_conflict"
+    with c.web.db() as db:
+        db.execute("DELETE FROM team_rooms WHERE doc=?",(doc,))
+    version=put(c,meta(s,blob),blob).json()["version"]
+    path=LUNA+"/onedit/workspace-drafts"
+    row,=c.post(path,json={"source":sid}).json()
+    assert row["documentId"]==doc
+    assert row["version"]==version and row["workspace"]==folder and row["chat"]==s.chat
+    assert c.post(path,json={}).json()==[row]
+    other=browsers()
+    register(other,SECOND)
+    assert other.post(path,json={"source":sid}).json()==[]
+    with pytest.raises(HTTPException,match="history_draft"):
+        asyncio.run(Link.start(SimpleNamespace(store=bridge.store),team,doc,c.headers["X-Galpi-Workspace"],sid))

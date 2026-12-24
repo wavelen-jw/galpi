@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS galpi_desk(
  slot TEXT PRIMARY KEY, owner TEXT NOT NULL, chat TEXT NOT NULL, source TEXT, base TEXT, turn TEXT,
  name TEXT NOT NULL, touched INTEGER NOT NULL, head TEXT, write_id TEXT, sha TEXT, content BLOB,
  CHECK ((head IS NULL) = (content IS NULL)));
+CREATE INDEX IF NOT EXISTS galpi_unsaved ON galpi_desk(owner,touched DESC) WHERE head IS NOT NULL;
 CREATE INDEX IF NOT EXISTS draft_digest ON galpi_desk(sha);
 CREATE TRIGGER IF NOT EXISTS draft_removed AFTER DELETE ON galpi_desk WHEN old.sha IS NOT NULL BEGIN
  INSERT OR IGNORE INTO retired_objects VALUES ('drafts',old.sha); END;
@@ -40,24 +41,45 @@ def _lock(db):
         db.execute('BEGIN IMMEDIATE')
 
 
-def workspace_drafts(db, owner, *, recent=False):
+def _identities(db, rows):
+    # Resolve the same canonical editor ID used by a regular open. The slot
+    # identifies an unsaved document only until its first formal save.
+    from ..backend.store import dump
+    bases=list({r["base"] for r in rows if r["base"] and r["version"]})
+    known={}
+    if bases:
+        known={sid:doc or stored or "T"+(series or sid)[1:] for sid,series,stored,doc in db.execute("""
+            SELECT e.source,e.series,m.value,v.doc FROM galpi_editions e
+            LEFT JOIN settings m ON m.name=('galpi.editor.id.' || e.series)
+            LEFT JOIN team_versions v ON v.source=e.source
+            WHERE e.source IN (SELECT value FROM json_each(?))""",(dump(bases),))}
+    for row in rows:
+        if row["version"]:
+            row["documentId"]=known.get(row["base"]) or "T"+(row["base"] or row["slot"])[1:]
+    return rows
+
+
+def workspace_drafts(db, owner, *, recent=False, source=None):
+    """Return metadata only. Recovery still requires the original chat and exact head."""
     if not isinstance(owner, Member):
         return []
-    # No bytes or handles. Download still requires the matching session,
-    # working copy, revision and current access to the original.
-    scope = "ORDER BY d.touched DESC,d.rowid DESC LIMIT 1" if recent else (
-        "AND c.head IS NULL AND c.title='' ORDER BY d.touched DESC,d.rowid DESC"
-    )
-    # Two literal sort/filter variants; owner is bound.
+    # Keep the source-specific query indexable even for a long account history.
+    predicate = "AND d.base=:source" if source else ""
+    limit = "LIMIT 1" if recent or source else ""
     # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-    return [dict(row) for row in db.execute("""
+    rows=db.execute("""
         SELECT d.chat,d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
-               s.version AS edition FROM galpi_desk d
+               s.version AS edition,CASE WHEN d.source IS NOT NULL THEN coalesce(w.workspace,'')
+                   ELSE coalesce(t.workspace,'') END workspace
+        FROM galpi_desk d
         JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner
         LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
-        WHERE d.owner=? AND d.head IS NOT NULL
-          AND (d.source IS NULL OR s.id IS NOT NULL)
-        """ + scope, (owner,))]
+        LEFT JOIN galpi_work_files w ON w.source=s.id
+        LEFT JOIN turns t ON t.id=coalesce(d.turn,c.head) AND t.owner=d.owner
+        WHERE d.owner=:owner AND d.head IS NOT NULL AND (d.source IS NULL OR s.id IS NOT NULL)
+        """ + predicate + " ORDER BY d.touched DESC,d.rowid DESC " + limit,
+        dict(owner=owner,source=source))
+    return _identities(db,[dict(row) for row in rows])
 
 
 def list_work(db, owner, chat):
@@ -69,7 +91,7 @@ def list_work(db, owner, chat):
                JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner WHERE d.owner=? AND d.chat=?
                AND (d.head IS NOT NULL OR s.id IS NOT NULL) ORDER BY d.touched DESC,d.rowid DESC""",
                       (owner, ident(chat)))
-    return [dict(row) for i, row in enumerate(rows) if i == 0 or row['version']]
+    return _identities(db,[dict(row) for i, row in enumerate(rows) if i == 0 or row['version']])
 
 
 def _found(db, s, slot):
@@ -100,6 +122,8 @@ def attach(db, s, data):
         verify(db, s, doc)
     else:
         slot = uid('draft')
+        if not doc["base"] and s.current["documentId"].startswith("T"):
+            slot = ident(s.current["documentId"])
         if doc["source"] and doc["base"]:
             # Reopen of a formal HWPX can share the compare-and-swap slot but
             # can never adopt a pending write without reviewing its bytes.
@@ -146,6 +170,8 @@ def plan(db, s, data, doc, out):
     _base(db, s, row)
     for key in ('slot','head','source','base','name','turn'):
         doc[key]=row[key]
+    identity=_identities(db,[dict(base=row["base"],slot=row["slot"],version=row["head"])])[0]
+    doc["destination"]["documentId"]=identity["documentId"]
     if row["source"]:
         doc["destination"]["hostVersion"]=row["source"]
     doc["file"]=dict(format='hwpx', scope='edit', destination=doc['destination'],
@@ -203,7 +229,10 @@ def write(bridge, owner, data, raw):
           and value==sha(data['sha256']) and _hwpx(raw), 'editor_export',422)
     from ..backend.objects import object_path, staged
     path = object_path(bridge.store.objects, 'drafts', value)
-    with staged(path, raw) as publish, bridge.store.db() as db:
+    # A matching file can be reused. Revalidate under the writer lock so GC
+    # cannot remove it between verification and the new checkpoint reference.
+    from contextlib import nullcontext
+    with (nullcontext(None) if path.is_file() else staged(path,raw)) as publish, bridge.store.db() as db:
         _lock(db)
         s=bridge.get(db, data['sessionId'], owner)
         s.same(data['binding'])
@@ -218,7 +247,17 @@ def write(bridge, owner, data, raw):
         check(s.released == s.current, 'editor_export', 409)
         _base(db,s,doc)
         _other(db,s,doc)
-        publish()
+        personal_write(db,doc["base"])
+        if publish is not None:
+            publish()
+        else:
+            try:
+                reusable=path.read_bytes()==raw
+            except FileNotFoundError:
+                reusable=False
+            if not reusable:
+                with staged(path,raw) as repair:
+                    repair()
         new=uid("checkpoint")
         changed=db.execute("""UPDATE galpi_desk SET content=?,sha=?,head=?,write_id=?,touched=?
                    WHERE slot=? AND owner=? AND chat=? AND head IS ?""",
@@ -229,6 +268,12 @@ def write(bridge, owner, data, raw):
         doc['head']=new
         s.released=None
         return dict(version=new, sha256=value, writeId=nonce)
+
+
+def personal_write(db, base):
+    if base and db.execute("SELECT 1 FROM sqlite_master WHERE name='team_rooms'").fetchone():
+        check(not db.execute("""SELECT 1 FROM team_versions v JOIN team_rooms r ON r.doc=v.doc
+                                WHERE v.source=?""",(base,)).fetchone(),"editor_live_conflict",409)
 
 
 def _other(db,s,doc):
@@ -252,6 +297,7 @@ def saved(db, s, doc, sid, name):
     """Run within the formal source/edition transaction. Other windows cannot silently rebase."""
     if not isinstance(s.owner,Member):
         return
+    personal_write(db,doc['base'])
     _other(db,s,doc)
     if not doc.get("slot"):
         return

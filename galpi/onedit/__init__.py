@@ -101,6 +101,9 @@ class Bridge(Policy):
             return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False),
                             warm=d.get("preload") is True and d['chat'] == "")
         if name == "workspace-drafts":
+            if "source" in d:
+                exact(d, "source")
+                return checkpoints.workspace_drafts(db, owner, source=ident(d["source"]))
             if d.get("recent") is True:
                 exact(d, "recent")
                 return checkpoints.workspace_drafts(db, owner, recent=True)
@@ -109,10 +112,20 @@ class Bridge(Policy):
         if name=='resume-list':
             return checkpoints.list_work(db,owner,d["chat"])
         if name=='list':
-            return [dict(row) for row in db.execute(
+            links=[dict(row) for row in db.execute(
                 """SELECT s.id,s.version,s.name,l.turn FROM sources s JOIN galpi_file_links l
                    ON s.id=l.source JOIN active_chats c ON c.id=l.chat WHERE s.owner=? AND c.owner=?
                    AND l.chat=? ORDER BY s.created DESC,s.rowid DESC""",(owner,owner,ident(d['chat'])))]
+            from ..shared import Member
+            if isinstance(owner, Member) and links:
+                from ..edition_pages import documents
+                docs={r["id"]:r for r in documents(db,owner,[link["id"] for link in links],heads=True)}
+                for link in links:
+                    src=docs.get(link["id"])
+                    head=docs.get(src["newest"]) if src else None
+                    if head and head["id"]!=link["id"] and not head["archived"]:
+                        link["latest"]={k:head[k] for k in ("id","name","version","final")}
+            return links
         s=self.get(db,d['sessionId'],owner)
         if name == "bind-chat":
             exact(d, "sessionId chat")
@@ -221,15 +234,24 @@ class Bridge(Policy):
         raise HTTPException(404)
 
     def persist(self,owner,d,data):
+        from ..shared import Member, latest
         fields='sessionId binding exportId exportRevision sha256 byteLength'
         if isinstance(d,dict) and 'fileName' in d:
             fields += ' fileName'
+            if 'destination' in d:
+                fields += ' destination'
+                place = d["destination"]
+                check(isinstance(owner,Member) and type(place) is dict and set(place)=={"workspace","shared"}
+                      and type(place["workspace"]) is str and len(place["workspace"])<=200
+                      and type(place["shared"]) is bool, "editor_destination",422)
             if 'keepHistory' in d:
                 fields += ' keepHistory'
                 check(d['keepHistory'] is True, 'editor_filename',422)
         exact(d,fields)
         export=ident(d['exportId'])
         with self.store.db() as db:
+            if isinstance(owner,Member):
+                db.execute('BEGIN IMMEDIATE')
             s=self.get(db,d['sessionId'],owner)
             s.same(d['binding'])
             if not s.active or not s.current or 'exportDocument' not in s.observed:
@@ -252,6 +274,20 @@ class Bridge(Policy):
                       not any(c in '/\\<>:"|?*' or ord(c)<32 for c in name), 'editor_filename',422)
                 name += '.hwpx'
             blocked=bool(s.source and record(db,owner,s.source)['approved']==0)
+            # Only an unchanged, current formal edition can acknowledge a no-op export.
+            if (isinstance(owner,Member) and s.source and doc["base"]==s.source==doc["source"]
+                    and name==doc["name"] and "destination" not in d):
+                row=db.execute("SELECT hash,version,name FROM sources WHERE id=? AND owner=?",
+                               (s.source,owner)).fetchone()
+                if row and row["name"]==name and row["hash"]==d["sha256"]:
+                    validate_access(db,s)
+                    check(latest(db,owner,name,s.source)==s.source,"editor_save_conflict",409)
+                    check(digest((self.store.file_dir/row["hash"]).read_bytes())==row["hash"],
+                          "editor_save_verify",409)
+                    checkpoints.saved(db,s,doc,s.source,name)
+                    s.observed.discard("exportDocument")
+                    return self.issue_receipt(s,row,dict(exportId=export,binding=d["binding"],
+                                                       sha256=d["sha256"],newVersion=s.source))
         forked = False
         def reserve(db,sid,status):
             nonlocal forked
@@ -269,19 +305,38 @@ class Bridge(Policy):
             if keep:
                 check(isinstance(owner,Member) and doc["base"] and doc["source"]==doc["base"],
                       'editor_save_conflict',409)
-            if name!=doc['name'] and latest(db,owner,name,None) is not None:
-                # Reusing an earlier filename is safe only within this history.
-                # A separate copy must use a free name, even after a stale save.
+            # Names collide only in the destination folder. The series, not its
+            # original name, remains the optimistic lock for an existing file.
+            target=None
+            if "destination" in d:
+                check(getattr(self.store,"workspace_links",False),"editor_destination",409)
+                from ..workspace import label, require_workspace
+                from ..sharing import lookup
+                target=label(d["destination"]["workspace"])
+                try:
+                    require_workspace(db,owner,target)
+                except HTTPException:
+                    raise HTTPException(409,"editor_destination") from None
+                check(bool(target and lookup(db,owner,target))==d["destination"]["shared"],
+                      "editor_destination",409)
+                check(not doc.get("template") or target==doc["scope"],"editor_destination",409)
+            if target is not None or name!=doc["name"]:
+                from ..shared import spellings
                 from ..editions import family
-                check(keep,'editor_name_exists',409)
-                own={r["id"] for r in family(db,owner,doc["base"])}
-                check(all(row[0] in own for row in db.execute(
-                    "SELECT id FROM sources WHERE owner=? AND name=?",(owner,name))),
-                    'editor_name_exists',409)
+                own={r["id"] for r in family(db,owner,doc["base"])} if keep else set()
+                from ..workspace import linked
+                folder=target
+                if keep:
+                    folder=linked(db,doc["base"])
+                for row in db.execute("SELECT id FROM sources WHERE owner=? AND name IN (?,?,?)",
+                                      (owner,*spellings(name))):
+                    if folder is not None and linked(db,row[0])!=folder:
+                        continue
+                    check(row[0] in own,"editor_name_exists",409)
             # An explicitly named new file can rescue the losing tab. Leave
             # the other writer's checkpoint and formal edition untouched.
             independent = isinstance(owner,Member) and name!=doc['name'] and doc['base'] and not keep
-            if not independent:
+            if not independent and (doc['base'] or target is None):
                 check(latest(db,owner,doc['name'],doc['base'])==doc['base'],'editor_save_conflict',409)
             if independent and not checkpoints.current(db,s,doc):
                 forked = True
@@ -297,14 +352,24 @@ class Bridge(Policy):
                 inherit(db,owner,sid,(s.source,doc.get("turn")))
             if getattr(self.store, "workspace_links", False):
                 from ..workspace import save_scope
-                save_scope(db, s.chat, owner, s.source, sid)
+                if target is not None:
+                    from ..workspace import connect
+                    check(not doc["base"] or independent,"editor_destination",409)
+                    connect(db,sid,target)
+                elif doc["base"] and not independent:
+                    # Editing an existing document always follows its own location.
+                    from ..workspace import connect,linked
+                    original=linked(db,doc["base"])
+                    check(original is not None,"editor_save_conflict",409)
+                    connect(db,sid,original)
+                else:
+                    save_scope(db, s.chat, owner, s.source, sid)
                 if doc.get("template"):
                     from ..workspace import connect, linked
                     templates.validate(db,s,doc)
                     if not linked(db,sid):
                         connect(db,sid,doc["scope"])
             db.execute('INSERT INTO galpi_file_links VALUES(?,?,?)',(sid,s.chat,doc['turn']))
-        from ..shared import Member
         try:
             sid=ingest(self.store,owner,name,data,reserve_version=reserve,
                        defer_vectors=isinstance(owner,Member) and bool(getattr(self.store,"history_index",None)),

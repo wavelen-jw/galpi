@@ -346,9 +346,14 @@ def check_original(page, model, directory):
     btn(history,"버전 2개").click()
     entry.locator(".file-options summary").first.click()
     btn(entry,"팀 공간에 복사").first.click()
-    btn(library,"＋ 새 공유 공간").click()
-    library.get_by_label("공유 공간 이름").fill("도서관")
-    btn(library,"만들기").click()
+    # Seed a pre-existing team through the retained account API.
+    assert page.evaluate("""async () => {
+        const {workspace}=await (await fetch('/work/session')).json();
+        return (await fetch('/work/luna/api/teams',{method:'POST',
+            headers:{'Content-Type':'application/json','X-Galpi-Workspace':workspace},
+            body:JSON.stringify({title:'도서관'})})).ok;
+    }""")
+    btn(page,"공유 문서함 새로고침").click()
     prompts=[]
     def accept(dialog):
         prompts.append(dialog.message)
@@ -823,8 +828,8 @@ def run(root, browser):
         expect(p.locator(".uploads")).to_contain_text(".hwpx")
         btn(p,"제외").first.click()
         expect(btn(p,"답변 참조")).to_have_count(0)
-        btn(p,"새 섹션").click()
-        p.get_by_placeholder("섹션 이름").fill("독서회")
+        btn(p,"새 업무공간").click()
+        p.get_by_placeholder("업무공간 이름").fill("독서회")
         btn(p,"만들기").click()
         expect(btn(p,"독서회")).to_be_visible()
         row=p.locator(".thread-item[data-anchor]").filter(has_text="독서 모임").first
@@ -857,17 +862,17 @@ def run(root, browser):
         expect(btn(p,"복사")).to_have_count(0)
         expect(btn(p,"위로 이동")).to_have_count(0)
         expect(btn(p,"아래로 이동")).to_have_count(0)
-        btn(p,"섹션으로 이동").click()
+        btn(p,"업무공간으로 이동").click()
         p.locator("dialog .move-to").filter(has_text="독서회").click()
         expect(p.locator(".section-threads .chat-row")).to_contain_text("독서 모임")
         faults.add("hold_sidebar")
-        btn(p,"독서회").click()
+        btn(p,"독서회 접기").click()
         expect(p.get_by_role("navigation",name="대화 목록")).to_have_attribute("aria-busy","true")
         expect(msg).to_be_enabled()
         assert len(held_sidebar)==1
         dispatch(held_sidebar.pop())
         expect(p.locator(".section-threads")).to_have_count(0)
-        btn(p,"독서회").click()
+        btn(p,"독서회 펼치기").click()
         expect(p.locator(".section-threads .chat-row")).to_be_visible()
         print("PASS library reuse, pin, section move and fold without disabling composer; disabled future actions",flush=True)
         faults.add("drop")

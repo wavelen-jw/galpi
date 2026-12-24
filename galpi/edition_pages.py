@@ -15,6 +15,9 @@ class Page(BaseModel):
     before: list[int] | None = Field(default=None, min_length=2, max_length=2)
     counts: bool = False
     hancom: bool = False
+    oldest: bool = False
+    shared: bool = False
+    archived: bool = False
 
 
 class Selection(BaseModel):
@@ -51,10 +54,14 @@ def documents(db, owner, ids, *, heads=False, history=False):
                 position=len(group)-pos, final=bool(row["is_final"]),
                 restored=bool(row["restored_from"]), saved=bool(row["editor"]))
     if meta and db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
-        for source,team in db.execute("""SELECT d.head,d.team FROM team_docs d JOIN galpi_shares a ON a.doc=d.id
+        for source,team,reviewing in db.execute("""SELECT d.head,d.team,
+                EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head)
+                FROM team_docs d JOIN galpi_shares a ON a.doc=d.id
                 WHERE a.owner=? AND d.head IN (SELECT value FROM json_each(?))""",(owner,dump(list(meta)))):
             meta[source]["sharedTeam"]=team
-    rows = db.execute("""SELECT s.id,s.name,s.version,s.approved,s.status,s.warnings,s.created,s.rowid seq
+            if reviewing: meta[source]["reviewing"]=True
+    rows = db.execute("""SELECT s.id,s.name,s.version,s.approved,s.status,s.warnings,s.created,s.rowid seq,
+        EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || s.id) AND a.value=s.owner) archived
         FROM json_each(?) j CROSS JOIN sources s ON s.id=j.value
         WHERE s.owner=? ORDER BY s.created DESC,s.rowid DESC""",(dump(list(meta)),owner))
     return [dict(r,**meta[r["id"]],**({"approved":0,"pending":True} if r["approved"] is None else {}))
@@ -70,25 +77,33 @@ def page(db, owner, req):
     # matching historical row represents the family for a historical search.
     query = """SELECT k.source,k.created,k.seq FROM galpi_file_keys k
         LEFT JOIN galpi_editions e ON e.source=k.source WHERE k.owner=:owner"""
+    if req.archived:
+        query += " AND EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || k.source) AND a.value=k.owner)"
+    if req.shared:
+        query += " AND EXISTS (SELECT 1 FROM team_docs d JOIN galpi_shares a ON a.doc=d.id WHERE a.owner=k.owner AND d.head=k.source)"
     if req.hancom:
         query += """ AND EXISTS (SELECT 1 FROM sources f WHERE f.id=k.source AND f.owner=k.owner
                     AND (lower(f.name) LIKE '%.hwp' OR lower(f.name) LIKE '%.hwpx'))"""
     if "workspace" in req.model_fields_set:
         query += " AND k.space IS :space"
     if req.before:
-        query += " AND (k.created,k.seq)<(:at,:seq)"
+        query += " AND (k.created,k.seq)>(:at,:seq)" if req.oldest else " AND (k.created,k.seq)<(:at,:seq)"
     if matches is not None:
         query += " AND k.source IN (SELECT value FROM json_each(:match))"
     query += """ AND (k.space IS NULL OR NOT EXISTS(
         SELECT 1 FROM galpi_editions alt CROSS JOIN galpi_file_keys later ON later.source=alt.source
         WHERE alt.series=e.series AND later.owner=k.owner AND later.space=k.space
         AND (later.created,later.seq)>(k.created,k.seq)"""
+    if req.archived:
+        query += " AND EXISTS(SELECT 1 FROM settings ar WHERE ar.name=('galpi.archived.' || later.source) AND ar.value=later.owner)"
     if matches is not None and not req.latest:
         query += " AND later.source IN (SELECT value FROM json_each(:match))"
-    query += ")) ORDER BY k.created DESC,k.seq DESC LIMIT 41"
+    query += ")) ORDER BY k.created,k.seq LIMIT 41" if req.oldest else ")) ORDER BY k.created DESC,k.seq DESC LIMIT 41"
     rows = db.execute(query,params).fetchall()
     result = dict(docs=documents(db,owner,[r[0] for r in rows[:40]]),
                   before=list(rows[39][1:]) if len(rows)>40 else None)
+    if req.oldest:
+        result["docs"].reverse()
     if req.counts:
         result["counts"] = [dict(r) for r in db.execute("""SELECT k.space,
            count(DISTINCT CASE WHEN k.space IS NULL THEN k.source ELSE coalesce(e.series,k.source) END) total

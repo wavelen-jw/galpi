@@ -118,7 +118,7 @@ def verify(a, b, c, site, out):
         return
     g = enter(b)
     print("editor connected")
-    c.get_by_label("공동작업 새로고침").click()
+    c.get_by_label("공유 문서함 새로고침").click()
     h = enter(c, True)
     print("reviewer connected")
     if "--menu" in sys.argv:
@@ -631,7 +631,7 @@ def private_switch(a):
     expect(a.locator(".editor-status")).to_contain_text("임시 저장됨", timeout=12000)
     btn(a, "온편집 숨기기").click()
     btn(a, "업무공간").click()
-    btn(a.get_by_role("dialog"), "공동작업").click()
+    btn(a.get_by_role("dialog"), "공유 문서함").click()
     a.get_by_text("행정혁신팀", exact=True).first.click()
     a.protect_private = True
     with a.expect_event("dialog"):
@@ -926,7 +926,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
 
     def library():
         btn(a, "업무공간").click()
-        btn(a.get_by_role("dialog"), "공동작업").click()
+        btn(a.get_by_role("dialog"), "공유 문서함").click()
         a.get_by_text("행정혁신팀", exact=True).first.click()
 
     library()
@@ -988,7 +988,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     expect(a.get_by_text("저장본 v4", exact=False).first).to_be_visible()
     assert download(4, False) == prior
     a.screenshot(path=out / "restored.png")
-    btn(a.get_by_role("dialog"), "업무공간").click()
+    a.locator(".workspace-folder").filter(has_text="모든 파일").click()
     a.get_by_text("모든 파일", exact=True).first.click()
     a.get_by_label("파일명 또는 본문 검색", exact=True).fill("공동작성")
     hit = a.get_by_label("공유 문서 검색 결과").locator("button").first

@@ -42,10 +42,10 @@ type Session = {
   ticket: string;
 };
 type Plan = { destination: Destination; operationId: string; name: string };
-export type DeskItem = {slot:string; version:string|null; name:string; touched:number; edition:number|null; turn:string|null; source:string|null; base:string|null};
+export type DeskItem = {documentId?:string;slot:string; version:string|null; name:string; touched:number; edition:number|null; turn:string|null; source:string|null; base:string|null};
 type OpenPlan = Plan & { versionBase?:boolean; recovered?:Pick<DeskItem,"version"|"slot"|"source"|"turn">; file: OpenMetadata; expiresAt: number; template?:string };
 type Grant = { operationId: string; reviewId: string; digest: string; expiresAt: number };
-export type Link = { id: string; name: string; version: number; turn: string | null };
+export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
@@ -250,7 +250,11 @@ export class Editor {
       headers:{ ...this.auth.headers, "Content-Type":"application/octet-stream",
         "X-Onedit-Export":JSON.stringify({sessionId:this.session.sessionId,...claims}) },
     });
-    if (response.status===409) throw new DraftError("DRAFT_CONFLICT");
+    if (response.status===409) {
+      const detail=(await response.json().catch(()=>null))?.detail;
+      if(detail==="editor_live_conflict")this.draftIssue=friendly.editor_live_conflict;
+      throw new DraftError("DRAFT_CONFLICT");
+    }
     return (await checkResponse(response)).json();
   }
   private async pause() {
@@ -272,7 +276,7 @@ export class Editor {
           if (this.closed || this.paused) return;
           if (notice.kind==="stored") { this.written=notice.result.binding; this.draftIssue=""; }
           else if (notice.kind==="stopped" && !["STOPPED","WORKING_COPY_CHANGED","BASE_VERSION_CHANGED"].includes(notice.code))
-            this.draftIssue=notice.code==="DRAFT_CONFLICT" ? friendly.DRAFT_CONFLICT : "임시 저장이 중지되었습니다. 문서를 저장하거나 다운로드하세요.";
+            this.draftIssue=notice.code==="DRAFT_CONFLICT" ? this.draftIssue||friendly.DRAFT_CONFLICT : "임시 저장이 중지되었습니다. 문서를 저장하거나 다운로드하세요.";
           this.changed();
         },
       });
@@ -756,7 +760,9 @@ export class Editor {
       });
       if (plan.template!==template?.handle) throw Error("editor_template_gone");
       if ((resume?.version || undefined)!==plan.recovered?.version ||
-        (plan.recovered && plan.recovered.slot!==resume?.slot)) throw Error("editor_draft_conflict");
+        (plan.recovered && (plan.recovered.slot!==resume?.slot || plan.recovered.source!==resume?.source ||
+          (resume?.documentId && plan.destination.documentId!==resume.documentId) ||
+          (resume?.base && plan.destination.hostVersion!==resume.base)))) throw Error("editor_draft_conflict");
       const caps = this.caps!,
         format = plan.file.format;
       if (
@@ -1392,16 +1398,16 @@ export class Editor {
     await this.client.request("releaseExport", { exportId }, { binding });
     this.unusedExport = undefined;
   }
-  async save(fileName?: string, keepHistory=false): Promise<Saved> {
+  async save(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     // Do not let a background export consume the receipt for the manual save.
     await this.pause();
     try {
-      return await this.saveEdition(fileName,keepHistory);
+      return await this.saveEdition(fileName,keepHistory,destination);
     } finally {
       if (!this.pendingSave) await this.watch();
     }
   }
-  private async saveEdition(fileName?: string, keepHistory=false): Promise<Saved> {
+  private async saveEdition(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     if (this.pendingSave) return this.checkSave(this.pendingSave);
     const x = await this.export();
     const { bytes, exportId, binding, sha256, exportRevision, byteLength } = x;
@@ -1409,7 +1415,7 @@ export class Editor {
       await this.releaseExport(x);
       throw Error("editor_size");
     }
-    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName, keepHistory:keepHistory||undefined };
+    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName, destination, keepHistory:keepHistory||undefined };
     this.pendingSave = { exportId, binding, sha256, exportRevision };
     let response: Response;
     try {
@@ -1432,7 +1438,8 @@ export class Editor {
       // return even a 4xx after persistence, so keep the ticket and look it up.
       const detail = (await response.json().catch(() => null))?.detail;
       const rejected =
-        (response.status === 409 && (detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed" || detail === "editor_name_exists")) ||
+        ([409,422].includes(response.status)&&detail==="editor_destination") ||
+        (response.status === 409 && (detail === "editor_live_conflict" || detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed" || detail === "editor_name_exists")) ||
         (response.status === 413 && detail === "editor_size") ||
         (response.status === 422 && (detail === "editor_export" || detail === "editor_filename")) ||
         (response.status === 503 && detail === "editor_index_failed");

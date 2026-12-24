@@ -89,11 +89,11 @@ export function VersionHints({docs,hints,dismiss,change,disabled}:{
     return <div key={h.id} className="version-hint">
       <div><strong>같은 문서의 다른 버전인가요?</strong>
         <p>{doc.name} · {other.name}</p>
-        <small>파일명이 비슷합니다. 묶어도 원본은 모두 남습니다.</small>
+        <small>묶으면 기존 문서의 버전 기록에 추가됩니다. 원본은 모두 남습니다.</small>
       </div>
       <div className="data-actions">
         <button disabled={disabled} onClick={()=>dismiss(h)}>따로 두기</button>
-        <button disabled={disabled} onClick={()=>change(doc,"merge",[other])}>묶기</button>
+        <button disabled={disabled} onClick={()=>change(other,"merge",[doc])}>묶기</button>
       </div>
     </div>;
   })}</>;
@@ -178,4 +178,55 @@ export function DiffSummary({result}:{result:Difference}){
       <div className="diff-after"><small>{part.before?"변경 후":"추가"}</small>{changedText(part.after,part.before)}</div>
     </div>)}
   </>;
+}
+
+export function EditorHistory({source,read,locked,changed}:{
+  source:string;read:VersionActions["read"];locked:boolean;
+  changed:(rows:Doc[],restored?:Doc)=>void;
+}){
+  const [rows,setRows]=useState<Doc[]>([]);
+  const [error,setError]=useState("");
+  const [saving,setSaving]=useState(false);
+  const [compare,setCompare]=useState(false);
+  const path="/files/"+source+"/versions";
+  useEffect(()=>{
+    let active=true;
+    read(path,"GET",undefined).then(data=>{if(active)setRows(data as Doc[]);})
+      .catch(err=>{if(active)setError(err.message);});
+    return ()=>{active=false;};
+  },[path,read]);
+  async function change(row:Doc,action:"confirm"|"unconfirm"|"restore"){
+    if(saving||locked)return;
+    if(action==="restore"&&!confirm("이 내용을 새 버전으로 복원할까요? 기존 버전과 확정 표시는 유지됩니다."))return;
+    if(action==="confirm"&&rows.some(r=>r.final)&&!confirm("확정본을 이 버전으로 바꿀까요?"))return;
+    setSaving(true);
+    setError("");
+    let committed=false;
+    try{
+      const result=await read("/files/"+row.id+"/versions","POST",{action,token:row.historyToken,others:{}}) as {id:string};
+      committed=true;
+      const data=await read(path,"GET",undefined) as Doc[];
+      setRows(data);
+      changed(data,action==="restore"?data.find(d=>d.id===result.id):undefined);
+    }catch(err){
+      if(committed)setRows([]);
+      setError(committed?"변경은 저장되었습니다. 버전 기록을 다시 여세요.":(err as Error).message);
+    }finally{setSaving(false);}
+  }
+  return <div className="panel-body editor-history">
+    {error&&<p role="alert">{error}</p>}
+    {!rows.length&&!error&&<p>버전 기록을 불러오는 중…</p>}
+    {locked&&<small>편집 중인 내용을 저장한 뒤 버전을 변경할 수 있습니다.</small>}
+    {rows.length>1&&<button className="secondary" aria-expanded={compare} onClick={()=>setCompare(!compare)}>본문 비교</button>}
+    {compare&&rows.length>1&&<Comparison key={rows[0].historyToken} history={rows} read={read}/>}
+    {rows.map((row,i)=><section key={row.id}>
+      <b>v{row.version}{i===0?" · 최신본":""}{row.final?" · 확정본":""}{row.id===source?" · 열려 있음":""}</b>
+      <div>{row.name}</div>
+      <small>{row.created&&new Date(row.created*1000).toLocaleString("ko-KR")} · {row.restored?"복원":row.saved?"온편집 저장":"파일 업로드"}</small>
+      <div className="data-actions">
+        <button disabled={saving||locked} onClick={()=>void change(row,row.final?"unconfirm":"confirm")}>{row.final?"확정 해제":"확정본 지정"}</button>
+        {i>0&&<button disabled={saving||locked} onClick={()=>void change(row,"restore")}>이 버전으로 복원</button>}
+      </div>
+    </section>)}
+  </div>;
 }

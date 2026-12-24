@@ -1,3 +1,4 @@
+import {InviteCopy} from "./InviteCopy";
 import {createPortal} from "react-dom";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {OneditHostClient} from "onedit-live-sdk";
@@ -6,13 +7,42 @@ import {request,type TeamClient,type PanelTarget} from "./Teams";
 import "./coauthor.css";
 
 type Target={team:string;doc:string};
-type Created=Target & {url:string;protected:boolean};
+type Created=Target & {url:string;protected:boolean;expires:number};
+function GuestInvitation({name,url,expires,protectedLink}:{name:string;url:string;expires:number;protectedLink:boolean}){
+  const until=new Date(expires*1000).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"})+" (한국시간)";
+  return <>
+    <strong>{name}</strong>
+    <p>로그인 없이 여러 명이 함께 편집합니다. {protectedLink?"암호는 따로 전달하세요.":"링크를 받은 누구나 참여합니다."}</p>
+    <small>입장 기한 · {until}</small>
+    <InviteCopy key={url} label="공동작성 초대 링크" url={url}/>
+  </>;
+}
 // Keep the invitation in memory only, separate from editor requests and drafts.
 const invitations=new WeakMap<PanelTarget,Created>();
 const guestUrl=(result:{doc:string;token:string})=>location.origin+"/#join="+result.doc+"."+result.token;
 type Recent=Target & {name:string;number:number;space:string};
 
 export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>void;refresh:()=>void}){
+  const [upload,choose]=useState(true);
+  const [file,setFile]=useState<File>();
+  const [drag,highlight]=useState(false);
+  const picker=useRef<HTMLInputElement>(null);
+  function selectFiles(files:FileList){
+    highlight(false);
+    if(busy)return;
+    const f=files[0];
+    if(files.length!==1||!f.size||!/[.]hwpx$/i.test(f.name)||f.size>64*1024*1024){
+      setFile(undefined);rename("");
+      fail("64MB 이하의 HWPX 파일 한 개를 선택해 주세요.");return;
+    }
+    fail("");setFile(f);rename(f.name.slice(0,-5));
+  }
+  function switchSource(next:boolean){
+    if(upload===next)return;
+    choose(next);setFile(undefined);highlight(false);rename("");fail("");
+  }
+  const [title,rename]=useState("");
+
   const [rows,list]=useState<Recent[]>([]);
   const [error,fail]=useState("");
   const [busy,lock]=useState(false);
@@ -29,13 +59,15 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
     lock(true);fail("");
     try{
       if(!target && fields){
-        const saved=await request(client,"/coauthor","POST",{
+        if(upload){
+          if(!file)return;
+          fields.set("file",file);
+        }
+        const saved=await request(client,upload?"/coauthor/upload":"/coauthor","POST",upload?fields:{
           title:String(fields.get("title")).trim(),guest:protectedLink?{password:fields.get("password")}:{}
         });
-        const made={team:saved.team,doc:saved.doc,url:guestUrl(saved),protected:protectedLink};
-        remember(made);target=made;refresh();
-        try{await navigator.clipboard.writeText(made.url);}
-        catch{fail("자동 복사가 차단되었습니다. 아래 링크를 직접 복사해 주세요.");return;}
+        const made={team:saved.team,doc:saved.doc,url:guestUrl(saved),protected:protectedLink,expires:saved.expires};
+        remember(made);refresh();return;
       }
       if(!target)return;
       const {team,doc:docId}=target;
@@ -52,15 +84,57 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
   }
   return <Modal title="함께 쓰기" variant="organize coauthor" close={()=>{if(!busy)close();}}>
     <div className="panel-body">
-      {created?<><p>문서를 만들었습니다. 업무공간 → 공동작업에서 다시 열 수 있습니다.</p>
-        <input aria-label="공동작성 초대 링크" readOnly value={created.url} onFocus={e=>e.target.select()}/>
-        <button className="primary" disabled={busy} onClick={()=>void enter(created)}>문서 열기</button></>:
+      {created?<div className="invite-ready">
+        <h3>초대 링크를 만들었습니다</h3>
+        <GuestInvitation name={title.trim().replace(/\.hwpx$/i,"")+".hwpx"} url={created.url}
+          expires={created.expires} protectedLink={created.protected}/>
+        <div className="organize-actions">
+          <button className="secondary" disabled={busy} onClick={()=>void enter(created)}>문서 열기</button>
+        </div>
+      </div>:
       <form onSubmit={e=>{e.preventDefault();void enter(undefined,new FormData(e.currentTarget));}}>
-        <label>문서 제목<input name="title" data-initial-focus required maxLength={195} pattern=".*\S.*" placeholder="예시  1월 업무계획"/></label>
+        <div className="coauthor-guide" role="img" aria-label="문서를 준비하고 초대 링크를 보내 동료와 함께 편집하세요">
+          <svg viewBox="0 0 324 56" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path opacity=".35" d="M87 28h34m-5-5 5 5-5 5m82-5h34m-5-5 5 5-5 5"/>
+            <rect x="34" y="13" width="28" height="35" rx="4" fill="currentColor" opacity=".16"/>
+            <path fill="var(--canvas)" d="M43 8h18l9 9v23a3 3 0 0 1-3 3H43a3 3 0 0 1-3-3V11a3 3 0 0 1 3-3Z"/>
+            <path d="M60 9v10h9M47 26h16m-16 7h11"/>
+            <circle cx="162" cy="28" r="24" fill="currentColor" opacity=".1"/>
+            <g transform="rotate(-42 162 28)" strokeWidth="3.5">
+              <rect x="141" y="20" width="24" height="16" rx="8"/>
+              <rect x="159" y="20" width="24" height="16" rx="8" stroke="#9986ef"/>
+            </g>
+            <rect x="254" y="9" width="32" height="38" rx="4" fill="var(--canvas)"/>
+            <path d="M261 19h18m-18 7h12m-12 7h8"/>
+            <path fill="#f5a54d" stroke="#f5a54d" d="m247 21 1 16 5-5 7-1Z"/>
+            <path fill="currentColor" d="m281 30 3 16 4-6 7-2Z"/>
+          </svg>
+          <span>문서 준비</span><span>링크 공유</span><span>공동편집</span>
+        </div>
+        <fieldset disabled={busy}>
+        <div className="coauthor-source">
+          <button type="button" aria-pressed={upload} onClick={()=>switchSource(true)}>불러오기</button>
+          <button type="button" aria-pressed={!upload} onClick={()=>switchSource(false)}>새 문서</button>
+        </div>
+        {upload&&<>
+          <input ref={picker} hidden type="file" name="file" accept=".hwpx" aria-label="한글 파일 선택"
+            onChange={e=>{if(e.target.files?.length)selectFiles(e.target.files);e.target.value="";}}/>
+          <button className="coauthor-drop" type="button" data-drag={drag}
+            onClick={()=>picker.current?.click()}
+            onDragOver={e=>{e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect="copy";highlight(true);}}
+            onDragLeave={()=>highlight(false)}
+            onDrop={e=>{e.preventDefault();e.stopPropagation();selectFiles(e.dataTransfer.files);}}>
+            <Icon name={file?"file":"folder"} size={23}/>
+            <strong>{file?.name??"파일을 끌어 놓거나 클릭해 선택"}</strong>
+            <small>{file?"파일 변경 · 원본은 그대로 유지":"HWPX 한 개 · 최대 64MB"}</small>
+          </button>
+        </>}
+        {(!upload||file)&&<label>문서 제목<input name="title" value={title} onChange={e=>rename(e.target.value)} required maxLength={195} pattern=".*\S.*" placeholder="예시  1월 업무계획"/></label>}
         <label className="with-password"><input type="checkbox" checked={protectedLink} onChange={e=>protect(e.target.checked)}/>입장 암호 설정</label>
         {protectedLink&&<label>입장 암호<input type="password" name="password" required minLength={6} maxLength={64} autoComplete="new-password" placeholder="6자 이상 · 링크와 별도로 전달하세요"/></label>}
+        </fieldset>
         <p>{protectedLink?"링크와 암호를 받은 사람은":"링크를 받은 사람은 누구나"} 24시간 동안 로그인 없이 함께 편집할 수 있습니다.</p>
-        <div className="organize-actions"><button className="primary" disabled={busy}>{busy?"준비 중…":"링크 복사하고 시작"}</button></div>
+        <div className="organize-actions"><button className="primary" disabled={busy||(upload&&!file)}>{busy?"준비 중…":"초대 링크 만들기"}</button></div>
       </form>}
       {error&&<p role="alert">{error}</p>}
       {!!rows.length&&!created&&<section><b>최근 공동 문서</b>{rows.map(t=>
@@ -75,6 +149,12 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
   const [shown,show]=useState(false);
   const [password,protect]=useState(invitations.get(target)?.protected??false);
   const [url,setUrl]=useState(invitations.get(target)?.url??"");
+  const [expires,setExpires]=useState(invitations.get(target)?.expires??0);
+  useEffect(()=>{
+    if(!url)return;
+    const timer=window.setTimeout(()=>{setUrl("");invitations.delete(target);say("링크가 만료되었습니다. 새로 만들어 주세요.");},Math.max(0,expires*1000-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[url,expires,target]);
   const [busy,lock]=useState(false);
   const [note,say]=useState("");
   const path="/"+target.team+"/docs/"+target.doc.id+"/guest-link";
@@ -85,7 +165,9 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
         await request(client,path,"DELETE");invitations.delete(target);setUrl("");say("링크를 해제했습니다.");return;
       }
       const result=await request(client,path,"POST",{password:password?fields.get("password"):undefined});
-      setUrl(guestUrl(result));
+      const url=guestUrl(result);
+      invitations.set(target,{team:target.team,doc:target.doc.id,url,protected:password,expires:result.expires});
+      setExpires(result.expires);setUrl(url);
     }catch(e){say((e as Error).message);}
     finally{lock(false);}
   }
@@ -93,22 +175,18 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
     <button className="icon-btn" aria-label="공동작성 링크" title="공동작성 링크" onClick={()=>show(true)}><Icon name="people" size={17}/></button>
     {shown&&createPortal(<Modal title="공동작성 링크" variant="organize coauthor" close={()=>{if(!busy){show(false);say("");}}}>
       <div className="panel-body">
-        <b>{target.doc.name}</b>
-        <p>24시간 동안 여러 명이 로그인 없이 이름을 입력해 이 문서를 함께 편집합니다. 링크를 전달받은 누구나 참여할 수 있습니다.</p>
-        {url?<><input aria-label="공동작성 초대 링크" readOnly value={url} onFocus={e=>e.target.select()}/>
-          <p>{password?"암호는 링크와 따로 알려 주세요.":"암호 없이 입장합니다."}</p>
-          <div className="organize-actions"><button className="primary" onClick={async()=>{
-            try{await navigator.clipboard.writeText(url);say("링크를 복사했습니다.");}catch{say("링크를 선택해 복사하세요.");}
-          }}>링크 복사</button></div></>:
+        {url?<GuestInvitation name={target.doc.name} url={url} expires={expires} protectedLink={password}/>:<>
+          <b>{target.doc.name}</b>
+          <p>여러 명이 24시간 동안 로그인 없이 이 문서를 편집할 수 있습니다.</p>
           <form onSubmit={e=>{e.preventDefault();void change(new FormData(e.currentTarget));}}>
             <label>입장 방식<select value={password?"protected":"open"} onChange={e=>protect(e.target.value==="protected")}>
               <option value="open">이름만 입력</option><option value="protected">이름과 암호 입력</option>
             </select></label>
             {password&&<label>입장 암호<input name="password" type="password" autoComplete="new-password" required minLength={6} maxLength={64} placeholder="6자 이상"/></label>}
             <div className="organize-actions"><button className="primary" disabled={busy}>링크 만들기</button></div>
-          </form>}
+          </form></>}
         <p>링크를 새로 만들거나 해제하면 기존 게스트의 연결이 종료됩니다.</p>
-        <button className="danger" disabled={busy} onClick={()=>void change()}>링크 해제</button>
+        <button className="danger" disabled={busy} onClick={()=>{if(confirm("초대 링크를 해제하고 참여 중인 게스트의 연결을 종료할까요?"))void change();}}>링크 해제</button>
         {note&&<p role="status">{note}</p>}
       </div>
     </Modal>,document.body)}
@@ -139,7 +217,7 @@ export function GuestPage({code}:{code:string}){
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();void join(new FormData(e.currentTarget));}}>
       <label>이름<input name="name" autoFocus required maxLength={10} placeholder="참여자에게 표시할 이름"/></label>
       {needsPassword&&<label>입장 암호<input name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
-      <p>이름은 다른 참여자에게 보입니다. 게스트의 편집은 실시간으로 공유되며 정식 버전 저장은 회원이 합니다.</p>
+      <p>로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다.</p>
       <button className="primary" disabled={busy}>{busy?"입장 중…":"참여하기"}</button>
     </form>}
     {note?<p role="alert">{note}</p>:needsPassword===undefined&&<p>링크 확인 중…</p>}

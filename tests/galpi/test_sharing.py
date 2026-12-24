@@ -339,3 +339,51 @@ def test_quick_password_link_is_created_with_document(browsers, monkeypatch):
     link = {"doc": result["doc"], "token": result["token"]}
     assert guest.post("/work/guest", json=link).json() == {"password": True}
     assert guest.post("/work/guest", json=dict(link, name="guest")).status_code == 403
+
+
+def test_upload_coauthor_copy(browsers, monkeypatch):
+    from types import SimpleNamespace
+    from pathlib import Path
+    from galpi import teams
+
+    owner = browsers()
+    register(owner)
+    store = owner.web.work.state.store
+    monkeypatch.setattr(owner.web.work.state, "team_link", SimpleNamespace(panel=True))
+    path = API + "/coauthor/upload"
+    raw = (Path(teams.__file__).parent / "onedit" / "blank-1.8.0.hwpx").read_bytes()
+
+    def upload(name, data):
+        return owner.post(path, data={"title": "copy"}, files={"file": (name, data)})
+
+    assert upload("wrong.hwpx", b"bad").status_code == 422
+    assert upload("wrong.hwp", raw).status_code == 422
+    saved = upload("sample.hwpx", raw).json()
+    assert upload("sample.hwpx", raw).status_code == 409
+    with store.db() as db:
+        doc = teams.document(db, saved["team"], saved["doc"])
+        assert doc["name"] == "copy.hwpx"
+        assert teams.original(store, teams.source_row(db, saved["doc"], doc["head"])) == raw
+
+
+def test_personal_and_team_share_one_version_counter_after_rename(browsers):
+    from galpi.teams import save
+    from tests.galpi.test_editions import add,files
+    a,b=browsers(),browsers()
+    register(a,EMAIL)
+    register(b,SECOND)
+    first=add(a,"first.txt","initial")
+    second=add(a,"renamed.txt","changed",base=files(a)[first])
+    team=a.post(API+"/bind",json={"source":second}).json()["team"]
+    invite(a,b,API+"/"+team,"edit")
+    doc=b.get(API+"/"+team).json()["docs"][0]["id"]
+    result=save(a.web.work.state.store,b.headers["X-Galpi-Workspace"],team,
+                "renamed.txt",b"shared",doc,second)
+    third=result["source"]
+    assert files(a)[third]["version"]==3
+    with a.web.db() as db:
+        assert db.execute("SELECT number FROM team_versions WHERE source=?",(third,)).fetchone()[0]==3
+    fourth=add(a,"newname.txt","personal",base=files(a)[third])
+    assert files(a)[fourth]["version"]==4
+    assert b.get(API+"/"+team).json()["docs"][0]["head"]==fourth
+    assert b.get(API+"/"+team+"/docs/"+doc+"/"+first+"/download").status_code==404

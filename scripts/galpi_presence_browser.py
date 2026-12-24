@@ -92,7 +92,7 @@ def measure(out, user, a, b, f, g, *, ten):
         a.get_by_role("button", name="구성원", exact=False).click()
         for i in "cdefghij":
             page = user(i)
-            a.get_by_label("초대할 이메일").fill(i + "@example.org")
+            a.get_by_label("이름 또는 이메일").fill(i + "@example.org")
             btn(a, "파일에 초대").click()
             expect(
                 a.locator(".team-member").filter(has_text=i + "@example.org")

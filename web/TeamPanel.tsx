@@ -322,7 +322,8 @@ export class SharedEditor {
       const state:State & {live?:Live}=await to.request("getState",{});
       this.update(state);
       const v=state.live;
-      if(!this.ready||!v||v.sync?.parked!==0||point.version!==version||
+      if(!this.ready||!v||v.sync?.parked!==0||v.sync.reviewRequired||v.sync.recoveryPending||
+         v.documentId!==this.target.doc.id||point.version!==version||
          v.room!==point.room||v.role!==point.role||v.generation!==point.generation||
          v.edition!==point.edition||v.revision!==point.revision||v.head!==point.head||
          state.binding.documentId!==this.target.doc.id)throw stop();
@@ -340,12 +341,17 @@ export class SharedEditor {
       const a=await sender.request("getState",{handoff:{...h,binding:reverse?binding:source}}) as State & {handoff?:{token?:string}};
       if(!a.handoff?.token)throw stop();
       const b=await receiver.request("getState",{handoff:{...h,binding:reverse?source:binding,token:a.handoff.token}}) as State & {handoff?:{restored?:boolean}};
-      if(!same(binding,(await check()).binding))throw stop();
       const message=b.handoff?.restored?"읽던 위치를 이어받았습니다.":"편집 위치는 옮기지 않았습니다.";
       if(reverse)from.message=message;
       else if(!this.notice)this.notice=message;
     }else if(reverse)from.message="정식 저장본을 열었습니다. 공동 작업 위치는 옮기지 않았습니다.";
     else if(!this.notice)this.notice="최신 공동 작업본을 열었습니다. 편집 위치는 옮기지 않았습니다.";
+    guard(await from.sync());
+    // Validate the server head again after asynchronous view transfer.
+    const final=await check();
+    if(!same(final.binding,binding)||final.point.head!==point.head||final.point.revision!==point.revision||
+       final.point.edition!==point.edition||final.point.generation!==point.generation||
+       final.point.room!==point.room||final.point.role!==point.role||final.point.source!==point.source)throw stop();
     guard(await from.sync());
     if(!this.ready||this.live?.head!==point.head||this.live?.revision!==point.revision||this.live?.sync?.parked!==0)throw stop();
   }
@@ -701,7 +707,7 @@ export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry
         {(!e.live||(e.ended&&!e.backupNeeded))&&<div className="editor-placeholder">
           {!e.error&&!e.ended&&<progress aria-hidden="true"/>}
           {!e.live&&e.error&&<button className="primary" disabled={locked} onClick={retry}>다시 연결</button>}
-          {(e.ended||e.error)&&<button className="secondary" onClick={leave}>공동작업 목록으로 돌아가기</button>}</div>}
+          {(e.ended||e.error)&&<button className="secondary" onClick={leave}>공유 문서함으로 돌아가기</button>}</div>}
       </div>
     </aside>
     {e.review&&<Modal title="공동 문서 수정" close={()=>{if(!locked)void e.clear();}} variant="team-review">

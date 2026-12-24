@@ -233,6 +233,17 @@ def parsed_blocks(name, data, *, scans=None):
     return result, blocks
 
 
+def file_version_key(owner,name):
+    return "galpi.deleted.version."+digest(dump([owner,name]).encode())
+
+
+def next_file_version(db,owner,name):
+    active=db.execute("SELECT coalesce(max(version),0) FROM sources WHERE owner=? AND name=?",
+                      (owner,name)).fetchone()[0]
+    removed=db.execute("SELECT value FROM settings WHERE name=?",(file_version_key(owner,name),)).fetchone()
+    return max(active,int(removed[0]) if removed else 0)+1
+
+
 def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
            upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False,
            allow_empty_hwpx=False, reuse_workspace=None, reuse_lookup=None):
@@ -294,10 +305,8 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
         if reserve_version is not None:
             # A trusted host may reserve a revision and its chat link under this write lock.
             reserve_version(db, sid, result["status"])
-        v = db.execute(
-            "select coalesce(max(version),0)+1 from sources where owner=? and name=?",
-            (owner, name),
-        ).fetchone()[0]
+        allocate = getattr(store, "next_edition_number", None)
+        v = allocate(db,owner,sid,name) if allocate and reserve_version else next_file_version(db,owner,name)
         if reuse_workspace is not None and initial_approval == 1 and db.execute(
             "SELECT 1 FROM sources WHERE owner=? AND name=? AND hash=? AND approved=0 LIMIT 1",
             (owner,name,h),

@@ -69,7 +69,7 @@ def build(root, provider, *, skills=()):
         account=isinstance(owner, Member)
         if personal_open:
             from .onedit.checkpoints import _hwpx
-            if not account or workspace != "" or version_base:
+            if not account or workspace is None or version_base:
                 raise HTTPException(422,"history_scope")
             if name.lower().endswith(".hwpx"):
                 if not _hwpx(data):
@@ -101,7 +101,7 @@ def build(root, provider, *, skills=()):
                 if existing and personal_open:
                     from .sharing import lookup
                     latest=editions.family(db,owner,existing)[0]
-                    if latest["id"]!=existing or lookup(db,owner,"",latest["series"] or existing):
+                    if latest["id"]!=existing or lookup(db,owner,scope or "",latest["series"] or existing):
                         return None
                 if existing and name.lower().endswith((".xlsx", ".csv", ".tsv", ".zip", ".pdf", ".jpg", ".jpeg", ".webp", ".png")):
                     old = db.execute("SELECT warnings,status,approved FROM sources WHERE id=?", (existing,)).fetchone()
@@ -132,6 +132,9 @@ def build(root, provider, *, skills=()):
                         receipt["added"]=True
                     rows=target(db)
                     if personal_open:
+                        from .sharing import lookup
+                        if scope and lookup(db,owner,scope):
+                            raise HTTPException(409,"shared_history")
                         # Local open never publishes to an existing same-name history.
                         db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,sid))
                     elif rows:

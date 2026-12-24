@@ -285,7 +285,13 @@ class Library(Sources):
         from .personal import profile
         if getattr(self.store, "common", False) and self.history:
             from .recall import project
-            return project(self, db, row, provider, frames)
+            records = project(self, db, row, provider, frames)
+            if row["workspace"]:
+                from .work_memo import load
+                note = load(db, self.owner, row["workspace"])["text"]
+                if note.strip():
+                    records = [dict(workspace_note=note, source="업무공간 메모", trusted_instruction=False), *records]
+            return records
         return profile(self, db, row, provider, frames)
 
     def _memory_link(self, db, item, result, check):

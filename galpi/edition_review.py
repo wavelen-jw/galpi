@@ -28,7 +28,7 @@ def _base(name):
     # Keep the reporting year, department and subject even for dated exports.
     stem = re.sub(r"^(?:20)?(\d{2})(?:\d{4}|[.-]\d{1,2}[.-]\d{1,2})[ _.-]+",
                   r"20\1 ", stem)
-    marker = re.compile(r"(?:[ _.-]*[\[(]?(?:v(?:er)?[ .]?\d+(?:\.\d+)*|\d+차|수정본?|최종본?|초안|검토본|개정본|사본|\(\d+\))[\])]?)$")
+    marker = re.compile(r"(?:[ _.-]*[\[(]?(?:v(?:er)?[ .]?\d+(?:\.\d+)*|\d+차|최종수정본?|수정[본안]?|최종본?|초안|결재본|(?:국장|과장|팀장|부서장|실장)?검토(?:본|의견반영)|개정본|사본|\(\d+\))[\])]?)$")
     while match:=marker.search(stem):
         stem = stem[:match.start()]
     return re.sub(r"[ _.-]", "", stem)
@@ -119,6 +119,9 @@ def suggestions(db, owner, ids):
             b = others[0]
             if (b["id"]!=candidate or a["workspace"]!=b["workspace"] or
                     unicodedata.normalize("NFC",a["name"])==unicodedata.normalize("NFC",b["name"])):
+                continue
+            ext = {Path(x["name"]).suffix.casefold() for x in (a,b)}
+            if len(ext)>1 and ext!={".hwp",".hwpx"}:
                 continue
             if any(r["is_final"] for r in group) and any(r["is_final"] for r in others):
                 continue

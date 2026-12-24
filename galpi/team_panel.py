@@ -588,6 +588,9 @@ class Panel(Link):
                 ).fetchone(),
                 403,
             )
+            if m["role"] in ("owner", "edit"):
+                db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                           ("galpi.edit."+m["grant_id"]+"."+doc, str(ms())))
             db.execute(
                 "DELETE FROM team_entries WHERE expires<=? OR seat=?",
                 (now(), seat["id"]),
