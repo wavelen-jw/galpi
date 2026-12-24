@@ -12,7 +12,7 @@ import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
-import { Body, Transcript, warmMarkdown, sourceLocation } from "./messages";
+import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
@@ -136,6 +136,11 @@ function App() {
   const drafts=useRef(new Map<string,{text:string; files:string[]; correction:boolean; workspace:string}>());
   function stashDraft() {
     if (!directChat) return;
+    if (acceptedChat) {
+      // The submitted attachments belong to the running turn, not the next draft.
+      draftStore.write(acceptedChat,input);
+      return;
+    }
     const id=chat?.id ?? "";
     if (input || selected.length) drafts.current.set(id,{text:input,files:selected,correction,workspace});
     else drafts.current.delete(id);
@@ -185,6 +190,8 @@ function App() {
     [correction, C] = useState(false);
   const directChat = demo?.enabled === false && me?.direct_chat === true;
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace]);
+  const foreground=useRef<{detached:boolean;streaming:boolean}|null>(null);
+  const [streaming,setStreaming]=useState(false);
   const [acceptedChat,setAcceptedChat]=useState<string>();
   const approvedForSend = demo?.enabled || directChat || approve;
   const [navigating, NV] = useState(false);
@@ -749,6 +756,20 @@ function App() {
   },[session,!!me,me?.onedit,gate]);
   const empty = !example && !visible?.turns.length && !busy;
   const blocked = busy || navigating || signingIn || work.blocked;
+  const navigationBlocked = navigating || signingIn || work.blocked || sidebarBusy ||
+    (busy && !(directChat && acceptedChat && streaming));
+
+  function leaveStream(){
+    if(!busy)return true;
+    const turn=foreground.current;
+    if(navigationBlocked || !turn?.streaming || turn.detached)return false;
+    // Keep consuming the original stream, but only its server-side transcript owns the result.
+    turn.detached=true;
+    setStreaming(false);
+    setAcceptedChat(undefined);
+    B(false); G(""); P(""); L(""); R("");
+    return true;
+  }
   const lastTurn = chat?.turns.at(-1);
   const tasks=navigation.activity ?? [];
   const shownTask=!busy&&!navigating&&!example&&!gate&&!work.solo&&!(mobile&&(work.visible||mobileOpen))
@@ -998,6 +1019,8 @@ function App() {
     }
     stick.current = true;
     warmMarkdown();
+    const stream={detached:false,streaming:false};
+    foreground.current=stream;
     B(true);
     const sentAt=performance.now();
     let visible=false;
@@ -1054,12 +1077,23 @@ function App() {
       }
       work.accepted();
       const done = await readReply(res.body, {
-        start:turn=>{started=turn; R(turn);}, progress:G, text:value=>{
+        start:turn=>{
+          started=turn; R(turn);
+          if(directChat){
+            stream.streaming=true;
+            setStreaming(true);
+            void pollChatList().catch(()=>setListState("failed"));
+          }
+        }, progress:value=>{if(!stream.detached)G(value);}, text:value=>{
+          if(stream.detached)return;
           L(value);
           if(!visible && value){visible=true;mark("첫 출력");
             requestAnimationFrame(()=>measureOps(turnHeaders,"chat.paint",{durationMs:performance.now()-sentAt}));}
         },
       });
+      if(stream.detached)return;
+      stream.streaming=false;
+      setStreaming(false);
       if(done.commitSeconds!=null)performance.measure("대화 · 저장 및 색인 요청",{
         end:performance.now(),duration:done.commitSeconds*1000,
       });
@@ -1083,6 +1117,9 @@ function App() {
       await work.afterSend(edit,saved,proposal);
       mark("대화 갱신 완료");
     } catch (e) {
+      if(stream.detached)return;
+      stream.streaming=false;
+      setStreaming(false);
       const interrupted = e instanceof StreamInterrupted;
       E(interrupted ? directChat ? "연결이 끊겼습니다. 전송된 작업은 서버에서 계속 처리됩니다. 대화 목록에서 확인하세요."
         : "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
@@ -1112,17 +1149,22 @@ function App() {
         } catch { /* Keep the last visible conversation and the original error. */ }
       } else if (directChat) void syncList().catch(()=>setListState("failed"));
     } finally {
-      setAcceptedChat(undefined);
-      B(false);
-      if (!mobile) requestAnimationFrame(() => {
-        // The user may already be selecting the next passage while chat data refreshes.
-        if (document.activeElement?.closest(".onedit-pane")) return;
-        inputEl.current?.focus({preventScroll:true});
-      });
-      G("");
-      P("");
-      L("");
-      R("");
+      if(stream.detached) {
+        void pollChatList().catch(()=>setListState("failed"));
+      } else {
+        foreground.current=null;
+        setAcceptedChat(undefined);
+        B(false);
+        if (!mobile) requestAnimationFrame(() => {
+          // The user may already be selecting the next passage while chat data refreshes.
+          if (document.activeElement?.closest(".onedit-pane") || window.getSelection()?.isCollapsed===false) return;
+          inputEl.current?.focus({preventScroll:true});
+        });
+        G("");
+        P("");
+        L("");
+        R("");
+      }
     }
   }
   async function repeatQuestion(t: Turn, regen: boolean) {
@@ -1326,7 +1368,8 @@ function App() {
   }
   async function startChat(project?:{id:string;title:string}) {
     if(!await work.departure())return;
-    if (chat) stashDraft();
+    if (!leaveStream())return;
+    if (chat || acceptedChat) stashDraft();
     const draft=chat && !project ? drafts.current.get("") : undefined;
     setWelcomeIndex(index=>(index+1)%welcomeMessages.length);
     setMobileOpen(false);
@@ -1359,8 +1402,8 @@ function App() {
   async function openChat(row:Chat){
     if(searchOpen) requestComposerFocus(true);
     Q("");setSearchOpen(false);setMobileOpen(false);
-    if(row.id===chat?.id) showExample(null);
-    else if(await work.departure()){
+    if(row.id===(acceptedChat ?? chat?.id)) showExample(null);
+    else if(await work.departure() && leaveStream()){
       stashDraft();
       void navigate(()=>load(row.id,row.storage));
     }
@@ -1426,7 +1469,7 @@ function App() {
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar
       startDocument={work.enabled?()=>void work.openWorkspace("blank"):undefined} joint={!!teams?.openPanel}
-      demo={demo} me={me} list={list} visible={visible?.id} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
+      demo={demo} me={me} list={list} visible={acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
       navigation={navigation} more={moreChats} listState={listState} reload={fetchList}
       change={change=>void changeSidebar(change)} remove={removeChat}
@@ -1445,7 +1488,7 @@ function App() {
       aria-hidden={mobile && sidebar ? true : undefined}>
       <header className="topbar">
         {reader ? <button className="to-summary" onClick={()=>showExample(null)}>← {example?.kind==="reference"?"정답지 대화":"답변 비교"}</button> : (!sidebar || mobile) && toggleList}
-        {!reader && !sidebar && !empty && <button className="icon-btn quick-new" title="새 대화" aria-label="새 대화" disabled={blocked} onClick={()=>startChat()}><Icon name="compose"/></button>}
+        {!reader && !sidebar && !empty && <button className="icon-btn quick-new" title="새 대화" aria-label="새 대화" disabled={navigationBlocked} onClick={()=>startChat()}><Icon name="compose"/></button>}
         <div className="page-title">
           <span title={example ? exampleTitle(example) : visible?.title}>{example ? exampleTitle(example) : empty ? navigation.projects.find(f=>f.id===newProject)?.title ?? (mobile ? SERVICE_NAME : sidebar ? "새 대화" : SERVICE_SHORT_NAME) : visible?.title || "새 대화"}</span>
           {demo.enabled && empty && <small className="preview-tag">체험판</small>}
@@ -1512,7 +1555,7 @@ function App() {
                 else void act(()=>repeatQuestion(t,regen));
               }}/>}
             {busy && (!rid || chat?.head !== rid) && <article>
-              <div className="from-user"><p className="question">{pending}</p></div>
+              <div className="from-user"><Question text={pending}/></div>
               <div className="author"><Brand size={22}/>{SERVICE_SHORT_NAME}
                 <Progress step={live && progress==="답변 작성 중" ? "답변 수신 중" : progress}/>
                 {directChat && !acceptedChat && !rid && <small>접수 확인 전입니다. 접수 후 중지할 수 있습니다.</small>}
@@ -1706,12 +1749,12 @@ function App() {
         <label className="search-field"><Icon name="search"/>
           <input data-initial-focus id="chat-search" type="search" value={query} onChange={e=>Q(e.target.value.trimStart())}
             aria-label="대화 검색" placeholder="제목이나 대화 내용 검색" autoComplete="off"
-            onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();Q("");setSearchOpen(false);requestComposerFocus(true);return;}if(e.key==="Enter"&&!e.nativeEvent.isComposing&&found?.length&&!blocked)openChat(found[0]);}}/>
+            onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();Q("");setSearchOpen(false);requestComposerFocus(true);return;}if(e.key==="Enter"&&!e.nativeEvent.isComposing&&found?.length&&!navigationBlocked)openChat(found[0]);}}/>
         </label>
         {query && searchFailed ? <p role="alert">대화를 검색하지 못했습니다. 연결 상태를 확인하세요. <button onClick={()=>retrySearch(n=>n+1)}>다시 검색</button></p>
           : <p role="status">{query?found?found.length?"검색 결과 "+found.length+"건":"일치하는 대화가 없습니다.":"검색 중…":"최근 대화"}</p>}
         {(query?found??[]:[...list].sort((a,b)=>(b.updated??0)-(a.updated??0))).map(c=>
-          <button key={c.id} disabled={blocked} className="chat-row" onClick={()=>openChat(c)}>
+          <button key={c.id} disabled={navigationBlocked} className="chat-row" onClick={()=>openChat(c)}>
             <Icon name="chat" size={17}/><span>{c.title}</span>
             {c.updated && <small>{new Date(c.updated*1000).toLocaleString("ko-KR")}</small>}
           </button>)}

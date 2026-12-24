@@ -74,7 +74,7 @@ export type Change =
   | {action:"moveProject"; id:string; anchor:string; after:boolean}
   | {action:"move"; id:string; to:string; anchor?:string; after?:boolean};
 type Props = {
-  demo: Demo; me: Me | null; list: Chat[]; visible?: string; blocked: boolean; listBusy:boolean; listError:string;
+  demo: Demo; me: Me | null; list: Chat[]; visible?: string; blocked: boolean; navigationBlocked:boolean; listBusy:boolean; listError:string;
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
@@ -263,7 +263,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     const item={id:c.id,project:false};
     const project=c.pinned && projects.find(f=>f.id===c.project);
     return <div key={c.id} className="thread-item" data-anchor={c.id} data-group={group(c)} {...dnd.row(item)}>
-      <button className="chat-row" disabled={p.blocked} aria-current={c.id===p.visible?"page":undefined}
+      <button className="chat-row" disabled={p.navigationBlocked} aria-current={c.id===p.visible?"page":undefined}
         title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
         {!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
         {c.head_status === "running" && <small>작성 중</small>}
@@ -295,7 +295,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       </div>
       {!f.collapsed && <div className="section-threads" data-group={f.id}>
         {children.map(row)}{nextPage(f.id)}
-        {!children.length && <button className="thread-hint" disabled={p.blocked} onClick={()=>p.start(f)}>
+        {!children.length && <button className="thread-hint" disabled={p.navigationBlocked} onClick={()=>p.start(f)}>
           <Icon name="plus" size={14}/>새 대화 시작</button>}
       </div>}
     </div>;
@@ -352,12 +352,12 @@ const SidebarView = memo(function SidebarView(p: Props) {
     else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0]?.focus();}
   }}>
     <header className="side-head">
-      <button type="button" className="wordmark" title="초기 화면" disabled={p.blocked} onClick={()=>p.start()}><Brand size={27}/>{SERVICE_NAME}</button>
+      <button type="button" className="wordmark" title="초기 화면" disabled={p.navigationBlocked} onClick={()=>p.start()}><Brand size={27}/>{SERVICE_NAME}</button>
       <button className="icon-btn" aria-label="대화 목록 닫기" title="대화 목록 닫기" onClick={p.close}>
         <Icon name={p.mobile?"cross":"panel"}/></button>
     </header>
     <div className="side-actions">
-      <button className="new-chat side-item" disabled={p.blocked} onClick={()=>p.start()} aria-label="새 대화">
+      <button className="new-chat side-item" disabled={p.navigationBlocked} onClick={()=>p.start()} aria-label="새 대화">
         <Icon name="compose" size={18}/>새 대화</button>
       <button className="icon-btn search-trigger" title={"대화 검색 ("+shortcut+" K)"} aria-label="대화 검색" onClick={p.search}>
         <Icon name="search" size={19}/></button>

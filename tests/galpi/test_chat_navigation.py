@@ -1,0 +1,134 @@
+"""Set GALPI_TEST_WEB_DIST to the built web directory to exercise Chrome navigation."""
+
+import os
+import pytest
+from pathlib import Path
+from tests.galpi.test_accounts import browsers, site, HOST, EMAIL
+from tests.galpi.test_email_login import enable
+
+import shutil
+
+
+@pytest.mark.skipif(
+    not os.getenv("GALPI_TEST_WEB_DIST"), reason="requires built frontend and Chrome"
+)
+def test_chat_navigation_and_copy(browsers, site):
+    from playwright.sync_api import sync_playwright, expect
+
+    c = browsers()
+    m = enable(c)
+    shutil.copytree(Path(os.environ["GALPI_TEST_WEB_DIST"]), "dist", dirs_exist_ok=True)
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
+        t = b.new_page(permissions=["clipboard-read", "clipboard-write"])
+        t.set_default_timeout(6000)
+        t.on("pageerror", lambda x: print(str(x)[:200]))
+
+        def serve(route):
+            q = route.request
+            if not q.url.startswith(HOST + "/"):
+                return route.abort()
+            h = {
+                k: v
+                for k, v in q.headers.items()
+                if k in ("x-galpi-workspace", "content-type")
+            }
+            r = c.request(
+                q.method,
+                q.url,
+                headers=h,
+                content=q.post_data_buffer,
+                follow_redirects=False,
+            )
+            route.fulfill(
+                status=r.status_code,
+                headers={
+                    **(
+                        {"x-galpi-chat": r.headers["x-galpi-chat"]}
+                        if "x-galpi-chat" in r.headers
+                        else {}
+                    ),
+                    "content-security-policy": r.headers.get(
+                        "content-security-policy", ""
+                    ),
+                    "content-type": r.headers.get(
+                        "content-type", "application/octet-stream"
+                    ),
+                },
+                body=r.content,
+            )
+
+        t.route("**/*", serve)
+        try:
+            t.goto(HOST + "/#login")
+            t.locator("input[type=email]").fill(EMAIL)
+            t.locator("input[name=remember]").check()
+            t.get_by_text("인증번호 받기", exact=True).click()
+            t.locator("input[name=otp]").fill(m.sent[EMAIL])
+            t.get_by_text("계속하기", exact=True).click()
+            t.locator("input[name=name]").fill("시험회원")
+            t.locator("input[name=code]").fill(c.invite)
+            t.get_by_text("가입하기", exact=True).click()
+            msg = t.locator("textarea").first
+            msg.wait_for()
+            for model in site.models:
+                model.replies = ["첫 답변", "둘째 답변", "셋째 답변"]
+            # Hold the response after the start frame to control the order of completion.
+            t.evaluate("""() => {
+              const f=window.fetch;
+              window.fetch=async (...args)=>{
+                const res=await f(...args);
+                if(!String(args[0]).endsWith('/send'))return res;
+                const txt=await res.text(),i=txt.indexOf('\\n\\n')+2;
+                const e=new TextEncoder();
+                return new Response(new ReadableStream({start(c){
+                  c.enqueue(e.encode(txt.slice(0,i)));
+                  window.finish=()=>{c.enqueue(e.encode(txt.slice(i)));c.close()}
+                }}),{headers:res.headers});
+              }
+            }""")
+
+            def ask(q):
+                msg.fill(q)
+                t.get_by_role("button", name="전송", exact=True).click()
+                expect(t.get_by_role("button", name="중지", exact=True)).to_be_enabled()
+                expect(t.locator(".new-chat")).to_be_enabled()
+
+            def drag():
+                el = t.locator(".question").last
+                box = el.bounding_box()
+                x, y = box["x"], box["y"] + box["height"] / 2
+                t.mouse.move(x + 18, y)
+                t.mouse.down()
+                t.mouse.move(x + box["width"] - 18, y, steps=15)
+                t.mouse.up()
+                assert (
+                    t.evaluate("getSelection().toString()").strip() == el.inner_text()
+                )
+                t.keyboard.press("Control+c")
+                assert (
+                    t.evaluate("navigator.clipboard.readText()").strip()
+                    == el.inner_text()
+                )
+                t.locator(".copy-question").last.click()
+                assert t.evaluate("navigator.clipboard.readText()") == el.inner_text()
+
+            ask("첫번째 질문입니다")
+            drag()
+            msg.fill("다음 초안")
+            t.locator(".new-chat").click()
+            expect(msg).to_have_value("")
+            msg.fill("새로운 입력")
+            t.evaluate("finish()")
+            t.wait_for_timeout(250)
+            expect(msg).to_have_value("새로운 입력")
+            ask("두번째 질문입니다")
+            t.locator(".chat-row").filter(has_text="첫번째").first.click()
+            expect(msg).to_have_value("다음 초안")
+            t.evaluate("finish()")
+            expect(t.locator("article .markdown").last).to_have_text("첫 답변")
+            drag()
+            t.locator(".chat-row").filter(has_text="두번째").first.click()
+            expect(t.locator("article .markdown").last).to_have_text("둘째 답변")
+        finally:
+            b.close()

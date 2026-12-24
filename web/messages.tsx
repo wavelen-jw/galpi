@@ -123,7 +123,7 @@ function Message(p: Props) {
     <article id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
         {p.readOnly && <small>{p.index + 1}번째 질문</small>}
-        <p className="question" dir="auto">{t.question}</p>
+        <Question text={t.question}/>
         {p.archiveFiles && t.archive_files?.map(file => (
           <div className="archive-attachment" key={file.id}>
             <a className="document" href={"/api/demo/archive/files/" + encodeURIComponent(file.id)}
@@ -198,4 +198,24 @@ function Message(p: Props) {
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
     </article>
   );
+}
+
+export function Question({text}:{text:string}){
+  const [result,setResult]=useState("");
+  useEffect(()=>{
+    if(!result)return;
+    const timer=setTimeout(()=>setResult(""),1800);
+    return ()=>clearTimeout(timer);
+  },[result]);
+  async function copy(){
+    try{await navigator.clipboard.writeText(text);setResult("복사됨");}
+    catch{setResult("직접 선택해 복사하세요");}
+  }
+  return <>
+    <p className="question" dir="auto">{text}</p>
+    <button type="button" className="copy-question icon-btn" aria-label="질문 복사" title="질문 복사" onClick={copy}>
+      <Icon name={result==="복사됨"?"check":"copy"} size={16}/>
+    </button>
+    {result&&<small className="question-status" role="status">{result}</small>}
+  </>;
 }
