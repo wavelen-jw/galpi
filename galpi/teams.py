@@ -57,6 +57,16 @@ class Invitation(BaseModel):
     role: Literal["edit", "view"] = "edit"
 
 
+class GuestLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str | None = Field(default=None, min_length=6, max_length=64)
+
+
+class QuickDocument(Title):
+    invitation: Invitation | None = None
+    guest: GuestLink | None = None
+
+
 class ShareRequest(sharing.Bind):
     invitation: Invitation | None = None
     linkRole: Literal["edit", "view"] | None = None
@@ -559,6 +569,84 @@ def install(app, routes):
                 items.append(item)
             return dict(items=items, more=len(rows)>12)
 
+    def blank_file(change):
+        stem = change.title
+        if stem.lower().endswith(".hwpx"):
+            stem = stem[:-5].strip()
+        require(
+            stem.strip(". ")
+            and not any(ord(ch) < 32 or ch in '<>:"/\\|?*' for ch in stem),
+            422,
+        )
+        # Exact empty useBlank() export from 1.8.0 and 2.0.0. Do not copy a
+        # user's open frame, drafts, or other versions into the shared space.
+        data = (Path(__file__).parent / "onedit" / "blank-1.8.0.hwpx").read_bytes()
+        require(
+            digest(data)
+            == "2ef577f1c10c0148af1cc9517d0aa72edfcdfe52011b7e499d086782a7ed5027",
+            503,
+        )
+        return stem + ".hwpx", data
+
+    @routes.get("/teams/coauthor")
+    def recent(user: Annotated[str, user_auth]):
+        with store.db() as db:
+            return [dict(r) for r in db.execute(
+                """SELECT d.team,d.id AS doc,d.name,v.number,t.title AS space
+                   FROM team_members m JOIN teams t ON t.id=m.team
+                   JOIN team_docs d ON d.team=t.id JOIN sources s ON s.id=d.head
+                   JOIN team_versions v ON v.source=d.head
+                   WHERE m.account=? AND m.joined=1 AND m.role IN ('owner','edit')
+                   AND lower(d.name) LIKE '%.hwpx'
+                   ORDER BY s.created DESC,d.rowid DESC LIMIT 5""", (user,))]
+
+    @routes.post("/teams/coauthor")
+    def quick(user: Annotated[str, user_auth], change: QuickDocument):
+        require(getattr(getattr(app.state, "team_link", None), "panel", None), 503)
+        from . import guest_edit
+        name, data = blank_file(change)
+        verifier = guest_edit.password_hash(change.guest.password) if change.guest else None
+        owner = "@account-" + user
+        result = {}
+
+        def reserve(db, sid, status):
+            # A new personal series with file-only sharing, never an existing namesake.
+            if db.execute("SELECT 1 FROM sources WHERE owner=? AND name=? LIMIT 1", (owner,name)).fetchone():
+                raise HTTPException(409, "filename_taken")
+            db.execute("INSERT INTO galpi_editions VALUES(?,?,?)", (sid,sid,""))
+            team = sharing.attach(db, owner, dict(workspace="",series=sid,id=sid,name=name,version=1))
+            if change.invitation:
+                add_member(db, team, user, change.invitation)
+            result.update(team=team,doc=sharing.binding(db,team)["doc"])
+            if change.guest:
+                result.update(guest_edit.issue(db, team, result["doc"], user, verifier))
+
+        try:
+            ingest(store, owner, name, data, reserve_version=reserve, defer_vectors=True, allow_empty_hwpx=True)
+        except ValueError as exc:
+            raise HTTPException(422, "team_file") from exc
+        return result
+
+    @routes.post("/teams/{team}/docs/{doc}/guest-link")
+    def guest_link(team: str, doc: str, user: Annotated[str, user_auth], change: GuestLink):
+        from . import guest_edit
+        require(getattr(getattr(app.state, "team_link", None), "panel", None), 503)
+        with store.db() as db:
+            member(db, team, user, ("owner",))
+        verifier = guest_edit.password_hash(change.password)
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return guest_edit.issue(db, team, doc, user, verifier)
+
+    @routes.delete("/teams/{team}/docs/{doc}/guest-link")
+    def revoke_guest(team: str, doc: str, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner",))
+            document(db, team, doc)
+            db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest."+doc,))
+        return {}
+
     @routes.get("/teams/{team}")
     def library(
         team: str,
@@ -649,23 +737,9 @@ def install(app, routes):
     def blank(team: str, user: Annotated[str, user_auth], change: Title):
         with store.db() as db:
             member(db, team, user, ("owner", "edit"))
-        stem = change.title
-        if stem.lower().endswith(".hwpx"):
-            stem = stem[:-5].strip()
-        require(
-            stem.strip(". ")
-            and not any(ord(ch) < 32 or ch in '<>:"/\\|?*' for ch in stem),
-            422,
-        )
-        # Exact empty useBlank() export from 1.8.0 and 2.0.0. Do not copy a
-        # user's open frame, drafts, or other versions into the shared space.
-        data = (Path(__file__).parent / "onedit" / "blank-1.8.0.hwpx").read_bytes()
-        require(
-            digest(data)
-            == "2ef577f1c10c0148af1cc9517d0aa72edfcdfe52011b7e499d086782a7ed5027",
-            503,
-        )
-        return save(store, user, team, stem + ".hwpx", data)
+        name, data = blank_file(change)
+        return save(store, user, team, name, data)
+
 
     @routes.post("/teams/{team}/upload")
     async def upload(

@@ -26,6 +26,7 @@ import "./navigation.css";
 
 import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
 import { FileLibrary, fileStatus, AttachmentFormats, attachmentNotice, sameFiles } from "./FileLibrary";
+import {Coauthor,GuestPage} from "./Coauthor";
 import {teamLocation,useInvitationCount} from "./Teams";
 import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
 type TrashChat=Chat & {deleted:number;expires:number};
@@ -83,13 +84,17 @@ function saveBlob(blob: Blob, name: string) {
 }
 const weeklyRequest="첨부한 부서별 제출본 전체를 바탕으로 주간업무보고 첫 쪽에 들어갈 요약을 한 쪽으로 작성해 줘.";
 
-function Progress({step}:{step:string}) {
-  const [seconds, tick] = useState(0);
+type ChatStream = {
+  detached:boolean; streaming:boolean; chatId?:string;
+  question:string; answer:string; step:string; startedAt:number;
+};
+
+function Progress({step,start}:{step:string;start:number}) {
+  const [seconds, tick] = useState(()=>Math.floor((performance.now()-start)/1000));
   useEffect(()=>{
-    const start=performance.now();
     const clock=setInterval(()=>tick(Math.floor((performance.now()-start)/1000)),1000);
     return ()=>clearInterval(clock);
-  },[]);
+  },[start]);
   return <span className="progress"><span role="status">{step}</span>
     {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}</span>;
 }
@@ -190,12 +195,15 @@ function App() {
     [correction, C] = useState(false);
   const directChat = demo?.enabled === false && me?.direct_chat === true;
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace]);
-  const foreground=useRef<{detached:boolean;streaming:boolean}|null>(null);
+  const streams=useMemo(()=>new Map<string,ChatStream>(),[demo?.workspace,token]);
+  const foreground=useRef<ChatStream|null>(null);
+  const [startedAt,setStartedAt]=useState(0);
   const [streaming,setStreaming]=useState(false);
   const [acceptedChat,setAcceptedChat]=useState<string>();
   const approvedForSend = demo?.enabled || directChat || approve;
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
+  const [coauthor,showCoauthor]=useState(false);
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
@@ -472,6 +480,17 @@ function App() {
     if (hosted) choose(info(got.turns.at(-1)?.model)?.id ?? home);
     const prior=directChat && !expected && id!==chat?.id ? drafts.current.get(id) : undefined;
     if (prior) drafts.current.delete(id);
+    // Rejoin only the exact running turn confirmed by the account's transcript.
+    const head=got.turns.at(-1);
+    const active=!expected && head?.status==="running" && head.id===got.head ? streams.get(head.id) : undefined;
+    if(active?.detached && active.streaming && active.chatId===got.id && head){
+      active.detached=false;
+      foreground.current=active;
+      stick.current=true;
+      B(true); setStreaming(true); setAcceptedChat(got.id);
+      setStartedAt(active.startedAt);
+      P(active.question); R(head.id); G(active.step); L(active.answer);
+    }
     setChat(got);
     showExample(null);
     setMobileOpen(false);
@@ -763,14 +782,18 @@ function App() {
     if(!busy)return true;
     const turn=foreground.current;
     if(navigationBlocked || !turn?.streaming || turn.detached)return false;
-    // Keep consuming the original stream, but only its server-side transcript owns the result.
+    // Keep consuming this stream without writing into the next chat.
     turn.detached=true;
+    foreground.current=null;
     setStreaming(false);
     setAcceptedChat(undefined);
     B(false); G(""); P(""); L(""); R("");
     return true;
   }
   const lastTurn = chat?.turns.at(-1);
+  const joined=busy && !!rid && lastTurn?.id===rid && lastTurn.status==="running";
+  const savedTurns=useMemo(()=>joined ? visible?.turns.slice(0,-1) : visible?.turns,[joined,visible?.turns]);
+  const finishEditor=useAction(work.afterSend);
   const tasks=navigation.activity ?? [];
   const shownTask=!busy&&!navigating&&!example&&!gate&&!work.solo&&!(mobile&&(work.visible||mobileOpen))
     &&lastTurn&&lastTurn.status!=="running" ? tasks.find(t=>t.head===lastTurn.id&&t.head_status===lastTurn.status) : undefined;
@@ -1019,10 +1042,11 @@ function App() {
     }
     stick.current = true;
     warmMarkdown();
-    const stream={detached:false,streaming:false};
+    const sentAt=performance.now();
+    const stream:ChatStream={detached:false,streaming:false,question:text,answer:"",step:"질문 전송 중",startedAt:sentAt};
+    setStartedAt(sentAt);
     foreground.current=stream;
     B(true);
-    const sentAt=performance.now();
     let visible=false;
     const mark=(label:string)=>requestAnimationFrame(()=>performance.measure("대화 · "+label,{start:sentAt}));
     let started: string | undefined;
@@ -1080,13 +1104,19 @@ function App() {
         start:turn=>{
           started=turn; R(turn);
           if(directChat){
+            stream.chatId=id;
+            streams.set(turn,stream);
             stream.streaming=true;
             setStreaming(true);
             void pollChatList().catch(()=>setListState("failed"));
           }
-        }, progress:value=>{if(!stream.detached)G(value);}, text:value=>{
+        }, progress:value=>{
+          stream.step=value;
+          if(!stream.detached)G(value);
+        }, text:value=>{
+          stream.answer=typeof value==="function" ? value(stream.answer) : value;
           if(stream.detached)return;
-          L(value);
+          L(stream.answer);
           if(!visible && value){visible=true;mark("첫 출력");
             requestAnimationFrame(()=>measureOps(turnHeaders,"chat.paint",{durationMs:performance.now()-sentAt}));}
         },
@@ -1114,7 +1144,7 @@ function App() {
       })]);
       // Never preview a different device's answer against this editor selection.
       const saved = latest.turns.find(t=>t.id===started);
-      await work.afterSend(edit,saved,proposal);
+      await finishEditor(edit,saved,proposal);
       mark("대화 갱신 완료");
     } catch (e) {
       if(stream.detached)return;
@@ -1149,6 +1179,7 @@ function App() {
         } catch { /* Keep the last visible conversation and the original error. */ }
       } else if (directChat) void syncList().catch(()=>setListState("failed"));
     } finally {
+      if(started && streams.get(started)===stream)streams.delete(started);
       if(stream.detached) {
         void pollChatList().catch(()=>setListState("failed"));
       } else {
@@ -1468,7 +1499,7 @@ function App() {
   return <div className={demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar
-      startDocument={work.enabled?()=>void work.openWorkspace("blank"):undefined} joint={!!teams?.openPanel}
+      coauthor={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}
       demo={demo} me={me} list={list} visible={acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
       navigation={navigation} more={moreChats} listState={listState} reload={fetchList}
@@ -1529,7 +1560,7 @@ function App() {
                   <Icon name="file" size={16}/>{doc.name} · 원문 보기
                 </button>)}
             </div>}
-            {visible && <Transcript turns={visible.turns} files={filesById}
+            {savedTurns && <Transcript turns={savedTurns} files={filesById}
               label={label}
               readOnly={!!example} archiveFiles={example?.kind==="reference"}
               copied={copied} blocked={blocked || !!backgroundTurn} web={web}
@@ -1554,10 +1585,10 @@ function App() {
                   work.editor?.pin || work.stale ? "입력창의 선택 영역을 해제한 뒤 다시 시도하세요." : "입력창의 문서 연결을 해제한 뒤 다시 시도하세요.");
                 else void act(()=>repeatQuestion(t,regen));
               }}/>}
-            {busy && (!rid || chat?.head !== rid) && <article>
+            {busy && (joined || !rid || chat?.head !== rid) && <article>
               <div className="from-user"><Question text={pending}/></div>
               <div className="author"><Brand size={22}/>{SERVICE_SHORT_NAME}
-                <Progress step={live && progress==="답변 작성 중" ? "답변 수신 중" : progress}/>
+                <Progress start={startedAt} step={live && progress==="답변 작성 중" ? "답변 수신 중" : progress}/>
                 {directChat && !acceptedChat && !rid && <small>접수 확인 전입니다. 접수 후 중지할 수 있습니다.</small>}
               </div>
               <Body text={live}/>
@@ -1771,12 +1802,16 @@ function App() {
         </div>)}
       </div>
     </Modal>}
-    {settings && me && !demo.enabled && <Modal key={settings==="library"&&inTeam?"team":settings} title={settings==="library"?(inTeam?"공동작업":"업무공간"):"개인화"}
+    {coauthor && teams?.openPanel && <Coauthor client={teams} close={()=>showCoauthor(false)}
+      refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFiles().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
+    {settings && me && !demo.enabled && <Modal key={settings} title={settings==="library"?"업무공간":"개인화"}
       navigation={settings==="library" && teams && <div className="library-heading">
-        <strong>{inTeam?"공동작업":"업무공간"}</strong>
-        <button className="team-link" onClick={()=>switchLibrary(!inTeam)}>
-          <Icon name={inTeam?"folder":"people"} size={16}/>{inTeam?"업무공간":"공동작업"}
-          {!inTeam&&invitations.count>0&&<small>{invitations.count}</small>}</button>
+        <strong>업무공간</strong>
+        <div role="group" aria-label="업무공간 보기">
+          <button aria-pressed={!inTeam} onClick={()=>inTeam&&switchLibrary(false)}>내 파일</button>
+          <button aria-label="공동작업" aria-pressed={inTeam} onClick={()=>!inTeam&&switchLibrary(true)}>
+            공동작업{invitations.count>0&&<small>{invitations.count}</small>}</button>
+        </div>
       </div>}
       close={()=>{resetMemory();setSharedVersion(undefined);setTeamView(false);showSettings(null);}} variant={"settings "+settings}>
       <div className="panel-body" ref={libraryBody} key={settings}>
@@ -1961,4 +1996,5 @@ function App() {
     </Modal>}
   </div>;
 }
-createRoot(document.getElementById("root")!).render(<App/>);
+const guest=hosted && location.hash.startsWith("#join=") ? location.hash.slice(6) : undefined;
+createRoot(document.getElementById("root")!).render(guest!==undefined?<GuestPage code={guest}/>:<App/>);

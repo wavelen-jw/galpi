@@ -446,8 +446,7 @@ def personal_save(p, out, site):
     p.on(
         "request", lambda r: sent.append(1) if r.url.endswith("/onedit/save") else None
     )
-    btn(p, "대화 목록").click()
-    btn(p, "새 한글 문서").click()
+    btn(p, "온편집 열기").click()
     pane = p.locator(".onedit-pane")
     f = p.frame_locator('iframe[title="온편집"]')
     save = f.locator("#save")

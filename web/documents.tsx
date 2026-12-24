@@ -2,6 +2,7 @@ import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
 import {flushSync} from "react-dom";
+import {GuestLink} from "./Coauthor";
 import {bindShare,type TeamLink as SharingTarget} from "./Teams";
 type ShareAction={share?:(link:SharingTarget)=>void};
 import {friendly} from "./editorErrors";
@@ -1421,6 +1422,7 @@ function DocumentControls({d}:{d:Control}) {
   return <>
     {d.solo && <button className="icon-btn" aria-label="전체화면 접기" title="전체화면 접기"
       onClick={()=>d.setSolo(false)}><Icon name="collapse"/></button>}
+    {d.shared?.target.owner && !d.shared.ended && <GuestLink key={d.shared.target.doc.id} client={d.teamClient} target={d.shared.target}/>}
     {d.shared && <button className="icon-btn joint-close" aria-label="문서 닫기" disabled={d.blocked} onClick={()=>void d.leaveTeam()}
       title="나만 문서 닫기 · 다른 사람의 편집은 계속됩니다"><Icon name="cross" size={17}/></button>}
   </>;

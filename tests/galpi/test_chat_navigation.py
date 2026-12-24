@@ -76,14 +76,25 @@ def test_chat_navigation_and_copy(browsers, site):
             # Hold the response after the start frame to control the order of completion.
             t.evaluate("""() => {
               const f=window.fetch;
+              window.sends=0;
               window.fetch=async (...args)=>{
                 const res=await f(...args);
-                if(!String(args[0]).endsWith('/send'))return res;
+                const url=String(args[0]);
+                if(window.activeChat && url.includes('/chats/'+window.activeChat+'?')){
+                  const chat=await res.json();
+                  const last=chat.turns.at(-1);
+                  last.status="running"; last.answer="";
+                  return Response.json(chat);
+                }
+                if(!url.endsWith('/send'))return res;
+                window.sends++;
+                window.activeChat=res.headers.get("X-Galpi-Chat");
                 const txt=await res.text(),i=txt.indexOf('\\n\\n')+2;
                 const e=new TextEncoder();
                 return new Response(new ReadableStream({start(c){
                   c.enqueue(e.encode(txt.slice(0,i)));
-                  window.finish=()=>{c.enqueue(e.encode(txt.slice(i)));c.close()}
+                  window.chunk=value=>c.enqueue(e.encode("data:"+JSON.stringify({type:"delta",value})+"\\n\\n"));
+                  window.finish=()=>{window.activeChat=null;c.enqueue(e.encode(txt.slice(i)));c.close()}
                 }}),{headers:res.headers});
               }
             }""")
@@ -115,20 +126,41 @@ def test_chat_navigation_and_copy(browsers, site):
 
             ask("첫번째 질문입니다")
             drag()
+            t.evaluate("chunk('첫')")
+            expect(t.locator("article .markdown")).to_have_text("첫")
             msg.fill("다음 초안")
             t.locator(".new-chat").click()
             expect(msg).to_have_value("")
             msg.fill("새로운 입력")
+            t.evaluate("chunk(' 답')")
+            t.locator(".chat-row").filter(has_text="첫번째").first.click()
+            expect(msg).to_have_value("다음 초안")
+            expect(t.locator("article .markdown")).to_have_text("첫 답")
+            expect(t.locator(".question")).to_have_count(1)
+            expect(t.get_by_text("서버에서 답변 작성 중")).to_have_count(0)
+            expect(t.get_by_role("button", name="중지", exact=True)).to_be_enabled()
+            t.evaluate("chunk('변')")
+            expect(t.locator("article .markdown")).to_have_text("첫 답변")
+            assert t.evaluate("window.sends") == 1
+            t.locator(".new-chat").click()
+            expect(msg).to_have_value("새로운 입력")
             t.evaluate("finish()")
             t.wait_for_timeout(250)
             expect(msg).to_have_value("새로운 입력")
             ask("두번째 질문입니다")
             t.locator(".chat-row").filter(has_text="첫번째").first.click()
             expect(msg).to_have_value("다음 초안")
-            t.evaluate("finish()")
+            t.evaluate("chunk('둘째')")
             expect(t.locator("article .markdown").last).to_have_text("첫 답변")
             drag()
             t.locator(".chat-row").filter(has_text="두번째").first.click()
-            expect(t.locator("article .markdown").last).to_have_text("둘째 답변")
+            expect(t.locator("article .markdown")).to_have_text("둘째")
+            msg.fill("두 번째 초안")
+            t.evaluate("finish()")
+            expect(t.get_by_role("button", name="중지", exact=True)).to_have_count(0)
+            expect(t.locator("article .markdown")).to_have_text("둘째 답변")
+            expect(t.locator(".question")).to_have_count(1)
+            expect(msg).to_have_value("두 번째 초안")
+            assert t.evaluate("window.sends") == 2
         finally:
             b.close()

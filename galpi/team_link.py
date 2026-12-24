@@ -1,7 +1,7 @@
 """Optional adapter for Onedit Link Lab 1.7.16 on private loopback.
 
 Only Galpi knows the workspace/room credentials. Each signed-in editor uses
-a separate guest identity. No anonymous join, local file launch or owner UI.
+a separate identity. Document-only guest admission is handled by the embedded kit.
 """
 
 import asyncio
@@ -613,11 +613,21 @@ class Link:
             match[2] == "live" and ws.headers.get("origin") == self.config.editor, 403
         )
         room = match[1]
-        grant = self.access(ws, room)
-        seat = grant["seat"]
+        guest = None
+        if self.embedded and (cookie := ws.cookies.get("__Host-galpi-guest-"+room)):
+            from .guest_edit import session
+            try:
+                with self.store.db() as db:
+                    guest = session(db, room, browser=digest(cookie.encode()))
+            except HTTPException:
+                pass  # Expired guest cookies must not block account sessions.
+        grant = guest or self.access(ws, room)
         await ws.accept()
         first = await asyncio.wait_for(ws.receive_json(), 15)
         require(isinstance(first, dict) and first.get("type") == "enter", 403)
+        if guest and isinstance(first.get("ticket"), str) and digest(first["ticket"].encode()) != guest["credential"]:
+            grant = self.access(ws, room)
+        seat = grant["seat"]
         if self.embedded:
             require(
                 grant["credential"]
@@ -629,8 +639,15 @@ class Link:
             require(grant["credential"] and first.get("ticket") == seat, 403)
             first.update(ticket=grant["credential"], alias=grant["display_name"][:14])
 
+        def current_access():
+            if guest and grant is guest:
+                from .guest_edit import session
+                with self.store.db() as db:
+                    return session(db, room, browser=seat)
+            return self.access(ws, room)
+
         async def check():
-            current = await asyncio.to_thread(self.access, ws, room)
+            current = await asyncio.to_thread(current_access)
             require(
                 current["seat"] == seat and current["session"] == grant["session"], 403
             )

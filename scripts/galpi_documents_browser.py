@@ -25,7 +25,7 @@ def personal(page, out):
     expect(page.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready", "true", timeout=30000)
     expect_chat_only(page)
     page.screenshot(path=out / "start.png")
-    btn(page, "새 한글 문서").click()
+    btn(page, "온편집 열기").click()
     pane = page.locator(".onedit-pane")
     frame = page.frame_locator('iframe[title="온편집"]')
     expect(btn(page, "저장")).to_be_enabled(timeout=22000)
@@ -123,10 +123,12 @@ def joint(a, b, c, out):
     from galpi_panel_browser import enter
 
     b.reload()
-    btn(b, "공동작업").click()
+    btn(b, "업무공간").click()
+    btn(b.get_by_role("dialog"), "공동작업").click()
     btn(b, "수락").click()
     c.reload()
-    btn(c, "공동작업").click()
+    btn(c, "업무공간").click()
+    btn(c.get_by_role("dialog"), "공동작업").click()
     btn(c, "수락").click()
     btn(a, "새 공동 문서").click()
     a.get_by_label("새 공동 문서 이름").fill("공동계획")

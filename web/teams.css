@@ -78,3 +78,11 @@ b.team-section {display:block;}
 .team-panel .sharing-group {margin-top:22px}
 .team-panel .sharing-group h3 {font-size:16px}
 .team-panel .sharing-group .team-section {color:var(--sub);font-size:13px;margin:9px 0 2px;padding-top:10px}
+.library-heading [role=group]{display:flex;background:var(--well);border-radius:10px;padding:3px;font-size:14px}
+.library-heading [aria-pressed]{border-radius:8px;padding:7px 12px;color:var(--sub);font-weight:600;white-space:nowrap}
+.library-heading [aria-pressed=true]{background:var(--canvas);color:var(--brand);box-shadow:0 1px 4px #2020401a}
+.library-heading small{color:var(--brand)}
+@media(max-width:480px){
+  .library-heading{font-size:16px;padding-right:5px}
+  .library-heading [aria-pressed]{padding:6px 8px;font-size:13px}
+}

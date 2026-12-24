@@ -12,7 +12,7 @@ type Team=Member & {location?:string;kind?:"file"|"workspace";parent?:string;id:
 type FileRow={approved?:number;id:string;name:string;head:string;number:number;confirmed?:number;notes:number;opened?:number;generation?:string;status:string};
 type PanelConfig={hostOpen?:boolean;handoff?:boolean;liveSync?:boolean;extended?:boolean;origin:string;phase:number;rich?:boolean};
 type Library={aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
-export type PanelTarget=PanelConfig & {reviewMemos?:boolean;allowPrint?:boolean;team:string;doc:FileRow;downgraded?:boolean};
+export type PanelTarget=PanelConfig & {owner?:boolean;reviewMemos?:boolean;allowPrint?:boolean;team:string;doc:FileRow;downgraded?:boolean};
 type History={head:string;final:string|null;versions:{number:number;source:string;author:string;created:number}[];
   notes:{id:string;number:number;body:string;author:string;done:number}[]};
 // One cache per signed-in workspace, never persisted or sent before submission.
@@ -43,6 +43,11 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
     body:file??JSON.stringify(body)});
   if(!r.ok){
     if(path==="/redeem-link")throw Error(r.status===409?"이미 참여 중이거나 받은 초대가 있습니다.":"유효하지 않거나 이미 사용한 초대 링크입니다.");
+    if(path==="/coauthor"){
+      if(r.status===404)throw Error("초대할 동료의 가입 이메일을 확인해 주세요.");
+      if(r.status===409)throw Error((await r.json()).detail==="filename_taken"?"같은 이름의 파일이 있습니다. 다른 제목을 입력해 주세요.":"다른 계정을 초대해 주세요.");
+      if(r.status===422)throw Error("문서 제목과 입장 암호를 확인해 주세요.");
+    }
     const invite=path.endsWith("/members")||(path==="/bind"&&!!body&&typeof body==="object"&&"invitation" in body);
     if(invite && r.status===404)throw Error("가입한 계정의 이메일을 확인해 주세요.");
     if(invite && r.status===409)throw Error("이미 초대했거나 참여 중인 계정입니다.");
@@ -179,7 +184,7 @@ export function Teams({client,publish,link,invitations:{update,panel}}:Props){
   const [creating,create]=useState(false);
   const [invalidName,markName]=useState(false);
   const [error,fail]=useState("");
-  const [notice,say]=useState(link?.invited?"초대를 보냈습니다. 상대방이 공동작업에서 수락하면 함께 작업할 수 있습니다.":"");
+  const [notice,say]=useState(link?.invited?"초대를 보냈습니다. 상대방이 업무공간의 공동작업에서 수락하면 함께 작업할 수 있습니다.":"");
   const [busy,lock]=useState(false);
   const [revision,reload]=useState(0);
   const team=teams.find(t=>t.id===id&&t.joined);
@@ -419,7 +424,7 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
         say("새 문서를 팀에 저장했습니다. 편집창이 열리지 않으면 목록에서 공동편집을 누르세요.");
         const current:Library=await request(client,url+"?focus="+saved.doc);
         const doc=current.docs.find(d=>d.id===saved.doc);
-        if(doc && current.live && current.panel && canEdit(current.role))await open({team:team.id,doc,...current.panel,allowPrint:true});
+        if(doc && current.live && current.panel && canEdit(current.role))await open({team:team.id,doc,...current.panel,owner,allowPrint:true});
       } finally {creatingBlank.current=false;}
     });
   }
@@ -437,7 +442,7 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
   }
   function live(doc:FileRow,action:string,reviewMemos=false){
     if(action==="join"&&data?.panel&&client.openPanel){
-      const target={team:team.id,doc,...data.panel,reviewMemos,allowPrint:canEdit(data.role)};
+      const target={team:team.id,doc,...data.panel,owner,reviewMemos,allowPrint:canEdit(data.role)};
       return void run(async()=>{
         setJoining(doc.id);
         try {await client.openPanel!(target);}
@@ -489,7 +494,7 @@ function TeamDetail({childrenTeams,choose,client,team,link,revision,refreshTeam,
     {people&&<div className="team-card">
       {owner&&<form className="team-bar" onSubmit={e=>{
         e.preventDefault();const f=e.currentTarget;const fields=new FormData(f);
-        void run(async()=>{await request(client,url+"/members","POST",{email:fields.get("email"),role:fields.get("role")});f.reset();say("상대방의 공동작업 메뉴에 초대가 표시됩니다.");});
+        void run(async()=>{await request(client,url+"/members","POST",{email:fields.get("email"),role:fields.get("role")});f.reset();say("상대방의 업무공간 → 공동작업에 초대가 표시됩니다.");});
       }}>
         <strong style={{flexBasis:"100%"}}>{team.kind==="file"?"이 파일만 초대합니다. 공유 이력과 이후 저장본을 내려받을 수 있습니다.":team.kind==="workspace"?"이 업무공간에 직접 올린 파일과 이후 추가할 파일을 공유합니다. 하위 업무공간은 제외됩니다.":"초대받은 사람은 이 공간의 모든 문서와 이전 버전, 검토 의견을 볼 수 있고 원본을 내려받을 수 있습니다."}</strong>
         <input type="email" name="email" placeholder="가입한 이메일 주소" required aria-label="초대할 이메일"/>

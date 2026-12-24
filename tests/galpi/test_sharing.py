@@ -273,3 +273,69 @@ def test_scoped_invitation_link(browsers, site, monkeypatch):
     assert c.post(redeem,json=dict(token,accept=True)).is_success
     assert {t["kind"] for t in c.get(API).json()}=={"workspace","file"}
     assert all(t["role"]=="view" for t in c.get(API).json())
+
+
+def test_coauthor_guest_scope_and_lifetime(browsers, monkeypatch):
+    from types import SimpleNamespace
+    from galpi import guest_edit
+
+    a, b, guest = browsers(), browsers(), browsers()
+    register(a)
+    register(b, SECOND)
+    panel = SimpleNamespace(panel={"phase": 3}, store=a.web.work.state.store)
+    monkeypatch.setattr(a.web, "team_link", panel)
+    monkeypatch.setattr(a.web.work.state, "team_link", panel)
+    create = API + "/coauthor"
+    assert a.post(create, json={"title": "plan", "invitation": {"email": "unknown@example.org"}}).status_code == 404
+    assert not a.get(create).json()
+    item = a.post(create, json={"title": "plan", "invitation": {"email": SECOND}}).json()
+    assert a.post(create, json={"title": "plan"}).status_code == 409
+    assert a.get(create).json()[0]["doc"] == item["doc"]
+    assert not b.get(create).json()
+    team = API + "/" + item["team"]
+    path = team + "/docs/" + item["doc"] + "/guest-link"
+    assert b.post(path, json={}).status_code == 404
+    grant = b.get(API).json()[0]["grantId"]
+    assert b.put(team + "/members/" + grant, json={"action": "accept"}).is_success
+    assert b.get(create).json()[0]["doc"] == item["doc"]
+    assert b.post(path, json={}).status_code == 403
+    assert a.post(path, json={"password": ""}).status_code == 422
+    def issue(payload):
+        result = a.post(path, json=payload).json()
+        return dict(doc=result["doc"], token=result["token"])
+
+    old = issue({})
+    assert guest.post("/work/guest", json=old).json() == {"password": False}
+    protected = issue({"password": "synthetic-123"})
+    assert guest.post("/work/guest", json=old).status_code == 410
+    assert guest.post("/work/guest", json=protected).json() == {"password": True}
+    assert guest.get(team).status_code == 401
+    assert guest.get(LUNA + "/files").status_code == 401
+    assert guest.get(LUNA + "/chats").status_code == 401
+    for _ in range(5):
+        assert guest.post("/work/guest", json=dict(protected, name="guest", password="wrong")).status_code == 403
+    assert guest.post("/work/guest", json=dict(protected, name="guest", password="wrong")).status_code == 429
+    later = guest_edit.now() + 86401
+    monkeypatch.setattr(guest_edit, "now", lambda: later)
+    assert guest.post("/work/guest", json=protected).status_code == 410
+    assert len(a.get(team).json()["members"]) == 2
+
+
+def test_quick_password_link_is_created_with_document(browsers, monkeypatch):
+    from types import SimpleNamespace
+
+    owner, guest = browsers(), browsers()
+    register(owner)
+    panel = SimpleNamespace(panel={"phase": 3}, store=owner.web.work.state.store)
+    monkeypatch.setattr(owner.web, "team_link", panel)
+    monkeypatch.setattr(owner.web.work.state, "team_link", panel)
+    path = API + "/coauthor"
+    payload = {"title": "project", "guest": {"password": "short"}}
+    assert owner.post(path, json=payload).status_code == 422
+    assert owner.get(path).json() == []
+    payload["guest"] = {"password": "example-123"}
+    result = owner.post(path, json=payload).json()
+    assert "token" not in owner.get(path).json()[0]
+    link = {"doc": result["doc"], "token": result["token"]}
+    assert guest.post("/work/guest", json=link).json() == {"password": True}
+    assert guest.post("/work/guest", json=dict(link, name="guest")).status_code == 403

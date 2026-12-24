@@ -862,18 +862,21 @@ class Panel(Link):
             and req.headers.get("x-onedit-room") == "1",
             403,
         )
-        grant = self.access(req, room)
-        require(method == "redeem" or self.phase >= 2 and grant["role"] in EDIT, 403)
         token = req.headers.get("authorization", "")
         require(token.startswith("Bearer ") and len(token) < 512, 403)
-        if method != "redeem":
-            require(grant["credential"] == digest(token[7:].encode()), 403)
         length = int(req.headers.get("content-length", "-1"))
         require(0 < length <= 131072, 413)
         payload = await req.body()
         require(len(payload) == length, 400)
         data = json.loads(payload)
         require(isinstance(data, dict), 400)
+        if method == "redeem" and str(data.get("sessionId", "")).startswith("guest-"):
+            from .guest_edit import redeem
+            return await redeem(self, room, path, token[7:], data, payload)
+        grant = self.access(req, room)
+        if method != "redeem":
+            require(self.phase >= 2 and grant["role"] in EDIT, 403)
+            require(grant["credential"] == digest(token[7:].encode()), 403)
         if method == "redeem":
             require(
                 data.get("sessionId") == grant["sid"]

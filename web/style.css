@@ -65,7 +65,7 @@ button,a,summary { transition: background-color .15s, border-color .15s, color .
 a { color: var(--brand); text-underline-offset: 3px; }
 button:disabled { opacity: .48; cursor: default; }
 ::placeholder { color: var(--muted); opacity:1; }
-::selection { color: var(--ink); background:var(--tint); }
+::selection { color: var(--canvas); background-color: var(--strong); }
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 input[type=checkbox] { accent-color: #6653cb; width:16px; height:16px; flex-shrink:0; margin:0; }
 input:not([type=checkbox]):not([type=file]),textarea { width: 100%; }

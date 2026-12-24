@@ -1,0 +1,18 @@
+.coauthor {width:min(430px,94vw);overflow-wrap:anywhere}
+.coauthor input,.coauthor select {width:100%;display:block}
+.coauthor select {padding:10px;border:1px solid var(--border);border-radius:10px;margin:8px 0;background:var(--canvas)}
+.coauthor label {margin-top:10px}
+.coauthor small {color:var(--sub);font-weight:400}
+.coauthor section {border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+.coauthor .move-to small {display:block}
+.coauthor [role=alert] {color:var(--bad)}
+.guest-page {height:100%;display:grid;place-items:center;overflow:auto;background:var(--rail)}
+.guest-page .coauthor {background:var(--canvas);padding:28px;border-radius:18px;box-shadow:var(--shade)}
+.guest-page strong {color:var(--brand)}
+.guest-page .primary {width:100%;margin-top:14px}
+.guest-editor {display:flex;flex-direction:column;height:100%}
+.guest-editor header {padding:7px 12px;font-size:13px;background:var(--well)}
+.guest-editor span {color:var(--sub);margin-left:10px}
+.guest-editor iframe {flex:1;min-height:0;width:100%;border:0}
+.coauthor label.with-password{display:flex;align-items:center;gap:8px;cursor:pointer}
+.coauthor .with-password input{width:16px;height:16px;margin:0;padding:0;accent-color:var(--brand)}

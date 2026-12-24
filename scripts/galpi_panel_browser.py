@@ -77,7 +77,7 @@ def verify(a, b, c, site, out):
     if "--multi-entry" in sys.argv:
         personal = a.context.new_page()
         personal.goto(a.url, wait_until="domcontentloaded")
-        btn(personal, "새 한글 문서").click()
+        btn(personal, "온편집 열기").click()
         expect(btn(personal, "저장")).to_be_enabled(timeout=45000)
         a.bring_to_front()
         joins = []

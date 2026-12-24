@@ -38,6 +38,7 @@ TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
 LINK_BURST_219 = "b2f8199034ece1845e08530a98605d84d2525c34cee1de2f4937f78b710745e2"
 LINK_LIGHT_219 = "afa15604327858658c34e9afde9da4ad57ff95655485f67a7291d5252232da6b"
 LINK_PEER_219 = "d572c3a2afa1c13ebe274a9b385a55a325103d3e14e38cbd1683defb86b1f9da"
+LINK_229 = "3c8a0f1427ef6357dda8a076148fb0e87933e9bbc352c95f995cb8531a702d21"
 LINK_227 = "ed6139a912231bf0263e22146d6ca11ebd1a6761cb76a069270ba1142f4ae143"
 LINK_226 = "70de37ca657d158f4e22917de0b8a17d9ae3f70a996cb525c3621bfaf56bc95b"
 LINK_221 = "74f16e77512c28c35af97b277b81f18041f13410c1f4149036a7d7e3da03e95f"
@@ -74,7 +75,7 @@ def init(tmp):
         public = path.is_file()
         if public:
             assert hashlib.sha256(path.read_bytes()).hexdigest() in (
-                LINK_227, LINK_226, LINK_221, LINK_BURST_219, LINK_LIGHT_219, LINK_PEER_219, LINK_219, LINK_218, LINK_217, LINK_210,
+                LINK_229, LINK_227, LINK_226, LINK_221, LINK_BURST_219, LINK_LIGHT_219, LINK_PEER_219, LINK_219, LINK_218, LINK_217, LINK_210,
                 LINK_209,
                 LINK_207,
                 LINK_205,
@@ -343,7 +344,7 @@ def run(kit, host, code, site, browser):
         )
         assert r == 201, r
         p.goto(host + "/", wait_until="domcontentloaded")
-        if existing or "--mobile-save" in sys.argv or "--personal" in sys.argv:
+        if existing or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv:
             return p
         launcher = btn(p, "업무공간")
         launcher.press("Enter")
@@ -352,19 +353,94 @@ def run(kit, host, code, site, browser):
             expect(dialog.locator(".workspace-rail")).to_be_visible()
             p.screenshot(path=OUT / "personal-space.png")
             btn(dialog, "공동작업").click()
-            shared = p.get_by_role("dialog", name="공동작업", exact=True)
+            shared = p.get_by_role("dialog", name="업무공간", exact=True)
             expect(shared.locator(".workspace-rail")).to_have_count(0)
-            btn(shared, "업무공간").click()
+            btn(shared, "내 파일").click()
             expect(dialog.locator(".workspace-rail")).to_be_visible()
             p.keyboard.press("Escape")
             expect(launcher).to_be_focused()
-            btn(p, "공동작업").click()
+            btn(p, "업무공간").click()
+            btn(p.get_by_role("dialog"), "공동작업").click()
         else:
             btn(p.get_by_role("dialog"), "공동작업").click()
-        shared = p.get_by_role("dialog", name="공동작업", exact=True)
+        shared = p.get_by_role("dialog", name="업무공간", exact=True)
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_have_count(0)
         return p
+
+    if "--coauthor" in sys.argv:
+        from galpi_panel_browser import title, find
+        owner = user("a")
+        expect(btn(owner, "새 한글 문서")).to_have_count(0)
+        btn(owner, "새 섹션").click()
+        owner.get_by_placeholder("섹션 이름").fill("주간계획")
+        btn(owner, "만들기").click()
+        expect(btn(owner, "주간계획")).to_be_visible()
+        owner.context.grant_permissions(["clipboard-read","clipboard-write"],origin=host)
+        expect(btn(owner, "공동작업")).to_have_count(0)
+        btn(owner, "업무공간").click()
+        dialog=owner.get_by_role("dialog",name="업무공간",exact=True)
+        btn(dialog,"공동작업").click()
+        expect(dialog.locator(".team-panel")).to_be_visible()
+        btn(dialog,"내 파일").click()
+        expect(dialog.locator(".workspace-rail")).to_be_visible()
+        owner.keyboard.press("Escape")
+        btn(owner, "함께 쓰기").click()
+        owner.get_by_placeholder("예시  1월 업무계획").fill("합동계획")
+        btn(owner, "링크 복사하고 시작").click()
+        expect(owner.locator(".shared-pane .editor-status")).to_contain_text("동기화됨",timeout=25000)
+        frame = owner.frame_locator(".shared-pane iframe")
+        def issue(password=""):
+            btn(owner,"공동작성 링크").click()
+            if password:
+                owner.get_by_label("입장 방식").select_option("protected")
+                owner.get_by_label("입장 암호").fill(password)
+            btn(owner,"링크 만들기").click()
+            url = owner.get_by_label("공동작성 초대 링크").input_value()
+            owner.keyboard.press("Escape")
+            return url
+
+        def guest(url,name,password=""):
+            p=browser.new_page(ignore_https_errors=True, viewport={"width":390,"height":844} if password else None)
+            watch(p)
+            p.goto(url)
+            p.get_by_label("이름",exact=True).fill(name)
+            if password:
+                p.get_by_label("입장 암호").fill("incorrect")
+                btn(p,"참여하기").click()
+                expect(p.get_by_role("alert")).to_contain_text("암호")
+                p.get_by_label("입장 암호").fill(password)
+            btn(p,"참여하기").click()
+            expect(p.get_by_role("status")).to_have_text("동기화됨",timeout=20000)
+            return p
+
+        url=owner.evaluate("navigator.clipboard.readText()")
+        assert url.startswith(host+"/#join=")
+        btn(owner,"공동작성 링크").click()
+        assert owner.get_by_label("공동작성 초대 링크").input_value()==url
+        owner.keyboard.press("Escape")
+        b=guest(url,"나래")
+        c=guest(url,"한울")
+        f=b.frame_locator("iframe")
+        title(b,f)
+        b.keyboard.type("SharedText")
+        find(owner,frame,"SharedText")
+        find(c,c.frame_locator("iframe"),"SharedText")
+        print("two guests and owner synced")
+        owner.bring_to_front()
+        btn(owner,"버전 저장").click()
+        expect(owner.locator(".shared-pane .editor-status")).to_contain_text("v2",timeout=15000)
+        btn(owner,"공동작성 링크").click()
+        btn(owner,"링크 해제").click()
+        expect(owner.get_by_role("dialog")).to_contain_text("해제했습니다")
+        owner.keyboard.press("Escape")
+        expect(b.get_by_role("status")).not_to_have_text("동기화됨",timeout=10000)
+        c.reload()
+        expect(c.get_by_role("alert")).to_contain_text("만료")
+        d=guest(issue("test-987"),"보람","test-987")
+        find(d,d.frame_locator("iframe"),"SharedText")
+        print("PASS guest links, revocation, password, v2")
+        return
 
     if "--mobile-save" in sys.argv:
         from galpi_panel_181 import personal_save
@@ -505,7 +581,8 @@ def run(kit, host, code, site, browser):
                     btn(b,"초대 수락").click()
                     expect(btn(b,"공동편집")).to_be_visible()
                     a.reload()
-                    btn(a,"공동작업").click()
+                    btn(a, "업무공간").click()
+                    btn(a.get_by_role("dialog"), "공동작업").click()
                     expect(a.locator(".team-list-row")).to_have_count(1)
                     a.locator(".team-list-row").click()
                 else:
@@ -575,7 +652,8 @@ def run(kit, host, code, site, browser):
                 btn(a,"내보내기").click()
                 expect(a.locator(".team-member")).to_have_count(1)
                 b.reload()
-                btn(b,"공동작업").click()
+                btn(b, "업무공간").click()
+                btn(b.get_by_role("dialog"), "공동작업").click()
                 expect(b.locator(".team-open")).to_have_count(1)
                 expect(b.locator(".team-open")).to_contain_text("공동작성.hwpx")
                 expect(b.locator(".team-panel")).not_to_contain_text("추가자료")
@@ -587,7 +665,8 @@ def run(kit, host, code, site, browser):
                 btn(a,"내보내기").click()
                 expect(a.locator(".team-member")).to_have_count(1)
                 b.reload()
-                btn(b,"공동작업").click()
+                btn(b, "업무공간").click()
+                btn(b.get_by_role("dialog"), "공동작업").click()
                 expect(b.locator(".team-empty")).to_be_visible()
                 print("inherited removal retained direct grant, direct removal cleared directory")
             mobile_entry = "--handoff-mobile" in sys.argv and "--fit-width" in sys.argv
@@ -762,9 +841,7 @@ def run(kit, host, code, site, browser):
                 expect(draft).to_have_value("작성 중인 질문")
                 draft.fill("")
                 print("open picker preserved draft")
-            if mobile_entry:
-                btn(b,"대화 목록").click()
-            btn(b,"새 한글 문서").click()
+            btn(b,"온편집 열기").click()
             expect(btn(b,"저장")).to_be_enabled(timeout=22000)
             title(b,b.frame_locator('iframe[title="온편집"]'))
             b.keyboard.type("OwnerDraft",delay=40)
@@ -805,7 +882,8 @@ def run(kit, host, code, site, browser):
                     title(b,current)
                     b.keyboard.type("PrivateOnly",delay=40)
                     find(b,current,"PrivateOnly")
-                    btn(b,"공동작업").click()
+                    btn(b, "업무공간").click()
+                    btn(b.get_by_role("dialog"), "공동작업").click()
                     b.locator(".team-open").filter(has_text="편집창공유").click()
                     btn(b,"공동편집").click()
                     expect(b.locator(".workspace-feedback")).to_contain_text("개인 문서를 유지")
@@ -895,7 +973,7 @@ def run(kit, host, code, site, browser):
                             btn(b,"로그아웃").click()
                             expect(b.get_by_role("link",name="로그인",exact=True)).to_be_visible()
                             user("c",b)
-                            btn(b,"새 한글 문서").click()
+                            btn(b,"온편집 열기").click()
                             expect(btn(b,"저장")).to_be_enabled(timeout=22000)
                             open_button()
                             dialog.get_by_text("업무공간에서",exact=True).click()

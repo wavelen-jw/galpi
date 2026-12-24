@@ -78,7 +78,7 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
-  startDocument?:()=>void; joint?:boolean;
+  coauthor?:()=>void;
   more:()=>void; trash?:()=>void;
   invitations:number; settings: (page:"library"|"memories",invites?:boolean) => void;
   close: () => void; mobile: boolean; search:()=>void;
@@ -196,8 +196,8 @@ function useReorder(commit:Props["change"],enabled:boolean) {
 }
 
 export function Sidebar(p: Props) {
-  const start=useAction(()=>p.startDocument?.());
-  return <SidebarView {...p} startDocument={p.startDocument?start:undefined}
+  const start=useAction(()=>p.coauthor?.());
+  return <SidebarView {...p} coauthor={p.coauthor?start:undefined}
     logout={useAction(p.logout)} unlock={useAction(p.unlock)} lock={useAction(p.lock)}
     show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
     settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
@@ -233,6 +233,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
   const reveal=(key:string)=>fold(prev=>{const n=new Set(prev);n.delete(key);return n;});
   function change(op:Change){
     if(p.blocked)return;
+    if(op.action==="addProject" || (op.action==="move" && projects.some(f=>f.id===op.to)))reveal("sections");
     if(op.action==="move"||op.action==="unpin"){
       const dest=op.action==="move"?op.to:p.list.find(c=>c.id===op.id)?.project??"recent";
       reveal(dest);
@@ -365,18 +366,14 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
     {!p.demo.enabled && <div className="side-library">
-      {p.startDocument&&<button className="side-item" disabled={p.blocked} onClick={p.startDocument}>
-        <Icon name="editor" size={18}/>새 한글 문서</button>}
-      <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
-      {p.joint&&<div className="team-entry">
-        <button className="side-item" onClick={()=>p.settings("library",true)}>
-          <Icon name="people" size={18}/>공동작업</button>
+      {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
+        <Icon name="people" size={18}/>함께 쓰기</button>}
+      <div className="team-entry">
+        <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
         <span className="team-sr" role="status" aria-atomic="true">대기 중인 공유 초대 {p.invitations}건</span>
         {p.invitations>0&&<button className="team-badge" aria-label={`공유 초대 ${p.invitations}건 보기`}
           onClick={()=>p.settings("library",true)}>초대 {p.invitations}</button>}
-      </div>}
-      {hosted && <button className="side-item" disabled={p.blocked} onClick={()=>edit({type:"addProject"})}>
-        <Icon name="plus" size={18}/>새 섹션</button>}
+      </div>
     </div>}
     <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container} onScroll={e=>{
       if(!p.navigation.more?.length || p.listError)return;
@@ -396,7 +393,14 @@ const SidebarView = memo(function SidebarView(p: Props) {
         {title("pinned","고정한 대화")}
         {!folded.has("pinned") && (rows("pinned").length ? <>{rows("pinned").map(row)}{nextPage("pinned")}</> :
           <div className="thread-hint" data-group="pinned">대화를 여기로 끌어 고정하세요</div>)}
-        {projects.map(project)}
+        <div className="section-title">
+          <button aria-expanded={!folded.has("sections")} onClick={()=>toggle("sections")}>
+            섹션<Icon name={folded.has("sections")?"right":"down"} size={13}/>
+          </button>
+          <button className="icon-btn" title="새 섹션" aria-label="새 섹션" disabled={p.blocked}
+            onClick={()=>{reveal("sections");edit({type:"addProject"});}}><Icon name="plus" size={17}/></button>
+        </div>
+        {!folded.has("sections")&&projects.map(project)}
       </>}
       {title("recent","최근")}
       {!folded.has("recent") && (rows("recent").length ? <>{rows("recent").map(row)}{nextPage("recent")}</> :

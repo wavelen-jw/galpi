@@ -391,6 +391,7 @@ def end(db, store, link):
         check(not db.execute("SELECT 1 FROM team_rooms WHERE doc=?", (doc,)).fetchone())
         head = db.execute("SELECT head FROM team_docs WHERE id=?", (doc,)).fetchone()[0]
         clear_ai(db, store, head)
+        db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest."+doc,))
         # Archive only the old room/author mapping. Never grant previous reviews
         # or shared history to future guests of a new invitation.
         db.execute(

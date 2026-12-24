@@ -215,6 +215,9 @@ class Site:
                 raise HTTPException(403)
             if path in {"/", "/index.html"} or path in READERS:
                 response = await self.static.get_response("index.html", scope)
+            elif path == "/work/guest":
+                from .guest_edit import entry
+                response = await entry(self.team_link, req)
             elif path in ASSESSMENT:
                 if req.method not in ("GET", "HEAD"):
                     raise HTTPException(405)
