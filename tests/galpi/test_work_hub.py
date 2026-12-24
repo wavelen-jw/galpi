@@ -7,7 +7,7 @@ def test_recycle(browsers,site):
     register(a,EMAIL)
     register(b,SECOND)
     folder=a.post(LUNA+"/workspaces",json={"title":"기획"}).json()["name"]
-    first=upload(a,"a.txt","before",folder)
+    upload(a,"a.txt","before",folder)
     last=upload(a,"a.txt","after",folder)
     url=LUNA+"/workspace-bin"
     def files():

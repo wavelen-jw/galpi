@@ -1,4 +1,6 @@
 """Account workspace lists. No text or vector reads on the ordinary list path."""
+from typing import NotRequired, TypedDict
+
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -68,7 +70,13 @@ def documents(db, owner, ids, *, heads=False, history=False):
             for r in rows]
 
 
-def page(db, owner, req):
+class FilePage(TypedDict):
+    docs: list[dict]
+    before: list[int] | None
+    counts: NotRequired[list[dict]]
+
+
+def page(db, owner, req) -> FilePage:
     member(owner)
     matches = shared._matching_files(db,owner,req.query) if req.query else None
     params = dict(owner=owner,space=req.workspace,match=dump(list(matches or ())),
@@ -100,8 +108,8 @@ def page(db, owner, req):
         query += " AND later.source IN (SELECT value FROM json_each(:match))"
     query += ")) ORDER BY k.created,k.seq LIMIT 41" if req.oldest else ")) ORDER BY k.created DESC,k.seq DESC LIMIT 41"
     rows = db.execute(query,params).fetchall()
-    result = dict(docs=documents(db,owner,[r[0] for r in rows[:40]]),
-                  before=list(rows[39][1:]) if len(rows)>40 else None)
+    result: FilePage = {"docs": documents(db,owner,[r[0] for r in rows[:40]]),
+                  "before": list(rows[39][1:]) if len(rows)>40 else None}
     if req.oldest:
         result["docs"].reverse()
     if req.counts:

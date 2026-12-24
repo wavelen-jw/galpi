@@ -579,15 +579,15 @@ def run(kit, host, code, site, browser):
             expect(btn(panel,"공동편집 · "+name)).to_be_visible()
             panel.get_by_label(name+" 상세 정보 및 관리",exact=True).click()
             btn(panel,"주요 문서 고정").click()
-            for i,title in enumerate(["부서별 시범과제.txt","현장 의견 정리.txt","회의 준비.txt"],2):
+            for i,file_title in enumerate(["부서별 시범과제.txt","현장 의견 정리.txt","회의 준비.txt"],2):
                 expect(btn(panel,"파일 올리기")).to_be_enabled()
                 expect(panel.locator(".hub-cards")).to_contain_text("주요 문서")
                 if i==4:
                     panel.get_by_role("searchbox").fill("없는자료테스트")
                     expect(panel.locator(".file-entry")).to_have_count(0)
-                picker.set_input_files({"name":title,"mimeType":"text/plain","buffer":title.encode()})
+                picker.set_input_files({"name":file_title,"mimeType":"text/plain","buffer":file_title.encode()})
                 expect(panel.locator(".file-entry")).to_have_count(i)
-            panel.get_by_label(title+" 상세 정보 및 관리",exact=True).click()
+            panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
             btn(panel,"삭제").click()
             expect(panel.locator(".file-entry")).to_have_count(3)
             btn(panel,"휴지통").click()
@@ -597,7 +597,7 @@ def run(kit, host, code, site, browser):
             expect(btn(panel,"복구")).to_have_count(0)
             panel.locator(".workspace-folder").filter(has_text="행정AX 추진").click()
             expect(panel.locator(".file-entry")).to_have_count(4)
-            panel.get_by_label(title+" 상세 정보 및 관리",exact=True).click()
+            panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
             btn(panel,"보관").click()
             expect(panel.locator(".hub-state").filter(has_text="보관")).to_be_visible()
             btn(panel,"필터").click()
