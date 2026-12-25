@@ -270,3 +270,30 @@ def test_only_one_browser_can_use_challenge(browsers):
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(r.status_code for r in pool.map(finish, (a, b))) == [200, 401]
+
+
+def test_trial_login(browsers, monkeypatch):
+    import time
+    emails = ["galpi-qa-" + str(i)*14 + "@example.org" for i in (1, 2)]
+    members = [browsers(), browsers()]
+    passwords = [register(c, e) for c, e in zip(members, emails)]
+    mail = enable(members[0])
+    client = browsers()
+    def login(i):
+        return client.post(BASE+"login", json={"email":emails[i],"password":passwords[i]})
+    assert login(0).status_code == 403
+    monkeypatch.setenv("GALPI_TRIAL_EMAILS", ",".join(emails))
+    monkeypatch.setenv("GALPI_TRIAL_UNTIL", str(int(time.time())+3600))
+    for i, email in enumerate(emails):
+        assert client.post(BASE+"send-code",json={"email":email}).json()["step"]=="trial"
+        assert client.post(BASE+"login",json={"email":email,"password":passwords[1-i]}).status_code==401
+        assert login(i).status_code==200
+        session=client.get(SESSION).json()
+        assert session["workspace"]==members[i].headers["X-Galpi-Workspace"]
+        assert not session["verified"]
+    assert not mail.sent
+    monkeypatch.setenv("GALPI_OPS_ADMINS",members[0].headers["X-Galpi-Workspace"])
+    assert login(0).status_code==401
+    assert client.post(BASE+"login",json={"email":EMAIL,"password":passwords[0]}).status_code==403
+    monkeypatch.setenv("GALPI_TRIAL_UNTIL","1000000000")
+    assert login(1).status_code==403

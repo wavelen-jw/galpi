@@ -256,7 +256,7 @@ function GuestEditor({entry}:{entry:Entry}){
     window.addEventListener("message",ready);
     return ()=>{active=false;clearTimeout(timer);window.removeEventListener("message",ready);client?.close();};
   },[entry]);
-  return <main className="guest-editor"><header>게스트 · 공동작성 <span role="status">{note}</span></header>
+  return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note}</span></header>
     <iframe ref={frame} title="온편집 공동편집" sandbox="allow-scripts allow-same-origin" src={entry.origin+"/ai/live/"} referrerPolicy="no-referrer"/>
   </main>;
 }

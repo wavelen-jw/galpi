@@ -90,15 +90,32 @@ def prune(db, now):
                    (SELECT 1 FROM settings s WHERE s.name=substr(settings.name,18))""")
 
 
+def trial_remaining(email):
+    # Only pre-existing synthetic accounts, with a fixed deployment deadline.
+    allowed = os.getenv("GALPI_TRIAL_EMAILS", "").split(",")
+    deadline = os.getenv("GALPI_TRIAL_UNTIL", "")
+    if (len(allowed) > 2 or email not in allowed or not re.fullmatch(r"[0-9]{10}", deadline)
+            or not all(re.fullmatch(r"galpi-qa-[a-f0-9]{14}@example[.]org", item) for item in allowed)):
+        return 0
+    remaining = int(deadline) - int(time.time())
+    return remaining if 0 < remaining <= 86400 else 0
+
+
 def login(accounts, action, data, device, current, peer, agent="", *, audit=None):
     if not isinstance(data, dict):
         raise AccountError(400, "request")
     email = address(data.get("email"))
+    if action == "login":
+        if not trial_remaining(email):
+            raise HTTPException(403)
+        return accounts.handle(action, data, device, current, peer)
     key = access.key("email-otp", email)
     now = int(time.time())
     accounts._reserve(action, email, peer)
     nonce = data.get("challenge")
     if action == "send-code":
+        if trial_remaining(email):
+            return {"step": "trial"}, None
         nonce = secrets.token_urlsafe(32)
         code = f"{secrets.randbelow(1000000):06d}"
         record = dict(

@@ -79,17 +79,33 @@ export function WelcomeBook() {
   </div>;
 }
 
-export function Modal({ title, navigation, close, children, variant = "", closeLabel = "닫기" }: {
-  title: string; navigation?: ReactNode; close: () => void; children: ReactNode; variant?: string; closeLabel?: string;
+export function Modal({ docked=false, title, navigation, close, children, variant = "", closeLabel = "닫기" }: {
+  docked?:boolean; title: string; navigation?: ReactNode; close: () => void; children: ReactNode; variant?: string; closeLabel?: string;
 }) {
   const el = useRef<HTMLDialogElement>(null);
   const id = useId();
   useLayoutEffect(() => {
     const current = el.current!;
-    current.showModal();
+    if(docked)current.show();
+    else {
+      // A viewport change can promote the workspace above its open invitation.
+      const nested=Array.from(current.querySelectorAll<HTMLDialogElement>("dialog:modal"));
+      const focus=document.activeElement;
+      current.showModal();
+      for(const child of nested){child.close();child.showModal();}
+      if(nested.length&&focus instanceof HTMLElement)focus.focus();
+    }
     current.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
     return () => current.close();
-  }, []);
+  }, [docked]);
+  useEffect(()=>{
+    if(!docked)return;
+    function escape(event:KeyboardEvent){
+      if(event.key==="Escape"&&!event.defaultPrevented&&!event.isComposing&&!document.querySelector("dialog:modal,[role=menu]"))close();
+    }
+    document.addEventListener("keydown",escape);
+    return ()=>document.removeEventListener("keydown",escape);
+  },[docked,close]);
   return (
     <dialog ref={el} aria-labelledby={id} className={"panel " + variant}
       onCancel={e => {e.preventDefault(); e.stopPropagation(); close();}}

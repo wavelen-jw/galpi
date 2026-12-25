@@ -306,6 +306,17 @@ class Accounts:
                               AND workspace=? AND delivering=0""", (email, verifier, workspace)).fetchone()
         if not match or (match["temporary_until"] and match["temporary_until"] <= now):
             raise AccountError(401, "credentials")
+        if self.otp:
+            from .email_login import read, root, trial_remaining
+            remaining = trial_remaining(email)
+            if (not remaining or root(workspace) or match["claim"] or match["temporary_until"]
+                    or not match["first_login"] or read(db, "work.suspended." + workspace)
+                    or read(db, "work.verified." + workspace)):
+                raise AccountError(401, "credentials")
+            token = secrets.token_urlsafe(32)
+            age = min(LOGIN_AGE, remaining)
+            self._issue(db, current, token, device, workspace, now, age)
+            return token, device, age
         uid = _claim(db, device, match["claim"]) if match["claim"] else workspace
         db.execute("""UPDATE galpi_accounts SET workspace=?, first_login=coalesce(first_login,?),
                       claim=NULL,temporary_until=NULL,verifier=? WHERE email=?""",

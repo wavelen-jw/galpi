@@ -89,6 +89,7 @@ export class SharedEditor {
     finally{this.readingCheckpoint=false;}
   }
   private checkpoint?:{point:number;revision:number;number:number};
+  get savedVersion(){return this.savedNumber;}
   get versionStatus(){
     const saved=this.checkpoint, live=this.live;
     if(!live||this.ended||!this.target.extended||this.leaveBlocked)return "";
@@ -621,8 +622,8 @@ export class SharedEditor {
   }
 }
 
-export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry,openFile}:{
-  editor:SharedEditor;openFile?:()=>void;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:(memo?:boolean,batch?:boolean)=>void;leave:()=>void;retry:()=>void;
+export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,leave,retry,openFile}:{
+  editor:SharedEditor;openFile?:()=>void;sharing:React.ReactNode;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:(memo?:boolean,batch?:boolean)=>void;leave:()=>void;retry:()=>void;
 }){
   const [attempt,setAttempt]=useState(0);
   const status=e.live?labels[e.live.status]:e.stage;
@@ -679,25 +680,29 @@ export function TeamPanel({editor:e,controls,visible,busy,hide,focus,leave,retry
   return <>
     <aside className={"onedit-pane shared-pane"+(visible?"":" tucked")} aria-label="공동편집기" inert={!visible} aria-hidden={!visible}>
       <div className={"editor-status"+(e.error?" warn":"")}>
-        <button className="mobile-back" onClick={hide}><Icon name="chat"/>대화</button>
-        <EditorStatus alert={!!e.error} urgent={!!(e.selectionHint||e.leaveBlocked||e.unknown||e.previousOperation||e.backupNeeded||e.ended)}>
-          {e.live?.role==="viewer"?(e.target.downgraded?"읽기 전용으로 변경되었습니다 · ":"읽기 전용 · "):""}{text}{e.error && <small> · 작업번호 {e.trace}</small>}
-          {!e.error && e.versionStatus && <> · {e.versionStatus}</>}
-          {e.selectionHint&&<small> · 질문하거나 수정할 글을 먼저 선택한 뒤 ‘질문·수정’을 누르세요.</small>}
-          {!!others&&!e.error&&!e.selectionHint&&!e.leaveBlocked&&<small> · {others}</small>}
-        </EditorStatus>
+        <button className="mobile-back" aria-label="대화로 돌아가기" onClick={hide}><Icon name="chat" size={16}/>대화</button>
         {e.leaveBlocked&&<button className="secondary" onClick={()=>{e.leaveBlocked=false;e.refresh();}}>계속 편집</button>}
         {!e.ended&&((e.unknown||e.previousOperation)?<>
           <button onClick={()=>void (e.canFinalize?e.settle(false):e.resolve())} disabled={locked}>결과 확인</button>
           {e.canFinalize&&<button onClick={()=>void e.settle(true)} disabled={locked}>미반영 요청 취소</button>}</>:
-        e.canEdit&&<button className="use-selection" onPointerDown={ev=>ev.preventDefault()}
-           onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}>질문·수정</button>)}
+        e.canEdit&&<button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="선택한 글로 대화" onPointerDown={ev=>ev.preventDefault()}
+           onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}><Icon name="quote" size={15}/>선택한 글로 대화</button>)}
         {visible&&!e.ended&&e.memoClient&&!e.pin&&!e.previousOperation&&!e.unknown&&
           (e.batch?<BatchDialog batch={e.batch} disabled={locked||!e.ready} check={i=>void e.reviewMemo(i)}
             finish={()=>{e.batch=undefined;e.refresh();}}/>:<MemoPicker initial={e.reviewMemos&&e.ready} openedOnce={()=>{e.reviewMemos=false;}} client={e.memoClient} disabled={locked||!e.ready} pick={m=>void e.capture(focus,m)}/>)}
+        <EditorStatus alert={!!e.error} urgent={!!(e.selectionHint||e.leaveBlocked||e.unknown||e.previousOperation||e.backupNeeded||e.ended)}>
+          {e.live?.role==="viewer"?(e.target.downgraded?"읽기 전용으로 변경되었습니다 · ":"읽기 전용 · "):""}{text}{e.error && <small> · 작업번호 {e.trace}</small>}
+          {!e.error && e.versionStatus && <> · <span className="live-version">{e.versionStatus}</span>
+            <span className="live-short" aria-hidden="true">v{e.savedVersion}</span></>}
+          {e.selectionHint&&<small> · 질문하거나 수정할 글을 먼저 선택한 뒤 ‘선택한 글로 대화’을 누르세요.</small>}
+          {!!others&&!e.error&&!e.selectionHint&&!e.leaveBlocked&&<small className="live-peers"> · {others}</small>}
+        </EditorStatus>
         {!e.ended&&!e.hostOpen&&openFile&&<button className="icon-btn" title="불러오기" aria-label="불러오기" disabled={locked||!e.ready}
           onClick={openFile}><Icon name="folder" size={16}/></button>}
-        {!e.ended&&e.canSave&&<button className="primary" disabled={saveDisabled} onClick={save}>버전 저장</button>}
+        {sharing}
+        {!e.ended&&e.canSave&&<div className="doc-save-group">
+          <button className="primary" aria-label="버전 저장" title="공동 작업본을 새 버전으로 저장" disabled={saveDisabled} onClick={save}>저장</button>
+        </div>}
         {controls}
       </div>
       <div className="frame-stage" inert={e.checkingExit||e.retiring} style={e.retiring?{visibility:"hidden"}:undefined}>

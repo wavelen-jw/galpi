@@ -78,7 +78,7 @@ type Props = {
   documents?:RecentDocument[];
   olderDocuments:(last:RecentDocument)=>Promise<RecentDocument[]>;
   visit:(d:RecentDocument,pin?:boolean)=>void;
-  demo: Demo; me: Me | null; list: Chat[]; visible?: string; blocked: boolean; navigationBlocked:boolean; listBusy:boolean; listError:string;
+  demo: Demo; me: Me | null; list: Chat[]; visible?: string; activeSpace?:string; blocked: boolean; navigationBlocked:boolean; listBusy:boolean; listError:string;
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
@@ -287,8 +287,14 @@ const SidebarView = memo(function SidebarView(p: Props) {
     }catch{setOlder({base,items,status:"error"});}
   }
   const chatGroups=new Map(p.list.map(c=>[c.id,group(c)]));
+  const bySpace=new Map<string,RecentDocument[]>();
   const byGroup=new Map<string,RecentDocument[]>(),byChat=new Map<string,RecentDocument[]>();
   for(const d of p.documents??[]){
+    const space=d.bucket||(d.chat&&chatGroups.get(d.chat));
+    if(space&&mode!=="대화"){
+      if(!bySpace.has(space))bySpace.set(space,[]);
+      bySpace.get(space)!.push(d);
+    }
     const key=d.pinned?"pinned":(d.chat&&chatGroups.get(d.chat))||d.bucket||"recent";
     if(!d.pinned&&d.chat){
       if(!byChat.has(d.chat))byChat.set(d.chat,[]);
@@ -301,7 +307,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
   }
   const filesFor=(key:string)=>byGroup.get(key)??[];
   const pinnedDocs=filesFor("pinned"), pinnedChats=mode==="문서"?[]:rows("pinned");
-  const visibleProjects=projects.filter(f=>mode==="전체"||(mode==="문서"?filesFor(f.id).length:
+  const visibleProjects=projects.filter(f=>mode==="전체"||(mode==="문서"?bySpace.has(f.id):
     rows(f.id).length||p.navigation.populatedCollapsed?.includes(f.id)));
   const folders=new Map(projects.map(f=>[f.id,f]));
   const shown=new Set(visibleProjects.map(f=>f.id));
@@ -379,18 +385,26 @@ const SidebarView = memo(function SidebarView(p: Props) {
     return p.navigation.more?.includes(key) && <button className="thread-hint" data-more-chats onClick={p.more}>
       대화 더 보기</button>;
   }
+  const [allItems,setAllItems]=useState(new Set<string>());
   function project(f:Project):React.ReactNode{
     const item={id:f.id,project:true};
     const children=rows(f.id);
-    const files=filesFor(f.id);
+    const files=bySpace.get(f.id)??[];
+    const items=[
+      ...files.map(d=>({time:d.touched,pinned:!!d.pinned,render:()=>documentRow(d)})),
+      ...(mode==="문서"?[]:children).map(c=>({time:(c.updated??0)*1000,pinned:false,render:()=>chatRow(c)}))
+    ].sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.time-a.time);
+    const more=mode!=="문서"&&p.navigation.more?.includes(f.id);
+    const expandable=items.length||branches.has(f.id)||more||(mode!=="문서"&&p.navigation.populatedCollapsed?.includes(f.id));
+    const full=allItems.has(f.id);
     return <div key={f.id} className="project">
       <div className="thread-item section-title" data-folder={f.id} data-group={f.id} {...dnd.row(item)}>
-        <button className="icon-btn space-fold" aria-label={f.title+(f.collapsed?" 펼치기":" 접기")} aria-expanded={!f.collapsed} disabled={p.blocked}
+        {expandable?<button className="icon-btn space-fold" aria-label={f.title+(f.collapsed?" 펼치기":" 접기")} aria-expanded={!f.collapsed} disabled={p.blocked}
           onClick={()=>change({action:"collapseProject",id:f.id,collapsed:!f.collapsed})}>
-          <Icon name={f.collapsed?"right":"down"} size={14}/>
-        </button>
-        <button className="chat-row" title={f.title} disabled={p.blocked} onClick={()=>f.space?p.openSpace(f.space):p.start(f)}>
-          <Icon name="folder" size={16}/><span>{f.title}</span>
+          <Icon name="folder" size={16}/><Icon name={f.collapsed?"right":"down"} size={14}/>
+        </button>:<span className="space-fold"><Icon name="folder" size={16}/></span>}
+        <button className="chat-row" aria-current={f.space&&f.space===p.activeSpace?"page":undefined} title={f.title} disabled={p.blocked} onClick={()=>f.space?p.openSpace(f.space):p.start(f)}>
+          <span>{f.title}</span>
         </button>
         <button className="icon-btn row-more" title="업무공간 관리" aria-label={f.title+" 업무공간 메뉴"}
           aria-expanded={menu?.type==="project"&&menu.row.id===f.id} disabled={p.blocked} {...dnd.handle(item)}
@@ -398,10 +412,11 @@ const SidebarView = memo(function SidebarView(p: Props) {
       </div>
       {!f.collapsed && <div className="section-threads" data-group={f.id}>
         {branches.get(f.id)?.map(project)}
-        {mode==="문서" ? files.map(d=>documentRow(d)) : <>
-        {children.map(row)}{nextPage(f.id)}
-        {!f.space && !children.length && !branches.has(f.id) && <button className="thread-hint" disabled={p.navigationBlocked} onClick={()=>p.start(f)}>
-          <Icon name="plus" size={14}/>새 대화 시작</button>}</>}
+        {items.slice(0,full?items.length:3).map(item=>item.render())}
+        {items.length>3&&<button className="nested-more" aria-expanded={full} onClick={()=>setAllItems(old=>{
+          const next=new Set(old);if(!next.delete(f.id))next.add(f.id);return next;
+        })}>{full?"간략히 보기":"더 보기"}</button>}
+        {more&&(full||items.length<=3)&&nextPage(f.id)}
       </div>}
     </div>;
   }

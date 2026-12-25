@@ -129,3 +129,23 @@ button.hub-line:hover {background:var(--well)}
 .compact-empty .file-tools button {margin:0 0 0 auto}
 .attachment-choice .file-line {padding-right:0}
 .attachment-choice .file-quick {flex:0 0 auto}
+
+.hub-children h4,.hub-files-title {margin:20px 0 10px;font-size:15px}
+.hub-children>div {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:8px}
+.hub-children .workspace-folder {border:1px solid var(--line)}
+.shell.browsing {--sidebar-size:clamp(248px,20vw,284px)}
+.browsing .hub-full {position:absolute;inset:0 0 0 auto;width:100%;box-shadow:none;z-index:3}
+.browsing #chat-sidebar~.hub-full {width:calc(100% - var(--sidebar-size))}
+.browsing .work-panes {visibility:hidden}
+.browsing .workspace-library {display:block;max-width:1140px;margin:auto}
+.browsing .workspace-rail {position:static;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-height:none;overflow:visible;border:0;border-bottom:1px solid var(--line);padding:0 0 12px;margin:0 0 22px}
+.browsing .workspace-views {display:flex;flex-wrap:wrap;gap:3px;margin:0;padding:0;border:0;flex:1}
+.browsing .workspace-views .workspace-folder,.browsing .workspace-rail>.workspace-folder {width:auto;gap:6px;font-size:13px;min-height:36px;padding:6px 9px;white-space:nowrap}
+.browsing .workspace-rail-head .folder-switch {display:flex;gap:5px;font-size:13px;color:var(--sub);padding:8px}
+.browsing .workspace-folders,.browsing .workspace-name-form {flex-basis:100%;max-height:35vh;overflow:auto}
+.browsing .workspace-folders:empty {display:none}
+.browsing .workspace-rail-head {margin-left:auto}
+.browsing .workspace-files {max-height:none;overflow:visible}
+.browsing .workspace-rail {flex-direction:row}
+.browsing .workspace-views {justify-content:flex-start}
+.browsing .workspace-rail-head {padding:0}

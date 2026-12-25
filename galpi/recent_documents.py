@@ -49,8 +49,11 @@ def rows(db, user):
         old = items.get(key,{})
         items[key] = dict(chats=old.get("chats",[]),bucket=old.get("bucket"),name=r["name"],team=r["team"],doc=r["id"],chat=old.get("chat"),
                           touched=max(int(r["value"]),old.get("touched",0)))
+    from .workspace import bucket
     result = []
     for key,item in items.items():
+        if key[1]:
+            item["bucket"] = bucket(key[1])
         ident = digest(json.dumps(key).encode())
         result.append(dict(item,key=ident,pinned=ident in pinned))
     return sorted(result, key=position, reverse=True)

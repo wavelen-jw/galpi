@@ -246,6 +246,8 @@ function App() {
   function resetMemory(){setEditingMemory(null);MB("");}
   const stick = useRef(true);
   const sidebarButton = useRef<HTMLButtonElement>(null);
+  const [hubKey,reopenHub]=useState(0);
+  const [hubSpace,setHubSpace]=useState("");
   const [picking,setPicking]=useState(false);
   const [hint,setHint]=useState<{kind:ReturnType<typeof composeHint>; text:string; chat?:string}>();
   const filePicker = useRef<HTMLInputElement>(null);
@@ -481,6 +483,7 @@ function App() {
   };
   function openSettings(page: "library" | "memories",invites=false,pick=false) {
     setPicking(pick);
+    if(page==="library"&&!pick&&!mobile)setCollapsed(false);
     setTeamView(invites);
     setSharedVersion(undefined);
     if (mobile) setMobileOpen(false);
@@ -1467,6 +1470,7 @@ function App() {
   async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask}) {
     if(!await work.departure())return;
     if (!leaveStream())return;
+    showSettings(null);
     if (chat || acceptedChat) stashDraft();
     const draft=chat && !project && !task ? drafts.current.get("") : undefined;
     setWelcomeIndex(index=>(index+1)%welcomeMessages.length);
@@ -1503,6 +1507,7 @@ function App() {
     requestAnimationFrame(() => inputEl.current?.focus());
   }
   async function openChat(row:Chat){
+    showSettings(null);
     if(searchOpen) requestComposerFocus(true);
     Q("");setSearchOpen(false);setMobileOpen(false);
     if(row.id===(acceptedChat ?? chat?.id)) showExample(null);
@@ -1568,13 +1573,18 @@ function App() {
   const toggleList = <button ref={sidebarButton} className="icon-btn list-open"
       aria-label="대화 목록" title="대화 목록" aria-controls="chat-sidebar" aria-expanded={sidebar}
       onClick={() => { if (mobile) setMobileOpen(true); else setCollapsed(false); }}><Icon name="panel" size={21}/></button>;
-  return <div className={demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
+  const docked=settings==="library"&&!picking&&!mobile;
+  function openHub(space?:string){
+    if(filters.current.space!==space)filters.current={query:"",latest:false,space};
+    reopenHub(n=>n+1);openSettings("library");
+  }
+  return <div className={docked?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar
-      documents={documents} visit={visitDocument}
+      documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
-      coauthor={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}
-      demo={demo} me={me} list={list} visible={acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
+      coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
+      demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
       navigation={navigation} more={moreChats} listState={listState} reload={fetchList}
       change={change=>void changeSidebar(change)} remove={removeChat}
@@ -1585,11 +1595,11 @@ function App() {
         returnToEntry();
       })}
       show={async item => { if (await work.departure()) showExample(item); }}
-      openSpace={space=>{filters.current={query:"",latest:false,space};openSettings("library");}}
-      load={openChat} start={startChat} settings={openSettings} invitations={invitations.count} close={closeSidebar} trash={directChat?openTrash:undefined}
+      openSpace={openHub}
+      load={openChat} start={startChat} settings={(page,invites)=>page==="library"&&!invites?openHub():openSettings(page,invites)} invitations={invitations.count} close={closeSidebar} trash={directChat?openTrash:undefined}
       mobile={mobile}
     />}
-    <div className="work-panes">
+    <div className="work-panes" inert={docked}>
     <main id="chat-workspace" className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
       aria-hidden={mobile && sidebar ? true : undefined}>
       <header className="topbar">
@@ -1881,7 +1891,7 @@ function App() {
     </Modal>}
     {coauthor && teams?.openPanel && <Coauthor client={teams} close={()=>showCoauthor(false)}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFiles().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
-    {settings && me && !demo.enabled && <Modal key={settings} title={settings==="library"?"업무공간":"개인화"}
+    {settings && me && !demo.enabled && <Modal docked={docked} key={settings} title={settings==="library"?"업무공간":"개인화"}
       close={()=>{resetMemory();setSharedVersion(undefined);setTeamView(false);showSettings(null);}} variant={"settings "+settings+(settings==="library"&&!picking?" hub-full":"")}>
       <div className="panel-body" ref={libraryBody} key={settings}>
         {notice}
@@ -1901,7 +1911,7 @@ function App() {
           createDocument={common&&work.enabled?space=>{showSettings(null);void work.openWorkspace("blank",undefined,space);}:undefined}
           ask={(space,note)=>{if(!input.trim()&&!selected.length||confirm("입력 중인 내용을 두고 업무공간에서 새 대화를 시작할까요?"))void startChat(undefined,{space,note});}}
           origin={returnToSource} goChat={id=>{showSettings(null);void openChat({id,title:"",head:null,turns:[]});}}
-          historyFiles={documents} visitFile={d=>void visitDocument(d)} picking={picking} teams={teams} team={inTeam&&teamView} switchLibrary={switchLibrary} invitations={invitations} link={sharedVersion} filters={filters} key={storage} docs={docs} selected={selected}
+          historyFiles={documents} visitFile={d=>void visitDocument(d)} picking={picking} teams={teams} team={inTeam&&teamView} switchLibrary={switchLibrary} invitations={invitations} link={sharedVersion} onSpace={setHubSpace} docked={docked} filters={filters} key={storage+":"+hubKey} docs={docs} selected={selected}
           blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
           conversationScope={chatScope??workspace} discover={!!me.personalize&&!threadOnly} model={model}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}

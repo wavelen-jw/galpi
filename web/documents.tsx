@@ -1466,13 +1466,10 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   );
 }
 function DocumentControls({d}:{d:Control}) {
-  if (!d.solo && !d.shared) return null;
+  if (!d.solo) return null;
   return <>
     {d.solo && <button className="icon-btn" aria-label="전체화면 접기" title="전체화면 접기"
       onClick={()=>d.setSolo(false)}><Icon name="collapse"/></button>}
-    {d.shared?.target.owner && !d.shared.ended && <GuestLink key={d.shared.target.doc.id} client={d.teamClient} target={d.shared.target}/>}
-    {d.shared && <button className="icon-btn joint-close" aria-label="문서 닫기" disabled={d.blocked} onClick={()=>void d.leaveTeam()}
-      title="나만 문서 닫기 · 다른 사람의 편집은 계속됩니다"><Icon name="cross" size={17}/></button>}
   </>;
 }
 export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: boolean }) {
@@ -1482,7 +1479,14 @@ export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: b
     <>
       {d.chooser==="open"?<OpenDocument d={d}/>:d.chooser && <DocumentChooser d={d} />}
       {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d}/>}
-      {panel && <TeamPanel key={panel.sessionId} editor={panel} controls={<DocumentControls d={d}/>} visible={d.visible&&!d.candidate} busy={busy}
+      {panel && <TeamPanel key={panel.sessionId} editor={panel}
+        sharing={d.shared?.target.owner && !d.shared.ended && <GuestLink key={d.shared.target.doc.id} client={d.teamClient} target={d.shared.target}/>}
+        controls={d.shared&&<>
+          <button className="icon-btn doc-close joint-close" aria-label="문서 닫기" disabled={d.blocked} onClick={()=>void d.leaveTeam()}
+            title="나만 문서 닫기 · 다른 사람의 편집은 계속됩니다"><Icon name="cross" size={16}/></button>
+          <DocumentControls d={d}/>
+          <button aria-label="편집창 접기" title="편집창 접기" className="icon-btn tuck" onClick={()=>d.show(false)}><Icon name="panel"/></button>
+        </>} visible={d.visible&&!d.candidate} busy={busy}
         openFile={d.shared?.target.handoff&&!d.chooser?()=>d.choose("open"):undefined}
         hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.leaveTeam()}
         retry={()=>void d.teamClient.openPanel?.(d.shared!.target)}/>}

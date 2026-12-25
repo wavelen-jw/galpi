@@ -455,7 +455,8 @@ class Site:
         if uid and self.accounts and self.accounts.otp:
             from .email_login import root
             details["manageAccounts"]=root(uid) and details["verified"]
-            if not details["verified"]:
+            from .email_login import trial_remaining
+            if not details["verified"] and not trial_remaining(details.get("email") or ""):
                 uid=None
         allowed = await asyncio.to_thread(self.account_models,uid) if uid and self.accounts else self.models.available()
         response = JSONResponse(dict(enabled=False, archive=True, examples=[],
@@ -500,7 +501,7 @@ class Site:
             from . import email_login
             if action=="manage":
                 return JSONResponse(await asyncio.to_thread(email_login.manage,self.accounts,name,data,peer,req.headers.get("x-galpi-workspace")))
-            if action not in ("send-code","verify-code","complete"):
+            if action not in ("send-code","verify-code","complete","login"):
                 raise HTTPException(403)
             audit: dict[str,str] = {}
             req.scope["galpi.auth"] = audit

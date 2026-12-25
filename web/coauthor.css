@@ -11,7 +11,7 @@
 .guest-page strong {color:var(--brand)}
 .guest-page .primary {width:100%;margin-top:14px}
 .guest-editor {display:flex;flex-direction:column;height:100%}
-.guest-editor header {padding:7px 12px;font-size:13px;background:var(--well)}
+.guest-editor .editor-status {background:var(--canvas)}
 .guest-editor span {color:var(--sub);margin-left:10px}
 .guest-editor iframe {flex:1;min-height:0;width:100%;border:0}
 .coauthor label.with-password{display:flex;align-items:center;gap:8px;cursor:pointer}

@@ -4,7 +4,7 @@ import type {RecentDocument} from "./sidebar";
 import { FileIcon } from "./FileIcon";
 import { attachmentNotice } from "./attachmentNotice";
 export { attachmentNotice };
-import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { memo, useLayoutEffect, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { Doc, FileIndex } from "./chatTypes";
 import {request,bindShare,MemberPicker,invitationFields,LinkInvite,Teams,SharedHits,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
 import { Icon, Modal, Popover } from "./ui";
@@ -71,6 +71,8 @@ type Props = {
   teams?:TeamClient;
   team:boolean|Doc;
   switchLibrary:(view:boolean|Doc,link?:TeamLink)=>void;
+  docked?:boolean;
+  onSpace?:(space:string)=>void;
   picking?:boolean;
   invitations:ReturnType<typeof useInvitationCount>;
   conversationScope:string;
@@ -120,6 +122,7 @@ const FILE_DRAG = "application/x-galpi-workspace-file";
 const fileWorkspace = (doc:Doc) => doc.workspace===undefined ? "" : doc.workspace;
 type WorkspaceSelection = string | null | undefined;
 
+const scrollPositions=new WeakMap<object,Map<string,number>>();
 export function FileLibrary(p: Props) {
   const {team}=p;
   const [alerts,showAlerts]=useState(false);
@@ -206,6 +209,7 @@ export function FileLibrary(p: Props) {
   const [filtersOpen,showFilters]=useState(false);
   const [summary,showSummary]=useState<Summary>();
   const home=active&&!p.picking&&!recent&&!team&&!alerts&&!bin&&paged?active.name:"";
+  useLayoutEffect(()=>{p.onSpace?.(home);},[home,p.onSpace]);
   useEffect(()=>{
     showSummary(undefined);
     if(!home)return;
@@ -393,7 +397,7 @@ export function FileLibrary(p: Props) {
     children.get(key)!.push(space);
   }
   const creatingChild=!!(parent&&editing);
-  const treeVisible=foldersOpen||creatingChild;
+  const treeVisible=foldersOpen||creatingChild||!!editing;
   function nameForm(depth:number) {
     return editing && <form className="workspace-name-form" onKeyDown={e=>{
       if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.stopPropagation();if(!blocked)setEditing(undefined);}
@@ -457,11 +461,49 @@ export function FileLibrary(p: Props) {
     </div>;
   }
   const empty=!loading&&!failed&&!term&&kind==="all"&&!scoped.length&&!(scope===undefined&&searchAll);
-  const mainDocs=summary?.documents.filter(d=>d.final||summary.pins.includes(d.series??d.id))??[];
+  const mainDocs=summary?.documents??[];
+  const documentsTitle=mainDocs.some(d=>d.final||summary?.pins.includes(d.series??d.id))?"주요 문서":"최근 문서";
+  const library=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    const el=library.current,body=el?.closest(".panel-body");
+    if(!body||!el||p.picking)return;
+    const positions=scrollPositions.get(p.filters)??new Map<string,number>();
+    scrollPositions.set(p.filters,positions);
+    const key=JSON.stringify([scope,team,alerts,bin,recent,term,kind,order]);
+    const y=positions.get(key)??0;
+    let restoring=true;
+    function restore(){
+      if(!body||!restoring)return;
+      body.scrollTop=y;
+      if(Math.abs(body.scrollTop-y)<1)restoring=false;
+    }
+    // Closing a dialog hides its layout before child cleanup can read scrollTop.
+    let last=y;
+    function remember(){
+      if(!restoring&&body?.clientHeight)last=body.scrollTop;
+    }
+    body.addEventListener("scroll",remember);
+    const stop=()=>{restoring=false;};
+    const observer=new ResizeObserver(restore);
+    observer.observe(el);
+    restore();
+    body.addEventListener("wheel",stop);
+    body.addEventListener("pointerdown",stop);
+    return ()=>{
+      remember();
+      body.removeEventListener("scroll",remember);
+      positions.delete(key);
+      if(last)positions.set(key,last);
+      if(positions.size>60)positions.delete(positions.keys().next().value!);
+      observer.disconnect();
+      body.removeEventListener("wheel",stop);
+      body.removeEventListener("pointerdown",stop);
+    };
+  },[p.filters,p.picking,scope,team,alerts,bin,recent,term,kind,order]);
   const canLink=!!home&&!!p.currentChat&&summary&&!summary.chats.some(c=>c.id===p.currentChat);
   const siblings=children.get(menu?.space.parent??"")??[];
   const menuIndex=siblings.findIndex(s=>s.name===menu?.space.name);
-  return <section id="library" className={(spaces||p.teams)?"workspace-library":undefined}>
+  return <section id="library" ref={library} className={(spaces||p.teams)?"workspace-library":undefined}>
     {(spaces||p.teams) && <nav className="workspace-rail" aria-label="업무공간 관리">
       <div className="workspace-views" role="group" aria-label="파일 보기">
         {folder(undefined,"모든 파일",total())}
@@ -474,12 +516,12 @@ export function FileLibrary(p: Props) {
         {paged&&!p.picking&&<button className={"workspace-folder"+(bin&&!team?" selected":"")} onClick={()=>{personal(undefined);showBin(true);}}><Icon name="trash" size={17}/><span>휴지통</span></button>}
         {total(null)>0 && folder(null,"원래 대화만",total(null))}
       </div>
-      {spaces&&(!p.picking||spaces.length>0)&&<><div className="workspace-rail-head"><b className={spaces.length?"has-folders":undefined}>내 업무공간</b>
+      {spaces&&(!p.picking||spaces.length>0)&&<><div className="workspace-rail-head">{!p.docked&&<b className={spaces.length?"has-folders":undefined}>내 업무공간</b>}
         {spaces.length>0&&<button className="folder-switch" aria-expanded={treeVisible}
-          onClick={()=>showFolders(!foldersOpen)} disabled={creatingChild}>내 업무공간 <Icon name={treeVisible?"up":"down"} size={15}/></button>}
+          onClick={()=>showFolders(!foldersOpen)} disabled={creatingChild}>{p.docked?"공간 관리":"내 업무공간"} <Icon name={treeVisible?"up":"down"} size={15}/></button>}
         {!p.picking&&<button className="icon-btn" aria-label="새 업무공간" title="새 업무공간" disabled={blocked} onClick={()=>editWorkspace("create")}><Icon name="plus"/>{!spaces.length&&!editing&&<span>만들기</span>}</button>}</div>
       {!parent && nameForm(0)}
-      <div className="workspace-folders" data-expanded={treeVisible}>{tree()}</div>
+      <div className="workspace-folders" data-expanded={treeVisible}>{(!p.docked||treeVisible)&&tree()}</div>
       {menu&&menuIndex>=0&&<Popover anchor={menu.anchor} label="업무공간 옵션" close={()=>setMenu(undefined)}>
         <button onClick={()=>editWorkspace("create",menu.space)}><Icon name="plus" size={16}/>하위 업무공간 만들기</button>
         <button onClick={()=>editWorkspace("rename",menu.space)}><Icon name="pen" size={16}/>이름 변경</button>
@@ -543,6 +585,7 @@ export function FileLibrary(p: Props) {
     <div className="workspace-files" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))dragOver(e,scope===null?null:uploadScope,"files");}}
       onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(undefined);}}
       onDrop={e=>{if(e.dataTransfer.types.includes("Files"))drop(e,scope===null?null:uploadScope);}} data-drag-over={dropTarget==="files"?"true":undefined}>
+      {home&&active?.parent&&<button className="team-link" onClick={()=>personal(active.parent)}>‹ {workspaceTitle(spaces!,active.parent)}</button>}
       {spaces && <div className="workspace-heading">
         <h3>{p.picking&&"대화에 첨부 · "}{recent?"최근 파일":scope===undefined?"모든 파일":workspaceTitle(spaces,scope)}</h3>
         {empty&&scope===undefined&&paged&&p.teams&&<button className="icon-btn" title="공유 파일 검색" aria-label="공유 파일 검색" onClick={()=>showSearch(true)}><Icon name="search"/></button>}
@@ -552,6 +595,9 @@ export function FileLibrary(p: Props) {
         {active&&p.teams&&!p.picking&&<button className="secondary" disabled={blocked} onClick={()=>active.shared?invite({workspace:active.name}):openInvitation({name:active.title||active.name,workspace:active.name})}><Icon name="people" size={16}/>{active.shared?"공유 관리":"업무공간 초대"}</button>}
       </div>}
       {home&&p.teams&&<WorkspaceNote key={home} client={p.teams} target={{space:home}} ask={p.discover&&!blocked?task=>p.ask(home,task):undefined}/>}
+      {home&&!!children.get(home)?.length&&<section className="hub-children"><h4>하위 업무공간</h4>
+        <div>{children.get(home)?.map(child=>folder(child.name,child.title||child.name,total(child.name)))}</div>
+      </section>}
       {active?.shared&&<p className="workspace-feedback">새로 올리는 파일도 이 업무공간 구성원에게 공유됩니다.</p>}
       {active?.discoverable&&!p.picking&&<small className="hub-discovery">일반 대화에서도 자동 참조 중</small>}
       {!!error && <p className="workspace-feedback" role="alert">{error}</p>}
@@ -567,7 +613,7 @@ export function FileLibrary(p: Props) {
             업무 개요<Icon name={overview===home?"up":"down"} size={16}/>
           </button>
           <div key={home} className="hub-cards">
-          {mainDocs.length>0&&<section><h4>주요 문서</h4>
+          {mainDocs.length>0&&<section><h4>{documentsTitle}</h4>
             {mainDocs.map(d=><button key={d.id} className="hub-line" onClick={()=>/\.hwpx?$/i.test(d.name)&&p.open?openFile(p,d):p.download(d)}>
               <Icon name="file" size={16}/><span>{d.name}</span><small>{d.final?"확정 ":""}v{d.version}</small></button>)}
           </section>}
@@ -588,6 +634,7 @@ export function FileLibrary(p: Props) {
           <Icon name="editor"/><span>{d.name}<small>{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {new Date(d.touched).toLocaleString("ko-KR")}</small></span>
         </button>)}
       </details>}
+      {home&&!empty&&<h4 className="hub-files-title">관련 파일</h4>}
       <div className={"file-toolbar"+(empty&&scope!==null?(home?" hub-empty compact-empty":" hub-empty"):"")}>
         <div className="file-tools">
           {empty&&scope!==null&&<><Icon name="folder" size={home?18:38}/><strong>{home?"관련 파일":p.picking?"대화에 첨부할 파일을 올리세요":"파일을 올려 AI와 대화하세요"}</strong>

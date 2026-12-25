@@ -169,3 +169,12 @@ button.identity {min-height:48px;padding:7px 11px 7px 7px;font-size:14px;text-al
 .project>.section-title .space-fold {padding:0;justify-content:center;flex:none}
 .project>.section-title .chat-row {flex:1;min-width:0;padding-left:0;font-weight:600;font-size:14px}
 .project>.section-threads>.thread-item:not(.section-title) {margin-left:16px}
+.project>.section-title .space-fold {width:30px;height:32px;display:inline-flex;align-items:center;color:var(--brand);border-radius:8px}
+.space-fold svg:first-child {fill:currentColor;fill-opacity:.18}
+.space-fold svg+svg {display:none}
+.space-fold:focus-visible svg:first-child,.project>.section-title:hover button.space-fold svg:first-child {display:none}
+.space-fold:focus-visible svg+svg,.project>.section-title:hover button.space-fold svg+svg {display:block}
+@media (hover:none),(max-width:760px) {
+  button.space-fold svg:first-child {display:none}
+  button.space-fold svg+svg {display:block}
+}

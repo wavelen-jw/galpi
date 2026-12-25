@@ -136,10 +136,10 @@ def verify(a, b, c, site, out):
             dialog=c.get_by_role("dialog",name="불러오기",exact=True)
             expect(dialog).to_be_visible()
             btn(dialog,"닫기").click()
-    assert not btn(c, "질문·수정").count() and not btn(c, "버전 저장").count()
+    assert not btn(c, "선택한 글로 대화").count() and not btn(c, "버전 저장").count()
     title(a, f)
     if site.team_link.phase >= 2:
-        btn(a, "질문·수정").click()
+        btn(a, "선택한 글로 대화").click()
         expect(a.locator(".shared-pane .editor-status")).to_contain_text("먼저 선택")
         title(a, f)
     if "--pending-exit" in sys.argv:
@@ -268,7 +268,7 @@ def changes(a, b, c, f, g, h, site, out):
             title(a, f)
         for _ in original:
             a.keyboard.press("Shift+ArrowRight")
-        btn(a, "질문·수정").click()
+        btn(a, "선택한 글로 대화").click()
         try:
             expect(a.locator(".doc-selection p")).to_have_text(original, timeout=4500)
             recorder.replies.append(result)
@@ -662,7 +662,7 @@ def rich(a, b, c, f, g, h, site, out):
         a.keyboard.press("Home")
         for _ in original:
             a.keyboard.press("Shift+ArrowRight")
-        btn(a, "질문·수정").click()
+        btn(a, "선택한 글로 대화").click()
         expect(a.locator(".doc-selection p")).to_have_text(original)
         assert a.locator(".doc-selection p").inner_text().strip() == original
 
