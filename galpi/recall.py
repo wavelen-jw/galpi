@@ -453,10 +453,10 @@ def _files(ev, db, words, rows, selected, files, ranks, hits, named):
         if not rows_for_file and words:
             rows_for_file = ranked(db, ev.owner, " ".join(words), source=key, limit=2,
                                    dense=False, include_structure=True)
-        if original and key == original[0]:
+        if original and key == original.source:
             # Only within the already selected edition. Repeated title rows
             # should not displace a passage matching the requested field.
-            fields = tuple(w for w in words if w != original[1])
+            fields = tuple(w for w in words if w != original.label)
             rows_for_file.sort(key=lambda b: -_score(fields, b["body"]))
         if key in samples:
             changed = excerpt(db,key,samples[key],1,model_view=True)
@@ -741,9 +741,70 @@ def project(ev, db, row, provider, frames):
         "Otherwise cite sources, distinguish proposals and flag unresolved differences."))]
 
 
+def _question_location(question):
+    # Long requests use the authenticated turn viewer, not a truncated excerpt.
+    return f"question:0-{len(question)}" if len(question) <= 900 else "question"
+
+
+def prepare_comparison(ev, frames):
+    """Address the user's change *before* generation, never infer an S number from prose."""
+    original = getattr(getattr(ev.store, "references", None), "original_file", None)
+    if not original or not original.correction or len(frames) < 2:
+        return
+    prior, current = frames[-2:]
+    if (not prior.addressable or prior.source != original.correction or not prior.question
+            or not any(doc.get("source") == original.source and doc.get("passages")
+                       for record in current.records for doc in record.get("related_work", ()))):
+        return
+    for record in prior.records:
+        if record.get("turn") == prior.source:
+            record["question_ref"] = ev.cite(prior.source, _question_location(prior.question), "사용자 수정 요청")
+            return
+
+
+def _records(item):
+    """Only app-generated headers, never the trailing user text."""
+    from galpi.core.context import BOUNDARY
+    for part in item.get("content", ())[:-1]:
+        text = part.get("text", "") if isinstance(part, dict) else ""
+        if text.startswith(BOUNDARY):
+            yield from json.loads(text[len(BOUNDARY):])
+
+
+def comparison_receipt(ev, items, delivered):
+    """Provide navigation, not attribution. Only pair an intact user turn with a sent passage."""
+    original = getattr(getattr(ev.store, "references", None), "original_file", None)
+    if not original or not original.correction or not delivered or len(items) < 3:
+        return
+    prior, _, current = items[-3:]
+    row = ev.store.rows[-1]
+    if (row["id"] != original.correction or row["access"] not in ("raw", "shared")
+            or any(item.get("role") != "user" or not isinstance(item.get("content"), list)
+                   or not item["content"] or not isinstance(item["content"][-1], dict)
+                   for item in (prior, current))
+            or prior["content"][-1].get("text") != row["question"]):
+        return
+    change = next((r.get("question_ref") for r in _records(prior)
+                   if r.get("turn") == original.correction), None)
+    correction = next((i for i, ref in enumerate(ev.refs, 1) if f"S{i}" == change
+                       and ref["source"] == original.correction
+                       and ref["location"] == _question_location(row["question"])), None)
+    if not correction:
+        return
+    refs = {f"S{i}": i for i in delivered if 0 < i <= len(ev.refs)
+            and ev.refs[i-1]["source"] == original.source}
+    fields = [w for w in terms(current["content"][-1]["text"]) if w != original.label]
+    passages = (part for record in _records(current) for doc in record.get("related_work", ())
+                if doc.get("source") == original.source for part in doc.get("passages", ())
+                if part.get("ref") in refs and (part.get("body") or part.get("cells") or part.get("parts")))
+    best = max(passages, key=lambda p: _score(fields, p.get("body") or dump(p.get("cells") or p["parts"])),
+               default=None)
+    if best:
+        return dict(original=refs[best["ref"]], correction=correction)
+
+
 def receipt(item):
     """Only the references in the actual post-budget outgoing record."""
-    from galpi.core.context import BOUNDARY
     refs = []
     def scan(value):
         if not isinstance(value, dict):
@@ -753,12 +814,9 @@ def receipt(item):
             refs.append(int(ref[1:]))
         for child in value.get("passages",()):
             scan(child)
-    for part in item.get("content", ())[:-1]:
-        text = part.get("text","") if isinstance(part,dict) else ""
-        if text.startswith(BOUNDARY):
-            for record in json.loads(text[len(BOUNDARY):]):
-                if "memory" in record and record.get("kind") in ("fact","decision","background","progress","role"):
-                    scan(record)
-                for candidate in record.get("related_work",()):
-                    scan(candidate)
+    for record in _records(item):
+        if "memory" in record and record.get("kind") in ("fact","decision","background","progress","role"):
+            scan(record)
+        for candidate in record.get("related_work",()):
+            scan(candidate)
     return list(dict.fromkeys(refs))

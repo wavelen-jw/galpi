@@ -325,6 +325,7 @@ class Run(engine.Run):
         self.started_at = time.monotonic()
         self.context_seconds = 0.0
         self.weekly_excerpts = None
+        self.source_comparison = None
 
         def active_menu(web, personal, collections):
             self.evidence.attachments_only = self.current_input_only()
@@ -414,6 +415,9 @@ class Run(engine.Run):
                     or (doc.get("writing") and doc["writing"].get("kind") != "builtin")))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
+        if getattr(self.store, "references", None) and self.store.references.original_file:
+            from .recall import prepare_comparison
+            prepare_comparison(self.evidence, frames)
         from .packing import paired_changes
         paired_changes(frames[-1].records)
         context = getattr(self.params, "onedit", None)
@@ -467,6 +471,9 @@ class Run(engine.Run):
         return result[0] + self.overhead
 
     async def attempt(self, items, final, cap, count, **options):
+        if getattr(self, "context_refs", None) and items[-1].get("role") == "user":
+            from .recall import comparison_receipt
+            self.source_comparison = comparison_receipt(self.evidence, items, self.context_refs)
         if not self.access.private_input:
             self.access.private_input = len(items) != 1 or items[0] != dict(
                 role="user", content=[dict(type="input_text", text=self.row["question"])])
@@ -747,6 +754,8 @@ class Run(engine.Run):
             self.receipts[-1]["learningOff"] = True
         if getattr(self, "context_refs", None) and self.receipts:
             self.receipts[-1]["contextReferences"] = self.context_refs
+            if self.source_comparison and self.status == "completed":
+                self.receipts[-1]["sourceComparison"] = self.source_comparison
         reading = getattr(self.evidence, "reading", None)
         if reading and self.receipts and (missing := reading.summary()):
             self.receipts[-1]["attachmentGaps"] = missing

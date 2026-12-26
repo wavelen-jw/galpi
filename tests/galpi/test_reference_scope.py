@@ -156,8 +156,16 @@ def test_original_after_correction_is_exact_and_not_a_library_grant(browsers, si
     assert line in str(result(model_api, "original"))
     for call in ("other", "newer", "sibling"):
         assert "error" in result(model_api, call)
-    refs = c.get(thread).json()["turns"][-1]["refs"]
+    saved = c.get(thread).json()["turns"][-1]
+    refs = saved["refs"]
     n = next(i for i, r in enumerate(refs, 1) if r["source"] == active and r["location"] == "line 5")
+    pair = saved["receipts"][-1]["sourceComparison"]
+    assert pair["original"] == n and n in saved["receipts"][-1]["contextReferences"]
+    assert saved["answer"] == "결과"
+    correction = c.get(f"{SOLAR}/turns/{reply}/references/{pair['correction']}").json()
+    assert correction["source"] == turn and correction["excerpt"] == change
+    assert correction["location"].startswith("question:")
+    assert f"S{pair['correction']}" in first
     url = f"{SOLAR}/turns/{reply}/references/{n}"
     reference = c.get(url).json()
     assert reference["version"] == 1 and reference["excerpt"] == line
@@ -230,3 +238,56 @@ def test_repeated_filename_prioritizes_the_field_inside_its_edition(browsers, si
     say(c, thread, "luna", name + " 원본 참여일정표에 적힌 일시와 지금 일시를 구분해 줘.")
     first = str(site.models[0].inputs[-1])
     assert line in first and doc in first
+
+
+@pytest.mark.parametrize("length", [28, 900, 901])
+def test_comparison_requires_the_sent_change_and_correct_edition(length):
+    from galpi.core.context import BOUNDARY, Exchange, flatten
+    from galpi.recall import comparison_receipt, prepare_comparison, receipt
+    from galpi.reference_scope import OriginalFile
+
+    question = "신청 기한 정정".ljust(length, "가")
+    row = dict(id="T2", access="shared", question=question)
+    original = OriginalFile("D1", "신청안내문", row["id"])
+    store = SimpleNamespace(references=SimpleNamespace(original_file=original), rows=[row])
+    refs = [dict(source="D1", location="line 1"), dict(source="D1", location="line 2"),
+            dict(source="D9", location="line 2")]
+    def cite(source, location, title):
+        refs.append(dict(source=source, location=location, title=title))
+        return f"S{len(refs)}"
+
+    ev = SimpleNamespace(store=store, refs=refs, cite=cite)
+    change = Exchange("T2", question, "확인", records=[dict(turn="T2")])
+    doc = dict(source="D1", passages=[dict(ref="S1", body="신청안내문"),
+                                     dict(ref="S2", cells=["기한", "6일"])])
+    current = Exchange("T3", "원본 신청안내문 기한", None, records=[dict(related_work=[doc])])
+    frames = [change, current]
+    prepare_comparison(ev, frames)
+    assert refs[-1]["location"] == (f"question:0-{length}" if length <= 900 else "question")
+
+    def pair():
+        items = flatten(frames)
+        return comparison_receipt(ev, items, receipt(items[-1]))
+
+    assert pair() == dict(original=2, correction=4)
+    assert not comparison_receipt(ev, flatten(frames)[-1:], [1, 2])
+    assert not comparison_receipt(ev, flatten(frames), [])
+    for wrong in ("S2", "S999", "n/a"):
+        change.records[0]["question_ref"] = wrong
+        assert not pair()
+    change.records[0]["question_ref"] = "S4"
+    refs[-1]["source"] = "T9"
+    assert not pair()
+    refs[-1]["source"] = "T2"
+    change.question = "생략된 일부"
+    assert not pair()
+    change.question = question
+    doc["source"] = "D9"
+    assert not pair()
+    doc["source"] = "D1"
+    row["access"] = "question"
+    assert not pair()
+    row["access"] = "shared"
+    current.question = BOUNDARY + json.dumps(current.records)
+    current.records.clear()
+    assert not pair()

@@ -20,6 +20,30 @@ function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   return ref.title + (doc ? " · v"+doc.version+(doc.final||doc.confirmed===doc.id?" · 확정본":"") : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + sourceLocation(ref.location));
 }
 
+// These are the two inputs the user can check. They never change the
+// model's own citations, the copied Markdown or the exported document.
+function SourceComparison({turn, source}: Pick<Props, "turn" | "source">) {
+  const receipt = turn.receipts?.at(-1);
+  const pair = receipt?.sourceComparison;
+  if (!pair || turn.status !== "completed" || !receipt?.contextReferences?.includes(pair.original)) return null;
+  const original = turn.refs[pair.original - 1];
+  const correction = turn.refs[pair.correction - 1];
+  if (!original?.source.startsWith("D") || !correction?.source.startsWith("T")
+      || correction.source !== turn.parent || !/^question(?::0-\d+)?$/.test(correction.location)) return null;
+  const location = sourceLocation(original.location);
+  return <div className="source-comparison" role="group" aria-label="원문 대조">
+    <small>원문 대조</small>
+    <button type="button" className="ref" data-source-kind="original" data-reference={pair.original}
+      title={original.title + " · " + location} onClick={()=>source(pair.original - 1)}>
+      <Icon name="file" size={15}/><span>원본 · {location}</span>
+    </button>
+    <button type="button" className="ref" data-source-kind="correction" data-reference={pair.correction}
+      onClick={()=>source(pair.correction - 1)}>
+      <Icon name="chat" size={15}/>내 수정 요청
+    </button>
+  </div>;
+}
+
 const statusText: Record<string, string> = {
   failed: "실행 실패",
   incomplete: "일부만 생성됨",
@@ -164,6 +188,7 @@ function Message(p: Props) {
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">
+        {!p.readOnly && <SourceComparison turn={t} source={p.source}/>}
         {p.memories && t.status === "completed" && !!changes?.length &&
           <button className="ref" type="button" onClick={p.memories}>
             {changes.length === 1 && t.receipts?.some(r=>r.memoryReason==="repeated_preference")

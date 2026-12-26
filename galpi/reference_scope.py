@@ -27,13 +27,20 @@ _REVISE = re.compile(r"(?:계획|방안|운영안|추진안|보고서|초안|문
 
 
 @dataclass(frozen=True)
+class OriginalFile:
+    source: str
+    label: str
+    correction: str | None
+
+
+@dataclass(frozen=True)
 class References:
     documents: bool
     history: bool
     drafts: bool
     fresh: bool = False
     linked: frozenset[str] = frozenset()
-    original_file: tuple[str, str] | None = None
+    original_file: OriginalFile | None = None
 
 
 _BODY = re.compile(r"\n\s*(?=#{1,6} |[□○] |\[(?:원문|참고자료|본문)(?:\]|\s*·)|\x60{3})")
@@ -100,6 +107,7 @@ def _original_file(rows, q, named_only):
     # Do not jump over a hidden turn, a new source or a scope change. A
     # request not to *edit* the original is distinct from refusing its use.
     change = prior.get("question") or ""
+    correction = None
     if re.search(r"정정|수정|변경|바꿔", change):
         records = _records(prior, "receipts")
         if (records is None or any(r.get("currentOnly") or r.get("documentMode") or r.get("documentOrigins")
@@ -109,6 +117,7 @@ def _original_file(rows, q, named_only):
                 or re.search(r"다른\s*(?:업무|사업|파일|문서|대화|자료)|대신|제외|배제|금지|"
                              r"(?:사용|조회|열람|참조|참고|읽|보|검색|활용)(?:하)?지\s*(?:말|마|않)", change)):
             return None
+        correction = prior["id"]
         prior = rows[-2]
     if prior.get("access") not in ("raw", "shared") or prior.get("attachments") not in ("[]", []):
         return None
@@ -132,7 +141,7 @@ def _original_file(rows, q, named_only):
             matches.add(sid)
     if len(matches) == 1:
         # Not a grant. ThreadView rechecks approval, destination and workspace.
-        return next(iter(matches)), label
+        return OriginalFile(next(iter(matches)), label, correction)
 
 
 def references(params, workspace, rows):
@@ -158,6 +167,6 @@ def references(params, workspace, rows):
                     and not getattr(params, "onedit", None) and params.parent and params.parent == last.get("id")):
                 original = _original_file(rows, q, named_only=documents)
                 if original and not documents:
-                    linked.add(original[0])
+                    linked.add(original.source)
     return References(documents, history, past and bool(_ORIGINAL.search(q)),
                       linked=frozenset(linked), original_file=original)
