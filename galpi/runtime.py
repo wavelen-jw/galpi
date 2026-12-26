@@ -22,7 +22,7 @@ from .skills import active, registered
 from .packing import refill, select_passages
 from .reading import Reading
 from .sources import Library
-from .writing.lookup import Lookup
+from .writing.lookup import Lookup, check_selection
 from .writing.profiles import POLICY_FORMAT, policy_format
 
 
@@ -327,8 +327,12 @@ class Run(engine.Run):
         self.weekly_excerpts = None
 
         def active_menu(web, personal, collections):
-            self.evidence.attachments_only = self.current_input_only()
-            self.evidence.conversation_only = conversation_only(self.params)
+            doc = getattr(self.params, "onedit", None)
+            guide = (doc or {}).get("writing", {})
+            draft = guide.get("kind") == "draft"
+            # A draft may see the selected inputs, never unrelated account recall.
+            self.evidence.attachments_only = self.current_input_only() or (draft and guide.get("draft") != "conversation")
+            self.evidence.conversation_only = conversation_only(self.params) or draft
             if self.evidence.attachments_only or self.evidence.conversation_only:
                 self.evidence.personal = self.evidence.history = False
                 limited = []
@@ -349,15 +353,14 @@ class Run(engine.Run):
             if getattr(self.store, "common", False) and personal and tracking and not web:
                 available = [memory.ACCOUNT_MEMORY if t is memory.MEMORY else t for t in available]
             model = features(self.store, self.provider)
-            doc = getattr(self.params, "onedit", None)
             if (not web and getattr(self.params, "writing_mode", None) == "auto"
                     and not self.params.correction and
                     (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
-                # Only public, reviewed packages. No access to the user's files or
-                # previous provider's guides when switching models on a thread.
+                # A visiting provider has a branch grant only, not an account library.
                 self.writing = Lookup(scoped=bool(model and model.scoped_writing))
                 target = self.params.target or (doc or {}).get("_writing_turn")
-                option = self.writing.offer(self.store, self.row, target)
+                owner = None if getattr(self.store, "thread_only", False) else self.owner
+                option = self.writing.offer(self.store, self.row, target, owner=owner)
                 if option:
                     available.append(option)
             if doc and doc.get("mode") == "working" and not web:
@@ -405,13 +408,22 @@ class Run(engine.Run):
                     await emit(event, value)
             self.emit = progress
 
+    def drop_optional_tools(self):
+        if not self.writing or not self.writing.methods:
+            return False
+        self.writing.failed = True
+        self.writing.methods.clear()
+        self.tool_reserve = 0
+        self.tools = [t for t in self.tools if t.get("name") != "writing_method"]
+        return True
+
     def view(self):
         start = time.monotonic()
         if self.evidence.attachments_only:
             doc = getattr(self.params, "onedit", None)
             if (self.params.web or self.params.target or (doc and (
                     doc.get("mode") not in ("file", "compose")
-                    or (doc.get("writing") and doc["writing"].get("kind") != "builtin")))):
+                    or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "draft"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
         from .packing import paired_changes
@@ -421,8 +433,8 @@ class Run(engine.Run):
             # One turn only, before the existing budget fit. Never replay selection handles.
             from .onedit.context import document_frame
             frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
-        if self.writing and not context:
-            self.writing.annotate(frames)
+        if self.writing and self.writing.methods:
+            self.writing.annotate(frames, document=bool(context))
         self.context_seconds += time.monotonic() - start
         return frames
 
@@ -550,6 +562,8 @@ class Run(engine.Run):
             self.evidence.reading = Reading(items[-1], self.evidence.current_files)
         if kind == "tool" and items:
             self.access.accept_result(items[0])
+            if self.writing:
+                self.writing.accept(items[0])
         if kind == "input" and items and getattr(self.store, "common", False):
             from .recall import receipt
             self.context_refs = receipt(items[-1])
@@ -693,6 +707,11 @@ class Run(engine.Run):
                 if used and not used.issubset(m["id"] for m in self.evidence.memory_rows(db)):
                     raise PermissionError("memory_changed")
         context = getattr(self.params, "onedit", None)
+        manual = (context or {}).get("writing", {})
+        if manual.get("kind") == "personal":
+            check_selection(db, self.owner, manual, "manual")
+        if self.writing:
+            self.writing.guard(db)
         if self.form or (context and "_check_selection" in context):
             from fastapi import HTTPException
             from .onedit import checkpoints
@@ -762,7 +781,7 @@ class Run(engine.Run):
     async def finish(self):
         post_start = time.monotonic()
         if self.receipts:
-            if self.evidence.attachments_only:
+            if self.current_input_only():
                 self.receipts[-1]["currentOnly"] = True
             self.receipts[-1].update(getattr(self.evidence, "recall_timings", {}))
             self.receipts[-1]["setupSeconds"] = round(getattr(self, "setup_seconds", 0.), 4)

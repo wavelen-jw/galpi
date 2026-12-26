@@ -14,6 +14,7 @@ from galpi.backend.store import digest
 from . import forms, review, templates, checkpoints
 from .context import REPORT_STYLE
 from .. import writing
+from ..writing import personal as personal_skills
 from .assets import Config, FrameBoundary, body, payload
 from .policy import Policy, TTL, binding, check, exact, ident, ms, record, sha, validate_access
 
@@ -42,8 +43,23 @@ class Bridge(Policy):
             return data
         if data.get("mode") == "compose":
             exact(data, "mode writing")
-            guide, receipt = writing.bind(db, owner, params.files, data["writing"],
-                                          selected=bool(params.target))
+            spec = data["writing"]
+            from ..backend.request_models import conversation_only, restricted_input
+            if (isinstance(spec, dict) and set(spec) == {"key", "sha256"}
+                    and all(type(v) is str for v in spec.values()) and spec["key"].startswith("personal-")):
+                if (getattr(turn_store, "thread_only", False) or restricted_input(params)
+                        or conversation_only(params)):
+                    raise HTTPException(400, "conflicting_source_scope")
+                guide, receipt = personal_skills.bind(db, owner, spec, params.text, "manual")
+                if turn_store is not None and getattr(turn_store, "common", False):
+                    turn_store.editor_origins.update(personal_skills.origins(db, owner, receipt))
+            else:
+                guide, receipt = writing.bind(db, owner, params.files, spec, selected=bool(params.target))
+                if receipt.get("draft") == "conversation":
+                    epoch = db.execute("SELECT epoch FROM users WHERE id=?", (owner,)).fetchone()[0]
+                    rows = (turn_store or self.store).admitted(db, owner, params.parent, epoch, destination, workspace)
+                    if not any(r["access"] in ("raw", "shared") for r in rows):
+                        raise HTTPException(409, "editor_writing_empty")
             selected = dict(mode="compose", guide=guide, writing=receipt)
             if receipt["kind"] == "builtin" and receipt.get("style", "public-report") == "public-report":
                 selected["style"] = REPORT_STYLE
@@ -94,6 +110,8 @@ class Bridge(Policy):
     def action(self,db,owner,name,d):
         if name in ("templates","template-add","template-remove"):
             return templates.action(self.store,db,owner,name,d)
+        if name.startswith("personal-"):
+            return personal_skills.action(db, owner, name, d)
         if name == "writing-skills":
             exact(d, "")
             return writing.catalog()
@@ -416,7 +434,7 @@ def install(app):
         return
     bridge=Bridge(config,app.state.store)
     with bridge.store.db() as db:
-        db.executescript(LINKS+templates.SCHEMA+checkpoints.SCHEMA)
+        db.executescript(LINKS+templates.SCHEMA+checkpoints.SCHEMA+personal_skills.SCHEMA)
     app.state.onedit=bridge
     bridge.store.editor_links=True
     app.add_middleware(FrameBoundary,bridge=bridge)

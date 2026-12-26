@@ -35,6 +35,7 @@ def template():
         onedit,
     )
     from .onedit import checkpoints, templates
+    from .writing import personal
     from .core import worker
 
     with TemporaryDirectory() as tmp:
@@ -48,6 +49,7 @@ def template():
                 + edition_review.SCHEMA
                 + onedit.LINKS
                 + templates.SCHEMA
+                + personal.SCHEMA
                 + checkpoints.SCHEMA
                 + teams.SCHEMA
                 + team_link.ACCESS

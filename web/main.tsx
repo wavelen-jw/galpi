@@ -709,6 +709,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const visible = example || chat;
   const chatScope = chat?.turns.at(-1)?.workspace;
   const writingSources = React.useMemo(()=>({
+    library:docs.filter(d=>d.workspace!==null && ["extracted","partial"].includes(d.status)),
     saved:docs.filter(d=>/-작성스킬\.md$/i.test(d.name) && (d.approved || d.pending) &&
       d.workspace!==null && (!d.workspace || d.workspace===(chatScope||workspace).trim().toLowerCase())),
     originals:docs.filter(d=>/\.hwpx$/i.test(d.name) && ["extracted","partial"].includes(d.status)
@@ -722,11 +723,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     saveSpace:navigation.projects.find(f=>f.id===(chat?list.find(c=>c.id===chat.id)?.project:newProject))?.space??chatScope??workspace,
     enabled:!!me?.onedit && demo?.enabled===false && !gate && !reader && !example, chat, common,
     writingFiles:{
-      weekly,
+      weekly,permit,spaces:me?.workspaces,
       files:selected.flatMap(id=>filesById.get(id) ?? []),
       ...writingSources,
       home:hosted && storage && !common ? info(storage)?.name+" 업무공간" : "업무공간",
       workspace:chatScope ?? workspace,
+      hasConversation:!!chat?.turns.some(t=>t.status==="completed" && t.answer),
+      prepareDraft:(ids,text)=>{
+        if ((input.trim() || selected.some(id=>!ids.includes(id))) &&
+          !confirm("입력 중인 내용과 첨부를 초안 요청으로 바꿀까요? 업무공간의 원본은 유지됩니다.")) return false;
+        select(ids);
+        I(text);
+        return true;
+      },
       prepareSummary:(ids,tableOnly)=>{
         if (selected.some(id=>!ids.includes(id)) &&
           !confirm("취합 목록에 없는 첨부는 이번 요청에서 제외할까요? 업무공간의 원본은 유지됩니다.")) return false;
@@ -747,7 +756,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     },
     suggestShorter:()=>I(prev=>[prev.trimEnd(),"직전 보고서를 한 쪽 분량으로 줄여 줘. 표와 수치, 미확정 조건, 핵심 결론을 유지하고 중복된 설명부터 정리해 줘."].filter(Boolean).join("\n")),
     suggestMemo:batch=>I(prev=>prev.trim()?prev:batch?"선택한 메모를 함께 검토하고 항목별 수정안을 제시해 줘.":"검토 메모를 반영해 선택한 글만 수정해 줘."),
-    suggestDraft:()=>I(prev=>prev.trim() ? prev : "서식과 제출본을 비교해 다음 업무에도 쓸 작성 스킬을 만들어 줘."),
     auth:editorAuth, docs, issue:E, refresh,
     read:req, remember,
     importLocal:async (file,space)=>{

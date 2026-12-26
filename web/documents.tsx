@@ -50,7 +50,6 @@ type Options = {
   docs: Doc[];
   writingFiles: WritingFiles;
   suggestMemo: (batch?:boolean) => void;
-  suggestDraft: () => void;
   suggestShorter: () => void;
   issue: (s: string) => void;
   source: (turn: string, id: number) => void;
@@ -582,7 +581,6 @@ export function useDocuments(o: Options) {
     }
     choose(false);
     setOff(false);
-    if (typeof style==="object" && "template" in style.spec) o.suggestDraft();
     setIntent(style);
     o.prepare();
     o.focus();
@@ -726,7 +724,8 @@ export function useDocuments(o: Options) {
   const invalidRange=intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
   const attached = !!(shared?.pin || pin || intent || stale);
   const writing = intent && typeof intent === "object" ? intent : null;
-  const missingFile = !!writing?.weekly && (writing.files.length!==o.writingFiles.files.length ||
+  const exactFiles = writing && (writing.weekly || "draft" in writing.spec || "template" in writing.spec);
+  const missingFile = !!exactFiles && (writing.files.length!==o.writingFiles.files.length ||
     writing.files.some((id,i)=>id!==o.writingFiles.files[i]?.id)) || !!writing?.files.some(id=>{
     const files = id===writing.fromLibrary ? o.writingFiles.saved : o.writingFiles.files;
     return !files.some(f=>f.id===id);
@@ -756,10 +755,14 @@ export function useDocuments(o: Options) {
     if (retry) {
       const r=retry.receipts?.find(x=>x.writingMode || x.writingSkill || x.presentation || x.documentMode);
       const w=r?.writingSkill ?? r?.requestedWriting;
-      if (w?.kind==="builtin" && w.selection!=="auto" && w.key && w.sha256)
+      if ((w?.kind==="builtin" || w?.kind==="personal") && w.selection!=="auto" && w.key && w.sha256)
         return {context:{mode:"compose",writing:{key:w.key,sha256:w.sha256}}};
       if (w?.kind==="draft" && w.template && w.example)
         return {context:{mode:"compose",writing:{template:w.template,example:w.example}}};
+      if (w?.kind==="draft" && w.draft==="conversation")
+        return {context:{mode:"compose",writing:{draft:"conversation"}}};
+      if (w?.kind==="draft" && w.draft && w.source)
+        return {context:{mode:"compose",writing:{draft:w.draft,source:w.source}}};
       if (w?.kind==="reference" && w.reference)
         return {context:{mode:"compose",writing:{reference:w.reference}}};
       // Inherited presentation is a preview choice, not a new composition request.
@@ -813,7 +816,7 @@ export function useDocuments(o: Options) {
     }
     if (s.context.mode === "compose") {
       if (s.layoutPin) rememberLayout({turn:turn.id,handle:s.layoutPin});
-      if (!s.context.writing || !("template" in s.context.writing)) mark(turn.id);
+      if (!s.context.writing || !("template" in s.context.writing || "draft" in s.context.writing)) mark(turn.id);
       return;
     }
     if (s.context.mode==="working") {

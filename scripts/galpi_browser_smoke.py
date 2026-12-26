@@ -411,6 +411,95 @@ def check_original(page, model, directory):
     page.context.close()
 
 
+def check_personal_skills(page, visit, invite_code, luna, solar):
+    """Two real browser contexts, a fresh account store and synthetic model outputs."""
+    page.get_by_role("combobox", name="대화 모델").select_option("solar")
+    composer = page.get_by_label("메시지", exact=True)
+    title = "독서모임 안내"
+    recipient = "bookclub@example.org"
+    btn(page, "작성 스킬").click()
+    btn(page, "새 스킬").click()
+    form = page.get_by_role("dialog", name="새 스킬")
+    form.get_by_label("스킬 이름").fill(title)
+    form.get_by_label("사용 시점").fill("독서모임 회원에게 알릴 때")
+    form.get_by_label("지침").fill("시간과 장소를 먼저 제시합니다.")
+    form.locator('input[type=file]').set_input_files(
+        {"name":"bookclub.txt", "mimeType":"text/plain", "buffer":"독서모임 장소는 별관".encode()})
+    expect(form.get_by_label("bookclub.txt 용도")).to_have_value("knowledge")
+    btn(form, "스킬 저장").click()
+    btn(page, "이번 요청에 사용").click()
+    composer.fill("독서모임 공지")
+    solar.replies = ["독서모임은 별관에서 엽니다."]
+    btn(page, "전송").click()
+    expect(page.get_by_text("독서모임은 별관에서 엽니다.", exact=True)).to_be_visible()
+    assert "독서모임 장소는 별관" in str(solar.inputs[-1])
+    composer.fill("/독서모임 제목 수정")
+    expect(page.get_by_role("option",name=title)).to_be_visible()
+    composer.press("Enter")
+    expect(composer).to_have_value("제목 수정")
+    btn(page, "작성 스킬 해제").click()
+    composer.fill("")
+    btn(page, "작성 스킬").click()
+    btn(page, "초안 만들기").click()
+    expect(page.get_by_label("초안 자료")).to_have_value("conversation")
+    btn(page, "요청 준비").click()
+    solar.replies = ["# 모임 안내문\n\n장소와 일정을 씁니다."]
+    btn(page, "전송").click()
+    page.get_by_role("button", name="작성 스킬 검토").click()
+    review = page.get_by_role("dialog", name="작성 스킬 검토")
+    expect(review.get_by_label("스킬 이름")).to_have_value("모임 안내문")
+    review.get_by_label("작성 스킬 본문").fill("장소와 신청 절차를 적습니다.")
+    btn(review, "내 스킬로 저장").click()
+    btn(review, "확인").click()
+    print("PASS personal skill upload, direct use, slash, draft review and save", flush=True)
+
+    phone = visit(mobile=True)
+    phone.get_by_role("link", name="회원가입").click()
+    phone.locator("#account-email").fill(recipient)
+    phone.locator("#signup-code").fill(invite_code)
+    phone.get_by_label("이름", exact=True).fill("모임 회원")
+    btn(phone, "가입하고 비밀번호 받기").click()
+    btn(phone, "보관했어요. 시작하기").click()
+    btn(page, "작성 스킬").click()
+    expect(btn(page, "모임 안내문")).to_be_visible()
+    btn(page, title).click()
+    btn(page.get_by_role("dialog"), "수정").click()
+    page.get_by_label("공유 범위").select_option("people")
+    page.get_by_placeholder("갈피에 가입한 이메일", exact=False).fill(recipient)
+    page.get_by_label("bookclub.txt 공유").check()
+    btn(page, "스킬 저장").click()
+    expect(btn(page, "이번 요청에 사용")).to_be_visible()
+    btn(phone, "작성 스킬").click()
+    expect(btn(phone, "모임 안내문")).to_have_count(0)
+    btn(phone, title).click()
+    with phone.expect_request(lambda r: r.url.endswith("/personal-add")) as add:
+        btn(phone, "자동 선택에 추가").click()
+    shared = add.value.post_data_json["key"]
+    expect(btn(phone, "자동 선택에서 제외")).to_be_visible()
+    btn(phone, "내 스킬로 복제").click()
+    dlg = phone.get_by_role("dialog")
+    expect(dlg.get_by_label("공유 범위")).to_have_value("private")
+    assert dlg.evaluate("el=>el.scrollWidth<=el.clientWidth")
+    dlg.get_by_label("스킬 이름").fill("회원 안내")
+    dlg.get_by_label("지침").fill("신청 일정을 덧붙입니다.")
+    btn(dlg, "스킬 저장").click()
+    btn(phone, "이번 요청에 사용").click()
+    phone.get_by_label("메시지", exact=True).fill("독서모임 안내를 써 줘")
+    btn(phone, "전송").click()
+    expect(phone.get_by_text("기본 응답", exact=True)).to_be_visible()
+    assert any("신청 일정을 덧붙입니다." in str(x) and "별관" in str(x) for x in [*solar.inputs, *luna.inputs])
+    phone.get_by_role("combobox", name="대화 모델").select_option("solar")
+    solar.replies = [action("writing_method", "write", method=shared, scope="document"), "모임 일정 안내입니다."]
+    phone.get_by_label("메시지", exact=True).fill("독서모임 회원에게 알릴 공지를 써 줘")
+    btn(phone, "전송").click()
+    expect(phone.get_by_text("자동 선택한 스킬 · " + title, exact=True)).to_be_visible()
+    assert "시간과 장소를 먼저" in str(solar.inputs[-1]) and "시간과 장소를 먼저" not in str(solar.inputs[-2])
+    for p in (phone, page):
+        p.context.unroute_all(behavior="wait")
+        p.context.close()
+    print("PASS mobile specific-recipient share, auto opt-in, private copy, edit and automatic reuse", flush=True)
+
+
 def run(root, browser):
     os.environ.update(
         GALPI_HOME=str(root),
@@ -570,6 +659,10 @@ def run(root, browser):
             expect(btn(help_box,"업무공간에서 선택")).to_be_visible()
             expect(composer).to_have_value(query)
         composer.fill("")
+        if os.getenv("CHECK_PERSONAL_SKILLS"):
+            check_personal_skills(p, visit, invite_code, luna, solar)
+            assert not issues, issues
+            return
         if dest:=os.getenv("CHECK_DELIVERY_FLOW"):
             p.get_by_role("combobox",name="대화 모델").select_option("solar")
             return check_delivery(p,solar,Path(dest))

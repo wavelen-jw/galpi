@@ -48,9 +48,16 @@ class Run:
         self.receipts: list[dict] = []
         self.answer, self.status, self.error = "", "failed", None
         self.remaining = 500000
-        guide = getattr(provider, "instructions", GUIDE)
-        self.settings = digest(dump([guide, self.tools, provider.key]).encode())
+        self._tool_settings()
+
+    def _tool_settings(self):
+        guide = getattr(self.provider, "instructions", GUIDE)
+        self.settings = digest(dump([guide, self.tools, self.provider.key]).encode())
         self.overhead = 2048 + limits(self.tools) + limits(guide)
+
+    def drop_optional_tools(self) -> bool:
+        """Withdraw an optional menu before admitting an otherwise valid input."""
+        return False
 
     def current_input_only(self):
         return False
@@ -232,8 +239,7 @@ class Run:
             return retry
         return 0
 
-    async def execute(self):
-        caps, _, soft = policy(self.provider)
+    async def _prepare_input(self, caps, soft):
         frames = await asyncio.to_thread(self.view)
         items = flatten(frames)
         input_room = min(caps.window, self.remaining) - caps.output
@@ -283,8 +289,7 @@ class Run:
                     for field in ("summary", "summary_excerpts"):
                         info.pop(field, None)
                 else:
-                    self.status, self.error = "incomplete", "source_recovery_budget"
-                    return
+                    return None
         # Never evict an earlier grant or consume space reserved for a tool result.
         if refill and (partial or history or removed):
             room = followup - measured
@@ -308,7 +313,22 @@ class Run:
                         self.receipts.append(audit)
                     else:
                         del self.evidence.refs[stop:]
-        del frames, history, removed
+        return items, measured
+
+    async def execute(self):
+        caps, _, soft = policy(self.provider)
+        prepared = await self._prepare_input(caps, soft)
+        if prepared is None and self.drop_optional_tools():
+            # No input has been persisted or generation started. Rebuild once so
+            # neither the menu nor the request contains an unusable lookup.
+            self.receipts.append(dict(operation="optional_tools_omitted", output_cap=caps.output))
+            self.evidence.refs.clear()
+            self._tool_settings()
+            prepared = await self._prepare_input(caps, soft)
+        if prepared is None:
+            self.status, self.error = "incomplete", "source_recovery_budget"
+            return
+        items, measured = prepared
         self.save("input", [items[-1]])
         if self.params.correction:
             self.save("correction", [{}])
@@ -418,9 +438,9 @@ class Run:
                 ids.add(cid)
             # Append only this response to the measured prefix. Do not charge an
             # estimated image a second time at its base64 transport size.
-            used = (limits(items) + self.overhead if caps.exact_count
-                    else measured + limits(output) - 1)
-            space = min(self.remaining, caps.window) - caps.output - used
+            used = measured + limits(output) - 1
+            room = min(self.remaining, caps.window) - caps.output
+            space = room - used
             for j, call in enumerate(calls):
                 await self.emit("tool", call["name"])
                 before = len(self.evidence.refs)
@@ -431,7 +451,13 @@ class Run:
                     self.tool_seconds += time.monotonic() - tool_start
                 # Bound all tool outputs together. Do not cut a cell or return
                 # a fragment as if it had been read in full.
-                if limits(value) > space - 256 * (len(calls) - j - 1) and not caps.exact_count:
+                pending = len(calls) - j - 1
+                over = limits(value) + 1 > space - 256 * pending
+                if over and caps.exact_count and self.tool_reserve and not pending:
+                    # The wire bound can overestimate text. Only a complete set of
+                    # tool outputs can be submitted to the provider's counter.
+                    over = await self.measure([*items, value], caps, room) > room
+                if over and (not caps.exact_count or self.tool_reserve):
                     del self.evidence.refs[before:]
                     value["output"] = dump({"error": "range_too_large", "hint": "Read a smaller interval."})
                     receipt["outcome"] = "range_too_large"

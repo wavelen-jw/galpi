@@ -113,6 +113,8 @@ function Message(p: Props) {
   }
   const formatFailure = t.status==="incomplete" && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
+  const autoSkills = t.receipts?.flatMap(r=>r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : []))
+    .filter(m=>m.kind==="personal" && m.selection==="auto").map(m=>m.title);
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
   const {answer, clean, preview, cited, broken} = useMemo(() => {
@@ -171,6 +173,8 @@ function Message(p: Props) {
               : changes.length === 1 ? {save:"기억 저장됨",update:"기억 정정됨",forget:"기억 삭제됨"}[changes[0]]
               : "기억 " + changes.length + "건 변경됨"} · 관리
           </button>}
+        {!p.readOnly && t.status==="completed" && !!autoSkills?.length &&
+          <small>자동 선택한 스킬 · {autoSkills.join(", ")}</small>}
         {!p.readOnly && !!gaps?.length && <details className="context-sources">
           <summary>첨부 {gaps.length}개에 전달되지 않은 원문 또는 추출 제한이 있습니다</summary>
           {gaps.map(g => <div key={g.source}>

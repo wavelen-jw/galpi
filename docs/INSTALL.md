@@ -71,6 +71,8 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 
 기존 PostgreSQL에서 문서 메모 기능이 포함된 개발본으로 갱신할 때는 백업 후 스키마 소유자 계정으로 대상 갈피 스키마를 확인하고 `search_path`를 해당 스키마로 지정합니다. 새 버전 기동 전에 [메모 이력 추가 SQL](../scripts/galpi_memo_upgrade.sql)을 한 번 실행합니다. 새로 초기화하는 경우 이미 포함되어 있습니다.
 
+개인 스킬 기능을 처음 도입하는 기존 PostgreSQL 설치에서는 백업 후 갈피 스키마 소유자로 대상 `search_path`를 확인하고, 새 웹 프로세스를 시작하기 전에 [개인 스킬 추가 SQL](../scripts/galpi_personal_skills_upgrade.sql)을 한 번 실행합니다. 별도 웹 계정을 사용한다면 아래 3단계에 따라 새 테이블·뷰와 시퀀스 권한도 설정하세요. 신규 PostgreSQL 설치와 SQLite에는 자동으로 포함됩니다.
+
 회원 웹과 색인 작업자의 기본 저장소는 PostgreSQL입니다. 백업에서 이관할 때는 아래 신규 설치 단계를 건너뛰고 [기존 회원 데이터 이관](STORAGE.md#회원용-업무-원장을-postgresql로-전환하기)을 따르세요.
 
 1. PostgreSQL에 갈피 전용 DB를 만들고 해당 DB에서 관리자가 `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`을 실행합니다. 선택 기능인 벡터 후보 검색에는 pgvector도 필요합니다.
