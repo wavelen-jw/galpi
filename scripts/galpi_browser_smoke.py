@@ -453,6 +453,72 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(review, "확인").click()
     print("PASS personal skill upload, direct use, slash, draft review and save", flush=True)
 
+    # Create an unrelated skill from a description and two role-labelled sources.
+    # The two files are for drafting. Only one is explicitly linked at review.
+    btn(page, "작성 스킬").click()
+    search = page.get_by_role("searchbox", name="스킬 검색")
+    search.fill("회원에게 알릴")
+    expect(btn(page, title)).to_be_visible()
+    expect(btn(page, "모임 안내문")).to_have_count(0)
+    search.fill("없는 스킬 953")
+    expect(page.get_by_text("일치하는 스킬이 없습니다.", exact=True)).to_be_visible()
+    btn(page, "전체 보기").click()
+    page.get_by_label("스킬 분류").select_option(label="내 스킬")
+    expect(btn(page, "모임 안내문")).to_be_visible()
+    btn(page, "초안 만들기").click()
+    setup = page.get_by_role("dialog", name="스킬 초안 만들기")
+    setup.get_by_label("초안 자료").select_option("request")
+    expect(btn(setup, "요청 준비")).to_be_disabled()
+    setup.get_by_label("만들 스킬 설명").fill("현장 기록을 다음 담당자가 확인할 체크리스트로 정리해 줘.")
+    for name,role,body in [("format.txt","template","[작업] [완료]"),("manual.txt","knowledge","점검 기록은 파란 보관함에 넣습니다.")]:
+        setup.locator('input[type=file]').set_input_files({"name":name,"mimeType":"text/plain","buffer":body.encode()})
+        setup.get_by_label(name+" 용도").select_option(role)
+    if dest:=os.getenv("SKILL_CAPTURES"):
+        setup.screenshot(path=Path(dest)/"setup.png")
+    btn(setup, "요청 준비").click()
+    expect(composer).to_have_value("다음 업무를 반복할 수 있는 스킬 초안을 만들어 줘.\n\n현장 기록을 다음 담당자가 확인할 체크리스트로 정리해 줘.")
+    # Navigating away and back must restore the draft mode with its ordered files.
+    btn(page,"새 대화").click()
+    expect(composer).to_have_value("")
+    page.locator("#chat-sidebar .thread-item[data-anchor] .chat-row").first.click()
+    expect(page.get_by_text("스킬 초안 · 요청 설명",exact=True)).to_be_visible()
+    solar.replies = ["# 현장 점검표\n사용 시점: 다음 근무자에게 현장 업무를 인계할 때\n\n## 지침\n처리할 작업부터 정리합니다."]
+    with page.expect_request(lambda r: r.url.endswith("/send")) as sent:
+        btn(page, "전송").click()
+    assert sent.value.post_data_json["onedit"]["writing"]=={"draft":"request","roles":"template,knowledge"}
+    cards=page.get_by_role("button",name="작성 스킬 검토")
+    expect(cards).to_have_count(2)
+    assert "독서모임" not in str(solar.inputs[-1]) and "파란 보관함" in str(solar.inputs[-1])
+    cards.last.click()
+    expect(review.get_by_label("스킬 이름")).to_have_value("현장 점검표")
+    expect(review.get_by_label("사용 시점")).to_have_value("다음 근무자에게 현장 업무를 인계할 때")
+    expect(review.get_by_label("작성 스킬 본문")).to_have_value("처리할 작업부터 정리합니다.")
+    expect(review.get_by_label("manual.txt 용도")).to_have_count(0)
+    btn(review, "manual.txt · 지식 자료 연결").click()
+    expect(review.get_by_label("manual.txt 용도")).to_have_value("knowledge")
+    review.get_by_label("작성 스킬 본문").fill("작업과 마감일을 확인하고 기록의 위치를 적습니다.")
+    if dest:
+        review.screenshot(path=Path(dest)/"review.png")
+    with page.expect_request(lambda r:r.url.endswith("/personal-save")) as saved:
+        btn(review,"내 스킬로 저장").click()
+    payload=saved.value.post_data_json
+    assert payload["audience"]=="private" and payload["attachments"]==[
+        {"role":"knowledge","source":sent.value.post_data_json["files"][1],"share":False}]
+    assert "독서모임" not in str(payload) and "format.txt" not in str(payload)
+    btn(review,"이번 요청에 사용").click()
+    composer.fill("점검 기록의 위치를 알려 줘.")
+    solar.replies=["점검 기록은 파란 보관함에 넣습니다."]
+    btn(page,"전송").click()
+    expect(page.get_by_text("점검 기록은 파란 보관함에 넣습니다.",exact=True)).to_be_visible()
+    assert "작업과 마감일" in str(solar.inputs[-1]) and "파란 보관함" in str(solar.inputs[-1])
+    composer.fill("/현장 점검표 내일 할 일")
+    expect(page.get_by_role("option",name="현장 점검표")).to_be_visible()
+    composer.press("Enter")
+    expect(composer).to_have_value("내일 할 일")
+    btn(page, "작성 스킬 해제").click()
+    composer.fill("")
+    print("PASS skill catalog search, prompt and roles, private review, linked material, immediate reuse",flush=True)
+
     phone = visit(mobile=True)
     phone.get_by_role("link", name="회원가입").click()
     phone.locator("#account-email").fill(recipient)
@@ -462,6 +528,17 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(phone, "보관했어요. 시작하기").click()
     btn(page, "작성 스킬").click()
     expect(btn(page, "모임 안내문")).to_be_visible()
+    btn(page, "현장 점검표").click()
+    btn(page, "지침으로 새로 만들기").click()
+    copy = page.get_by_role("dialog",name="새 스킬")
+    expect(copy.get_by_label("공유 범위")).to_have_value("private")
+    expect(copy.get_by_label("스킬 이름")).to_have_value("현장 점검표 사본")
+    expect(copy.get_by_label("지침")).to_have_value("작업과 마감일을 확인하고 기록의 위치를 적습니다.")
+    expect(copy.get_by_label("manual.txt 용도")).to_have_count(0)
+    btn(copy, "스킬 저장").click()
+    expect(btn(page,"이번 요청에 사용")).to_be_visible()
+    btn(page,"스킬 목록").click()
+    expect(btn(page, "현장 점검표 사본")).to_be_visible()
     btn(page, title).click()
     btn(page.get_by_role("dialog"), "수정").click()
     page.get_by_label("공유 범위").select_option("people")
@@ -471,6 +548,10 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(btn(page, "이번 요청에 사용")).to_be_visible()
     btn(phone, "작성 스킬").click()
     expect(btn(phone, "모임 안내문")).to_have_count(0)
+    expect(btn(phone, "현장 점검표")).to_have_count(0)
+    phone.get_by_label("스킬 분류").select_option(label="받은 공유 스킬")
+    if dest:
+        phone.get_by_role("dialog").screenshot(path=Path(dest)/"catalog-mobile.png")
     btn(phone, title).click()
     with phone.expect_request(lambda r: r.url.endswith("/personal-add")) as add:
         btn(phone, "자동 선택에 추가").click()

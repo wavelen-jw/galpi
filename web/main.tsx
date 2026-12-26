@@ -15,7 +15,7 @@ import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
-import { useSkillShortcuts } from "./WritingSkills";
+import { useSkillShortcuts, type WritingChoice } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
@@ -141,7 +141,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [chat, setChat] = useState<Chat | null>(null),
     [query, Q] = useState("");
   useEffect(()=>setFailedFiles([]),[storage,chat?.id,demo?.workspace,token]);
-  const drafts=useRef(new Map<string,{text:string; files:string[]; correction:boolean; workspace:string}>());
+  const drafts=useRef(new Map<string,{text:string; files:string[]; correction:boolean; workspace:string; creation?:WritingChoice}>());
   function stashDraft() {
     if (!directChat) return;
     if (acceptedChat) {
@@ -150,7 +150,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       return;
     }
     const id=chat?.id ?? "";
-    if (input || selected.length) drafts.current.set(id,{text:input,files:selected,correction,workspace});
+    // Keep a prepared draft's input-only scope with the unsent files in this
+    // account's live tab. Never persist an editor grant or trigger a send.
+    const creation=work.writing && ("draft" in work.writing.spec || "template" in work.writing.spec) ? work.writing : undefined;
+    if (input || selected.length) drafts.current.set(id,{text:input,files:selected,correction,workspace,creation});
     else drafts.current.delete(id);
   }
   const [searchOpen, setSearchOpen] = useState(false);
@@ -527,6 +530,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setWorkspace(prior?.workspace ?? "");
     select(prior?.files ?? []);
     if(!expected || !directChat) I(prior?.text ?? draftStore.read(id));
+    if(prior?.creation)work.compose(prior.creation);
     C(prior?.correction ?? false);
     W(false);
     A(false);
@@ -708,6 +712,26 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
 
   const visible = example || chat;
   const chatScope = chat?.turns.at(-1)?.workspace;
+  // A skill can refer to editions that were never attached to this chat.
+  // Reopen the full picker after an account refresh replaces the hot set.
+  const writingRead=useRef(0);
+  const loadWritingLibrary=React.useCallback(async()=>{
+    if(!common || !session || gate)return;
+    const read=++writingRead.current;
+    const rows=await req("/files");
+    if(read===writingRead.current)remember(rows);
+  },[common,session,gate,req,libraryRevision]);
+  useEffect(()=>()=>{writingRead.current++;},[loadWritingLibrary]);
+  function permitWriting(id:string,enabled:boolean) {
+    if(!common)return permit(id,enabled);
+    return navigate(async()=>{
+      const read=writingRead.current;
+      await req("/files/"+id+"/permission","PUT",{enabled});
+      notifyLibraryChanged();
+      const rows=await lookup([id]);
+      if(read===writingRead.current)setDocs(old=>mergeDocs(old.filter(d=>d.id!==id),rows));
+    });
+  }
   const writingSources = React.useMemo(()=>({
     library:docs.filter(d=>d.workspace!==null && ["extracted","partial"].includes(d.status)),
     saved:docs.filter(d=>/-작성스킬\.md$/i.test(d.name) && (d.approved || d.pending) &&
@@ -723,7 +747,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     saveSpace:navigation.projects.find(f=>f.id===(chat?list.find(c=>c.id===chat.id)?.project:newProject))?.space??chatScope??workspace,
     enabled:!!me?.onedit && demo?.enabled===false && !gate && !reader && !example, chat, common,
     writingFiles:{
-      weekly,permit,spaces:me?.workspaces,
+      weekly,permit:permitWriting,loadLibrary:loadWritingLibrary,spaces:me?.workspaces,
       files:selected.flatMap(id=>filesById.get(id) ?? []),
       ...writingSources,
       home:hosted && storage && !common ? info(storage)?.name+" 업무공간" : "업무공간",
@@ -1000,10 +1024,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   useEffect(()=>{
     if(!choosingFiles||!common||gate)return;
     let current=true;
-    req("/files").then(rows=>{if(current)remember(rows);})
+    loadWritingLibrary()
       .catch(()=>{if(current)E("문서 선택 목록을 불러오지 못했습니다.");});
     return ()=>{current=false;};
-  },[choosingFiles,common,gate,req]);
+  },[choosingFiles,common,gate,loadWritingLibrary]);
   const slash=useSkillShortcuts(inputEl, canPickSkill && me && !blocked && !work.chooser ? work.auth : undefined,
     input, value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value);I(value);}, work.compose, ()=>work.choose("weekly"));
   // Selection capture temporarily disables the composer. Wait for React to
@@ -1530,6 +1554,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           }
           setChat(null); setWorkspace(project?.space ?? draft?.workspace ?? ""); select(draft?.files ?? []);setFailedFiles([]);setNewProject(project?.id);
           drafts.current.delete("");
+          if(draft?.creation)work.compose(draft.creation);
           if(!chat)draftStore.write("","");
           I(draft?.text ?? (chat && !project ? draftStore.read("") : "")); C(draft?.correction ?? false); W(false); A(false); requestComposerFocus(true);
         });

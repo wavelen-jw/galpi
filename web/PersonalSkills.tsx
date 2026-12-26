@@ -6,10 +6,10 @@ import {Icon, Modal} from "./ui";
 import type {WritingChoice, WritingFiles} from "./WritingSkills";
 
 const audiences = {private:"나만 사용", people:"특정인", workspace:"업무공간", all:"전체 공유"};
-const roles = {example:"모범 사례", knowledge:"지식 자료", template:"출력 서식"};
+export const roles = {example:"모범 사례", knowledge:"지식 자료", template:"출력 서식"};
 type Audience = keyof typeof audiences;
-type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
-type Fields = {title:string; description:string; prompt:string};
+export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
+export type Fields = {title:string; description:string; prompt:string};
 export type PersonalSummary = {
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
@@ -26,10 +26,20 @@ export function skillChoice(item:PersonalSummary):WritingChoice {
     hint:item.description || "이번 요청에 이 스킬을 사용합니다."};
 }
 
-export function savePrivate(auth:HostAccess, fields:Fields) {
-  return hostApi<Skill>(auth,"personal-save",{...fields,attachments:[],audience:"private",emails:[],team:""});
+export type MaterialFiles = Pick<WritingFiles,"library"|"spaces"|"pending"|"permit"|"keep"|"loadLibrary">;
+
+export function saveSkill(auth:HostAccess, fields:Fields, attachments:Attachment[], existing?:Skill, emails:string[]=[]) {
+  const audience=existing?.audience ?? "private";
+  return hostApi<Skill>(auth,"personal-save",{
+    ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
+    team:audience==="workspace"?existing?.team:"", emails:audience==="people"?emails:[],
+    attachments:attachments.map(({id,source,role,share})=>({id,source,role,share:audience!=="private" && share})),
+  });
 }
-export const validFields = (f:Fields)=>!!f.title.trim() && !!f.prompt.trim() && f.prompt.trim().length<=4000;
+export const blockedFiles=(files:MaterialFiles, selected:Attachment[])=>selected.some(a=>
+  a.source && !files.library.some(d=>d.id===a.source && d.approved));
+
+export const validFields = (f:Fields)=>!!f.title.trim() && f.title.length<=80 && f.description.length<=240 && !!f.prompt.trim() && f.prompt.length<=4000;
 
 export function SkillFields({fields,change,review=false}:{fields:Fields;change:(f:Partial<Fields>)=>void;review?:boolean}) {
   return <>
@@ -45,26 +55,32 @@ export function SkillFields({fields,change,review=false}:{fields:Fields;change:(
       <textarea maxLength={4000} value={fields.prompt} placeholder="어떤 자료로 무엇을 어떻게 작성할지 알려주세요."
         onChange={e=>change({prompt:e.target.value})}/>
     </label>
+    {(fields.title.length>80 || fields.description.length>240) && <small role="alert">이름은 80자, 사용 시점은 240자 이내로 줄여 주세요.</small>}
     <small className="skill-count">{fields.prompt.length>4000?"4,000자 이내로 줄여 주세요. ":""}{fields.prompt.length.toLocaleString()} / 4,000</small>
   </>;
 }
 
-function edition(d:Doc,files:WritingFiles) {
+function edition(d:Doc,files:MaterialFiles) {
   return d.name+" · "+workspaceTitle(files.spaces,d.workspace)+" · v"+d.version+(d.status==="partial"?" · 일부 추출":"");
 }
-function FileChoices({options,files}:{options:Doc[];files:WritingFiles}) {
+function FileChoices({options,files}:{options:Doc[];files:MaterialFiles}) {
   return <>{options.map(d=><option key={d.id} value={d.id}>{edition(d,files)}</option>)}</>;
 }
 
-function SkillMaterials({skill,files,update,upload}:{
-  skill:Skill; files:WritingFiles; update:(attachments:Attachment[])=>void; upload:(file:File)=>void;
+export function SkillMaterials({attachments,files,update,run,sharing=false,draft=false}:{
+  attachments:Attachment[]; files:MaterialFiles; update:(attachments:Attachment[])=>void;
+  run:(work:()=>Promise<void>)=>void; sharing?:boolean; draft?:boolean;
 }) {
   const picker=useRef<HTMLInputElement>(null);
-  const attachments=skill.attachments;
+  const upload=(file:File)=>run(async()=>{
+    const source=await files.keep(file);
+    if(attachments.some(a=>(a.source||a.original)===source))throw Error("이미 선택한 자료입니다.");
+    update([...attachments,{name:file.name,source,role:"knowledge",share:false}]);
+  });
   const choices=files.library.filter(d=>(d.approved || d.pending) && !attachments.some(a=>(a.source||a.original)===d.id));
   const change=(index:number,patch:Partial<Attachment>)=>update(attachments.map((a,i)=>i===index?{...a,...patch}:a));
   return <div className="skill-materials">
-    <div className="skill-subheading"><b>참고 자료 · {attachments.length}/6</b>
+    <div className="skill-subheading"><b>{draft?"초안에 쓸 자료":"참고 자료"} · {attachments.length}/6</b>
       <input type="file" hidden ref={picker} onChange={e=>{
         const file=e.target.files?.[0];e.target.value="";if(file)upload(file);
       }}/>
@@ -86,10 +102,10 @@ function SkillMaterials({skill,files,update,upload}:{
       <button className="icon-btn" aria-label={a.name+" 제외"} onClick={()=>update(attachments.filter((_,n)=>n!==i))}><Icon name="cross" size={16}/></button>
       {source && source.pending && <button type="button" className="secondary" disabled={files.pending}
         onClick={()=>void files.permit(source.id,true)}>이 파일 모델 전송 허용</button>}
-      {skill.audience!=="private" && <label><input type="checkbox" aria-label={a.name+" 공유"} checked={a.share}
+      {sharing && <label><input type="checkbox" aria-label={a.name+" 공유"} checked={a.share}
         onChange={e=>change(i,{share:e.target.checked})}/>이 자료도 공유</label>}
     </div>;})}
-    <small>올린 파일은 업무공간에 남습니다. 선택한 자료는 다른 업무공간과 모델에서도 스킬 사용 시 필요한 부분만 참조합니다.</small>
+    <small>올린 파일은 업무공간에 남습니다. {draft?"여기서 고른 파일은 초안을 만들 때만 씁니다.":"연결한 자료는 다른 업무공간과 모델에서도 스킬 사용 시 필요한 부분만 참조합니다."}</small>
   </div>;
 }
 
@@ -127,19 +143,14 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
   }
   const recipients=emails.split(/[\s,;]+/).filter(Boolean);
   function save(item:Skill) {
-    const {title,description,prompt,audience,attachments}=item;
     void run(async()=>{
-      const next=await hostApi<Skill>(auth,"personal-save",{
-        ...(item.key?version(item):{}),title,description,prompt,audience,
-        team:audience==="workspace"?item.team:"", emails:audience==="people"?recipients:[],
-        attachments:attachments.map(({id,source,role,share})=>({id,source,role,share:audience!=="private"&&share})),
-      });
+      const next=await saveSkill(auth,item,item.attachments,item,recipients);
       load(next);notify("저장했습니다.");
     });
   }
   const sharing=skill && skill.audience!=="private";
   const unavailable=skill?.attachments.some(a=>a.available===false);
-  const blocked=skill?.attachments.some(a=>a.source && !files.library.some(d=>d.id===a.source && d.approved));
+  const blocked=skill && blockedFiles(files,skill.attachments);
   const ready=skill && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || (recipients.length>0 && recipients.length<=20))
     && (skill.audience!=="workspace" || library.teams.some(t=>t.id===skill.team));
   return <Modal title={edit?skill?.key?"스킬 수정":"새 스킬":skill?.owned?"내 스킬":"공유 스킬"}
@@ -170,12 +181,8 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
           {sharing && <p className="writing-need">{skill.audience==="all"?"전체 회원에게 ":""}이름·사용 시점·지침과 공유 표시한 자료만 전달합니다.
             개인 대화와 메모리는 제외됩니다. 받은 사람이 복제한 사본은 회수할 수 없습니다.</p>}
         </>}
-        <SkillMaterials files={files} skill={skill} update={attachments=>update({attachments})}
-          upload={file=>void run(async()=>{
-            const source=await files.keep(file);
-            if(skill.attachments.some(a=>(a.source||a.original)===source))throw Error("이미 선택한 자료입니다.");
-            update({attachments:[...skill.attachments,{name:file.name,source,role:"knowledge",share:false}]});
-          })}/>
+        <SkillMaterials files={files} attachments={skill.attachments} sharing={sharing}
+          run={run} update={attachments=>update({attachments})}/>
       </fieldset> : <div className="skill-details">
         <h3>{skill.title}</h3><p>{skill.description}</p>
         <small>{audiences[skill.audience]}{!skill.owned && (skill.added?" · 자동 선택에 추가됨":" · 직접 선택만 가능")}</small>
@@ -197,6 +204,11 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
               await hostApi(auth,"personal-delete",version(skill));back();
             });
           }}><Icon name="trash" size={17}/></button>
+          <button className="secondary" disabled={busy} onClick={()=>{
+            set({...blank,title:skill.title.slice(0,75)+" 사본",description:skill.description,prompt:skill.prompt});
+            addresses("");editing(true);touched(true);issue("");
+            notify("지침을 복사했습니다. 참고 자료와 공유 범위는 새로 선택하세요.");
+          }}>지침으로 새로 만들기</button>
           <button className="secondary" disabled={busy} onClick={()=>{editing(true);notify("");issue("");}}>수정</button>
         </>:<>
           <button className="secondary" disabled={busy} onClick={()=>void run(async()=>{
@@ -214,33 +226,52 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
   </Modal>;
 }
 
-const draftSources={conversation:"현재 대화", template:"출력 서식", example:"완성 문서", pair:"서식과 완성 문서"};
+const draftSources={request:"요청 설명", conversation:"현재 대화", template:"출력 서식", example:"완성 문서", pair:"서식과 완성 문서"};
 export function DraftSetup({files,pick}:{files:WritingFiles;pick:(choice:WritingChoice)=>void}) {
-  const [kind,choose]=useState<keyof typeof draftSources>(files.hasConversation?"conversation":"example");
+  const [kind,choose]=useState<keyof typeof draftSources>(files.hasConversation?"conversation":files.files.length?"example":"request");
   const [source,first]=useState(files.files[0]?.id || "");
   const [example,second]=useState(files.files[1]?.id || "");
-  const pair=kind==="pair", chat=kind==="conversation";
+  const [description,describe]=useState("");
+  const [materials,attach]=useState<Attachment[]>([]);
+  const [busy,working]=useState(false);
+  const [error,issue]=useState("");
+  const pair=kind==="pair", chat=kind==="conversation", request=kind==="request";
   const options=files.library.filter(d=>(d.approved || d.pending) && (!pair || /\.hwpx?$/i.test(d.name)) &&
     (!d.workspace || d.workspace===files.workspace.trim().toLowerCase()));
-  const ready=chat?files.hasConversation:options.some(d=>d.id===source) &&
-    (!pair || (source!==example && options.some(d=>d.id===example)));
+  const ready=request ? !!description.trim() && materials.every(a=>options.some(d=>d.id===a.source)) :
+    chat?files.hasConversation:options.some(d=>d.id===source) &&
+      (!pair || (source!==example && options.some(d=>d.id===example)));
   function prepare(){
-    const spec:WritingSpec=kind==="conversation"?{draft:kind}:kind==="pair"?{template:source,example}:{draft:kind,source};
-    const ids=chat?[]:pair?[source,example]:[source];
-    const text=(chat?"현재 대화에서":pair?"첨부한 서식과 완성 문서를 비교해":"첨부한 "+draftSources[kind]+"에서")+
+    if(!ready || busy || files.pending)return;
+    const spec:WritingSpec=kind==="request"
+      ? {draft:kind, ...(materials.length && {roles:materials.map(a=>a.role).join(",")})}
+      : kind==="conversation"?{draft:kind}:kind==="pair"?{template:source,example}:{draft:kind,source};
+    const ids=request?materials.map(a=>a.source!):chat?[]:pair?[source,example]:[source];
+    const text=request?"다음 업무를 반복할 수 있는 스킬 초안을 만들어 줘.\n\n"+description.trim():
+      (chat?"현재 대화에서":pair?"첨부한 서식과 완성 문서를 비교해":"첨부한 "+draftSources[kind]+"에서")+
       " 다른 업무에도 쓸 수 있는 작성 스킬 초안을 만들어 줘.";
     if(files.prepareDraft(ids,text))pick({spec,files:ids,title:"스킬 초안 · "+draftSources[kind],
       hint:"전송한 뒤 답변에서 지침을 검토하고 내 스킬로 저장하세요."});
   }
+  async function run(work:()=>Promise<void>){
+    working(true);issue("");
+    try{await work();}catch(e){issue(explain(e));}finally{working(false);}
+  }
   return <>
-    <div className="writing-files">
+    <fieldset className="skill-form skill-request" disabled={busy}>
       <label>초안 자료
-        <select value={kind} onChange={e=>choose(e.target.value as keyof typeof draftSources)}>
+        <select value={kind} onChange={e=>{choose(e.target.value as keyof typeof draftSources);issue("");}}>
           {Object.entries(draftSources).map(([key,label])=><option key={key} value={key}
             disabled={key==="conversation"&&!files.hasConversation}>{label}</option>)}
         </select>
       </label>
-      {!chat && <label>{pair?"출력 서식":"자료 선택"}
+      {request?<><label>만들 스킬 설명
+        <textarea value={description} maxLength={4000} onChange={e=>describe(e.target.value)}
+          placeholder="어떤 업무를 반복하시나요? 필요한 자료와 원하는 결과를 설명하세요. 예) 현장 기록에서 처리할 일과 담당자, 기한을 표로 정리하고 미정인 항목은 표시해 줘."/>
+      </label>
+      <SkillMaterials draft attachments={materials} files={{...files,library:options}} run={run} update={attach}/>
+      {materials.some(a=>!options.some(d=>d.id===a.source)) && <p role="alert">본문을 추출했으며 현재 업무공간에서 사용할 수 있는 자료만 선택하세요.</p>}</>:
+      !chat && <label>{pair?"출력 서식":"자료 선택"}
         <select value={source} onChange={e=>first(e.target.value)}>
           <option value="">업무공간에서 선택</option><FileChoices files={files} options={options}/>
         </select>
@@ -250,10 +281,12 @@ export function DraftSetup({files,pick}:{files:WritingFiles;pick:(choice:Writing
           <option value="">업무공간에서 선택</option><FileChoices files={files} options={options.filter(d=>d.id!==source)}/>
         </select>
       </label>}
-    </div>
-    <p className="writing-aside">{chat?"이 대화의 요청과 답변을 참고합니다. ":
+    </fieldset>
+    <p className="writing-aside">{chat?"이 대화의 요청과 답변을 참고합니다. ":request?
+      "입력한 설명과 선택한 자료만 사용합니다. 이전 대화와 메모리는 사용하지 않습니다. ":
       "새 파일은 먼저 대화 입력창에 첨부하세요. "+(pair?"두 파일 모두 HWP 또는 HWPX여야 합니다. ":"")}
-      요청을 확인하고 전송하면 선택한 모델이 초안을 만듭니다. 검토 후 저장하는 지침에 원본 파일과 대화는 연결되지 않습니다.</p>
-    <button className="primary" disabled={!ready || files.pending} onClick={prepare}>요청 준비<Icon name="arrow" size={16}/></button>
+      요청을 확인하고 전송하면 선택한 모델이 초안을 만듭니다. 저장할 때 연결할 자료를 따로 선택합니다.</p>
+    {error && <p role="alert">{error}</p>}
+    <div className="skill-prepare"><button className="primary" disabled={!ready || busy || files.pending} onClick={prepare}>요청 준비<Icon name="arrow" size={16}/></button></div>
   </>;
 }

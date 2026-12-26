@@ -753,12 +753,15 @@ export function useDocuments(o: Options) {
       return {context:await shared.context(),pin:shared.pin,shared};
     }
     if (retry) {
-      const r=retry.receipts?.find(x=>x.writingMode || x.writingSkill || x.presentation || x.documentMode);
+      const r=retry.receipts?.find(x=>x.writingSkill || x.requestedWriting) ??
+        retry.receipts?.find(x=>x.writingMode || x.presentation || x.documentMode);
       const w=r?.writingSkill ?? r?.requestedWriting;
       if ((w?.kind==="builtin" || w?.kind==="personal") && w.selection!=="auto" && w.key && w.sha256)
         return {context:{mode:"compose",writing:{key:w.key,sha256:w.sha256}}};
       if (w?.kind==="draft" && w.template && w.example)
         return {context:{mode:"compose",writing:{template:w.template,example:w.example}}};
+      if (w?.kind==="draft" && w.draft==="request")
+        return {context:{mode:"compose",writing:{draft:"request",roles:w.roles}}};
       if (w?.kind==="draft" && w.draft==="conversation")
         return {context:{mode:"compose",writing:{draft:"conversation"}}};
       if (w?.kind==="draft" && w.draft && w.source)
@@ -976,6 +979,13 @@ export function useDocumentActions(d: Control) {
   const resume = useAction(d.resume);
   const openTemplate = useAction(d.shelf.open);
   const refreshFiles = useAction(d.refreshFiles);
+  const {library, spaces, pending, loadLibrary} = d.writingFiles;
+  const keep = useAction(d.writingFiles.keep);
+  const permit = useAction(d.writingFiles.permit);
+  const compose = useAction(d.compose);
+  const useSkill = d.canPick && !d.writing ? compose : undefined;
+  const materials = useMemo(()=>({library, spaces, pending, loadLibrary, keep, permit}),
+    [library, spaces, pending, loadLibrary, keep, permit]);
   const lastEdit=d.editor?.lastEdit;
   const undoEdit=useAction((turn:string)=>{
     const editor=d.editor;
@@ -995,9 +1005,9 @@ export function useDocumentActions(d: Control) {
   });
   return useMemo(() => ({
     lastEdit, undoEdit, unapplied, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate,
+    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate, materials, useSkill,
   }), [lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-       current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
+       current, layoutSource, home, open, resume, openTemplate, refreshFiles, materials, useSkill]);
 }
 
 export function SelectionCard({

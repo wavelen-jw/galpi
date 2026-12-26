@@ -15,6 +15,7 @@ from galpi.recall import terms
 from galpi.shared import Member
 
 GUIDE_LIMIT = 16_384
+MAX_MATERIALS = 6
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS galpi_writing_skills(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
@@ -65,7 +66,7 @@ class Save(Payload):
     audience: Literal["private", "people", "workspace", "all"] = "private"
     team: str = Field(default="", max_length=64)
     emails: list[str] = Field(default_factory=list, max_length=20)
-    attachments: list[Asset] = Field(default_factory=list, max_length=6)
+    attachments: list[Asset] = Field(default_factory=list, max_length=MAX_MATERIALS)
 
 
 class Key(Payload):
@@ -367,7 +368,7 @@ def origins(db, owner, proof):
         (owner, proof["key"], proof["sha256"]))}
 
 
-_ROLES = {
+MATERIAL_ROLES = {
     "example": "모범 사례 · 구성과 표현만 참고",
     "template": "출력 서식 · 항목과 순서만 참고",
     "knowledge": "지식 자료 · 관련 내용만 참고",
@@ -446,7 +447,7 @@ def _excerpt(db, asset, words, room, positions=None):
             break
     if not pieces:
         return ""
-    head = "\n\n[" + _ROLES[role] + "]\n"
+    head = "\n\n[" + MATERIAL_ROLES[role] + "]\n"
     body = "\n".join(t for _, t in sorted(pieces))
     while body and limits(dump(head + body)) > room:
         body = body[:len(body) * 9 // 10]

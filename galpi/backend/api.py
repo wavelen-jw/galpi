@@ -494,9 +494,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(400, "incompatible_writing_options")
         # Directly referencing a visible answer can accompany a writing guide.
         # All target and attachment grants are still checked below.
-        guide_target = (p.onedit is not None and p.onedit.get("mode") == "compose"
-                        and isinstance(p.onedit.get("writing"), dict)
-                        and set(p.onedit["writing"]) == {"key", "sha256"})
+        writing_spec = p.onedit.get("writing") if p.onedit and p.onedit.get("mode") == "compose" else None
+        guide_target = isinstance(writing_spec, dict) and set(writing_spec) == {"key", "sha256"}
+        request_draft = isinstance(writing_spec, dict) and writing_spec.get("draft") == "request"
+        if request_draft and isinstance(p, DirectSend):
+            # Preserve the same input-only boundary on a retry without the draft menu.
+            p.current_only = True
         if p.onedit is not None and (preview or not hasattr(app.state, "onedit")
                                      or p.web or (p.target and not guide_target) or p.correction):
             raise HTTPException(403, "editor_unavailable")
@@ -534,7 +537,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     raise HTTPException(403, "editor_unavailable")
             if isinstance(p, DirectSend) and p.current_only and (
                     p.target or p.web or (p.onedit is not None and (
-                        p.onedit.get("mode") != "compose" or ("writing" in p.onedit and not guide_target)))):
+                        p.onedit.get("mode") != "compose"
+                        or ("writing" in p.onedit and not guide_target and not request_draft)))):
                 raise HTTPException(400, "conflicting_source_scope")
             workspace = (p.workspace or "").strip().casefold()
             if p.parent:

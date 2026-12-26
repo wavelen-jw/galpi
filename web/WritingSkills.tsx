@@ -1,9 +1,9 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject} from "react";
 import {createPortal} from "react-dom";
-import type {Doc,Turn} from "./chatTypes";
+import type {Doc} from "./chatTypes";
 import {explain, hostApi, type HostAccess, type WritingSpec} from "./onedit";
 import {Icon, Modal, type SymbolName} from "./ui";
-import {DraftSetup, PersonalSkill, savePrivate, SkillFields, skillChoice, validFields,
+import {DraftSetup, PersonalSkill, skillChoice,
   type PersonalCatalog, type PersonalSummary} from "./PersonalSkills";
 import {WeeklyCompilation} from "./WeeklyCompilation";
 
@@ -12,6 +12,7 @@ type Method = {key:string; sha256:string; title:string; description:string; inpu
 export type WritingChoice = {spec:WritingSpec; title:string; hint:string; files:string[]; weekly?:boolean; fromLibrary?:string; layoutPin?:string};
 export type WeeklySession = {order:string[]; skipped:string[]; review?:import("./WeeklyCompilation").Review; output?:File};
 export type WritingFiles = {
+  loadLibrary?:()=>Promise<void>;
   spaces?:import("./workspace").Space[]; library:Doc[]; permit:(id:string, enabled:boolean)=>Promise<void>; hasConversation:boolean; prepareDraft:(ids:string[],text:string)=>boolean;
   weekly: {current: WeeklySession | undefined};
   saved:Doc[]; home:string;
@@ -55,8 +56,40 @@ function useCatalog(auth?:HostAccess) {
   return {methods,error,personal,personalError,reload:()=>refresh(r=>r+1)};
 }
 
-function group(m:Entry) {
-  return "owned" in m ? m.owned?"내 스킬":"공유 스킬" : m.operation==="compile-hwpx"?"파일 취합":"문서 작성";
+const categories = ["내 스킬","추가한 공유 스킬","내장 스킬","받은 공유 스킬","파일 취합"] as const;
+type Category = typeof categories[number];
+function group(m:Entry):Category {
+  if ("owned" in m) return m.owned?"내 스킬":m.added?"추가한 공유 스킬":"받은 공유 스킬";
+  return m.operation==="compile-hwpx"?"파일 취합":"내장 스킬";
+}
+const compact = (s:string)=>s.replace(/\s/g,"").toLowerCase();
+
+// A name can contain spaces. Keep the text after a fully typed command.
+function afterTitle(text:string,title:string) {
+  const name=title.trim(), rest=text.slice(name.length+1);
+  if (text.slice(1,name.length+1).toLowerCase()===name.toLowerCase() && (!rest || /^\s/.test(rest)))return rest.slice(1);
+}
+
+// Search the same visible metadata in the library and the composer. Keep
+// unavailable entries in the library so owners can replace their materials.
+function catalogMatches(methods:Method[]|undefined,personal:PersonalCatalog|undefined,text:string,command?:string) {
+  const query=compact(text);
+  const entries:Entry[]=[...(personal?.items||[]), ...(methods||[]).filter(m=>m.styleTitle || m.operation==="compile-hwpx")];
+  const groups=categories.map(label=>({label,items:[] as Entry[],rank:4}));
+  const matches=entries.flatMap(m=>{
+    if (command && "owned" in m && m.available===false)return [];
+    const name=compact(m.title), info=summary[m.key];
+    const full=command && afterTitle(command,m.title)!==undefined;
+    const rank=full?-m.title.length:name===query?0:name.startsWith(query)?1:name.includes(query)?2:3;
+    if (rank===3 && ![m.description,info?.short,info?.purpose,m.key].some(s=>s && compact(s).includes(query)))return [];
+    return [{m,rank}];
+  });
+  for (const {m,rank} of matches.sort((a,b)=>a.rank-b.rank)) {
+    const section=groups[categories.indexOf(group(m))];
+    if (!section.items.length) section.rank=rank;
+    section.items.push(m);
+  }
+  return groups.filter(g=>g.items.length).sort((a,b)=>a.rank-b.rank);
 }
 
 // Only interpret a leading command while the user is editing it. Selecting a
@@ -69,21 +102,14 @@ export function useSkillShortcuts(field:RefObject<HTMLTextAreaElement|null>, aut
   const [index,highlight]=useState(0);
   const command=active && auth ? text.match(/^\/([^\s/]*)(?:\s([\s\S]*))?$/) : null;
   const {methods,error,personal,personalError}=useCatalog(command ? auth : undefined);
-  const query=command?.[1].toLowerCase() || "";
-  const names=(m:Entry)=>m.title.replaceAll(" ","").toLowerCase();
   const waiting=(!methods&&!error)||(!personal&&!personalError);
-  const entries:Entry[]=[...(methods||[]).filter(m=>m.styleTitle || m.operation==="compile-hwpx"),
-    ...(personal?.items||[]).filter(m=>m.available!==false)];
-  const items=waiting?[]:entries.filter(m=>
-    (names(m)+" "+(summary[m.key]?.short || m.description)+" "+m.key).toLowerCase().includes(query))
-    .sort((a,b)=>Number(names(b).startsWith(query))-Number(names(a).startsWith(query)) ||
-      Number(group(a)==="파일 취합")-Number(group(b)==="파일 취합"));
+  const items=!command||waiting?[]:catalogMatches(methods,personal,command[1],text).flatMap(g=>g.items);
   const shown=!!command && (waiting || !!items.length || !!error || !!personalError);
   const close=()=>toggle(false);
   const apply=(m:Entry)=>{
     if (!command) return;
     close();
-    change(command[2] || "");
+    change(afterTitle(text,m.title) ?? command[2] ?? "");
     if ("operation" in m && m.operation==="compile-hwpx") weekly();
     else pick(choice(m));
   };
@@ -188,13 +214,18 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   const [selected,select]=useState<"new"|"draft"|PersonalSummary>();
   const [current,setCurrent] = useState<Method>();
   const [direct,setDirect] = useState(weekly);
+  const [query,search] = useState("");
+  const [category,filter] = useState("전체");
+  const reset=()=>{search("");filter("전체");};
   const compile=direct || current?.operation==="compile-hwpx";
   const local=methods?.find(m=>m.operation==="compile-hwpx");
   if(selected && selected!=="draft" && personal)return <PersonalSkill auth={auth} selected={selected} library={personal}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
+  const groups=catalogMatches(methods,personal,query).filter(g=>category==="전체"||category===g.label);
+  const waiting=(!methods&&!error)||(!personal&&!personalError);
   const entry=(m:Entry)=><button className="skill-row" key={m.key} onClick={()=>"owned" in m?select(m):setCurrent(m)} aria-label={m.title}>
     <span className="skill-icon"><Icon name={summary[m.key]?.icon??("owned" in m && !m.owned?"people":"book")}/></span>
-    <span><b>{m.title}</b>{"owned" in m && !m.owned && m.added && <small className="skill-added">자동 선택</small>}
+    <span><b>{m.title}</b>{"owned" in m && m.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
       <small>{summary[m.key]?.purpose??m.description}</small></span>
     <Icon name="right" size={16}/>
   </button>;
@@ -213,83 +244,36 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
           </div>
         </div>
         <div className="skill-create">
-          <button className="primary" disabled={!personal} onClick={()=>select("new")}><Icon name="plus" size={16}/>새 스킬</button>
-          <button className="secondary" onClick={()=>select("draft")}><Icon name="compose" size={16}/>초안 만들기</button>
+          <button className="primary" disabled={!personal} onClick={()=>{reset();select("new");}}><Icon name="plus" size={16}/>새 스킬</button>
+          <button className="secondary" aria-describedby="skill-draft-help" onClick={()=>select("draft")}><Icon name="compose" size={16}/>초안 만들기</button>
+          <small id="skill-draft-help">요청을 설명하거나 대화·문서에서 초안을 만들 수 있습니다.</small>
         </div>
+        <div className="skill-find">
+          <label><Icon name="search" size={17}/><input type="search" aria-label="스킬 검색" placeholder="이름 또는 사용 시점"
+            value={query} onChange={e=>search(e.target.value)}/></label>
+          <select aria-label="스킬 분류" value={category} onChange={e=>filter(e.target.value)}>
+            <option>전체</option>{categories.map(label=><option key={label}>{label}</option>)}
+          </select>
+        </div>
+        {waiting && <p role="status">스킬을 불러오는 중…</p>}
+        {error && <p role="alert">{error}</p>}
         {personalError && <p role="alert">{personalError}</p>}
-        {personal?.items.some(m=>m.owned) && <><h4>내 스킬</h4>{personal.items.filter(m=>m.owned).map(entry)}</>}
-        <h4>문서 작성</h4>
-        {error ? <p role="alert">{error}</p> : !methods ? <p role="status">작성법을 불러오는 중…</p> :
-          methods.filter(m=>m.styleTitle).map(entry)}
-        {personal?.items.some(m=>!m.owned) && <><h4>공유받은 스킬</h4>{personal.items.filter(m=>!m.owned).map(entry)}</>}
-        {local&&<><h4>파일 취합 <span>직접 실행</span></h4>{entry(local)}</>}
+        {(error||personalError) && <button className="secondary" onClick={reload}>다시 불러오기</button>}
+        {groups.map(({label,items})=>[
+          <h4 key={label}>{label} <span>{items.length}</span>{label==="파일 취합"&&"직접 실행"}</h4>,
+          ...items.map(entry)
+        ])}
+        {!waiting && !error && !personalError && !groups.length && <div className="skill-empty">
+          <p role="status">{query.trim()?"일치하는 스킬이 없습니다.":
+            category==="내 스킬"?"아직 만든 스킬이 없습니다. 새 스킬이나 초안 만들기로 시작하세요.":
+            category==="추가한 공유 스킬"?"받은 공유 스킬에서 자동 선택에 추가할 수 있습니다.":
+            category==="받은 공유 스킬"?"아직 추가하지 않은 공유 스킬이 없습니다.":"이 분류에 스킬이 없습니다."}</p>
+          <button className="secondary" onClick={reset}>전체 보기</button>
+        </div>}
       </>}
     </div>
     {current && !compile && <div className="doc-foot">
       <small>전송한 뒤에는 자동으로 돌아갑니다.</small>
       <button className="primary" onClick={()=>pick(choice(current))}>이번 작성에 사용<Icon name="arrow" size={16}/></button></div>}
   </Modal>;
-}
-
-export function SkillDraft({turn,download,disabled,auth,home,refresh}:{
-  turn:Turn; download:(b:Blob,name:string)=>void; disabled:boolean;
-  auth:HostAccess; home:string; refresh:()=>Promise<void>;
-}) {
-  const [open,show]=useState(false);
-  const [fields,change]=useState(()=>({
-    title:turn.answer.trim().split("\n",1)[0].replace(/^#+\s*/,"").slice(0,80),
-    description:"",prompt:turn.answer,
-  }));
-  const text=fields.prompt;
-  const [personal,created]=useState(false);
-  const [saving,busy]=useState(false);
-  const [saved,mark]=useState("");
-  const [notice,issue]=useState("");
-  async function save(asSkill:boolean){
-    busy(true);
-    issue("");
-    try {
-      if(asSkill){
-        await savePrivate(auth,fields);
-        created(true);
-        return;
-      }
-      await hostApi(auth,"writing-save",{turn:turn.id,markdown:text});
-      mark(text);
-      try { await refresh(); }
-      catch { issue("저장은 완료됐습니다. 업무공간을 다시 열어 목록을 확인하세요."); }
-    } catch(err){issue(explain(err));}
-    finally {busy(false);}
-  }
-  function getFile(){
-    const stem=text.trim().split("\n",1)[0].replace(/[^가-힣A-Za-z0-9 _-]/g,"").trim().slice(0,48);
-    download(new Blob([text.trim()+"\n"],{type:"text/markdown;charset=utf-8"}),(stem || "갈피")+"-작성스킬.md");
-    show(false);
-  }
-  return <>
-    <button className="doc-card" disabled={disabled} onClick={()=>show(true)}>
-      <span className="doc-icon"><Icon name="book"/></span>
-      <span><b>작성 스킬 검토</b><small>검토한 지침을 내 스킬로 저장하거나 다운로드</small></span>
-      <Icon name="arrow" size={16}/>
-    </button>
-    {open && createPortal(<Modal title="작성 스킬 검토" variant="writing-panel" close={()=>!saving && show(false)}>
-      <div className="panel-body">
-        <p>과거 실적·고유명사·연락처와 일회성 조건을 확인해 빼 주세요. 이 사본을 수정해도 원래 답변과 첨부는 유지됩니다.</p>
-        <fieldset className="skill-form" disabled={saving || personal}>
-          <SkillFields fields={fields} review change={patch=>{issue("");change(f=>({...f,...patch}));}}/>
-        </fieldset>
-        <p className="writing-aside" role="status">{personal ? "나만 사용하는 스킬로 저장했습니다. 스킬 메뉴에서 수정하거나 공유할 수 있습니다." :
-          saved===text && saved ? home+"에 사본을 저장했습니다." :
-          "검토한 내용만 나만 사용하는 스킬로 저장합니다. 대화와 첨부는 연결되지 않습니다."}</p>
-        {notice && <div role="alert">{notice}</div>}
-      </div>
-      <div className="doc-foot">
-        <button className="secondary" disabled={!text.trim() || saving} onClick={getFile}><Icon name="download" size={16}/>다운로드</button>
-        <button className="secondary" disabled={!text.trim() || saving || text===saved} onClick={()=>void save(false)}>
-          {text===saved && saved ? "저장 완료" : "업무공간에 저장"}</button>
-        {personal ? <button className="primary" onClick={()=>show(false)}>확인</button> :
-          <button className="primary" disabled={!validFields(fields) || saving} onClick={()=>void save(true)}>내 스킬로 저장</button>}
-      </div>
-    </Modal>,document.body)}
-  </>;
 }
