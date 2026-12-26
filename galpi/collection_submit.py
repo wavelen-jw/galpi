@@ -31,8 +31,11 @@ class Send(Session):
 
 def current(db, target):
     row = db.execute(
-        """SELECT h.id,h.number,h.submitted AS time FROM hwpx_targets t
-           JOIN hwpx_submissions h ON h.id=t.applied AND h.target=t.id WHERE t.id=?""",
+        """SELECT h.id,coalesce(p.number,h.number) AS number,coalesce(p.submitted,h.submitted) AS time
+           FROM hwpx_targets t
+           JOIN hwpx_submissions h ON h.id=t.applied AND h.target=t.id
+           LEFT JOIN collection_points p ON p.submission=h.id
+           WHERE t.id=? ORDER BY p.rowid DESC LIMIT 1""",
         (target,),
     ).fetchone()
     return dict(row) if row else None
@@ -48,9 +51,9 @@ def admission(db, doc, room) -> dict | None:
                     room=room, current=current(db, row["id"]))
 
 
-def register(db, target, channel, request_id, saved, previous, *, room=None, point=None, revision=None):
+def register(db, target, channel, request_id, saved, previous, *, room=None, point=None, revision=None, submitted=None):
     """Register one immutable source and advance the applied version under the same write lock."""
-    submitted = now()
+    submitted = submitted or now()
     key = uid("S")
     db.execute(
         """INSERT INTO hwpx_submissions
@@ -97,6 +100,12 @@ class Submission:
                ORDER BY CASE WHEN request_id=? THEN 0 ELSE 1 END LIMIT 1""",
             (self.target, data.requestId, room, data.head, data.requestId),
         ).fetchone()
+        if not old:
+            old = db.execute(
+                """SELECT p.submission AS id,p.room,p.point,p.revision,p.source FROM collection_points p
+                   JOIN hwpx_submissions h ON h.id=p.submission
+                   WHERE p.target=? AND (p.request_id=? OR (p.room=? AND p.point=?)) LIMIT 1""",
+                (self.target, data.requestId, room, data.head)).fetchone()
         if old:
             require(old["id"] == row["applied"] and old["room"] == room
                     and old["point"] == data.head and old["revision"] == data.revision, 409)
@@ -110,8 +119,18 @@ class Submission:
         applied = db.execute(
             "SELECT id FROM hwpx_submissions WHERE target=? AND source=?", (self.target, saved["id"])
         ).fetchone()
+        if not applied and data.previous:
+            applied = db.execute(
+                """SELECT h.id FROM hwpx_submissions h JOIN sources s ON s.id=h.source
+                   WHERE h.id=? AND h.target=? AND s.hash=? AND h.channel='mail'""",
+                (data.previous,self.target,saved["hash"])).fetchone()
         if applied:
             require(applied["id"] == data.previous, 409)
+            db.execute(
+                """INSERT INTO collection_points(submission,target,request_id,room,point,revision,source,number,submitted)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (data.previous,self.target,data.requestId,data.room,data.head,data.revision,
+                 saved["id"],saved["number"],now()))
             item = current(db, self.target)
         else:
             item = register(db, self.target, "coauthor", data.requestId, saved, data.previous,

@@ -12,7 +12,7 @@ import httpx
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
-from .backend.store import digest, now
+from .backend.store import digest, now, dump
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
 from .teams import document, end_authority, original, panel_member, require, save, source_row
@@ -613,7 +613,7 @@ class Panel(Link):
             and name in status["extensions"]
         )
 
-    async def snapshot(self, team, doc, user, d, state, sha, end, session, *, submission=None):
+    async def snapshot(self, team, doc, user, d, state, sha, end, session, *, submission=None, keep_link=False, expected_stamp=""):
         room = state["room"]
         status = (await self.rpc(state, "status")).json()
         # A successful finish can lose its HTTP response. Only an explicit
@@ -621,6 +621,8 @@ class Panel(Link):
         finished = end and status.get("closed") is True
         point = position(status, room, sha, finished=finished)
         head = point["head"]
+        if keep_link:
+            require(end and expected_stamp==digest(dump([room,point]).encode()),409)
         if submission:
             require(not end and submission.matches(point), 409)
 
@@ -721,7 +723,15 @@ class Panel(Link):
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 check(db, sid)
+                invite = None
+                if keep_link:
+                    invite = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.guest."+doc,)).fetchone()
                 db.execute("DELETE FROM team_rooms WHERE doc=? AND room=?", (doc, room))
+                if invite:
+                    record = json.loads(invite[0])
+                    record["sessions"] = {}
+                    db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
+                               ("galpi.guest."+doc,json.dumps(record)))
         return dict(
             source=sid, number=saved["number"], point=head, revision=point["revision"]
         )

@@ -118,7 +118,7 @@ class Site:
                 with selected():
                     async with work.router.lifespan_context(work), self.ops.running():
                         if self.daily:
-                            async with self.daily.attached():
+                            async with self.daily.attached(), work.state.collection_mail.attached():
                                 yield
                         else:
                             yield

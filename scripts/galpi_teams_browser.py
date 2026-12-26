@@ -24,6 +24,8 @@ from galpi.backend.runtime import Luna
 from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
+if "--collection-mail" in sys.argv:
+    COLLECTION_FILES = Path(os.getenv("GALPI_COLLECTION_FIXTURES", OUT.parent / "collection-final")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 KIT_VERSION = "2.0.32"
 LINK_232 = "2efeadec73ab400e6e311413fc79bb5cb58afb411882f527edf3922ccf5a109c"
@@ -165,7 +167,7 @@ for await (const line of createInterface({input:process.stdin})){
                 log_level="warning",
                 ssl_keyfile="k.pem",
                 ssl_certfile="c.pem",
-                lifespan="on" if "--ops" in sys.argv else "off",
+                lifespan="on" if "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
                 ws="websockets-sansio",
             )
         )
@@ -272,6 +274,12 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if "--collection-mail" in sys.argv:
+        from galpi_collection_mail_browser import verify_collection_mail
+
+        verify_collection_mail(browser, host, code, site, OUT, FIXTURE, COLLECTION_FILES)
+        return
 
     if "--collection" in sys.argv:
         from galpi_collection_browser import verify_collection

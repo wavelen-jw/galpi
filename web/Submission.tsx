@@ -102,7 +102,7 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
     finally{sending.current=false;setBusy(false);session.lock?.(false);}
   }
 
-  const latest=current&&("v"+current.number+" · "+clock.format(current.time*1000));
+  const latest=current&&((current.number?"v"+current.number:"메일")+" · "+clock.format(current.time*1000));
   return <section className="submission-bar" aria-label="자료 취합">
     <div className="submission-target">
       <strong>{collection.name}</strong> · {collection.title}

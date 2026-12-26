@@ -20,6 +20,22 @@ from .backend.materials import ingest
 from .backend.store import digest, now, uid
 
 SCHEMA = sharing.SCHEMA + """
+CREATE TABLE IF NOT EXISTS collection_mail(
+ job TEXT PRIMARY KEY, spec TEXT NOT NULL, validity TEXT NOT NULL DEFAULT '', cursor_uid INTEGER NOT NULL DEFAULT 0,
+ started INTEGER, success INTEGER, checked INTEGER, ignored INTEGER NOT NULL DEFAULT 0,
+ lease TEXT, expires INTEGER, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS collection_mail_queue(
+ job TEXT NOT NULL, validity TEXT NOT NULL, message_uid INTEGER NOT NULL, subject TEXT,
+ PRIMARY KEY(job,validity,message_uid));
+CREATE TABLE IF NOT EXISTS collection_mail_items(
+ id TEXT PRIMARY KEY, job TEXT NOT NULL, origin TEXT NOT NULL, target TEXT, source TEXT NOT NULL,
+ submission TEXT, sender TEXT NOT NULL, subject TEXT NOT NULL, stamp INTEGER NOT NULL,
+ state TEXT NOT NULL, reason TEXT NOT NULL, filename TEXT NOT NULL, UNIQUE(job,origin));
+CREATE TABLE IF NOT EXISTS collection_points(
+ submission TEXT NOT NULL, target TEXT NOT NULL, request_id TEXT NOT NULL,
+ room TEXT NOT NULL, point INTEGER NOT NULL, revision INTEGER NOT NULL,
+ source TEXT NOT NULL, number INTEGER NOT NULL, submitted INTEGER NOT NULL,
+ UNIQUE(target,request_id), UNIQUE(target,room,point));
 CREATE TABLE IF NOT EXISTS hwpx_collections(
  id TEXT PRIMARY KEY, manager TEXT NOT NULL, title TEXT NOT NULL, deadline TEXT NOT NULL,
  template TEXT NOT NULL UNIQUE, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -291,6 +307,7 @@ def save(
     point=None,
     login=None,
     submission=None,
+    collection_base=None,
 ):
     """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
     key = doc or uid("T")
@@ -334,6 +351,10 @@ def save(
             ).fetchone()
             if existing:
                 raise Reused(existing[0])
+        if collection_base:
+            require(db.execute(
+                "UPDATE hwpx_targets SET dirty=0 WHERE id=? AND applied IS ? AND doc=? AND team=?",
+                (*collection_base,doc,team)).rowcount,409)
         check_base(db, team, doc, base, name, room)
         if link:
             from . import editions, workspace

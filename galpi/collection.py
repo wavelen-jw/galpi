@@ -14,7 +14,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
-from . import guest_edit, sharing, teams
+from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
 from .backend.materials import ingest
 from .backend.store import digest, dump, now, uid
@@ -62,9 +62,9 @@ def active_token(row):
 
 
 TARGETS = """SELECT t.*,s.value AS guest,m.grant_id,d.head,g.series,
-             r.room,r.owner_key,b.hash AS base_hash
+             r.room,r.owner_key,b.hash AS base_hash,head_source.hash AS draft_hash
     FROM hwpx_targets t LEFT JOIN team_docs d ON d.id=t.doc AND d.team=t.team
-    LEFT JOIN team_members m ON m.team=d.team AND m.role='owner' AND m.joined=1 AND m.account=?
+    LEFT JOIN sources head_source ON head_source.id=d.head LEFT JOIN team_members m ON m.team=d.team AND m.role='owner' AND m.joined=1 AND m.account=?
     LEFT JOIN settings s ON s.name=('galpi.guest.' || t.doc)
     LEFT JOIN galpi_shares g ON g.doc=t.doc
     LEFT JOIN team_rooms r ON r.doc=t.doc LEFT JOIN sources b ON b.id=r.base
@@ -113,12 +113,15 @@ class Existing(Exception):
     """Roll back the duplicate ingest, retaining the first request's identity."""
 
 
-def create(store, user, start, filename, data):
+def create(store, user, start, filename, data, spec=None):
     require(data and valid_empty_hwpx(data), 422)
     job = uid("C")
     names = roster(start.names)
     deadline = start.deadline.isoformat()
-    fingerprint = digest(dump([start.title, deadline, names, digest(data)]).encode())
+    if spec:
+        spec["shape"] = collection_messages.shape(data)
+    fields = [start.title, deadline, names, digest(data)]
+    fingerprint = digest(dump(fields + ([spec] if spec else [])).encode())
 
     def reserve(db, sid, status):
         prior = db.execute(
@@ -137,6 +140,8 @@ def create(store, user, start, filename, data):
             "INSERT INTO hwpx_targets(id,collection,ordinal,name) VALUES(?,?,?,?)",
             [(uid("A"), job, number, name) for number, name in enumerate(names)],
         )
+        if spec:
+            collection_receipts.connect(db,job,spec)
 
     try:
         ingest(store, "@collection-" + job, filename, data, reserve_version=reserve,
@@ -159,15 +164,18 @@ def create(store, user, start, filename, data):
     return job
 
 
-async def changed(panel, row, submitted):
+async def changed(panel, row, submitted, watch=False):
     """Check actual acknowledged operations, never admissions or presence."""
     # A new series may start above v1 if a namesake was deleted.
-    if row["dirty"] or row["head"] != (submitted["source"] if submitted else row["series"]):
-        return True
-    if not row["room"]:
-        return False
+    if submitted and submitted["channel"]=="mail":
+        different = row["head"]!=row["series"] and row["draft_hash"]!=submitted["hash"]
+    else:
+        different = row["head"] != (submitted["source"] if submitted else row["series"])
+    edited = bool(row["dirty"] or different)
+    if not row["room"] or (edited and not watch):
+        return edited, ""
     if not panel:
-        return None
+        return None, ""
     from .team_panel import position
 
     try:
@@ -175,9 +183,10 @@ async def changed(panel, row, submitted):
             status = (await panel.rpc(row, "status")).json()
         point = position(status, row["room"], row["base_hash"])
     except (HTTPException, httpx.HTTPError, ValueError, OSError):
-        return None
+        return None, ""
     baseline = submitted["point"] if submitted and submitted["room"] == row["room"] else 0
-    return (point["head"] or 0) > (baseline or 0)
+    stamp = digest(dump([row["room"], point]).encode()) if watch else ""
+    return edited or (point["head"] or 0) > (baseline or 0), stamp
 
 
 async def dashboard(store, panel, user, job):
@@ -187,36 +196,41 @@ async def dashboard(store, panel, user, job):
         rows = db.execute(TARGETS, (user, job)).fetchall()
         history = {r["id"]: [] for r in rows}
         for record in db.execute(
-            """SELECT h.* FROM hwpx_submissions h JOIN hwpx_targets t ON t.id=h.target
+            """SELECT h.*,s.hash FROM hwpx_submissions h JOIN hwpx_targets t ON t.id=h.target
+               JOIN sources s ON s.id=h.source
                WHERE t.collection=? ORDER BY h.rowid DESC""", (job,)
         ):
             history[record["target"]].append(record)
 
-    changes = await asyncio.gather(*(changed(panel, r, next(iter(history[r["id"]]), None)) for r in rows))
+        mail,candidates,versions=collection_receipts.describe(db,job,rows,history)
+    by_id = {h["id"]:h for entries in history.values() for h in entries}
+    changes = await asyncio.gather(*(changed(panel, r, by_id.get(r["applied"]), bool(mail)) for r in rows))
     targets, dirty = [], []
-    for row, edited in zip(rows, changes, strict=True):
-        entries = history[row["id"]]
+    for row, (edited,stamp) in zip(rows, changes, strict=True):
+        applied=row["applied"]
         if edited and not row["dirty"]:
-            dirty.append((row["id"], row["applied"]))
+            dirty.append((row["id"], row["applied"],row["head"]))
         targets.append(dict(
             id=row["id"], name=row["name"], doc=row["doc"], team=row["team"], token=active_token(row),
-            history=[dict(id=h["id"], source=h["source"], number=h["number"], time=h["submitted"]) for h in entries],
-            status="submitted" if entries else "editing" if edited else "waiting",
-            revising=bool(entries and edited),
+            history=versions[row["id"]],stamp=stamp,applied=applied,draft=row["head"],opened=bool(row["room"]),dirty=bool(edited),
+            status="submitted" if applied else "editing" if edited else "waiting",
+            revising=bool(applied and edited),
         ))
     if dirty:
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.executemany("UPDATE hwpx_targets SET dirty=1 WHERE id=? AND applied IS ?", dirty)
+            db.executemany("""UPDATE hwpx_targets SET dirty=1 WHERE id=? AND applied IS ?
+                               AND EXISTS(SELECT 1 FROM team_docs WHERE id=hwpx_targets.doc AND head=?)""", dirty)
     return dict(id=job, title=item["title"], deadline=item["deadline"], total=len(rows),
                 applied=sum(bool(r["applied"]) for r in rows), targets=targets,
-                delayed=changes.count(None))
+                delayed=sum(value is None for value,_ in changes),mail=mail,candidates=candidates)
 
 
 def install(app, routes, user_auth):
     from .collection_submit import submit
 
     store = app.state.store
+    collection_mail.install(app,routes,user_auth)
 
     def panel():
         return getattr(app.state, "team_link", None)
@@ -235,7 +249,7 @@ def install(app, routes, user_auth):
         require(getattr(panel(), "panel", None), 503)
         length = request.headers.get("content-length", "")
         require(length.isdecimal() and len(length) < 12 and int(length) <= MAX_UPLOAD + 2**20, 413)
-        async with request.form(max_files=1, max_fields=5) as form:
+        async with request.form(max_files=1, max_fields=7) as form:
             try:
                 fields = Start.model_validate({
                     "requestId": form.get("requestId"), "title": str(form.get("title", "")).strip(),
@@ -245,7 +259,19 @@ def install(app, routes, user_auth):
                 raise HTTPException(422) from None
             require("\0" not in fields.title, 422)
             file, source = form.get("file"), form.get("source")
-            if isinstance(file, UploadFile) and not source:
+            spec = sent_name = sent_data = None
+            attachment = str(form.get("attachment",""))
+            if form.get("mail"):
+                try:
+                    link = collection_mail.Link.model_validate_json(str(form["mail"]))
+                except ValueError:
+                    raise HTTPException(422) from None
+                spec,sent_name,sent_data = await asyncio.to_thread(collection_mail.select,user,link,attachment)
+            if attachment:
+                if file or source or not spec or sent_name is None or sent_data is None:
+                    raise HTTPException(422)
+                name,data = sent_name,sent_data
+            elif isinstance(file, UploadFile) and not source:
                 name = file.filename or ""
                 data = await file.read(MAX_UPLOAD + 1)
             else:
@@ -259,7 +285,7 @@ def install(app, routes, user_auth):
                 data = await asyncio.to_thread(teams.original, store, row)
             require(len(data) <= MAX_UPLOAD, 413)
             require(name.lower().endswith(".hwpx"), 422)
-            job = await asyncio.to_thread(create, store, user, fields, name, data)
+            job = await asyncio.to_thread(create, store, user, fields, name, data, spec)
         return await dashboard(store, panel(), user, job)
 
     @routes.get("/teams/collections/{job}")

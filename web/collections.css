@@ -87,3 +87,50 @@
   .collection-detail-actions .secondary {padding:7px 9px;font-size:13px}
   .collection-create :is(input,textarea) {font-size:16px}
 }
+
+/* Sent request selection, mail status and manager-only version decisions. */
+.collection select {border:1px solid var(--border);border-radius:9px;background:var(--canvas);padding:9px 10px;max-width:100%}
+.collection-request {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 14px;background:var(--well);border-radius:12px;padding:9px 14px 14px;margin-bottom:16px}
+.collection-request :is(select,small) {grid-column:1/-1;margin:0}
+.collection-request .collection-more {font-size:13px}
+.collection-recipients {margin:14px 0 18px}
+.collection-recipients small {display:block;margin:4px 0 8px}
+.collection-recipients>div {max-height:27dvh;overflow:auto;overscroll-behavior:contain;padding:4px}
+.collection .collection-recipients label {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:10px;margin-top:6px}
+.collection .collection-recipients label span {color:var(--sub);font:inherit;font-size:13px;font-weight:400}
+.collection .collection-recipients label :is(input,select) {margin:0;padding:7px 10px;font-size:14px}
+.collection-mail-connect fieldset {padding:0;margin:0;min-width:0;border:0}
+.collection-mail-connect .primary {width:100%}
+.collection-mail {background:var(--well);border-radius:12px;padding:12px 15px;margin-top:14px}
+.collection-mail>.collection-tools {margin:0}
+.collection-mail>.collection-tools>span {font-size:13px;color:var(--sub)}
+.collection-mail>.collection-tools strong {display:flex;align-items:center;gap:6px}
+.collection-mail>.collection-tools small {display:block;margin-top:4px;font-weight:400}
+.collection-mail>.collection-tools :is(button,.collection-mail-actions) {flex:none}
+.collection-mail>.collection-tools button {font-size:13px;padding:6px 12px;min-height:35px}
+.collection-mail-actions {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.collection-mail-actions b,.collection-row strong small:last-child:nth-child(2) {color:var(--strong)}
+.collection-mail>.collection-tools .collection-mail-actions b {background:var(--tint);border-radius:10px;min-width:22px;text-align:center}
+.collection-mail>[role=alert] {margin-bottom:0}
+.panel.collection-mail-review {width:min(810px,95vw)}
+.collection-candidate {border-bottom:1px solid var(--line);padding:18px 0;overflow-wrap:anywhere}
+.collection-candidate:first-child {padding-top:0}
+.collection-candidate:last-child {border-bottom:0;padding-bottom:0}
+.collection-candidate label {display:flex;align-items:center;gap:10px;font-weight:600}
+.collection-candidate select {flex:1;font-weight:400}
+.collection-candidate>p {color:var(--strong);margin:6px 0 12px}
+.collection-candidate .collection-mail-actions {margin:11px 0}
+.collection-candidate .collection-mail-actions:last-child {margin-bottom:0;justify-content:flex-end}
+.collection-mail-draft .collection-mail-actions {margin-bottom:16px}
+.collection-mail-draft .primary {margin-top:12px;width:100%}
+.collection-row strong small {display:block;font-weight:400;margin-top:2px}
+.collection-submission {flex-wrap:wrap}
+.collection-submission .version-diff {width:100%;margin:0}
+.collection-submission .secondary {padding:6px 10px;font-size:13px}
+@media(max-width:620px){
+  .collection-mail>.collection-tools {flex-direction:column;align-items:stretch}
+  .collection-mail>.collection-tools .collection-mail-actions button {flex:1}
+  .collection-mail>.collection-tools .collection-mail-actions {gap:5px}
+  .collection-submission span {flex-basis:100%}
+  .collection-submission {justify-content:flex-start;gap:6px}
+}
