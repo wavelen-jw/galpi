@@ -64,7 +64,7 @@ function splitContacts(d:Press) {
 
 // Parse surface format only, after the user chooses the HWPX presentation.
 // The title, subtitle and all metadata remain editable before a fresh preview.
-export function pressDraft(turn:{answer:string; refs?:unknown[]}):Press {
+export function pressDraft(turn:{answer:string; refs?:import("./chatTypes").Ref[]}):Press {
   const d:Press={layout:"split",agency:"",joint:"",online:"",print:"",edition:"",
     title:"",subheads:"",body:"",contacts:[["","책임자","","",""],["","담당자","","",""]],
     appendix:"",notes:[],check:[]};
@@ -72,7 +72,7 @@ export function pressDraft(turn:{answer:string; refs?:unknown[]}):Press {
   const lines=source.split("\n").map(s=>{
     // Keep list depth and indented code visible to the GFM parser. Removing
     // indentation while stripping citations could silently flatten a list.
-    const cleaned=withoutCitations(s.trimEnd(),turn.refs?.length||0,d.notes,d.check);
+    const cleaned=withoutCitations(s.trimEnd(),turn.refs??[],d.notes,d.check);
     return cleaned ? s.slice(0,s.length-s.trimStart().length)+cleaned : "";
   });
   const at=lines.findIndex(s=>/^#{1,2}\s+\S/.test(s));

@@ -4,6 +4,7 @@ import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { answerView, citedNumbers, reportCopy } from "./citations";
+import { planningReport } from "./publicReport";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
 import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
@@ -37,9 +38,9 @@ export function warmMarkdown() {
 function PlainBody({text}:{text:string}) {
   return <div className="markdown" dir="auto" style={{whiteSpace:"pre-wrap"}}>{text}</div>;
 }
-export const Body = memo(function Body({text,source,count}:{text:string;source?:(i:number)=>void;count?:number}) {
+export const Body = memo(function Body({text,source,refs}:{text:string;source?:(i:number)=>void;refs?:Turn["refs"]}) {
   const Formatted = markdown.useModule()?.default ?? PlainBody;
-  return text ? <Formatted text={text} source={source} count={count}/> : null;
+  return text ? <Formatted text={text} source={source} refs={refs}/> : null;
 });
 
 type Props = {
@@ -115,22 +116,24 @@ function Message(p: Props) {
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
-  const {answer, clean, preview, cited, broken} = useMemo(() => {
-    const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
-    const clean=reportCopy(answer,t.refs.length);
-    const report = t.receipts?.some(r => r.reportMethodSha256 ||
-      (r.operation === "policy_format" && r.result === "completed"));
+  const {original, answer, clean, preview, cited, broken} = useMemo(() => {
+    const original=referenceMarkdown(t.answer);
+    const {body:answer,broken} = answerView(original, t.refs);
+    const clean=reportCopy(answer,t.refs);
+    const report = planningReport(t.receipts);
     const fenced = fencedMarkdown(answer);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
-    return {answer, clean, preview, broken, cited: citedNumbers(preview ?? answer, t.refs.length)};
-  }, [t.answer,t.refs.length,t.receipts]);
+    return {original, answer, clean, preview, broken, cited: citedNumbers(preview ?? answer, t.refs)};
+  }, [t.answer,t.refs,t.receipts]);
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
-  const references=t.refs.flatMap((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web") ? [
+  const referenceButton=(r:Turn["refs"][number],i:number)=>
     <button className="ref" key={i} title={r.title + " · " + sourceLocation(r.location)} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
-    </button>] : []);
+    </button>;
+  const references=t.refs.flatMap((r,i)=>cited.has(i+1) && (!p.readOnly || r.excerpt || r.location==="web") ? [referenceButton(r,i)] : []);
+  const webSources=t.refs.flatMap((r,i)=>r.location==="web" && !cited.has(i+1) ? [referenceButton(r,i)] : []);
   return (
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
@@ -160,7 +163,7 @@ function Message(p: Props) {
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
-      {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={preview ?? answer}/>}
+      {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} refs={t.refs}/> : <PlainBody text={preview ?? answer}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">
@@ -192,11 +195,15 @@ function Message(p: Props) {
           <summary>근거 출처 · {documents.size>0 && <>파일 {documents.size}개 · </>}근거 {references.length}곳</summary>
           {references}
         </details>)}
+        {webSources.length>0 && <details className="context-sources">
+          <summary>그 밖의 웹 검색 자료 {webSources.length}곳</summary>
+          {webSources}
+        </details>}
       </div>
       {full ? <div className="actions">
         {answer && <>
           <button title="원문 복사" aria-label={p.copied ? "복사됨" : "원문 복사"}
-            onClick={() => p.copy(answer)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
+            onClick={() => p.copy(original)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
           {t.status==="completed"&&p.noteReview?.turn===t.id&&t.workspace&&p.noteClient&&
             <NoteReview client={p.noteClient} space={t.workspace} revision={p.noteReview.revision} text={clean}/>}
           {selection&&t.workspace&&p.noteClient&&<button onMouseUp={e=>e.stopPropagation()} onClick={async()=>{
@@ -209,8 +216,8 @@ function Message(p: Props) {
             }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
-          {clean!==answer && <button onClick={()=>p.copy(clean)} title="줄 끝의 출처 번호와 공백 제외">보고용 복사</button>}
-          <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(answer)}>
+          {clean!==original && <button onClick={()=>p.copy(clean)} title="줄 끝의 출처 번호와 공백 제외">보고용 복사</button>}
+          <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(original)}>
             <Icon name="download" size={18}/>
           </button>
         </>}

@@ -50,7 +50,7 @@ export type TemplateFile = { id:string; name:string; version:number; method:stri
 export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
-export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
+export type Choice = { answer: string; refs?:import("./chatTypes").Ref[]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
 export type Pin = { memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
@@ -625,9 +625,9 @@ export class Editor {
       }
       const pressTools = press ? pressModule : undefined;
       const spec = press && pressTools?.pressSpec(press);
-      const available=choice.refs?.length ?? 0;
+      const available=choice.refs ?? [];
       const body=documentBody(answerView(choice.answer,available).body);
-      const copy=available && !spec && !report ? body.split("\n").map(line=>{
+      const copy=available.length && !spec && !report ? body.split("\n").map(line=>{
         const tags:string[]=[];
         const clean=withoutCitations(line,available,tags,[]);
         return tags.length ? line.match(/^\s*/)?.[0]+clean : line;
@@ -746,7 +746,7 @@ export class Editor {
       // The user chose to open this answer as a new document. Keep a review
       // when layout needs attention or a fallback changes the representation.
       if (choice.openDirect && !basic && !literalRules &&
-          prepared.layout.overflow === false && !this.creationProblem(this.review)) {
+          prepared.layout.overflow === false && !this.creationProblem(this.review,true)) {
         await this.commit(this.review);
         return;
       }
@@ -1203,12 +1203,15 @@ export class Editor {
   async approve() {
     return this.commit(this.review);
   }
-  private creationProblem(item: Extract<Check,{kind:"create"}>) {
+  private creationProblem(item: Extract<Check,{kind:"create"}>, direct=false) {
     if (item.press && item.prepared.layout.overflow !== false) return "press_layout";
     if (!item.report) return;
     if (onePageReview(item.report,item.prepared.layout,this.canFitPage)?.ok===false) return "report_one_page";
-    const fit=reportFit(item.prepared,item.report.markdown);
+    const fit=reportFit(item.prepared,item.report.markdown,item.report.planning);
     if (!fit.valid || item.prepared.layout.overflow !== false) return "report_fit";
+    // Planning advice pauses automatic opening only. Explicit approval keeps
+    // the user's grouping and labels exactly as previewed.
+    if (direct && fit.needsReview) return "report_review";
   }
   private async commit(item:Review|undefined) {
     if (!item?.grant || this.operation) throw Error("PREVIEW_EXPIRED");

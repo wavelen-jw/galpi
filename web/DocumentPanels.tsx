@@ -5,7 +5,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import type { Turn } from "./chatTypes";
 import type { Editor } from "./onedit";
 import { weeklyProof, weeklyParts, type Control, type useDocumentActions } from "./documents";
-import { archivedReport, publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
+import { archivedReport, planningReport, singleDocument, publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
 import { Icon, Modal } from "./ui";
 import { SkillDraft } from "./WritingSkills";
 import { FormReview } from "./FormReview";
@@ -16,8 +16,6 @@ declare const __ONEDIT_REPORT__: boolean;
 
 function reportPreview(turn:Turn):Report {
   const report=publicReport(turn);
-  report.planning=turn.receipts?.some(r=>!!r.reportMethodSha256 ||
-    (r.operation==="policy_format" && r.result==="completed"));
   if (weeklyParts(turn)?.length) report.onePage="summary";
   return report;
 }
@@ -27,7 +25,7 @@ const notes: Record<string, string> = {
   REPORT_PRESENTATION: "온편집의 기본 보고서 서식을 사용합니다.",
 };
 const title = (t: Turn) =>
-  documentBody(answerView(t.answer,t.refs.length).body)
+  documentBody(answerView(t.answer,t.refs).body)
     .trim()
     .split("\n")[0]
     .replace(/^#+\s+/, "")
@@ -37,7 +35,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   restore:()=>void; latest:boolean; originals: {id:string;name:string;version:number}[];
   turn: Turn; docs: ReturnType<typeof useDocumentActions>; disabled: boolean;
 }) {
-  const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs.length).body),[turn.answer,turn.refs.length]);
+  const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs).body),[turn.answer,turn.refs]);
   const issue = useMemo(()=>conversionIssue(body),[body]);
   // Saves are newest first. Anchor this answer to its first saved edition,
   // even if the user later saved a separate copy from the same turn.
@@ -46,14 +44,13 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   const active = saved ? saved.id === d.source : d.sourceTurn === turn.id;
   // Use the delivered style for this document only. Keep the original auto
   // choice on retry and leave partial edits and mixed methods in plain chat.
-  const staged = turn.receipts?.some(r=>r.operation==="policy_format" && r.result==="completed");
-  const report = __ONEDIT_REPORT__ && turn.receipts?.some(r => r.presentation === REPORT_STYLE || staged || weeklyParts(turn)?.length ||
+  const report = __ONEDIT_REPORT__ && (planningReport(turn.receipts) || turn.receipts?.some(r => r.presentation === REPORT_STYLE || weeklyParts(turn)?.length ||
     (r.documentMode === "compose" && r.writingSkill?.selection === "auto" &&
-     r.writingSkill.style === "public-report" && r.writingSkill.delivery !== "revision"));
-  const writing = turn.receipts?.find(r=>r.writingSkill && r.writingSkill.delivery!=="revision")?.writingSkill;
+     r.writingSkill.style === "public-report" && singleDocument(r.writingSkill))));
+  const writing = turn.receipts?.find(r=>r.writingSkill && singleDocument(r.writingSkill))?.writingSkill;
   const methods = turn.receipts?.flatMap(r=>r.writingSkills || (r.writingSkill?.version ? [r.writingSkill] : [])) || [];
   const press = writing?.key==="press-release" && pressLayoutRequested(turn.question,writing.selection);
-  const templates = d.current.filter(f=>methods.some(m=>m.delivery!=="revision" && m.key===f.method));
+  const templates = d.current.filter(f=>methods.some(m=>singleDocument(m) && m.key===f.method));
   function draft() {
     const paper=pressDraft(turn);
     const choice=d.layoutSource;
@@ -83,7 +80,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
     auth={d.auth} home={d.home} refresh={d.refreshFiles}/>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
   const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
-    turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(m=>m.delivery!=="revision");
+    turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(singleDocument);
   const copies = templates.filter(f=>f.method!=="press-release" || press).map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
     onClick={()=>d.openTemplate(f,turn)}>사본 열기 · {f.name} v{f.version}</button>);
   const format = !active && <>
@@ -169,6 +166,9 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   const press = r.kind==="create" ? r.press : undefined;
   const source = r.kind==="create" ? d.turn(r.turn) : undefined;
   const fit = report && r.kind==="create" ? reportFit(r.prepared,report.markdown,report.planning) : null;
+  const mixed = fit?.issues.filter(i=>i.kind==="mixed").length ?? 0;
+  const labels = (fit?.issues.length ?? 0) - mixed;
+  const focus = fit?.issues[0]?.text ?? fit?.bullets.find(b=>b.index===fit.runs[0]?.index)?.text ?? fit?.overTarget[0]?.text;
   const weekly=weeklyParts(source);
   const excerpts=weeklyProof(source)?.initialExcerpts;
   const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage) : null;
@@ -194,7 +194,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
                 onClick={()=>void d.work(()=>e.prepare({...source,press:pressDraft(source)}))}>보도자료 서식</button>}
               {press && source ? <><span>{layouts[press.layout]}</span><button className="report-action" disabled={e.working}
                  onClick={()=>void d.work(()=>e.prepare({...source,press}))}>서식·본문 수정</button></> :
-                fit && report ? <button className="report-action" disabled={e.working} onClick={()=>void d.work(()=>e.editReport(report,fit.overTarget[0]?.text))}>본문 수정</button> :
+                fit && report ? <button className="report-action" disabled={e.working} onClick={()=>void d.work(()=>e.editReport(report,focus))}>본문 수정</button> :
                 source && __ONEDIT_REPORT__ ? <button className="report-action" disabled={e.working} onClick={()=>void d.work(()=>e.prepare({...source,report:reportPreview(source)}))}>공공보고서로 보기</button> :
                   <span>HWPX · 새 문서</span>}
             </div>
@@ -215,6 +215,11 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
               </div>
               {(!fit.valid || r.prepared.layout.overflow!==false) && <p className="doc-warning">{fit.missing ? "대제목·목록 기호와 번호를 확인하고 다시 미리 보세요." :
                 "본문과 표의 배치를 확인하고 다시 미리 보세요."}</p>}
+              {fit.issues.length>0 && <p className="doc-warning" role="status">
+                {mixed>0 && <>□ 대제목 {mixed}개에 설명이 이어집니다. 제목과 설명이 한 문단이면 전체가 제목으로 표시됩니다. </>}
+                {labels>0 && <>○ 항목 {labels}개에 굵은 괄호 소제목이 없습니다. </>}
+                {blocked ? "‘본문 수정’에서 확인하세요." : "‘본문 수정’에서 확인하거나 그대로 열 수 있습니다."}
+              </p>}
               {fit.runs.map(run=><p key={run.index} className="doc-warning">
                 {run.page ? run.page+"쪽 · " : ""}‘{run.label}’부터 {run.mark} 항목이 {run.length}개 연속됩니다.
                 {run.mark==="※" ? "주석은 연속 두 개까지 두고, 대안과 판단 기준은 해당 본문에 담으세요." :
@@ -332,6 +337,15 @@ function ReportNotes({report}:{report:Report}) {
 function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Control;e:Editor;close:()=>void}) {
   const [text,change]=useState(report.markdown);
   const issue=reportProblem(text);
+  // Restore only the unedited projection of this exact turn. Never overwrite
+  // the user's changes, including edits made before reopening the preview.
+  const withSources=useMemo(()=>{
+    const source=d.turn(report.id);
+    if (!source?.refs?.length || source.answer!==report.answer || !report.detached.length) return;
+    if (publicReport(source).markdown!==report.markdown) return;
+    const retained=publicReport(source,true);
+    return retained.markdown!==report.markdown ? retained : undefined;
+  },[d,report]);
   const editor=useRef<HTMLTextAreaElement>(null);
   useEffect(()=>{
     const area=editor.current;
@@ -347,6 +361,8 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
   return <Modal title="공공보고서 본문 수정" close={close} variant="doc-review">
     <div className="panel-body">
       <p className="report-help">첫 줄은 ## 제목, 본문은 □·○·-·※ 순으로 필요한 단계만 씁니다. 항목 끝은 ‘지원 예정’, ‘검토 중’처럼 실제 상태를 살린 명사형으로 씁니다. 채팅 원문은 그대로 유지됩니다.</p>
+      {withSources && <button className="report-action" disabled={e.working || text!==report.markdown}
+        onClick={()=>change(withSources.markdown)}>원문 근거 번호 포함</button>}
       <textarea ref={editor} className="report-editor" aria-label="제출용 GFM 본문" value={text}
         readOnly={e.working} onChange={ev=>change(ev.target.value)} spellCheck={false}/>
       {(issue || e.invalid) && <p role="alert" className="doc-warning">{issue || e.invalid}</p>}
@@ -355,7 +371,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
     <div className="doc-foot">
       <button className="secondary" disabled={e.working} onClick={close}>취소</button>
       <button className="primary" disabled={e.working || !!issue}
-        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,markdown:text.trim()},openDirect:true}))}>한글 문서 열기</button>
+        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,...(withSources?.markdown===text ? withSources : {}),markdown:text.trim()},openDirect:true}))}>한글 문서 열기</button>
     </div>
   </Modal>;
 }

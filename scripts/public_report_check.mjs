@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 const bundle = await build({entryPoints:['web/publicReport.ts'], platform:'node', format:'esm', bundle:true, write:false});
 const {archivedReport, publicReport, onePageReview, reportFit, reportProblem, reportTitle, reportSource} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 function render(answer,available=3) {
-  const turn={answer,id:'abc',refs:Array(available).fill({})};
+  const turn={answer,id:'abc',refs:Array(available).fill({source:"D1",title:"운영-초안.md",location:"p1"})};
   const copy=publicReport(turn);
   assert.equal(copy.answer,answer);
   assert.equal(turn.answer,answer);
@@ -12,6 +12,16 @@ function render(answer,available=3) {
 }
 const doc='## 현장 점검\n\n□ **점검 일정**\n\n○ **(대상)** 지역 **30곳**\n\n  - **(계획)** 정오까지\n\n  ※ 변동 가능\n\n| 시기 | 대상 |\n| --- | --- |\n| 9월 | 20곳 |';
 assert.equal(render(doc).markdown,doc);
+const citations={id:"refs",answer:doc+"\n\n○ 일정 [초안, S1] [S2]",refs:[
+  {source:"D1",title:"운영-초안.md",location:"p1"},{source:"D2",title:"회의록",location:"p2"}]};
+assert.equal(publicReport(citations).markdown,doc+"\n\n○ 일정 초안");
+assert.equal(publicReport(citations,true).markdown,citations.answer);
+assert.deepEqual(publicReport(citations,true).detached,[]);
+assert.equal(publicReport({...citations,refs:[{location:"unavailable"}]}).markdown,citations.answer);
+for(const value of ["item[S1]", "[최종, S1]", "[S1, S99]"]) {
+  const input=doc+"\n\n○ 일정 "+value;
+  assert.equal(render(input).markdown,input);
+}
 // Chapters must survive as chapters while square tasks stay nested.
 const plan = "## 독서 공간 운영\n\n### 배경\n\n○ 자료 보관\n\n### 이용 개선\n\n□ **열람실 개방**\n\n○ **(대상)** 지역 주민\n\n  - 평일 오전\n\n### 운영일\n\n| 시기 | 결과 |\n| --- | --- |\n| 9월 | 개방 |";
 const native = plan.replaceAll("\n### ","\n## ");
@@ -27,8 +37,11 @@ for (const subhead of ["#### 열람실 개방","#### **열람실 개방**","### 
   assert.equal(render(plan.replace("□ **열람실 개방**",subhead)).markdown,plan);
 }
 const numbered = "## 안내\n\n### 1. 접근\n\n### 2. 예약";
-assert.equal(reportSource(numbered), "## 안내\n\n## 1. 접근\n\n## 2. 예약");
-assert.equal(reportSource(numbered.replaceAll(". "," ")),reportSource(numbered));
+// Native H2 numbering replaces the requested digits with Roman numerals.
+assert.equal(reportSource(numbered), "## 안내\n\n**1. 접근**\n\n**2. 예약**");
+assert.equal(reportSource(numbered.replaceAll(". "," ")), "## 안내\n\n**1 접근**\n\n**2 예약**");
+assert.equal(reportSource(numbered.replaceAll(". ",") ")), "## 안내\n\n**1) 접근**\n\n**2) 예약**");
+assert.equal(reportSource("## 안내\n\n### 2. 점검\n\nㅇ 일정"),"## 안내\n\n**2. 점검**\n\nㅇ 일정");
 assert.equal(render(numbered.replaceAll("### ","## ")).markdown,numbered);
 assert.equal(reportSource("## 안내\n\n### 2028 계획\n\n### 2029 결과"),"## 안내\n\n## 2028 계획\n\n## 2029 결과");
 assert.equal(reportSource("## 시설\n\n### 3 권역\n\n| 구분 | ### 라벨 |"),"## 시설\n\n## 3 권역\n\n| 구분 | ### 라벨 |");
@@ -168,6 +181,44 @@ assert.deepEqual(runs("□○○○○○□----"),[[1,"○",5],[7,"-",4]]);
 assert.deepEqual(runs("○○○□○○---|---"),[]);
 assert.deepEqual(runs("•-••"),[[0,"-",4]]);
 assert.equal(render("## 추진\n\nㅁ 대상\n\nㅇ 범위").markdown, "## 추진\n\n□ **대상**\n\n○ 범위");
+const method={kind:"builtin",key:"policy-report",style:"public-report"};
+const turn={id:"plan",answer:"## 추진\n\nㅇ 대상\n\nㅇ 범위",question:"각 장마다 ㅇ 2개를 유지",receipts:[{writingSkill:method}]};
+const custom=publicReport(turn);
+assert.equal(custom.markdown,turn.answer);
+assert.equal(custom.planning,true);
+assert.equal(reportSource("ㅇ 3월 접수"),"ㅇ [3월] 접수");
+for (const receipt of [{reportMethodSha256:"hash"},{operation:"policy_format",result:"completed"}])
+  assert.equal(publicReport({...turn,receipts:[receipt]}).planning,true);
+for (const receipt of [{requestedWriting:method},{writingSkill:{...method,delivery:"revision"}},{writingSkill:{...method,delivery:"multiple"}},
+    {operation:"policy_format",result:"failed"},{presentation:"public-report-v1"},
+    {writingSkill:{...method,key:"event-plan"}},{writingSkills:[method,{...method,key:"event-plan"}]}])
+  assert.equal(publicReport({...turn,receipts:[receipt]}).planning,false);
+function inspect(copy,blocks) {
+  return reportFit({
+    blocks:blocks.map(text=>typeof text==="string" ? {kind:"paragraph",text} : text),
+    layout:{blockLines:blocks.map((_,index)=>({index,lineCount:1,firstPage:1}))}
+  },copy.markdown,copy.planning);
+}
+const customFit=inspect(custom,["ㅇ 대상","ㅇ 범위"]);
+assert.equal(customFit.valid,true);
+assert.equal(customFit.needsReview,false);
+assert.equal(inspect(custom,["○ 대상","○ 범위"]).missing,true);
+const mixed="□ **자료 관리** 담당자가 원본과 대조";
+const noLabel="○ **항목** 자료 보관";
+const unclear=publicReport({...turn,answer:["## 제목",mixed,noLabel,"○ 담당자 확인"].join("\n\n")});
+assert.equal(unclear.markdown,unclear.answer);
+const paragraphs=["□ 자료 관리 담당자가 원본과 대조","○ 항목 자료 보관","○ 담당자 확인"];
+const check=inspect(unclear,paragraphs);
+assert.deepEqual(check.issues.map(i=>i.kind),["mixed","label","label"]);
+assert.ok(check.needsReview && check.valid);
+assert.equal(inspect({...unclear,planning:false},paragraphs).needsReview,false);
+const clear="## 제목\n\n□ **자료 관리**\n\n○ **(항목)** □ 표시를 확인\n\n| 대상 | 기호 |\n| --- | --- |\n| ○ | □ |";
+const corrected=inspect({...unclear,markdown:clear},["□ 자료 관리","○ (항목) □ 표시를 확인",{kind:"table",rows:[["○","□"]]}]);
+assert.ok(corrected.valid && !corrected.needsReview);
+assert.equal(corrected.bullets.length,2);
+const tableEdit="## 제목\n\n대상 | 기호\n--- | ---\n○ 대상 | □ 확인\n□ **제목** 내용 | ○";
+const tableFit=inspect({...unclear,markdown:tableEdit},[{kind:"table",rows:[["○ 대상","□ 확인"],["□ 제목 내용","○"]]}]);
+assert.ok(tableFit.valid && !tableFit.needsReview);
 // A one-page request is local to this preview. A previous SDK may still open a
 // summary already on one page, but can never report that it changed the spacing.
 const plain=render(doc);
