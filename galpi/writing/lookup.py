@@ -59,14 +59,12 @@ class Lookup:
             return None
         self.reserve = 1024 + max(limits(dump(builtin(m, "auto")[0])) for m in self.methods.values())
         props = {"method": {"type": "string", "enum": list(self.methods)}}
+        description = ("요청한 결과물의 용도와 형식에 맞는 작성법이 있을 때만 본문 작성 전에 조회합니다. "
+                       "맞는 유형이 없거나 일반 질의·검토·부분 수정이면 바로 답합니다. "
+                       "일부를 고쳐 전문을 돌려줄 때도 나머지 원문과 서식을 유지합니다. ")
         if self.scoped:
-            description = ("작성할 문서의 작성법을 본문 작성 전에 선택합니다. 기획보고서를 새로 쓰거나 전체를 보강·재구성할 때는 policy-report의 document를 이용합니다. "
-                           "자료를 참고해 새 원고를 쓰면 document입니다. 일반 질의·검토·부분 수정에는 보통 조회가 필요 없습니다. 기존 문안의 일부만 고쳐 전문을 돌려주는 경우도 부분 수정입니다. ")
             props["scope"] = {"type": "string", "enum": ["document", "revision", "multiple"],
-                              "description": "document는 새 원고 한 편(짧은 발언문 포함)·전면 보강·재구성, revision은 기존 문안 자체의 요약·일부 수정에만 사용, multiple은 여러 문서."}
-        else:
-            description = ("문서 작성·수정에 필요한 작성법을 요청한 결과물별로 조회합니다. 일반 질문·검토에는 불필요합니다. "
-                           "이번에 작성할 결과물을 기준으로 선택합니다. 기존 문안의 일부를 고쳐 전문을 돌려줄 때도 원래 구성을 유지합니다. ")
+                              "description": "document는 새 원고 한 편 또는 전면 보강·재구성, revision은 기존 문안 요약·일부 수정, multiple은 여러 문서."}
         source = target or (row["parent"] if row else None)
         previous, original = previous_method(store, row, source, self.methods) or (None, "")
         if previous == "policy-report":
@@ -87,7 +85,6 @@ class Lookup:
                 " 기존 문안의 축약·부분 수정은 현재 원문으로 바로 처리하고, 새 작성법이 필요할 때만 조회합니다. "
                 if self.scoped else " 이미 제공된 작성법과 원자료가 충분하면 다시 조회하지 않습니다. "
             )
-        description += "주민 공지·일반 안내문은 기본 문서로 작성합니다. press-release는 언론용 보도자료에만 사용합니다. "
         description += " ".join(f"{k}({m['title']}): {m['description']}" for k, m in self.methods.items())
         if target and previous:
             description += f" 지정한 원문의 작성 이력은 {previous}입니다. 이번 요청이 우선입니다."

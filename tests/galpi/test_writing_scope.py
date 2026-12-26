@@ -46,6 +46,7 @@ def test_partial_guidance_and_same_turn_upgrade(key):
 def test_scope_contract_and_budget_retry():
     for scoped in (False, True):
         menu = lookup(scoped).offer(None, {}, None)
+        assert "맞는 유형이 없" in menu["description"]
         assert "전문을 돌려" in menu["description"]
     plain = lookup(False)
     assert set(plain.offer(None, {}, None)["parameters"]["properties"]) == {"method"}
@@ -59,6 +60,26 @@ def test_scope_contract_and_budget_retry():
     obj.observe([dict(type="function_call_output", output=dump(short)[:-1])])
     assert not obj.delivered and obj.read(dict(args, scope="revision")) == short
     assert obj.read(args) == plain.read(args)
+
+
+def test_ordinary_reply_can_skip_the_offered_methods(luna):
+    menus = []
+    stream = luna.model.stream
+
+    async def record(items, tools, final, cap):
+        menus.append([t.get("name") for t in tools])
+        async for event in stream(items, tools, final, cap):
+            yield event
+
+    luna.model.stream = record
+    original = "초대해 주셔서 감사합니다. 다음 모임에 뵙겠습니다."
+    luna.model.replies = [original]
+    send(luna, luna.chat, "초대에 답장해 줘", writing_mode="auto")
+    assert len(menus) == 1 and "writing_method" in menus[0]
+    assert writing.POLICY_LAYOUT not in str(luna.model.inputs)
+    turn = last(luna)
+    assert turn["answer"] == original
+    assert not any(r.keys() & {"writingSkill", "writingSkills", "presentation"} for r in turn["receipts"])
 
 
 def test_revision_carries_native_items_but_does_not_brand_next_turn(luna):
