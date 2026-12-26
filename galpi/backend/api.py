@@ -206,7 +206,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
     def model_profile(o):
         provider = app.state.provider_for_owner(o)
-        context = context_settings(provider)
+        context: dict[str, Any] = context_settings(provider)
         if direct_chat:
             context.update(summary=True, summary_mode="extractive")
         return {"provider": provider.key, "context": context}
