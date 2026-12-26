@@ -26,13 +26,16 @@ def test_shared_history_search_reads_the_reachable_branch_once(tmp_path):
         for query in ("공통", "STRASSE", "봄 출발", "가을", "도착", "비공개", "누락"):
             needle = query.casefold()
             expected = {head for head in heads if any(
-                needle in (t["question"] + " " + t["answer"]).casefold()
+                needle in t["question"].casefold() or needle in t["answer"].casefold()
                 for t in store.history(db, "a", head))}
             statements = []
             db.set_trace_callback(statements.append)
             got = store.matching_heads(db, "a", heads, needle)
             db.set_trace_callback(None)
-            assert expected == set(heads) & got
+            assert expected == set(heads) & got.keys()
+            if query == "STRASSE":
+                assert got["two"] == got["one"]
+                assert got["two"]["turnId"] == "base" and got["two"]["hit"] == "Straße"
             assert len(statements) == 1
 
 

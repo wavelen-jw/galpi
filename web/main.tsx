@@ -24,6 +24,8 @@ import { DocumentDivider } from "./DocumentDivider";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
+import {QuickStart,SearchRow} from "./ChatDiscovery";
+import "./searchScope.css";
 
 import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
 import { FileLibrary, fileStatus, AttachmentFormats, attachmentNotice, sameFiles } from "./FileLibrary";
@@ -186,6 +188,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [libraryRevision,refreshPages]=useState(0);
   const [searchRetry, retrySearch] = useState(0);
   const [searchFailed, setSearchFailed] = useState(false);
+  const [jump,setJump]=useState<{chat:string;turn:string;extra?:Turn}>();
   const [found, setFound] = useState<Chat[] | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]),
     [mem, setMem] = useState<(Memory|Decision)[]>([]),
@@ -1071,6 +1074,18 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   useLayoutEffect(() => {
     if (stick.current && !example) goToEnd();
   }, [live, busy, chat?.head, example, input, selected]);
+  useLayoutEffect(()=>{
+    if(!jump)return;
+    if(jump.chat!==chat?.id||example){setJump(undefined);return;}
+    const node=document.getElementById(jump.turn);
+    if(!node||!transcript.current?.contains(node))return;
+    stick.current=false;
+    node.tabIndex=-1;
+    node.classList.add("search-landing");
+    node.focus({preventScroll:true});
+    node.scrollIntoView({block:"start"});
+    return ()=>node.classList.remove("search-landing");
+  },[jump,chat?.id,example]);
   // Deferred Markdown, tables and document cards can change height after paint.
   useLayoutEffect(() => {
     const pane = transcript.current;
@@ -1538,14 +1553,30 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     A(false);
     requestAnimationFrame(() => inputEl.current?.focus());
   }
+  // Keep the current head (and send parent) intact when opening a distant
+  // search result. Read just that turn, independently of history pagination.
+  async function jumpToMatch(row:Chat, current:Chat){
+    const turn=row.match?.turnId;
+    if(!turn||current.id!==row.id)return;
+    let extra:Turn|undefined;
+    if(!current.turns.some(t=>t.id===turn)){
+      const page:Chat=await req("/chats/"+row.id+"?limit=1&at="+encodeURIComponent(turn)+"&snapshot="+encodeURIComponent(current.head??""),"GET",undefined,row.storage);
+      if(page.id!==current.id||page.head!==current.head||page.turns.length!==1||page.turns[0].id!==turn)
+        throw Error("검색한 대화가 바뀌었습니다. 다시 검색해 주세요.");
+      extra=page.turns[0];
+    }
+    setJump({chat:row.id,turn,extra});
+  }
   async function openChat(row:Chat){
     showSettings(null);
-    if(searchOpen) requestComposerFocus(true);
+    if(searchOpen) requestComposerFocus(!row.match?.turnId);
     Q("");setSearchOpen(false);setMobileOpen(false);
-    if(row.id===(acceptedChat ?? chat?.id)) showExample(null);
-    else if(await work.departure() && leaveStream()){
+    if(row.id===(acceptedChat ?? chat?.id)){
+      showExample(null);
+      if(chat && row.match?.turnId)void navigate(()=>jumpToMatch(row,chat));
+    }else if(await work.departure() && leaveStream()){
       stashDraft();
-      void navigate(()=>load(row.id,row.storage));
+      void navigate(async()=>jumpToMatch(row,await load(row.id,row.storage)));
     }
   }
   async function removeChat(row:Chat) {
@@ -1594,14 +1625,22 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const label = example
     ? sections.find(([k]) => groupOf(example) === k)?.[1].split(" · ")[0] ?? "예시 대화"
     : currentModel;
-  const scopeLabel = !chat?.head && !web && workspace.trim();
+  // Sidebar membership and the scope sent to the model are independent.
+  const assignedProject=chat ? list.find(c=>c.id===chat.id)?.project : newProject;
+  const homeProject=!example && assignedProject ? navigation.projects.find(p=>p.id===assignedProject) : undefined;
+  const searchSpace=chat?.head ? chatScope ?? "" : workspace.trim();
+  const searchLabel=searchSpace ? workspaceTitle(me?.workspaces,searchSpace) : "기본";
+  const showScope=!example && !web && !!(searchSpace||homeProject?.space);
+  const scopeHelp=searchSpace ? "이 업무공간의 허용된 자료를 검색합니다." :
+    "미분류 자료와 설정에 따라 일반 대화에서 참조를 허용한 업무공간을 검색합니다.";
   const showHistory = history && !threadOnly && !directChat;
-  const enabledOptions = !!(showHistory || web || correction || scopeLabel);
+  const enabledOptions = !!(showHistory || web || correction || showScope);
   const blockedWeb = work.attached || !!chat?.head || !!selected.length || showHistory || !supportsWeb;
   const notice = error && <div className="error-banner" role="alert">
     <span>{error.replace(/^Error: /,"")}</span>
     <button className="icon-btn" aria-label="알림 닫기" onClick={() => E("")}><Icon name="cross" size={17}/></button>
   </div>;
+  const distantHit=jump?.extra&&jump.chat===chat?.id&&!example&&chat.has_older&&!chat.turns.some(t=>t.id===jump.turn)?jump.extra:undefined;
   const toggleList = <button ref={sidebarButton} className="icon-btn list-open"
       aria-label="대화 목록" title="대화 목록" aria-controls="chat-sidebar" aria-expanded={sidebar}
       onClick={() => { if (mobile) setMobileOpen(true); else setCollapsed(false); }}><Icon name="panel" size={21}/></button>;
@@ -1638,7 +1677,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         {reader ? <button className="to-summary" onClick={()=>showExample(null)}>← {example?.kind==="reference"?"정답지 대화":"답변 비교"}</button> : (!sidebar || mobile) && toggleList}
         {!reader && !sidebar && !empty && <button className="icon-btn quick-new" title="새 대화" aria-label="새 대화" disabled={navigationBlocked} onClick={()=>startChat()}><Icon name="compose"/></button>}
         <div className="page-title">
-          <span title={example ? exampleTitle(example) : visible?.title}>{example ? exampleTitle(example) : empty ? navigation.projects.find(f=>f.id===newProject)?.title ?? (mobile ? SERVICE_NAME : sidebar ? "새 대화" : SERVICE_SHORT_NAME) : visible?.title || "새 대화"}</span>
+          {homeProject && <small className="chat-membership" title={homeProject.title}>업무공간{!empty && " · "+homeProject.title}</small>}
+          <span title={example ? exampleTitle(example) : empty ? homeProject?.title : visible?.title}>{example ? exampleTitle(example) : empty ? homeProject?.title ?? (mobile ? SERVICE_NAME : sidebar ? "새 대화" : SERVICE_SHORT_NAME) : visible?.title || "새 대화"}</span>
           {demo.enabled && empty && <small className="preview-tag">체험판</small>}
         </div>
         {example && example.turns.length > 1 && <select className="turn-picker" aria-label="대화 턴으로 이동" key={example.id}
@@ -1666,10 +1706,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
             setShowDown(!stick.current && !example);
-            if(!example && el.scrollTop<160 && !stick.current)void loadOlder();
+            if(!example && !distantHit && el.scrollTop<160 && !stick.current)void loadOlder();
           }}>
           <div className="column">
-            {!example&&chat?.has_older&&<div className="older-history"><button className="secondary" disabled={loadingOlder||blocked} onClick={()=>void loadOlder()}>
+            {!example&&!distantHit&&chat?.has_older&&<div className="older-history"><button className="secondary" disabled={loadingOlder||blocked} onClick={()=>void loadOlder()}>
               {loadingOlder?"이전 대화 불러오는 중…":"이전 대화 더 보기"}</button></div>}
             {example && <div className="example-intro">
               <span className="badge"><Icon name="book" size={15}/>{example.kind ? "보관 대화" : "예시 대화"} · 읽기 전용</span>
@@ -1679,7 +1719,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <Icon name="file" size={16}/>{doc.name} · 원문 보기
                 </button>)}
             </div>}
-            {savedTurns && <Transcript noteReview={noteReview} noteClient={!example?teams:undefined} turns={savedTurns} files={filesById}
+            {savedTurns && <Transcript spotlight={distantHit} gap={distantHit&&<div className="search-gap">
+                <button className="secondary" disabled={loadingOlder||blocked} onClick={()=>void loadOlder()}>이전 대화 더 보기</button>
+                <button onClick={()=>{setJump(undefined);goToEnd();}}>최신으로 이동</button>
+              </div>} noteReview={noteReview} noteClient={!example?teams:undefined} turns={savedTurns} files={filesById}
               label={label}
               readOnly={!!example} archiveFiles={example?.kind==="reference"}
               copied={copied} blocked={blocked || !!backgroundTurn} web={web}
@@ -1801,7 +1844,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
-              {scopeLabel && <button disabled={blocked} aria-label="업무 범위 해제" onClick={() => setWorkspace("")}><span>업무공간 · {workspaceTitle(me?.workspaces,scopeLabel)}</span><Icon name="cross" size={14}/></button>}
+              {showScope && (chat?.head ?
+                <span className="search-range" title={scopeHelp}>AI 검색 범위 · {searchLabel}</span> :
+                <button className="search-range" disabled={blocked} title={scopeHelp}
+                  aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
+                  onClick={()=>setWorkspace(searchSpace ? "" : homeProject?.space ?? "")}>
+                  <span>AI 검색 범위 · {searchLabel}</span>
+                  <strong>{searchSpace ? "제한 해제" : "이 공간으로 제한"}</strong>
+                </button>)}
             </div>}
             {summaryMissing && <small role="alert">빠진 제출본을 다시 첨부하거나 취합 목록에서 요약을 다시 요청하세요.</small>}
             {slash.menu}
@@ -1879,6 +1929,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 onClick={() => send()}><Icon name="send" size={21}/></button>}
             </div>
           </div>
+          {empty && directChat && !demo.enabled && !input && !selected.length && !web && !work.visible && !work.attached &&
+            <QuickStart key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
+              upload={()=>filePicker.current?.click()} open={work.enabled?()=>work.choose("open"):undefined}
+              join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
           {empty && demo.enabled && !demo.archive && <div className="example-cards">
             {demo.examples.map(item => <button key={item.id} onClick={() => showExample(item)}>
               <b>{item.title}</b><span>{item.subtitle}</span>
@@ -1913,10 +1967,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         {query && searchFailed ? <p role="alert">대화를 검색하지 못했습니다. 연결 상태를 확인하세요. <button onClick={()=>retrySearch(n=>n+1)}>다시 검색</button></p>
           : <p role="status">{query?found?found.length?"검색 결과 "+found.length+"건":"일치하는 대화가 없습니다.":"검색 중…":"최근 대화"}</p>}
         {(query?found??[]:[...list].sort((a,b)=>(b.updated??0)-(a.updated??0))).map(c=>
-          <button key={c.id} disabled={navigationBlocked} className="chat-row" onClick={()=>openChat(c)}>
-            <Icon name="chat" size={17}/><span>{c.title}</span>
-            {c.updated && <small>{new Date(c.updated*1000).toLocaleString("ko-KR")}</small>}
-          </button>)}
+          <SearchRow key={c.id} row={c} disabled={navigationBlocked} open={()=>void openChat(c)}/>)}
       </div>
     </Modal>}
     {trashOpen&&<Modal title="휴지통" variant="organize trash-panel" close={()=>setTrashOpen(false)}>
@@ -1972,10 +2023,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             notifyLibraryChanged();
             await refresh();
           }}>
-          {me.workspaces && !web && <details className="file-options scope-options"><summary>현재 대화의 업무공간 · {workspaceTitle(me.workspaces,chat?.turns.at(-1)?.workspace??workspace)}</summary>
-            {!chat?.head ? <label className="current-workspace">검색할 업무공간
+          {me.workspaces && !web && <details className="file-options scope-options"><summary>AI 검색 범위 · {searchLabel}</summary>
+            <small>{scopeHelp}</small>
+            {!chat?.head ? <label className="current-workspace">AI 검색 범위
               <select disabled={blocked} value={workspace} onChange={e=>setWorkspace(e.currentTarget.value)}>
-                <WorkspaceOptions spaces={me.workspaces}/>
+                <WorkspaceOptions spaces={me.workspaces} defaultLabel="기본"/>
               </select></label> : <ChatScope key={"scope:"+chat.id+":"+chat.turns.at(-1)?.workspace} chat={chat} spaces={me.workspaces}
                 disabled={blocked||!!work.editor} save={saveLink}/>}
           </details>}

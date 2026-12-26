@@ -404,3 +404,29 @@ def test_incremental_chat_requires_an_owned_direct_successor(env):
     assert c.get(path, params={"after": prior["head"]}).json() == c.get(path).json()
     c.headers["Authorization"] = "Bearer " + store.identity("B")
     assert c.get(path, params={"after": full["head"]}).status_code == 404
+
+
+def test_search_excerpt_and_target_stay_in_the_selected_branch(env):
+    c, wire, _ = env
+    cid = chat(c)
+    path = "/api/chats/" + cid
+    wire.next = ["first 검색 Straße", "second"]
+    run(c, cid, "제목")
+    first = c.get(path).json()["head"]
+    run(c, cid, "다른 내용")
+    head = c.get(path).json()["head"]
+    assert "match" not in c.get("/api/chats").json()[0]
+    assert c.get("/api/chats", params={"q": "제목"}).json()[0]["match"]["kind"] == "title"
+    match = c.get("/api/chats", params={"q": "검색 STRASSE"}).json()[0]["match"]
+    assert (match["turnId"], match["kind"], match["hit"]) == (first, "answer", "검색 Straße")
+    assert c.get("/api/chats", params={"q": "내용 second"}).json() == []
+    params = {"at": first, "snapshot": head, "limit": 1}
+    page = c.get(path, params=params).json()
+    assert page["head"] == head and [t["id"] for t in page["turns"]] == [first]
+    assert c.get(path, params=params | {"snapshot": first}).status_code == 409
+    other = chat(c)
+    run(c, other, "보호")
+    assert c.get(path, params=params | {"at": c.get("/api/chats/" + other).json()["head"]}).status_code == 409
+    c.delete(path).raise_for_status()
+    assert c.get("/api/chats", params={"q": "STRASSE"}).json() == []
+    assert c.get(path, params=params).status_code == 404

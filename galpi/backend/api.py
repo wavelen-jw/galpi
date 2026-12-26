@@ -12,7 +12,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
-from .store import search_text, Store, uid, dump, digest, now
+from .store import match_excerpt, search_text, Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
@@ -250,10 +250,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             needle = search_text(q.strip())
             if not needle:
                 return ordered
-            titles = {r["id"] for r in ordered if needle in search_text(r["title"])}
+            titles = {r["id"]: dict(excerpt, kind="title") for r in ordered
+                      if (excerpt := match_excerpt(r["title"], needle))}
             heads = [r["head"] for r in ordered if r["id"] not in titles and r["head"]]
             matched = store.matching_heads(db, o, heads, needle)
-            return [r for r in ordered if r["id"] in titles or r["head"] in matched]
+            return [r | {"match": titles.get(r["id"]) or matched.get(r["head"])}
+                    for r in ordered if r["id"] in titles or r["head"] in matched]
 
     @app.post("/api/chats")
     def new(o: Annotated[str, authenticated], document: bool = False):
@@ -281,12 +283,17 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
     @app.get("/api/chats/{cid}")
     def chat(cid: str, o: Annotated[str, authenticated], after: str | None = None,
-             before: str | None = None, snapshot: str | None = None,
+             before: str | None = None, snapshot: str | None = None, at: str | None = None,
              limit: Annotated[int | None, Query(ge=1,le=100)] = None):
         with store.db() as db:
             db.execute("BEGIN")
             c = one(db, "chats", cid, o)
             head = c["head"]
+            if at is not None:
+                if (limit != 1 or after or before or snapshot != head or
+                        at not in store.reachable(db, o, [head])):
+                    raise HTTPException(409, "refresh_chat")
+                head = at
             if before:
                 if not limit or after or snapshot != head or before not in store.reachable(db,o,[head]):
                     raise HTTPException(409,"refresh_chat")

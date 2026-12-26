@@ -81,6 +81,8 @@ type Props = {
 
 type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
+  spotlight?: Turn;
+  gap?: React.ReactNode;
   label: string;
   documents?: ReturnType<typeof useDocumentActions>;
   copied: string | null;
@@ -101,7 +103,7 @@ export function Transcript(p: TranscriptProps) {
 }
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
-  return p.turns.map((t,index)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
+  const item=(t:Turn,index:number)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
@@ -109,7 +111,8 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
     download={p.download} source={i=>p.source(t,i)} showText={p.showText}
-    save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>);
+    save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>;
+  return <>{p.spotlight && item(p.spotlight,-1)}{p.gap}{p.turns.map(item)}</>;
 });
 
 function Message(p: Props) {
