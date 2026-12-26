@@ -648,8 +648,6 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 timing.event(kind, data, listening)
             if listening:
                 events.put_nowait((kind, data))
-            if common and kind == "phase" and data in ("policy_content", "policy_format"):
-                await asyncio.to_thread(runs.report_phase, store, o, cid, rid, data)
 
         if timing:
             timing.admit()

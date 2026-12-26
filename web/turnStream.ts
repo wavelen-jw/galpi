@@ -95,7 +95,7 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
   progress:(label:string)=>void;
   text:(value:string | ((old:string)=>string))=>void;
 }):Promise<SavedReply> {
-  let fragment="", writing="";
+  let fragment="";
   let timer:ReturnType<typeof setTimeout> | undefined;
   function flush() {
     clearTimeout(timer);
@@ -114,20 +114,14 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
         case "tool":
           view.progress(toolLabel[value] ?? "도구 사용 중");
           break;
-        case "phase":
-          if (value==="policy_content") writing="기획보고서 · 1/2 논리 구성과 초안 작성 중";
-          if (value==="policy_format") writing="기획보고서 · 2/2 구성과 서식 정리 중";
-          if (value==="policy_format_retry") writing="기획보고서 · 2/2 서식 정리 다시 연결 중";
-          view.progress(writing || "생각 중");
-          break;
         case "retry":
           flush();
           view.text(value);
-          view.progress(writing || "답변 다시 생성 중");
+          view.progress("답변 다시 생성 중");
           break;
         case "delta":
           if (timer===undefined) {
-            view.progress(writing || "답변 작성 중");
+            view.progress("답변 작성 중");
             view.text(old=>old+value);
             timer=setTimeout(flush,60);
           } else fragment+=value;

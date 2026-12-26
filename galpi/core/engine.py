@@ -132,9 +132,7 @@ class Run:
         return result, first, replacement
 
     async def attempt(self, items, final, cap, count, *, text_recovery=False, replace_partial=False,
-                      omit_tools=False, formatting=False):
-        if formatting and not omit_tools:
-            raise ValueError("format_requires_tool_free_call")
+                      omit_tools=False):
         if omit_tools and (not final or text_recovery or replace_partial):
             raise ValueError("invalid_terminal_attempt")
         with self.store.db() as db:
@@ -142,9 +140,7 @@ class Run:
         start = time.monotonic()
         tools = [] if omit_tools else self.request_tools(items)
         try:
-            formatter = getattr(self.provider, "format_stream", None) if formatting else None
-            events = (formatter(items, cap) if formatter else
-                      self.provider.recover_tool_only(items, cap) if text_recovery else
+            events = (self.provider.recover_tool_only(items, cap) if text_recovery else
                       self.provider.stream(items, tools, final, cap))
             result, first, replacement = await self.consume_stream(events, replace_partial)
         except (Exception, asyncio.CancelledError):
