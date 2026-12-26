@@ -233,7 +233,9 @@ class Session:
                 permit['remaining']-=1
             elif method=='releaseExport':
                 export=ident(data.get('exportId'))
-                check(self.active and 'save' in self.permissions)
+                if not self.active:
+                    raise HTTPException(403, 'editor_denied')
+                check('save' in self.permissions)
                 if self.receipt and self.receipt['claims']['exportId']==export:
                     # Ctrl+S immediately after Undo can beat the idle comparison.
                     # Only a byte-identical no-op can release without advancing
