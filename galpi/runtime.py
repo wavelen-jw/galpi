@@ -1,7 +1,7 @@
 """Galpi uses the existing single-model loop, with a joint source lookup."""
 
 import asyncio
-from functools import partial
+from functools import cached_property, partial
 import json
 import time
 
@@ -9,7 +9,7 @@ from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
 from galpi.core.solar import ProviderProblem
 from galpi.backend.compaction import policy
-from galpi.backend.request_models import conversation_only, restricted_input
+from galpi.backend.request_models import input_limit
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
@@ -161,9 +161,9 @@ class Access(tools.Access):
         self.pending_read = None
         if (self.evidence.attachments_only or self.evidence.conversation_only) and not (name == "writing_method" and self.writing):
             source = args.get("source") if isinstance(args, dict) else None
-            if name != "read" or not self.evidence.current_files or not isinstance(source, str):
+            if name != "read" or not self.evidence.readable_files or not isinstance(source, str):
                 return {"error": "current_attachments_only"}
-            if source != "unread" and self.evidence._address(source) not in self.evidence.current_files:
+            if source != "unread" and self.evidence._address(source) not in self.evidence.readable_files:
                 return {"error": "current_attachments_only"}
         if not self.public_only and not self.params.web:
             if error := self._check_source_flow(name, args):
@@ -314,8 +314,15 @@ class Run(engine.Run):
     refill = staticmethod(refill)
     fit = staticmethod(fit)
 
+    @cached_property
+    def limit(self):
+        if hasattr(self.store, "input_limit"):
+            return self.store.input_limit
+        return input_limit(self.params)
+
     def current_input_only(self):
-        return restricted_input(self.params)
+        # Skip discovery before the restricted tool menu is built.
+        return self.limit is not None
 
     def __init__(self, *args, skills=()):
         self.local_collections_only = False
@@ -327,14 +334,20 @@ class Run(engine.Run):
         self.weekly_excerpts = None
 
         def active_menu(web, personal, collections):
-            self.evidence.attachments_only = self.current_input_only()
-            self.evidence.conversation_only = conversation_only(self.params)
-            if self.evidence.attachments_only or self.evidence.conversation_only:
+            self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
+            self.evidence.readable_files = getattr(self.store, "branch_files", ()) or self.evidence.current_files
+            if self.limit:
+                if self.limit.mode == "conversation" and hasattr(self.store, "files"):
+                    self.evidence.readable_files = tuple(sorted(self.store.files))
+                self.evidence.attachments_only = self.limit.mode == "current"
+                self.evidence.conversation_only = not self.evidence.attachments_only
                 self.evidence.personal = self.evidence.history = False
                 limited = []
-                if json.loads(self.row["attachments"]):
+                if self.evidence.readable_files:
                     reader = tools.available(False, False)[1]
-                    reader["description"] = "Read only this message's attached file IDs or passage references." + _UNREAD
+                    reader["description"] = "Read only the supplied attachment IDs or passage references."
+                    if self.evidence.current_files or self.limit.mode == "files":
+                        reader["description"] += _UNREAD
                     limited.append(reader)
                 if getattr(self.params,"writing_mode",None)=="auto":
                     model = features(self.store,self.provider)
@@ -389,7 +402,6 @@ class Run(engine.Run):
             self.tool_reserve = self.writing.reserve
         context = getattr(self.params, "onedit", None)
         self.evidence.document_only = self.evidence.conversation_only or bool(context and context.get("mode") in ("working", "ask", "edit"))
-        self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
         from .recall import reuse_draft, terms
         scope = getattr(self.store, "references", None)
         self.evidence.include_drafts = scope.drafts if scope else reuse_draft(self.row["question"])
@@ -407,11 +419,13 @@ class Run(engine.Run):
 
     def view(self):
         start = time.monotonic()
-        if self.evidence.attachments_only:
+        if self.limit:
+            if self.limit.mode == "files" and not getattr(self.store, "branch_files", ()):
+                raise PermissionError("conflicting_source_scope")
             doc = getattr(self.params, "onedit", None)
-            if (self.params.web or self.params.target or (doc and (
-                    doc.get("mode") not in ("file", "compose")
-                    or (doc.get("writing") and doc["writing"].get("kind") != "builtin")))):
+            if (self.params.web or (doc and doc.get("mode") not in ("file", "compose"))
+                    or (self.limit.mode != "conversation" and (self.params.target or
+                        (doc and doc.get("writing") and doc["writing"].get("kind") != "builtin")))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
         from .packing import paired_changes
@@ -547,7 +561,7 @@ class Run(engine.Run):
 
     def save(self, kind, items):
         if kind == "input" and items:
-            self.evidence.reading = Reading(items[-1], self.evidence.current_files)
+            self.evidence.reading = Reading(items[-1], self.evidence.readable_files)
         if kind == "tool" and items:
             self.access.accept_result(items[0])
         if kind == "input" and items and getattr(self.store, "common", False):
@@ -745,6 +759,8 @@ class Run(engine.Run):
                 or self.params.web or self.access.public_only or not self.store.auto_tools
                 or self.store.explicit_target):
             self.receipts[-1]["learningOff"] = True
+        if self.row["workspace"] and self.receipts:
+            self.receipts[-1]["workspaceNoteUsed"] = self.evidence.used_workspace_note
         if getattr(self, "context_refs", None) and self.receipts:
             self.receipts[-1]["contextReferences"] = self.context_refs
         reading = getattr(self.evidence, "reading", None)
@@ -764,6 +780,8 @@ class Run(engine.Run):
         if self.receipts:
             if self.evidence.attachments_only:
                 self.receipts[-1]["currentOnly"] = True
+            elif self.limit:
+                self.receipts[-1]["sourceLimit"] = self.limit.mode
             self.receipts[-1].update(getattr(self.evidence, "recall_timings", {}))
             self.receipts[-1]["setupSeconds"] = round(getattr(self, "setup_seconds", 0.), 4)
             self.receipts[-1]["contextSeconds"] = round(self.context_seconds, 3)

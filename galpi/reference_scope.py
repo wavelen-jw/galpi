@@ -1,6 +1,9 @@
 """Per-message boundaries for optional account recall, never new access grants."""
 from dataclasses import dataclass
+import json
 import re
+
+from .backend.request_models import input_limit, intent
 
 # Only references to an external source extend a conversation. Words like
 # “revise”, “report” or a subject shared with an older chat are insufficient.
@@ -34,18 +37,48 @@ class References:
     linked: frozenset[str] = frozenset()
 
 
-_BODY = re.compile(r"\n\s*(?=#{1,6} |[□○] |\[(?:원문|참고자료|본문)(?:\]|\s*·)|\x60{3})")
-_EDIT = re.compile(r"줄여|줄이|다듬|요약|압축|재작성|수정|고쳐|정리|보완|바꿔")
 _RECALL = re.compile(r"기억|선호|예전|기존\s*(?:자료|문서|파일|대화)|이전|과거|찾아|검색(?!부터|까지|과|을|의|용|률|기능)|원문|인용|출처|근거|기록|확정|결정|정정|담당|내가|우리|\bS\d+|memory|recall|search", re.I)
 
 
-def intent(text):
-    # An edit instruction followed by a pasted report. Headings and body
-    # describe the source, including verbs that are not retrieval requests.
-    parts = _BODY.split(text, maxsplit=1)
-    if len(parts) == 2 and _EDIT.search(parts[0]):
-        return parts[0].strip(), True
-    return text, False
+# Only direct correction statements from the admitted user side. Do not
+# promote a question about a correction, a pasted example or an AI draft.
+_AMEND = re.compile(
+    r"(?:으로|로)\s*(?:정정(?:한\s*상태|했|해|합|할게|하겠|합니다)|"
+    r"(?:수정|변경)(?:해|했|합|할게)|바로잡|바꿔)"
+    r"|^(?:정정|수정)\s*[:：]")
+
+
+def correction_quotes(db, rows, field):
+    eligible = {t["id"]: t for t in rows if t["access"] in ("raw", "shared")}
+    marked = {r[0] for r in db.execute(
+        "SELECT DISTINCT turn FROM items WHERE kind='correction' AND turn IN (SELECT value FROM json_each(?))",
+        (json.dumps(list(eligible)),))}
+    for tid, t in eligible.items():
+        text, _ = intent(t["question"])
+        for sentence in re.split(r"(?<=[.!?。])\s+|\n+", text):
+            sentence = sentence.strip()
+            if not sentence or (field and field not in sentence):
+                continue
+            if sentence.endswith("?") or sentence.startswith((">", "#", "□", "○")):
+                continue
+            if tid in marked or _AMEND.search(sentence):
+                yield dict(turn=tid, user_correction=sentence)
+
+
+def branch_uploads(params, rows, limit):
+    """Use the explicit selection or the unambiguous set of branch uploads."""
+    from fastapi import HTTPException
+    ids = tuple(dict.fromkeys(params.files or [
+        sid for t in rows if t["access"] in ("raw", "shared")
+        for sid in json.loads(t["attachments"])]))
+    # A named subset without a usable count needs an explicit file selection.
+    # Never expand "the final document only" to every prior attachment.
+    ambiguous = (not params.files and len(ids) > 1 and limit.count is None and
+                 not re.search(r"(?:첨부한|첨부했던|올린|올렸던)\s*(?:모든\s*)?(?:파일|자료|문서)(?:들)?만",
+                               intent(params.text)[0]))
+    if not ids or ambiguous or (limit.count is not None and len(ids) != limit.count):
+        raise HTTPException(409, "ambiguous_attachments")
+    return ids
 
 
 def self_contained(store, params, items):
@@ -72,6 +105,8 @@ def self_contained(store, params, items):
 
 def references(params, workspace, rows):
     from .recall import previous_sources
+    if input_limit(params):
+        return References(False, False, False, True)
     q = params.text.strip()
     if _EXCLUDE.search(q):
         return References(False, False, False, True)

@@ -43,6 +43,8 @@ class Library(Sources):
         self.skills = () if getattr(self.store, "thread_only", False) else skills
         self.attachments_only = False
         self.current_files = ()
+        self.readable_files = ()
+        self.used_workspace_note = False
         # The citation list inherits S numbers across turns. Track fresh access
         # separately, including reuse of a number by a tool in this turn.
         self.used_memories: set[str] = set()
@@ -290,6 +292,7 @@ class Library(Sources):
                 from .work_memo import load
                 note = load(db, self.owner, row["workspace"])["text"]
                 if note.strip():
+                    self.used_workspace_note = True
                     records = [dict(workspace_note=note, source="업무공간 메모", trusted_instruction=False), *records]
             return records
         return profile(self, db, row, provider, frames)

@@ -165,9 +165,13 @@ def _draft_sources(db, row, evidence, *, maximum: int | None=30):
 def assemble(db, row, params, provider, evidence):
     """Project only live grants on the current lineage. No hidden state crosses turns."""
     current = Exchange(row["id"], row["question"], None)
-    if getattr(evidence, "attachments_only", False):
-        # Start with a fresh reference table, before history, summaries,
-        # account recall or recent-document metadata can enter the payload.
+    branch_files = getattr(evidence.store, "branch_files", ())
+    if getattr(evidence, "attachments_only", False) or branch_files:
+        # No prior answers or reference numbers cross this boundary. Place
+        # supplied originals together so coverage and unread use the same set.
+        if branch_files:
+            current.records.extend(evidence.store.corrections)
+            row = dict(attachments=dump(branch_files))
         _add_files(current, row, evidence, db, getattr(provider, "native_media", False),
                    32 * 1024 * 1024, getattr(provider, "native_pdf", True))
         return [current]
