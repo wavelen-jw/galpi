@@ -382,7 +382,7 @@ def origins(db, owner, proof):
 MATERIAL_ROLES = {
     "example": "모범 사례 · 구성과 표현만 참고",
     "template": "출력 서식 · 항목과 순서만 참고",
-    "knowledge": "지식 자료 · 관련 내용만 참고",
+    "knowledge": "지식 자료 · 이번 요청에 해당하는 사실과 절차의 근거",
 }
 
 
@@ -425,16 +425,22 @@ def _matches(store, resolve, vector, query, original, evidence):
         # or keep a transaction open during encoding.
         matches, pending = {}, []
         for asset in assets:
-            ranked = [(n, hits) for n, _, hits in _ranked(db, asset, words) if hits]
+            rows = _ranked(db, asset, words)
+            ranked = [(n, hits) for n, _, hits in rows if hits]
             matches[asset["id"]] = [n for n, _ in ranked[:2]]
             # A repeated section heading can tie dozens of rows for first
             # place. Don't let it hide a more specific match near the end.
             if not ranked or (len(ranked) > 2 and ranked[0][1] == ranked[2][1]):
                 pending.append(asset)
+            elif (len(ranked) == 1 and ranked[0][1] == 1 and len(words) > 1
+                  and (len(rows) > 1 or len(rows[0][1]) > semantic.EXCERPT)):
+                # One incidental word can be the only overlap in a file.
+                # Use the free second slot only if another passage wins.
+                pending.append(asset)
     if not pending:
         return matches
     if evidence is not None:
-        # A direct choice has no candidate search. Resolve misses and ties
+        # A direct choice has no candidate search. Resolve weak matches
         # outside the transaction, reusing normal recall.
         vector, _ = semantic.score(evidence, {}, query)
         if vector is None:
@@ -445,7 +451,11 @@ def _matches(store, resolve, vector, query, original, evidence):
         resolve(db)
         scores, missing = semantic.passages(db, pending, vector)
     for key, position in semantic.complete(store, scores, missing, vector).items():
-        matches[key] = [position]
+        n = position[0] if isinstance(position, tuple) else position
+        if len(matches[key]) == 1 and matches[key][0] != n:
+            matches[key].append(position)
+        else:
+            matches[key] = [position]
     return matches
 
 
@@ -466,12 +476,17 @@ def _excerpt(db, asset, words, room, positions=None, review=None):
     from .semantic import EXCERPT
     role = asset["role"]
     query = () if role == "template" else words
+    fixed = set()
     if positions is None:
         rows = _ranked(db, asset, query)
     else:
         rows = []
         for position in positions:
-            n, start = position if isinstance(position, tuple) else (position, 0)
+            if isinstance(position, tuple):
+                n, start = position
+                fixed.add(n)
+            else:
+                n, start = position, 0
             rows.extend(db.execute("""SELECT n,substr(body,?),1 FROM blocks WHERE source=? AND n=?
                 UNION ALL SELECT n,substr(body,?),1 FROM galpi_skill_passages WHERE material=? AND n=?""",
                 (start+1, asset["source"], n, start+1, asset["material"], n)))
@@ -481,9 +496,10 @@ def _excerpt(db, asset, words, room, positions=None, review=None):
             continue
         if not hits and role == "example" and pieces:
             break
-        # Rank without spaces, then slice the original, preserving the text.
+        # Rank without spaces, then slice the original. A later keyword
+        # must not move an already selected window in the same paragraph.
         folded = body.casefold().replace(" ", "")
-        anchor = min((pos for w in query if (pos := folded.find(w)) >= 0), default=0)
+        anchor = 0 if n in fixed else min((pos for w in query if (pos := folded.find(w)) >= 0), default=0)
         if anchor and " " in body:
             offsets = [i for i, char in enumerate(body) if char != " " for _ in char.casefold()]
             anchor = offsets[anchor]
@@ -513,12 +529,15 @@ def _excerpt(db, asset, words, room, positions=None, review=None):
     return head + body if body else ""
 
 
-def _guide(db, prompt, assets, query, original, matches, review=None):
+def _guide(db, prompt, assets, query, original, matches, review=None, included=None):
     guide = _base(prompt)
     words = tuple(dict.fromkeys((*keywords(query), *keywords(original))))
     for i, asset in enumerate(assets):
         room = (GUIDE_LIMIT - limits(dump(guide))) // (len(assets) - i)
-        guide += _excerpt(db, asset, words, room, (matches or {}).get(asset["id"]), review)
+        excerpt = _excerpt(db, asset, words, room, (matches or {}).get(asset["id"]), review)
+        if excerpt and included is not None:
+            included.add(asset["role"])
+        guide += excerpt
     return guide
 
 
@@ -536,11 +555,12 @@ def trial(evidence, prompt, resolve, query):
         raise PermissionError("permissions_changed") from None
 
 
-def bind(db, owner, spec, query, selection, *, original="", matches=None):
+def bind(db, owner, spec, query, selection, *, original="", matches=None, included=None):
     # Keep the ACL decision, revision, prompt and all attachment reads together.
     if not db.in_transaction:
         db.execute("BEGIN")
     item = check(db, owner, spec, selection)
-    guide = _guide(db, _content(db, item)["prompt"], _assets(db, item), query, original, matches)
+    guide = _guide(db, _content(db, item)["prompt"], _assets(db, item), query, original, matches,
+                   included=included)
     return guide, dict(kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
                        selection=selection, deliveredSha256=digest(guide.encode()))

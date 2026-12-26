@@ -146,3 +146,33 @@ def test_pending_budget_is_shared_between_selected_files(monkeypatch):
             assert positions[0] == 0 and positions[-1] == 79
             assert any(30 <= p <= 50 for p in positions)
     db.close()
+
+
+def test_window_cache_is_bounded_and_scoped_to_asset_text_store_and_contract(monkeypatch):
+    def new_index():
+        return SimpleNamespace(query_vectors=QueryVectors(), foreground=lambda _: nullcontext())
+    seen = []
+
+    def encode(texts, role):
+        assert role == "passage"
+        seen.extend(texts)
+        return [np.array([1., 0.]) for _ in texts]
+
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    monkeypatch.setattr(materials, "embed", encode)
+    a, b = new_index(), new_index()
+    with nemotron.selected():
+        first = ("file1", 1, "사적 원문")
+        semantic._windows(a, [first, first])
+        semantic._windows(a, [first, ("file1", 1, "달라진 내용"), ("file2", 1, "사적 원문")])
+        semantic._windows(b, [first])
+        assert seen == ["사적 원문", "달라진 내용", "사적 원문", "사적 원문"]
+        assert "사적 원문" not in repr(a.query_vectors.passage_vectors)
+        monkeypatch.setattr(materials, "contract", lambda: SimpleNamespace(key="changed"))
+        semantic._windows(a, [first])
+        assert len(seen) == 5
+        for i in range(260):
+            semantic._windows(a, [("file2", i, str(i))])
+        assert len(a.query_vectors.passage_vectors) == 256
+        # A hit in this batch can be evicted by the first new fragment.
+        assert all(x is not None for x in semantic._windows(a, [first, ("file2", 4, "4")]))

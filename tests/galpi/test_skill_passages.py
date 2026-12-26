@@ -1,6 +1,8 @@
 """Exercise chat inputs with local, deterministic query and passage vectors."""
+from contextlib import closing, nullcontext
 import json
 import sqlite3
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -63,7 +65,9 @@ def test_deep_pending_semantic_match_in_manual_and_auto(browsers, site, monkeypa
     luna.replies = [action("writing_method", "pick", method=item["key"], scope="document"), "안내"]
     say(b, _thread(b), "luna", q, writing_mode="auto")
     assert "배상액은 38만원" not in dump(luna.inputs[0])
-    assert "배상액은 38만원" in result(luna, "pick")["guidance"]
+    delivered = result(luna, "pick")
+    assert "배상액은 38만원" in delivered["guidance"]
+    assert delivered["knowledge_scope"] and "not_a_source" not in delivered
     assert "머리말" not in dump([luna.inputs, solar.inputs])
     assert "SECRET" not in dump([luna.inputs, solar.inputs, seen])
     assert all(len(texts) <= semantic.PENDING_LIMIT for texts, _ in seen)
@@ -122,3 +126,98 @@ def test_indexed_or_short_files_do_not_waste_the_pending_budget(monkeypatch):
     assert ranked["b"] == (1., 1) and ("c", 1, "짧은 안내문") in missing
     assert sum(key == "a" for key, _, _ in missing) == semantic.PENDING_LIMIT - 1
     db.close()
+
+
+def _passage_test(monkeypatch, rows):
+    """An idealized local index. No provider or encoder is loaded."""
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    question = "잃어버린 물건은 어디서 찾나요?"
+    asset = dict(role="knowledge", source="doc", material=None, id="a")
+    vector = np.zeros(nemotron.CONTRACT.dim, np.float32)
+    vector[0] = 1
+    encoded = []
+
+    def encode(texts, role):
+        assert role == "passage"
+        encoded.extend(texts)
+        return [vector * (.9 if "유실물" in text else .01) for text in texts]
+
+    monkeypatch.setattr(materials, "embed", encode)
+    with nemotron.selected(), closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+        for n, (body, score) in enumerate(rows):
+            blob = None if score is None else (vector * score).tobytes() * 2
+            db.execute("INSERT INTO blocks VALUES('doc',?,?,?,?)", (n, nemotron.CONTRACT.key, blob, body))
+        store = SimpleNamespace(db=lambda: nullcontext(db))
+        positions = personal._matches(store, lambda _: [asset], vector, question, "", None)
+        return personal._excerpt(db, asset, personal.keywords(question), 16384, positions["a"]), encoded
+
+
+@pytest.mark.parametrize("score", [1., .01])
+def test_indexed_long_paragraph_delivers_the_scored_window(monkeypatch, score):
+    # The full paragraph can score higher than any excerpt, or its prefix
+    # may have been truncated before the relevant line.
+    long = "서문" * 4900 + "유실물은 서관에서 인계합니다."
+    text, encoded = _passage_test(monkeypatch, [(long, score)])
+    assert "유실물은 서관" in text
+    assert 0 < len(encoded) <= semantic.PENDING_LIMIT
+    assert all(len(part) <= semantic.EXCERPT for part in encoded)
+
+
+@pytest.mark.parametrize("start", [0, 2 * semantic.EXCERPT])
+def test_semantic_window_is_not_moved_to_a_later_keyword(monkeypatch, start):
+    text = "가" * start + "유실물은 서관에서 인계합니다." + "나" * 800 + "어디서 구매한 상품인가요?"
+    guide, encoded = _passage_test(monkeypatch, [(text, .8), ("다" * 1000, .5)])
+    assert "유실물은 서관" in guide and "상품" not in guide
+    assert encoded and not any("다다다" in part for part in encoded)
+
+
+@pytest.mark.parametrize("score", [.8, None])
+def test_one_keyword_leaves_room_for_a_stronger_semantic_hit(monkeypatch, score):
+    article = "유실물은 서관에서 인계합니다."
+    unrelated = "어디서 구매한 상품인가요?"
+    guide, encoded = _passage_test(monkeypatch, [(article, score), (unrelated, .01)])
+    assert article in guide and unrelated in guide
+    assert encoded == ([article] if score is None else [])
+    guide, _ = _passage_test(monkeypatch, [(article, .01), (unrelated, .01)])
+    assert unrelated in guide and article not in guide
+
+
+def test_two_keyword_hits_use_both_slots_without_extra_encoding(monkeypatch):
+    first, second = "잃어버린 우산은 1층", "물건 보관은 2층"
+    guide, encoded = _passage_test(monkeypatch, [(first, None), (second, None), ("유실물은 서관", None)])
+    assert first in guide and second in guide and "서관" not in guide
+    assert not encoded
+
+
+def test_reuse_after_model_switch_still_checks_publication(browsers, site, monkeypatch):
+    author, reader = browsers(), browsers()
+    register(author)
+    register(reader, SECOND)
+    source = upload(author, "manual.txt", "배상액은 38만원")
+    shared = act(author, "save", title="민원 상담", prompt="기준에 맞게 작성", audience="all",
+                 attachments=[dict(source=source, role="knowledge", share=True)]).json()
+    seen = []
+    _encoder(monkeypatch, site, lambda texts, role: seen.extend(texts) if role == "passage" else None)
+    for m in ["luna", "solar"]:
+        say(reader, _thread(reader), m, "얼마나 보상받나요?", onedit=compose(**pin(shared)))
+    assert seen.count("배상액은 38만원") == 1
+    assert all("배상액은 38만원" in dump(model.inputs) for model in site.models[:2])
+    author.put("/work/luna/api/files/"+source+"/permission", json={"enabled": False}).raise_for_status()
+    assert act(reader, "get", key=shared["key"]).status_code == 403
+    calls = len(site.models[0].inputs)
+    response = reader.post(_thread(reader)+"/send", json=dict(
+        text="얼마나 보상받나요?", model="luna", approve=True, onedit=compose(**pin(shared))))
+    assert not response.is_success
+    assert calls == len(site.models[0].inputs)
+
+
+def test_short_footer_does_not_displace_end_of_copied_paragraph():
+    windows = [((1, i), str(i)) for i in range(23)] + [(2, "footer")]
+    limited = semantic._spread(windows, semantic.PENDING_LIMIT)
+    for share in (2, 8, 16):
+        batch = semantic._spread(limited, share)
+        assert len(batch) == share and batch[-2:] == windows[-2:]
+        if share > 2:
+            assert batch[0] == windows[0]
+    assert semantic._spread(windows, 1) == windows[-1:]

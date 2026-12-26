@@ -247,12 +247,20 @@ class Lookup:
                 pin = _pin(self.methods[key])
                 original = self.source_question if self.revising else ""
                 matches = personal.matches(self.store, self.owner, pin, self.query_vector, self.query, original)
+                included = set()
                 with self.store.db() as db:
                     guide, proof = personal.bind(db, self.owner, pin, self.query, "auto",
-                                                 original=original, matches=matches)
+                                                 original=original, matches=matches, included=included)
             except HTTPException:
                 return {"error": "writing_method_unavailable"}
-            value = dict(writing_method=key, guidance=guide, not_a_source=True)
+            value: dict[str, object] = dict(writing_method=key, guidance=guide)
+            # Published knowledge can supply task facts without granting
+            # access to an author's source or creating a citation handle.
+            if "knowledge" in included:
+                value["knowledge_scope"] = ("이번 요청에 해당하는 지식 자료의 기준을 우선합니다. "
+                                            "다른 제도의 일반 정보로 대체하지 마세요. 인용 번호는 없습니다.")
+            else:
+                value["not_a_source"] = True
             if scope:
                 value["scope"] = scope
             if self.revising:

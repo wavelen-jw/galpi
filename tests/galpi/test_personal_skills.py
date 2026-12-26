@@ -81,7 +81,9 @@ def test_role_boundaries_and_excerpt_budget(api):
         assert "비공개할 내용" not in guide
         assert personal.origins(db, owner, proof) == set(sources)
         assert not any(s in str(proof) for s in sources)
-        assert "지식 자료" not in personal.bind(db, owner, pin(item), "비행장", "manual")[0]
+        included = set()
+        assert "지식 자료" not in personal.bind(db, owner, pin(item), "비행장", "manual", included=included)[0]
+        assert "knowledge" not in included
     long_file = doc(api, "dense.txt", "개막식 " + '"' * 1200)
     item = post(api, "personal-save", title="분량", prompt="가" * 4000,
                 attachments=role_assets + [dict(source=long_file, role="knowledge")]).json()

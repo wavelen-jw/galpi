@@ -1,5 +1,6 @@
 """Local retrieval over the authorized writing menu. Never cache grants or text."""
 from contextlib import nullcontext
+from hashlib import sha256
 
 import numpy as np
 
@@ -81,32 +82,47 @@ def score(ev, methods, query):
 def _spread(windows, share):
     if len(windows) <= share:
         return windows
-    if share == 1:
-        return windows[-1:]
-    return [windows[i * (len(windows) - 1) // (share - 1)] for i in range(share)]
+    def choose(indices, count):
+        if count == 1:
+            return indices[-1:]
+        return [indices[i * (len(indices) - 1) // (count - 1)] for i in range(count)]
+
+    # A short footer must not displace the end of a long paragraph. Cover
+    # separate blocks first, then spend remaining slots on their interiors.
+    ends = {}
+    for i, (position, _) in enumerate(windows):
+        ends[position[0] if isinstance(position, tuple) else position] = i
+    if len(ends) >= share:
+        return [windows[i] for i in choose(list(ends.values()), share)]
+    keep = set(ends.values())
+    rest = [i for i in range(len(windows)) if i not in keep]
+    count = share - len(keep)
+    keep.update(rest[:1] if count == 1 else choose(rest, count))
+    return [windows[i] for i in sorted(keep)]
 
 
-def _sample(db, asset, contract):
+def _sample(db, asset, contract, focus):
     # Duplicate headers/rows must not take every slot in a long document.
     # Number the distinct texts in source order, then interpolate positions
     # including both ends. Return only those bodies to the app (also on PG).
     intervals = PENDING_LIMIT - 1
     rows = db.execute("""WITH pending AS (
             SELECT n,body FROM blocks WHERE source=?
-            AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?)
+            AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?
+                 OR (length(body)>? AND (?<0 OR n=?)))
             UNION ALL SELECT n,body FROM galpi_skill_passages WHERE material=?),
         numbered AS (
             SELECT min(n) AS n,body,row_number() OVER (ORDER BY min(n))-1 AS pos,
                    count(*) OVER ()-1 AS last_pos FROM pending GROUP BY body)
         SELECT n,body FROM numbered WHERE last_pos<? OR pos=last_pos
             OR (pos * ?) % nullif(last_pos,0) < ?
-        ORDER BY n""", (asset["source"], contract.key, 8 * contract.dim, asset["material"],
+        ORDER BY n""", (asset["source"], contract.key, 8 * contract.dim, EXCERPT, focus, focus, asset["material"],
                          PENDING_LIMIT, intervals, intervals))
     # A multi-page paragraph can occupy a single 10,000-character block.
     # Encode an excerpt we can actually deliver, not the prefix of that block.
     windows = []
     for n, body in rows:
-        windows.append((n, body[:EXCERPT]))
+        windows.append(((n, 0) if len(body) > EXCERPT else n, body[:EXCERPT]))
         for end in range(EXCERPT, len(body), EXCERPT):
             start = min(end, len(body) - EXCERPT)
             windows.append(((n, start), body[start:start+EXCERPT]))
@@ -119,17 +135,26 @@ def passages(db, assets, vector):
     contract = materials.contract()
     for asset in assets:
         best = (MIN_SCORE, None)
+        # An indexed paragraph may exceed both the encoder's token limit
+        # and the space we can show. Use that vector to pick a paragraph
+        # for refinement, never as a score for its first 440 characters.
+        focus = (MIN_SCORE, -1)
         # The Postgres client buffers result sets. Read only the body
         # vectors, a page at a time, even for a large reference manual.
         last = -1
         while asset["source"]:
-            page = db.execute("""SELECT n,substr(vec,?) FROM blocks
+            page = db.execute("""SELECT n,substr(vec,?),length(body) FROM blocks
                     WHERE source=? AND n>? AND vec_contract=? AND length(vec)=?
                     ORDER BY n LIMIT 128""", (4 * contract.dim + 1, asset["source"],
                                               last, contract.key, 8 * contract.dim)).fetchall()
-            for n, blob in page:
+            for n, blob, size in page:
                 score = float(np.frombuffer(blob, "<f4") @ vector)
-                if np.isfinite(score) and score > best[0]:
+                if not np.isfinite(score):
+                    continue
+                if size > EXCERPT:
+                    if score > focus[0]:
+                        focus = score, n
+                elif score > best[0]:
                     best = score, n
             if len(page) < 128:
                 break
@@ -137,9 +162,11 @@ def passages(db, assets, vector):
         ranked[asset["id"]] = best
         # Immutable shared copies contain text only. A newly uploaded file
         # can also be waiting for the normal document indexer.
-        if windows := _sample(db, asset, contract):
+        # A truncated prefix may have missed the topic entirely. In that
+        # case sample long paragraphs just like pending or copied ones.
+        if windows := _sample(db, asset, contract, focus[1]):
             pending.append((asset["id"], windows))
-    # Fill short files first. Indexed files consume no foreground slots.
+    # Fill short files first. Indexed excerpts consume no foreground slots.
     missing = []
     pending.sort(key=lambda pair: len(pair[1]))
     for i, (key, windows) in enumerate(pending):
@@ -148,13 +175,30 @@ def passages(db, assets, vector):
     return ranked, missing
 
 
+def _windows(index, missing):
+    # Re-read authorized blocks on every request. Only reuse the numeric
+    # embedding of an identical fragment within the very same asset.
+    cache = getattr(getattr(index, "query_vectors", None), "passage_vectors", {})
+    contract = materials.contract().key
+    keys = [(contract, asset, sha256(text.encode()).digest()) for asset, _, text in missing]
+    with index.foreground(None) if index else nullcontext(), embeddings.query_slot():
+        found = {k: cache[k] for k in keys if k in cache}
+        needed = {k: row[2] for k, row in zip(keys, missing, strict=True) if k not in found}
+        if needed:
+            fresh = materials.embed(list(needed.values()), "passage")
+            for key, vector in zip(needed, fresh, strict=True):
+                if vector is not None:
+                    if len(cache) >= 256:  # 2 MiB of float32 vectors for Nemotron.
+                        cache.pop(next(iter(cache)))
+                    found[key] = cache[key] = vector.copy()
+        return [found.get(k) for k in keys]
+
+
 def complete(store, ranked, missing, vector):
     if missing:
-        index = getattr(store, "history_index", None)
         try:
-            with index.foreground(None) if index else nullcontext():
-                embedded = materials.embed([text for _, _, text in missing], "passage")
-            for (asset, n, _), passage in zip(missing, embedded, strict=True):
+            encoded = _windows(getattr(store, "history_index", None), missing)
+            for (asset, n, _), passage in zip(missing, encoded, strict=True):
                 if passage is not None and (score := float(passage @ vector)) > ranked[asset][0]:
                     ranked[asset] = score, n
         except embeddings.EmbeddingError:
