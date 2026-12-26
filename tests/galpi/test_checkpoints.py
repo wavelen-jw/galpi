@@ -287,6 +287,23 @@ def test_document_draft_discovery_and_room_exclusion(draft,browsers):
         db.execute("UPDATE chats SET title='업무 검토' WHERE id=?",(s.chat,))
         db.execute("INSERT INTO team_rooms(doc,base,reservation,opened,room) VALUES(?,?,?,?,?)",
                    (doc,sid,"reserved",ms(),"live"))
+    # A formal save refused by the live room must not compete with the
+    # shared writer. Reopen the isolated recovery slot in a fresh session.
+    blob=transport("<section><p><run><t>TEMP24</t></run></p></section>")
+    s.observed.add("exportDocument")
+    attempt=dict(sessionId=s.sid,binding=s.current,sha256=digest(blob),byteLength=len(blob),
+                 exportId="export24",exportRevision=s.current["mutationRevision"])
+    rejected=c.post(LUNA+"/onedit/save",content=blob,headers={
+        "content-type":"application/octet-stream","x-onedit-export":json.dumps(attempt)})
+    assert rejected.json()["detail"]=="editor_private_recovery", rejected.text
+    recovery,=c.post(LUNA+"/onedit/workspace-drafts",json={"recent":True}).json()
+    assert recovery["base"] is None and "개인 복구" in recovery["name"]
+    viewer=Session(s.owner,s.chat,s.epoch,"","",connected=True,current=dict(s.current,hostVersion="local"))
+    with c.web.db() as db:
+        desk.plan(db,viewer,dict(resume=dict(slot=recovery["slot"],version=recovery["version"])),
+                  dict(destination={},operationId="restore24",binding=viewer.current),{})
+        assert desk.download(db,viewer,dict(operationId="restore24")).body==blob
+        assert db.execute("SELECT head FROM team_docs WHERE id=?",(doc,)).fetchone()[0]==sid
     blob=transport("private")
     s.released=s.current
     assert put(c,meta(s,blob),blob).json()["detail"]=="editor_live_conflict"
@@ -297,7 +314,7 @@ def test_document_draft_discovery_and_room_exclusion(draft,browsers):
     row,=c.post(path,json={"source":sid}).json()
     assert row["documentId"]==doc
     assert row["version"]==version and row["workspace"]==folder and row["chat"]==s.chat
-    assert c.post(path,json={}).json()==[row]
+    assert c.post(path,json={}).json()==[row,recovery]
     other=browsers()
     register(other,SECOND)
     assert other.post(path,json={"source":sid}).json()==[]

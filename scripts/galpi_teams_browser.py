@@ -1,4 +1,4 @@
-"""Run with a pinned Onedit Link ZIP and a Galpi development build, in temporary local storage."""
+"""Run with the pinned Onedit 2.0.32 kit and a Galpi development build, in temporary local storage."""
 
 import os
 import tarfile
@@ -11,7 +11,6 @@ import zipfile
 import hashlib
 import threading
 import socket
-import shutil
 from pathlib import Path
 from contextlib import contextmanager
 from urllib.parse import urlsplit
@@ -26,32 +25,14 @@ from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
+KIT_VERSION = "2.0.32"
+LINK_232 = "2efeadec73ab400e6e311413fc79bb5cb58afb411882f527edf3922ccf5a109c"
+assert json.loads((OUT / "dist/onedit.json").read_bytes())["version"] == KIT_VERSION
+pin = json.loads((KIT / "PIN.json").read_bytes())
+assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
 if "--open" in sys.argv:
-    kit_version=json.loads((OUT/"dist/onedit.json").read_bytes())["version"]
-    if kit_version in ("2.0.21", "2.0.26", "2.0.27", "2.0.29"):
-        pin = json.loads((KIT/"PIN.json").read_bytes())
-        assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
-    else:
-        assert kit_version == json.loads((KIT.parent/"DEV-PIN.json").read_bytes())["version"]
-    plain_hwp=(Path(".onedit/releases")/kit_version/"sdk/fixtures/plain.hwp").read_bytes()
+    plain_hwp = (Path(".onedit/releases") / KIT_VERSION / "sdk/fixtures/plain.hwp").read_bytes()
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
-LINK_BURST_219 = "b2f8199034ece1845e08530a98605d84d2525c34cee1de2f4937f78b710745e2"
-LINK_LIGHT_219 = "afa15604327858658c34e9afde9da4ad57ff95655485f67a7291d5252232da6b"
-LINK_PEER_219 = "d572c3a2afa1c13ebe274a9b385a55a325103d3e14e38cbd1683defb86b1f9da"
-LINK_229 = "3c8a0f1427ef6357dda8a076148fb0e87933e9bbc352c95f995cb8531a702d21"
-LINK_227 = "ed6139a912231bf0263e22146d6ca11ebd1a6761cb76a069270ba1142f4ae143"
-LINK_226 = "70de37ca657d158f4e22917de0b8a17d9ae3f70a996cb525c3621bfaf56bc95b"
-LINK_221 = "74f16e77512c28c35af97b277b81f18041f13410c1f4149036a7d7e3da03e95f"
-LINK_219 = '7e92a7b3aef0fd76e48f8d70228a6b3e58c0be195aa3788f61f93fa208c364ad'
-LINK_218 = 'dbdcd8de8d0e42812deeaeca82e736ed96de307032fa19a22045f971f6665757'
-LINK_217 = '2c578bc571e688875f416e6f127bf041af66c483bc9b9005df3956065698bb83'
-LINK_210 = 'ff854fe7d34d2da1cd09ac7e358e212fb17a8b4ca313aa7b622b3c4073a279cc'
-LINK_209 = "232b3bd436bf2983b209d608ff26ee1156be23b2b27c6969cc7f83b60bdbfe64"
-LINK_207 = "5f380cb23634b45e0d5c29e0b1913401a16cae1f8cff73d1bfcaf1c44a532eb1"
-LINK_205 = "b1a69b12aa611572ad2ba0cb148aee2636bef85dcf7347cb7647e76334bf7165"
-LINK_204 = "6d295b1c129c215a45396a56eecf63a1869fdae6c683324f7f2f91dfcbbf9c92"
-LINK_202 = "6b40e5d628582b6c58ef605700f2f202a00351739c4b588774c7c29094576a59"
-LINK_200 = "94b290f428715f7004a48a9c3f354877dbbe8fefd730a76f0225c8ece467816a"
 FIXTURE = Path(
     os.environ.get(
         "GALPI_LINK_FIXTURE",
@@ -70,45 +51,18 @@ for env_key in tuple(os.environ):
 
 @contextmanager
 def init(tmp):
-    if KIT.is_dir():
-        path = KIT / "onedit-link-workspace.tar.gz"
-        public = path.is_file()
-        if public:
-            assert hashlib.sha256(path.read_bytes()).hexdigest() in (
-                LINK_229, LINK_227, LINK_226, LINK_221, LINK_BURST_219, LINK_LIGHT_219, LINK_PEER_219, LINK_219, LINK_218, LINK_217, LINK_210,
-                LINK_209,
-                LINK_207,
-                LINK_205,
-                LINK_204,
-                LINK_202,
-                LINK_200,
-                "a2277ecfe9209bec0bdf1ddfba986fc7c5bc1fd06fc92f4e83a2126b364bbf54",
-                "63536b412cafc8f12bb03a8ca45412e9d873b72e51a95184b8fa553307bcdfdf",
-            )
-        else:
-            meta = json.loads((KIT / "READY.json").read_bytes())
-            path = KIT / "link-workspace.tar.gz"
-            key = hashlib.sha256(path.read_bytes()).hexdigest()
-            assert key in {
-                "b05af523fe64acf350c5586726f6183206d652a2dfc713d4c24493b714e21d3a",
-                "8212c8cc576ecac77397269460929f79a24e2b332ced3863479c2676b007cbce",
-                "606e81915bbed15b2aae4832a2f689af301da472bee0ba446c5914bf05a13471",
-            }
-            assert key == meta["artifacts"][path.name]
-        # Pinned test archive with explicit data-only extraction filter.
-        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
-        with tarfile.open(path) as archive:
-            archive.extractall(tmp / "server" if public else tmp, filter="data")
-        kit = tmp / "server"
-        subprocess.run(
-            ["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True
-        )
-        original = FIXTURE.read_bytes()
-        assert hashlib.sha256(original).hexdigest() == FIXTURE_SHA256
-        (kit / "공동작성.hwpx").write_bytes(original)
-        (OUT / "공동작성-v1.hwpx").write_bytes(original)
-    else:
-        kit = legacy(tmp)
+    path = KIT / "onedit-link-workspace.tar.gz"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == LINK_232
+    kit = tmp / "server"
+    # Pinned test archive with explicit data-only extraction filter.
+    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
+    with tarfile.open(path) as archive:
+        archive.extractall(kit, filter="data")
+    subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True)
+    original = FIXTURE.read_bytes()
+    assert hashlib.sha256(original).hexdigest() == FIXTURE_SHA256
+    (kit / "공동작성.hwpx").write_bytes(original)
+    (OUT / "공동작성-v1.hwpx").write_bytes(original)
     js = kit / "test-only.mjs"
     js.write_text("""import {startWorkspace} from './workspace-server.mjs';
 import {createInterface} from 'node:readline';
@@ -119,30 +73,12 @@ for await (const line of createInterface({input:process.stdin})){
   if(line!=='restart')process.exit(0);
   s=await open(true);console.log('resumed')
 }""")
-    dev = (
-        KIT.is_dir()
-        and public
-        and hashlib.sha256(path.read_bytes()).hexdigest()
-        in (
-            LINK_204,
-            LINK_202,
-            LINK_200,
-            "a2277ecfe9209bec0bdf1ddfba986fc7c5bc1fd06fc92f4e83a2126b364bbf54",
-        )
+    proc = subprocess.Popen(
+        ["node", str(js)], cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     )
-    if dev:
-        from galpi_panel_181 import workspace
-
-        runner = workspace(kit)
-        private_file, restart_link = next(runner)
-    else:
-        proc = subprocess.Popen(
-            ["node", str(js)], cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
-        )
-        private_file = kit / "local-runs/private.json"
+    private_file = kit / "local-runs/private.json"
     try:
-        if not dev:
-            assert proc.stdout and proc.stdout.readline() == b"started\n"
+        assert proc.stdout and proc.stdout.readline() == b"started\n"
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -219,7 +155,7 @@ for await (const line of createInterface({input:process.stdin})){
                 and proc.stdout.readline() == b"resumed\n"
             )
 
-        site.restart = restart_link if dev else restart
+        site.restart = restart
         server = uvicorn.Server(
             uvicorn.Config(
                 site,
@@ -248,31 +184,8 @@ for await (const line of createInterface({input:process.stdin})){
             server.should_exit = True
             thr.join(6)
     finally:
-        if dev:
-            runner.close()
-        elif proc.poll() is None:
+        if proc.poll() is None:
             proc.communicate(b"q\n", timeout=8)
-
-
-def legacy(tmp):
-    assert (
-        hashlib.sha256(KIT.read_bytes()).hexdigest()
-        == "91524c6f8689e03163e19570368e26e2e552df45651c54ae1d4c802027c36b53"
-    )
-    with zipfile.ZipFile(KIT) as z:
-        root = tmp.resolve()
-        for entry in z.infolist():
-            target = (root / entry.filename).resolve()
-            if not target.is_relative_to(root):
-                raise ValueError("invalid_kit_path")
-            if entry.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(entry) as src, target.open("xb") as dest:
-                    shutil.copyfileobj(src, dest)
-    kit = tmp / "Onedit-Link-Lab-1.7.16"
-    return kit
 
 
 def btn(p, label):
@@ -325,14 +238,6 @@ def run(kit, host, code, site, browser):
                 from galpi_presence_browser import METER
                 c.add_init_script(METER)
         p = existing or c.new_page()
-        if (
-            (KIT / "READY.json").is_file()
-            and json.loads((KIT / "READY.json").read_bytes()).get("version") == "1.8.1"
-            and i == "a"
-        ):
-            from galpi_panel_181 import inventory
-
-            inventory(p, OUT, KIT)
         p.goto(host + "/", wait_until="domcontentloaded")
         r = p.evaluate(
             """async data=>(await fetch('/work/account/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})).status""",
@@ -368,11 +273,24 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
 
+    if "--persistent-link" in sys.argv:
+        from galpi_persistent_browser import verify_persistent_link
+
+        verify_persistent_link(browser, host, code, site, OUT, watch, "--renew" in sys.argv)
+        return
+
     if "--hub" in sys.argv:
         a,b=user("a"),user("b")
         panel=a.get_by_role("dialog",name="업무공간",exact=True)
         try:
             a.bring_to_front()
+            if "--shared-history" in sys.argv:
+                trigger=a.locator(".search-trigger").first
+                trigger.click()
+                expect(a.locator("#chat-search")).to_be_focused()
+                a.keyboard.press("Escape")
+                expect(trigger).to_be_focused()
+                print("PASS chat search restores trigger")
             btn(a,"업무공간").click()
             expect(panel.locator(".hub-empty")).to_be_visible()
             expect(panel.get_by_role("combobox")).to_have_count(0)
@@ -539,12 +457,72 @@ def run(kit, host, code, site, browser):
                     btn(second,"승인하고 복원").click(timeout=20000)
                     expect(pane).to_contain_text("복원한 임시본",timeout=20000)
                     find(second,second.frame_locator('iframe[title="온편집"]'),"PrivateCopy")
+                    if "--third" in sys.argv:
+                        third=second.context.new_page()
+                        watch(third)
+                        third.goto(host+"/",wait_until="domcontentloaded")
+                        btn(third,"업무공간").click()
+                        btn(third.locator("#chat-sidebar"),"행정AX 추진").click()
+                        third.locator(".file-title-open").filter(has_text="시행계획.hwpx").click()
+                        btn(third,"승인하고 복원").click(timeout=20000)
+                        third_frame=third.frame_locator('iframe[title="온편집"]')
+                        find(third,third_frame,"PrivateCopy")
+                        second.bring_to_front()
                     btn(second,"저장").click()
                     expect(pane).to_contain_text("v2 저장됨",timeout=18000)
+                    if "--third" in sys.argv:
+                        title(third,third_frame)
+                        third.keyboard.type("Third37",delay=30)
+                        btn(third,"저장").click()
+                        expect(third.get_by_role("dialog",name="저장 충돌 · 변경 비교")).to_contain_text("Third37",timeout=15000)
+                        print("PASS third tab private conflict")
+                        if "--transfer" in sys.argv:
+                            third.locator(".diff-after").filter(has_text="Third37").get_by_text("최신본에 가져오기").click()
+                        btn(third,"사본 저장 후 최신본 열기").click()
+                        cp=third.get_by_role("dialog",name="사본으로 저장",exact=True)
+                        btn(cp,"사본으로 저장").click()
+                        expect(third.locator(".editor-status")).to_contain_text("v2",timeout=18000)
+                        find(third,third_frame,"PrivateCopy")
+                        find(third,third_frame,"Third37",False)
+                        print("PASS third tab copy and latest")
+                        if "--transfer" in sys.argv:
+                            third.context.grant_permissions(["clipboard-read","clipboard-write"],origin=host)
+                            btn(third,"문구 복사").click()
+                            expect(third.get_by_text("복사했습니다. 최신본",exact=False)).to_be_visible()
+                            find(third,third_frame,"Third37",False)
+                            title(third,third_frame)
+                            third.keyboard.press("Shift+End")
+                            third.keyboard.press("Control+v")
+                            find(third,third_frame,"Third37")
+                            third.keyboard.press("Control+z")
+                            find(third,third_frame,"Third37",False)
+                            print("PASS explicit transfer")
                     a.bring_to_front()
+                    title(a,frame)
+                    a.keyboard.type("TEMP24",delay=35)
+                    find(a,frame,"TEMP24")
                     btn(a,"저장").click()
-                    expect(status).to_contain_text("다른 곳에서 먼저 저장",timeout=15000)
+                    expect(status).to_contain_text("개인 임시본",timeout=15000)
+                    compare=a.get_by_role("dialog",name="저장 충돌 · 변경 비교")
+                    expect(compare).to_contain_text("최신 저장본 v2")
+                    expect(compare).to_contain_text("TEMP24")
+                    a.context.grant_permissions(["clipboard-read","clipboard-write"],origin=host)
+                    btn(compare,"이 문구 복사").first.click()
+                    expect(compare).to_contain_text("복사했습니다")
+                    assert "TEMP24" in a.evaluate("navigator.clipboard.readText()")
+                    compare.screenshot(path=OUT/"conflict.png")
+                    btn(compare,"계속 편집").click()
                     find(a,frame,"PrivateCopy")
+                    a.reload(wait_until="domcontentloaded")
+                    btn(a,"업무공간").click()
+                    btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
+                    panel.locator(".workspace-drafts summary").click()
+                    panel.locator(".workspace-drafts button").filter(has_text="개인 복구").first.click()
+                    btn(a,"승인하고 복원").click(timeout=20000)
+                    expect(status).to_contain_text("복원한 임시본",timeout=20000)
+                    find(a,frame,"TEMP24")
+                    find(second,second.frame_locator('iframe[title="온편집"]'),"TEMP24",False)
+                    a.screenshot(path=OUT/"recovered-temp24.png")
                     fresh.close()
                     print("PASS document recovery and stale writer rejection",flush=True)
                     return
@@ -557,6 +535,11 @@ def run(kit, host, code, site, browser):
                 btn(a,"저장 옵션").click()
                 btn(a,"버전 기록").click()
                 history=a.get_by_role("dialog",name="버전 기록",exact=True)
+                a.protect_private=True
+                btn(history,"확정본 지정").last.click()
+                assert "최신 v2" in a.private_prompt and "v1을 확정" in a.private_prompt
+                expect(btn(history,"확정 해제")).to_have_count(0)
+                a.protect_private=False
                 btn(history,"확정본 지정").first.click()
                 expect(btn(history,"확정 해제")).to_be_visible()
                 btn(history,"본문 비교").click()
@@ -587,17 +570,34 @@ def run(kit, host, code, site, browser):
                     expect(panel.locator(".file-entry")).to_have_count(0)
                 picker.set_input_files({"name":file_title,"mimeType":"text/plain","buffer":file_title.encode()})
                 expect(panel.locator(".file-entry")).to_have_count(i)
+            btn(panel,"파일 공유 · "+file_title).click()
+            invite=a.get_by_role("dialog",name="파일 공유 초대",exact=True)
+            expect(invite).to_contain_text("실시간 공동편집은 HWPX")
+            expect(invite).to_contain_text("로그인해 수락하면 기존 공동 작업본")
+            a.keyboard.press("Escape")
+            expect(invite).to_have_count(0)
+            print("PASS text sharing")
             panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
             btn(panel,"삭제").click()
             expect(panel.locator(".file-entry")).to_have_count(3)
             btn(panel,"휴지통").click()
             expect(btn(panel,"복구")).to_be_visible()
+            expect(panel.locator(".hub-bin")).to_contain_text("원래 위치 · 행정AX 추진")
             a.screenshot(path=OUT/"bin.png")
             btn(panel,"복구").click()
             expect(btn(panel,"복구")).to_have_count(0)
-            btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
+            btn(panel,"복구 위치 열기").click()
+            print("PASS restore to original workspace")
             expect(panel.locator(".file-entry")).to_have_count(4)
             panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
+            a.protect_private=True
+            btn(panel,"보관").click()
+            assert "접근 권한" in a.private_prompt and "AI 검색" in a.private_prompt
+            a.protect_private=False
+            expect(panel.locator(".hub-state").filter(has_text="보관")).to_have_count(0)
+            if not btn(panel,"보관").is_visible():
+                panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
+            print("PASS cancel archive")
             btn(panel,"보관").click()
             expect(panel.locator(".hub-state").filter(has_text="보관")).to_be_visible()
             btn(panel,"필터").click()
@@ -682,6 +682,89 @@ def run(kit, host, code, site, browser):
             expect(a.locator(".team-title")).to_be_visible()
             if a.locator(".team-title").get_attribute("aria-expanded")=="false":
                 a.locator(".team-title").click()
+            if "--mixed-writers" in sys.argv:
+                from galpi_panel_browser import enter,title,find
+                btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
+                panel.locator(".file-title-open").filter(has_text=name).click()
+                personal=a.frame_locator('iframe[title="온편집"]')
+                expect(personal.locator("#pages .page").first).to_be_visible(timeout=24000)
+                frame=enter(b)
+                title(b,frame)
+                b.keyboard.type("Shared21",delay=20)
+                find(b,frame,"Shared21")
+                if "--peer-first" in sys.argv:
+                    btn(b,"버전 저장").click()
+                    expect(b.locator(".editor-status")).to_contain_text("v2 저장됨",timeout=16000)
+                title(a,personal)
+                a.keyboard.type("Private21",delay=25)
+                find(a,personal,"Private21")
+                if "--rename-live" in sys.argv:
+                    btn(a,"저장 옵션").click()
+                    btn(a,"이름 변경").click()
+                    rename=a.get_by_role("dialog",name="이름 변경",exact=True)
+                    rename.get_by_label("파일명").fill("Renamed38")
+                    btn(rename,"저장").click()
+                else:
+                    btn(a,"저장").click()
+                conflict=a.get_by_role("dialog",name="저장 충돌 · 변경 비교")
+                expect(conflict).to_contain_text("Private21",timeout=15000)
+                if "--peer-first" in sys.argv:
+                    expect(conflict).to_contain_text("Shared21")
+                else:
+                    b.bring_to_front()
+                    btn(b,"버전 저장").click()
+                    expect(b.locator(".editor-status")).to_contain_text("v2 저장됨",timeout=16000)
+                    a.bring_to_front()
+                btn(conflict,"사본 저장 후 최신본 열기").click()
+                cp=a.get_by_role("dialog",name="사본으로 저장",exact=True)
+                btn(cp,"사본으로 저장").click()
+                expect(a.locator(".onedit-pane:not(.tucked) .editor-status")).to_contain_text("v2",timeout=20000)
+                find(a,personal,"Shared21")
+                find(a,personal,"Private21",False)
+                print("PASS mixed writer copy then latest", "--peer-first" in sys.argv)
+                return
+            if "--shared-history" in sys.argv:
+                from galpi_panel_browser import enter,title,find
+                frame=enter(b)
+                title(b,frame)
+                b.keyboard.type("Peer17",delay=30)
+                find(b,frame,"Peer17")
+                a.bring_to_front()
+                btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
+                row=panel.locator(".file-entry").filter(has_text=name)
+                row.get_by_label(name+" 상세 정보 및 관리",exact=True).click()
+                expect(btn(row,"삭제")).to_have_count(0)
+                expect(btn(row,"이름 변경")).to_have_count(0)
+                btn(row,"버전 관리").click()
+                expect(btn(row,"새 버전 추가")).to_be_disabled()
+                btn(row,"보관").click()
+                expect(row).to_contain_text("보관")
+                b.bring_to_front()
+                find(b,frame,"Peer17")
+                btn(b,"버전 저장").click()
+                expect(b.locator(".editor-status")).to_contain_text("v2 저장됨",timeout=18000)
+                btn(b,"문서 닫기").click()
+                a.bring_to_front()
+                btn(panel,"공유 문서함").click()
+                btn(a,name+" 상세 보기").click()
+                expect(a.locator(".team-title")).to_contain_text("최신 저장본 v2")
+                if not a.locator(".team-history summary").is_visible():a.locator(".team-title").click()
+                a.locator(".team-history summary").click()
+                label=a.locator(".team-version").first
+                expect(label).to_contain_text("공동편집 저장 · 이강민")
+                stamp=label.locator("small").first.inner_text()
+                btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
+                row.get_by_label(name+" 상세 정보 및 관리",exact=True).first.click()
+                btn(row,"버전 관리").first.click()
+                meta=row.locator(".version-metadata").first
+                expect(meta).to_contain_text("공동편집 저장 · 이강민")
+                expect(meta).to_contain_text(stamp)
+                with a.expect_download() as received:
+                    btn(row,"원본 다운로드 · "+name+" v2").click()
+                with zipfile.ZipFile(received.value.path()) as z:
+                    assert z.read("Contents/section0.xml").count(b"Peer17")==1
+                print("PASS active archive, protected delete, v2 author and timestamp, peer text")
+                return
             expect(a.locator(".hub-review")).to_contain_text("이강민")
             expect(a.get_by_label("검토 요청 대상")).to_have_count(0)
             expect(a.get_by_label("의견 대상 버전")).to_have_count(0)
@@ -705,12 +788,29 @@ def run(kit, host, code, site, browser):
             expect(a.locator(".hub-line").filter(has_text="이강민").first).to_be_visible()
             a.locator(".hub-line").filter(has_text="이강민").first.click()
             a.locator(".team-history summary").click()
+            btn(a,"검토 완료").click()
+            expect(a.locator(".team-version").first).to_contain_text("검토 완료")
             btn(a,"v1 확정본 지정").click()
             expect(a.locator(".team-title")).to_contain_text("확정 v1")
             btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
             expect(panel.locator(".hub-feedback")).to_contain_text("문서 1개")
             expect(panel.locator(".file-entry").filter(has_text=name)).to_contain_text("확정본")
             a.screenshot(path=OUT/"final-hub.png")
+            file=panel.locator(".file-entry").filter(has_text=name)
+            file.get_by_label(name+" 상세 정보 및 관리",exact=True).click()
+            expect(file).to_contain_text("이동·삭제하려면")
+            btn(file,"버전 관리").click()
+            expect(file.locator(".version-metadata")).to_contain_text("검토 완료")
+            expect(file.locator(".version-metadata")).to_contain_text("김하늘")
+            a.protect_private=True
+            btn(file,"보관").click()
+            a.protect_private=False
+            assert "기존 공유 대상" in a.private_prompt
+            b.bring_to_front()
+            btn(b,"공유 문서함 새로고침").click()
+            expect(b.locator(".team-title")).to_contain_text("확정 v1")
+            a.bring_to_front()
+            print("PASS shared archive cancellation, version author and review")
             btn(panel,"최근 파일").click()
             expect(panel.locator(".hub-line").filter(has_text=name)).to_have_count(1)
             expect(panel.locator(".hub-line").filter(has_text="현장 의견 정리.txt")).to_be_visible()
@@ -723,10 +823,14 @@ def run(kit, host, code, site, browser):
             invitation.screenshot(path=OUT/"workspace-invite-first.png")
             a.keyboard.press("Escape")
             expect(invitation).not_to_be_visible()
+            expect(btn(panel,"업무공간 초대")).to_be_focused()
             assert not requests
             btn(panel,"업무공간 초대").click()
+            invitation.get_by_label("초대 권한").select_option("view")
             btn(invitation,"링크로 초대").click()
+            expect(invitation.get_by_label("링크 참여 권한")).to_have_value("view")
             a.set_viewport_size({"width":390,"height":844})
+            expect(invitation).to_contain_text("로그인한 회원 1명이 24시간")
             invitation.get_by_label("링크 참여 권한").select_option("view")
             assert invitation.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             invitation.screenshot(path=OUT/"workspace-link-mobile.png")
@@ -789,6 +893,15 @@ def run(kit, host, code, site, browser):
             panel.get_by_label("업무공간 이름",exact=True).fill("현장 의견 수렴")
             btn(panel,"만들기").click()
             expect(panel.get_by_role("heading",name="현장 의견 수렴")).to_be_visible()
+            picker.set_input_files({"name":"nested.txt","mimeType":"text/plain","buffer":b"nested"})
+            panel.get_by_label("nested.txt 상세 정보 및 관리",exact=True).click()
+            btn(panel,"삭제").click()
+            btn(panel,"휴지통").click()
+            expect(panel.locator(".hub-bin")).to_contain_text("원래 위치 · 행정AX 추진 › 현장 의견 수렴")
+            btn(panel,"복구").click()
+            btn(panel,"복구 위치 열기").click()
+            expect(panel.locator(".file-entry")).to_contain_text("nested.txt")
+            print("PASS nested restore")
             btn(side,"행정AX 추진").click()
             expect(panel.locator(".hub-children")).to_contain_text("현장 의견 수렴")
             expect(panel.locator(".file-entry")).to_have_count(4)
@@ -807,6 +920,26 @@ def run(kit, host, code, site, browser):
             btn(side,"행정AX 추진").click()
             expect(panel.locator(".file-entry")).to_have_count(4)
             expect(body).to_have_js_property("scrollTop",y)
+            panel.locator(".workspace-folder").filter(has_text="미분류").first.click()
+            row=panel.locator(".file-entry").filter(has_text="첫 자료.txt")
+            expect(row).to_be_visible()
+            row.get_by_label("첫 자료.txt 상세 정보 및 관리",exact=True).click()
+            btn(row,"이동").click()
+            move=row.get_by_label("첫 자료.txt 업무공간 이동",exact=True)
+            a.protect_private=True
+            with a.expect_event("dialog"):
+                move.select_option(label="정책 검토")
+            a.protect_private=False
+            assert "정책 검토" in a.private_prompt and "AI 검색" in a.private_prompt
+            expect(move).to_have_value("")
+            btn(side,"정책 검토").click()
+            expect(panel.locator(".file-entry").filter(has_text="첫 자료.txt")).to_have_count(0)
+            b.reload()
+            btn(b,"업무공간").click()
+            btn(b.get_by_role("dialog"),"공유 문서함").click()
+            b.locator(".team-open").filter(has_text="정책 검토").first.click()
+            expect(b.locator(".team-panel")).not_to_contain_text("첫 자료.txt")
+            print("PASS cancelled move into shared folder")
             print("HUB OK",flush=True)
         except Exception:
             a.screenshot(path=OUT/"error-a.png")
@@ -997,6 +1130,11 @@ def run(kit, host, code, site, browser):
         btn(owner, "함께 쓰기").click()
         dialog=owner.get_by_role("dialog",name="함께 쓰기",exact=True)
         expect(btn(owner,"불러오기")).to_have_attribute("aria-pressed","true")
+        btn(dialog,"닫기").focus()
+        owner.keyboard.press("Shift+Tab")
+        assert dialog.evaluate("el=>el.contains(document.activeElement)")
+        owner.keyboard.press("Tab")
+        expect(btn(dialog,"닫기")).to_be_focused()
         dialog.screenshot(path=OUT/"drop-start.png")
         zone=dialog.locator(".coauthor-drop")
         zone.drop({"files":[FIXTURE,FIXTURE]})
@@ -1008,6 +1146,14 @@ def run(kit, host, code, site, browser):
         expect(owner.get_by_placeholder("예시  1월 업무계획")).to_have_value(FIXTURE.stem)
         btn(owner,"새 문서").click()
         owner.get_by_placeholder("예시  1월 업무계획").fill("합동계획")
+        btn(owner,"불러오기").click()
+        expect(owner.get_by_placeholder("예시  1월 업무계획")).to_have_value(FIXTURE.stem)
+        btn(owner,"새 문서").click()
+        expect(owner.get_by_placeholder("예시  1월 업무계획")).to_have_value("합동계획")
+        owner.get_by_label("입장 암호 설정").check()
+        owner.get_by_label("입장 암호",exact=True).fill("      ")
+        expect(btn(owner,"초대 링크 만들기")).to_be_disabled()
+        owner.get_by_label("입장 암호 설정").uncheck()
         btn(owner, "초대 링크 만들기").click()
         dialog.screenshot(path=OUT/"guest-invite-ready.png",mask_color="#e9e7f9",mask=[dialog.get_by_label("공동작성 초대 링크")])
         expect(btn(owner,"초대 문구 복사")).to_have_count(0)
@@ -1070,7 +1216,7 @@ def run(kit, host, code, site, browser):
         owner.keyboard.press("Escape")
         expect(b.get_by_role("status")).not_to_have_text("동기화됨",timeout=10000)
         c.reload()
-        expect(c.get_by_role("alert")).to_contain_text("만료")
+        expect(c.get_by_role("alert")).to_contain_text("해제")
         d=guest(issue("test-987"),"보람","test-987")
         find(d,d.frame_locator("iframe"),"SharedText")
         owner.bring_to_front()
@@ -1124,12 +1270,11 @@ def run(kit, host, code, site, browser):
         entries=frame.locator('[role="menuitem"]:visible').evaluate_all(
             "els=>els.map(e=>[e.querySelector('.menu-row-label')?.textContent || e.innerText,e.disabled])")
         print(mode,entries)
-        native="--open" in sys.argv and kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29")
         for label in ("새 문서","다른 이름으로 저장하기…","문서 닫기"):
             assert [label,True] in entries
-        assert ["PDF로 저장…",not native] in entries
-        assert ["불러오기…",not native] in entries and ["인쇄…",not native] in entries
-        if native:
+        for label in ("PDF로 저장…", "불러오기…", "인쇄…"):
+            assert [label, False] in entries
+        if "--open" in sys.argv:
             dialog=page.get_by_role("dialog",name="불러오기",exact=True)
             frame.get_by_text("불러오기…",exact=True).click(timeout=4000)
             expect(dialog).to_be_visible()
@@ -1264,7 +1409,7 @@ def run(kit, host, code, site, browser):
                 a.bring_to_front()
                 btn(a,"버전 저장").click()
                 expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨",timeout=18000)
-                if "--ops" in sys.argv and kit_version in ("2.0.27","2.0.29"):
+                if "--ops" in sys.argv:
                     a.wait_for_timeout(36100)
                     samples=site.ops.report()["latest"]
                     frames=[r for r in samples if r[2]=="browser.live.sdk"]
@@ -1597,10 +1742,7 @@ def run(kit, host, code, site, browser):
                         b.set_viewport_size({"width":390,"height":844})
                         dialog=b.get_by_role("dialog",name="불러오기",exact=True)
                         def open_button():
-                            if kit_version in ("2.0.9","2.0.10","2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29"):
-                                b.frame_locator(".onedit-pane:not(.tucked) iframe").locator("#host-open-button").click(timeout=7000)
-                            else:
-                                btn(b,"불러오기").click()
+                            b.frame_locator(".onedit-pane:not(.tucked) iframe").locator("#host-open-button").click(timeout=7000)
                             expect(dialog).to_be_visible()
                         def local(data,name="기기원본.hwpx"):
                             with b.expect_file_chooser() as selected:
@@ -1767,15 +1909,14 @@ def run(kit, host, code, site, browser):
                 assert page.evaluate("async ()=> (await fetch('/work/ops')).status")==403
                 uid=read("/work/session")["workspace"]
                 os.environ["GALPI_OPS_ADMINS"]=uid
-                page.wait_for_timeout(36100 if kit_version in ("2.0.27","2.0.29") else 5500)
+                page.wait_for_timeout(36100)
                 assert page.goto(host+"/work/ops").status==200
                 expect(page.get_by_role("heading",name="서비스 운영 현황")).to_be_visible()
                 expect(page.get_by_text("browser.editor.resume",exact=True).first).to_be_visible()
                 page.screenshot(path=OUT/"ops.png")
                 data=read("/work/ops/data")
-                if kit_version in ("2.0.27","2.0.29"):
-                    assert any(row[2]=="browser.editor.sdk" for row in data["latest"])
-                    print("PASS personal diagnostics")
+                assert any(row[2]=="browser.editor.sdk" for row in data["latest"])
+                print("PASS personal diagnostics")
                 trace=next(row[1] for row in data["latest"] if row[2]=="browser.editor.resume")
                 page.locator('input[name="trace"]').fill(trace)
                 btn(page,"조회").click()
@@ -1816,6 +1957,126 @@ def run(kit, host, code, site, browser):
         a.screenshot(path=OUT / f"team-space-{width}.png")
     a.set_viewport_size({"width": 1340, "height": 860})
     a.locator(".team-open").click()
+    if "--accounts" in sys.argv:
+        a.context.grant_permissions(["clipboard-read","clipboard-write"],origin=host)
+        a.bring_to_front()
+        a.get_by_role("button", name="구성원", exact=False).click()
+        a.locator(".invite-link summary").click()
+        btn(a,"초대 링크 만들기").click()
+        expect(a.get_by_label("초대 링크",exact=True)).to_be_visible()
+        tab=a.context.new_page()
+        watch(tab)
+        tab.goto(host+"/")
+        btn(tab,"업무공간").click()
+        btn(tab.get_by_role("dialog"),"공유 문서함").click()
+        tab.locator(".team-open").first.click()
+        tab.get_by_role("button", name="구성원", exact=False).click()
+        tab.locator(".invite-link summary").click()
+        btn(tab,"링크 해제").click()
+        expect(a.get_by_label("초대 링크",exact=True)).to_have_count(0)
+        expect(btn(a,"링크 해제")).to_have_count(0)
+        print("PASS cross-tab revocation")
+        tab.close()
+        a.bring_to_front()
+        a.get_by_role("button", name="구성원", exact=False).click()
+        a.get_by_label("팀 파일 선택").set_input_files(dict(name="비교.txt",mimeType="text/plain",buffer=b"shared-notes"))
+        a.get_by_text("비교.txt",exact=True).click()
+        field=lambda p:p.get_by_label("검토 의견",exact=True)
+        field(a).fill("OwnerOnly39")
+        a.locator(".team-history summary").click()
+        btn(a,"v1 링크 복사").click()
+        link=a.evaluate("navigator.clipboard.readText()")
+        assert link.startswith(host+"/#team=")
+        path="/work/luna/api/teams/%s/docs/%s/%s"%tuple(link.split("#team=")[1].split("."))
+        def access(p):
+            return p.evaluate("""async path=>{
+                const {workspace}=await (await fetch('/work/session')).json();
+                return Promise.all(['text','download'].map(async key=>
+                    (await fetch(path+'/'+key,{headers:{'X-Galpi-Workspace':workspace}})).status));
+            }""",path)
+        assert access(a)==[200,200]
+        other=user("d")
+        other.goto(link)
+        assert all(code in (403,404) for code in access(other))
+        print("PASS nonmember denied both original text and download")
+        b.get_by_label("공유 문서함 새로고침").click()
+        btn(b,"수락").click()
+        b.get_by_text("비교.txt",exact=True).click()
+        expect(field(b)).to_have_value("")
+        field(b).fill("PeerOnly39")
+        for p,token in ((a,"OwnerOnly39"),(b,"PeerOnly39")):
+            p.bring_to_front()
+            btn(p,"‹ 공유 문서함").click()
+            row=p.locator(".team-open").first
+            expect(row).to_be_focused()
+            row.click()
+            p.get_by_text("비교.txt",exact=True).click()
+            expect(field(p)).to_have_value(token)
+        btn(b,"등록").click()
+        expect(b.get_by_text("PeerOnly39",exact=True)).to_be_visible()
+        btn(a,"공유 문서함 새로고침").click()
+        expect(a.get_by_text("PeerOnly39",exact=True)).to_be_visible()
+        expect(field(a)).to_have_value("OwnerOnly39")
+        print("PASS separate drafts on v1, published note shared, list focus restored")
+        field(b).fill("Unsubmitted39")
+        original=b.context.cookies()
+        for cookies in (a.context.cookies(),original):
+            b.context.clear_cookies()
+            b.context.add_cookies(cookies)
+            b.goto(host+"/",wait_until="domcontentloaded")
+            btn(b,"업무공간").click()
+            btn(b.get_by_role("dialog"),"공유 문서함").click()
+            b.locator(".team-open").first.click()
+            b.get_by_text("비교.txt",exact=True).click()
+            expect(field(b)).to_have_value("")
+            expect(b.get_by_text("PeerOnly39",exact=True)).to_be_visible()
+        print("PASS same tab account switch")
+        search_tab=b.context.new_page()
+        search_tab.goto(host+"/",wait_until="domcontentloaded")
+        btn(search_tab,"업무공간").click()
+        btn(search_tab.get_by_role("dialog"),"공유 문서함").click()
+        btn(search_tab,"바로가기 추가").click()
+        shortcut=search_tab.locator(".workspace-folder").filter(has_text="행정혁신팀")
+        expect(shortcut).to_be_visible()
+        search_tab.locator(".workspace-folder").filter(has_text="모든 파일").click()
+        if btn(search_tab,"공유 파일 검색").is_visible():btn(search_tab,"공유 파일 검색").click()
+        search_tab.get_by_role("searchbox",name="파일명 또는 본문 검색").fill("비교")
+        found=search_tab.get_by_label("공유 문서 검색 결과").locator(".doc-line")
+        expect(found.first).to_be_visible()
+        b.bring_to_front()
+        if "--remaining" in sys.argv:
+            assert c.evaluate("""async () => {
+            const {workspace}=await (await fetch('/work/session')).json();
+            return (await fetch('/work/luna/api/teams',{method:'POST',
+            headers:{'Content-Type':'application/json','X-Galpi-Workspace':workspace},
+            body:JSON.stringify({title:'남은공간'})})).ok;
+            }""")
+            btn(c,"공유 문서함 새로고침").click()
+            c.locator(".team-open").filter(has_text="남은공간").click()
+            c.get_by_role("button", name="구성원", exact=False).click()
+            c.get_by_label("이름 또는 이메일").fill("b@example.org")
+            btn(c,"공간에 초대").click()
+            expect(c.get_by_text("b@example.org",exact=True)).to_be_visible()
+            btn(b,"‹ 공유 문서함").click()
+            btn(b,"공유 문서함 새로고침").click()
+            btn(b,"수락").click()
+            btn(b,"‹ 공유 문서함").click()
+            b.locator(".team-open").filter(has_text="행정혁신팀").click()
+            b.get_by_text("비교.txt",exact=True).click()
+            expect(field(b)).to_be_visible()
+        a.get_by_role("button",name="구성원",exact=False).click()
+        btn(a.locator(".team-member").filter(has_text="이강민"),"내보내기").click()
+        expect(b.locator(".team-title")).to_have_count(0,timeout=14000)
+        assert all(code in (403,404) for code in access(b))
+        expect(btn(b,"공유받음")).to_have_attribute("aria-pressed","true")
+        expect(b.locator(".team-open").filter(has_text="남은공간") if "--remaining" in sys.argv else btn(b,"공유받음")).to_be_focused()
+        print("PASS revocation removes preview and blocks both reads, focus restored")
+        search_tab.bring_to_front()
+        expect(search_tab.get_by_label("공유 문서 검색 결과")).to_contain_text("문서 0개")
+        expect(found).to_have_count(0)
+        expect(shortcut).to_have_count(0)
+        print("PASS revoked shortcut and search removed on return")
+        return
     if "--joint" in sys.argv:
         from galpi_documents_browser import joint
 
@@ -2053,6 +2314,39 @@ def run(kit, host, code, site, browser):
             print("review before history",i)
         a.locator(".team-history summary").click()
         expect(btn(a,"v1 새 버전으로 복원")).to_be_visible()
+        btn(a,"v1 확정본 지정").click()
+        with a.expect_download() as before:
+            btn(a,"확정본 v1 받기").click()
+        with a.expect_download() as after:
+            btn(a,"검토.txt 저장본 다운로드").click()
+        assert before.value.path().read_text()=="검토 1"
+        assert after.value.path().read_text()=="검토 10"
+        print("PASS v1 and v10 separate download contents")
+        if "--search-counts" in sys.argv:
+            a.locator(".workspace-folder").filter(has_text="모든 파일").click()
+            if btn(a,"공유 파일 검색").is_visible():btn(a,"공유 파일 검색").click()
+            a.get_by_role("searchbox",name="파일명 또는 본문 검색").fill("검토")
+            check=a.get_by_label("최신 버전만")
+            check.uncheck()
+            hits=a.get_by_label("공유 문서 검색 결과")
+            expect(hits).to_contain_text("문서 1개 · 판본 2개")
+            expect(hits.locator(".doc-line")).to_have_count(2)
+            check.check()
+            expect(hits).to_contain_text("문서 1개 · 판본 1개")
+            expect(hits.locator(".doc-line")).to_have_count(1)
+            print("PASS shared counts")
+            hits.locator(".doc-line").first.press("Enter")
+            back=btn(a,"‹ 검색 결과로")
+            expect(back).to_be_focused()
+            expect(a.locator(".team-title")).to_contain_text("검토.txt")
+            back.press("Enter")
+            expect(hits.locator(".doc-line").first).to_be_focused()
+            search=a.get_by_role("searchbox",name="파일명 또는 본문 검색")
+            search.press("Escape")
+            expect(search).to_be_focused()
+            expect(search).to_have_value("")
+            print("PASS shared search round trip")
+            return
         btn(a,"v10 확정본 지정").click()
         expect(btn(a,"v10 확정 해제")).to_be_visible()
         btn(a,"v1 새 버전으로 복원").click()
@@ -2107,6 +2401,63 @@ def run(kit, host, code, site, browser):
     btn(b, "수락").click()
     expect(b.locator(".team-badge")).to_have_count(0)
     expect(btn(b, "공동편집")).to_be_visible()
+    if "--manage-live" in sys.argv:
+        from galpi_panel_browser import enter,title,find
+        a.locator(".team-title").click()
+        expect(btn(a,"새 버전 올리기")).to_be_visible()
+        frame=enter(b)
+        title(b,frame)
+        if "--leave-pending" in sys.argv:
+            frame.locator("body").evaluate("""()=>{
+              const send=WebSocket.prototype.send, held=[];
+              WebSocket.prototype.send=function(data){held.push([this,data]);};
+              window.flushPending=()=>{WebSocket.prototype.send=send;held.forEach(([s,d])=>send.call(s,d));};
+            }""")
+        b.keyboard.type("EDIT38",delay=30)
+        find(b,frame,"EDIT38")
+        if "--leave-pending" in sys.argv:
+            peer=b.context.new_page()
+            peer.goto(host+"/",wait_until="domcontentloaded")
+            btn(peer,"업무공간").click()
+            btn(peer.get_by_role("dialog"),"공유 문서함").click()
+            if not btn(peer,"공유공간 메뉴").is_visible():
+                peer.locator(".team-open").first.click()
+            btn(peer,"공유공간 메뉴").click()
+            btn(peer,"공유공간 나가기").click()
+            warning=peer.get_by_role("dialog",name="공유공간 나가기")
+            expect(warning).to_contain_text("같은 브라우저에 미반영 입력")
+            expect(btn(warning,"공유공간 나가기")).to_be_disabled()
+            b.bring_to_front()
+            frame.locator("body").evaluate("()=>window.flushPending()")
+            peer.bring_to_front()
+            expect(btn(warning,"공유공간 나가기")).to_be_enabled(timeout=10000)
+            btn(warning,"취소").click()
+            peer.close()
+            print("PASS cross-tab leave pending and resume")
+        btn(a,"공유 문서함 새로고침").click()
+        expect(a.get_by_text("공동편집 중에는 새 버전 업로드",exact=False)).to_be_visible()
+        expect(a.get_by_label("새 버전 파일")).to_have_count(0)
+        expect(a.locator(".team-title")).to_contain_text("최신 저장본 v1")
+        find(b,frame,"EDIT38")
+        print("PASS live version replacement rejected, v1 and pending work preserved")
+        b.bring_to_front()
+        btn(b,"버전 저장").click()
+        expect(b.locator(".editor-status")).to_contain_text("v2 저장됨",timeout=16000)
+        btn(b,"문서 닫기").click()
+        btn(b,"공유공간 메뉴").click()
+        btn(b,"공유공간 나가기").click()
+        leave=b.get_by_role("dialog",name="공유공간 나가기")
+        expect(leave).to_contain_text("다른 창의 전송 상태")
+        expect(leave).to_contain_text("마지막 저장본 v2")
+        btn(leave,"취소").click()
+        btn(a,"공유 문서함 새로고침").click()
+        expect(a.locator(".team-title")).to_contain_text("최신 저장본 v2")
+        with a.expect_download() as received:
+            btn(a,"공동작성.hwpx 저장본 다운로드").click()
+        with zipfile.ZipFile(received.value.path()) as z:
+            assert z.read("Contents/section0.xml").count(b"EDIT38")==1
+        print("PASS leave warning and peer v2 download")
+        return
     c.get_by_label("공유 문서함 새로고침").click()
     btn(c, "수락").click()
     c.get_by_text("공동작성.hwpx", exact=True).click()
@@ -2116,137 +2467,9 @@ def run(kit, host, code, site, browser):
     c.screenshot(path=OUT / "review-mobile.png")
     print("read-only review")
 
-    if KIT.is_dir():
-        from galpi_panel_browser import verify
+    from galpi_panel_browser import verify
 
-        return verify(a, b, c, site, OUT)
-
-    def enter(p, again=False):
-        with p.context.expect_page() as pop:
-            btn(p, "공동편집").click()
-        page = pop.value
-        page.wait_for_url("**/link/?room=**", timeout=30000)
-        print(
-            "popup",
-            urlsplit(page.url).path,
-            page.locator("body").inner_text()[-165:],
-            p.locator(".team-panel").inner_text()[:130],
-        )
-        page.locator("#co-join").click(timeout=26000)
-        page.locator("#co-bar[data-mode=live]").wait_for(timeout=26000)
-        page.wait_for_timeout(1600)
-        print("state", page.locator("#co-bar").inner_text()[:190])
-        page.screenshot(path=OUT / ("edit" + str(again) + ".png"))
-        return page
-
-    with a.expect_request(
-        lambda req: "/live?" in req.url and "action=join" in req.url
-    ) as opening:
-        p = enter(a)
-    # A stale tab cannot end this room, even with an administrator session.
-    opening_request = opening.value
-    bad = opening_request.url.replace("action=join", "action=end")
-    response = a.evaluate(
-        """async ([url,w])=> (await fetch(url, {method:'POST',
-      headers:{'X-Galpi-Workspace':w}})).status""",
-        [bad, opening_request.headers["x-galpi-workspace"]],
-    )
-    assert response == 409
-    print("stale end rejected")
-    q = enter(b, True)
-    print("team sessions connected")
-    for page, t in [(p, "Alpha"), (q, "Beta")]:
-        page.locator("#pages .page").first.click(position={"x": 134, "y": 130})
-        page.keyboard.press("Home" if t == "Alpha" else "End")
-    for page, t in [(p, "Alpha"), (q, "Beta")]:
-        page.keyboard.insert_text(t)
-    for page in (p, q):
-        expect(page.locator("#co-bar")).to_contain_text("버전 2", timeout=15000)
-        print("edit", page.locator("#co-bar").inner_text()[:160])
-    p.screenshot(path=OUT / "together.png")
-    a.screenshot(path=OUT / "library.png")
-    btn(a, "버전 저장").click()
-    a.wait_for_timeout(900)
-    print("save", a.locator(".team-panel").inner_text()[:225])
-    expect(a.get_by_text("저장본 v2", exact=False)).to_be_visible()
-    btn(a, "버전 저장").click()
-    expect(a.get_by_text("이미 저장된 버전입니다.")).to_be_visible()
-
-    def download(ver):
-        with a.expect_download() as dl:
-            btn(a, "공동작성.hwpx 저장본 다운로드").click()
-        f = OUT / ("team-v%d.hwpx" % ver)
-        dl.value.save_as(str(f))
-        with zipfile.ZipFile(f) as z:
-            assert z.testzip() is None
-            raw = z.read("Contents/section0.xml").decode()
-            print("snapshot", ver, "Alpha" in raw, "Beta" in raw)
-            return raw
-
-    raw = downloaded_second = download(2)
-    assert "Alpha" in raw and "Beta" in raw
-    # The reviewer's signed-in browser cannot use a copied editing address.
-    copied = c.context.new_page()
-    assert copied.goto(q.url).status == 403
-    copied.close()
-    q.close()
-    b.get_by_label("공유 문서함 새로고침").click()
-    expect(b.get_by_text("저장본 v2", exact=False)).to_be_visible()
-    q = enter(b, True)
-    q.locator("#pages .page").first.click(position={"x": 134, "y": 130})
-    q.keyboard.press("Control+z")
-    q.wait_for_timeout(800)
-    btn(a, "버전 저장").click()
-    expect(a.get_by_text("저장본 v3", exact=False)).to_be_visible()
-    raw = download(3)
-    assert "Alpha" in raw and "Beta" not in raw
-    a.get_by_role("button", name="구성원", exact=False).click()
-    a.get_by_label("이강민 권한").select_option("view")
-    q.wait_for_timeout(1800)
-    print("revoked", q.locator("#co-bar").inner_text()[:150])
-    assert q.reload().status == 403
-    btn(a, "문서 관리").click()
-    btn(a, "저장하고 모두의 편집 종료").click()
-    expect(btn(a, "버전 저장")).to_have_count(0)
-    a.get_by_text("공동작성.hwpx", exact=True).click()
-    expect(a.get_by_text("추진일정을 확인해 주세요.", exact=True)).to_be_visible()
-    history = a.locator(".team-history")
-    expect(history.locator("summary")).to_be_visible()
-    if not history.evaluate("el => el.open"):
-        history.locator("summary").click()
-    btn(a, "v2 확정본 지정").click()
-    expect(a.get_by_text("저장본 v3 · 확정 v2", exact=False)).to_be_visible()
-    a.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)
-    a.bring_to_front()
-    btn(a, "v2 링크 복사").click()
-    expect(a.get_by_text("v2 링크를 복사했습니다.", exact=False)).to_be_visible()
-    link = a.evaluate("navigator.clipboard.readText()")
-    assert link.startswith(host + "/#team=")
-    target = c.context.new_page()
-    target.goto(link, wait_until="domcontentloaded")
-    expect(target.get_by_text("v2 저장본 · 추출 본문")).to_be_visible(timeout=20000)
-    expect(target.locator(".team-text")).to_contain_text("Beta")
-    assert not btn(target, "공동편집").count()
-    with target.expect_download() as dl:
-        btn(target, "v2 다운로드").click()
-    assert dl.value.path().read_bytes() == (OUT / "team-v2.hwpx").read_bytes()
-    target.screenshot(path=OUT / "shared-version.png")
-    target.close()
-    print("recipient opened v2 while latest was v3")
-    btn(a, "v2 새 버전으로 복원").click()
-    expect(a.get_by_text("저장본 v4 · 확정 v2", exact=False)).to_be_visible()
-    assert download(4) == downloaded_second
-    assert (OUT / "team-v4.hwpx").read_bytes() == (OUT / "team-v2.hwpx").read_bytes()
-    a.screenshot(path=OUT / "history.png")
-    p.close()
-    p = enter(a)
-    expect(p.locator("#co-bar[data-mode=live]")).to_be_visible()
-    btn(a, "문서 관리").click()
-    btn(a, "저장하고 모두의 편집 종료").click()
-    expect(btn(a, "버전 저장")).to_have_count(0)
-    expect(a.get_by_text("저장본 v4 · 확정 v2", exact=False)).to_be_visible()
-    print("restored bytes and reopened")
-    print("PASS")
+    return verify(a, b, c, site, OUT)
 
 
 with (

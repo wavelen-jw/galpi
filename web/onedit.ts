@@ -891,7 +891,7 @@ export class Editor {
       const place=entry ? (entry.cell ? "표 "+(entry.cellLocation?entry.cellLocation.table+" · ":"")+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
         : [read.context?.before.slice(-28),read.context?.after.slice(0,28)].filter(Boolean).join(" … ");
       this.forgetCancelled();
-      this.pin = { read, snapshot: snap, memo:memo?.entry.text, memoBatch:memo?.batch, mode:memo?.batch?"ask":memo?"edit":old?.mode ?? this.staleMode ?? "edit", place };
+      this.pin = { read, snapshot: snap, memo:memo?.entry.text, memoBatch:memo?.batch, mode:memo?.batch?"ask":memo?"edit":old?.mode ?? this.staleMode ?? "ask", place };
       this.staleMode=undefined;
       this.window = undefined;
     } catch (err) {
@@ -1439,7 +1439,7 @@ export class Editor {
       const detail = (await response.json().catch(() => null))?.detail;
       const rejected =
         ([409,422].includes(response.status)&&detail==="editor_destination") ||
-        (response.status === 409 && (detail === "editor_live_conflict" || detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed" || detail === "editor_name_exists")) ||
+        (response.status === 409 && (detail === "editor_private_recovery" || detail === "editor_live_conflict" || detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed" || detail === "editor_name_exists")) ||
         (response.status === 413 && detail === "editor_size") ||
         (response.status === 422 && (detail === "editor_export" || detail === "editor_filename")) ||
         (response.status === 503 && detail === "editor_index_failed");

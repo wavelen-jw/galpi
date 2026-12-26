@@ -1,3 +1,5 @@
+import {accessChanged} from "./accessChange";
+import {announceLiveTab,listenForLeave} from "./liveTab";
 import {traceId,measureOps,diagnostics} from "./operations";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,memoPayload,memoOptions,selectMemo,supportsMemos,type MemoChoice} from "./onedit";
@@ -121,7 +123,7 @@ export class SharedEditor {
   review?:Change;
   unknown?:{pin:Pin;review:Change};
   constructor(readonly target:PanelTarget,private access:TeamClient,private redraw:()=>void){
-    this.access={...access,headers:{...access.headers,"X-Galpi-Trace":traceId()}};
+    this.access={...access,onExpired:()=>this.expire(),headers:{...access.headers,"X-Galpi-Trace":traceId()}};
     this.reviewMemos=!!target.reviewMemos;
     this.path="/"+target.team+"/docs/"+target.doc.id;
     this.version=target.doc.head;
@@ -158,7 +160,33 @@ export class SharedEditor {
        current?.id!==doc.id||current.generation!==this.admission?.generation)return;
     return new SharedEditor({...data.panel,team,doc:current,downgraded:true},this.access,this.redraw);
   }
-  get ready(){return !this.composing && !this.closing && this.live?.status==="online" && !this.live.pending;}
+  expired=false;
+  private canStop=false;
+  private stopping=false;
+  stopNotice="";
+  private async suspend(){
+    const client=this.client as (OneditHostClient & {suspendLive?:(reason:"auth-expired")=>Promise<{
+      queued:number;awaitingAck:number;parked:number;backup:string;reviewRequired:boolean;composing:boolean;
+    }>})|undefined;
+    if(!this.canStop||!client?.suspendLive||this.stopping)return;
+    this.stopping=true;
+    this.stopNotice="전송 중지 확인 중";
+    try{
+      const r=await client.suspendLive("auth-expired");
+      this.stopNotice="전송 중지 · 대기 "+r.queued+" · 응답 미확정 "+r.awaitingAck+" · 별도 보관 "+r.parked+
+        (r.composing?" · 조합 중":"")+(r.reviewRequired?" · 검토 필요":"")+
+        (r.backup==="saved"?" · 이 기기에 임시 보관됨":r.backup==="empty"?" · 백업 대상 없음":" · 백업 미확인, 창을 유지하세요");
+    }catch{this.stopNotice="전송 중지와 백업을 확인하지 못했습니다. 창을 유지하세요.";}
+    finally{this.redraw();}
+  }
+  expire(){
+    if(this.closing||this.expired)return;
+    this.expired=true;
+    void this.suspend();
+    accessChanged();
+    this.redraw();
+  }
+  get ready(){return !this.expired&&!this.composing && !this.closing && this.live?.status==="online" && !this.live.pending;}
   get deadline(){
     return this.pin && Math.min(this.pin.snapshot.expiresAt,this.review?.proposal.expiresAt??Infinity);
   }
@@ -189,6 +217,8 @@ export class SharedEditor {
       this.error="공동 작업본이 바뀌었습니다. 창을 닫고 다시 열어 주세요.";
       this.client?.close();
     }else{
+      if(v.status==="revoked"&&this.live?.status!=="revoked")
+        accessChanged();
       if(v.status==="online" && this.stage==="동기화 연결 중")this.advance("동기화됨");
       if(state.hasSelection||v.pending||v.revision!==this.live?.revision||v.status!=="online")this.selectionHint=false;
       if(v.head!==this.live?.head||v.status!=="online")this.notice="";
@@ -266,6 +296,8 @@ export class SharedEditor {
       const caps:Capabilities=await client.request("getCapabilities",{});
       if(!caps.notes.includes("live-embed-v1")||!caps.notes.includes("live-"+info.role+"-v1")||
          !caps.methods.includes("getState"))throw Error("이 편집기는 공동 작업을 지원하지 않습니다.");
+      this.canStop=(caps.notes as readonly string[]).includes("suspend-live-v1");
+      if(this.expired){void this.suspend();return;}
       this.endMetrics=diagnostics(client,caps.notes,this.access.headers);
       this.memoEnabled=supportsMemos(caps);
       this.hostOpen=!!this.target.hostOpen&&caps.notes.includes("host-open-request-v1");
@@ -451,6 +483,7 @@ export class SharedEditor {
     const client=this.client;
     if(!this.canEdit||!client||!this.ready||this.unknown||this.previousOperation)return;
     await this.job(async()=>{
+      const prior=this.pin?.mode;
       if(this.pin)await this.clear();
       const selected=memo?await selectMemo(client,memo):undefined;
       const state=await client.request("getState",{});
@@ -465,7 +498,7 @@ export class SharedEditor {
         if(memo&&(selected!==snapshot.selectionRevision||read.text!==memo.entry.quote||!same(snapshot.binding,memo.binding)||head!==this.live?.head))
           throw Error(staleMessage);
         checkText(read.text,this.rich);
-        this.pin={mode:memo?.batch?"ask":"edit",memoBatch:memo?.batch,snapshot,read,memo:memo?.entry.text};this.head=head;
+        this.pin={mode:memo?.batch?"ask":memo?"edit":prior??"ask",memoBatch:memo?.batch,snapshot,read,memo:memo?.entry.text};this.head=head;
         focus(!!memo,!!memo?.batch);
       }catch(e){
         await client.request("releaseSnapshot",{snapshotId:snapshot.snapshotId},{binding:snapshot.binding}).catch(()=>{});
@@ -626,19 +659,44 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
   editor:SharedEditor;openFile?:()=>void;sharing:React.ReactNode;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:(memo?:boolean,batch?:boolean)=>void;leave:()=>void;retry:()=>void;
 }){
   const [attempt,setAttempt]=useState(0);
+  const expired=e.expired;
+  useLayoutEffect(()=>{
+    if(!expired&&!e.closing&&e.live?.status==="online")
+      return announceLiveTab(e.account,e.target.doc.id);
+  },[e,expired,e.closing,e.live?.status]);
+  useLayoutEffect(()=>listenForLeave(e.account,e.target.team,()=>e.backupNeeded||e.pending||!!e.unknown),[e]);
+  const pending=e.pending;
+  const disconnected=e.live?.status==="reconnecting"||e.live?.status==="error";
+  useLayoutEffect(()=>{
+    if(!e.account||expired)return;
+    const controller=new AbortController();
+    const check=async()=>{
+      try{
+        const r=await fetch("/work/session",{cache:"no-store",signal:controller.signal});
+        if(r.status===401||(r.ok&&(await r.json()).workspace!==e.account))e.expire();
+      }catch{/* Connectivity alone is not evidence of logout. */}
+    };
+    if(disconnected)void check();
+    const timer=setInterval(()=>{if(pending||!document.hidden)void check();},pending?5000:60000);
+    const visibleAgain=()=>{if(!document.hidden)void check();};
+    document.addEventListener("visibilitychange",visibleAgain);
+    window.addEventListener("online",check);
+    window.addEventListener("focus",check);
+    return ()=>{document.removeEventListener("visibilitychange",visibleAgain);clearInterval(timer);controller.abort();window.removeEventListener("online",check);window.removeEventListener("focus",check);};
+  },[e,expired,disconnected,pending]);
   const status=e.live?labels[e.live.status]:e.stage;
   const others=e.live?.peers.map(p=>p.name).join(", ");
-  const text=e.checkingExit?"동기화 확인 중":
+  const text=expired?"로그인이 만료되었거나 계정이 변경됐습니다. "+(e.stopNotice||"미반영 입력을 백업하고 원래 계정으로 다시 접속하세요.") :e.checkingExit?"동기화 확인 중":
     e.ended&&e.backupNeeded?status+" · "+e.syncMessage:
     e.leaveBlocked?"아직 공유되지 않은 입력이 있습니다. 필요한 내용을 복사해 두고 동기화 후 닫으세요.":
     e.error||e.ended&&status||(e.syncMessage?e.syncMessage:e.notice?status+" · "+e.notice:status);
-  const locked=e.busy||busy||e.checkingExit;
+  const locked=expired||e.busy||busy||e.checkingExit;
   const frame=useRef<HTMLIFrameElement>(null);
   const saveDisabled=locked||!e.ready||!!e.unknown||!!e.previousOperation;
   const save=()=>void e.save();
   useHostSave(frame,e.target.origin,e.sessionId,
     visible && e.target.extended && e.canSave && !saveDisabled ? save : undefined,visible&&e.hostOpen&&!locked&&e.ready ? openFile : undefined);
-  const online=visible && e.target.extended && e.live?.status==="online";
+  const online=!expired && visible && e.target.extended && e.live?.status==="online";
   const together=(e.live?.peers.length??0)>1;
   useLayoutEffect(()=>{
     if(!online)return;
@@ -690,7 +748,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {visible&&!e.ended&&e.memoClient&&!e.pin&&!e.previousOperation&&!e.unknown&&
           (e.batch?<BatchDialog batch={e.batch} disabled={locked||!e.ready} check={i=>void e.reviewMemo(i)}
             finish={()=>{e.batch=undefined;e.refresh();}}/>:<MemoPicker initial={e.reviewMemos&&e.ready} openedOnce={()=>{e.reviewMemos=false;}} client={e.memoClient} disabled={locked||!e.ready} pick={m=>void e.capture(focus,m)}/>)}
-        <EditorStatus alert={!!e.error} urgent={!!(e.selectionHint||e.leaveBlocked||e.unknown||e.previousOperation||e.backupNeeded||e.ended)}>
+        <EditorStatus alert={expired||!!e.error} urgent={!!(expired||e.selectionHint||e.leaveBlocked||e.unknown||e.previousOperation||e.backupNeeded||e.ended)}>
           {e.live?.role==="viewer"?(e.target.downgraded?"읽기 전용으로 변경되었습니다 · ":"읽기 전용 · "):""}{text}{e.error && <small> · 작업번호 {e.trace}</small>}
           {!e.error && e.versionStatus && <> · <span className="live-version">{e.versionStatus}</span>
             <span className="live-short" aria-hidden="true">v{e.savedVersion}</span></>}
@@ -699,13 +757,13 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         </EditorStatus>
         {!e.ended&&!e.hostOpen&&openFile&&<button className="icon-btn" title="불러오기" aria-label="불러오기" disabled={locked||!e.ready}
           onClick={openFile}><Icon name="folder" size={16}/></button>}
-        {sharing}
+        {!expired&&sharing}
         {!e.ended&&e.canSave&&<div className="doc-save-group">
           <button className="primary" aria-label="버전 저장" title="공동 작업본을 새 버전으로 저장" disabled={saveDisabled} onClick={save}>저장</button>
         </div>}
         {controls}
       </div>
-      <div className="frame-stage" inert={e.checkingExit||e.retiring} style={e.retiring?{visibility:"hidden"}:undefined}>
+      <div className="frame-stage" inert={e.checkingExit||e.retiring||expired} style={e.retiring||expired?{visibility:"hidden"}:undefined}>
         {!e.closing&&(!e.ended||e.backupNeeded)&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox={"allow-scripts allow-same-origin"+(e.target.liveSync?" allow-downloads":"")+(e.printAllowed?" allow-modals":"")}
           referrerPolicy="no-referrer" allow="clipboard-read 'none'; clipboard-write 'none'"
           ref={frame}/>}

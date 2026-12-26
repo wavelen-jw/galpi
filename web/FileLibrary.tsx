@@ -50,7 +50,7 @@ export function fileStatus(doc: Doc) {
 
 export type LibraryFilters={query:string;latest:boolean;space?:WorkspaceSelection};
 type WorkspaceDraft=import("./onedit").DeskItem & {chat:string;workspace:string};
-type BinItem={id:string;name:string;folder?:Space;count:number;expires:number};
+type BinItem={space:string;originalPath?:string[];id:string;name:string;folder?:Space;count:number;expires:number};
 type AlertItem={id:string;team:string;doc:string;name:string;source:string;actor:string;number:number;created:number;kind:string;unread:boolean};
 type Summary={reviews:{team:string;doc:string;source:string;name:string;notes:number;reviewing:boolean}[];documents:Doc[];pins:string[];manual:string[];chats:{id:string;title:string;updated:number}[];
   decisions:{id:string;source:string;body:string;updated:number}[]};
@@ -141,6 +141,7 @@ export function FileLibrary(p: Props) {
   },[p.teams,p.picking,!!team,alerts]);
   const unread=events.filter(e=>e.unread).length+p.invitations.count;
   const [bin,showBin]=useState(false);
+  const [restoredLocation,showLocation]=useState<string>();
   const [binItems,listBin]=useState<BinItem[]>();
   const [order,sort]=useState("latest");
   const [kind,filter]=useState("all");
@@ -158,17 +159,32 @@ export function FileLibrary(p: Props) {
   useEffect(()=>{
     if(!p.teams)return;
     let active=true;
-    const load=()=>request(p.teams!,"/shortcuts").then(rows=>{if(active)setPins(rows);}).catch(()=>{if(active)setPins([]);});
+    let seq=0;
+    const load=()=>{
+      const id=++seq;
+      void request(p.teams!,"/shortcuts").then(rows=>{if(active&&id===seq)setPins(rows);})
+        .catch(()=>{if(active&&id===seq)setPins([]);});
+    };
+    const changed=(ev:StorageEvent)=>{if(ev.key==="galpi-access-change")load();};
+    const poll=setInterval(()=>{if(!document.hidden&&pins.length)load();},30000);
+    window.addEventListener("storage",changed);
+    window.addEventListener("galpi-access-change",load);
     void load();
     window.addEventListener("focus",load);
-    return ()=>{active=false;window.removeEventListener("focus",load);};
-  },[p.teams,pinRevision,!!team]);
+    return ()=>{active=false;clearInterval(poll);window.removeEventListener("storage",changed);window.removeEventListener("galpi-access-change",load);window.removeEventListener("focus",load);};
+  },[p.teams,pinRevision,!!team,!!pins.length]);
   const [foldersOpen,showFolders]=useState(false);
+  const searchField=useRef<HTMLInputElement>(null);
+  const [origin,setOrigin]=useState<{source:string;offset:number}>();
+  function clearSearch(){
+    setOrigin(undefined);setQuery("");showSearch(true);searchField.current?.focus();
+  }
   function personal(name:WorkspaceSelection,latestFiles=false){
-    if(team)p.switchLibrary(false);
+    setOrigin(undefined);if(team)p.switchLibrary(false);
     showFolders(false);expandOverview("");showSearch(false);showFilters(false);showAlerts(false);showBin(false);filter("all");sort("latest");setError("");setNotice("");setRecent(latestFiles);setSelectedSpace(name);setEditing(undefined);setQuery("");
   }
   function inbox(id?:string){
+    setOrigin(undefined);
     showFolders(false);showAlerts(false);showBin(false);resetView(n=>n+1);setEditing(undefined);
     p.switchLibrary(true,id?{team:id,doc:"",source:""}:undefined);
   }
@@ -182,10 +198,11 @@ export function FileLibrary(p: Props) {
   const [parent,setParent]=useState<Space>();
   const [collapsed,fold]=useState(new Set<string>());
   const [inviting,setInviting]=useState<{name:string;source?:string;workspace?:string}>();
+  const [inviteRole,setInviteRole]=useState("edit");
   const [byLink,chooseLink]=useState(false);
   const [issuing,setIssuing]=useState(false);
   function openInvitation(target:NonNullable<typeof inviting>){
-    setError("");chooseLink(false);setInviting(target);
+    setError("");chooseLink(false);setInviteRole("edit");setInviting(target);
   }
   const [title,setTitle] = useState("");
   const [busy,setBusy] = useState(false);
@@ -256,7 +273,7 @@ export function FileLibrary(p: Props) {
     finally {operation.current=false;setBusy(false);}
   }
   function editWorkspace(kind:"create"|"rename", space?:Space) {
-    if(team)p.switchLibrary(false);
+    setOrigin(undefined);if(team)p.switchLibrary(false);
     showAlerts(false);showBin(false);showFilters(false);filter("all");setRecent(false);
     setParent(kind==="create"?space:undefined);
     if(kind==="create" && space)fold(old=>{
@@ -291,7 +308,7 @@ export function FileLibrary(p: Props) {
     void perform(async()=>{
       const grouped=(doc.editions??0)>1 || doc.newest && docs.some(d=>d.newest===doc.newest && d.id!==doc.id);
       if(doc.sharedTeam){setError("공유 관리에서 공유를 종료한 후 이동하세요.");return;}
-      if(spaces?.some(s=>s.name===to&&s.shared)&&!confirm("옮기는 파일의 최신본과 이후 버전을 업무공간 구성원에게 공유할까요?"))return;
+      if(spaces?.some(s=>s.name===to&&s.shared)&&!confirm(workspaceTitle(spaces,to)+" 구성원에게 최신본과 이후 버전을 공유할까요? 현재 파일의 AI 검색은 "+(doc.approved?"허용":"제한")+" 상태이며 공유 후 참여자 검색은 별도 권한을 따릅니다."))return;
       if(grouped && !confirm("이 문서의 모든 버전을 함께 이동할까요?"))return;
       await p.manage("/files/"+doc.id+"/workspace","PUT",{workspace:to,previous:fileWorkspace(doc),
         historyToken:fileWorkspace(doc)===null?undefined:doc.historyToken});
@@ -541,7 +558,7 @@ export function FileLibrary(p: Props) {
       {pins.map(pin=><button className="workspace-folder" key={pin.id} onClick={()=>inbox(pin.id)}><Icon name="people" size={17}/><span>{pin.title}</span><small>바로가기</small></button>)}
 
     </>}</nav>}
-    {team&&p.teams?<Teams key={view} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
+    {team&&p.teams?<Teams backToSearch={origin?()=>p.switchLibrary(false):undefined} key={view+":"+(p.link?.source??"")} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
     alerts&&p.teams?<div className="workspace-files">
       <h3>알림함</h3>
       {!!p.invitations.count&&<button className="hub-line" onClick={()=>inbox()}><Icon name="people"/>받은 초대 {p.invitations.count}건 확인</button>}
@@ -559,13 +576,15 @@ export function FileLibrary(p: Props) {
       <h3>휴지통</h3>
       {error&&<p role="alert">{error}</p>}
       {notice&&<p role="status">{notice}</p>}
+      {notice&&restoredLocation!==undefined&&<button className="team-link" onClick={()=>personal(restoredLocation)}>복구 위치 열기</button>}
       {binItems?.length===0&&<p>휴지통이 비어 있습니다.</p>}
       {binItems?.map(item=><div key={item.id} className="hub-line">
         <Icon name={item.folder?"folder":"file"}/><span>{item.name}
+        <small>원래 위치 · {item.originalPath?.join(" › ")||workspaceTitle(spaces,item.space)}</small>
         <small>{item.folder?"판본 "+item.count+"개 · ":""}{new Date(item.expires*1000).toLocaleDateString("ko-KR")} 삭제 예정</small></span>
         <button className="secondary" disabled={blocked} onClick={()=>void perform(async()=>{
           await p.manage("/workspace-bin/"+item.id+"/restore","POST",{});
-          setNotice(item.name+" 복구 완료");
+          showLocation(item.space);setNotice(item.name+" 복구 완료");
         })}>복구</button></div>)}
     </div>:
     recent&&p.historyFiles&&!p.picking?<div className="workspace-files">
@@ -640,7 +659,7 @@ export function FileLibrary(p: Props) {
           {empty&&scope!==null&&<><Icon name="folder" size={home?18:38}/><strong>{home?"관련 파일":p.picking?"대화에 첨부할 파일을 올리세요":"파일을 올려 AI와 대화하세요"}</strong>
             {!home&&<span>{scope===undefined||scope===""?"파일을 끌어 놓거나 선택하세요. 미분류에 저장됩니다.": "파일을 끌어 놓거나 선택하세요."}</span>}</>}
           {!empty && paged && <div className="file-finder"><Icon name="search" size={18}/>
-            <input type="search" autoFocus={searchAll} aria-label="파일명 또는 본문 검색" placeholder="파일명 또는 본문 검색"
+            <input type="search" ref={searchField} onKeyDown={e=>{if(e.key==="Escape"&&query){e.stopPropagation();e.preventDefault();clearSearch();}}} autoFocus={searchAll} aria-label="파일명 또는 본문 검색" placeholder="저장된 파일명 또는 본문 검색"
               maxLength={256} value={query} onChange={e=>setQuery(e.currentTarget.value)}/>
           </div>}
           <input type="file" aria-label="업무공간 파일 첨부" ref={filePicker} hidden multiple disabled={!canUpload||scope===null} onChange={e=>{
@@ -663,7 +682,7 @@ export function FileLibrary(p: Props) {
         </div>}
       </div>
       {p.teams && paged && term && scope===undefined && <SharedHits key={JSON.stringify([term,latest])}
-        clear={()=>setQuery("")} personal={loading||failed?undefined:visible.length+(page.more?"+":"")} client={p.teams} term={term} latest={latest} open={target=>p.switchLibrary(true,target)}/>}
+        origin={origin} restored={()=>setOrigin(undefined)} clear={clearSearch} personal={loading||failed?undefined:visible.length+(page.more?"+":"")} client={p.teams} term={term} latest={latest} open={(target,offset)=>{setOrigin({source:target.source,offset});p.switchLibrary(true,target);}}/>}
       {!!progress.length && <p role="status">파일 등록 중 · {progress.filter(i=>i.id||i.error).length}/{progress.length}</p>}
       {failures && <div role="alert" className="workspace-feedback">
         {failures.items.map((item,i)=><p key={i}>{item.file.name} · {item.error}</p>)}
@@ -674,16 +693,17 @@ export function FileLibrary(p: Props) {
           <><strong>조건에 맞는 파일이 없습니다</strong><button className="secondary" onClick={()=>filter("all")}>필터 해제</button></>}</div>}
       {failed && <p role="alert">검색에 실패했습니다. 검색어와 최신 버전 필터는 유지합니다. <button onClick={()=>page.next()}>다시 검색</button></p>}
       {!!term && !(p.teams&&paged&&scope===undefined) && !failed && !loading && !scoped.length && <div className="files-empty"><Icon name="search" size={32}/>
-        <strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={()=>{setQuery("");}}>현재 공간에서 검색어 지우기</button></div>}
+        <strong>일치하는 저장본이 없습니다. 편집 중인 변경은 저장 후 검색됩니다.</strong><button className="secondary" onClick={clearSearch}>현재 공간에서 검색어 지우기</button></div>}
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
-      {inviting&&p.teams&&<Modal variant="member-invite" title={inviting.workspace?"업무공간 초대":"공동편집 초대"} close={()=>{if(!blocked&&!issuing){setInviting(undefined);setError("");}}}>
+      {inviting&&p.teams&&<Modal variant="member-invite" title={inviting.workspace?"업무공간 초대":/\.hwpx$/i.test(inviting.name)?"공동편집 초대":"파일 공유 초대"} close={()=>{if(!blocked&&!issuing){setInviting(undefined);setError("");}}}>
         <div className="panel-body team-panel">
           <div className="invite-scope">
             <strong><Icon name={inviting.workspace?"folder":"file"} size={18}/>{inviting.name}</strong>
             {inviting.workspace?<p>업무 메모와 이 공간에 직접 올린 파일, 앞으로 추가할 파일을 공유합니다. 하위 공간과 개인 대화는 제외됩니다.</p>:
-              <p>이 파일과 이후 저장본만 공유합니다. 다른 파일과 개인 대화는 제외됩니다.</p>}
+              <p>이 파일과 이후 저장본만 공유합니다. 다른 파일과 개인 대화는 제외됩니다.{!/\.hwpx$/i.test(inviting.name)&&" 실시간 공동편집은 HWPX 파일에서만 가능합니다."}</p>}
           </div>
+          {!byLink&&<small>지정한 회원이 로그인해 수락하면 기존 공동 작업본도 볼 수 있습니다. 회원 초대는 시간 제한이 없으며 수락 전 취소할 수 있습니다.</small>}
           <div className="coauthor-source">
             <button disabled={blocked||issuing} aria-pressed={!byLink} onClick={()=>chooseLink(false)}>회원 초대</button>
             <button disabled={blocked||issuing} aria-pressed={byLink} onClick={()=>chooseLink(true)}>링크로 초대</button>
@@ -697,9 +717,9 @@ export function FileLibrary(p: Props) {
             });
           }}>
             <MemberPicker client={p.teams} initial/>
-            <small>초대는 상대방의 업무공간에 표시됩니다.</small>
+            <small>로그인한 회원이 업무공간에서 수락하면 기존 공동 작업본도 볼 수 있습니다. 직접 공동편집은 HWPX만 지원합니다.</small>
             <div className="team-bar">
-              <select name="role" aria-label="초대 권한">
+              <select name="role" aria-label="초대 권한" value={inviteRole} onChange={e=>setInviteRole(e.target.value)}>
                 <option value="edit">편집자 · {inviting.workspace?"메모와 문서":"문서"} 수정</option>
                 <option value="view">열람자 · 보기 및 다운로드</option>
               </select>
@@ -708,13 +728,14 @@ export function FileLibrary(p: Props) {
             {error&&<p role="alert">{error}</p>}
           </form>
           <div hidden={!byLink}>
-            <LinkInvite client={p.teams} source={inviting.source} workspace={inviting.workspace}
+            <LinkInvite permission={inviteRole} onPermission={setInviteRole} client={p.teams} source={inviting.source} workspace={inviting.workspace}
               working={setIssuing} created={p.sharingChanged}/>
           </div>
         </div>
       </Modal>}
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} versions={versions}
         library={{...p,blocked,remove:id=>perform(()=>p.remove(id)),archiveFile:paged&&!p.picking?d=>void perform(async()=>{
+          if(!d.archived&&!confirm("보관해도 "+(d.sharedTeam?"기존 공유 대상의 접근 권한":"현재 접근 권한")+"과 AI 검색 "+(d.approved?"허용":"제한")+" 상태가 유지됩니다. 보관할까요?"))return;
           await p.manage("/workspace-hub/archive","PUT",{source:d.id,enabled:!d.archived});
           setNotice(d.archived?"보관 표시를 해제했습니다.":"보관으로 표시했습니다. 공유 및 AI 검색 설정은 유지됩니다.");
         }):undefined,inFolder:scope!==undefined,featured:summary?.pins,togglePin:home&&summary?d=>linkItem(d.id,undefined,!summary.pins.includes(d.series??d.id)):undefined,invite:p.teams?d=>d.sharedTeam?p.switchLibrary(true,{team:d.sharedTeam,doc:"",source:""}):openInvitation({source:d.id,name:d.name}):undefined,share:p.teams?d=>p.switchLibrary(d):undefined}} history={history} canMove={canMove} move={moveFile} dragStart={dragStart} dragEnd={clearDrag}/>)}
@@ -728,6 +749,7 @@ export function FileLibrary(p: Props) {
 
 function openFile(p:Props,d:Doc) {
   if(!p.open || p.blocked || p.web)return;
+  if(d.sharedTeam&&!confirm("공유 문서의 저장본 v"+d.version+"을 개인 편집으로 엽니다. 공동 작업본의 미저장 변경은 보이지 않으며 공동편집 중에는 사본으로만 저장할 수 있습니다. 계속할까요?"))return;
   p.remember([d]);
   p.open(d);
 }
@@ -737,7 +759,7 @@ function quickActions(p: Props, d: Doc) {
     {p.open && /\.hwpx?$/i.test(d.name) &&
       <button className="icon-btn file-open" title="온편집에서 열기" aria-label={"온편집에서 열기"+" · "+d.name+" v"+d.version} disabled={p.blocked || p.web}
         onClick={()=>openFile(p,d)}><Icon name="editor"/></button>}
-    {p.invite&&(!d.newest||d.newest===d.id)&&d.workspace!==null&&<button className="icon-btn file-collab" title="공동편집" aria-label={"공동편집 · "+d.name}
+    {p.invite&&(!d.newest||d.newest===d.id)&&d.workspace!==null&&<button className="icon-btn file-collab" title={/\.hwpx$/i.test(d.name)?"공동편집":"파일 공유"} aria-label={(/\.hwpx$/i.test(d.name)?"공동편집":"파일 공유")+" · "+d.name}
       disabled={p.blocked} onClick={()=>p.invite?.(d)}><Icon name="people" size={17}/></button>}
     <button className="icon-btn" title="원본 다운로드" aria-label={"원본 다운로드"+" · "+d.name+" v"+d.version}
       onClick={()=>p.download(d)}><Icon name="download"/><span>원본 다운로드</span></button>
@@ -881,14 +903,14 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
         <div className="mobile-file-tools">{quickActions(p,d)}</div>
         <div className="file-actions">
           {d.historyToken && d.workspace!==null && <button aria-expanded={tool==="version"} onClick={()=>toggleTool("version")}>버전 관리</button>}
-          {p.spaces && (!d.newest || d.newest===d.id) && <button aria-expanded={tool==="move"} onClick={()=>toggleTool("move")}>이동</button>}
+          {p.spaces && !d.sharedTeam && (!d.newest || d.newest===d.id) && <button aria-expanded={tool==="move"} onClick={()=>toggleTool("move")}>이동</button>}
           {p.archiveFile&&<button disabled={p.blocked} onClick={()=>p.archiveFile?.(d)}>{d.archived?"보관 해제":"보관"}</button>}
           {p.togglePin&&d.id===d.newest&&<button disabled={p.blocked} onClick={()=>p.togglePin?.(d)}>{p.featured?.includes(d.series??d.id)?"주요 문서 해제":"주요 문서 고정"}</button>}
           {p.share&&<button disabled={p.blocked} onClick={()=>p.share?.(d)}>팀 공간에 복사</button>}
           <button aria-expanded={tool==="info"} onClick={()=>toggleTool("info")}>파일 정보</button>
-          <button className="danger" disabled={p.blocked} onClick={()=>{
+          {d.sharedTeam?<small>이동·삭제하려면 공유 관리에서 먼저 공유를 종료하세요.</small>:<button className="danger" disabled={p.blocked} onClick={()=>{
             if (window.confirm(p.paged?"이 버전을 휴지통으로 옮길까요? 복구 전까지 AI 검색과 원본 열기가 중단됩니다.":"이 버전만 삭제할까요? 이전 대화에서도 원본을 열 수 없게 됩니다.")) p.remove(d.id);
-          }}>{multiple?"이 버전 삭제":"삭제"}</button>
+          }}>{multiple?"이 버전 삭제":"삭제"}</button>}
         </div>
         {tool==="info"&&<>
         <b>{d.name}</b> <small>{status}{d.restored?" · 이전 버전 복원":d.saved?" · 온편집 저장":""}</small>

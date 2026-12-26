@@ -70,6 +70,7 @@ export const friendly: Record<string, string> = {
   editor_filename: "파일명을 입력해 주세요. 특수문자나 경로 구분자는 사용할 수 없습니다.",
   editor_destination: "저장 위치나 공유 상태가 바뀌었습니다. 업무공간을 다시 확인하세요.",
   editor_name_exists: "같은 이름의 파일이 있습니다. 다른 이름을 입력해 주세요.",
+  editor_private_recovery: "공동편집 또는 판본 충돌로 원본은 변경하지 않았습니다. 개인 임시본에 보관했습니다. 대화에서 임시본 이어서 편집을 선택하세요.",
   editor_live_conflict: "공동편집 중이라 개인 저장이 중지되었습니다. 변경 내용은 사본으로 저장하세요.",
   editor_save_conflict: "다른 곳에서 먼저 저장했습니다. 새 파일명으로 저장하거나 다운로드한 뒤 최신 판본을 여세요.",
   editor_save_pending: "이전 저장 결과를 확인해야 합니다. 자료에서 저장본을 확인하세요.",

@@ -137,6 +137,7 @@ button.hub-line:hover {background:var(--well)}
 .browsing .hub-full {position:absolute;inset:0 0 0 auto;width:100%;box-shadow:none;z-index:3}
 .browsing #chat-sidebar~.hub-full {width:calc(100% - var(--sidebar-size))}
 .browsing .work-panes {visibility:hidden}
+.browsing .panel-body {overflow-anchor:none}
 .browsing .workspace-library {display:block;max-width:1140px;margin:auto}
 .browsing .workspace-rail {position:static;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-height:none;overflow:visible;border:0;border-bottom:1px solid var(--line);padding:0 0 12px;margin:0 0 22px}
 .browsing .workspace-views {display:flex;flex-wrap:wrap;gap:3px;margin:0;padding:0;border:0;flex:1}

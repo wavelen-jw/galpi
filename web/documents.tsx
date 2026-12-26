@@ -1,3 +1,4 @@
+import {liveInAnotherTab} from "./liveTab";
 import {EditorHistory} from "./Versions";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
@@ -298,11 +299,17 @@ export function useDocuments(o: Options) {
       setCandidate(undefined);
     }
   },[available,owner,candidate,e]);
+  const [otherTab,setOtherTab]=useState<{account:string;doc:SharingTarget;number:number}>();
   const openPanel=useAction(async (target:PanelTarget)=>{
     if(!available||!o.common||starting||opening.current)return;
     if(shared?.target.doc.id===target.doc.id&&!shared.closing && shared.live?.status==="online"){
       setSolo(false);
       return reveal();
+    }
+    const account=o.auth.headers["X-Galpi-Workspace"];
+    if(account&&target.doc.opened&&!target.reviewMemos&&await liveInAnotherTab(account,target.doc.id)){
+      setOtherTab({account,number:target.doc.number,doc:{team:target.team,doc:target.doc.id,source:target.doc.head}});
+      return;
     }
     if(target.handoff && e?.source && (e.source===target.doc.head||e.state?.binding.documentId===target.doc.id)){
       const next=new SharedEditor(target,o.auth,redraw);
@@ -620,6 +627,9 @@ export function useDocuments(o: Options) {
       setIntent(mode);
     });
   }
+  const [transfer,setTransfer]=useState<{source:string;text:string}>();
+  useEffect(()=>{if(transfer&&(!available||!e||shared||e.source!==transfer.source))setTransfer(undefined);},[available,e,e?.source,shared,transfer,owner]);
+  const [conflict,setConflict]=useState<string>();
   async function save(fileName?: string, keepHistory=false,place?:{workspace:string;shared:boolean}) {
     if (!e) return false;
     let saved=false;
@@ -632,7 +642,12 @@ export function useDocuments(o: Options) {
           refreshDesk();
         }
         notifyLibraryChanged();
+        setConflict(undefined);
         saved=true;
+      } catch(error){
+        if(error instanceof Error && /^editor_(private_recovery|live_conflict|save_conflict|draft_conflict)$/.test(error.message))
+          setConflict(e.session.sessionId);
+        refreshDesk();throw error;
       } finally {
         await o.refresh();
       }
@@ -852,6 +867,9 @@ export function useDocuments(o: Options) {
     unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
     editor: e, reopenSaved,
+    otherTab:otherTab?.account===owner?otherTab:undefined,
+    dismissOther:()=>setOtherTab(undefined),
+    readOther:()=>{if(otherTab&&otherTab.account===owner)o.leftTeam(otherTab.doc);setOtherTab(undefined);},
     shared, candidate, teamClient,
     solo: available && visible && solo && !!(e||shared),
     setSolo,
@@ -875,7 +893,14 @@ export function useDocuments(o: Options) {
     }),
     choose,
     recent, checking:available && !!o.chat && verifiedChat!==o.chat.id,
-    links, desk, resume:(item:DeskItem)=>open({id:item.source ?? item.slot,name:item.name,resume:item}),
+    afterCopy:useAction(async (id:string,name:string,text?:string)=>{
+      setTransfer(undefined);
+      if(e&&!e.closed&&!e.unsaved&&!e.working&&!e.review&&!e.pendingSave&&!opening.current){
+        await switchToPersonal(undefined,{id,name,openDirect:true});
+        if(text)setTransfer({source:id,text});
+      }
+    }),
+    transfer,setTransfer,conflict, setConflict, links, desk, resume:(item:DeskItem)=>open({id:item.source ?? item.slot,name:item.name,resume:item}),
     docs: useMemo(()=>o.docs.filter(d=>isFile(d.name)), [o.docs]),
     compose,
     open, openWorkspace,
@@ -1237,6 +1262,76 @@ function Find({ d, e }: { d: Control; e: Editor }) {
   );
 }
 
+function ConflictCopy({d,e,copy}:{d:Control;e:Editor;copy:(latest:boolean,text?:string)=>void}){
+  type Latest={id:string;name:string;version:number;lines:string[];partial:boolean};
+  type Snapshot=Awaited<ReturnType<Editor["workingContext"]>>;
+  const [pair,show]=useState<{latest:Latest;local:string[];cut:boolean}>();
+  const [limit,extend]=useState(64);
+  const lines=(draft:Snapshot)=>draft.body.entries.flatMap(x=>x.text?.split(/\r?\n/).filter(t=>t.trim())??[]);
+  const [chosen,chooseLine]=useState<number>();
+  const [error,fail]=useState("");
+  const close=()=>d.setConflict(undefined);
+  const [copied,report]=useState("");
+  async function copyLine(text:string,index:number){
+    try{
+      await navigator.clipboard.writeText(text);
+      report("내 작업본 "+(index+1)+"번을 복사했습니다. 최신본의 적용 위치를 확인한 뒤 붙여넣으세요.");
+    }catch{report("문구를 직접 선택하고 복사하세요.");}
+  }
+  useEffect(()=>{
+    let active=true;
+    async function compare(){
+      if(!e.source||!e.state)throw Error();
+      const latest=await d.read("/files/"+e.source+"/versions/latest-text","GET",undefined) as Latest;
+      const draft=await e.workingContext("1",e.state.binding.documentInstanceId);
+      if(active&&(draft.body.entries.some(x=>x.text===null)||draft.cell.entries.length||draft.body.more)){
+        // Unsupported rich paragraphs cannot be recovered from selection handles.
+        const {conflictText}=await import("./conflictText");
+        if(!active)return;
+        const snapshot=await e.export();
+        try{
+          if(!same(snapshot.binding,draft.binding))throw Error("STALE_DOCUMENT");
+          const {lines:local,cut}=conflictText(snapshot.bytes);
+          if(active)show({latest,local,cut});
+          return;
+        }finally{await e.releaseExport(snapshot);}
+      }
+      if(active)show({latest,local:lines(draft),
+        cut:draft.body.entries.some(x=>x.text===null)||!!draft.cell.entries.length});
+    }
+    void compare().catch(()=>{if(active)fail("본문을 비교할 수 없습니다. 현재 내용을 사본으로 보관하세요.");});
+    return ()=>{active=false;};
+  },[e,d.read]);
+  return <Modal title="저장 충돌 · 변경 비교" variant="doc-library" close={close}>
+    <div className="panel-body">
+      <p>기존 저장본을 변경하지 않았습니다. 현재 수정분을 먼저 사본으로 보관하세요.</p>
+      <div className="organize-actions" style={{flexWrap:"wrap",marginBottom:12}}>
+        <button className="primary" onClick={()=>{close();copy(false);}}>사본으로 저장</button>
+        {pair&&<button className="secondary" onClick={()=>{close();copy(true,chosen===undefined?undefined:pair.local[chosen]);}}>사본 저장 후 최신본 열기</button>}
+        <button className="secondary" onClick={close}>계속 편집</button>
+      </div>
+      {error?<p role="alert">{error}</p>:!pair?<p>비교 중…</p>:<>
+        <p>최신 저장본 v{pair.latest.version}과 현재 작업본 · 본문 순서 비교</p>
+        <small>문단 순서 기준입니다. 표·서식·빈 줄은 정확히 대응하지 않을 수 있습니다. {pair.cut||pair.latest.partial||pair.latest.lines.length>limit||pair.local.length>limit?"일부 내용은 생략됐습니다.":""}필요한 문구만 선택해 복사하세요.</small>
+        {chosen!==undefined&&<p role="status">내 작업본 {chosen+1}번을 선택했습니다. 사본 저장 후 최신본을 열고 바꿀 위치를 선택하세요.</p>}
+        {copied&&<p role="status">{copied}</p>}
+        <div className="version-diff" style={{userSelect:"text"}}>
+        {Array.from({length:Math.min(limit,Math.max(pair.local.length,pair.latest.lines.length))},(_,i)=>
+          pair.latest.lines[i]!==pair.local[i]&&<div className="diff-pair" key={i}>
+            <div className="diff-before"><small>저장본 {i+1}</small>{pair.latest.lines[i]}</div>
+            <div className="diff-after"><small>내 작업본 {i+1}</small>{pair.local[i]}
+              {pair.local[i]&&<div><button type="button" className="team-link" onClick={()=>void copyLine(pair.local[i],i)}>이 문구 복사</button>
+              {pair.local[i].length<=4000&&<button type="button" className="team-link" aria-pressed={chosen===i} onClick={()=>chooseLine(chosen===i?undefined:i)}>{chosen===i?"✓ 선택 해제":"최신본에 가져오기"}</button>}</div>}
+            </div>
+          </div>)}
+        </div>
+        {!!(pair.latest.lines.length>limit||pair.local.length>limit)&&
+          <button className="secondary" onClick={()=>extend(n=>n+64)}>다음 구간 비교</button>}
+      </>}
+    </div>
+  </Modal>;
+}
+
 function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
@@ -1269,6 +1364,9 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
       share(link);
     });
   }
+  const [copiedTransfer,setCopiedTransfer]=useState<Control["transfer"]|null>();
+  const [selectedLine,selectLine]=useState<string>();
+  const [openAfterCopy,setOpenAfterCopy]=useState(false);
   const [retrySave,setRetrySave]=useState(false);
   const [options,setOptions]=useState(false);
   const [history,setHistory]=useState<string>();
@@ -1333,6 +1431,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               {!e.draftIssue && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
           </EditorStatus>
+          {e.draftIssue&&e.source&&!e.invalid&&!e.working&&!e.pendingSave&&
+            <button className="secondary" onClick={()=>d.setConflict(e.session.sessionId)}>변경 비교</button>}
           {e.operation && !e.working && (
             <button className="secondary" onClick={() => void d.work(() => e.recover())}>
               적용 결과 확인
@@ -1371,7 +1471,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             {options && <div className="doc-save-options">
               {d.importLocal&&<button onClick={()=>{setOptions(false);setHistory(e.source);}}>버전 기록</button>}
               {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave} onClick={()=>{
-                setOptions(false);setSharingAfterSave(false);setSaveMode(copy?"copy":"rename");pickPlace(d.current?.workspace??d.saveSpace);
+                setOptions(false);setOpenAfterCopy(false);setSharingAfterSave(false);setSaveMode(copy?"copy":"rename");pickPlace(d.current?.workspace??d.saveSpace);
                 setSaveName(copy?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
               }}>{copy?"사본으로 저장":"이름 변경"}</button>)}
             </div>}
@@ -1384,6 +1484,19 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <button aria-label="편집창 접기" title="편집창 접기" className="icon-btn tuck" onClick={() => d.show(false)}>
             <Icon name="panel" />
           </button>
+        </div>}
+        {active&&d.transfer&&d.transfer.source===e.source&&!e.review&&<div className="organize-actions" style={{flexWrap:"wrap"}}>
+          <span style={{maxWidth:"45%",overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis",userSelect:"text"}} title={d.transfer.text}>{d.transfer.text}</span>
+          <button className="secondary" disabled={locked} onClick={async()=>{
+            const selected=d.transfer;
+            if(!selected||selected.source!==e.source)return;
+            try{
+              await navigator.clipboard.writeText(selected.text);
+              setCopiedTransfer(selected);
+            }catch{setCopiedTransfer(null);}
+          }}>문구 복사</button>
+          <button className="secondary" onClick={()=>d.setTransfer(undefined)}>닫기</button>
+          <small role="status">{copiedTransfer===d.transfer?"복사했습니다. 최신본에서 바꿀 부분만 선택해 붙여넣으세요.":copiedTransfer===null?"문구를 직접 선택해 복사하세요.":"사본에서 가져온 문구입니다. 아직 반영되지 않았습니다."}</small>
         </div>}
         <div className="frame-stage">
           <iframe
@@ -1413,6 +1526,10 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           )}
         </div>
       </aside>
+      {d.conflict===e.session.sessionId&&!e.working&&<ConflictCopy d={d} e={e} copy={(openLatest,line)=>{
+        selectLine(line);
+        setOpenAfterCopy(openLatest);setSharingAfterSave(false);setSaveMode("copy");pickPlace("");setSaveName(e.name.replace(/\.hwpx?$/i," 사본.hwpx"));
+      }}/>}
       {history&&history===e.source&&<Modal title="버전 기록" variant="doc-library" close={()=>setHistory(undefined)}>
         <EditorHistory source={history} read={d.read} locked={!!(locked||e.unsaved||e.pendingSave)} changed={(rows,restored)=>{
           if(restored)setHistory(undefined);
@@ -1423,10 +1540,17 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
         <form className="panel-body" onSubmit={async ev=>{
           ev.preventDefault();
           if(saveMode!=="first" && !renamed && !e.pendingSave)return;
+          const original=separate&&openAfterCopy?e.source:undefined;
           if(await d.save(saveName,renamed && !separate,d.importLocal&&saveMode!=="rename"?{workspace:place,shared:sharedPlace}:undefined)){
             setRetrySave(false);
             setSaveName(undefined);
-            if(sharingAfterSave)await inviteSaved();
+            if(original){
+              setOpenAfterCopy(false);
+              try{
+                const rows=await d.read("/files/"+original+"/versions","GET",undefined) as Doc[];
+                if(rows[0]&&!e.closed&&!e.unsaved)await d.afterCopy(rows[0].id,rows[0].name,selectedLine);
+              }catch{await d.work(async()=>{e.message="사본을 저장했습니다. 최신본은 업무공간에서 다시 열어 주세요.";});}
+            }else if(sharingAfterSave)await inviteSaved();
           }
         }}>
           <label>파일명<input data-initial-focus required maxLength={200} value={saveName}

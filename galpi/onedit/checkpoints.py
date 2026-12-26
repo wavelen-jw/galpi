@@ -306,3 +306,32 @@ def saved(db, s, doc, sid, name):
            write_id=NULL,touched=? WHERE slot=? AND owner=? AND chat=? AND head IS ?""",
            (sid,sid,name,ms(),doc['slot'],s.owner,s.chat,doc['head']))
     _check(changed.rowcount==1)
+
+
+def recover_rejected(bridge, owner, meta, raw):
+    """Preserve a rejected export outside the shared series and its writer locks."""
+    if not isinstance(owner, Member) or not _hwpx(raw):
+        return False
+    from ..backend.objects import object_path, staged
+    value = digest(raw)
+    path = object_path(bridge.store.objects, "drafts", value)
+    with bridge.store.db() as db:
+        _lock(db)
+        s = bridge.get(db, meta["sessionId"], owner)
+        s.same(meta["binding"])
+        validate_access(db, s)
+        doc = s.active
+        if not doc or not doc.get("base") or s.receipt or doc.get("template"):
+            return False
+        record(db, owner, doc["base"])
+        if not path.exists() or digest(path.read_bytes()) != value:
+            with staged(path, raw) as publish:
+                publish()
+        if not db.execute("""SELECT 1 FROM galpi_desk WHERE owner=? AND chat=?
+                AND sha=? AND source=? AND base IS NULL AND head IS NOT NULL""", (owner, s.chat, value, doc["base"])).fetchone():
+            slot = uid("draft")
+            name = doc["name"].rsplit(".", 1)[0][:155] + " (개인 복구 " + slot[-12:] + ").hwpx"
+            db.execute("""INSERT INTO galpi_desk(slot,owner,chat,source,name,touched,head,sha,content)
+                          VALUES(?,?,?,?,?,?,?,?,?)""",
+                       (slot, owner, s.chat, doc["base"], name, ms(), uid("checkpoint"), value, len(raw)))
+    return True

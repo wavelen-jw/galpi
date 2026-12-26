@@ -406,6 +406,19 @@ def install(app):
                 raise HTTPException(404,"file_unavailable")
             return rows
 
+    @routes.get("/files/{sid}/versions/latest-text")
+    def latest_text(sid: str, o: Annotated[str, authenticated]):
+        # The client compares locally. Never accept another account's version id.
+        with store.db() as db:
+            db.execute("BEGIN")
+            rows = edition_pages.documents(db, o, [sid], history=True)
+            if not rows:
+                raise HTTPException(404, "file_unavailable")
+            latest = rows[0]
+            lines, cut = edition_review._paragraphs(db, latest["id"])
+            return dict(id=latest["id"], name=latest["name"], version=latest["version"],
+                        lines=lines, partial=cut or latest["status"]!="extracted")
+
     @routes.get("/files/{sid}/index")
     def file_index(sid: str, o: Annotated[str, authenticated]):
         with store.db() as db:

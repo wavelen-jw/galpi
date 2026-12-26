@@ -3,17 +3,22 @@ import {createPortal} from "react-dom";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {OneditHostClient} from "onedit-live-sdk";
 import {Icon,Modal} from "./ui";
-import {request,type TeamClient,type PanelTarget} from "./Teams";
+import {LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,type TeamClient,type PanelTarget} from "./Teams";
 import "./coauthor.css";
 
 type Target={team:string;doc:string};
-type Created=Target & {url:string;protected:boolean;expires:number};
-function GuestInvitation({name,url,expires,protectedLink}:{name:string;url:string;expires:number;protectedLink:boolean}){
-  const until=new Date(expires*1000).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"})+" (한국시간)";
+type Created=Target & {url:string;protected:boolean};
+function LinkScope({protectedLink}:{protectedLink:boolean}){
+  return <>
+    <p>{protectedLink?"링크와 암호를 받은 사람은":"링크를 받은 사람은 누구나"} 이 문서만 함께 편집할 수 있습니다.
+      {" "}회원은 첫 참여 후 링크 없이 다시 열 수 있고, 게스트는 이름을 입력해 참여합니다.</p>
+    <small>공동편집을 종료하거나 링크를 해제할 때까지 유효합니다.{protectedLink&&" 암호는 따로 전달하세요."}</small>
+  </>;
+}
+function GuestInvitation({name,url,protectedLink}:{name:string;url:string;protectedLink:boolean}){
   return <>
     <strong>{name}</strong>
-    <p>로그인 없이 여러 명이 함께 편집합니다. {protectedLink?"암호는 따로 전달하세요.":"링크를 받은 누구나 참여합니다."}</p>
-    <small>입장 기한 · {until}</small>
+    <LinkScope protectedLink={protectedLink}/>
     <InviteCopy key={url} label="공동작성 초대 링크" url={url}/>
   </>;
 }
@@ -37,9 +42,11 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
     }
     fail("");setFile(f);rename(f.name.slice(0,-5));
   }
+  const otherTitle=useRef("");
+  const [secret,setSecret]=useState("");
   function switchSource(next:boolean){
     if(upload===next)return;
-    choose(next);setFile(undefined);highlight(false);rename("");fail("");
+    choose(next);highlight(false);rename(otherTitle.current);otherTitle.current=title;fail("");
   }
   const [title,rename]=useState("");
 
@@ -47,6 +54,7 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
   const [error,fail]=useState("");
   const [busy,lock]=useState(false);
   const [created,remember]=useState<Created>();
+  const linked=useLinkedDocuments(client,!created);
   const [protectedLink,protect]=useState(false);
   useEffect(()=>{
     let active=true;
@@ -66,8 +74,8 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
         const saved=await request(client,upload?"/coauthor/upload":"/coauthor","POST",upload?fields:{
           title:String(fields.get("title")).trim(),guest:protectedLink?{password:fields.get("password")}:{}
         });
-        const made={team:saved.team,doc:saved.doc,url:guestUrl(saved),protected:protectedLink,expires:saved.expires};
-        remember(made);refresh();return;
+        const made={team:saved.team,doc:saved.doc,url:guestUrl(saved),protected:protectedLink};
+        setSecret("");remember(made);refresh();return;
       }
       if(!target)return;
       const {team,doc:docId}=target;
@@ -87,7 +95,7 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
       {created?<div className="invite-ready">
         <h3>초대 링크를 만들었습니다</h3>
         <GuestInvitation name={title.trim().replace(/\.hwpx$/i,"")+".hwpx"} url={created.url}
-          expires={created.expires} protectedLink={created.protected}/>
+          protectedLink={created.protected}/>
         <div className="organize-actions">
           <button className="secondary" disabled={busy} onClick={()=>void enter(created)}>문서 열기</button>
         </div>
@@ -131,12 +139,21 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
         </>}
         {(!upload||file)&&<label>문서 제목<input name="title" value={title} onChange={e=>rename(e.target.value)} required maxLength={195} pattern=".*\S.*" placeholder="예시  1월 업무계획"/></label>}
         <label className="with-password"><input type="checkbox" checked={protectedLink} onChange={e=>protect(e.target.checked)}/>입장 암호 설정</label>
-        {protectedLink&&<label>입장 암호<input type="password" name="password" required minLength={6} maxLength={64} autoComplete="new-password" placeholder="6자 이상 · 링크와 별도로 전달하세요"/></label>}
+        {protectedLink&&<label>입장 암호<input type="password" name="password" value={secret} onChange={e=>setSecret(e.target.value)} aria-describedby="guest-rule" required minLength={6} maxLength={64} autoComplete="new-password" placeholder="6자 이상 · 링크와 별도로 전달하세요"/></label>}
+        {protectedLink&&<small id="guest-rule">앞뒤 공백 없이 6~64자를 입력하세요.</small>}
         </fieldset>
-        <p>{protectedLink?"링크와 암호를 받은 사람은":"링크를 받은 사람은 누구나"} 24시간 동안 로그인 없이 함께 편집할 수 있습니다.</p>
-        <div className="organize-actions"><button className="primary" disabled={busy||(upload&&!file)}>{busy?"준비 중…":"초대 링크 만들기"}</button></div>
+        <LinkScope protectedLink={protectedLink}/>
+        <div className="organize-actions"><button className="primary" disabled={busy||!title.trim()||(upload&&!file)||(protectedLink&&(secret.length<6||secret.trim()!==secret))}>{busy?"준비 중…":"초대 링크 만들기"}</button></div>
       </form>}
       {error&&<p role="alert">{error}</p>}
+      {linked.error&&<p role="alert">{linked.error}</p>}
+      <LinkedDocuments items={linked.items} busy={busy} open={async target=>{
+        if(busy||!client.openPanel)return;
+        lock(true);fail("");
+        try{await client.openPanel(target);close();}
+        catch(e){fail((e as Error).message);}
+        finally{lock(false);}
+      }}/>
       {!!rows.length&&!created&&<section><b>최근 공동 문서</b>{rows.map(t=>
         <button key={t.doc} className="move-to" disabled={busy} onClick={()=>void enter(t)}>
           <Icon name="editor" size={17}/><span>{t.name}<small>{t.space!==t.name?t.space+" · ":""}v{t.number}</small></span>
@@ -147,18 +164,28 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
 
 export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}){
   const [shown,show]=useState(false);
+  const [key,typeKey]=useState("");
   const [password,protect]=useState(invitations.get(target)?.protected??false);
   const [url,setUrl]=useState(invitations.get(target)?.url??"");
-  const [expires,setExpires]=useState(invitations.get(target)?.expires??0);
-  useEffect(()=>{
-    if(!url)return;
-    const timer=window.setTimeout(()=>{setUrl("");invitations.delete(target);say("링크가 만료되었습니다. 새로 만들어 주세요.");},Math.max(0,expires*1000-Date.now()));
-    return ()=>clearTimeout(timer);
-  },[url,expires,target]);
   const [busy,lock]=useState(false);
   const [note,say]=useState("");
-  const path="/"+target.team+"/docs/"+target.doc.id+"/guest-link";
+  const docPath="/"+target.team+"/docs/"+target.doc.id;
+  const path=docPath+"/guest-link";
+  const status=useLinkStatus(client,shown?docPath+"/guest-status":"",url,busy,()=>{
+    invitations.delete(target);setUrl("");say("기존 링크가 해제되었거나 변경되었습니다.");
+  });
+  async function exclude(grantId:string,name:string){
+    if(busy||!confirm(name+"님의 참여를 해제할까요? 이 계정은 공동편집 종료 전까지 링크로 다시 참여할 수 없습니다. 로그인 없는 게스트 접근도 막으려면 링크를 해제하세요."))return;
+    lock(true);say("");
+    try{
+      await request(client,docPath+"/participants/"+encodeURIComponent(grantId),"DELETE");
+      say(name+"님의 참여를 해제했습니다.");
+    }catch(e){say((e as Error).message);}
+    finally{lock(false);linkChanged();}
+  }
   async function change(fields?:FormData){
+    if(busy||!status)return;
+    if(fields&&status.active&&!confirm("기존 링크를 새 링크로 교체할까요? 기존 게스트 연결이 종료됩니다. 이미 참여한 회원은 계속 편집할 수 있습니다."))return;
     lock(true);say("");
     try{
       if(!fields){
@@ -166,27 +193,40 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
       }
       const result=await request(client,path,"POST",{password:password?fields.get("password"):undefined});
       const url=guestUrl(result);
-      invitations.set(target,{team:target.team,doc:target.doc.id,url,protected:password,expires:result.expires});
-      setExpires(result.expires);setUrl(url);
+      invitations.set(target,{team:target.team,doc:target.doc.id,url,protected:password});
+      typeKey("");setUrl(url);
     }catch(e){say((e as Error).message);}
-    finally{lock(false);}
+    finally{lock(false);linkChanged();}
   }
   return <>
     <button className="icon-btn" aria-label="공동작성 링크" title="공동작성 링크" onClick={()=>show(true)}><Icon name="people" size={17}/></button>
-    {shown&&createPortal(<Modal title="공동작성 링크" variant="organize coauthor" close={()=>{if(!busy){show(false);say("");}}}>
+    {shown&&createPortal(<Modal title="공동작성 링크" variant="organize coauthor" close={()=>{if(!busy){show(false);say("");typeKey("");}}}>
       <div className="panel-body">
-        {url?<GuestInvitation name={target.doc.name} url={url} expires={expires} protectedLink={password}/>:<>
+        {url?<GuestInvitation name={target.doc.name} url={url} protectedLink={password}/>:<>
           <b>{target.doc.name}</b>
-          <p>여러 명이 24시간 동안 로그인 없이 이 문서를 편집할 수 있습니다.</p>
+          {status&&<p>{status.active?"사용 중인 링크가 있습니다. 새로 만들면 기존 링크가 해제됩니다.":
+            "현재 사용 중인 초대 링크가 없습니다."}</p>}
+          <small>새 링크는 공동편집을 종료하거나 링크를 해제할 때까지 유효합니다. 게스트도 참여할 수 있습니다.</small>
           <form onSubmit={e=>{e.preventDefault();void change(new FormData(e.currentTarget));}}>
             <label>입장 방식<select value={password?"protected":"open"} onChange={e=>protect(e.target.value==="protected")}>
-              <option value="open">이름만 입력</option><option value="protected">이름과 암호 입력</option>
+              <option value="open">암호 없이 참여</option><option value="protected">암호 입력 후 참여</option>
             </select></label>
-            {password&&<label>입장 암호<input name="password" type="password" autoComplete="new-password" required minLength={6} maxLength={64} placeholder="6자 이상"/></label>}
-            <div className="organize-actions"><button className="primary" disabled={busy}>링크 만들기</button></div>
+            {password&&<label>입장 암호<input name="password" value={key} onChange={e=>typeKey(e.target.value)} type="password" autoComplete="new-password" required minLength={6} maxLength={64} placeholder="6자 이상"/></label>}
+            <div className="organize-actions"><button className="primary" disabled={busy||!status||(password&&(key.length<6||key.trim()!==key))}>{status?.active?"링크 새로 만들기":"링크 만들기"}</button></div>
           </form></>}
-        <p>링크를 새로 만들거나 해제하면 기존 게스트의 연결이 종료됩니다.</p>
-        <button className="danger" disabled={busy} onClick={()=>{if(confirm("초대 링크를 해제하고 참여 중인 게스트의 연결을 종료할까요?"))void change();}}>링크 해제</button>
+        {status===null&&<p role="alert">링크 상태를 확인하지 못했습니다. 창을 다시 열어 확인하세요.</p>}
+        {status?.active&&<>
+          <p>링크를 새로 만들거나 해제하면 게스트 연결이 종료됩니다. 이미 참여한 회원은 계속 편집할 수 있습니다.</p>
+          <button className="danger" disabled={busy} onClick={()=>{if(confirm("초대 링크를 해제하고 참여 중인 게스트의 연결을 종료할까요?"))void change();}}>링크 해제</button>
+        </>}
+        {!!status?.participants?.length&&<section>
+          <b>링크로 참여한 회원 {status.participants.length}명</b>
+          {status.participants.map(m=><div className="team-bar team-member" key={m.grantId}>
+            <span>{m.name} <small>{m.hint}</small></span>
+            <button className="danger" disabled={busy} aria-label={m.name+"님 참여 해제"}
+              onClick={()=>void exclude(m.grantId,m.name)}>참여 해제</button>
+          </div>)}
+        </section>}
         {note&&<p role="status">{note}</p>}
       </div>
     </Modal>,document.body)}
@@ -194,20 +234,26 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
 }
 
 type Entry={origin:string;sessionId:string;sessionProof:string};
-export function GuestPage({code}:{code:string}){
+export function GuestPage({code,open}:{code:string;open:(target:Target & {account:string})=>void}){
   const [needsPassword,requirePassword]=useState<boolean>();
+  const [account,setAccount]=useState<string>();
   const [entry,admit]=useState<Entry>();
   const [busy,lock]=useState(false);
   const [note,say]=useState("");
   const [doc,token]=code.split(".");
   useEffect(()=>{
     let active=true;
-    lookup({doc,token}).then(v=>{if(active)requirePassword(v.password);}).catch(e=>{if(active)say(e.message);});
+    lookup({doc,token}).then(v=>{if(active){setAccount(v.account);requirePassword(v.password);}}).catch(e=>{if(active)say(e.message);});
     return ()=>{active=false;};
   },[doc,token]);
   async function join(fields:FormData){
     lock(true);say("");
-    try{admit(await lookup({doc,token,name:String(fields.get("name")).trim(),password:fields.get("password")??""}));}
+    try{
+      const result=await lookup({doc,token,...(account?{account}:{name:String(fields.get("name")).trim()}),
+        password:fields.get("password")??""});
+      if(account)open({...result,account});
+      else admit(result);
+    }
     catch(e){say((e as Error).message);}
     finally{lock(false);}
   }
@@ -215,9 +261,10 @@ export function GuestPage({code}:{code:string}){
   return <main className="guest-page"><div className="organize coauthor">
     <strong>모두의 행정AI</strong><h2>함께 쓰기</h2>
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();void join(new FormData(e.currentTarget));}}>
-      <label>이름<input name="name" autoFocus required maxLength={10} placeholder="참여자에게 표시할 이름"/></label>
-      {needsPassword&&<label>입장 암호<input name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
-      <p>로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다.</p>
+      {!account&&<label>이름<input name="name" autoFocus required maxLength={10} placeholder="참여자에게 표시할 이름"/></label>}
+      {needsPassword&&<label>입장 암호<input autoFocus={!!account} name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
+      <p>{account?"로그인한 계정으로 참여합니다. 공동편집이 끝날 때까지 함께 쓰기에서 이 문서를 다시 열 수 있습니다.":
+        "로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다."}</p>
       <button className="primary" disabled={busy}>{busy?"입장 중…":"참여하기"}</button>
     </form>}
     {note?<p role="alert">{note}</p>:needsPassword===undefined&&<p>링크 확인 중…</p>}
@@ -225,8 +272,9 @@ export function GuestPage({code}:{code:string}){
 }
 
 async function lookup(data:object){
-  const r=await fetch("/work/guest",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
-  if(!r.ok)throw Error(r.status===410?"만료되었거나 해제된 링크입니다.":r.status===403?"입장 암호를 확인해 주세요.":
+  const r=await fetch("/work/guest",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+  if(!r.ok)throw Error(r.status===410?"공동편집이 종료되었거나 해제된 링크입니다.":r.status===403?"입장 암호 또는 참여 권한을 확인해 주세요.":
+    r.status===409||r.status===401?"로그인 또는 문서 상태가 바뀌었습니다. 링크를 다시 열어 주세요.":
     r.status===429?"잠시 후 다시 시도해 주세요.":r.status===422?"이름은 한글, 영문, 숫자, 공백 등 10자 이내로 입력하세요.":"공동 문서를 열 수 없습니다. 작성자에게 확인해 주세요.");
   return r.json();
 }

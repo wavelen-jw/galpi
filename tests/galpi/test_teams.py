@@ -208,180 +208,8 @@ def test_version_replacement_locked_during_live_and_pending_invitation(browsers,
     assert len(c.get(doc).json()["versions"]) == 1
 
 
-def test_join_race_ticket_and_failed_checkpoint(browsers, monkeypatch):
-    """Only the A transport is simulated. Reject stale or malformed exports before closing."""
-    import json
-    from contextlib import asynccontextmanager
-    from types import SimpleNamespace
-    import httpx
-    from galpi import team_link
-    from galpi.backend.store import digest
-    from tests.galpi.test_projection import package
-    from tests.galpi.test_website import FRAME
-
-    a, b, c, path = group(browsers)
-    first = package("<p><run><t>처음</t></run></p>")
-    output = package("<p><run><t>함께 작성</t></run></p>")
-    item = a.post(
-        path + "/upload", headers={"X-Filename": "plan.hwpx"}, content=first
-    ).json()
-    doc = path + "/docs/" + item["doc"]
-    root = doc + "/live"
-    start = {"base": item["source"]}
-    room = "e" * 36
-    requests = []
-    state = {"hash": "bad", "collision": True}
-
-    html = b"<html><head></head></html>"
-
-    def server(req):
-        url = req.url.path
-        requests.append(url)
-        if url == "/index.html":
-            return httpx.Response(200, content=html)
-        if url.endswith("/document"):
-            assert req.headers["x-member"]
-            return httpx.Response(
-                200,
-                content=first,
-                headers={"X-Sha": digest(first), "X-Ticket": "private"},
-            )
-        if url == "/workspace/new":
-            return httpx.Response(201, json={"id": room, "owner": "owner-secret"})
-        if url.endswith("/start"):
-            assert req.content == first
-            if "rejection" in state:
-                return httpx.Response(422, text=state["rejection"])
-            return httpx.Response(201, text="f" * 36)
-        if url.endswith("/save"):
-            return httpx.Response(
-                200,
-                content=output,
-                headers={
-                    "X-Sha": state["hash"],
-                    "X-Source": digest(first),
-                    "X-Revision": "2",
-                },
-            )
-        if url.endswith("/close"):
-            return httpx.Response(409 if state["collision"] else 200)
-        raise AssertionError(url)
-
-    client = httpx.AsyncClient
-    monkeypatch.setattr(
-        team_link.httpx,
-        "AsyncClient",
-        lambda **kw: client(transport=httpx.MockTransport(server), **kw),
-    )
-    monkeypatch.setattr(
-        team_link,
-        "import_module",
-        lambda name: SimpleNamespace(connect=None, WebSocketException=ConnectionError),
-    )
-    adapter = team_link.Link(a.web, 1, "workspace-secret")
-
-    class Owner:
-        async def send(self, payload):
-            assert json.loads(payload)["ticket"] == "owner-secret"
-
-        async def recv(self):
-            return json.dumps(
-                dict(
-                    type="ready",
-                    actor="A",
-                    room=room,
-                    fileSha=digest(first),
-                    historyHead=2,
-                    edition=0,
-                    head=2,
-                    generation=1,
-                )
-            )
-
-    @asynccontextmanager
-    async def socket(name):
-        assert name == room
-        yield Owner()
-
-    adapter.socket = socket
-    a.web.team_link = adapter
-    a.web.work.state.team_link = adapter
-    # A rejected file must not strand the reservation or leak upstream details.
-    for code in ("OPEN_UNSUPPORTED_CONTENT", "OPEN_INVALID_XML", "internal-secret"):
-        state["rejection"] = code
-        rejected = a.post(root, params=start)
-        assert rejected.status_code == 422
-        assert rejected.json()["detail"] == (
-            "link_unavailable" if code == "internal-secret" else code
-        )
-        assert "secret" not in rejected.text
-    del state["rejection"]
-    requests.clear()
-    with ThreadPoolExecutor(2) as pool:
-        calls = [pool.submit(user.post, root, params=start) for user in (a, b)]
-    results = [f.result() for f in calls]
-    assert all(r.is_success and "secret" not in r.text for r in results)
-    assert requests.count("/workspace/new") == 1
-    assert c.post(root, params=start).status_code == 403
-    ticket = results[0].json()["ticket"]
-    opened = a.post(FRAME + "/link/open", data={"ticket": ticket})
-    assert opened.is_success
-    link, seat = opened.json()["path"].split("#share=")
-    adapter.inventory = {"index.html": digest(html)}
-    page = a.get(FRAME + link)
-    assert page.content == html
-    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
-    adapter.inventory["index.html"] = digest(b"changed")
-    assert a.get(FRAME + link).status_code == 502
-    url = FRAME + "/r/" + room + "/shared/"
-    head = {"origin": FRAME, "authorization": "Bearer " + seat}
-    assert a.post(url + "save", headers=head).status_code == 403
-    received = a.post(url + "document", headers=head)
-    assert received.content == first and received.headers["x-ticket"] == seat
-    state["hash"] = digest(output)
-    copied = a.post(url + "save", headers=head)
-    assert copied.content == output and copied.headers["x-sha"] == digest(output)
-    assert "x-ticket" not in copied.headers
-    assert a.get(doc).json()["head"] == item["source"]
-    state["hash"] = "bad"
-    assert a.post(FRAME + "/link/open", data={"ticket": ticket}).status_code == 403
-    entry = b.get(API).json()[0]["grantId"]
-    assert a.put(path + "/members/" + entry, json={"action": "remove"}).is_success
-    assert (
-        b.post(
-            FRAME + "/link/open", data={"ticket": results[1].json()["ticket"]}
-        ).status_code
-        == 403
-    )
-    base = dict(
-        start, action="end", generation=a.get(path).json()["docs"][0]["generation"]
-    )
-    assert a.post(root, params=base).status_code == 502
-    assert a.get(doc).json()["head"] == item["source"]
-    assert not any(r.endswith("/close") for r in requests)
-    state["hash"] = digest(output)
-    assert a.post(root, params=base).status_code == 409
-    current = a.get(path).json()["docs"][0]
-    assert current["number"] == 2 and current["opened"]
-    state["collision"] = False
-    assert a.post(root, params=dict(base, base=current["head"])).is_success
-    assert not a.get(path).json()["docs"][0]["opened"]
-    assert len(a.get(doc).json()["versions"]) == 2
-    assert a.get(FRAME + "/link/?room=" + room).status_code == 403
-
-
-@pytest.mark.parametrize(
-    "delivery,code,outcome",
-    [
-        ("no_connection", 503, "not_sent"),
-        ("stale", 409, "rejected"),
-        ("receipt", 200, "committed"),
-        ("lost_response", 502, "unknown"),
-    ],
-)
-def test_panel_account_edit_and_export_contract(
-    browsers, site, monkeypatch, delivery, code, outcome
-):
+@pytest.fixture
+def panel_host(browsers, site, monkeypatch):
     """Exercise Galpi over HTTP. Only the partner's private Link transport is simulated."""
     import json
     from pathlib import Path
@@ -391,7 +219,7 @@ def test_panel_account_edit_and_export_contract(
     from galpi.backend.store import digest
     from galpi.onedit.policy import ms
     from tests.galpi.test_projection import package
-    from tests.galpi.test_website import FRAME, HOST
+    from tests.galpi.test_website import HOST
 
     html = b"<html><head></head></html>"
     a, b, c, path = group(browsers)
@@ -410,6 +238,17 @@ def test_panel_account_edit_and_export_contract(
         revision=3,
         head=4,
         closed=False,
+        lifetime="explicit-close-v1",
+        hostOnly=True,
+        expiresAt=None,
+        recoverUntil=None,
+        recoverable=False,
+        extensions=[
+            "explicit-close-v1",
+            "refresh-session-v1",
+            "resolve-approval-v1",
+            "draft-version-v1",
+        ],
     )
     calls = []
     failures = {"header": "room", "finish": True, "receipt": "unknown"}
@@ -421,17 +260,41 @@ def test_panel_account_edit_and_export_contract(
             return httpx.Response(200, content=html)
         if kind == "apply":
             assert req.headers["authorization"] == "Bearer ws-key"
-            if delivery == "no_connection":
+            if failures["delivery"] == "no_connection":
                 raise httpx.ConnectError("offline")
-            if delivery == "receipt":
+            if failures["delivery"] == "receipt":
                 return httpx.Response(200, json={"status": "committed", "revision": 4})
-            return httpx.Response(code)
+            return httpx.Response(failures["code"])
         if kind == "lookup":
             assert req.headers["authorization"] == "Bearer owner-key"
-            return httpx.Response(200, json={"status": failures["receipt"]})
-        if kind == "new":
-            return httpx.Response(200, json=dict(id=room, owner="owner-key"))
+            if json.loads(req.content).get("finalize"):
+                return httpx.Response(200, json={"status": "cancelled"})
+            if failures["receipt"] == "committed":
+                return httpx.Response(200, json={"status": "committed", "revision": 4})
+            return httpx.Response(200, json={"status": "unknown"})
+        if kind in ("rooms", "new"):
+            assert req.method == "POST" and req.url.path == "/workspace/" + kind
+            assert not req.content
+            assert req.headers["authorization"] == "Bearer server-only"
+            assert req.headers["x-onedit-room"] == "1"
+            if kind == "rooms":
+                headers = {"X-Onedit-Lifetime": "explicit-close-v1"}
+                if failures.get("ttl_only"):
+                    headers.clear()
+                return httpx.Response(200, headers=headers)
+            assert req.headers["x-onedit-mode"] == "host-only-v1"
+            assert req.headers["x-onedit-lifetime"] == "explicit-close-v1"
+            return httpx.Response(
+                201,
+                json=dict(
+                    id=room, owner="owner-key", hostOnly=True, lifetime="explicit-close-v1"
+                ),
+            )
         if kind == "start":
+            assert req.headers["authorization"] == "Bearer owner-key"
+            assert req.content == first and req.headers["x-sha"] == digest(first)
+            if "rejection" in failures:
+                return httpx.Response(422, text=failures["rejection"])
             return httpx.Response(200, text="b" * 36)
         if kind == "redeem":
             return httpx.Response(
@@ -462,7 +325,10 @@ def test_panel_account_edit_and_export_contract(
         if kind == "approve":
             return httpx.Response(200, json={"proof": "yes"})
         if kind == "export":
-            keys = {k: str(v) for k, v in state.items() if k != "closed"}
+            keys = {
+                k: str(state[k])
+                for k in ("room", "source", "generation", "edition", "revision", "head")
+            }
             keys.update(sha=digest(other), original="1")
             if failures["header"]:
                 keys[failures["header"]] = "wrong"
@@ -475,6 +341,9 @@ def test_panel_account_edit_and_export_contract(
                 },
             )
         if kind == "finish":
+            if failures["finish"] == "lost":
+                state.update(closed=True, reason="finished")
+                raise httpx.ReadTimeout("lost finish acknowledgement")
             return httpx.Response(
                 409 if failures["finish"] else 200, json={"closed": True}
             )
@@ -497,7 +366,7 @@ def test_panel_account_edit_and_export_contract(
     config.write_text(
         json.dumps(
             dict(
-                pin=dict(app="app"),
+                pin=dict(app=team_panel.DEV_232),
                 port=1,
                 token="server-only",
                 listenHost="127.0.0.1",
@@ -512,14 +381,19 @@ def test_panel_account_edit_and_export_contract(
     monkeypatch.setenv("GALPI_LINK_PRIVATE", str(config))
     monkeypatch.setenv("GALPI_LINK_RUNTIME", ".")
     monkeypatch.setattr(
-        team_panel, "KITS", {("app", digest(manifest.encode())): ("sdk", 3)}
+        team_panel, "KITS", {(team_panel.DEV_232, digest(manifest.encode())): ("sdk", 3)}
     )
     Path("dist/onedit-live.sha256").write_text("sdk")
     stamp = Path("dist/onedit-live.app")
     stamp.write_text("wrong")
     with pytest.raises(ValueError, match="link_panel_app_mismatch"):
         team_link.configured(a.web)
-    stamp.write_text("app")
+    stamp.write_text(team_panel.DEV_232)
+    editor = Path("dist/onedit.json")
+    editor.write_text(json.dumps({"version": "2.0.31"}))
+    with pytest.raises(ValueError, match="link_personal_editor_mismatch"):
+        team_link.configured(a.web)
+    editor.write_text(json.dumps({"version": "2.0.32"}))
     link = team_link.configured(a.web)
     a.web.team_link = a.web.work.state.team_link = (
         a.web.work.state.onedit.team_panel
@@ -530,6 +404,142 @@ def test_panel_account_edit_and_export_contract(
             doc + "/panel/join", json=dict(sessionId=sid, base=item["source"])
         )
 
+    return SimpleNamespace(
+        a=a, b=b, c=c, path=path, doc=doc, item=item, room=room, link=link,
+        join=join, calls=calls, failures=failures, state=state, first=first,
+    )
+
+
+def test_join_race_ticket_and_removed_routes(panel_host):
+    from tests.galpi.test_website import FRAME, HOST
+
+    host = panel_host
+    a, b, c = host.a, host.b, host.c
+    join, calls = host.join, host.calls
+    # A legacy service must never receive a room creation or the document.
+    host.failures["ttl_only"] = True
+    assert join(a, "old").status_code == 503
+    assert calls == ["rooms"]
+    del host.failures["ttl_only"]
+    # Rejected files must not strand the reservation or leak upstream details.
+    for code in ("OPEN_UNSUPPORTED_CONTENT", "OPEN_INVALID_XML", "internal-secret"):
+        host.failures["rejection"] = code
+        rejected = join(a, "reject")
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"] == (
+            "link_unavailable" if code == "internal-secret" else code
+        )
+        assert "secret" not in rejected.text
+    del host.failures["rejection"]
+    calls.clear()
+    assert join(c, "view").status_code == 409
+    with ThreadPoolExecutor(2) as pool:
+        entries = [pool.submit(join, user, sid) for user, sid in [(a, "a"), (b, "b")]]
+    results = [entry.result() for entry in entries]
+    assert all(r.is_success and "owner-key" not in r.text for r in results)
+    assert calls.count("rooms") == calls.count("new") == calls.count("start") == 1
+    ticket = {"ticket": results[0].json()["ticket"]}
+    assert a.post(FRAME + "/link/open", data=ticket).is_success
+    assert a.post(FRAME + "/link/open", data=ticket).status_code == 403
+    shared = FRAME + "/r/" + host.room + "/shared/"
+    head = {"origin": FRAME, "X-Onedit-Room": "1", "authorization": "Bearer embed"}
+    proof = dict(origin=HOST, sessionId="a")
+    assert a.post(shared + "redeem", headers=head, json=proof).content == host.first
+    assert a.post(shared + "redeem", headers=head, json=proof).status_code == 403
+    for action in ("document", "save", "export"):
+        assert a.post(shared + action, headers=head, json={}).status_code == 404
+    assert a.get(FRAME + "/link/?room=" + host.room).status_code in (403, 404)
+    host.link.inventory["index.html"] = "0" * 64
+    assert a.get(FRAME + "/ai/live/").status_code == 502
+    entry = b.get(API).json()[0]["grantId"]
+    assert a.put(host.path + "/members/" + entry, json={"action": "remove"}).is_success
+    revoked = {"ticket": results[1].json()["ticket"]}
+    assert b.post(FRAME + "/link/open", data=revoked).status_code == 403
+    assert a.get(host.doc).json()["head"] == host.item["source"]
+    calls.clear()
+    assert a.post(host.doc + "/live", params={"base": host.item["source"]}).status_code == 422
+    for action in ("join", "status", "recover"):
+        params = dict(base=host.item["source"], action=action)
+        assert a.post(host.doc + "/live", params=params).status_code == 422
+    assert not calls
+
+
+def test_finish_ack_lost_is_reconciled_once(panel_host):
+    h = panel_host
+    h.failures["header"] = ""
+    generation = h.join(h.a, "first").json()["generation"]
+    h.failures["finish"] = "lost"
+    result = h.a.post(h.doc + "/live", params=dict(
+        action="end", base=h.item["source"], generation=generation))
+    assert result.is_success and result.json()["number"] == 2
+    assert not h.a.get(h.path).json()["docs"][0]["opened"]
+    assert h.calls.count("finish") == h.calls.count("export") == 1
+
+
+def test_resume_end_requires_exact_saved_point_and_finished_room(panel_host):
+    h = panel_host
+    h.failures["header"] = ""
+    generation = h.join(h.a, "first").json()["generation"]
+    params = dict(action="end", base=h.item["source"], generation=generation)
+    assert h.a.post(h.doc + "/live", params=params).status_code == 409
+    params["base"] = h.a.get(h.doc).json()["head"]
+    h.calls.clear()
+    h.state.update(closed=True, reason="expired")
+    assert h.a.post(h.doc + "/live", params=params).status_code == 410
+    h.state.update(reason="finished", revision=4)
+    assert h.a.post(h.doc + "/live", params=params).status_code == 409
+    assert h.a.get(h.path).json()["docs"][0]["opened"]
+    h.state.update(revision=3)
+    assert h.a.post(h.doc + "/live", params=params).json()["number"] == 2
+    assert not h.a.get(h.path).json()["docs"][0]["opened"]
+    assert set(h.calls) == {"status"}
+
+
+def test_reentry_requires_explicit_close_room(panel_host):
+    """A changed partner lifetime cannot cause re-admission or a silent restart."""
+    host = panel_host
+    generation = host.join(host.a, "first").json()["generation"]
+    original = host.state.copy()
+    host.calls.clear()
+    for change in (
+        {"hostOnly": False},
+        {"lifetime": "ttl"},
+        {"expiresAt": 9999999999999},
+        {"recoverUntil": 9999999999999},
+        {"recoverable": True},
+        {"extensions": ["explicit-close-v1"]},
+        {"extensions": ["refresh-session-v1"]},
+    ):
+        host.state.update(original | change)
+        assert host.join(host.b, "next").status_code == 409
+    assert set(host.calls) == {"status"}
+    host.state.update(original)
+    assert host.join(host.b, "next").json()["generation"] == generation
+    assert "start" not in host.calls
+    assert host.a.get(host.doc).json()["head"] == host.item["source"]
+
+
+@pytest.mark.parametrize(
+    "delivery,code,outcome",
+    [
+        ("no_connection", 503, "unknown"),
+        ("stale", 409, "rejected"),
+        ("receipt", 200, "committed"),
+        ("lost_response", 502, "unknown"),
+    ],
+)
+def test_panel_account_edit_and_export_contract(panel_host, delivery, code, outcome):
+    import json
+
+    from galpi.backend.store import digest
+    from galpi.onedit.policy import ms
+    from tests.galpi.test_website import FRAME, HOST
+
+    host = panel_host
+    a, b, c, path = host.a, host.b, host.c, host.path
+    doc, room, item = host.doc, host.room, host.item
+    join, link, calls, failures = host.join, host.link, host.calls, host.failures
+    failures.update(delivery=delivery, code=code)
     assert join(c, "view").status_code == 409
     session = join(b, "s").json()
     assert session["role"] == "editor" and "owner-key" not in json.dumps(session)
@@ -571,7 +581,7 @@ def test_panel_account_edit_and_export_contract(
         ).status_code
         == 403
     )
-    for invalid in ("가" * 1025, "줄\n추가", "문단\r분리"):
+    for invalid in ("가" * 4001, "줄\n\n추가", "문단\r분리"):
         selection = dict(
             payload["onedit"],
             text=invalid,
@@ -588,7 +598,8 @@ def test_panel_account_edit_and_export_contract(
     with a.web.db() as db:
         turn = db.execute("SELECT turn FROM team_panels WHERE sid='s'").fetchone()[0]
     p = dict(
-        **snap, proposalId="p", previewDigest="c" * 64, before="원문", after="기본 응답"
+        **snap, proposalId="p", previewDigest="c" * 64, before="원문", after="기본 응답",
+        layout={"beforePages": 1, "afterPages": 1},
     )
     body = dict(sessionId="s", turn=turn, proposal=p)
     review = doc + "/panel/review"
@@ -606,6 +617,8 @@ def test_panel_account_edit_and_export_contract(
         ).status_code
         == 409
     )
+    wrong_layout = dict(p, layout={"beforePages": 1, "afterPages": 2})
+    assert b.post(review, json=dict(body, proposal=wrong_layout)).status_code == 409
     choice = b.post(review, json=body).json()
     assert choice["operationId"] and "approve" not in calls
     approve = doc + "/panel/approve"
@@ -623,8 +636,10 @@ def test_panel_account_edit_and_export_contract(
     retired = {**choice, "sessionId": "s"}
     assert a.post(settle, json=retired).status_code == 403
     assert b.post(settle, json={**retired, "operationId": "bad"}).status_code == 409
-    for _ in range(2):
-        assert b.post(settle, json=retired).json()["status"] == "not_sent"
+    finalize = doc + "/panel/finalize"
+    assert b.post(settle, json=retired).json()["status"] == "unknown"
+    assert b.post(finalize, json=retired).json()["status"] == "cancelled"
+    assert b.post(settle, json=retired).json()["status"] == "cancelled"
     late = {**choice, "proposalId": "p"}
     assert b.post(url + "apply", headers=head, json=late).status_code == 409
     assert b.post(approve, json=approval).status_code == 409
@@ -638,9 +653,10 @@ def test_panel_account_edit_and_export_contract(
     assert b.post(
         approve, json={**current, "previewDigest": new["previewDigest"]}
     ).is_success
-    assert b.post(settle, json=retired).status_code == 409
+    assert b.post(settle, json=retired).json()["status"] == "cancelled"
     assert b.post(url + "apply", headers=head, json=late).status_code == 409
     assert "apply" not in calls
+    calls.clear()
     # An interrupted reply must be reconciled without re-applying the edit.
     assert b.post(url + "apply", headers=head, json=edit).status_code == code
     assert b.post(settle, json=current).json()["status"] == outcome
@@ -649,10 +665,15 @@ def test_panel_account_edit_and_export_contract(
     if outcome != "unknown":
         assert "lookup" not in calls
         return
+    if delivery == "no_connection":
+        assert b.post(finalize, json=current).json()["status"] == "cancelled"
+        assert b.post(url + "apply", headers=head, json=edit).status_code == 409
+        assert calls.count("apply") == 1
+        return
     failures["receipt"] = "committed"
-    lookup = b.post(doc + "/panel/lookup", json={**choice, "sessionId": "s"})
-    assert lookup.json()["status"] == "committed"
     assert join(b, "resume").json()["previousApply"] == "committed"
+    lookup = b.post(doc + "/panel/lookup", json={**choice, "sessionId": "resume"})
+    assert lookup.json() == {"status": "committed", "revision": 4}
     assert b.post(doc + "/panel/leave", json={"sessionId": "resume"}).is_success
     assert join(b, "next").json()["previousApply"] != "committed"
     assert calls.count("apply") == 1
@@ -687,13 +708,10 @@ def test_panel_account_edit_and_export_contract(
     # The older base is valid only for save in the same reservation. No
     # duplicate version and no automatic end or cross-room rebasing.
     save = {**params, "action": "save"}
-    assert a.post(doc + "/live", params=save).status_code == 409  # legacy capability
-    monkeypatch.setattr(link, "extended", True)
     assert a.post(doc + "/live", params=save).json()["number"] == 2
     for invalid in (params, {**save, "generation": "other"}, {**save, "base": "unrelated"}):
         assert a.post(doc + "/live", params=invalid).status_code == 409
     assert b.post(doc + "/live", params=save).status_code == 403
-    monkeypatch.setattr(link, "extended", False)
     failures["finish"] = False
     assert a.post(doc + "/live", params={**params, "base": v2["head"]}).is_success
     assert c.post(checkpoint, json={"sessionId": "v"}).status_code == 403
@@ -787,11 +805,15 @@ def test_team_blank_document_is_owned_by_team_and_isolated(browsers):
     assert len(a.get(path).json()["docs"]) == 2
 
 
-def test_expired_workspace_has_no_export_position():
+def test_closed_workspace_has_no_export_position():
     from fastapi import HTTPException
     from galpi.team_panel import position
 
-    state = {"room": "a", "source": "doc", "closed": True}
+    state = {
+        "room": "a", "source": "doc", "closed": True,
+        "lifetime": "explicit-close-v1", "expiresAt": None, "recoverUntil": None,
+        "recoverable": False, "extensions": ["explicit-close-v1", "refresh-session-v1"],
+    }
     with pytest.raises(HTTPException) as exc:
         position(state, "a", "doc")
     assert exc.value.status_code == 410
@@ -801,13 +823,11 @@ def test_expired_workspace_has_no_export_position():
 
 
 def test_panel_extensions_require_kit_and_capability():
-    from galpi.team_panel import Panel
+    from galpi.team_panel import DEV_232, KITS, Panel
 
+    assert {app for app, _ in KITS} == {DEV_232}
     panel = Panel.__new__(Panel)
-    flags = ["resolve-approval-v1", "recover-final-v1"]
-    for flag in flags:
-        assert not panel.supports({"extensions": flags}, flag)
-    panel.extended = True
+    flags = ["resolve-approval-v1", "refresh-session-v1", "explicit-close-v1"]
     for flag in flags:
         assert not panel.supports({}, flag)
         assert not panel.supports({"extensions": flag}, flag)

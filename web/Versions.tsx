@@ -1,3 +1,4 @@
+import {localTime,versionLabel} from "./versionLabel";
 import { useEffect, useRef, useState } from "react";
 import {useLibraryPages} from "./libraryPages";
 import type {Doc} from "./chatTypes";
@@ -15,16 +16,39 @@ type Props = VersionActions & {
   allowUpload:boolean;
 };
 
+function confirmation(row:Doc,history:Doc[]){
+  const latest=Math.max(row.version,...history.map(r=>r.version));
+  const current=history.find(r=>r.final);
+  return [latest>row.version?"최신 v"+latest+"보다 이전 판본입니다. 본문 비교에서 차이를 확인하세요.":"",
+    row.sharedAuthor?"저장자 "+row.sharedAuthor:"",
+    row.liveRoom?"공동편집 진행 중 · 공동 작업본은 별도입니다.":"",
+    row.unresolved?"미해결 의견 "+row.unresolved+"건":"",
+    current?"기존 확정 v"+current.version+"을 대체합니다.":"",
+    "저장하지 않은 변경은 포함되지 않습니다. v"+row.version+"을 확정할까요?"].filter(Boolean).join("\n");
+}
 export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:Props){
   const picker=useRef<HTMLInputElement>(null);
   const [picking,setPicking]=useState(false);
   const [selected,setSelected]=useState<Doc[]>([]);
   const [filter,setFilter]=useState("");
+  const [info,describe]=useState<Doc>();
+  useEffect(()=>{
+    if(!doc.sharedTeam)return;
+    let active=true;
+    void read("/files/"+doc.id+"/versions","GET",undefined).then(data=>{
+      if(active)describe((data as Doc[]).find(r=>r.id===doc.id));
+    }).catch(()=>{if(active)describe(undefined);});
+    return ()=>{active=false;};
+  },[doc.id,doc.sharedTeam,read]);
+  const row=info?.id===doc.id?info:doc;
   const older=doc.newest!==doc.id;
   const final=doc.confirmed || history.find(item=>item.final);
   const page=useLibraryPages(read,picking,doc.workspace,filter.trim(),true,0);
   const candidates=page.docs.filter(d=>d.newest!==doc.newest && d.workspace===doc.workspace);
   return <>
+    <small className="version-metadata">v{row.version} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}
+      {row.created&&" · "+localTime(row.created*1000)}{row.reviewed&&" · 검토 완료 "+localTime(Number(row.reviewed)*1000)}</small>
+    {row.liveRoom&&<small>공동편집 중에는 새 버전 업로드와 복원이 제한됩니다.</small>}
     <div className="data-actions version-tools">
       {!older && <>
         <input type="file" hidden ref={picker} aria-label="새 버전 파일" onChange={e=>{
@@ -32,19 +56,19 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
           e.target.value="";
           if(file)add(doc,file);
         }}/>
-        <button disabled={disabled||!allowUpload} onClick={()=>picker.current?.click()}>새 버전 추가</button>
+        <button disabled={disabled||!allowUpload||row.liveRoom} onClick={()=>picker.current?.click()}>새 버전 추가</button>
       </>}
       <button disabled={disabled} onClick={()=>{
-        if(!doc.final && final && !confirm("기존 확정본을 이 버전으로 바꿀까요? 이전 파일은 그대로 남습니다."))return;
+        if(!doc.final && (older||final) && !confirm(confirmation(doc,history)))return;
         change(doc,doc.final?"unconfirm":"confirm");
       }}>{doc.final?"확정 해제":"확정본 지정"}</button>
       {older && <button disabled={disabled} onClick={()=>{
         if(confirm("이 내용을 최신 버전으로 다시 저장할까요? 기존 버전과 확정 표시는 유지됩니다."))change(doc,"restore");
       }}>이 버전으로 복원</button>}
-      {!older && <button disabled={disabled} aria-expanded={picking} onClick={()=>{
+      {!older && !doc.sharedTeam && <button disabled={disabled} aria-expanded={picking} onClick={()=>{
         setSelected([]);setFilter("");setPicking(!picking);
       }}>다른 문서와 묶기</button>}
-      {(doc.editions??history.length)>1 && <button disabled={disabled} onClick={()=>{
+      {!row.sharedAuthor && (doc.editions??history.length)>1 && <button disabled={disabled} onClick={()=>{
         if(confirm("이 버전만 별도 문서로 분리할까요?"))change(doc,"split");
       }}>따로 분리</button>}
     </div>
@@ -198,7 +222,7 @@ export function EditorHistory({source,read,locked,changed}:{
   async function change(row:Doc,action:"confirm"|"unconfirm"|"restore"){
     if(saving||locked)return;
     if(action==="restore"&&!confirm("이 내용을 새 버전으로 복원할까요? 기존 버전과 확정 표시는 유지됩니다."))return;
-    if(action==="confirm"&&rows.some(r=>r.final)&&!confirm("확정본을 이 버전으로 바꿀까요?"))return;
+    if(action==="confirm"&&(row.id!==rows[0]?.id||rows.some(r=>r.final))&&!confirm(confirmation(row,rows)))return;
     setSaving(true);
     setError("");
     let committed=false;
@@ -214,6 +238,7 @@ export function EditorHistory({source,read,locked,changed}:{
     }finally{setSaving(false);}
   }
   return <div className="panel-body editor-history">
+    <small>자동 저장한 임시본은 정식 버전 기록에 포함되지 않습니다.</small>
     {error&&<p role="alert">{error}</p>}
     {!rows.length&&!error&&<p>버전 기록을 불러오는 중…</p>}
     {locked&&<small>편집 중인 내용을 저장한 뒤 버전을 변경할 수 있습니다.</small>}
@@ -222,7 +247,7 @@ export function EditorHistory({source,read,locked,changed}:{
     {rows.map((row,i)=><section key={row.id}>
       <b>v{row.version}{i===0?" · 최신본":""}{row.final?" · 확정본":""}{row.id===source?" · 열려 있음":""}</b>
       <div>{row.name}</div>
-      <small>{row.created&&new Date(row.created*1000).toLocaleString("ko-KR")} · {row.restored?"복원":row.saved?"온편집 저장":"파일 업로드"}</small>
+      <small>{row.created&&localTime(row.created*1000)} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}{row.reviewed&&" · 검토 완료 "+localTime(Number(row.reviewed)*1000)}</small>
       <div className="data-actions">
         <button disabled={saving||locked} onClick={()=>void change(row,row.final?"unconfirm":"confirm")}>{row.final?"확정 해제":"확정본 지정"}</button>
         {i>0&&<button disabled={saving||locked} onClick={()=>void change(row,"restore")}>이 버전으로 복원</button>}

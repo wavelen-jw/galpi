@@ -272,14 +272,14 @@ def test_flat_handoff_checks_identity_and_runtime_before_install(tmp_path, monke
     assert not (root / "current").exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21","2.0.26"])
+@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21","2.0.26", "2.0.32"])
 def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     root = tmp_path / "kit"
-    assets = tmp_path if version in ("2.0.21", "2.0.26") else tmp_path / "assets"
+    assets = tmp_path if version in ("2.0.21", "2.0.26", "2.0.32") else tmp_path / "assets"
     assets.mkdir(exist_ok=True)
     names = (f"onedit-ai-host-sdk-{version}.tgz", release.RUNTIME, "onedit-link-workspace.tar.gz")
     hashes = (*release.DEV_PAIRS[version], release.DEV_LINKS[version])
-    if version in ("2.0.21", "2.0.26"):
+    if version in ("2.0.21", "2.0.26", "2.0.32"):
         pin = {"productionSource": release.DEV_SOURCES[version], "app": "test", "sdkEditor": "other"}
         (tmp_path / "PIN.json").write_bytes(encode(pin))
         with pytest.raises(ValueError, match="unexpected development kit"):
@@ -301,23 +301,11 @@ def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     assert not root.exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21","2.0.26"])
-def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
-    from galpi.team_panel import DEV_204, DEV_205, DEV_207, DEV_209, DEV_210, DEV_217, DEV_218, DEV_219, DEV_221, DEV_226, KITS, PUBLIC_200, PUBLIC_202, Panel
+def test_live_rejects_legacy_and_mixed_builds(tmp_path, monkeypatch):
+    from galpi.team_panel import DEV_232 as current, KITS, Panel
 
-    current, old_app = {
-        "2.0.26": (DEV_226, DEV_221),
-        "2.0.21": (DEV_221, DEV_219),
-        "2.0.19": (DEV_219, DEV_218),
-        "2.0.18": (DEV_218, DEV_217),
-        "2.0.17": (DEV_217, DEV_210),
-        "2.0.10": (DEV_210, DEV_209),
-        "2.0.9": (DEV_209, DEV_207),
-        "2.0.7": (DEV_207, DEV_205),
-        "2.0.5": (DEV_205, DEV_204),
-        "2.0.4": (DEV_204, PUBLIC_202),
-        "2.0.2": (PUBLIC_202, PUBLIC_200),
-    }[version]
+    old_app = "82ad00189334a5205455d3cd6359a37a6f9d13deec981074a76ebc35753b1af1"
+    old = "923e25d6828a74eedbacaeb82c3957a6e71d15d62130b0cadc9eb7c38c14473c"
     monkeypatch.chdir(tmp_path)
     dist = tmp_path / "dist"
     dist.mkdir()
@@ -325,15 +313,17 @@ def test_live_rejects_mixed_builds(tmp_path, monkeypatch, version):
     inventory = next(key for app, key in KITS if app == current)
     sdk, phase = KITS[current, inventory]
     assert phase == 3
-    old = next(key for app, key in KITS if app == old_app)
-    with pytest.raises(ValueError, match="link_panel_kit_mismatch"):
-        Panel(None, state, old)
+    # 2.0.31 shares its SDK hash with 2.0.32. Even a complete old kit must fail.
     (dist / "onedit-live.sha256").write_text(sdk)
     (dist / "onedit-live.app").write_text(old_app)
+    (dist / "onedit.json").write_bytes(encode({"version": "2.0.31"}))
+    with pytest.raises(ValueError, match="link_panel_kit_mismatch"):
+        Panel(None, {"pin": {"app": old_app}}, old)
+    with pytest.raises(ValueError, match="link_panel_kit_mismatch"):
+        Panel(None, state, old)
     with pytest.raises(ValueError, match="link_panel_app_mismatch"):
         Panel(None, state, inventory)
     (dist / "onedit-live.app").write_text(current)
-    (dist / "onedit.json").write_bytes(encode({"version": "2.0.2" if version == "2.0.4" else "2.0.1"}))
     with pytest.raises(ValueError, match="link_personal_editor_mismatch"):
         Panel(None, state, inventory)
 

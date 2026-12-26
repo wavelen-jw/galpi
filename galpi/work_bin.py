@@ -47,6 +47,13 @@ def archive(db, owner, target):
         name,space,version = row
         name += " · v"+str(version)
         ids = [target.source]
+    catalog = {entry["name"]: entry for entry in workspace.catalog(db, owner)} if space else {}
+    original_path = []
+    current = space
+    while current in catalog:
+        entry = catalog.pop(current)
+        original_path.insert(0, entry.get("title") or current)
+        current = entry.get("parent")
     editions.guard_drafts(db,owner,ids,deleting=True)
     token = uid()
     key = prefix(owner)+token
@@ -70,7 +77,7 @@ def archive(db, owner, target):
         db.execute("UPDATE sources SET owner=? WHERE owner=? AND id IN (SELECT value FROM json_each(?))",
                    (key,owner,dump(ids)))
     days = max(1,int(os.getenv("GALPI_FILE_TRASH_DAYS","30")))
-    record = dict(id=token,name=name,space=space,folder=folder,count=len(ids),expires=now()+days*86400)
+    record = dict(id=token,name=name,space=space,originalPath=original_path,folder=folder,count=len(ids),expires=now()+days*86400)
     db.execute("INSERT INTO settings VALUES(?,?)",(key,dump(record)))
     return record
 

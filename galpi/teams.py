@@ -43,6 +43,22 @@ CREATE TABLE IF NOT EXISTS team_rooms(
  reservation TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS team_seats(
  id TEXT PRIMARY KEY, room TEXT, grant_id TEXT, identity TEXT, UNIQUE(room,grant_id));
+CREATE TABLE IF NOT EXISTS team_room_access(
+ room TEXT NOT NULL, account TEXT NOT NULL, grant_id TEXT NOT NULL, kind TEXT NOT NULL,
+ PRIMARY KEY(room,account), UNIQUE(room,grant_id));
+CREATE INDEX IF NOT EXISTS team_room_account ON team_room_access(account,kind);
+CREATE TRIGGER IF NOT EXISTS team_room_remove AFTER DELETE ON team_members WHEN old.joined=1 BEGIN
+ UPDATE team_room_access SET kind='removed' WHERE account=old.account AND room IN
+   (SELECT r.room FROM team_rooms r JOIN team_docs d ON d.id=r.doc WHERE d.team=old.team);
+ INSERT OR IGNORE INTO team_room_access(room,account,grant_id,kind)
+   SELECT r.room,old.account,old.grant_id,'removed' FROM team_rooms r
+   JOIN team_docs d ON d.id=r.doc WHERE d.team=old.team AND r.room IS NOT NULL;
+ END;
+CREATE TRIGGER IF NOT EXISTS team_room_end AFTER DELETE ON team_rooms WHEN old.room IS NOT NULL BEGIN
+ DELETE FROM settings WHERE name=('galpi.guest.' || old.doc);
+ DELETE FROM settings WHERE name IN
+   (SELECT 'galpi.edit.' || grant_id || '.' || old.doc FROM team_room_access WHERE room=old.room AND kind<>'starter');
+ DELETE FROM team_room_access WHERE room=old.room; END;
 CREATE TRIGGER IF NOT EXISTS team_seat_revoke AFTER DELETE ON team_members BEGIN
  DELETE FROM team_seats WHERE grant_id=old.grant_id; END;
 CREATE TRIGGER IF NOT EXISTS team_seat_end AFTER DELETE ON team_rooms BEGIN
@@ -82,6 +98,10 @@ class Invitation(BaseModel):
     person: str = Field(default="",max_length=64)
     query: str = Field(default="",max_length=80)
     role: Literal["edit", "view"] = "edit"
+
+
+class LinkStatus(BaseModel):
+    token: str = Field(default="", max_length=64)
 
 
 class GuestLink(BaseModel):
@@ -155,6 +175,37 @@ def member(db, team, account, roles=("owner", "edit", "read", "view")):
     return row
 
 
+def panel_member(db, team, doc, account, roles=("owner", "edit", "read", "view")):
+    """A link participant may only act inside the room they joined."""
+    explicit = db.execute(
+        "SELECT * FROM team_members WHERE team=? AND account=? AND joined=1",
+        (team, account),
+    ).fetchone()
+    if explicit:
+        require(explicit["role"] in roles, 403)
+        return explicit
+    row = db.execute(
+        """SELECT a.grant_id,a.account,d.team,'edit' AS role,0 AS joined FROM team_room_access a
+           JOIN team_rooms r ON r.room=a.room JOIN team_docs d ON d.id=r.doc
+           WHERE d.team=? AND d.id=? AND a.account=? AND a.kind='participant'""",
+        (team, doc, account),
+    ).fetchone()
+    require(row)
+    require("edit" in roles, 403)
+    return row
+
+
+def end_authority(db, team, doc, user):
+    grant = member(db, team, user, ("owner", "edit"))
+    if grant["role"] != "owner":
+        require(db.execute(
+            """SELECT 1 FROM team_room_access a JOIN team_rooms r ON r.room=a.room
+               WHERE r.doc=? AND a.kind='starter' AND a.account=? AND a.grant_id=?""",
+            (doc, user, grant["grant_id"]),
+        ).fetchone(), 403)
+    return grant
+
+
 def document(db, team, doc):
     row = db.execute(
         "SELECT * FROM team_docs WHERE team=? AND id=?", (team, doc)
@@ -201,6 +252,8 @@ def check_base(db, team, doc, base, name, room=None):
         return
     d = document(db, team, doc)
     active = db.execute("SELECT room FROM team_rooms WHERE doc=?", (doc,)).fetchone()
+    if active and not room:
+        raise HTTPException(409, "history_live")
     require(
         d["head"] == base
         and (bool(active) == bool(room))
@@ -224,7 +277,6 @@ def save(
     room=None,
     point=None,
     login=None,
-    recovery=False,
 ):
     """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
     key = doc or uid("T")
@@ -242,9 +294,10 @@ def save(
         pass
 
     def reserve(db, sid, status):
-        member(
-            db, team, account, ("owner",) if restored or recovery else ("owner", "edit")
-        )
+        if room and not restored:
+            panel_member(db, team, doc, account, ("owner", "edit"))
+        else:
+            member(db, team, account, ("owner",) if restored else ("owner", "edit"))
         current = sharing.binding(db, team)
         require(bool(current) == bool(link), 409)
         if personal:
@@ -339,6 +392,50 @@ def install(app, routes):
         db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
                    ("galpi.invite."+team, json.dumps(record)))
         return dict(team=team, token=token)
+
+    def link_state(db, team, user, key, change):
+        owner = member(db, team, user, ("owner",))
+        row = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
+        item = json.loads(row[0]) if row else {}
+        expiry = item.get("expires", 0)
+        active = item.get("grant") == owner["grant_id"] and (
+            expiry is None if key.startswith("galpi.guest.") else type(expiry) is int and expiry > now()
+        )
+        return dict(active=active, matches=active and item.get("hash") == digest(change.token.encode()))
+
+    @routes.post("/teams/{team}/invite-status")
+    def invite_status(team: str, user: Annotated[str, user_auth], change: LinkStatus):
+        with store.db() as db:
+            return link_state(db, team, user, "galpi.invite."+team, change)
+
+    @routes.post("/teams/{team}/docs/{doc}/guest-status")
+    def guest_status(team: str, doc: str, user: Annotated[str, user_auth], change: LinkStatus):
+        with store.db() as db:
+            member(db, team, user, ("owner",))
+            document(db, team, doc)
+            from .guest_edit import participants
+            return dict(link_state(db, team, user, "galpi.guest."+doc, change),
+                        participants=participants(db, doc))
+
+    @routes.delete("/teams/{team}/docs/{doc}/participants/{grant}")
+    async def exclude(team: str, doc: str, grant: str, user: Annotated[str, user_auth]):
+        from .guest_edit import exclude_participant
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner",))
+            document(db, team, doc)
+            revoked = exclude_participant(db, doc, grant)
+        link = getattr(app.state, "team_link", None)
+        if revoked and link:
+            await link.revoke(revoked)
+        return {}
+
+    @routes.get("/teams/link-documents")
+    def link_documents(user: Annotated[str, user_auth]):
+        from .guest_edit import targets
+        panel = getattr(getattr(app.state, "team_link", None), "panel", None)
+        with store.db() as db:
+            return dict(items=targets(db, panel, user) if panel else [])
 
     @routes.post("/teams/{team}/invite-link")
     def issue_link(team: str, user: Annotated[str, user_auth], change: InviteRole):
@@ -767,6 +864,16 @@ def install(app, routes):
         user=account(o)
         with store.db() as db:
             db.execute("BEGIN")
+            if focus and not db.execute(
+                "SELECT 1 FROM team_members WHERE team=? AND account=? AND joined=1", (team,user)
+            ).fetchone():
+                from .guest_edit import targets
+                panel = getattr(getattr(app.state, "team_link", None), "panel", None)
+                require(panel and not roster and not q and not offset)
+                matches = targets(db, panel, user, focus)
+                require(matches and matches[0]["team"] == team)
+                return dict(members=[], aiEnabled=False, docs=[matches[0]["doc"]],
+                            more=False, role="edit", live=True, panel=panel)
             current = member(db, team, user)
             if focus:
                 document(db, team, focus)
@@ -794,6 +901,8 @@ def install(app, routes):
                 for r in db.execute(
                     """SELECT d.id,d.name,d.head,d.final,v.number,s.approved,
                 f.number AS confirmed,s.created,s.status,r.opened,r.reservation AS generation,
+                EXISTS(SELECT 1 FROM team_room_access a WHERE a.room=r.room AND a.kind='starter'
+                       AND a.grant_id=:grant AND a.account=:account) AS starter,
                 EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head) AS reviewing,
                 (SELECT count(*) FROM team_notes n WHERE n.doc=d.id AND NOT n.done) AS notes
                 FROM team_docs d JOIN sources s ON s.id=d.head JOIN team_versions v ON v.source=d.head
@@ -803,12 +912,16 @@ def install(app, routes):
                 ORDER BY s.created DESC,d.rowid DESC LIMIT 51 OFFSET :offset""",
                     dict(
                         team=team,
+                        grant=current["grant_id"],
+                        account=user,
                         focus=focus,
                         hits=None if matches is None else json.dumps(list(matches)),
                         offset=max(offset, 0),
                     ),
                 )
             ]
+            for item in docs:
+                item["canEnd"] = bool(item.pop("starter") or current["role"] == "owner")
             return dict(
                 members=members,
                 aiEnabled=bool(link and docs and sharing.permission(db,team,docs[0]["head"],o)),
@@ -881,6 +994,9 @@ def install(app, routes):
                 dict(r)
                 for r in db.execute(
                     """SELECT v.source,v.number,v.restored,v.point,s.created,
+                   EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
+                   EXISTS(SELECT 1 FROM galpi_file_links l WHERE l.source=v.source) AS saved,
+                   (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
                    coalesce(nullif(a.display_name,''),a.email) AS author FROM team_versions v
                    JOIN sources s ON s.id=v.source JOIN galpi_accounts a ON a.workspace=v.author
                    WHERE v.doc=? ORDER BY v.number DESC""",
@@ -1085,7 +1201,7 @@ def install(app, routes):
         base: str,
         user: Annotated[str, user_auth],
         request: Request,
-        action: Literal["join", "save", "end", "status", "recover"] = "join",
+        action: Literal["save", "end"],
         generation: str = "",
     ):
         link = getattr(app.state, "team_link", None)

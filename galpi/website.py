@@ -215,9 +215,6 @@ class Site:
                 raise HTTPException(403)
             if path in {"/", "/index.html"} or path in READERS:
                 response = await self.static.get_response("index.html", scope)
-            elif path == "/work/guest":
-                from .guest_edit import entry
-                response = await entry(self.team_link, req)
             elif path in ASSESSMENT:
                 if req.method not in ("GET", "HEAD"):
                     raise HTTPException(405)
@@ -257,7 +254,10 @@ class Site:
                     name = self.accounts.session(account_token, browser)
                 else:
                     name = archive_name if grant else ""
-                if self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",
+                if path == "/work/guest":
+                    from .guest_edit import entry
+                    response = await entry(self.team_link, req, name if self.accounts else "")
+                elif self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",
                                               "/work/account/recovery-code", "/work/account/recover"):
                     response = await self.account_request(req, name, browser)
                 elif path in ("/work/account/send-code","/work/account/verify-code","/work/account/complete","/work/account/manage"):
@@ -380,11 +380,16 @@ class Site:
         if req.url.path == "/work/ops/event":
             if req.method!="POST" or req.headers.get("x-galpi-workspace")!=uid:
                 raise HTTPException(403)
+            from starlette.requests import ClientDisconnect
             raw = bytearray()
-            async for part in req.stream():
-                if len(raw)+len(part)>1536:
-                    raise HTTPException(413)
-                raw.extend(part)
+            try:
+                async for part in req.stream():
+                    if len(raw)+len(part)>1536:
+                        raise HTTPException(413)
+                    raw.extend(part)
+            except ClientDisconnect:
+                # A closing tab may abandon telemetry before its body arrives.
+                return Response(status_code=204)
             try:
                 item=json.loads(raw)
                 event, trace=item["event"],item["trace"]

@@ -86,6 +86,8 @@ def test_online_snapshot_keeps_saved_data_without_reactivating_rooms(
                     "INSERT INTO team_rooms(doc,base,room,reservation) VALUES('test','saved','live','one')"
                 )
                 db.execute("INSERT INTO team_panels(seat,sid) VALUES('member','panel')")
+                db.execute("INSERT INTO team_room_access VALUES('live','member','grant','participant')")
+                db.execute("INSERT INTO settings VALUES('galpi.guest.test','example')")
             with pytest.raises(ValueError, match="missing_link"):
                 pg_backup.backup(src, backup)
             with pytest.raises(ValueError, match="choose_one"):
@@ -104,6 +106,8 @@ def test_online_snapshot_keeps_saved_data_without_reactivating_rooms(
             check(restored)
             with restored.db() as db:
                 assert not db.execute("SELECT * FROM team_rooms").fetchone()
+                assert not db.execute("SELECT * FROM team_room_access").fetchone()
+                assert not db.execute("SELECT value FROM settings WHERE name='galpi.guest.test'").fetchone()
                 assert not db.execute("SELECT * FROM team_panels").fetchone()
                 assert not db.execute(
                     "SELECT 1 FROM settings WHERE name='work.account-session.old'"

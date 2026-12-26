@@ -100,7 +100,8 @@ function Progress({step,start}:{step:string;start:number}) {
   return <span className="progress"><span role="status">{step}</span>
     {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}</span>;
 }
-function App() {
+type JoinedDocument={team:string;doc:string;account:string};
+function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [demo, setDemo] = useState<Demo | null>(null);
   const [welcomeIndex, setWelcomeIndex] = useState(()=>Math.floor(Math.random()*welcomeMessages.length));
   const canRead = reader && !!(demo?.accountLogin ? demo.archiveOpen : demo?.workspace);
@@ -286,6 +287,7 @@ function App() {
         throw Error("저장소에 연결하지 못했습니다. 잠시 후 처리 결과를 확인해 주세요.");
       if (r.status===409 && (path.includes("/versions") || (method==="DELETE" && path.startsWith("/files/")))) {
         const {detail}=await r.json().catch(()=>({}));
+        if(detail==="history_live")throw Error("공동편집 중에는 복원할 수 없습니다. 관리자가 공동 작업본을 저장하고 공동편집을 종료한 뒤 복원하세요.");
         if(detail==="history_draft")throw Error("온편집에 임시본이 있습니다. 먼저 저장하고 다시 시도해 주세요.");
         if(detail==="two_finals")throw Error("각 문서에 확정본이 있습니다. 하나만 남기고 확정을 해제해 주세요.");
         if(detail==="history_scope")throw Error("같은 업무공간에 있는 문서만 묶을 수 있습니다.");
@@ -785,16 +787,37 @@ function App() {
   const [recentFiles,displayRecent]=useState<{client:typeof teams;items:RecentDocument[]}>();
   const [pinRevision,refreshPins]=useState(0);
   const directory=teams?.openPanel?teams:undefined;
+  const entered=useRef(false);
+  useEffect(()=>{
+    if(!invitationDoc||!directory||busy||entered.current||demo?.workspace!==invitationDoc.account)return;
+    entered.current=true;
+    void teamRequest(directory,"/"+invitationDoc.team+"?focus="+invitationDoc.doc).then(current=>{
+      const doc=current.docs.find((d:{id:string})=>d.id===invitationDoc.doc);
+      if(!doc||!current.panel||!current.live)throw Error();
+      return directory.openPanel?.({...current.panel,team:invitationDoc.team,doc,owner:current.role==="owner",allowPrint:true});
+    }).catch(()=>E("참여 문서를 열 수 없습니다. 함께 쓰기에서 권한을 확인해 주세요."));
+  },[invitationDoc,directory,busy,demo?.workspace]);
   const liveDoc=work.shared?.live?.status==="online"?work.shared.target.doc.id:undefined;
   useEffect(()=>{
     if(!directory){displayRecent(undefined);return;}
     let active=true;
-    const reload=()=>teamRequest(directory,"/recent-documents"+(focusChat?"?focus="+encodeURIComponent(focusChat):"")).then(items=>{
-      if(active)displayRecent({client:directory,items});
-    }).catch(()=>{if(active)displayRecent(undefined);});
+    let requestNo=0;
+    let hasShared=false;
+    const reload=()=>{const request=++requestNo;return teamRequest(directory,"/recent-documents"+(focusChat?"?focus="+encodeURIComponent(focusChat):"")).then(items=>{
+      if(active&&request===requestNo){hasShared=items.some((d:RecentDocument)=>d.team);displayRecent({client:directory,items});}
+    }).catch(()=>{if(active&&request===requestNo)displayRecent(undefined);});};
+    const invalidate=()=>{displayRecent(undefined);void reload();};
+    const poll=setInterval(()=>{
+      if(hasShared&&!document.hidden)void reload();
+    },60000);
+    const revisited=()=>{if(!document.hidden)invalidate();};
+    document.addEventListener("visibilitychange",revisited);
+    window.addEventListener("galpi-access-change",invalidate);
     void reload();
     window.addEventListener("focus",reload);
-    return ()=>{active=false;window.removeEventListener("focus",reload);};
+    const changed=(e:StorageEvent)=>{if(e.key==="galpi-access-change"){displayRecent(undefined);void reload();}};
+    window.addEventListener("storage",changed);
+    return ()=>{active=false;clearInterval(poll);document.removeEventListener("visibilitychange",revisited);window.removeEventListener("galpi-access-change",invalidate);window.removeEventListener("focus",reload);window.removeEventListener("storage",changed);};
   },[directory,libraryRevision,liveDoc,work.editor?.source,pinRevision,focusChat,navigation.version]);
   const documents=directory&&recentFiles?.client===directory?recentFiles.items:undefined;
   const linkedFiles=focusChat?documents?.filter(d=>d.chat===focusChat||d.chats?.includes(focusChat)):undefined;
@@ -1083,6 +1106,11 @@ function App() {
     const timeout = window.setTimeout(() => setCopied(null), 1800);
     return () => window.clearTimeout(timeout);
   }, [copied]);
+  const selectedEditor=work.shared?.pin?work.shared:work.editor?.pin||work.intent==="working"?work.editor:undefined;
+  const questionTarget=useRef<typeof selectedEditor>(undefined);
+  useEffect(()=>{
+    if(!input.trim()||selectedEditor)questionTarget.current=selectedEditor;
+  },[input,selectedEditor]);
   async function send(
     id = chat?.id,
     parent = chat?.head ?? null,
@@ -1092,6 +1120,10 @@ function App() {
     retry?: Turn,
   ) {
     if (!approvedForSend || !me || !text.trim() || busy || navigating || backgroundTurn) return;
+    if(!retry&&questionTarget.current&&questionTarget.current!==selectedEditor){
+      if(!confirm("문서 또는 선택한 글의 연결이 변경됐습니다. 취소하면 질문이 남습니다. 원래 대상 없이 현재 상태로 전송할까요?"))return;
+      questionTarget.current=undefined;
+    }
     if (!retry && directChat && !example && !work.editor?.pin && !work.shared?.pin) {
       const kind=composeHint(text,!!files.length || !!(work.editor?.name && !work.editor.untouched) ||
         !!chat?.turns.some(t=>t.status==="completed" && t.attachments.length>0));
@@ -1862,12 +1894,21 @@ function App() {
     {work.visible && (work.frame||work.shared) && <DocumentDivider/>}
     <Documents d={work} busy={busy||navigating} share={teams?link=>{openSettings("library",true);setSharedVersion(link);}:undefined}/>
     </div>
-    {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);requestComposerFocus(true);}}>
+      {work.otherTab&&<Modal title="다른 탭에서 편집 중" close={work.dismissOther} variant="organize">
+        <div className="panel-body">
+          <p>이 브라우저의 다른 탭에서 편집을 이어가세요. 여기서는 저장본을 읽을 수 있습니다. 저장 전 변경은 포함되지 않습니다.</p>
+          <div className="organize-actions">
+            <button onClick={work.dismissOther}>취소</button>
+            <button className="primary" onClick={work.readOther}>저장본 v{work.otherTab.number} 읽기</button>
+          </div>
+        </div>
+      </Modal>}
+    {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">
         <label className="search-field"><Icon name="search"/>
           <input data-initial-focus id="chat-search" type="search" value={query} onChange={e=>Q(e.target.value.trimStart())}
             aria-label="대화 검색" placeholder="제목이나 대화 내용 검색" autoComplete="off"
-            onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();Q("");setSearchOpen(false);requestComposerFocus(true);return;}if(e.key==="Enter"&&!e.nativeEvent.isComposing&&found?.length&&!navigationBlocked)openChat(found[0]);}}/>
+            onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();Q("");setSearchOpen(false);return;}if(e.key==="Enter"&&!e.nativeEvent.isComposing&&found?.length&&!navigationBlocked)openChat(found[0]);}}/>
         </label>
         {query && searchFailed ? <p role="alert">대화를 검색하지 못했습니다. 연결 상태를 확인하세요. <button onClick={()=>retrySearch(n=>n+1)}>다시 검색</button></p>
           : <p role="status">{query?found?found.length?"검색 결과 "+found.length+"건":"일치하는 대화가 없습니다.":"검색 중…":"최근 대화"}</p>}
@@ -2083,7 +2124,11 @@ function App() {
   </div>;
 }
 const guest=hosted && location.hash.startsWith("#join=") ? location.hash.slice(6) : undefined;
-createRoot(document.getElementById("root")!).render(guest!==undefined?<GuestPage code={guest}/>:<App/>);
+const root=createRoot(document.getElementById("root")!);
+root.render(guest!==undefined?<GuestPage code={guest} open={joined=>{
+  history.replaceState(null,"",location.pathname+location.search);
+  root.render(<App joined={joined}/>);
+}}/>:<App/>);
 
 function LinkedFiles({files,blocked,open}:{files:RecentDocument[];blocked:boolean;open:(d:RecentDocument)=>void}){
   const [anchor,setAnchor]=useState<HTMLElement|null>(null);

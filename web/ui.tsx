@@ -85,6 +85,7 @@ export function Modal({ docked=false, title, navigation, close, children, varian
   const el = useRef<HTMLDialogElement>(null);
   const id = useId();
   useLayoutEffect(() => {
+    const caller=document.activeElement;
     const current = el.current!;
     if(docked)current.show();
     else {
@@ -96,7 +97,21 @@ export function Modal({ docked=false, title, navigation, close, children, varian
       if(nested.length&&focus instanceof HTMLElement)focus.focus();
     }
     current.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
-    return () => current.close();
+    return () => {
+      current.close();
+      if(!docked)requestAnimationFrame(()=>{
+        if(document.activeElement!==document.body)return;
+        const parent=document.querySelector<HTMLDialogElement>("dialog:modal")??document.querySelector<HTMLDialogElement>("dialog.hub-full[open]");
+        if(caller instanceof HTMLElement&&caller.isConnected&&(!parent||parent.contains(caller)))caller.focus({preventScroll:true});
+        if(document.activeElement===document.body)parent?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({preventScroll:true});
+      });
+      if(variant.includes("hub-full")||variant.includes("chat-search")){
+        requestAnimationFrame(()=>{
+          if(document.activeElement===document.body&&!document.querySelector("dialog:modal"))
+            document.querySelector<HTMLButtonElement>(variant.includes("chat-search")?".search-trigger":".library-trigger")?.focus({preventScroll:true});
+        });
+      }
+    };
   }, [docked]);
   useEffect(()=>{
     if(!docked)return;
@@ -108,6 +123,14 @@ export function Modal({ docked=false, title, navigation, close, children, varian
   },[docked,close]);
   return (
     <dialog ref={el} aria-labelledby={id} className={"panel " + variant}
+      onKeyDown={e=>{
+        if(docked||e.key!=="Tab"||e.target instanceof Element&&e.target.closest("dialog")!==e.currentTarget)return;
+        const stops=Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button,input,textarea,select,a[href],[tabindex]"))
+          .filter(node=>node.tabIndex>=0&&!node.matches(":disabled")&&node.getClientRects().length);
+        if(stops.length&&e.target===(e.shiftKey?stops[0]:stops.at(-1))){
+          e.preventDefault();(e.shiftKey?stops.at(-1):stops[0])?.focus();
+        }
+      }}
       onCancel={e => {e.preventDefault(); e.stopPropagation(); close();}}
       onClick={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="panel-inner">

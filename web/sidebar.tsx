@@ -488,7 +488,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="people" size={18}/>함께 쓰기</button>}
       <div className="team-entry">
-        <button className="side-item" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
+        <button className="side-item library-trigger" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
         <span className="team-sr" role="status" aria-atomic="true">대기 중인 공유 초대 {p.invitations}건</span>
         {p.invitations>0&&<button className="team-badge" aria-label={`공유 초대 ${p.invitations}건 보기`}
           onClick={()=>p.settings("library",true)}>초대 {p.invitations}</button>}

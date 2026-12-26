@@ -356,6 +356,10 @@ class Bridge(Policy):
                     from ..workspace import connect
                     check(not doc["base"] or independent,"editor_destination",409)
                     connect(db,sid,target)
+                elif doc.get("source") and not doc["base"] and doc.get("head"):
+                    # A detached recovery keeps source restrictions but no inherited sharing.
+                    from ..workspace import connect
+                    connect(db,sid,"")
                 elif doc["base"] and not independent:
                     # Editing an existing document always follows its own location.
                     from ..workspace import connect,linked
@@ -442,7 +446,19 @@ def install(app):
                 raw=await body(request,review.EDITOR_BYTES)
                 if action=='checkpoint':
                     return await asyncio.to_thread(checkpoints.write,bridge,owner,meta,raw)
-                result = await asyncio.to_thread(bridge.persist,owner,meta,raw)
+                try:
+                    result = await asyncio.to_thread(bridge.persist,owner,meta,raw)
+                except HTTPException as error:
+                    if error.status_code == 409 and error.detail in (
+                        "editor_live_conflict", "editor_save_conflict", "editor_draft_conflict"
+                    ):
+                        try:
+                            recovered = await asyncio.to_thread(checkpoints.recover_rejected,bridge,owner,meta,raw)
+                        except (HTTPException, OSError, sqlite3.Error, ValueError):
+                            recovered = False
+                        if recovered:
+                            raise HTTPException(409,"editor_private_recovery") from error
+                    raise
                 from ..ops_log import emit
                 emit("editor.saved", data={"version":result.get("version"), "bytes":len(raw)})
                 return result

@@ -1,4 +1,4 @@
-"""A revocable document capability. Guests never receive an account or membership."""
+"""Revocable document links. Signed-in participants are scoped to one active room."""
 
 import asyncio
 import json
@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse, Response
 from .accounts import _matches, _verifier
 from .backend.store import digest, now
 from .teams import document, member, require, source_row
+from .web_access import identify
 
 _slots = BoundedSemaphore(2)
 
@@ -35,7 +36,7 @@ def issue(db, team, doc, account, verifier):
     record = dict(
         grant=owner["grant_id"],
         hash=digest(token.encode()),
-        expires=now() + 86400,
+        expires=None,
         verifier=verifier,
         sessions={},
     )
@@ -57,7 +58,7 @@ def read(db, doc, key):
     require(row, 410)
     record = json.loads(row["value"])
     require(
-        record["expires"] > now()
+        record.get("expires", 0) is None
         and record["grant"] == row["grant_id"]
         and secrets.compare_digest(record["hash"], key),
         410,
@@ -94,7 +95,82 @@ def authorize(store, doc, key, password):
     return row
 
 
-async def entry(panel, req):
+def participants(db, doc):
+    items = []
+    for row in db.execute(
+        """SELECT a.grant_id, u.display_name, u.email FROM team_room_access a
+           JOIN galpi_accounts u ON u.workspace=a.account JOIN team_rooms r ON r.room=a.room
+           JOIN team_docs d ON d.id=r.doc
+           WHERE r.doc=? AND a.kind='participant'
+           AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team=d.team
+                           AND m.account=a.account AND m.joined=1)
+           ORDER BY a.rowid""", (doc,)
+    ):
+        local, _, domain = row["email"].partition("@")
+        items.append(dict(grantId=row["grant_id"], name=row["display_name"] or "참여자",
+                          hint=local[:min(2, max(1, len(local)-2))]+"***@"+domain))
+    return items
+
+
+def exclude_participant(db, doc, grant):
+    row = db.execute(
+        """SELECT r.room,r.owner_key,s.identity FROM team_rooms r
+           JOIN team_room_access a ON a.room=r.room
+           LEFT JOIN team_seats s ON s.room=r.room AND s.grant_id=a.grant_id
+           WHERE r.doc=? AND a.grant_id=? AND a.kind='participant'""", (doc, grant)
+    ).fetchone()
+    require(row)
+    db.execute("UPDATE team_room_access SET kind='removed' WHERE room=? AND grant_id=?",
+               (row["room"], grant))
+    db.execute("DELETE FROM team_seats WHERE room=? AND grant_id=?", (row["room"], grant))
+    return row if row["identity"] else None
+
+
+def targets(db, panel, account, doc=""):
+    rows = db.execute(
+        """SELECT d.team,d.id,d.name,d.head,d.final,v.number,s.status,
+                  r.opened,r.reservation AS generation,u.display_name AS inviter
+           FROM team_room_access a JOIN team_rooms r ON r.room=a.room
+           JOIN team_docs d ON d.id=r.doc JOIN team_versions v ON v.source=d.head
+           JOIN team_members owner ON owner.team=d.team AND owner.role='owner' AND owner.joined=1
+           JOIN galpi_accounts u ON u.workspace=owner.account
+           JOIN sources s ON s.id=d.head
+           WHERE a.account=? AND a.kind='participant' AND (?='' OR d.id=?)
+           AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team=d.team
+                           AND m.account=a.account AND m.joined=1)
+           ORDER BY a.rowid DESC""", (account, doc, doc)
+    )
+    result = []
+    for row in rows:
+        item = dict(row, notes=0, canEnd=False)
+        team = item.pop("team")
+        result.append(dict(panel, team=team, doc=item, inviter=item.pop("inviter") or "관리자",
+                           owner=False, allowPrint=True))
+    return result
+
+
+def register(db, doc, key, login, user, room):
+    row, _ = read(db, doc, key)
+    require(identify(db, login) == user, 401)
+    require(room and row["room"] == room, 409)
+    direct = db.execute(
+        "SELECT role,joined FROM team_members WHERE team=? AND account=?", (row["team"], user)
+    ).fetchone()
+    if direct and direct["joined"]:
+        # In particular, a viewer cannot upgrade their assigned role with a link.
+        return
+    require(not direct or direct["role"] == "edit", 403)
+    db.execute(
+        """INSERT OR IGNORE INTO team_room_access(room,account,grant_id,kind)
+           VALUES(?,?,?,'participant')""", (room, user, secrets.token_hex(18))
+    )
+    require(db.execute(
+        "SELECT 1 FROM team_room_access WHERE room=? AND account=? AND kind='participant'",
+        (room, user),
+    ).fetchone(), 403)
+
+
+async def entry(panel, req, login=""):
     from .team_panel import position, ms
 
     require(getattr(panel, "panel", None) and req.method == "POST", 404)
@@ -115,22 +191,25 @@ async def entry(panel, req):
             410,
         )
         key = digest(token.encode())
-        if "name" not in body:
-            with panel.store.db() as db:
-                _, rec = read(db, doc, key)
-            return JSONResponse(dict(password=bool(rec["verifier"])))
-        name, password = body["name"], body.get("password", "")
+        with panel.store.db() as db:
+            user = identify(db, login) if login else None
+            row, rec = read(db, doc, key)
+            if "name" not in body and "account" not in body:
+                response = dict(password=bool(rec["verifier"]))
+                if user:
+                    response["account"] = user
+                return JSONResponse(response)
+        require(body.get("account") == user and (user or "account" not in body), 409)
+        name, password = body.get("name"), body.get("password", "")
         require(
-            isinstance(name, str)
-            and name.strip()
-            and re.fullmatch(r"[\w .-]{1,10}", name)
+            (user or (isinstance(name, str) and name.strip() and re.fullmatch(r"[\w .-]{1,10}", name)))
             and isinstance(password, str)
             and len(password) <= 64,
             422,
         )
         row = await asyncio.to_thread(authorize, panel.store, doc, key, password)
         # Only the issuing owner can authorize starting this one room.
-        await panel.start(row["team"], doc, row["account"], row["head"])
+        await panel.start(row["team"], doc, row["account"], row["head"], link_key=key)
         with panel.store.db() as db:
             row, rec = read(db, doc, key)
             room = db.execute(
@@ -140,12 +219,19 @@ async def entry(panel, req):
             sha = source_row(db, doc, room["base"])["hash"]
         status = (await panel.rpc(room, "status")).json()
         state = position(status, room["room"], sha)
+        if user:
+            with panel.store.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                register(db, doc, key, login, user, room["room"])
+            return JSONResponse(dict(team=row["team"], doc=doc))
         sid = "guest-" + secrets.token_hex(18)
+        identity = secrets.token_hex(24)
+        expires = ms() + 3600000
         proof = (
             await panel.rpc(
                 room,
                 "admit",
-                userId=secrets.token_hex(24),
+                userId=identity,
                 documentId=doc,
                 alias="손님 " + name.strip(),
                 role="editor",
@@ -154,7 +240,7 @@ async def entry(panel, req):
                 source=sha,
                 generation=state["generation"],
                 edition=state["edition"],
-                expiresAt=min(ms() + 3600000, rec["expires"] * 1000),
+                expiresAt=expires,
             )
         ).json()
         with panel.store.db() as db:
@@ -174,6 +260,9 @@ async def entry(panel, req):
             require(len(rec["sessions"]) < 64, 429)
             rec["sessions"][sid] = dict(
                 room=room["room"],
+                identity=identity,
+                generation=state["generation"],
+                edition=state["edition"],
                 until=proof["joinUntil"],
                 expiry=proof["expiresAt"],
                 proof=digest(proof["sessionProof"].encode()),
@@ -204,7 +293,7 @@ def _sessions(db, room):
     ).fetchone()
     require(row, 403)
     rec = json.loads(row["value"])
-    require(rec["grant"] == row["grant_id"] and rec["expires"] > now(), 403)
+    require(rec["grant"] == row["grant_id"] and rec.get("expires", 0) is None, 403)
     for ident, item in rec["sessions"].items():
         if item["room"] != room or item["until"] <= ms():
             continue
@@ -227,6 +316,7 @@ def session(db, room, browser):
                 session=ident,
                 seat=browser,
                 credential=item["ticket"],
+                expires=item["until"],
             )
     raise HTTPException(403)
 
@@ -275,7 +365,6 @@ async def redeem(panel, room, path, token, data, payload):
     result.set_cookie(
         "__Host-galpi-guest-" + room,
         cookie,
-        max_age=3600,
         secure=True,
         httponly=True,
         samesite="strict",

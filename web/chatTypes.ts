@@ -16,10 +16,12 @@ export type Doc = {
   editions?: number;
   position?: number;
   confirmed?: string|null;
+  reviewed?: string|null;
   historyToken?: string;
   final?: boolean;
   restored?: boolean;
   saved?: boolean;
+  recovered?:boolean;sharedSave?:boolean;sharedAuthor?:string|null;liveRoom?:boolean;unresolved?:number;
   created?: number;
   approved: number;
   pending?: boolean;

@@ -69,6 +69,13 @@ b.team-section {display:block;}
 .team-list-row>span {display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
 .team-list-row b {flex:1 1 220px}
 .team-list-row small {margin:0}
+.linked-documents {padding:14px 0;border-bottom:1px solid var(--line)}
+.linked-documents>b {display:block;margin:0 0 6px}
+.linked-documents button.team-list-row {width:100%;padding:12px 10px;text-align:left;border-radius:9px}
+.linked-documents button.team-list-row span {flex:1;min-width:0;overflow-wrap:anywhere}
+.linked-documents button.team-list-row>small {color:var(--brand);font-weight:600}
+.linked-documents button.team-list-row span small {color:var(--sub)}
+.team-panel .inbox-search {width:100%;margin-top:12px}
 
 .library-heading {display:flex;flex:1;align-items:center;justify-content:space-between;padding-right:18px;font-size:20px}
 .library-heading button {display:flex;align-items:center;gap:6px}

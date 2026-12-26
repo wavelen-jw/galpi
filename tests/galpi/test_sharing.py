@@ -300,13 +300,25 @@ def test_coauthor_guest_scope_and_lifetime(browsers, monkeypatch):
     assert b.get(create).json()[0]["doc"] == item["doc"]
     assert b.post(path, json={}).status_code == 403
     assert a.post(path, json={"password": ""}).status_code == 422
+    assert a.post(path, json={"password": "      "}).status_code == 422
     def issue(payload):
         result = a.post(path, json=payload).json()
         return dict(doc=result["doc"], token=result["token"])
 
     old = issue({})
+    status=path.replace("guest-link","guest-status")
+    assert a.post(status,json={"token":old["token"]}).json()=={"active":True,"matches":True,"participants":[]}
+    assert b.post(status,json={}).status_code==403
     assert guest.post("/work/guest", json=old).json() == {"password": False}
+    # An old, still unexpired multi-user link is no longer valid for admission.
+    with panel.store.db() as db:
+        _, record = guest_edit.read(db, old["doc"], guest_edit.digest(old["token"].encode()))
+        record["expires"] = guest_edit.now() + 3600
+        guest_edit.write(db, old["doc"], record)
+    assert guest.post("/work/guest", json=old).status_code == 410
+    assert not a.post(status, json={"token": old["token"]}).json()["active"]
     protected = issue({"password": "synthetic-123"})
+    assert not a.post(status,json={"token":old["token"]}).json()["matches"]
     assert guest.post("/work/guest", json=old).status_code == 410
     assert guest.post("/work/guest", json=protected).json() == {"password": True}
     assert guest.get(team).status_code == 401
@@ -317,6 +329,8 @@ def test_coauthor_guest_scope_and_lifetime(browsers, monkeypatch):
     assert guest.post("/work/guest", json=dict(protected, name="guest", password="wrong")).status_code == 429
     later = guest_edit.now() + 86401
     monkeypatch.setattr(guest_edit, "now", lambda: later)
+    assert guest.post("/work/guest", json=protected).json() == {"password": True}
+    assert a.delete(path).is_success
     assert guest.post("/work/guest", json=protected).status_code == 410
     assert len(a.get(team).json()["members"]) == 2
 

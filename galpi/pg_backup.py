@@ -64,6 +64,7 @@ TRANSIENT = (
 )
 LIVE = (
     "team_live_binding",
+    "team_room_access",
     "team_rooms",
     "team_routes",
     "team_seats",
@@ -179,6 +180,9 @@ def restore(src, dest, expected):
             "OR name LIKE 'work.legacy.%' OR name LIKE 'work.email-otp.%' OR name LIKE 'work.device-info.%'"
         )
         pg.execute("DELETE FROM run_leases")
+        if json.loads((src / "scope.json").read_bytes())["scope"] == "saved":
+            # Without the room snapshot a link must never create a different session.
+            pg.execute("DELETE FROM settings WHERE name LIKE 'galpi.guest.%'")
         pg.execute("UPDATE turns SET status='interrupted' WHERE status='running'")
         pg.commit()
 

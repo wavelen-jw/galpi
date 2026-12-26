@@ -2,7 +2,7 @@
 
 [사용법으로 돌아가기](../README.md) · [신규 설치](#신규-설치) · [서빙](#서빙) · [기관 로그인](#폐쇄망-기관-로그인-연동) · [공동편집](../galpi/SHARING.md#선택형-온편집-연결) · [업무자료 보존·백업·이관](STORAGE.md) · [검증](#검증) · [오프라인 설치](#오프라인-설치-묶음)
 
-빌드부터 실행까지 아래 명령은 저장소 최상위 폴더에서 실행합니다. 개인 편집에는 갈피 앱과 온편집 런타임이 필요합니다. 실시간 공동편집을 제공하려면 같은 버전의 공동편집 서버도 연결하세요.
+빌드부터 실행까지 아래 명령은 저장소 최상위 폴더에서 실행합니다. 개인 편집에는 갈피 앱과 온편집 런타임이 필요합니다. 실시간 공동편집을 사용하려면 아래 2.0.32 키트로 개인 편집과 공동편집을 함께 설치하세요.
 
 ## 저장소 구조
 
@@ -40,7 +40,7 @@ GALPI_ONEDIT_VERSION=2.0.2 npm run build -- --base /work/
 
 빌드는 [온편집 2.0.2 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.0.2)의 SDK와 편집기 런타임을 다운로드하고 지문을 확인합니다. 서빙에는 빌드 결과 `dist/`와 같은 릴리스의 `.onedit/releases/2.0.2/`이 필요합니다. 이미 준비된 세트로 오프라인 빌드를 할 수 있습니다.
 
-폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 2.0.2 /path/to/assets`로 준비합니다. 공동편집에는 같은 버전의 `onedit-link-workspace.tar.gz`와 Node.js 22.23.1이 추가로 필요합니다. [비공개 공동편집 서버 연결과 이관 순서](../galpi/SHARING.md#선택형-온편집-연결)를 참조하세요.
+폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 2.0.2 /path/to/assets`로 준비합니다. 위 2.0.2 예시는 개인 편집 전용입니다. 실시간 공동편집에는 Node.js 22.23.1과 [2.0.32 공동편집 서버 및 전환 절차](../galpi/SHARING.md#선택형-온편집-연결)가 필요합니다.
 
 ```bash
 GALPI_ONEDIT_VERSION=2.0.2 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
@@ -48,14 +48,7 @@ GALPI_ONEDIT_VERSION=2.0.2 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
 
 ### 선택 사항 · 온편집 공동편집과 검토 메모 시험
 
-온편집 2.0.26 개발본은 `PIN.json`, `SHA256SUMS`, SDK, 임베드 런타임, 공동편집 서버가 함께 있는 폴더를 `KIT`로 지정합니다. 공동편집 커서와 입력 전송 개선 사항이 포함되어 있습니다. 이전 시험용 패치나 `GALPI_ONEDIT_PEER_RUNTIME`을 추가로 적용하지 마세요. 아래 명령은 공개판 선택 링크를 변경하지 않습니다.
-
-```bash
-python3 scripts/stage_onedit.py --dev-226 "$KIT"
-GALPI_ONEDIT_DEV_KIT=2.0.26 node_modules/.bin/vite build --base /work/ --outDir output/playwright/editor226/dist
-```
-
-격리 환경에서 위 빌드 결과를 갈피 서버의 `dist`로 사용하고 공동편집 서버는 같은 키트의 `onedit-link-workspace.tar.gz`로 구동합니다. [메모 사용법과 지원 범위](../galpi/SHARING.md)를 참고하세요. 이전 2.0.19 키트는 `--dev-219`와 `GALPI_ONEDIT_DEV_KIT=2.0.19`를 사용하고 서버 파일은 `assets/`에서 찾습니다. 2.0.17 이전 키트에는 메모 연동 옵션을 요청하지 않습니다.
+[온편집 2.0.32 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 SDK, 임베드 런타임과 공동 서버를 함께 확인합니다. 기존 기간제 공동편집을 사용했다면 먼저 [기존 서비스 전환 순서](../galpi/SHARING.md#기존-서비스-전환-순서)를 읽고 저장·종료와 데이터베이스 전환을 완료하세요. 이전 SDK나 런타임을 따로 지정할 수 없습니다.
 
 ### 첫 실행에만 저장소 초기화
 
@@ -324,6 +317,8 @@ python -m pip check
 python scripts/stage_onedit.py --offline --version 2.0.2
 ```
 
+위 설치 묶음은 개인 편집용입니다. 공동편집용은 2.0.32 빌드를 dist에 준비한 다음 GALPI_LINK_ARCHIVE에 키트의 원본 onedit-link-workspace.tar.gz 경로를 지정해 scripts/offline.sh를 실행합니다. 이 묶음은 위 2.0.2 설치 명령을 생략하고 동봉된 wheels에서 requirements-link.txt도 설치합니다. .onedit에 포함된 서버 압축 파일은 별도 경로에서 시작하세요.
+
 빌드된 웹과 온편집 세트가 포함됩니다. 신규 설치라면 위 저장소 초기화와 서빙 단계로 이어가세요. OS 패키지, Node 런타임, 모델 가중치와 공급자 연결은 별도 준비가 필요합니다. 이 묶음만으로 외부 API 모델이 오프라인에서 실행되지는 않습니다.
 
 
@@ -341,7 +336,7 @@ python scripts/stage_onedit.py --offline --version 2.0.2
 docker build --pull --no-cache --build-arg ONEDIT_VERSION=2.0.2 -t galpi:web .
 ```
 
-개발 키트 2.0.29로 빌드한 경우 인자도 2.0.29로 맞춥니다. 빌드 중 온편집 지문 파일이 일치하는지 확인합니다. 배포 전에 이미지 검사 결과와 이미지 ID를 보관하세요. 새 보안 업데이트를 받으려면 기반 이미지와 패키지 설치 단계를 캐시 없이 다시 빌드합니다.
+공동편집 키트 2.0.32로 빌드한 경우 인자도 2.0.32로 맞춥니다. 빌드 중 온편집 지문 파일이 일치하는지 확인합니다. 배포 전에 이미지 검사 결과와 이미지 ID를 보관하세요. 새 보안 업데이트를 받으려면 기반 이미지와 패키지 설치 단계를 캐시 없이 다시 빌드합니다.
 
 웹 프로세스는 UID/GID 10001로 실행합니다. 해당 계정이 쓸 수 있는 영속 볼륨을 `/data`에 연결하고 신규 설치에 한해 같은 볼륨에서 `python -m galpi.standalone`으로 초기화하세요. 발급 정보는 비공개로 관리합니다. 기존 설치에서는 원래 데이터와 PostgreSQL 연결 설정을 유지합니다. 기본 경로는 `GALPI_HOME=/data/galpi`입니다. 본문의 origin, DB 및 모델 인증 설정은 실행 시 주입하세요. 포트 8000 앞에 HTTPS 프록시를 두고 실제 프록시 주소만 신뢰하도록 Uvicorn의 `FORWARDED_ALLOW_IPS`를 설정하세요. HTTPS 응답은 하위 도메인을 포함해 1년간 HSTS를 적용합니다.
 

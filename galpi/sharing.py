@@ -225,7 +225,8 @@ def published(db, sid, store):
             "UPDATE team_versions SET number=? WHERE source=?", (row["version"], sid)
         )
         return
-    check(not db.execute("SELECT 1 FROM team_rooms WHERE doc=?", (doc,)).fetchone())
+    if db.execute("SELECT 1 FROM team_rooms WHERE doc=?", (doc,)).fetchone():
+        raise HTTPException(409, "history_live")
     history = editions.family(db, owner, sid)
     check(len(history) > 1 and history[0]["id"] == sid and history[1]["id"] == head)
     clear_ai(db, store, head)

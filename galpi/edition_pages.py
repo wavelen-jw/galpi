@@ -62,6 +62,18 @@ def documents(db, owner, ids, *, heads=False, history=False):
                 WHERE a.owner=? AND d.head IN (SELECT value FROM json_each(?))""",(owner,dump(list(meta)))):
             meta[source]["sharedTeam"]=team
             if reviewing: meta[source]["reviewing"]=True
+        if history:
+            for item in db.execute("""SELECT v.source, v.point, v.restored, coalesce(nullif(a.display_name,''),a.email) AS display_name,
+                    EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
+                    (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
+                    EXISTS(SELECT 1 FROM team_rooms r WHERE r.doc=v.doc) AS opened,
+                    (SELECT count(*) FROM team_notes n WHERE n.doc=v.doc AND NOT n.done) AS unresolved
+                    FROM team_versions v JOIN galpi_shares g ON g.doc=v.doc
+                    JOIN galpi_accounts a ON a.workspace=v.author
+                    WHERE g.owner=? AND v.source IN (SELECT value FROM json_each(?))""",(owner,dump(list(meta)))):
+                meta[item["source"]].update(recovered=bool(item["recovered"]),reviewed=item["reviewed"],sharedSave=item["point"] is not None,
+                    sharedAuthor=item["display_name"],liveRoom=bool(item["opened"]),
+                    unresolved=item["unresolved"],restored=bool(item["restored"]) or meta[item["source"]]["restored"])
     rows = db.execute("""SELECT s.id,s.name,s.version,s.approved,s.status,s.warnings,s.created,s.rowid seq,
         EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || s.id) AND a.value=s.owner) archived
         FROM json_each(?) j CROSS JOIN sources s ON s.id=j.value

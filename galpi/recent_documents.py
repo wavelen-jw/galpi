@@ -44,7 +44,14 @@ def rows(db, user):
         JOIN settings h ON h.name=('galpi.edit.' || m.grant_id || '.' || d.id)
         LEFT JOIN galpi_shares b ON b.doc=d.id
         WHERE m.account=? AND m.joined=1 AND m.role IN ('owner','edit')
-    """,(user,)):
+        UNION ALL
+        SELECT d.id,d.name,d.team,NULL,NULL,NULL,h.value
+        FROM team_room_access a JOIN team_rooms r ON r.room=a.room
+        JOIN team_docs d ON d.id=r.doc
+        JOIN settings h ON h.name=('galpi.edit.' || a.grant_id || '.' || d.id)
+        WHERE a.account=? AND a.kind='participant'
+        AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team=d.team AND m.account=a.account AND m.joined=1)
+    """,(user,user)):
         key = (r["series"],r["space"]) if r["owner"]==owner else (r["id"],None)
         old = items.get(key,{})
         items[key] = dict(chats=old.get("chats",[]),bucket=old.get("bucket"),name=r["name"],team=r["team"],doc=r["id"],chat=old.get("chat"),

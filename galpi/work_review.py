@@ -86,6 +86,8 @@ def install(routes,store,auth):
             key="galpi.review."+doc
             if op.finish:
                 require(db.execute("DELETE FROM settings WHERE name=? AND value=?",(key,op.source)).rowcount,409)
+                db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",
+                           ("galpi.review.finished."+op.source, str(now())))
             else:
                 require(db.execute("""SELECT 1 FROM team_members WHERE team=? AND joined=1
                     AND role IN ('owner','edit') AND grant_id<>? AND (?='' OR grant_id=?)""",

@@ -391,6 +391,7 @@ def check_original(page, model, directory):
     page.keyboard.press("Shift+End")
     btn(page,"선택한 글로 대화").click()
     expect(page.locator(".doc-selection")).to_contain_text("40명")
+    btn(page.locator(".doc-selection"),"수정").click()
     request("정원만 48명으로 수정해줘","모집 정원은 48명입니다.")
     btn(page.get_by_role("dialog",name="선택한 부분 수정"),"취소").click()
     expect(btn(page,"수정안 다시 보기")).to_be_visible()
@@ -739,6 +740,7 @@ def run(root, browser):
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
         assert not solar.inputs
         solar.replies = ["토요일 두 시 책방 모임"]
+        btn(p.locator(".doc-selection"),"수정").click()
         msg.fill("이 문장만 줄여줘")
         btn(p, "전송").click()
         expect(p.locator(".edit-compare.after p")).to_have_text(

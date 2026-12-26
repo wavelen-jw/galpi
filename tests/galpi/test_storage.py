@@ -105,6 +105,8 @@ def test_aged_business_and_snapshot(tmp_path):
 
 
 def test_nav_upgrade_and_access(tmp_path):
+    from galpi import sharing, workspace
+
     s = Store(tmp_path)
     u = "a" * 32
     session = "work.account-session.test"
@@ -131,6 +133,8 @@ def test_nav_upgrade_and_access(tmp_path):
             "INSERT INTO chats VALUES (?,?,'test',NULL,1)",
             [(k, "@account-" + u) for k in "abcd"],
         )
+        # The web app installs both catalogs before opening the legacy sidebar.
+        db.executescript(workspace.SCHEMA + sharing.SCHEMA)
     from types import SimpleNamespace
 
     def read(op=None):
@@ -144,16 +148,24 @@ def test_nav_upgrade_and_access(tmp_path):
             pages="1",
         )
 
-    rows = read()["chats"]
+    upgraded = read()
+    rows = upgraded["chats"]
     assert [c["id"] for c in rows] == ["b", "d", "a", "c"]
-    assert rows[0]["pinned"] and rows[-1]["project"] == "p"
+    (folder,) = upgraded["projects"]
+    assert folder["title"] == "folder"
+    assert rows[0]["pinned"]
+    assert rows[-1]["project"] == folder["id"] == workspace.bucket(folder["space"])
     assert (
         read(dict(action="move", version=2, id="a", to="recent", anchor="d"))["chats"][
             1
         ]["id"]
         == "a"
     )
-    assert read()["version"] == 3
+    reopened = read()
+    assert reopened["version"] == 3
+    assert reopened["projects"] == [folder]
+    assert [c["id"] for c in reopened["chats"]] == ["b", "a", "d", "c"]
+    assert reopened["chats"][-1]["project"] == folder["id"]
 
 
 def test_workers_reclaim_and_fence_stale_acks(tmp_path, monkeypatch):
