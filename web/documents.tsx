@@ -408,10 +408,14 @@ export function useDocuments(o: Options) {
        !choice.resume && !choice.template && /\.hwpx$/i.test(choice.name)){
       opening.current=true;
       try{
-        const [draft]=await hostApi<(DeskItem & {chat:string})[]>(o.auth,"workspace-drafts",{source:choice.id});
+        const [draft]=await hostApi<(DeskItem & {chat:string;workspace?:string})[]>(o.auth,"workspace-drafts",{source:choice.id});
         if(draft){
           choice={...choice,resume:draft};
           resumeChat=draft.chat;
+          space=draft.workspace;
+        }else if(space===undefined){
+          const id=choice.id;
+          space=o.docs.find(f=>f.id===id)?.workspace??undefined;
         }
       }catch{
         o.issue("임시본을 확인하지 못했습니다. 문서를 다시 열어 주세요.");
@@ -435,6 +439,11 @@ export function useDocuments(o: Options) {
   }
   async function open(choice: Choice | "blank") {
     if (starting || opening.current || e?.working) return;
+    if(o.common && !e && !shared && choice!=="blank" && !("answer" in choice) &&
+       choice.openDirect && !choice.change && !choice.template && !choice.resume && o.chat){
+      // A saved card must offer the same reviewed recovery as the workspace.
+      return openWorkspace(choice,o.chat.id);
+    }
     if (shared) {
       if(choice==="blank")return reveal();
       if(!await departure())return;
@@ -781,6 +790,7 @@ export function useDocuments(o: Options) {
     if (!e || !e.connected || e.chat !== id || e.operation || needsGrant)
       throw Error(needsGrant ? "editor_file_permission" : "STALE_DOCUMENT");
     const context = await e.run(async () => {
+      if (e.copyNeedsOpen) throw Error("사본의 연결을 확인하지 못했습니다. 변경 내용을 보관하고 업무공간에서 사본을 다시 열어 주세요.");
       if (pin) return e.context(pin);
       if (intent === "working") return e.workingContext(normalizedRange,instance.current);
       if (intent === "form") return e.formContext(parseScope(range),instance.current);
@@ -833,6 +843,8 @@ export function useDocuments(o: Options) {
           return {ref:"F"+(++n),kind,ordinal,label};
         })).filter(p=>refs.has(p.ref));
         e.reference={turn:turn.id,binding:doc.binding,positions};
+        if (!proposal && [doc.body,doc.cell].some(lane=>lane.entries.some(row=>row.text===null)))
+          e.message="자동으로 읽을 수 없는 문단이 있습니다. 문서에 반영하려면 바꿀 부분만 선택하고 ‘선택한 글로 대화 → 수정’을 누르세요.";
         redraw();
       }
       if (proposal?.turn===turn.id && e && s.editor===e && !e.closed) {

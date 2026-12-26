@@ -1957,7 +1957,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           conversationScope={chatScope??workspace} discover={!!me.personalize&&!threadOnly} model={model}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}
           modelName={id=>info(id)?.name} permit={permit}
-          upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.openWorkspace({id:doc.id,name:doc.name,openDirect:true}) : undefined}
+          upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.openWorkspace({id:doc.id,name:doc.name,openDirect:true},undefined,doc.workspace??undefined) : undefined}
           resumeDraft={common&&work.enabled?(item)=>void work.openWorkspace({id:item.source??item.slot,name:item.name,resume:item},item.chat):undefined}
           download={doc=>act(()=>fileDownload(doc))}
           attach={id=>{

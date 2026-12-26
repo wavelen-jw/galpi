@@ -300,6 +300,7 @@ export class Editor {
   }
   source?: string;
   sourceHash?: string;
+  copyNeedsOpen = false;
   sourceTurn?: string;
   createdPages?: number;
   templateCopy = false;
@@ -599,7 +600,7 @@ export class Editor {
     await this.prepare({id:report.id,answer:report.answer,
       report:{...report,onePage:report.onePage ? undefined : "requested"}});
   }
-  async prepare(choice: Choice) {
+  async prepare(choice: Choice, savedCopy?:Saved) {
     this.openingDirect=!!choice.openDirect;
     if (this.operation) throw Error("먼저 이전 적용 결과를 확인하세요.");
     if (this.pendingSave) throw Error("editor_save_pending");
@@ -759,6 +760,9 @@ export class Editor {
         ...(from ? {turn:from.id, hash:await hash(new TextEncoder().encode(from.answer).buffer)} : {}),
       });
       if (plan.template!==template?.handle) throw Error("editor_template_gone");
+      if (savedCopy && (!plan.versionBase || plan.destination.hostVersion!==savedCopy.hostVersion ||
+          plan.file.sha256!==savedCopy.sha256 || plan.name!==savedCopy.name))
+        throw Error("STALE_DOCUMENT");
       if ((resume?.version || undefined)!==plan.recovered?.version ||
         (plan.recovered && (plan.recovered.slot!==resume?.slot || plan.recovered.source!==resume?.source ||
           (resume?.documentId && plan.destination.documentId!==resume.documentId) ||
@@ -1308,6 +1312,7 @@ export class Editor {
       if(this.needsSave) this.written=newest.binding;
       this.batch=undefined;
       this.name = item.plan.name;
+      this.copyNeedsOpen=false;
       this.versionBase = item.kind==="open" && !!item.plan.versionBase;
       this.emptyAt=item.kind==="create" && !item.turn ? newest.binding : undefined;
       this.sourceTurn = item.turn || undefined;
@@ -1401,10 +1406,26 @@ export class Editor {
   async save(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     // Do not let a background export consume the receipt for the manual save.
     await this.pause();
+    const previous=this.source, name=this.name;
     try {
-      return await this.saveEdition(fileName,keepHistory,destination);
+      const saved=await this.saveEdition(fileName,keepHistory,destination);
+      // acknowledgeSave only advances hostVersion. A separate file needs its
+      // own canonical document ID, working copy and title from a guarded open.
+      if(previous && previous!==saved.hostVersion && name!==saved.name && saved.version===1 && !keepHistory && !this.closed){
+        this.copyNeedsOpen=true;
+        if(!this.unsaved){
+          try{
+            await this.prepare({id:saved.hostVersion,name:saved.name,openDirect:true},saved);
+            if(!this.copyNeedsOpen)this.message="사본을 저장하고 열었습니다.";
+          }catch{
+            // Preserve any input that arrived between the receipt and open.
+          }
+        }
+        if(this.copyNeedsOpen)this.message="사본은 저장됐습니다. 현재 입력을 보관한 뒤 업무공간에서 사본을 다시 열어 주세요.";
+      }
+      return saved;
     } finally {
-      if (!this.pendingSave) await this.watch();
+      if (!this.pendingSave && !this.writer && !this.operation) await this.watch();
     }
   }
   private async saveEdition(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
