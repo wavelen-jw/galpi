@@ -4,7 +4,7 @@
 
 갈피는 AI 대화와 한글 문서 편집기 **온편집**을 한 화면에 연결합니다. 회의록을 바탕으로 보고서를 처음부터 쓰거나, 기존 HWP·HWPX를 열어 필요한 부분만 고칠 수 있습니다. 동료가 문서에 남긴 메모도 AI와 함께 검토할 수 있습니다.
 
-[서비스 시작하기](https://chat.govpress.cloud/) · [공동편집 영상 보기(44초)](docs/videos/galpi-coediting.mp4) · [화면으로 보는 사용법](https://chat.govpress.cloud/about/) · [설치와 서버 실행](docs/INSTALL.md)
+[서비스 시작하기](https://chat.govpress.cloud/) · [공동편집 영상 보기(44초)](#3-동료와-같은-문서에서-검토합니다) · [화면으로 보는 사용법](https://chat.govpress.cloud/about/) · [설치와 서버 실행](docs/INSTALL.md)
 
 ![갈피에서 공동 문서의 제목만 고치는 모습. 왼쪽에 수정 요청과 답변, 오른쪽에 바뀐 제목과 기존 업무 일정표가 보입니다.](docs/images/galpi-joint.png)
 
@@ -53,9 +53,9 @@
 
 ### 3. 동료와 같은 문서에서 검토합니다
 
-[![회원 두 명과 게스트 한 명이 같은 한글 문서를 편집하는 세 화면. 클릭하면 MP4 영상이 열립니다.](docs/images/galpi-coediting.webp)](docs/videos/galpi-coediting.mp4)
+![회원 두 명과 게스트 한 명이 같은 한글 문서를 편집하는 세 화면](docs/images/galpi-coediting.webp)
 
-**[세 사람이 함께 쓰는 모습 보기 · MP4, 44초](docs/videos/galpi-coediting.mp4)**
+**[공동편집 영상 원본 받기 · MP4, 44초](docs/videos/galpi-coediting.mp4?raw=true)**
 
 운영 웹에서 시험 문서를 연 세 사람의 화면을 나란히 녹화했습니다. 일부 대기 구간을 생략하고 약 2배속으로 재생합니다. 32초부터는 문서 소유자가 v3를 내려받는 동안 동료들이 내용을 추가하고, 소유자가 v4를 저장하는 과정을 볼 수 있습니다.
 
