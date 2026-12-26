@@ -23,13 +23,14 @@ import { DraftError, errorCode, unboundPlaceholder, watchWorkingCopy, type Draft
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
-import { withoutCitations, REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
+import { withoutCitations, REPORT_STYLE, onePageRequested, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
 declare const __ONEDIT_RELEASE__: string;
 declare const __ONEDIT_HOST_OPEN__:boolean;
 declare const __ONEDIT_FIT__: boolean;
 // Keep editor entry points available to already open tabs across deployments.
 import * as sdkModule from "onedit-ai-host-sdk";
 import { literalMarkdown } from "./literalMarkdown";
+import { alignTableRules } from "./tableMarkdown";
 import * as documentMarkdown from "./documentMarkdown";
 import * as pressModule from "./pressRelease";
 type Session = {
@@ -50,7 +51,7 @@ export type TemplateFile = { id:string; name:string; version:number; method:stri
 export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
-export type Choice = { answer: string; refs?:import("./chatTypes").Ref[]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
+export type Choice = { answer: string; refs?:import("./chatTypes").Ref[]; receipts?:import("./chatTypes").Turn["receipts"]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
 export type Pin = { memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
@@ -76,7 +77,7 @@ export type ModelSelection =
       adjacent?: { before: string; after: string };
     };
 type Check = { grant: Grant; binding: Binding } & (
-  | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; basic?:"table"|"rows"; report?:Report; press?:Press }
+  | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; basic?:"table"|"rows"; report?:Report; press?:Press; fitUnavailable?:boolean; defaultAlignment?:boolean }
   | { kind: "open"; plan: OpenPlan; bytes: ArrayBuffer; turn?:string }
   | { kind: "edit"; turn?:string; proposal: Proposal; place?:string }
   | FormCheck
@@ -664,17 +665,39 @@ export class Editor {
         ...(report ? {presentation:{style:REPORT_STYLE,title:reportTitle(report.markdown)}} : {}),
         ...(press && pressTools ? {presentation:{style:pressTools.PRESS_STYLE,title:[...press.title.trim()].slice(0,120).join("")}} : {}),
       });
-      const prepare = (markdown:string) => this.client.request(
+      let fitUnavailable=false, defaultAlignment=false;
+      const requestPreview = (markdown:string) => this.client.request(
         "prepareDocument",
         { destination: plan.destination, replaceDirty: false,
           ...(spec || plain ? {spec:spec ?? plain!} : report ? {markdown, reportMode:REPORT_STYLE,
-            ...(report.onePage && this.canFitPage ? {fitPage:"uniform-line-spacing" as const} : {}),
+            ...(report.onePage && this.canFitPage && !fitUnavailable ? {fitPage:"uniform-line-spacing" as const} : {}),
             ...(supersedesPreparedId ? {supersedesPreparedId} : {})} : {markdown}) },
         { binding },
       );
       let literalRules = 0, quoteParagraphs = 0;
       let basic:"table"|"rows"|undefined;
-      const prepared = await prepare(markdown).catch(async (err:unknown) => {
+      const prepared = await requestPreview(markdown).catch(async (err:unknown)=>{
+        // A rejected request has no candidate or grant. Some aligned columns
+        // fail layout despite valid cells. Retry only the table delimiter,
+        // preserving the page target and requiring review of the new layout.
+        if (!report || (err as {code?:string}).code!=="INVALID_SPEC") throw err;
+        const neutral=alignTableRules(markdown,"default");
+        if (neutral!==markdown) {
+          requireSame(binding,(await this.sync()).binding);
+          const draft=await requestPreview(neutral).catch((error:unknown)=>{
+            if ((error as {code?:string}).code!=="INVALID_SPEC") throw error;
+            return null;
+          });
+          if (draft) {
+            defaultAlignment=true;
+            return draft;
+          }
+        }
+        if (report.onePage!=="target" || !this.canFitPage) throw err;
+        requireSame(binding,(await this.sync()).binding);
+        fitUnavailable=true;
+        return requestPreview(markdown);
+      }).catch(async (err:unknown) => {
         if ((err as {code?:string}).code!=="INVALID_SPEC") throw err;
         if (plain) throw err;
         if (spec) {
@@ -686,7 +709,7 @@ export class Editor {
         const copy=documentFallback(markdown);
         if(copy) {
           requireSame(binding,(await this.sync()).binding);
-          const draft=await prepare(copy.markdown).catch((error:unknown)=>{
+          const draft=await requestPreview(copy.markdown).catch((error:unknown)=>{
             if ((error as {code?:string}).code!=="INVALID_SPEC") throw error;
             return null;
           });
@@ -733,6 +756,8 @@ export class Editor {
         kind: "create",
         plan,
         prepared,
+        fitUnavailable,
+        defaultAlignment,
         basic,
         literalRules,
         quoteParagraphs,
@@ -745,7 +770,8 @@ export class Editor {
       };
       // The user chose to open this answer as a new document. Keep a review
       // when layout needs attention or a fallback changes the representation.
-      if (choice.openDirect && !basic && !literalRules &&
+      if (choice.openDirect && !basic && !literalRules && !defaultAlignment &&
+          (report || !onePageRequested(choice.receipts) || prepared.layout.pageCount===1) &&
           prepared.layout.overflow === false && !this.creationProblem(this.review,true)) {
         await this.commit(this.review);
         return;
@@ -1206,7 +1232,8 @@ export class Editor {
   private creationProblem(item: Extract<Check,{kind:"create"}>, direct=false) {
     if (item.press && item.prepared.layout.overflow !== false) return "press_layout";
     if (!item.report) return;
-    if (onePageReview(item.report,item.prepared.layout,this.canFitPage)?.ok===false) return "report_one_page";
+    const page=onePageReview(item.report,item.prepared.layout,this.canFitPage && !item.fitUnavailable);
+    if (page && ((!page.ok && (direct || !page.allowOriginal)) || (direct && page.adjusted))) return "report_one_page";
     const fit=reportFit(item.prepared,item.report.markdown,item.report.planning);
     if (!fit.valid || item.prepared.layout.overflow !== false) return "report_fit";
     // Planning advice pauses automatic opening only. Explicit approval keeps

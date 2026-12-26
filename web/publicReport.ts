@@ -1,4 +1,4 @@
-import { foldCellBreaks } from "./tableMarkdown";
+import { alignTableRules, foldCellBreaks } from "./tableMarkdown";
 import { strongBoundaries } from "./literalMarkdown";
 import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
@@ -15,8 +15,9 @@ export type Report = {
   planning?: boolean;
   detached: string[];
   uncertain: string[];
-  // Set by the preview UI or a verified compilation receipt, never by Markdown.
-  onePage?: "requested" | "summary";
+  // Manual preview, compilation requirement or a verified user instruction.
+  // Never infer a page target from text in a generated answer or attachment.
+  onePage?: "requested" | "summary" | "target";
 };
 type PageFit = {
   status:string; reason:string|null; adjusted:boolean; minPercent:number;
@@ -33,11 +34,17 @@ const fitReasons:Record<string,string> = {
 };
 // The editor does all layout work. Never infer a successful fit from the
 // number of pages alone, including when the editor returns its original draft.
-export function onePageReview(report:Report, layout:Prepared["layout"], supported:boolean) {
+type PageReview={ok:boolean;title:string;note:string;allowOriginal?:boolean;adjusted?:boolean};
+export function onePageReview(report:Report, layout:Prepared["layout"], supported:boolean):PageReview|null {
   if (!report.onePage) return null;
   const info=(layout as {pageFit?:PageFit}).pageFit;
   const fallback=report.onePage==="summary" && !supported && !info;
   const single=layout.pageCount===1 && layout.overflow===false;
+  const target=report.onePage==="target";
+  if (target && !supported && !info)
+    return single ? {ok:true,title:"이미 한 쪽입니다",note:"원래 줄 간격을 유지합니다."} :
+      {ok:false,title:"한 쪽 요청 · 실제 "+layout.pageCount+"쪽",note:"자동 맞춤을 사용할 수 없습니다.",
+        allowOriginal:layout.pageCount>1 && layout.overflow===false};
   if (fallback) return single ? null : {ok:false,title:"요약 "+layout.pageCount+"쪽",note:"이 온편집 버전에서는 줄 간격을 자동으로 맞출 수 없습니다."};
   if (!info || !supported || info.resultPages!==layout.pageCount)
     return {ok:false,title:"한 쪽 맞춤 확인 불가",note:"온편집에서 미리보기를 다시 준비해 주세요."};
@@ -53,7 +60,16 @@ export function onePageReview(report:Report, layout:Prepared["layout"], supporte
     "원래 줄 간격과 서식을 유지합니다.") :
     reason==="MINIMUM_REACHED" ? `줄 간격 하한 ${minPercent}%로도 한 쪽에 들어가지 않습니다.` :
     fitReasons[reason||""] || "한 쪽에 안전하게 들어가는지 확인하지 못했습니다.";
-  return {ok,title,note};
+  // A requested length is a review target. Only a verified, unmodified
+  // original may open after explicit approval if the layout cannot fit.
+  const allowOriginal=target && a===b && b>1 && layout.overflow===false && info.adjusted===false &&
+    x===y && ((info.status==="unfit" && reason==="MINIMUM_REACHED") ||
+      (info.status==="unsupported" && ["COMPLEX_STRUCTURE","NON_PERCENT","MIXED_SPACING","EXPLICIT_BREAK"].includes(reason??"")));
+  return {ok,title,note,allowOriginal,adjusted:ok && fitted};
+}
+
+export function onePageRequested(receipts:Turn["receipts"]) {
+  return !!receipts?.some(r=>r.operation==="policy_format" && r.result==="completed" && r.onePage===true);
 }
 type Metric = { index: number; lineCount: number | null; firstPage: number | null };
 const mark = /(?:\[(?:[^[\]\n,，]{1,240}[,，])?\s*S\d+(?:[ ,，–—~-]+S?\d+)*\s*\]|\(\s*S\d+(?:[ ,，–—-]+S\d+)*\s*\))/g;
@@ -142,9 +158,26 @@ export function singleDocument(method:{delivery?:string}) {
 // rules. Shared presentation, an attempted lookup or a partial edit do not.
 export function planningReport(receipts:Turn["receipts"]) {
   return !!receipts?.some(r=>!!r.reportMethodSha256 ||
-    (r.operation==="policy_format" && r.result==="completed") ||
+    (r.operation==="policy_format" && r.result==="completed" && (!r.method || r.method==="policy-report")) ||
     (!r.writingUnavailable && !r.writingSkills?.length && r.writingSkill?.kind==="builtin" &&
      r.writingSkill.key==="policy-report" && singleDocument(r.writingSkill)));
+}
+
+// A standalone label immediately above a top-level heading belongs with
+// that heading. Do not consume the title and demote it to a chapter. Accept
+// an unmarked standalone lead only when an outline follows, and do not
+// guess a title from a bullet, a sentence, a cell or an introduction.
+function titleLine(text:string) {
+  const first=text.match(/^([^\n]+)\n(?:[ \t]*\n)*/);
+  if (!first) return text;
+  const lead=first[1].trim(), rest=text.slice(first[0].length);
+  if (/^\*\*[^*]+\*\*$/.test(lead) && /^#[ \t]+\S/.test(rest))
+    return rest.replace(/^#[ \t]+/,()=>"# "+lead+" ");
+  if (first[0].endsWith("\n\n") && /^[\p{L}\d]/u.test(lead) && !/[|\x60*<>]|[.!?。:：]$/.test(lead) &&
+      !/^(?:ㅇ\s|\d+[.)]\s)/.test(lead) && !/^#{1,2}\s/m.test(rest) &&
+      /^(?:###|○|□|\d+[.)])[ \t]+\S/m.test(rest))
+    return "## "+text;
+  return text;
 }
 
 // Keep the projection strictly typographic. For example, a word like "한계"
@@ -159,7 +192,8 @@ export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];qu
   const detached:string[] = [], uncertain:string[] = [], out:string[] = [];
   let previousRow = false;
   let titleDepth = 2, chapterDepth = 3;
-  const lines = foldCellBreaks(raw).split("\n");
+  const planning=planningReport(turn.receipts);
+  const lines = foldCellBreaks(alignTableRules(planning ? titleLine(raw) : raw)).split("\n");
   closeTableRows(lines);
   for (let i=0; i<lines.length; i++) {
     const original = lines[i].trim();
@@ -232,7 +266,8 @@ export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];qu
     out.push(line);
     previousRow = row;
   }
-  return {id, answer, markdown:out.join("\n"), planning:planningReport(turn.receipts),
+  return {id, answer, markdown:out.join("\n"), planning,
+    onePage:onePageRequested(turn.receipts) ? "target" : undefined,
     detached, uncertain:[...new Set(uncertain)]};
 }
 
@@ -266,7 +301,12 @@ export function reportSource(markdown:string) {
   const chapters = [...markdown.matchAll(/^###[ \t]+(.+)$/gm)];
   const numbered = chapters.length>0 && chapters.every(c=>/^(?:\*\*)?\d{1,3}[.)][ \t]+\S/.test(c[1]));
   const bare = chapters.length > 1 && chapters.every((c,i) => c[1].startsWith(String(i+1)+" "));
-  const sections = markdown.replace(plainCalendarBullet, "$1[$2]").replace(/^###[ \t]+(.+)$/gm, (_,name:string) =>
+  // The importer removes ○/ㅇ in front of a digit, even inside bold runs.
+  // Group the leading measure only on this preview copy. Keep already
+  // bracketed labels, embedded numbers, link text, cells and the turn intact.
+  const sections = markdown.replace(plainCalendarBullet, "$1[$2]")
+    .replace(/^([○ㅇ][ \t]+(?:\*\*)?)(\d[\p{L}\d.,%‰~–—:/+-]*)(?=\*\*|\s|$)/gmu, "$1[$2]")
+    .replace(/^###[ \t]+(.+)$/gm, (_,name:string) =>
     numbered || bare ? bold(name) : "## " + name);
   const literal = sections.replace(/`[^`\n]*`|https?:\/\/[^\s|]+|(?<![\\~])~(?!~)/g,
     text => text==="~" ? "\\~" : text);

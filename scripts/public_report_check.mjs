@@ -88,7 +88,16 @@ for (const date of ['9월','12월 1일','2028년 2월','1월 4~8일','2028년 1�
   assert.equal(reportSource(raw),protectedCopy);
   assert.equal(reportSource(protectedCopy),protectedCopy);
 }
-for (const value of ['4명 참석','3.14% 증가','13월 보고','2월부터 추진','12월간 검토','3월 35일 검토','동계 2월 검토','(3월) 확인','[4월] 보고']) {
+// A digit in the first run swallows the literal circle in public-report-v1.
+// Numeric runs and calendar headings are protected only on the editor copy.
+for (const value of ['4명 참석','3.14% 증가','13월 보고','2월부터 추진','12월간 검토','3월 35일 검토']) {
+  const raw='## 계획\n\n○ '+value;
+  const copy=reportSource(raw);
+  assert.equal(copy,raw.replace(/^○ (\S+)/m,'○ [$1]'));
+  assert.equal(reportSource(copy),copy);
+  assert.equal(render(raw).answer,raw);
+}
+for (const value of ['동계 2월 검토','(3월) 확인','[4월] 보고','[2주](https://example.org)','**(계획)** 2주 검토']) {
   const raw='## 계획\n\n○ '+value;
   assert.equal(reportSource(raw),raw);
 }
@@ -143,7 +152,9 @@ assert.equal(reportSource(reportSource(periods)),reportSource(periods));
 const domains="○ 접수~검수 절차 개시(7월~) 및 **A~B** 구간 운영";
 assert.equal(reportSource(domains), domains.replaceAll("~","\\~"));
 assert.equal(reportSource(reportSource(domains)),reportSource(domains));
-assert.equal(reportSource("○ **25%**임"),"○ **25%**&#51076;");
+assert.equal(reportSource("○ **25%**임"),"○ **[25%]**&#51076;");
+assert.equal(reportSource("○ **1단계 배정** 이후\n\nㅇ 2주 후\n\n○ **48시간**을 기준으로"),
+  "○ **[1단계] 배정** 이후\n\nㅇ [2주] 후\n\n○ **[48시간]**&#51012; 기준으로");
 assert.equal(reportSource("**신청**은 **1.2.**부터"),"**신청**은 **1.2.**&#48512;터");
 assert.equal(reportSource("공무원**(본부)**만"),"공무&#50896;**(본부)**&#47564;");
 assert.equal(reportSource("`**25%**임`"),"`**25%**임`");
@@ -182,6 +193,30 @@ assert.deepEqual(runs("○○○□○○---|---"),[]);
 assert.deepEqual(runs("•-••"),[[0,"-",4]]);
 assert.equal(render("## 추진\n\nㅁ 대상\n\nㅇ 범위").markdown, "## 추진\n\n□ **대상**\n\n○ 범위");
 const method={kind:"builtin",key:"policy-report",style:"public-report"};
+const formatted={operation:"policy_format",result:"completed",method:"policy-report",onePage:true};
+const project=(answer,receipt=formatted)=>publicReport({id:"new",answer,receipts:[receipt]});
+assert.equal(project(doc).planning,true);
+assert.equal(project(doc).onePage,"target");
+assert.equal(project(doc,{...formatted,method:"event-plan"}).planning,false);
+assert.equal(project(doc,{...formatted,method:"public-report"}).onePage,"target");
+for (const row of [{onePage:true},{...formatted,result:"failed"},{...formatted,onePage:false}])
+  assert.equal(project("## 한 쪽으로 작성\n\n○ 한 쪽",row).onePage,undefined);
+assert.equal(project("**별첨**\n\n# 운영 방안\n\n## 검토\n\n○ 대상").markdown,
+  "## **별첨** 운영 방안\n\n### 검토\n\n○ 대상");
+assert.equal(project("추진 결과\n\n1. 현황\n\n○ 점검").markdown,"## 추진 결과\n\n1. 현황\n\n○ 점검");
+for(const intro of ["아래와 같습니다.","ㅇ 현황","○ 사업","사례 | 현황","1. 검토"])
+  assert.ok(!project(intro+"\n\n○ 적용").markdown.startsWith("## "));
+const grid="| 방법 | 기간 | 인원 |\n|---|---|---:|\n| **운영** | 2주 | 5명 |\n| 검토 | 3주 | 2명 |";
+for (const rule of ["|---|---|---:|---:|","|---|---|"]) {
+  const raw="## 검토\n\n"+grid.replace("|---|---|---:|",rule);
+  const fixed=render(raw);
+  assert.equal(fixed.answer,raw);
+  assert.equal(fixed.markdown,"## 검토\n\n"+(rule.length>10?grid:grid.replace("---:","---")));
+}
+for (const tail of ["| 4열 | 빈 | 셀 | 남김 |","| 2열 | 남김 |","| 코드 | `a|b` | 유지 |","| 가 | 나 \\| 다 | 라 |"]) {
+  const ragged="## 점검\n\n"+grid.replace("---:|","---:|---:|")+"\n"+tail;
+  assert.equal(render(ragged).markdown,ragged);
+}
 const turn={id:"plan",answer:"## 추진\n\nㅇ 대상\n\nㅇ 범위",question:"각 장마다 ㅇ 2개를 유지",receipts:[{writingSkill:method}]};
 const custom=publicReport(turn);
 assert.equal(custom.markdown,turn.answer);

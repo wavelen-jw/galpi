@@ -37,7 +37,9 @@ def test_partial_guidance_and_same_turn_upgrade(key):
     assert obj.read(dict(args, method="event-plan"))["already_provided"]
     whole = obj.read(dict(args, scope="document"))
     guide, proof = writing.builtin(obj.methods[key], "auto")
-    assert whole["guidance"] == guide and guide.startswith(REVISION)
+    assert whole["guidance"] == obj.plans[key].content and guide.startswith(REVISION)
+    assert obj.plans[key].method == guide
+    obj.plans[key].record(proof)
     obj.observe([dict(type="function_call_output", output=dump(whole))])
     assert obj.delivered == {key: dict(proof, delivery="document")}
     assert obj.read(dict(args, scope="multiple"))["already_provided"]
@@ -120,13 +122,15 @@ def test_multiple_documents_with_one_method_do_not_set_a_single_style(luna):
 
 
 def test_full_document_can_switch_method(luna):
-    luna.model.replies = [action("writing_method", "r", method="policy-report", scope="document"), "기획보고서"]
+    luna.model.replies = [action("writing_method", "r", method="policy-report", scope="document"), "보고서 초안", "기획보고서"]
     tid = send(luna, luna.chat, "보고서 작성", writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
-    assert writing.POLICY_LAYOUT in result(luna.model, "r")["guidance"]
-    luna.model.replies = [action("writing_method", "p", method="press-release", scope="document"), "보도자료"]
+    assert writing.POLICY_LAYOUT not in str(luna.model.inputs[-2])
+    assert writing.POLICY_LAYOUT in luna.model.inputs[-1][-1]["content"]
+    luna.model.replies = [action("writing_method", "p", method="press-release", scope="document"), "발표 초안", "보도자료"]
     send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
-    assert writing.REPORT not in result(luna.model, "p")["guidance"]
+    assert writing.REPORT not in str(luna.model.inputs[-2])
+    assert "보도자료" in str(luna.model.inputs[-1])
     assert last(luna)["receipts"][-1]["writingSkill"]["key"] == "press-release"
 
 

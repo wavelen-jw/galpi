@@ -55,3 +55,32 @@ test("retry replaces buffered text and done flushes the new answer", async () =>
   assert.equal(text,"정정한 문단입니다");
   assert.equal(progress,"대화 저장 확인 중");
 });
+
+test("two-stage writing reports the current step, with only the final answer visible", async () => {
+  const events = start + frame("phase","policy_content") + frame("tool","read") +
+    frame("phase","policy_format") + frame("phase","policy_format_retry") +
+    frame("retry","") + delta + done;
+  const body = new ReadableStream({start(controller) {
+    controller.enqueue(new TextEncoder().encode(events));
+    controller.close();
+  }});
+  const labels=[];
+  let text="";
+  await readReply(body,{
+    start:()=>{}, progress:l=>labels.push(l),
+    text:update=>{ text=typeof update==="function" ? update(text) : update; },
+  });
+  assert.equal(text,"정정한 문단");
+  assert.equal(labels[1],"1/2 내용 작성 중");
+  assert.match(labels[2],/^1\/2 .*원문 읽는 중/);
+  assert.equal(labels[3],"2/2 서식 적용 중");
+  assert.ok(labels.slice(4,-1).every(label=>label==="2/2 서식 적용 재시도 중"));
+  assert.equal(labels.at(-1),"대화 저장 확인 중");
+});
+
+test("a stored first draft is recoverable without presenting it as the final answer", () => {
+  const turn={answer:"",initialDraft:"작성한 원고"};
+  assert.match(policyFormatNotice("time_budget",turn),/시간이 초과.*최초 원고 보기.*복구/);
+  assert.doesNotMatch(policyFormatNotice("internal_detail",turn),/internal_detail|원고를 표시/);
+  assert.doesNotMatch(policyFormatNotice("permissions_changed",{answer:""}),/원고 보기|원고를 표시/);
+});

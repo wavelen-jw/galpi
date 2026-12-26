@@ -7,6 +7,7 @@ from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
 from . import builtin, catalog, PROFILES
+from . import stages
 from .profiles import EDIT_BASIS, EDIT_SCOPE, POLICY_FOLLOWUP, REVISION, SHORTEN
 
 
@@ -38,6 +39,8 @@ def previous_method(store, row, target, methods):
 class Lookup:
     def __init__(self, *, scoped=False):
         self.scoped = scoped
+        self.plans = {}
+        self.local_edit = False
         self.methods = {}
         self.failed = False
         self.returned = {}
@@ -124,6 +127,21 @@ class Lookup:
         if current != self.methods[key]:
             return {"error": "writing_method_changed"}
         guide, proof = builtin(current, "auto")
+        if scope in ("document", "multiple") and self.local_edit:
+            scope = "revision"
+        # Two distinct document methods in one request cannot share a final
+        # layout. Restore the first convention on the combined authoring call.
+        previous = [self.plans[p["key"]] for p in (*self.delivered.values(), *self.returned.values())
+                    if p.get("delivery") == "document" and p["key"] != key]
+        if previous and scope in ("document", "multiple"):
+            scope = "multiple"
+            guide += "\n다른 문서의 작성법\n" + "\n".join(p.method for p in previous)
+            proof.update(singlePass=True, deliveredSha256=digest(guide.encode()))
+        if scope == "document":
+            plan = stages.plan(current, guide)
+            plan.record(proof)
+            self.plans[key] = plan
+            guide = plan.content
         if scope is not None:
             proof["delivery"] = scope
         if scope == "revision":
@@ -188,7 +206,10 @@ class Lookup:
             if len(methods) == 1:
                 receipts[-1]["writingSkill"] = methods[0]
             else:
-                receipts[-1]["writingSkills"] = methods
+                # No single document was sent to a formatter.
+                receipts[-1]["writingSkills"] = [
+                    dict(m, singlePass=True, delivery="multiple") if m.get("delivery") == "document" else m
+                    for m in methods]
         if self.failed or any(r.get("name") == "writing_method" and r.get("outcome") != "returned"
                               for r in receipts):
             receipts[-1]["writingUnavailable"] = True

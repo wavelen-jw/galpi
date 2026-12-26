@@ -23,13 +23,13 @@ def test_source_contrasts_reach_first_author_unchanged(luna, lookup, variants):
         # Two chats in one account. Never import the other attachment's premise.
         chat = "/api/chats/" + luna.post("/api/chats").json()["id"]
         source = doc(luna, "brief.txt", "운영팀 회신\n" + current)
-        luna.model.replies = ["회의 자료"]
+        luna.model.replies = ["자료 초안", "회의 자료"] if lookup else ["회의 자료"]
         if lookup:
             luna.model.replies.insert(0, action("writing_method", "guide", method="policy-report", scope="document"))
         start = len(luna.model.inputs)
         send(luna, chat, question, files=[source], use_attached=True, current_only=True, writing_mode="auto")
         calls = luna.model.inputs[start:]
-        assert len(calls) == 1 + lookup
+        assert len(calls) == 1 + 2 * lookup
         for items in calls:
             payload = json.dumps(items, ensure_ascii=False)
             assert question in payload and current in payload and other not in payload

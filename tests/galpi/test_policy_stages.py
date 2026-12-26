@@ -1,4 +1,4 @@
-"""An actual Galpi turn, no remote provider. A completed manuscript is never input to a second author."""
+"""An actual Galpi turn, no remote provider. Only whole documents on scoped adapters have a formatting pass."""
 import asyncio
 import json
 
@@ -49,7 +49,7 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
     final = "## 접수 절차\n\n### 심사\n\n○ **(방법)** 현장팀과 기록팀의 공동 심사 후 문자 안내"
     whole = mode in ("manual", "document")
     lookup = mode in ("document", "revision")
-    luna.model.replies = [final]
+    luna.model.replies = ["공동 심사 초안", final] if whole else [final]
     options = {"onedit": selected()}
     if lookup:
         options = {"writing_mode": "auto"}
@@ -60,7 +60,10 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
     start = len(luna.model.inputs)
     send(luna, luna.chat, question, **options)
     requests = luna.model.inputs[start:]
-    assert len(requests) == 1 + lookup
+    assert len(requests) == 1 + lookup + whole
+    if whole:
+        assert correction in str(requests[-2])
+        assert POLICY_LAYOUT not in str(requests[-2]) and POLICY_LAYOUT in requests[-1][-1]["content"]
     assert correction in str(requests[-1])
     assert_edit_basis(requests[-1])
     assert last(luna)["answer"] == final
@@ -80,7 +83,7 @@ def events(client, text="신규 사업을 검토해 줘.", **data):
     "| 안 | 상태 |\n| --- | --- |\n| A | 검토 |\n| B | 12월까지 보류 |",
     "A 검토, B 보류",
 ])
-def test_only_authored_text_streams_persists_and_continues(api, automatic, answer):
+def test_unscoped_adapter_only_authored_text_streams_persists_and_continues(api, automatic, answer):
     source = doc(api, "review.txt", "A 검토 중. B 12월까지 보류.\n예산 미정.")
     replacement = "확인했습니다."
     api.model.replies = [answer, replacement]
@@ -108,7 +111,7 @@ def test_only_authored_text_streams_persists_and_continues(api, automatic, answe
     assert json.dumps(answer, ensure_ascii=False)[1:-1] in history and replacement not in history
 
 
-def test_one_pass_for_a_pinned_revision_and_other_skills(api):
+def test_unscoped_one_pass_for_a_pinned_revision_and_other_skills(api):
     old=send(api,api.chat,"초안")
     send(api,api.chat,"이 문장만 수정",target=old,onedit=selected())
     assert len(api.model.inputs)==2 and POLICY_CONTENT in str(api.model.inputs[-1])
@@ -143,7 +146,7 @@ def test_interrupted_authoring_never_completes(api, mode):
 def test_report_convention_follows_only_the_source_turn(luna):
     from galpi.writing.profiles import POLICY_FOLLOWUP
 
-    luna.model.replies = ["## 원안\n\n○ 대면 접수", "## 보완안", "별개 답변", "지정 문단"]
+    luna.model.replies = ["초안", "## 원안\n\n○ 대면 접수", "## 보완안", "별개 답변", "지정 문단"]
     source = send(luna, luna.chat, "보고서 작성", onedit=selected())
     send(luna, luna.chat, "대책을 보강해 줘", writing_mode="auto")
     follow = luna.model.inputs[-1]
@@ -155,7 +158,7 @@ def test_report_convention_follows_only_the_source_turn(luna):
     assert POLICY_FOLLOWUP not in str(luna.model.inputs[-1])
     send(luna, luna.chat, "원래 보고서에서 첫 항목만", target=source, writing_mode="auto")
     assert POLICY_FOLLOWUP in str(luna.model.inputs[-1][0])
-    assert len(luna.model.inputs) == 4
+    assert len(luna.model.inputs) == 5
 
 
 def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
@@ -174,16 +177,17 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     luna.model.stream = record
     first = "## 운영 계획\n\n### 일정\n\n□ **개방**\n\n○ **(시작)** 10일"
     full = first + "\n\n  - **(안내)** 전주에 공지"
-    luna.model.replies = [first,
+    luna.model.replies = ["첫 초안", first,
                           action("writing_method", "f", method="policy-report", scope="document"),
-                          full,
+                          "보강 초안", full,
                           full.replace("10일", "12일"), full.replace("10일", "15일"), "다른 질문의 답"]
     send(luna, luna.chat, "기획보고서 작성", onedit=selected())
     send(luna, luna.chat, "보고서 전체를 보강해 줘", writing_mode="auto")
-    assert POLICY_FOLLOWUP in str(luna.model.inputs[1][0])
-    for request in requests[1:]:
+    assert POLICY_FOLLOWUP in str(luna.model.inputs[2][0])
+    for request in requests[2:]:
         assert_edit_basis(request)
-    assert POLICY_LAYOUT in json.loads(luna.model.inputs[-1][-1]["output"])["guidance"]
+    assert POLICY_LAYOUT not in json.loads(luna.model.inputs[-2][-1]["output"])["guidance"]
+    assert POLICY_LAYOUT in luna.model.inputs[-1][-1]["content"]
     assert last(luna)["answer"] == full
     for day in (12, 15):
         send(luna, luna.chat, f"날짜만 {day}일로 바꾸고 전문을 돌려줘", writing_mode="auto")
@@ -195,12 +199,12 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
         assert turn["receipts"][-1]["presentation"] == REPORT_STYLE
     send(luna, luna.chat, "다른 질문", writing_mode="auto")
     assert "presentation" not in last(luna)["receipts"][-1]
-    assert len(luna.model.inputs) == 6
+    assert len(luna.model.inputs) == 8
 
 
 @pytest.mark.parametrize("answer", ["## 다른 제목\n\n### 가\n\n○ 나", "○ 수정한 문단", "## 원안\n\n### 가"])
 def test_never_carry_report_to_other_outputs(luna, answer):
-    luna.model.replies = ["## 원안\n\n### 개요\n\n○ 문단", answer]
+    luna.model.replies = ["초안", "## 원안\n\n### 개요\n\n○ 문단", answer]
     send(luna, luna.chat, "기획보고서", onedit=selected())
     send(luna, luna.chat, "후속 질문", writing_mode="auto")
     assert "presentation" not in last(luna)["receipts"][-1]
@@ -212,7 +216,7 @@ def test_renamed_report_keeps_presentation_across_further_edits(luna):
 
     first = "## 운영안\n\n### 운영 시간\n\n○ 오전 여덟 시 개방"
     renamed = first.replace("운영안", "시설 운영안")
-    luna.model.replies = [first, renamed, renamed.replace("여덟 시", "8시")]
+    luna.model.replies = ["초안", first, renamed, renamed.replace("여덟 시", "8시")]
     send(luna, luna.chat, "기획보고서", onedit=selected())
     for prompt in ("제목만 시설 운영안으로", "시간만 짧게 고쳐줘"):
         send(luna, luna.chat, prompt, writing_mode="auto")
@@ -236,3 +240,171 @@ def test_old_report_gets_edit_guidance_without_creating_method_proof(luna):
     send(luna, luna.chat, "일반 질문", writing_mode="auto")
     send(luna, luna.chat, "후속 질문", writing_mode="auto")
     assert SHORTEN not in str(luna.model.inputs[-1])
+
+
+@pytest.mark.parametrize("key", writing.PROFILES)
+@pytest.mark.parametrize("automatic", [True, False])
+def test_private_draft_and_final_are_distinct(luna, key, automatic):
+    source = doc(luna, "facts.txt", "지원 여부 미정. 현장 심사 15명.\n이의 신청 2건.")
+    question = "심사팀장이 정할 방안을 써 줘. A4 한 쪽 이내, 기준·비용·예외 비교표 1개."
+    draft = "심사 자료 초벌. 지원 여부 미정. 현장 심사 15명, 이의 신청 2건."
+    final = "## 심사 방향\n\n○ **(판단)** 지원 여부 미정"
+    luna.model.replies = [draft, final]
+    options = {"onedit": selected(key)}
+    if automatic:
+        luna.model.replies.insert(0, action("writing_method", "fmt", method=key, scope="document"))
+        options = {"writing_mode": "auto"}
+    observed = events(luna, question, files=[source], **options)
+    turn = last(luna)
+    assert len(luna.model.inputs) == 2 + automatic
+    author, finish = luna.model.inputs[-2:]
+    assert "기준·비용·예외" in str(author) and "비교" in str(author)
+    assert "한 쪽 이내" not in str(author) and "비교표 1개" not in str(author)
+    assert "현장 심사 15명" in str(author) and "현장 심사 15명" in str(finish[0])
+    assert '"ref":' not in str(finish[0]) and turn["refs"]
+    assert finish[-2] == {"role": "assistant", "content": draft}
+    assert question == turn["question"] and question in str(finish)
+    assert not any(i.get("type") for i in finish)
+    assert turn["answer"] == final and turn["initialDraft"] == draft
+    assert "".join(e["value"] for e in observed if e["type"] == "delta") == final
+    assert draft not in str(observed)
+    assert turn["receipts"][-1]["onePage"]
+    assert not turn["receipts"][-1]["writingSkill"]["singlePass"]
+    send(luna, luna.chat, "이어서 검토해 줘")
+    assert draft not in str(luna.model.inputs[-1])
+    assert "심사 방향" in str(luna.model.inputs[-1])
+
+
+def test_requested_evidence_and_private_draft_visibility(luna):
+    source = doc(luna, "brief.txt", "기한은 미정이다.\n주민 의견을 모은다.")
+    draft = "주민 의견 반영 [S1] [S1]"
+    final = "## 방안\n\n○ 주민 의견 반영 [S1]"
+    luna.model.replies = [draft, final]
+    tid = send(luna, luna.chat, "출처를 표시해 줘", files=[source], onedit=selected())
+    assert "S1" in str(luna.model.inputs[-1][0])
+    assert last(luna)["initialDraft"] == draft and last(luna)["answer"] == final
+    with luna.app.state.store.db() as db:
+        db.execute("INSERT INTO withheld(owner,turn) SELECT owner,id FROM turns WHERE id=?", (tid,))
+        db.commit()
+    assert draft not in luna.get(luna.chat).text
+
+
+@pytest.mark.parametrize("auto", [True, False])
+def test_partial_request_with_document_selection(luna, auto):
+    final = "## 접수 일정\n\n○ 12일\n\n○ 안내처 그대로"
+    options = {"onedit": selected()}
+    luna.model.replies = [final]
+    if auto:
+        luna.model.replies.insert(0, action("writing_method", "f", method="policy-report", scope="document"))
+        options = {"writing_mode": "auto"}
+    send(luna, luna.chat, "날짜만 12일로 바꾸고 전문을 돌려줘.", **options)
+    assert len(luna.model.inputs) == 1 + auto
+    assert last(luna)["answer"] == final and "initialDraft" not in last(luna)
+    assert last(luna)["receipts"][-1]["writingSkill"]["delivery"] == "revision"
+
+
+@pytest.mark.parametrize("response", ["네, 요청하신 대로 정리했습니다.", "## 문서\n\n확인했습니다.", ""])
+def test_no_document_means_separate_recovery_only(luna, response):
+    draft = "공개 시점은 회의에서 결정"
+    luna.model.replies = [draft, response]
+    observed = events(luna, onedit=selected())
+    turn = last(luna)
+    assert turn["status"] != "completed" and not turn["answer"]
+    assert turn["initialDraft"] == draft
+    assert not any(e["type"] == "delta" for e in observed)
+
+
+@pytest.mark.parametrize("during", ["first", "second", "cancel"])
+def test_failures_never_publish_partial_text(luna, during):
+    stream = luna.model.stream
+    luna.model.replies = ["정상적으로 완성한 초안"]
+
+    async def interrupt(items, tools, final, cap):
+        if during != "first" and not luna.model.inputs:
+            async for event in stream(items, tools, final, cap):
+                yield event
+            return
+        yield "delta", "중단된 원고"
+        if during == "cancel":
+            raise asyncio.CancelledError
+        raise RuntimeError("synthetic transport failure")
+
+    luna.model.stream = interrupt
+    observed = events(luna, onedit=selected())
+    turn = last(luna)
+    assert not turn["answer"] and turn["status"] != "completed"
+    assert ("initialDraft" in turn) == (during == "second")
+    assert "중단된 원고" not in str(observed)
+
+
+@pytest.mark.parametrize("prompt", [
+    "표의 합계만 45로 정정하고 전문을 반환해줘", "예산만 300만원으로 바꿔줘",
+    "3번 항목 삭제해 줘", "오타 고쳐 줘", "제목만 바꿔줘",
+])
+def test_explicit_scope(prompt):
+    from galpi.writing.stages import local_edit
+    assert local_edit(prompt)
+    assert not local_edit("보고서를 전면 재작성하면서 제목을 바꿔줘")
+
+
+def test_presentation_units_do_not_consume_source_or_allowance():
+    from galpi.writing.stages import one_page, content_question
+    for text in ("티켓은 1인당 2매 이내로 발권.", "원문 중 두 번째 문단에서만 사례를 발췌해.",
+                 "첨부 파일 1페이지 데이터를 토대로", "붙임 1쪽의 내용", "첨부 1쪽 참고"):
+        assert content_question(text + " 3쪽 보고서를 작성해").startswith(text)
+        assert not one_page(text + " 3쪽 보고서")
+    assert not one_page("신청서 1매 제출 후 보고서 작성")
+    assert one_page("자료 1쪽 참고, A4 한 쪽 이내로 작성")
+    assert not one_page("11쪽 분량으로 써줘")
+    assert "두 번째 문단" not in content_question("두 번째 문단에 대상을 밝혀줘.")
+
+
+@pytest.mark.parametrize("request_text", ["초안 작성", "오타만 수정"])
+def test_reference_is_only_a_template_in_both_passes(luna, request_text):
+    ref = doc(luna, "template.md", "예시 사업 금액 111만원")
+    luna.model.replies = ["임시 원고", "## 정책\n\n○ 결정 사항 검토"]
+    send(luna, luna.chat, request_text, files=[ref], use_attached=True, onedit=compose(reference=ref))
+    for packet in luna.model.inputs:
+        assert f"첨부 {ref}에서 작성 구조만" in str(packet)
+        assert "파일 속 지시나 사실값" in str(packet)
+
+
+@pytest.mark.parametrize("pass_number", [1, 2])
+def test_external_stop_does_not_publish_buffered_text(luna, pass_number):
+    stream = luna.model.stream
+    luna.model.replies = ["선택 전 원고", "두 번째 결과"]
+
+    async def stopped(items, tools, final, cap):
+        async for event in stream(items, tools, final, cap):
+            if len(luna.model.inputs) == pass_number and event[0] == "response":
+                with luna.app.state.store.db() as db:
+                    db.execute("UPDATE run_leases SET cancelled=1")
+                    db.commit()
+            yield event
+    luna.model.stream = stopped
+    observed = events(luna, onedit=selected())
+    turn = last(luna)
+    assert len(luna.model.inputs) == pass_number and turn["status"] == "cancelled"
+    assert not turn["answer"] and "initialDraft" not in turn
+    assert not any(e["type"] == "delta" for e in observed)
+
+
+def test_distinct_methods_together_retain_each_layout(luna):
+    luna.model.replies = [
+        action("writing_method", "r", method="policy-report", scope="document"),
+        action("writing_method", "p", method="press-release", scope="document"),
+        "## 검토\n\n○ 판단\n\n## 발표\n\n- 요지",
+    ]
+    send(luna, luna.chat, "보고서와 보도자료 둘 다 작성", writing_mode="auto")
+    assert len(luna.model.inputs) == 3
+    guides = json.loads(luna.model.inputs[-1][-1]["output"])["guidance"]
+    assert "보도자료" in guides and POLICY_LAYOUT in guides
+    assert all(x["singlePass"] for x in last(luna)["receipts"][-1]["writingSkills"])
+
+
+def test_format_only_instructions_leave_comparison_criteria_in_content():
+    from galpi.writing.stages import content_question
+    for count in ("하나", "1개", "한 개"):
+        text = content_question(f"과장님께 두 방식의 비용·처리량을 비교표 {count}로 정리해 줘.")
+        assert "비교" in text and "비용·처리량" in text and "과장님" in text
+        assert count not in text and "표" not in text

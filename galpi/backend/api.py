@@ -311,6 +311,21 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 t["refs"] = json.loads(t["refs"])
                 t["attachments"] = json.loads(t["attachments"])
                 t["receipts"] = json.loads(t["receipts"])
+                # Only the authorised chat view can recover a first draft.
+                # Never put it in provider replay, receipts, exports or search.
+                if t["status"] in ("completed", "incomplete", "failed"):
+                    expected = next((r.get("draftSha256") for r in t["receipts"]
+                                     if r.get("operation") == "policy_format"), None)
+                    if expected:
+                        draft = db.execute("""SELECT i.body FROM items i
+                            JOIN turns v ON v.id=i.turn JOIN users u ON u.id=v.owner
+                            WHERE i.kind='initial_draft' AND v.id=? AND v.owner=? AND v.epoch=u.epoch
+                            AND NOT EXISTS (SELECT 1 FROM withheld w WHERE w.turn=v.id AND w.owner=v.owner)
+                            ORDER BY i.seq DESC LIMIT 1""", (t["id"], o)).fetchone()
+                        if draft:
+                            text = json.loads(draft[0])["text"]
+                            if digest(text.encode()) == expected:
+                                t["initialDraft"] = text
             result = dict(c) | {"turns": turns}
             if child:
                 result["after"] = after
@@ -648,6 +663,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 timing.event(kind, data, listening)
             if listening:
                 events.put_nowait((kind, data))
+            if common and kind == "phase" and data in ("policy_content", "policy_format"):
+                await asyncio.to_thread(runs.report_phase, store, o, cid, rid, data)
 
         if timing:
             timing.admit()

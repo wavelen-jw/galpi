@@ -132,7 +132,9 @@ class Run:
         return result, first, replacement
 
     async def attempt(self, items, final, cap, count, *, text_recovery=False, replace_partial=False,
-                      omit_tools=False):
+                      omit_tools=False, formatting=False):
+        if formatting and not omit_tools:
+            raise ValueError("format_requires_tool_free_call")
         if omit_tools and (not final or text_recovery or replace_partial):
             raise ValueError("invalid_terminal_attempt")
         with self.store.db() as db:
@@ -140,7 +142,9 @@ class Run:
         start = time.monotonic()
         tools = [] if omit_tools else self.request_tools(items)
         try:
-            events = (self.provider.recover_tool_only(items, cap) if text_recovery else
+            formatter = getattr(self.provider, "format_stream", None) if formatting else None
+            events = (formatter(items, cap) if formatter else
+                      self.provider.recover_tool_only(items, cap) if text_recovery else
                       self.provider.stream(items, tools, final, cap))
             result, first, replacement = await self.consume_stream(events, replace_partial)
         except (Exception, asyncio.CancelledError):
@@ -464,6 +468,8 @@ class Run:
                     self.commit(db)
             except PermissionError as exc:
                 reason = "editor_changed" if exc.args == ("editor_changed",) else "permissions_changed"
+                if exc.args == ("stopped",):
+                    reason = "stopped"
                 self.answer, self.status, self.error = "", "cancelled", reason
                 if exc.args == ("memory_changed",):
                     self.receipts.insert(-1, dict(operation="cancel_reason", error="memory_changed"))

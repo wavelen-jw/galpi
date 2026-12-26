@@ -5,7 +5,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import type { Turn } from "./chatTypes";
 import type { Editor } from "./onedit";
 import { weeklyProof, weeklyParts, type Control, type useDocumentActions } from "./documents";
-import { archivedReport, planningReport, singleDocument, publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
+import { archivedReport, planningReport, singleDocument, publicReport, REPORT_STYLE, onePageRequested, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
 import { Icon, Modal } from "./ui";
 import { SkillDraft } from "./WritingSkills";
 import { FormReview } from "./FormReview";
@@ -161,7 +161,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   };
   if (r.kind==="reportDraft") return <ReportEditor key={r.report.id} report={r.report} focus={r.focus} d={d} e={e} close={cancel}/>;
   if (r.kind==="pressDraft") return <PressEditor key={r.turn} draft={r.press} templates={d.shelf.current} close={cancel} busy={e.working} error={e.invalid} mergeRejected={r.mergeRejected}
-    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,press,openDirect:true}))}/>;
+    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,receipts:d.turn(r.turn)?.receipts,press,openDirect:true}))}/>;
   const report = r.kind==="create" ? r.report : undefined;
   const press = r.kind==="create" ? r.press : undefined;
   const source = r.kind==="create" ? d.turn(r.turn) : undefined;
@@ -171,9 +171,9 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   const focus = fit?.issues[0]?.text ?? fit?.bullets.find(b=>b.index===fit.runs[0]?.index)?.text ?? fit?.overTarget[0]?.text;
   const weekly=weeklyParts(source);
   const excerpts=weeklyProof(source)?.initialExcerpts;
-  const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage) : null;
+  const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage && !r.fitUnavailable) : null;
   const tooLong = !!weekly && r.kind==="create" && (r.prepared.layout.pageCount!==1 || page?.ok===false);
-  const blocked = tooLong || page?.ok===false || (!!fit && !fit.valid) ||
+  const blocked = tooLong || (page?.ok===false && !page.allowOriginal) || (!!fit && !fit.valid) ||
     (!!(fit || press) && r.kind==="create" && r.prepared.layout.overflow !== false);
   return (
     <Modal
@@ -200,7 +200,11 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             </div>
             {page && <div className={"report-page-fit"+(page.ok ? "" : " attention")} role="status">
               <b>{page.title}</b><span>{page.note}</span>
+              {page.allowOriginal && !blocked && <span>본문을 줄여 다시 보거나 현재 {r.prepared.layout.pageCount}쪽 그대로 승인할 수 있습니다.</span>}
             </div>}
+            {!report && onePageRequested(source?.receipts) && r.prepared.layout.pageCount>1 &&
+              <p className="doc-warning" role="status">한 쪽을 요청했지만 미리보기는 {r.prepared.layout.pageCount}쪽입니다. 이 서식은 자동으로 줄 간격을 맞출 수 없습니다.</p>}
+            {r.defaultAlignment && <p className="doc-warning" role="status">온편집이 지정한 열 정렬을 적용하지 못해 표를 기본 정렬로 준비했습니다. 셀 내용과 정렬을 확인한 뒤 승인하세요.</p>}
             {excerpts?.length ? <p className="doc-warning">제출 순서 {excerpts.join(", ")}번은 첫 모델 입력에 원문 전체가 들어가지 않았습니다. 요약에 필요한 일정이 빠지지 않았는지 확인하세요. 취합본에는 원본이 전부 들어갑니다.</p> : null}
             {weekly && <p className={tooLong ? "doc-warning" : "doc-notes"}>{tooLong ?
               "첫 장 요약은 한 쪽이어야 합니다. ‘본문 수정’에서 요약만 고친 뒤 다시 미리 보세요. 제출본은 그대로 둡니다." :

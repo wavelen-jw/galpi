@@ -65,10 +65,12 @@ def test_previous_attachments_without_account_recall(library, question, mode):
     start = len(model.inputs)
     model.replies = ["## 도서관 개관\n\n○ 행사 계획"]
     params = {"writing_mode": mode} if mode != "direct" else {"onedit": selected()}
+    if mode != "off":
+        model.replies.insert(0, "개관 행사 원고")
     if mode == "auto":
         model.replies.insert(0, action("writing_method", "w", method="policy-report", scope="document"))
     say(client, path, "solar", question, **params)
-    assert len(menus) == {"off": 1, "auto": 2, "direct": 1}[mode]
+    assert len(menus) == {"off": 1, "auto": 3, "direct": 2}[mode]
     assert ("writing_method" in menus[0]) == (mode == "auto")
     assert_restricted(model.inputs[start:], menus)
     sources = {ref["source"] for ref in client.get(path).json()["turns"][-1]["refs"]}

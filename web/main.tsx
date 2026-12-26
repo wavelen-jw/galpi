@@ -1229,9 +1229,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       });
       mark("응답 수신 완료");
       const proposal: WorkingEdit | undefined = done.documentProposal && {turn:done.turn,target:done.documentProposal};
-      if (done.status==="incomplete" && done.receipts?.some(r=>r.operation==="policy_format"))
-        E(policyFormatNotice(done.error));
-      else if (done.error) E(/^(editor_|form_)/.test(done.error)
+      const formatFailure=(done.status==="incomplete" || done.status==="failed") && done.receipts?.some(r=>r.operation==="policy_format");
+      if (done.error && !formatFailure) E(/^(editor_|form_)/.test(done.error)
         ? explain(Error(done.error)) : responseNotice(done.error));
       // Reload independent snapshots together. A text-only account turn does not
       // invalidate the whole file catalog (or its editor links and templates).
@@ -1244,6 +1243,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       })]);
       // Never preview a different device's answer against this editor selection.
       const saved = latest.turns.find(t=>t.id===started);
+      if (formatFailure && saved) E(policyFormatNotice(done.error,saved));
       await finishEditor(edit,saved,proposal);
       mark("대화 갱신 완료");
     } catch (e) {
@@ -1297,6 +1297,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         R("");
       }
     }
+  }
+  // Recover text in this chat only. Neither a new send nor a document approval.
+  function restoreDraft(text:string) {
+    if (!chat || example || blocked || backgroundTurn) return false;
+    if (input && input!==text && !confirm("입력 중인 내용을 최초 원고로 바꿀까요?")) return false;
+    setHint(undefined);
+    draftStore.write(chat.id,text);
+    I(text);
+    requestComposerFocus(true);
+    return true;
   }
   async function repeatQuestion(t: Turn, regen: boolean) {
     if (!chat) return;
@@ -1692,7 +1702,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 else act(()=>see(t.id, i+1));
               }}
               showText={EV}
-              save={answer=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}
+              restoreDraft={restoreDraft}
+              save={(answer,name="답변.md")=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), name)}
               copy={(id,answer)=>act(async()=>{
                 await navigator.clipboard.writeText(answer);
                 setCopied(id);

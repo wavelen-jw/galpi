@@ -89,9 +89,9 @@ class Inkling:
         return httpx2.AsyncClient(base_url=ROUTER+"/",headers=headers,follow_redirects=False,
                                  trust_env=False,timeout=90,transport=self._transport)
 
-    def params(self):
+    def params(self, *, formatting=False):
         route = self.profile.route
-        return {"reasoning":{"effort":self.effort},"provider":{
+        return {"reasoning":{"effort":"low" if formatting else self.effort},"provider":{
             "only":[route],"order":[route],"allow_fallbacks":False,"require_parameters":True,
             "zdr":True,"data_collection":"deny",
             "max_price":{"prompt":self.profile.prices[0],"completion":self.profile.prices[1]}}}
@@ -177,13 +177,15 @@ class Inkling:
             usage.update(cost_usd=cost,cost_source="provider_reported")
         return usage
 
-    async def request(self,messages,tools,final,cap) -> AsyncGenerator[tuple,None]:
+    async def request(self,messages,tools,final,cap, *, formatting=False) -> AsyncGenerator[tuple,None]:
         if type(cap) is not int or not 0<cap<=OUTPUT:
             raise ProviderProblem("invalid_output_cap")
+        if formatting and (tools or not final):
+            raise ValueError("format_requires_tool_free_call")
         if not self.route_checked or time.monotonic()-self.checked_at >= 900:
             await self.verify_public_route()
         body = {"model":self.profile.model,"messages":messages,"stream":True,"max_tokens":cap,
-                "stream_options":{"include_usage":True}} | self.params()
+                "stream_options":{"include_usage":True}} | self.params(formatting=formatting)
         if tools:
             body["tools"] = [{"type":"function","function":{k:t[k] for k in FUN_FIELDS}} for t in tools]
             body["tool_choice"] = "none" if final else "auto"
@@ -251,7 +253,7 @@ class Inkling:
                 or len({c["call_id"] for c in tool_calls})!=len(tool_calls)):
             raise ProviderProblem("tool_stream_contract_mismatch")
         output = []
-        if (text or tool_calls) and (details or reasoning):
+        if not formatting and (text or tool_calls) and (details or reasoning):
             opaque: dict[str,object] = {"type":"lab_reasoning","binding":self.key}
             if details:
                 opaque["reasoning_details"] = list(details.values())
@@ -269,6 +271,11 @@ class Inkling:
             "incomplete_details":{"reason":reason},"wire_input_sha256":hashlib.sha256(raw).hexdigest(),
             "wire_input_bytes":len(raw),"visible_input_sha256":hashlib.sha256(dump(messages).encode()).hexdigest(),
             "wire_tool_count":len(body.get("tools",[]))}
+
+    def format_stream(self, inputs, cap):
+        # Only the isolated final formatting pass has a different effort.
+        messages = chat_messages(inputs, self.instructions, self.key, clean_solar=False, media=self.native_media)
+        return self.request(messages, [], True, cap, formatting=True)
 
     async def stream(self,inputs,tools,final,cap):
         messages = chat_messages(inputs,self.instructions,self.key,clean_solar=False,media=self.native_media)
@@ -289,8 +296,11 @@ class Inkling:
 
 
 class LegacyInkling(Inkling):
-    # Only the current route was evaluated for scoped tools.
+    # Only the current route was evaluated for scoped tools and reduced effort.
     instructions = public_guide(EDIT_GUIDANCE)
+
+    def format_stream(self, inputs, cap):
+        return self.stream(inputs, [], True, cap)
 
     profile = Profile(provider="Cloudflare", route="cloudflare")
     summary_settings = {**Inkling.summary_settings, "route": profile.route}

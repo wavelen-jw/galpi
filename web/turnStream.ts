@@ -71,7 +71,15 @@ export function responseNotice(reason: string) {
   return "답변을 완료하지 못했습니다. 대화 기록을 확인한 뒤 다시 요청하세요.";
 }
 
-export function policyFormatNotice(reason?:string) {
+export function policyFormatNotice(reason?:string, turn?:{answer:string;initialDraft?:string}) {
+  if (turn?.initialDraft) {
+    const message=reason==="time_budget" ? "서식 적용 시간이 초과됐습니다." :
+      reason==="max_output_tokens" ? "최종안 작성 중 출력 한도에 도달했습니다." :
+      "최종안을 완성하지 못했습니다.";
+    return message+" ‘최초 원고 보기’에서 원고를 확인하거나 입력창으로 복구할 수 있습니다.";
+  }
+  if (turn && !turn.answer) return responseNotice(reason ?? "");
+  // Older stored turns returned the first draft directly as the answer.
   if (reason==="policy_citations_changed") return "서식 정리 중 근거 번호나 인용 횟수가 달라져 1차 원고를 표시합니다. 문장과 출처를 확인하세요.";
   const message="구성과 서식 정리를 완료하지 못해 1차 원고를 표시합니다.";
   return reason && reason!=="policy_format_unavailable" ? message+" "+responseNotice(reason) : message;
@@ -95,7 +103,7 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
   progress:(label:string)=>void;
   text:(value:string | ((old:string)=>string))=>void;
 }):Promise<SavedReply> {
-  let fragment="";
+  let fragment="", phase="";
   let timer:ReturnType<typeof setTimeout> | undefined;
   function flush() {
     clearTimeout(timer);
@@ -111,17 +119,24 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
           view.start(value);
           view.progress("요청 확인 중");
           break;
+        case "phase":
+          if (value==="policy_content") phase="1/2 내용 작성 중";
+          else if (value==="policy_format") phase="2/2 서식 적용 중";
+          else if (value==="policy_format_retry") phase="2/2 서식 적용 재시도 중";
+          else break;
+          view.progress(phase);
+          break;
         case "tool":
-          view.progress(toolLabel[value] ?? "도구 사용 중");
+          view.progress((phase ? phase+" · " : "")+(toolLabel[value] ?? "도구 사용 중"));
           break;
         case "retry":
           flush();
           view.text(value);
-          view.progress("답변 다시 생성 중");
+          view.progress(phase || "답변 다시 생성 중");
           break;
         case "delta":
           if (timer===undefined) {
-            view.progress("답변 작성 중");
+            view.progress(phase || "답변 작성 중");
             view.text(old=>old+value);
             timer=setTimeout(flush,60);
           } else fragment+=value;

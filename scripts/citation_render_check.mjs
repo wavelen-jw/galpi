@@ -58,7 +58,11 @@ test("display only separates an unambiguous pipe table from an ordered heading",
   assert.match(html,/<td[^>]*>10<\/td>/);
   assert.equal(answerView(input,[]).body,input);
   assert.equal(reportCopy(input,[]),input);
-  for (const example of ["~~~text\n"+input+"\n~~~", input.replace("---:|---:","---:"),input.replace("장비 | 10","장비")])
+  const shortRule=input.replace("---:|---:","---:");
+  assert.match(render(shortRule,[]),/<table>/);
+  assert.equal((render(shortRule,[]).match(/<td[ >]/g)??[]).length,3);
+  assert.equal(reportCopy(shortRule,[]),shortRule);
+  for (const example of ["~~~text\n"+input+"\n~~~", input.replace("장비 | 10","장비"),shortRule.replace("장비 | 10","장비")])
     assert.doesNotMatch(render(example,[]),/<table>/);
 });
 test("planning method and revision have distinct chat paragraph previews",()=>{

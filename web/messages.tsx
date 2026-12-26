@@ -6,7 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { answerView, citedNumbers, reportCopy } from "./citations";
 import { planningReport } from "./publicReport";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
-import { Brand, Icon, useAction } from "./ui";
+import { Brand, Icon, Modal, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
 import { DocumentActions, type useDocumentActions } from "./documents";
 import { SERVICE_SHORT_NAME } from "./serviceName";
@@ -53,10 +53,11 @@ type Props = {
   copied: boolean; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
   source: (n: number) => void; showText: (value: string) => void;
-  save: (answer: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
+  restoreDraft: (text: string) => boolean;
+  save: (answer: string, name?: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
 };
 
-type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
+type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"save"|"restoreDraft"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
   label: string;
   documents?: ReturnType<typeof useDocumentActions>;
@@ -73,7 +74,7 @@ type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"
 // without traversing the entire saved thread or losing current callbacks.
 export function Transcript(p: TranscriptProps) {
   return <SavedMessages {...p} download={useAction(p.download)} save={useAction(p.save)}
-    showText={useAction(p.showText)} memories={useAction(p.memories)} copy={useAction(p.copy)}
+    restoreDraft={useAction(p.restoreDraft)} showText={useAction(p.showText)} memories={useAction(p.memories)} copy={useAction(p.copy)}
     source={useAction(p.source)} repeat={useAction(p.repeat)}/>;
 }
 
@@ -85,7 +86,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     copied={p.copied===t.id} blocked={p.blocked}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
-    download={p.download} source={i=>p.source(t,i)} showText={p.showText}
+    restoreDraft={p.restoreDraft} download={p.download} source={i=>p.source(t,i)} showText={p.showText}
     save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>);
 });
 
@@ -105,6 +106,8 @@ function Message(p: Props) {
   const full=ready || !p.earlier;
   const t = p.turn;
   const [selection,select]=useState("");
+  const [draftOpen,openDraft]=useState(false);
+  const [sourcesOpen,openSources]=useState(false);
   const [noteStatus,notify]=useState("");
   function selectedText(){
     if(!p.noteClient||!t.workspace)return;
@@ -112,7 +115,7 @@ function Message(p: Props) {
     select(sel&&body?.contains(sel.anchorNode)&&body.contains(sel.focusNode)?sel.toString().trim():"");
     notify("");
   }
-  const formatFailure = t.status==="incomplete" && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
+  const formatFailure = (t.status==="incomplete" || t.status==="failed") && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
@@ -133,6 +136,11 @@ function Message(p: Props) {
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
     </button>;
   const references=t.refs.flatMap((r,i)=>cited.has(i+1) && (!p.readOnly || r.excerpt || r.location==="web") ? [referenceButton(r,i)] : []);
+  // Formatting can remove inline handles. Offer uncited file and turn
+  // locations separately, without attributing them to a specific statement.
+  const material=!p.readOnly && t.initialDraft ? t.refs.flatMap((r,i)=>
+    !cited.has(i+1) && !context.has(i+1) && r.location!=="unavailable" &&
+    (r.source.startsWith("D") || r.source.startsWith("T")) ? [i] : []) : [];
   const webSources=t.refs.flatMap((r,i)=>r.location==="web" && !cited.has(i+1) ? [referenceButton(r,i)] : []);
   return (
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
@@ -165,7 +173,7 @@ function Message(p: Props) {
       <div className="author"><Brand size={22}/>{p.author}</div>
       {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} refs={t.refs}/> : <PlainBody text={preview ?? answer}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
-      {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
+      {(!congestion || formatFailure) && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error,t) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">
         {p.memories && t.status === "completed" && !!changes?.length &&
           <button className="ref" type="button" onClick={p.memories}>
@@ -195,6 +203,11 @@ function Message(p: Props) {
           <summary>근거 출처 · {documents.size>0 && <>파일 {documents.size}개 · </>}근거 {references.length}곳</summary>
           {references}
         </details>)}
+        {material.length>0 && <details className="context-sources" onToggle={e=>openSources(e.currentTarget.open)}>
+          <summary>작성 참고 자료 · {material.length}곳</summary>
+          <small>최종안에 인용 번호가 없는 자료입니다. 원문을 열어 내용을 대조해 주세요.</small>
+          {sourcesOpen && material.map(i=>referenceButton(t.refs[i],i))}
+        </details>}
         {webSources.length>0 && <details className="context-sources">
           <summary>그 밖의 웹 검색 자료 {webSources.length}곳</summary>
           {webSources}
@@ -225,10 +238,42 @@ function Message(p: Props) {
           <Icon name="refresh" size={17}/>
         </button>}
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}
+        {!p.readOnly && t.initialDraft && <button type="button" aria-haspopup="dialog" onClick={()=>openDraft(true)}>
+          <Icon name="clock" size={16}/>최초 원고 보기
+        </button>}
         {p.documentActions}
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
+      {draftOpen && !p.readOnly && t.initialDraft && <InitialDraft text={t.initialDraft} refs={t.refs}
+        source={p.source} save={p.save} blocked={p.blocked} restoreDraft={p.restoreDraft} close={()=>openDraft(false)}/>}
     </article>
   );
+}
+
+// Only render the extra Markdown when opened. Keep final-answer actions and
+// the editor's approval hash bound to the saved answer, never to this preview.
+function InitialDraft({text,refs,close,source,save,blocked,restoreDraft}:
+  Pick<Props,"source"|"save"|"blocked"|"restoreDraft"> & {text:string;refs:Turn["refs"];close:()=>void}) {
+  const [status,setStatus]=useState("");
+  const {body,broken}=useMemo(()=>answerView(text,refs),[text,refs]);
+  async function copy() {
+    try { await navigator.clipboard.writeText(text); setStatus("복사됨"); }
+    catch { setStatus("복사할 수 없습니다. MD 파일을 내려받아 주세요."); }
+  }
+  return <Modal title="최초 원고" close={close} variant="initial-draft">
+    <div className="panel-body">
+      <Body text={fencedMarkdown(body)??body} source={source} refs={refs}/>
+      {broken && <small>일부 출처 표시를 연결하지 못했습니다. 해당 내용의 근거를 확인하세요.</small>}
+    </div>
+    <div className="draft-recovery">
+      <small>복구하면 서식 적용 전 원고가 입력창에 들어갑니다. 대화와 문서는 그대로 유지됩니다.</small>
+      <div className="data-actions">
+        <button type="button" onClick={copy}>원문 복사</button>
+        <button type="button" onClick={()=>save(text,"최초 원고.md")}>MD 다운로드</button>
+        <button type="button" disabled={blocked} onClick={()=>{if(restoreDraft(text))close();}}>입력창으로 복구</button>
+      </div>
+      {status && <small role="status">{status}</small>}
+    </div>
+  </Modal>;
 }
 
 export function Question({text}:{text:string}){
