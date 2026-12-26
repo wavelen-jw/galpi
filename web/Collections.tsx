@@ -6,8 +6,9 @@ import type {Doc} from "./chatTypes";
 import {useLibraryPages} from "./libraryPages";
 import {workspaceTitle,type Space} from "./workspace";
 import {DiffSummary,type Difference} from "./Versions";
-import {MailBox,MailDraft,MailPicker,Recipients,agency,applied,channels,edition,failure as message,mappings,submitted,
+import {MailBox,MailDraft,MailPicker,Recipients,agency,applied,attachmentName,channels,edition,failure as message,mappings,staleSelection,submitted,
   type Candidate,type MailInfo,type Preview,type Sent} from "./CollectionMail";
+import {MailStart,WorksAccount,useMailbox,type Mailbox,type Provider} from "./WorksMail";
 import "./collections.css";
 
 type Summary={id:string;title:string;deadline:string;total:number;applied:number};
@@ -27,12 +28,7 @@ const url=(t:Target)=>t.doc&&t.token?location.origin+"/#join="+t.doc+"."+t.token
 
 export function Collections(props:Props){
   const [jobs,list]=useState<Summary[]>();
-  const [enabled,enable]=useState(false);
-  useEffect(()=>{
-    let active=true;
-    request(props.client,"/collections/mail").then(r=>{if(active)enable(!!r.enabled);}).catch(()=>{});
-    return ()=>{active=false;};
-  },[props.client]);
+  const mailbox=useMailbox(props.client);
   const [board,open]=useState<Board>();
   const [creating,create]=useState(false);
   const [error,fail]=useState("");
@@ -54,13 +50,14 @@ export function Collections(props:Props){
     finally{lock(false);}
   }
   return <Modal title="자료 취합" variant={"collection"+(board?" is-board":"")} close={()=>{if(!loading)props.close();}}>
-    {board?<Dashboard {...props} enabled={enabled} initial={board} home={home}/>:
-      creating?<Create {...props} enabled={enabled} busy={loading} lock={lock} home={home} done={result=>{props.refresh();open(result);}}/>:
+    {board?<Dashboard {...props} mailbox={mailbox} initial={board} home={home}/>:
+      creating?<Create {...props} mailbox={mailbox} busy={loading} lock={lock} home={home} done={result=>{props.refresh();open(result);}}/>:
       <div className="panel-body collection-jobs">
         <div className="collection-tools">
           <h3>내 취합 업무</h3>
           <button className="primary" disabled={loading} onClick={()=>{fail("");create(true);}}><Icon name="plus" size={16}/>새 취합</button>
         </div>
+        <WorksAccount mailbox={mailbox} busy={loading}/>
         {error?<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>:
           !jobs?<p role="status">취합 목록을 불러오는 중…</p>:
           !jobs.length?<div className="collection-empty"><Icon name="report" size={32}/>
@@ -97,13 +94,13 @@ function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
   return <button className="collection-back" type="button" disabled={disabled} onClick={home}><Icon name="right" size={16}/>취합 목록</button>;
 }
 
-function Create({client,spaces,read,home,done,busy,lock,enabled}:Props & {enabled:boolean;
+function Create({client,spaces,read,home,done,busy,lock,mailbox}:Props & {mailbox:Mailbox;
   home:()=>void;done:(result:Board)=>void;busy:boolean;lock:(pending:boolean)=>void;
 }){
   const picker=useRef<HTMLInputElement>(null);
   const [selecting,select]=useState(false);
   const [source,pick]=useState<File|Doc>();
-  const [mailPicker,browse]=useState(false);
+  const [mailPicker,browse]=useState<Provider>();
   const [mail,setMail]=useState<Sent>();
   const [attachment,attach]=useState("");
   const [title,rename]=useState("");
@@ -114,12 +111,14 @@ function Create({client,spaces,read,home,done,busy,lock,enabled}:Props & {enable
   const recipients=mappings(mail?.recipients??[]);
   const lines=[...recipients.map(r=>r.name),...text.split(/\r?\n/).map(agency).filter(Boolean)];
   const names=[...new Set(lines)];
-  const ready=(source||attachment)&&title.trim()&&deadline&&names.length>0;
+  const stale=staleSelection(mailbox,mail);
+  const ready=!stale&&(source||attachment)&&title.trim()&&deadline&&names.length>0;
   function loadMail(item:Sent){
-    requestId.current="";browse(false);fail("");setMail(item);
+    requestId.current="";browse(undefined);fail("");setMail(item);
     if(item.title||mail?.title===title)rename(item.title);
     if(item.deadline||mail?.deadline===deadline)due(item.deadline);
-    if(item.files.length===1){attach(item.files[0].id);pick(undefined);}
+    const available=item.files.filter(f=>!f.expired);
+    if(available.length===1){attach(available[0].id);pick(undefined);}
     else attach("");
   }
   const suggest=(name:string)=>name.replace(/\.hwpx$/i,"");
@@ -145,26 +144,29 @@ function Create({client,spaces,read,home,done,busy,lock,enabled}:Props & {enable
     else if(source instanceof File)form.set("file",source);
     else if(source)form.set("source",source.id);
     try{done(await request(client,"/collections","POST",form));}
-    catch(e){fail(message(e));}
+    catch(e){
+      const file=mail?.files.find(f=>f.id===attachment);
+      fail(file?.expires?message(e)+" 기한부 첨부의 만료 여부를 확인하거나 원본 HWPX를 직접 선택하세요.":message(e));
+    }
     finally{lock(false);}
   }
   return <div className="panel-body">
     <div className="collection-tools">
       <Back home={home} disabled={busy}/>
-      {enabled&&<button type="button" className="secondary" disabled={busy} onClick={()=>browse(true)}>
-        <Icon name="mail" size={16}/>{mail?"요청 메일 변경":"요청 메일 선택"}</button>}
+      <MailStart mailbox={mailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
     </div>
     <form className="collection-create" onSubmit={e=>{e.preventDefault();void submit();}} onChange={()=>{requestId.current="";}}>
       <fieldset disabled={busy}>
         {mail&&<div className="collection-request">
           <strong>{mail.title}</strong>
           <button className="collection-more" type="button" onClick={()=>{setMail(undefined);attach("");requestId.current="";}}>선택 해제</button>
-          {mail.files.length?<select aria-label="메일 첨부 서식" value={attachment} onChange={e=>{
+          {stale?<small role="alert">{stale}</small>:mail.files.length?<select aria-label="메일 첨부 서식" value={attachment} onChange={e=>{
             attach(e.target.value);if(e.target.value)pick(undefined);
           }}>
             <option value="">메일 첨부 서식 선택</option>
-            {mail.files.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+            {mail.files.map(f=><option key={f.id} disabled={f.expired} value={f.id}>{attachmentName(f)}</option>)}
           </select>:<small>첨부된 HWPX가 없습니다. 원본을 직접 선택하세요.</small>}
+          {mail.files.some(f=>f.expired)&&<small>만료된 기한부 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
         </div>}
         <strong>원본 HWPX</strong>
         <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
@@ -189,12 +191,12 @@ function Create({client,spaces,read,home,done,busy,lock,enabled}:Props & {enable
         <button className="primary" disabled={!ready}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":"취합 시작"}</button>
       </fieldset>
     </form>
-    {mailPicker&&<MailPicker client={client} choose={loadMail} close={()=>browse(false)}/>}
+    {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox} choose={loadMail} close={()=>browse(undefined)}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
   </div>;
 }
 
-function Dashboard({client,home,initial,refresh,close,download,read,enabled}:Props & {initial:Board;home:()=>void;enabled:boolean}){
+function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Props & {initial:Board;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
   const [filter,select]=useState<"all"|Target["status"]>("all");
   const [detail,show]=useState("");
@@ -313,7 +315,7 @@ function Dashboard({client,home,initial,refresh,close,download,read,enabled}:Pro
       {(Object.keys(statuses) as Target["status"][]).map(status=><button key={status} aria-pressed={filter===status}
         onClick={()=>{say("");select(status);}}>{statuses[status]} {board.targets.filter(t=>t.status===status).length}</button>)}
     </div>
-    <MailBox enabled={enabled} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
+    <MailBox mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
     <p className="collection-guide">링크를 받은 사람은 누구나 해당 기관의 문서를 편집하고 제출할 수 있습니다. 기관별로 해당 링크만 전달하세요.</p>
     {missing>0&&<div role="alert">{missing}곳에 작성 링크가 없습니다. 해당 기관에서 생성 재시도 또는 링크 재발급을 선택하세요.</div>}
     {!current&&alerts}

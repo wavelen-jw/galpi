@@ -266,7 +266,7 @@ def install(app, routes, user_auth):
                     link = collection_mail.Link.model_validate_json(str(form["mail"]))
                 except ValueError:
                     raise HTTPException(422) from None
-                spec,sent_name,sent_data = await asyncio.to_thread(collection_mail.select,user,link,attachment)
+                spec,sent_name,sent_data = await asyncio.to_thread(collection_mail.select,store,user,link,attachment)
             if attachment:
                 if file or source or not spec or sent_name is None or sent_data is None:
                     raise HTTPException(422)

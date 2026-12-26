@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.applications import Starlette
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import MutableHeaders, QueryParams
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
 
@@ -22,6 +22,7 @@ from galpi.backend.request_models import ArchiveCode
 from galpi.backend.runtime import Luna
 from . import __version__, shared, web_access as access
 from .institution import Institution
+from . import works_auth
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
 from .backend.postgres import StorageUnavailable
 from .app import build
@@ -128,6 +129,12 @@ class Site:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             return await self.lifespan(scope, receive, send)
+        if scope["type"] == "http" and scope["path"] == works_auth.CALLBACK:
+            # Strip OAuth query values before operations and ASGI access logging.
+            query = QueryParams(scope.pop("query_string", b""))
+            scope["query_string"] = b""
+            scope = scope.copy()
+            scope["galpi.works_query"] = query
         if scope["type"] == "http" and scope.get("scheme") == "https":
             downstream = send
 
@@ -254,7 +261,9 @@ class Site:
                     name = self.accounts.session(account_token, browser)
                 else:
                     name = archive_name if grant else ""
-                if path == "/work/guest/submission":
+                if self.accounts and path in (works_auth.CALLBACK, works_auth.CALLBACK+".js"):
+                    response = await asyncio.to_thread(works_auth.callback,self.work.state.store,origin,req,name)
+                elif path == "/work/guest/submission":
                     from .collection_submit import submit
                     response = JSONResponse(await submit(self.team_link, req))
                 elif path == "/work/guest":

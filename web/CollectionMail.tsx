@@ -3,11 +3,13 @@ import {request,type TeamClient} from "./Teams";
 import {Icon,Modal} from "./ui";
 import {DiffSummary,type Difference} from "./Versions";
 import type {Board,Target,Submission} from "./Collections";
+import {MailStart,WorksButton,type Mailbox,type Provider} from "./WorksMail";
 
 type Letter={id:string;title:string;time:number};
 export type Recipient={name:string;email:string};
-export type Sent=Letter & {deadline:string;recipients:Recipient[];files:{id:string;name:string}[]};
-export type MailInfo={title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
+type Attachment={id:string;name:string;expires?:number;expired?:boolean};
+export type Sent=Letter & {generation?:string;deadline:string;recipients:Recipient[];files:Attachment[]};
+export type MailInfo={provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
 export type Candidate={id:string;source:string;time:number;sender:string;subject:string;filename:string;reason:string;
   target:string|null;difference:Difference|null};
 export type Preview={source:string;title:string;filename:string;time?:number};
@@ -17,6 +19,11 @@ export const failure=(e:unknown)=>e instanceof Error&&!(e instanceof TypeError)?
 const clock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"numeric",day:"numeric",
   hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const stamp=(time:number)=>time?clock.format(time*1000):"시각 미상";
+export const attachmentName=(f:Attachment)=>f.name+(f.expires===undefined?"":f.expired?" · 기한부 첨부 만료":" · 기한부 첨부 ("+stamp(f.expires)+"까지)");
+export function staleSelection(mailbox:Mailbox,mail?:Sent){
+  return mail?.generation!==undefined&&mail.generation!==mailbox.works?.generation?
+    "네이버웍스 연결이 바뀌었습니다. 요청 메일을 다시 선택하세요.":"";
+}
 export const applied=(t:Target)=>t.history.find(s=>s.id===t.applied);
 export const edition=(s:Submission)=>s.number?"v"+s.number:"메일";
 export const channels=(s:Submission)=>s.channels.map(c=>c==="mail"?"메일":"공동편집").join(" · ");
@@ -28,30 +35,48 @@ export function mappings(recipients:Recipient[]){
   return recipients.map(r=>({...r,name:agency(r.name)})).filter(r=>r.name);
 }
 
-export function MailPicker({client,choose,close}:{client:TeamClient;choose:(detail:Sent)=>void;close:()=>void}){
+export function MailPicker({client,provider,mailbox,choose,close}:{client:TeamClient;provider:Provider;mailbox:Mailbox;choose:(detail:Sent)=>void;close:()=>void}){
   const [list,display]=useState<Letter[]>();
   const [busy,lock]=useState(false);
   const [query,search]=useState("");
   const [error,fail]=useState("");
   const [retry,reload]=useState(0);
+  const term=provider==="works"?query.trim():"";
   useEffect(()=>{
     let active=true;
-    request(client,"/collections/mail/sent").then(items=>{if(active)display(items);})
-      .catch(()=>{if(active)fail("보낸 메일을 불러오지 못했습니다. 메일함 연결을 확인해 주세요.");});
-    return ()=>{active=false;};
-  },[client,retry]);
+    // IMAP already has the full list. Query the remote search endpoint only for a non-empty term.
+    const timer=window.setTimeout(()=>{
+      const params="?provider="+provider+(term?"&q="+encodeURIComponent(term):"");
+      request(client,"/collections/mail/sent"+params).then(items=>{if(active)display(items);})
+        .catch(()=>{if(active)fail("보낸 메일을 불러오지 못했습니다. 메일함 연결을 확인해 주세요.");});
+    },term?350:0);
+    return ()=>{active=false;clearTimeout(timer);};
+  },[client,provider,term,retry]);
   async function select(id:string){
     lock(true);fail("");
-    try{choose(await request(client,"/collections/mail/sent/"+encodeURIComponent(id)));}
+    try{
+      const detail=await request(client,"/collections/mail/sent/"+encodeURIComponent(id));
+      choose({...detail,generation:provider==="works"?mailbox.works?.generation:undefined});
+    }
     catch{fail("선택한 메일을 확인할 수 없습니다. 보낸 메일을 다시 선택하세요.");}
     finally{lock(false);}
   }
-  const results=list?.filter(item=>item.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const results=provider==="works"?list:list?.filter(item=>item.title.toLowerCase().includes(query.trim().toLowerCase()));
   return <Modal title="보낸 요청 메일 선택" variant="collection collection-picker collection-mail-picker" close={()=>{if(!busy)close();}}>
     <div className="panel-body">
-      <input type="search" data-initial-focus aria-label="보낸 메일 검색" placeholder="제목으로 검색" value={query}
-        onChange={e=>search(e.target.value)}/>
-      {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>}
+      <input type="search" data-initial-focus aria-label="보낸 메일 검색" disabled={busy}
+        placeholder={provider==="works"?"네이버웍스 보낸 메일 검색":"제목으로 검색"} value={query}
+        onChange={e=>{
+          if(provider==="works"&&term!==e.target.value.trim()){display(undefined);fail("");}
+          search(e.target.value);
+        }}/>
+      {error&&<div role="alert">{error}
+        <div className="collection-mail-actions">
+          <button className="secondary" onClick={()=>{fail("");display(undefined);reload(n=>n+1);}}>다시 불러오기</button>
+          {provider==="works"&&<WorksButton mailbox={mailbox} busy={busy}/>}
+        </div>
+        {mailbox.error}
+      </div>}
       {!error&&(!list||busy)&&<p role="status">메일을 확인하고 있습니다.</p>}
       {results?.length===0&&<p>선택할 수 있는 요청 메일이 없습니다.</p>}
       {results?.map(item=><button className="collection-job collection-sent" key={item.id} disabled={busy} onClick={()=>void select(item.id)}>
@@ -78,7 +103,8 @@ export function Recipients({items,targets,change}:{items:Recipient[];targets?:Ta
   </div>;
 }
 
-function Connect({sent,board,busy,act,close}:Pick<MailActions,"board"|"busy"|"act">&{sent:Sent;close:()=>void}){
+function Connect({sent,board,busy,act,close,mailbox}:Pick<MailActions,"board"|"busy"|"act">&{sent:Sent;close:()=>void;mailbox:Mailbox}){
+  const stale=staleSelection(mailbox,sent);
   const [recipients,change]=useState(()=>sent.recipients.map(r=>({
     email:r.email,name:board.targets.find(t=>t.name===agency(r.name))?.name??""
   })));
@@ -92,17 +118,17 @@ function Connect({sent,board,busy,act,close}:Pick<MailActions,"board"|"busy"|"ac
     <div className="panel-body">
       <h3>{sent.title}</h3>
       <p>{stamp(sent.time)} 발송 · 현재 취합의 서식, 기관 명단과 링크는 그대로 유지됩니다.</p>
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy||!!stale}>
         <Recipients items={recipients} targets={board.targets} change={change}/>
-        {error&&<div role="alert">{error}</div>}
+        {(stale||error)&&<div role="alert">{stale||error}</div>}
         <button className="primary" onClick={()=>void link()}>메일 연결</button>
       </fieldset>
     </div>
   </Modal>;
 }
 
-export function MailBox({client,enabled,board,busy,act,preview}:MailActions & {client:TeamClient;enabled:boolean}){
-  const [picker,pick]=useState(false);
+export function MailBox({client,mailbox,board,busy,act,preview}:MailActions & {client:TeamClient;mailbox:Mailbox}){
+  const [picker,pick]=useState<Provider>();
   const [selected,select]=useState<Sent>();
   const [review,show]=useState(false);
   const [checking,check]=useState(false);
@@ -114,36 +140,41 @@ export function MailBox({client,enabled,board,busy,act,preview}:MailActions & {c
     finally{check(false);}
   }
   const mail=board.mail;
-  if(!mail&&!enabled)return null;
-  const working=checking||mail?.checking;
+  if(!mail&&!mailbox.enabled)return null;
+  const working=checking||!!mail?.checking;
+  const works=mail?.provider==="works"?mailbox.works:undefined;
+  const disconnected=works&&(!works.connected||works.reauth);
+  const problem=error||(works&&mailbox.error)||(disconnected?
+    (works.available?"요청 메일을 보낸 네이버웍스 계정을 다시 연결하세요.":"네이버웍스 연결을 사용할 수 없습니다."):mail?.error);
   return <section className="collection-mail" aria-label="메일 회신">
     {!mail?<div className="collection-tools">
       <span>이미 보낸 요청 메일의 회신도 함께 취합할 수 있습니다.</span>
-      <button className="secondary" disabled={busy} onClick={()=>pick(true)}><Icon name="mail" size={16}/>요청 메일 연결</button>
+      <MailStart mailbox={mailbox} busy={busy} label="요청 메일 연결" pick={pick}/>
     </div>:<>
       <div className="collection-tools">
-        <div><strong><Icon name="mail" size={16}/>{mail.title}</strong>
-          <small>{mail.last?"마지막 확인 "+stamp(mail.last):"메일 확인을 누르면 이미 도착한 회신부터 확인합니다."}
+        <div><strong><Icon name="mail" size={16}/>{mail.title||"제목 없음"}</strong>
+          <small>{mail.provider==="works"&&"네이버웍스 · "}{mail.last?"마지막 확인 "+stamp(mail.last):"메일 확인을 누르면 이미 도착한 회신부터 확인합니다."}
             {mail.ignored>0&&" · 제외 "+mail.ignored+"건"}</small>
         </div>
         <div className="collection-mail-actions">
           {board.candidates.length>0&&<button className="secondary" aria-label="후보 확인" onClick={()=>show(true)}>
             후보 확인 <b>{board.candidates.length}</b></button>}
-          <button className="secondary" aria-label="메일 확인" disabled={busy||working} onClick={()=>void scan()}>
+          {works?.available&&(disconnected||mail.error.includes("다시 연결"))&&<WorksButton mailbox={mailbox} busy={busy||working}/>}
+          <button className="secondary" aria-label="메일 확인" disabled={busy||working||disconnected||!!works&&mailbox.busy} onClick={()=>void scan()}>
             <Icon name="refresh" size={15}/>{working?"확인 중…":"메일 확인"}
           </button>
         </div>
       </div>
-      {(error||mail.error||mail.pending>0)&&<div role="alert">
-        {error||mail.error} {mail.pending>0?"미확인 "+mail.pending+"건":mail.last?"마지막 확인 이후 미확인":"회신 미확인"}
+      {(problem||mail.pending>0)&&<div role="alert">
+        {problem} {mail.pending>0?"미확인 "+mail.pending+"건":mail.last?"마지막 확인 이후 미확인":"회신 미확인"}
         {!!mail.unchecked?.length&&<details>
           <summary>미확인 회신 보기</summary>
           <ul>{mail.unchecked.map((title,i)=><li key={i}>{title}</li>)}</ul>
         </details>}
       </div>}
     </>}
-    {picker&&<MailPicker client={client} choose={item=>{select(item);pick(false);}} close={()=>pick(false)}/>}
-    {selected&&<Connect sent={selected} board={board} busy={busy} act={act} close={()=>select(undefined)}/>}
+    {picker&&<MailPicker key={picker==="works"?mailbox.works?.generation:picker} client={client} provider={picker} mailbox={mailbox} choose={item=>{select(item);pick(undefined);}} close={()=>pick(undefined)}/>}
+    {selected&&<Connect mailbox={mailbox} sent={selected} board={board} busy={busy} act={act} close={()=>select(undefined)}/>}
     {review&&<Modal title="회신 후보 확인" variant="collection collection-mail-review" closeLabel="후보 닫기" close={()=>{if(!busy)show(false);}}>
       <div className="panel-body">
         {board.candidates.length===0?<p role="status">확인할 후보가 없습니다.</p>:

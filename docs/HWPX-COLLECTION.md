@@ -20,7 +20,36 @@
 4. **후보 확인**에서 기관, 발신자, 후보 사유와 추출한 본문의 차이를 확인합니다. **반영본 열기**와 **후보 열기**에서 각각 원본을 열고 내려받습니다. **이 판본 반영**을 누르면 이전 제출본도 이력에 남습니다. **제외**하면 현재 반영본을 유지합니다. 검토 도중 반영본이 달라지면 새 판본을 확인해야 합니다.
 5. 기관이 메일 제출본을 다시 작성하려면 **상세 → 작성본으로 보완**에서 메일 원문과 기존 작성본을 확인합니다. **작성본에 적용**을 누르면 사용 중인 방의 작업을 저장하고 해당 공동편집을 종료한 뒤 새 판본을 만듭니다. 이전 작업은 문서 버전 이력에서 확인할 수 있습니다. 기관에는 원래 링크로 다시 참여하도록 안내합니다. 동기화와 저장에 실패하거나 확인 중 편집 내용이 달라지면 교체를 중단합니다. 작성 후 **수정 제출**까지 마쳐야 반영본이 바뀝니다.
 
-### 메일 연결과 판단 기준
+### 네이버웍스 일반용 연결
+
+총괄자가 **자료 취합 → 네이버웍스 연결**을 누르고 보낸 메일함의 구성원 계정으로 로그인합니다. **새 취합 → 요청 메일 선택** 또는 기존 업무의 **요청 메일 연결**에서 제목을 검색하거나 목록에서 고릅니다. 기관명과 기한을 확인하고 현황판에서 **메일 확인**을 누릅니다. 두 종류의 메일함을 모두 설정했다면 **IMAP에서 선택**도 사용할 수 있습니다. 한 업무의 원 요청과 기관별 링크는 연결을 해제해도 유지됩니다.
+
+#### 일반용 실계정 시험 준비
+
+1. 별도 시험용 구성원 계정과 일반용 Developer Console 앱을 준비합니다. [구성원 인증](https://developers.worksmobile.com/kr/docs/auth-oauth)의 Authorization Code Flow를 사용하고 [Mail API](https://developers.worksmobile.com/kr/docs/mail)의 `mail.read`만 신청합니다. 관리자나 서비스 계정의 토큰은 필요하지 않습니다.
+2. 앱 Redirect URL에는 갈피 회원 웹의 `GALPI_ONEDIT_HOST_ORIGIN` 뒤에 `/work/collections/works/callback`을 붙여 정확히 등록합니다. [저장소 서비스 주소](../README.md) 기준으로는 `https://chat.govpress.cloud/work/collections/works/callback`입니다. 별도 시험 호스트를 쓰면 그 호스트로 바꾸고 끝에 슬래시를 붙이지 않습니다. 해당 경로의 프록시 접근 로그와 추적 도구에서 쿼리 문자열과 쿠키, 요청·응답 본문을 기록하지 않도록 설정합니다.
+3. 새 버전의 `requirements.lock`과 아래 DB 변경을 적용합니다. `GALPI_COLLECTION_WORKS_FILE`을 웹 루트와 저장소 밖에 있는 서버 전용 UTF-8 JSON 파일 경로로 지정합니다. 웹 실행 계정만 읽을 수 있게 0400 또는 0600으로 설정합니다. 아래 표시값은 실제 비밀관리 도구에서 채웁니다. `key`는 서버에서 별도로 생성한 32바이트 난수의 URL-safe Base64 값입니다. `cryptography.fernet.Fernet.generate_key()`의 결과를 로그나 콘솔에 출력하지 않고 저장합니다. DB와 별도로 보호하며 재시작 때 같은 키를 사용합니다.
+
+```json
+{
+  "client_id": "<등록한 앱의 Client ID>",
+  "client_secret": "<서버 전용 Client Secret>",
+  "key": "<서버 전용 Fernet 키>",
+  "redirect_uri": "https://chat.govpress.cloud/work/collections/works/callback"
+}
+```
+
+4. **네이버웍스 연결**로 로그인한 뒤 합성 서식을 보낸 요청을 선택합니다. 기존 회신과 새 회신의 원문, 기한부 첨부, 회전 여부에 따른 토큰 재발급과 연결 해제를 확인합니다. 연결 해제 시 갈피가 저장한 권한을 삭제하고 제공사에 갱신 토큰 만료를 요청합니다. 원격 만료가 실패했다는 안내가 보이면 제공사 앱 권한도 확인합니다. 기존 제출본과 이력은 그대로 남습니다.
+
+#### 조회와 인증 경계
+
+- [인증·전송](../galpi/works_auth.py)은 로그인 세션과 업무공간에 묶은 10분짜리 일회용 state를 사용합니다. 콜백에서 이를 소모하고 같은 출처에서 로그인 세션을 다시 확인한 뒤 서버에서만 코드를 교환합니다. 토큰은 DB에 암호화해 저장합니다. 갱신 요청이 겹치면 먼저 갱신한 결과를 재사용합니다. [요청 한도](https://developers.worksmobile.com/kr/docs/rate-limits)에 걸리면 응답 헤더에 따른 대기 시각을 기록합니다.
+- [메일 조회](../galpi/collection_works.py)는 [기본 폴더](https://developers.worksmobile.com/kr/docs/mail-folder-list)와 [목록의 다음 페이지](https://developers.worksmobile.com/kr/docs/mail-folder-mail-list)를 확인합니다. [검색](https://developers.worksmobile.com/kr/docs/mail-search)은 검색어가 있는 보낸메일 선택에만 사용합니다. [회신 묶음](https://developers.worksmobile.com/kr/docs/mail-get)과 별도로 받은메일함의 첨부 메일 목록을 처음부터 순회합니다. 이미 읽은 메일도 포함하고 매번 새 목록에서 시작해 조회 도중의 도착과 순서 변경을 다음 확인에서 보완합니다. 목록 호출량은 메일함 크기에 비례합니다.
+- [수집기](../galpi/works_sync.py)는 업무별 mailId를 기록하고 미확인 건만 상세 조회합니다. 첨부 ID별로 이미 확보한 자료를 건너뜁니다. [일반 첨부](https://developers.worksmobile.com/kr/docs/mail-attachment-get)는 Base64 응답을 해제하고 기한부 첨부는 유효 기간 확인 후 별도 HTTPS 주소에 OAuth 토큰 없이 요청합니다. 만료·누락·저장 실패는 미확인으로 남깁니다. 회신의 기관, 기간, 제목, 서식 대조와 판본 선택에는 IMAP과 같은 취합 로직을 씁니다.
+- `mail.read`만 요청하므로 별도 프로필 정보는 조회하지 않습니다. 로그인마다 연결을 구분하고 매번 원 요청의 보낸메일함 소속, 메일 ID, 발신 주소, 발송 시각, 제목, 본문 해시, 수신자와 첨부 식별 정보를 대조합니다. 보낸메일함의 원 요청을 삭제하거나 다른 계정으로 연결하여 일치하지 않으면 가져오기를 중단합니다. 동일 발신 주소와 완전히 같은 원 요청을 공유하는 별칭·공유 메일함은 독립 구성원 ID로 구분되지 않으므로 실제 환경에서 별도 확인이 필요합니다.
+- `environment`(기본 `commercial`), `authorize_url`, `token_url`, `revoke_url`(기본 토큰 주소와 같은 경로의 `revoke`), `mail_url`(기본 `https://www.worksapis.com/v1.0/users/me/mail`), `bigfile_url`, 내부 CA 파일 `ca`를 배포 설정으로 지정할 수 있습니다. 앱 ID와 주소, 환경이 바뀌면 이전 연결을 자동으로 재사용하지 않습니다. 정부용 온AI·행정망 규격은 미확인입니다. 공공기관용 주소를 정부용으로 지정하지 않습니다. 공개 규격과 다르면 인증은 `works_auth.py`, 요청과 응답 매핑은 `collection_works.py`에서 조정합니다.
+
+### IMAP 연결과 판단 기준
 
 갈피 서버에서 `GALPI_COLLECTION_IMAP_FILE`을 서버 전용 UTF-8 JSON 파일의 경로로 지정합니다. 파일은 웹 루트와 저장소 밖에 두고 웹 실행 계정만 읽도록 보호합니다(0400 또는 0600). 최상위 키는 갈피 회원의 업무공간 식별자입니다. 연결 정보가 없는 계정은 기존 공동편집 취합을 그대로 사용할 수 있습니다. 아래 값은 형식 예시입니다.
 
@@ -53,14 +82,16 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 두 차수의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql)이 이미 반영된 경우 [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql)만 실행합니다. 메일을 연결하지 않은 경우에도 새 버전에서 이 테이블을 조회합니다.
+신규 초기화에는 2.5차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql)과 [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql)을 적용한 설치에서는 [네이버웍스용 테이블 추가 SQL](../scripts/galpi_collection_works_upgrade.sql)만 실행합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
 # 1차 전환 전인 경우
 PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collections_upgrade.sql || exit 1
 # 1차 적용 후
-PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_mail_upgrade.sql
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_mail_upgrade.sql || exit 1
+# 2차 적용 후
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_works_upgrade.sql
 ```
 
 웹 실행 계정이 별도라면 [회원 데이터베이스 준비](INSTALL.md#회원-데이터베이스-준비)에 따라 새 테이블과 시퀀스에도 기존과 같은 권한을 부여합니다. 온편집 서버의 별도 변경은 필요하지 않습니다.
@@ -92,3 +123,15 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 ```
 
 `collection-mail.json`에 실제 Chrome·온편집 버전, 허용된 IMAP 명령, 검사 결과와 다운로드 해시를 남깁니다. 합성 회신은 외부 전송 없이 로컬 시험 서버에 넣습니다. 실제 외부 제공사 인증, 폐쇄망 온AI API, 대형 메일함 성능과 연계 운영은 별도 검증 항목입니다.
+
+네이버웍스 일반용 연동 검사는 위 공동편집 결과의 HWPX를 그대로 사용합니다. 로컬 HTTPS 시험 서버가 실행 중에만 생성하는 앱 등록정보와 인증서를 사용합니다. 시험 계정 설정 파일을 따로 준비할 필요가 없습니다.
+
+```bash
+export GALPI_COLLECTION_FIXTURES="$BUILD"
+export GALPI_QA_OUT="$(mktemp -d)"
+cp -a "$BUILD/dist" "$GALPI_QA_OUT/"
+PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
+  scripts/galpi_teams_browser.py "$KIT" --open --collection-works
+```
+
+`collection-works.json`과 화면에는 격리 시험 결과가 남습니다. 합성 기관 47곳의 기존 회신, 조회 중 도착, 토큰 만료·회전과 재인증, 권한 분리, 기한부 첨부와 실패 복구, 제출본·작성본 보존, 다른 HTTPS 서버로의 설정 전환을 확인합니다. 실제 네이버웍스의 앱 승인, 메일함 접근, 인증 화면, 기한부 파일 호스팅과 호출 한도는 실계정 시험 항목입니다.

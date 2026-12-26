@@ -12,7 +12,7 @@ import hashlib
 import threading
 import socket
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright, expect
@@ -24,7 +24,10 @@ from galpi.backend.runtime import Luna
 from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
-if "--collection-mail" in sys.argv:
+WORKS = "--collection-works" in sys.argv
+if WORKS:
+    from galpi_test_works import WorksLab
+if WORKS or "--collection-mail" in sys.argv:
     COLLECTION_FILES = Path(os.getenv("GALPI_COLLECTION_FIXTURES", OUT.parent / "collection-final")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 KIT_VERSION = "2.0.32"
@@ -52,7 +55,7 @@ for env_key in tuple(os.environ):
 
 
 @contextmanager
-def init(tmp):
+def init(tmp, lab):
     path = KIT / "onedit-link-workspace.tar.gz"
     assert hashlib.sha256(path.read_bytes()).hexdigest() == LINK_232
     kit = tmp / "server"
@@ -85,6 +88,8 @@ for await (const line of createInterface({input:process.stdin})){
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         host = "https://galpi.test:" + str(port)
+        if lab:
+            lab.configure(host)
         os.environ.update(
             GALPI_LINK_PRIVATE=str(private_file),
             GALPI_LINK_RUNTIME=str(kit / "runtime"),
@@ -146,6 +151,7 @@ for await (const line of createInterface({input:process.stdin})){
             ConversationArchive(data, auth),
         )
         site.recorders = (one, two)
+        site.works_lab = lab
 
         def restart():
             import select
@@ -167,7 +173,7 @@ for await (const line of createInterface({input:process.stdin})){
                 log_level="warning",
                 ssl_keyfile="k.pem",
                 ssl_certfile="c.pem",
-                lifespan="on" if "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
+                lifespan="on" if WORKS or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
                 ws="websockets-sansio",
             )
         )
@@ -274,6 +280,12 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if WORKS:
+        from galpi_works_browser import verify_collection_works
+
+        verify_collection_works(browser, host, code, site, OUT, FIXTURE, COLLECTION_FILES)
+        return
 
     if "--collection-mail" in sys.argv:
         from galpi_collection_mail_browser import verify_collection_mail
@@ -2488,7 +2500,8 @@ def run(kit, host, code, site, browser):
 
 with (
     tempfile.TemporaryDirectory(prefix="galpi-test-") as tmp,
-    init(Path(tmp)) as args,
+    WorksLab() if WORKS else nullcontext() as lab,
+    init(Path(tmp), lab) as args,
     sync_playwright() as pw,
 ):
     browser = pw.chromium.launch(

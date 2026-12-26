@@ -16,7 +16,11 @@ def connect(db, job, spec):
         for row in db.execute("SELECT id,name FROM hwpx_targets WHERE collection=?", (job,))
     }
     require(all(name in targets for name in spec["addresses"].values()), 422)
-    spec = dict(spec, names=targets, addresses={k: targets[v] for k, v in spec["addresses"].items()})
+    spec = dict(
+        spec,
+        names=targets,
+        addresses={k: targets[v] for k, v in spec["addresses"].items()},
+    )
     old = db.execute("SELECT spec FROM collection_mail WHERE job=?", (job,)).fetchone()
     if old:
         require(json.loads(old[0]) == spec, 409)
@@ -68,7 +72,8 @@ def decision(db, item, target, stamp):
     ):
         return "공동 작성본이 있습니다. 정정 메일과 비교한 뒤 선택하세요."
     if db.execute(
-        "SELECT 1 FROM collection_mail_items WHERE target=? AND state='candidate'", (target["id"],)
+        "SELECT 1 FROM collection_mail_items WHERE target=? AND state='candidate'",
+        (target["id"],),
     ).fetchone():
         return "이 기관에 먼저 확인할 다른 회신이 있습니다."
     return ""
@@ -78,14 +83,17 @@ class Recorded(Exception):
     """No additional file is needed for this message."""
 
 
-def receive(store, user, job, item, name, data, origin):
+def receive(store, user, job, item, name, data, origin, *, guard=None):
     """Pin bytes and their disposition together. Never write a mail arrival to the live team head."""
     sha = digest(data)
     key = uid("M")
 
     def reserve(db, sid, status):
+        if guard:
+            guard(db)
         if db.execute(
-            "SELECT 1 FROM collection_mail_items WHERE job=? AND origin=?", (job, origin)
+            "SELECT 1 FROM collection_mail_items WHERE job=? AND origin=?",
+            (job, origin),
         ).fetchone():
             raise Recorded
         require(status in ("extracted", "partial", "empty"), 422)
@@ -150,6 +158,8 @@ def receive(store, user, job, item, name, data, origin):
         ref = dup.args[0]
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if guard:
+                guard(db)
             db.execute(
                 """INSERT OR IGNORE INTO collection_mail_items
                    (id,job,origin,target,source,submission,sender,subject,stamp,state,reason,filename)
@@ -182,9 +192,7 @@ def choose(db, job, change):
     if item["state"] != "candidate":
         require(
             (change.action == "ignore" and item["state"] == "ignored")
-            or (
-                change.action == "apply" and item["state"] == "accepted" and item["target"] == change.target
-            ),
+            or (change.action == "apply" and item["state"] == "accepted" and item["target"] == change.target),
             409,
         )
         return
@@ -220,8 +228,7 @@ def compare(db, previous, source):
     if not previous:
         return None
     rows = {
-        r["id"]: r
-        for r in db.execute("SELECT id,status FROM sources WHERE id IN (?,?)", (previous, source))
+        r["id"]: r for r in db.execute("SELECT id,status FROM sources WHERE id IN (?,?)", (previous, source))
     }
     if len(rows) != 2:
         return None
@@ -246,15 +253,28 @@ def describe(db, job, rows, history):
     }
     mail = None
     if link:
-        waiting = [
-            r["subject"] or "UID " + str(r["message_uid"])
-            for r in db.execute(
-                "SELECT subject,message_uid FROM collection_mail_queue WHERE job=? ORDER BY message_uid",
-                (job,),
-            )
-        ]
+        spec = json.loads(link["spec"])
+        provider = spec.get("provider", "imap")
+        waiting = (
+            [
+                r["subject"] or "제목 없는 회신"
+                for r in db.execute(
+                    "SELECT subject FROM collection_works_queue WHERE job=? AND done=0 ORDER BY stamp,rowid",
+                    (job,),
+                )
+            ]
+            if provider == "works"
+            else [
+                r["subject"] or "UID " + str(r["message_uid"])
+                for r in db.execute(
+                    "SELECT subject,message_uid FROM collection_mail_queue WHERE job=? ORDER BY message_uid",
+                    (job,),
+                )
+            ]
+        )
         mail = dict(
-            title=json.loads(link["spec"])["title"],
+            title=spec["title"],
+            provider=provider,
             last=link["success"],
             pending=len(waiting),
             unchecked=waiting,
@@ -262,7 +282,10 @@ def describe(db, job, rows, history):
             checking=bool(link["lease"] and link["expires"] > now()),
             ignored=link["ignored"],
         )
-        for r in db.execute("SELECT * FROM collection_mail_items WHERE job=? ORDER BY rowid DESC", (job,)):
+        for r in db.execute(
+            "SELECT * FROM collection_mail_items WHERE job=? ORDER BY rowid DESC",
+            (job,),
+        ):
             if r["submission"]:
                 senders.setdefault(r["submission"], set()).add(r["sender"])
                 mail_times[r["submission"]] = r["stamp"]

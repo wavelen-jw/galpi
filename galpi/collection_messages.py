@@ -74,9 +74,13 @@ def suggestions(msg):
     body = content.get_content() if content else ""
     if content and content.get_content_subtype() == "html":
         body = re.sub("<[^>]*>", " ", body)
-    sent = datetime.fromtimestamp(stamp(msg), KST).date() if stamp(msg) else None
+    return deadline(clean(msg["Subject"]), str(body), stamp(msg))
+
+
+def deadline(title, body, sent_at):
+    sent = datetime.fromtimestamp(sent_at, KST).date() if sent_at else None
     found, marked = set(), set()
-    for line in [clean(msg["Subject"]), *str(body).splitlines()]:
+    for line in [title, *body.splitlines()]:
         for match in CALENDAR.finditer(line):
             if "월" in match[0] and not match[0].endswith("일"):
                 continue
@@ -164,22 +168,39 @@ def identify(msg, spec):
     if len(senders) != 1:
         return None
     sender, label = next(iter(senders.items()))
-    target = spec["addresses"].get(sender)
-    stamp_at = stamp(msg)
-    if stamp_at and stamp_at < spec["time"]:
-        return None
     ref = set(re.findall(r"<[^<>\s]+>", str(msg["References"]) + " " + str(msg["In-Reply-To"])))
     thread = bool(spec["message"] and spec["message"] in ref)
+    if not thread and ref:
+        # A reply to a different request with an overlapping subject is not this round.
+        return None
+    return identify_fields(spec, title, sender, label, stamp(msg), clean(msg["Message-ID"]), thread)
+
+
+def identify_fields(spec, title, sender, label, stamp_at, message, thread, *, filenames=()):
+    """Match structured mail fields and the provider's evidence of a reply relationship."""
+    target = spec["addresses"].get(sender)
+    if stamp_at and stamp_at < spec["time"]:
+        return None
     when = period(title)
     expected = period(spec["title"])
     if any(key in expected and expected[key] != value for key, value in when.items()):
         return None
-    common = words(title) & words(spec["title"])
-    if not thread and (not target or not common):
-        return None
-    if not thread and ref:
-        # A reply to a different request with an overlapping subject is not this round.
-        return None
+    request_words = words(spec["title"])
+    common = words(title) & request_words
+    if not thread:
+        if not target:
+            return None
+        if filenames:
+            # A retitled reply may still name the round or the survey in its attachment.
+            # No conflicting period in the subject can be overridden by a filename.
+            for filename in filenames:
+                common.update(words(filename) & request_words)
+            if len(filenames) == 1:
+                when = period(filenames[0]) | when
+        if not common and not (
+            filenames and expected and expected.items() <= when.items() and spec["shape"]
+        ):
+            return None
     reason = ""
     others = [
         name
@@ -195,7 +216,9 @@ def identify(msg, spec):
     elif not thread:
         if any(key not in when for key in expected) or not expected:
             reason = "원 요청과의 회신 관계 또는 조사 기간이 불분명합니다."
-        elif len(common) < min(2, len(words(spec["title"]))):
+        elif not common:
+            reason = "조사 기간은 일치하지만 제목이 달라 해당 조사인지 확인하세요."
+        elif len(common) < min(2, len(request_words)):
             reason = "제목 일부만 일치합니다. 해당 조사인지 확인하세요."
     return dict(
         target=target,
@@ -203,7 +226,7 @@ def identify(msg, spec):
         subject=title,
         stamp=stamp_at,
         reason=reason,
-        message=clean(msg["Message-ID"]),
+        message=message,
         threaded=thread,
         correction=bool(CORRECTION.search(title.replace(spec["title"], ""))),
     )

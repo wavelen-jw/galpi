@@ -19,7 +19,7 @@ from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
 
-SCHEMA = sharing.SCHEMA + """
+TEAM_SCHEMA = """
 CREATE TABLE IF NOT EXISTS collection_mail(
  job TEXT PRIMARY KEY, spec TEXT NOT NULL, validity TEXT NOT NULL DEFAULT '', cursor_uid INTEGER NOT NULL DEFAULT 0,
  started INTEGER, success INTEGER, checked INTEGER, ignored INTEGER NOT NULL DEFAULT 0,
@@ -36,6 +36,16 @@ CREATE TABLE IF NOT EXISTS collection_points(
  room TEXT NOT NULL, point INTEGER NOT NULL, revision INTEGER NOT NULL,
  source TEXT NOT NULL, number INTEGER NOT NULL, submitted INTEGER NOT NULL,
  UNIQUE(target,request_id), UNIQUE(target,room,point));
+CREATE TABLE IF NOT EXISTS collection_works_state(
+ ticket TEXT PRIMARY KEY, workspace TEXT NOT NULL, environment TEXT NOT NULL, login TEXT NOT NULL,
+ expires INTEGER NOT NULL, pending TEXT, UNIQUE(workspace,environment));
+CREATE TABLE IF NOT EXISTS collection_works_grants(
+ workspace TEXT NOT NULL, environment TEXT NOT NULL, generation TEXT NOT NULL, sealed TEXT,
+ retry_at INTEGER NOT NULL DEFAULT 0, renewal TEXT, renew_by INTEGER,
+ PRIMARY KEY(workspace,environment));
+CREATE TABLE IF NOT EXISTS collection_works_queue(
+ job TEXT NOT NULL, mail_id TEXT NOT NULL, subject TEXT NOT NULL, stamp INTEGER NOT NULL,
+ threaded INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job,mail_id));
 CREATE TABLE IF NOT EXISTS hwpx_collections(
  id TEXT PRIMARY KEY, manager TEXT NOT NULL, title TEXT NOT NULL, deadline TEXT NOT NULL,
  template TEXT NOT NULL UNIQUE, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -93,6 +103,8 @@ CREATE TRIGGER IF NOT EXISTS team_seat_revoke AFTER DELETE ON team_members BEGIN
 CREATE TRIGGER IF NOT EXISTS team_seat_end AFTER DELETE ON team_rooms BEGIN
  DELETE FROM team_seats WHERE room=old.room; END;
 """
+
+SCHEMA = sharing.SCHEMA + TEAM_SCHEMA
 
 
 class Title(BaseModel):

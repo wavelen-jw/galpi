@@ -134,3 +134,16 @@
   .collection-submission span {flex-basis:100%}
   .collection-submission {justify-content:flex-start;gap:6px}
 }
+
+.collection-account {background:var(--well);border-radius:12px;padding:12px 15px;margin-bottom:15px}
+.collection-account .collection-tools {margin:0;flex-wrap:wrap;gap:8px;font-size:13px;color:var(--sub)}
+.collection-account .collection-more {padding:6px}
+.collection-account .secondary,.collection-mail-start .secondary {font-size:13px;min-height:35px;padding:6px 12px}
+.collection-mail-start {justify-content:flex-end}
+.collection-mail-picker [role=alert] .collection-mail-actions {margin-top:8px}
+.collection-tools>.collection-back {flex:none}
+.collection-mail>.collection-tools .collection-mail-actions {flex:0 1 auto;justify-content:flex-end}
+@media(max-width:620px){
+  .collection-mail>.collection-tools .collection-mail-actions button {flex:1 0 auto}
+  .collection-mail>.collection-tools .collection-mail-actions {justify-content:flex-start}
+}

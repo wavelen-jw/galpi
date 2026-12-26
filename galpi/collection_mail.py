@@ -10,7 +10,12 @@ from urllib.parse import quote
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel
 
-from . import collection_imap as provider, collection_messages as messages, collection_receipts as receipts
+from . import (
+    collection_imap as provider,
+    collection_messages as messages,
+    collection_receipts as receipts,
+    works_auth, works_sync,
+)
 from .backend.store import digest, dump, now, uid
 from .teams import original, require
 
@@ -63,7 +68,9 @@ def sent(user, ref=""):
         raise HTTPException(503, "mail_unavailable") from None
 
 
-def select(user, link, attachment=""):
+def select(store, user, link, attachment=""):
+    if link.id.startswith("nw-"):
+        return works_sync.sent(store, user, ref=link.id, link=link, attachment=attachment)
     msg, identity = sent(user, link.id)
     known = {r["email"] for r in messages.recipients(msg)}
     addresses = {r.email.casefold(): messages.clean(r.name) for r in link.recipients}
@@ -136,6 +143,9 @@ def scan(store, user, job):
     error = ""
     spec = json.loads(row["spec"])
     try:
+        if spec.get("provider") == "works":
+            error = works_sync.reconcile(store, user, job, spec, lease)
+            return
         with provider.mailbox(user, "inbox") as box:
             if box.identity != spec["identity"]:
                 raise provider.MailError("mail_configuration")
@@ -148,7 +158,14 @@ def scan(store, user, job):
                     db.execute(
                         """UPDATE collection_mail SET validity=?,cursor_uid=?,expires=?,
                        ignored=CASE WHEN validity=? THEN ignored ELSE 0 END WHERE job=? AND lease=?""",
-                        (box.validity, max(new, default=cursor), now() + 90, box.validity, job, lease),
+                        (
+                            box.validity,
+                            max(new, default=cursor),
+                            now() + 90,
+                            box.validity,
+                            job,
+                            lease,
+                        ),
                     ).rowcount,
                     409,
                 )
@@ -160,7 +177,8 @@ def scan(store, user, job):
                         [(job, box.validity, n) for n in new],
                     )
                 queue = db.execute(
-                    "SELECT message_uid FROM collection_mail_queue WHERE job=? ORDER BY message_uid", (job,)
+                    "SELECT message_uid FROM collection_mail_queue WHERE job=? ORDER BY message_uid",
+                    (job,),
                 ).fetchall()
             for (n,) in queue:
                 try:
@@ -265,19 +283,54 @@ def install(app, routes, user_auth):
     async def board(user, job):
         return await dashboard(store, getattr(app.state, "team_link", None), user, job)
 
+    def status(user) -> dict:
+        try:
+            imap = bool(provider.configured(user))
+        except provider.MailError:
+            imap = True
+        works = works_auth.status(store, user, app.state.onedit.config.host)
+        return dict(enabled=imap or works["connected"], imap=imap, works=works)
+
     @routes.get("/teams/collections/mail")
     def available(user: Annotated[str, user_auth]):
+        return status(user)
+
+    @routes.post("/teams/collections/mail/works/connect")
+    def authorize(user: Annotated[str, user_auth], request: Request):
         try:
-            return dict(enabled=bool(provider.configured(user)))
-        except provider.MailError:
-            return dict(enabled=True)
+            return works_auth.begin(
+                store,
+                user,
+                request.scope["galpi.session"],
+                app.state.onedit.config.host,
+            )
+        except works_auth.Interrupted:
+            raise HTTPException(503, "mail_unavailable") from None
+
+    @routes.post("/teams/collections/mail/works/disconnect")
+    def disconnect(user: Annotated[str, user_auth]):
+        try:
+            revoked = works_auth.disconnect(store, user, app.state.onedit.config.host)
+        except works_auth.Interrupted:
+            raise HTTPException(503, "mail_unavailable") from None
+        result = status(user)
+        result["works"]["revokeFailed"] = not revoked
+        return result
 
     @routes.get("/teams/collections/mail/sent")
-    def requests(user: Annotated[str, user_auth]):
+    def requests(
+        user: Annotated[str, user_auth],
+        provider: Literal["works", "imap"] | None = None,
+        q: str = "",
+    ):
+        if provider == "works" or (not provider and status(user)["works"]["connected"]):
+            return works_sync.sent(store, user, query=q)
         return sent(user)
 
     @routes.get("/teams/collections/mail/sent/{ref}")
     def suggest(user: Annotated[str, user_auth], ref: str):
+        if ref.startswith("nw-"):
+            return works_sync.sent(store, user, ref=ref)
         msg, _ = sent(user, ref)
         return dict(
             **summary(ref, msg),
@@ -291,7 +344,7 @@ def install(app, routes, user_auth):
         with store.db() as db:
             task = managed(db, user, job)
             source = db.execute("SELECT hash FROM sources WHERE id=?", (task["template"],)).fetchone()
-        spec, _, _ = await asyncio.to_thread(select, user, link)
+        spec, _, _ = await asyncio.to_thread(select, store, user, link)
         data = await asyncio.to_thread(original, store, source)
         spec["shape"] = await asyncio.to_thread(messages.shape, data)
         with store.db() as db:
@@ -317,7 +370,11 @@ def install(app, routes, user_auth):
 
     @routes.post("/teams/collections/{job}/{target}/draft")
     async def draft(
-        user: Annotated[str, user_auth], job: str, target: str, change: Draft, request: Request
+        user: Annotated[str, user_auth],
+        job: str,
+        target: str,
+        change: Draft,
+        request: Request,
     ):
         await continue_writing(app, user, job, target, change, request.scope["galpi.session"])
         return await board(user, job)
