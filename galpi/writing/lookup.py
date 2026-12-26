@@ -23,7 +23,7 @@ def previous_method(store, row, target, methods):
             for receipt in reversed(json.loads(prior["receipts"])):
                 used = receipt.get("writingSkill") or {}
                 key = used.get("key")
-                if (used.get("kind") == "builtin" and used.get("delivery") != "revision" and key in methods
+                if (used.get("kind") == "builtin" and used.get("delivery") not in ("revision", "multiple") and key in methods
                         and used.get("sha256") == methods[key]["sha256"]):
                     return key, prior["answer"]
                 if (receipt.get("reportMethodSha256") and "policy-report" in methods
@@ -61,12 +61,12 @@ class Lookup:
         props = {"method": {"type": "string", "enum": list(self.methods)}}
         if self.scoped:
             description = ("작성할 문서의 작성법을 본문 작성 전에 선택합니다. 기획보고서를 새로 쓰거나 전체를 보강·재구성할 때는 policy-report의 document를 이용합니다. "
-                           "자료를 참고해 새 원고를 쓰면 document입니다. 일반 질의·검토·부분 수정에는 보통 조회가 필요 없습니다. ")
+                           "자료를 참고해 새 원고를 쓰면 document입니다. 일반 질의·검토·부분 수정에는 보통 조회가 필요 없습니다. 기존 문안의 일부만 고쳐 전문을 돌려주는 경우도 부분 수정입니다. ")
             props["scope"] = {"type": "string", "enum": ["document", "revision", "multiple"],
                               "description": "document는 새 원고 한 편(짧은 발언문 포함)·전면 보강·재구성, revision은 기존 문안 자체의 요약·일부 수정에만 사용, multiple은 여러 문서."}
         else:
             description = ("문서 작성·수정에 필요한 작성법을 요청한 결과물별로 조회합니다. 일반 질문·검토에는 불필요합니다. "
-                           "참고자료의 종류가 아닌 이번 결과물을 기준으로 선택합니다. ")
+                           "이번에 작성할 결과물을 기준으로 선택합니다. 기존 문안의 일부를 고쳐 전문을 돌려줄 때도 원래 구성을 유지합니다. ")
         source = target or (row["parent"] if row else None)
         previous, original = previous_method(store, row, source, self.methods) or (None, "")
         if previous == "policy-report":
@@ -126,9 +126,11 @@ class Lookup:
             return {"error": "writing_method_changed"}
         guide, proof = builtin(current, "auto", single_pass=scope in ("revision", "multiple")
                                or bool(self.target and scope != "document"))
+        if scope is not None:
+            proof["delivery"] = scope
         if scope == "revision":
             guide = REVISION
-            proof = dict(proof, delivery=scope, deliveredSha256=digest(guide.encode()))
+            proof["deliveredSha256"] = digest(guide.encode())
         value = dict(writing_method=key, version=proof["version"], style=proof["style"],
                      not_a_source=True, guidance=guide)
         if scope is not None:

@@ -6,7 +6,7 @@ import json
 import time
 
 from galpi.core import engine, nemotron, tools
-from galpi.core.context import BOUNDARY
+from galpi.core.context import BOUNDARY, citation_counts
 from galpi.core.solar import ProviderProblem
 from galpi.backend.compaction import policy
 from galpi.backend.request_models import input_limit
@@ -675,6 +675,15 @@ class Run(engine.Run):
                     self.error = "unexpected_tool_call"
                 else:
                     self.error = "empty_body"
+                return
+            # Formatting cannot retrieve evidence. Keep the draft if it loses,
+            # replaces or repeats a link, including the second use of one source.
+            # Counts do not establish that a passage supports a particular claim.
+            if self.evidence.refs and citation_counts(draft, self.evidence.refs) != citation_counts(
+                    self.answer, self.evidence.refs):
+                self.save("incomplete_output", output)
+                info["result"] = "citation_mismatch"
+                self.error = "policy_citations_changed"
                 return
             self.save("output", output)
             info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))

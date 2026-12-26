@@ -39,11 +39,14 @@ def test_partial_guidance_and_same_turn_upgrade(key):
     guide, proof = writing.builtin(obj.methods[key], "auto")
     assert whole["guidance"] == guide and guide.startswith(REVISION)
     obj.observe([dict(type="function_call_output", output=dump(whole))])
-    assert obj.delivered == {key: proof}
+    assert obj.delivered == {key: dict(proof, delivery="document")}
     assert obj.read(dict(args, scope="multiple"))["already_provided"]
 
 
 def test_scope_contract_and_budget_retry():
+    for scoped in (False, True):
+        menu = lookup(scoped).offer(None, {}, None)
+        assert "전문을 돌려" in menu["description"]
     plain = lookup(False)
     assert set(plain.offer(None, {}, None)["parameters"]["properties"]) == {"method"}
     args = {"method": "policy-report"}
@@ -83,6 +86,16 @@ def test_revision_carries_native_items_but_does_not_brand_next_turn(luna):
     assert "지정한 원문의 작성 이력" not in menus[-1]["description"]
     assert REVISION not in str(luna.model.inputs[-1])
     assert "writingSkill" not in last(luna)["receipts"][-1]
+
+
+def test_multiple_documents_with_one_method_do_not_set_a_single_style(luna):
+    luna.model.replies = [action("writing_method", "r", method="policy-report", scope="multiple"), "두 문안"]
+    send(luna, luna.chat, "두 문안을 별도로 작성해 줘", writing_mode="auto")
+    receipts = last(luna)["receipts"]
+    assert len(luna.model.inputs) == 2
+    assert not any(r.get("operation") == "policy_format" for r in receipts)
+    method = receipts[-1]["writingSkill"]
+    assert method["delivery"] == "multiple" and method["singlePass"]
 
 
 def test_full_document_can_switch_method(luna):

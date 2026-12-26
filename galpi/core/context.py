@@ -1,5 +1,6 @@
 """A reversible view of a conversation, without a rolling summary or inferred task state."""
 
+from collections import Counter
 import json
 import re
 from dataclasses import dataclass, field
@@ -118,34 +119,85 @@ def _restore_links(db, row, earlier, frame):
 
 
 def _cited_numbers(answer, available):
-    """Match web/citations.ts. Reject an invalid group before using any of its numbers."""
-    numbers = set()
-    for match in re.finditer(r"\[([^\[\]\n]{1,256})\]", answer):
-        # Keep the older single-range notation used by saved answer selections.
-        legacy = re.fullmatch(r"S([1-9][0-9]{0,6})(?:~S?|[–-])([1-9][0-9]{0,6})", match[1])
-        if legacy:
-            lo, hi = int(legacy[1]), int(legacy[2])
-            if lo <= hi <= available and hi - lo < 30:
-                numbers.update(range(lo, hi + 1))
-            continue
+    return set(citation_counts(answer, available))
+
+
+def citation_counts(answer, available):
+    """Use the same prose tokens and bounded, all-or-none groups as web/citations.ts."""
+    import unicodedata
+
+    refs = available if isinstance(available, list) else None
+    limit = len(available) if isinstance(available, list) else available
+
+    def group_numbers(token):
+        parts = [p.strip() for p in re.split(r"[,，]", token)]
+        label = ""
+        if len(parts) > 1 and not re.match(r"S[0-9]", parts[0]):
+            label = unicodedata.normalize("NFC", parts.pop(0))
+            if not label or refs is None:
+                return ()
         group = []
-        for part in re.split(r"[,，]", match[1]):
-            m = re.fullmatch(r"\s*S([0-9]+)(?:\s*[-–—]\s*S([0-9]+))?\s*", part)
+        for part in parts:
+            legacy = len(parts) == 1 and re.fullmatch(r"S([1-9][0-9]{0,6})(?:~S?|[–-])([1-9][0-9]{0,6})", part)
+            m = legacy or re.fullmatch(r"S([0-9]+)(?:\s*[-–—]\s*S([0-9]+))?", part)
             if not m:
-                break
+                return ()
             lo, hi = int(m[1]), int(m[2] or m[1])
-            if not (1 <= lo <= hi <= available and hi - lo < 32 and len(group) + hi - lo < 64):
-                break
+            if not (1 <= lo <= hi <= limit and hi - lo < (30 if legacy else 32) and len(group) + hi - lo < 64):
+                return ()
             group.extend(range(lo, hi + 1))
-        else:
-            numbers.update(group)
+        if refs is not None:
+            selected = [refs[n-1] for n in group]
+            if any(not isinstance(r, dict) or not r.get("source") or not r.get("location")
+                   or r["location"] == "unavailable" for r in selected):
+                return ()
+            if label:
+                # Verify a supplied label against these passages only. Never
+                # choose a source by searching other filenames for the label.
+                first = selected[0]
+                if not str(first["source"]).startswith("D") or not isinstance(first.get("title"), str):
+                    return ()
+                if any(r.get(key) != first.get(key) for r in selected for key in ("source", "title", "version")):
+                    return ()
+                title = unicodedata.normalize("NFC", first["title"])
+                stem = re.sub(r"\.[A-Za-z0-9]{1,8}$", "", title)
+                if label not in (title, stem) and not (len(label) >= 2 and label == re.split(r"[\s_.-]+", stem)[-1]):
+                    return ()
+        return set(group)  # One visible button per number within a group.
+
+    numbers: Counter[int] = Counter()
+    definitions = {m[1].strip().lower() for m in re.finditer(r"^ {0,3}\[([^\[\]\n]+)\]:", answer, re.M)}
+    tokens = re.compile(r"(\x60+).*?\1|https?://\S+|\\.|!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([^)]*\)|\[([^\[\]]{1,256})\]")
+    fence = ""
+    for line in answer.split("\n"):
+        prose = re.sub(r"^(?: {0,3}>[ \t]?)+", "", line)
+        marker = re.match(r"^ {0,3}(\x60{3,}|~{3,})", prose)
+        if marker or fence:
+            if marker and not fence:
+                fence = marker[1]
+            elif marker and marker[1].startswith(fence) and prose.strip() == marker[1]:
+                fence = ""
+            continue
+        if prose.startswith(("    ", "\t")):
+            continue
+        for m in tokens.finditer(line):
+            if not m[2] or m[2].strip().lower() in definitions:
+                continue
+            if m.start() and re.match(r"[!\\a-zA-Z0-9_\[]", line[m.start()-1]):
+                continue
+            if re.match(r"[a-zA-Z0-9_(]", line[m.end():m.end()+1]):
+                continue
+            following = re.match(r"\[([^\[\]]*)\]", line[m.end():])
+            if following and (not following[1] or following[1].strip().lower() in definitions):
+                continue
+            numbers.update(group_numbers(m[2]))
     return numbers
 
 
 def _draft_sources(db, row, evidence, *, maximum: int | None=30):
     """Address only real cited blocks. A citation is a link, not proof of a claim."""
     refs = json.loads(row["refs"])
-    numbers = _cited_numbers(row["answer"], len(refs))
+    numbers = _cited_numbers(row["answer"], refs)
     if maximum is not None and len(numbers) > maximum:
         return []  # Keep the complete map in the old turn rather than report a subset.
     linked = {}

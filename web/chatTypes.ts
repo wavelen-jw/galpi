@@ -46,7 +46,7 @@ type MethodReceipt = {
   kind:"builtin" | "draft" | "reference"; key?:string; title?:string; sha256?:string;
   template?:string; example?:string; reference?:string;
   selection?:"manual"|"auto"; style?:string; styleTitle?:string; version?:number;
-  delivery?:"revision"; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
+  delivery?:"revision"|"document"|"multiple"; singlePass?:boolean; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
 };
 export type Turn = {
   parent?: string | null;

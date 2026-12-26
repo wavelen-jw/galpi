@@ -192,7 +192,7 @@ class Library(Sources):
             return
         if not isinstance(refs, list):
             return
-        numbers = sorted(_cited_numbers(text, len(refs)))
+        numbers = sorted(_cited_numbers(text, refs))
         if not numbers:
             return
         pointers = []

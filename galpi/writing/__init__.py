@@ -55,9 +55,9 @@ def catalog():
                 style = PROFILES[key]
                 label, principles = STYLES[style]
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=5 if style == "public-report" else 3)
+                            methodSha256=expected, version=6 if style == "public-report" else 4)
                 if key == "policy-report":
-                    item.update(version=13, operation="draft-format", principles=POLICY_LAYOUT)
+                    item.update(version=14, operation="draft-format", principles=POLICY_LAYOUT)
                 # Pin both stages. A cached choice cannot silently change the second request.
                 guide = _guide(item)
                 item["sha256"] = digest((guide + ("\0"+POLICY_FORMAT if key=="policy-report" else "")).encode())
@@ -99,14 +99,14 @@ def _guide(item, *, single_pass=False):
 def builtin(item, selection, *, single_pass=False):
     if item.get("operation") == "compile-hwpx":
         raise HTTPException(422, "editor_writing_selection")
-    proof = dict(kind="builtin", title=item["title"], key=item["key"], sha256=item["sha256"])
+    proof: dict = dict(kind="builtin", title=item["title"], key=item["key"], sha256=item["sha256"])
     if item["key"] in PROFILES:
         proof.update(selection=selection, style=item["style"], styleTitle=item["styleTitle"],
                      version=item["version"], methodSha256=item["methodSha256"],
                      styleSha256=digest(item["principles"].encode()), sharedSha256=digest(SHARED.encode()))
     guide = _guide(item, single_pass=single_pass)
     if item.get("operation") == "draft-format":
-        proof.update(deliveredSha256=digest(guide.encode()))
+        proof.update(deliveredSha256=digest(guide.encode()), singlePass=single_pass)
         if not single_pass:
             proof.update(formatSha256=digest(POLICY_FORMAT.encode()))
     return guide, proof

@@ -72,6 +72,7 @@ export function responseNotice(reason: string) {
 }
 
 export function policyFormatNotice(reason?:string) {
+  if (reason==="policy_citations_changed") return "서식 정리 중 근거 번호나 인용 횟수가 달라져 1차 원고를 표시합니다. 문장과 출처를 확인하세요.";
   const message="구성과 서식 정리를 완료하지 못해 1차 원고를 표시합니다.";
   return reason && reason!=="policy_format_unavailable" ? message+" "+responseNotice(reason) : message;
 }

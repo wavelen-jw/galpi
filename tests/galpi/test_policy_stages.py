@@ -19,6 +19,9 @@ def test_policy_draft_and_revision_are_pinned_separately():
     method = next(m for m in writing.catalog() if m["key"] == "policy-report")
     guide, receipt = writing.builtin(method, "auto")
     assert POLICY_CONTENT in guide and "### 장 제목" not in guide
+    assert "근거를 요청하면" in guide and "방향을 바꾸면" in guide
+    assert "번호·기호·항목 수와 인용 방식" in guide and "번호·기호·항목 수와 인용 방식" in POLICY_FORMAT
+    assert "지정하지 않은 부분에만" in method["principles"]
     assert method["principles"] in POLICY_FORMAT and "### 장 제목" in POLICY_FORMAT
     assert "서식만" not in POLICY_FORMAT and "요약하지" not in POLICY_FORMAT
     assert POLICY_FORMAT.count(POLICY_GROUPING) == 1
@@ -95,6 +98,36 @@ def test_draft_and_final_are_one_turn_with_one_visible_answer(api, automatic):
     assert any(r[0]=="output" and "B 보류" in r[1] for r in rows)
     send(api,api.chat,"이 문장을 줄여 줘")
     assert draft not in str(api.model.inputs[-1]) and "B 보류" in str(api.model.inputs[-1])
+
+
+@pytest.mark.parametrize("final,accepted", [
+    ("ㅇ 대안 검토 [S1]\n\nㅇ 예산 미정 [S1]", True),
+    ("ㅇ 대안 검토 [S1]\n\nㅇ 예산 미정", False),
+    ("ㅇ 대안 검토 [S1]\n\nㅇ 예산 미정 [S2]", False),
+    ("ㅇ 대안 검토 [S1]\n\nㅇ 예산 미정 `[S1]`", False),
+    ("ㅇ 대안 검토 [S1] [S1]\n\nㅇ 예산 미정 [S1]", False),
+])
+def test_preserve_citation_counts_or_return_only_the_draft(api, final, accepted):
+    source = doc(api, "review.txt", "대안 검토 중. 예산 미정.\n부서 협의 예정.")
+    draft = "대안 검토 중 [S1]\n예산 미정 [S1]"
+    api.model.replies = [draft, final]
+    observed = events(api, "각 문장에 근거를 넣고 ㅇ 두 개로 작성해 줘.",
+                      files=[source], onedit=selected())
+    turn = last(api)
+    assert len(turn["refs"]) >= 2
+    assert len(api.model.inputs) == 2
+    result = next(r for r in turn["receipts"] if r.get("operation") == "policy_format")
+    visible = "".join(m["value"] for m in observed if m["type"] == "delta")
+    if accepted:
+        assert result["result"] == "completed" and turn["status"] == "completed"
+        assert visible == turn["answer"] == final
+    else:
+        assert result["result"] == "citation_mismatch" and turn["status"] == "incomplete"
+        assert result["error"] == observed[-1]["value"]["error"] == "policy_citations_changed"
+        assert not visible and turn["answer"] == draft
+        with api.app.state.store.db() as db:
+            kinds = [r[0] for r in db.execute("select kind from items where turn=?", (turn["id"],))]
+        assert "incomplete_output" in kinds and "output" not in kinds
 
 
 def test_one_pass_for_a_pinned_revision_and_other_skills(api):

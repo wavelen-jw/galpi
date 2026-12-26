@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
+import { readReply, turnEvents, StreamInterrupted, responseNotice, policyFormatNotice } from "../web/turnStream.ts";
 import { explain } from "../web/editorErrors.ts";
 import { OpenRefusal } from "../.onedit/current/sdk/dist/ai-host-v1/open.js";
 
@@ -36,6 +36,7 @@ test("checked-open-v1 keeps distinct image errors and hides unknown details", ()
   assert.doesNotMatch(explain({code:"UNSUPPORTED_UNSAFE_FILE",message:"secret"}), /secret/);
   assert.doesNotMatch(responseNotice("secret"), /secret/);
   assert.match(responseNotice("provider_rate_limit"), /잠시/);
+  assert.match(policyFormatNotice("policy_citations_changed"), /근거 번호.*1차 원고/);
 });
 
 test("retry replaces buffered text and done flushes the new answer", async () => {
