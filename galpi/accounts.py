@@ -106,6 +106,10 @@ class Accounts:
                     (SELECT 1 FROM settings v WHERE v.name='work.verified.'||substr(settings.value,1,32))""")
             elif not institution and conn.execute("SELECT 1 FROM settings WHERE name='work.gmail.required'").fetchone():
                 raise ValueError("email_login_configuration_required")
+        # Only the schema is known after successful initialization. Each request
+        # still reads the current account and its model permissions.
+        if self.models is not None:  # Schema generation runs without model bindings.
+            self.models.account_schema = True
 
     def session(self, token, device, binding=""):
         return _session(token, device, binding)
@@ -138,17 +142,27 @@ class Accounts:
 
     def describe(self, name, device):
         renew = False
+        allowed = None
         with self.db() as db:
             uid = access.identify(db, name) if name else None
             email = None
+            verified = False
+            improvement = True
             if uid:
-                row = db.execute("""SELECT email,display_name,signup_browser,value FROM galpi_accounts
-                                    JOIN settings ON name=? AND substr(value,1,33)=workspace||':'
+                row = db.execute("""SELECT email,display_name,signup_browser,s.value,
+                                           pref.value AS improvement, verified.name AS verified
+                                    FROM galpi_accounts
+                                    JOIN settings s ON s.name=? AND substr(s.value,1,33)=workspace||':'
+                                    LEFT JOIN settings pref ON pref.name=?
+                                    LEFT JOIN settings verified ON verified.name=?
                                     WHERE workspace=? AND first_login IS NOT NULL""",
-                                 (name, uid)).fetchone()
+                                 (name, "work.improvement."+uid, "work.verified."+uid, uid)).fetchone()
                 if row:
                     email = row["email"]
-                    shared.ensure(db, uid, self.models.for_workspace(db,uid))
+                    verified = self.otp and row["verified"] is not None
+                    improvement = row["improvement"] in (None, "1")
+                    allowed = self.models.for_workspace(db, uid)
+                    shared.ensure(db, uid, allowed)
                     now = int(time.time())
                     expires = int(row["value"].partition(":")[2])
                     if (not self.otp and row["signup_browser"] == access.key("signup", device)
@@ -158,15 +172,12 @@ class Accounts:
                         renew = bool(db.execute(
                             "UPDATE settings SET value=? WHERE name=? AND value=?",
                             (f"{uid}:{now + REGISTERED_AGE}", name, row["value"])).rowcount)
-            preference = db.execute("SELECT value FROM settings WHERE name=?",
-                                    ("work.improvement." + uid,)).fetchone() if email and uid else None
-            verified = bool(uid and db.execute("SELECT 1 FROM settings WHERE name=?",("work.verified."+uid,)).fetchone()) if self.otp else False
             return dict(workspace=uid if email else None, email=email, emailLogin=self.otp, verified=verified,
-                        modelImprovement=preference is None or preference[0]=="1",
+                        modelImprovement=improvement,
                         previous=not email and bool(_previous(db, device)),
                         delivery="email" if self.mailer else "screen",
                         **({"name":row["display_name"], "signupDevice":row["signup_browser"]==access.key("signup",device)}
-                            if email else {})), renew
+                            if email else {})), renew, allowed
 
     def _reserve(self, action, email, peer):
         # Reserve before expensive work, including unknown emails. Fixed windows also

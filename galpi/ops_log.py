@@ -155,7 +155,12 @@ class Operations:
             counts[1] += int(status >= 400)
             counts[2] += ms
         with pg.transaction(), pg.cursor() as c:
-            c.executemany("INSERT INTO events VALUES(%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",batch)
+            if len(batch) >= 16:
+                with c.copy("COPY events (stamp,trace,event,status,ms,model,build,metrics) FROM STDIN") as stream:
+                    for row in batch:
+                        stream.write_row(row)
+            else:
+                c.executemany("INSERT INTO events VALUES(%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",batch)
             c.executemany("""INSERT INTO daily VALUES(%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT(day,event,model,build) DO UPDATE SET n=daily.n+excluded.n,
                 errors=daily.errors+excluded.errors,total=daily.total+excluded.total""",

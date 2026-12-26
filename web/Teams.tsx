@@ -266,8 +266,9 @@ export function useInvitationCount(client?:TeamClient){
     const check=()=>{
       if(document.hidden)return;
       const current=++sequence;
-      request(client,"").then((teams:Team[])=>{
-        if(active&&current===sequence)update(teams.filter(t=>!t.joined).length);
+      request(client,"?invitation_count=true").then((data:{count:number}|Team[])=>{
+        // During a rolling upgrade the previous server still sends its directory.
+        if(active&&current===sequence)update(Array.isArray(data)?data.filter(t=>!t.joined).length:data.count);
       }).catch(()=>{});
     };
     check();
@@ -956,22 +957,30 @@ export function SharedHits({origin,restored,client,term,latest,personal,clear,op
   useEffect(()=>{
     let active=true;
     let seq=0;
+    let lastRefresh=-Infinity;
     function reload(){
+      lastRefresh=performance.now();
       const version=++seq;
       void request(client,"/search?q="+encodeURIComponent(term)+"&latest="+latest+"&offset="+offset)
       .then((data:Hits)=>{if(active&&seq===version)show(data);})
       .catch(()=>{if(active&&seq===version)show(null);});
     }
-    const invalidate=()=>{show(undefined);reload();};
-    const visible=()=>{if(!document.hidden)reload();};
-    document.addEventListener("visibilitychange",visible);
+    // A tab return fires focus and visibilitychange together. Coalesce these
+    // refreshes, but never delay access changes or accept a stale response.
+    const timer=window.setTimeout(reload,250);
+    const refresh=()=>{
+      if(document.hidden||performance.now()-lastRefresh<50)return;
+      clearTimeout(timer);
+      reload();
+    };
+    const invalidate=()=>{clearTimeout(timer);show(undefined);reload();};
+    document.addEventListener("visibilitychange",refresh);
     window.addEventListener("galpi-access-change",invalidate);
-    const poll=setInterval(()=>{if(!document.hidden)reload();},30000);
-    const timer=setTimeout(reload,250);
-    window.addEventListener("focus",reload);
+    const poll=setInterval(refresh,30000);
+    window.addEventListener("focus",refresh);
     const changed=(e:StorageEvent)=>{if(e.key==="galpi-access-change")invalidate();};
     window.addEventListener("storage",changed);
-    return ()=>{active=false;document.removeEventListener("visibilitychange",visible);window.removeEventListener("galpi-access-change",invalidate);clearInterval(poll);clearTimeout(timer);window.removeEventListener("focus",reload);window.removeEventListener("storage",changed);};
+    return ()=>{active=false;document.removeEventListener("visibilitychange",refresh);window.removeEventListener("galpi-access-change",invalidate);clearInterval(poll);clearTimeout(timer);window.removeEventListener("focus",refresh);window.removeEventListener("storage",changed);};
   },[client,term,latest,offset]);
   if(result===null)return <p role="alert">공동작업 문서 검색에 실패했습니다.</p>;
   if(!result)return <small role="status">공동작업 문서 검색 중…</small>;

@@ -845,11 +845,15 @@ def image_pages(data, scans):
 
 
 def novel_lines(text, native):
+    if not text:
+        return
     existing = "".join(native.split())
+    # Preserve OCR line numbers (cell coordinates) and repeated OCR-only rows.
+    # Longer lines already use a substring check against the full native page.
+    short = {s for row in native.splitlines() if len(s := "".join(row.split())) < 8}
     for i, line in enumerate(text.splitlines(), 1):
         clean = "".join(line.split())
-        if clean and not any(clean == "".join(s.split()) for s in native.splitlines()) and not (
-                len(clean) >= 8 and clean in existing):
+        if clean and (clean not in short if len(clean) < 8 else clean not in existing):
             yield i, line
 
 

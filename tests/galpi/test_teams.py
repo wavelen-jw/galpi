@@ -49,6 +49,32 @@ def upload(c, path, text, params=None):
     )
 
 
+def test_invitation_badge_matches_visible_pending_grants(browsers):
+    owner, invited, outsider = browsers(), browsers(), browsers()
+    for client, email in [(owner, EMAIL), (invited, SECOND), (outsider, "other@example.org")]:
+        register(client, email)
+    def check(client, expected):
+        directory = client.get(API).json()
+        assert sum(not row["joined"] for row in directory) == expected
+        r = client.get(OTHER+"?invitation_count=true")
+        assert r.json() == {"count":expected} and "no-store" in r.headers["cache-control"]
+        return directory
+
+    check(invited, 0)
+    for role in ["view","edit"]:
+        team = owner.post(API, json={"title": "검토 "+role}).json()["id"]
+        assert owner.post(API+"/"+team+"/members",json={"email":SECOND,"role":role}).is_success
+    check(outsider, 0)
+    check(owner, 0)
+    a,b = check(invited, 2)
+    def grant(entry):
+        return API+"/"+entry["id"]+"/members/"+entry["grantId"]
+    assert invited.put(grant(a), json={"action":"accept"}).is_success
+    check(invited, 1)
+    assert owner.put(grant(b),json={"action":"remove"}).is_success
+    check(invited, 0)
+
+
 def test_published_version_and_revocation(browsers):
     a, b, c, path = group(browsers)
     file = a.post(

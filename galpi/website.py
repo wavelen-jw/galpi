@@ -28,6 +28,7 @@ from .app import build
 from .models import Destinations, LUNA, SOLAR
 from .onedit.assets import Config
 from .sidebar import sidebar
+from .web_assets import asset_response, entry_hints, precompress
 
 ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
 READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
@@ -38,6 +39,18 @@ ASSESSMENT_CSP = (
     "style-src 'sha256-4qfFcsD4B5g6fkSoN55GbMGkrWnyNmsFYvu+XobY4jo='; "
     "script-src 'sha256-YX9axvB6AFwNteZWqUbH+2CkljQ/1oI+9Jp7QfH1Ml4='"
 )
+
+
+def _versioned_assets(directory):
+    """Vite emits this list for the current build, excluding retained old chunks."""
+    try:
+        files = json.loads((Path(directory) / "galpi-current-assets.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+    if not isinstance(files, list):
+        return frozenset()
+    return frozenset("/work/" + name for name in files if isinstance(name, str) and
+                     re.fullmatch(r"assets/[\w.-]+-[\w-]{8}\.(?:js|css|svg)", name, re.ASCII))
 
 
 def private(root, luna, solar, *, skills=()):
@@ -62,7 +75,7 @@ def private_models(root, bindings, *, skills=()):
     if not hasattr(app.state, "onedit"):
         raise ValueError("editor_pair_required")
 
-    def identity(request: Request):
+    async def identity(request: Request):
         # The outer boundary verifies the current workspace and revocable session.
         if not request.scope.get("galpi.owner"):
             raise HTTPException(401, "login_required")
@@ -103,6 +116,10 @@ class Site:
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
+        self.versioned_assets = _versioned_assets("dist")
+        self.packed_assets = precompress(self.static, self.versioned_assets)
+        self.home_links = ", ".join(("</work/session?startup=1>; rel=preload; as=fetch; crossorigin",
+                                     *entry_hints(self.static, self.packed_assets)))
         from .team_link import configured
         self.team_link = configured(self)
         if accounts:
@@ -193,6 +210,9 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
+                if (path in self.versioned_assets and message["status"] == 200
+                        and req.method in ("GET", "HEAD") and "set-cookie" not in headers):
+                    headers["Cache-Control"] = "private, max-age=31536000, immutable"
                 if path == "/work/ops":
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP
@@ -215,6 +235,12 @@ class Site:
                 raise HTTPException(403)
             if path in {"/", "/index.html"} or path in READERS:
                 response = await self.static.get_response("index.html", scope)
+                if (path in {"/", "/index.html"} and self.accounts and req.method == "GET"
+                        and response.status_code == 200 and req.cookies.get(ACCOUNT_COOKIE)
+                        and req.cookies.get(access.COOKIE)):
+                    # Hint only. The normal same-origin request still checks the
+                    # current session. No identity or grant goes into the HTML.
+                    response.headers["Link"] = self.home_links
             elif path in ASSESSMENT:
                 if req.method not in ("GET", "HEAD"):
                     raise HTTPException(405)
@@ -233,7 +259,7 @@ class Site:
                 # Existing bookmarks all lead to the same application.
                 response = RedirectResponse("/?model=" + path.split("/")[2] if path.count("/") == 3 else "/")
             elif re.fullmatch(r"/work/assets/[A-Za-z0-9_.-]+", path):
-                response = await self.static.get_response(path.removeprefix("/work/"), scope)
+                response = await asset_response(self.static, self.packed_assets, path, req)
             elif path == "/api/demo/archive/unlock":
                 # The pinned preview may predate the access controls.
                 response = await self.archive_unlock(req)
@@ -263,11 +289,14 @@ class Site:
                 elif path in ("/work/account/send-code","/work/account/verify-code","/work/account/complete","/work/account/manage"):
                     response = await self.account_request(req,name,browser)
                 elif path == "/work/session" and req.method == "GET":
-                    response = await self.session_response(name, browser, grant, archive_name, expiry, account_token)
+                    response = await self.session_response(
+                        name, browser, grant, archive_name, expiry, account_token,
+                        startup=req.query_params.get("startup") == "1",
+                    )
                 elif ((path == "/work/session" and req.method == "DELETE") or
                       (path == "/api/demo/archive/lock" and req.method == "POST")):
-                    if path == "/work/session" and (not name or not req.headers.get("x-galpi-workspace") or
-                            req.headers["x-galpi-workspace"] != await asyncio.to_thread(self.who, name, browser)):
+                    if path == "/work/session" and (not name or not await asyncio.to_thread(
+                            self.who, name, browser, req.headers.get("x-galpi-workspace"))):
                         raise HTTPException(401)
                     if grant:
                         await asyncio.to_thread(self.revoke, archive_name, expiry)
@@ -344,16 +373,16 @@ class Site:
                     match = re.fullmatch(r"/work/([^/]+)(/api/.*)", path)
                     if not match or match[1] not in self.models.allowed or match[2].startswith("/api/demo"):
                         raise HTTPException(404)
-                    uid = await asyncio.to_thread(self.who, name, browser, match[1]) if name else None
-                    if not uid or req.headers.get("x-galpi-workspace") != uid:
+                    owner = await asyncio.to_thread(
+                        self.who, name, browser, req.headers.get("x-galpi-workspace"), match[1]
+                    ) if name else None
+                    if not owner:
                         raise HTTPException(401)
                     inner = dict(scope, path=match[2], raw_path=match[2].encode())
                     inner.pop("galpi.verified_identity", None)
-                    allowed = await asyncio.to_thread(self.account_models, uid)
-                    inner["galpi.owner"] = (shared.principal(uid, match[1], allowed) if self.accounts
-                                            else match[1] + "-" + uid)
-                    if isinstance(inner["galpi.owner"], shared.Member) and getattr(self.team_link, "panel", None):
-                        inner["galpi.owner"].panel_login = name
+                    inner["galpi.owner"] = owner
+                    if isinstance(owner, shared.Member) and getattr(self.team_link, "panel", None):
+                        owner.panel_login = name
                     inner["galpi.session"] = name
                     return await self.work(inner, receive, protect)
         except StorageUnavailable:
@@ -439,10 +468,31 @@ class Site:
                             secure=True, httponly=True, samesite="strict")
         return response
 
-    async def session_response(self, name, browser, grant, archive_name, expiry, account_token):
+    def startup_profile(self, uid, grants):
+        # Only these models share a library. Validate each provider binding
+        # separately, and read the shared workspace catalog just once.
+        models = {}
+        account = None
+        for model in grants:
+            if model not in shared.ACCOUNT_MODELS:
+                continue
+            owner = shared.principal(uid, model, grants)
+            try:
+                models[model] = self.work.state.model_profile(owner)
+            except HTTPException as exc:
+                if exc.status_code not in (403, 409):
+                    raise
+                continue  # Leave the normal /me check to the selected model.
+            if account is None:
+                account = self.work.state.account_profile(owner)
+        if models:
+            return dict(profile=account, models=models)
+
+    async def session_response(self, name, browser, grant, archive_name, expiry, account_token, *, startup=False):
         details, device, renew = {}, None, False
+        grants = None
         if self.accounts:
-            details, renew = await asyncio.to_thread(self.accounts.describe, name, browser)
+            details, renew, grants = await asyncio.to_thread(self.accounts.describe, name, browser)
             uid = details.pop("workspace")
             details["accountLogin"] = True
             if uid and self.ops.enabled:
@@ -463,7 +513,15 @@ class Site:
             from .email_login import trial_remaining
             if not details["verified"] and not trial_remaining(details.get("email") or ""):
                 uid=None
-        allowed = await asyncio.to_thread(self.account_models,uid) if uid and self.accounts else self.models.available()
+        # Match the libraries just checked for this request, including an empty grant.
+        allowed = grants if uid and grants is not None else self.models.available()
+        if startup and uid and grants:
+            # describe() validated the browser session, resolved grants and
+            # ensured this account's library. Never accept a caller-supplied
+            # workspace or model for this read. Do not cache the result.
+            profile = await asyncio.to_thread(self.startup_profile, uid, grants)
+            if profile:
+                details["startup"] = profile
         response = JSONResponse(dict(enabled=False, archive=True, examples=[],
                                      workspace=uid, version=__version__, models=list(allowed),
                                      modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],
@@ -536,21 +594,39 @@ class Site:
         with self.db() as db:
             return self.models.for_workspace(db,uid) if self.accounts else self.models.available()
 
-    def who(self, name, browser, model=None):
+    def who(self, name, browser, workspace, model=None):
+        """Resolve this request's workspace or model principal with one grant check."""
+        if not workspace or (self.accounts and not name.startswith("work.account-session.")):
+            return None
+        # The account session key already binds the browser. Check that session
+        # and the requested library in one snapshot, never across requests.
+        joined = self.accounts is not None and model is not None
         with self.db() as db:
-            uid = access.owner(db, name, browser)
+            if joined:
+                if not re.fullmatch(r"[0-9a-f]{32}", workspace):
+                    return None
+                row = db.execute(
+                    "SELECT s.value FROM settings s JOIN users u ON u.id=? WHERE s.name=?",
+                    (shared.library(workspace, model), name),
+                ).fetchone()
+                uid = access.session_owner(row[0]) if row else None
+            else:
+                uid = access.owner(db, name, browser)
+            if not uid or uid != workspace:
+                return None
+            if not model:
+                return uid
             # An old tab might address a model installed since its last
             # authenticated /work/session. Only the latter creates libraries.
-            if uid and model:
-                allowed = self.models.for_workspace(db,uid) if self.accounts else self.models.available()
-                if model not in allowed:
-                    return None
-                library = shared.library(uid, model) if self.accounts else model + "-" + uid
-                if not db.execute("SELECT 1 FROM users WHERE id=?", (library,)).fetchone():
-                    return None
-            if uid and self.accounts and not name.startswith("work.account-session."):
+            allowed = self.models.for_workspace(db,uid) if self.accounts else self.models.available()
+            if model not in allowed:
                 return None
-            return uid
+            if joined:
+                return shared.principal(uid, model, allowed)
+            library = model + "-" + uid
+            if not db.execute("SELECT 1 FROM users WHERE id=?", (library,)).fetchone():
+                return None
+            return library
 
     def archive_allowed(self, name, browser):
         with self.db() as db:

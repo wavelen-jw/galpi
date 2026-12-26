@@ -549,16 +549,22 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     Q("");
     return c.id;
   };
+  const initialProfile=useRef<{session:Demo;model:Model;profile:Me}|null>(null);
   async function configure(signal?:AbortSignal) {
-    const cfg=await fetch(hosted?"/work/session":"/api/demo",{signal,cache:"no-store"});
+    const url=hosted ? (reader?"/work/session":"/work/session?startup=1") : "/api/demo";
+    const cfg=await fetch(url,{signal,cache:"no-store"});
     if(!cfg.ok)throw Error(SERVICE_NAME+"에 연결할 수 없습니다.");
-    const config:Demo=await cfg.json();
+    type Startup={profile:Omit<Me,"provider">;models:Partial<Record<Model,Pick<Me,"provider">>>};
+    const {startup,...config}:Demo & {startup?:Startup}=await cfg.json();
+    initialProfile.current=null;
     if(hosted){
       sessionStorage.removeItem("galpi-text-only");
       config.enabled=false;
       if(!config.workspace&&teamLocation())window.history.replaceState(null,"","#login");
       if(config.workspace && !reader){
         const initial=preferredModel(config.modelCatalog);
+        const binding=startup?.models[initial];
+        if(startup && binding)initialProfile.current={session:config,model:initial,profile:{...startup.profile,...binding}};
         setStorage(initial);
         setModel(initial);
       }
@@ -671,7 +677,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (hosted) {
         // A new visit opens an empty composer. Don't let late list or library
         // responses clear a draft, replace an uploaded file or change providers.
-        const user:Me=await req("/me");
+        // Only consume the profile from this exact login once. Other models,
+        // older servers and subsequent refreshes still go through /me.
+        const first=initialProfile.current;
+        initialProfile.current=null;
+        const user:Me=first?.session===demo && first.model===storage ? first.profile : await req("/me");
         if(sharedVersion){setTeamView(true);showSettings("library");}
         if(sharedVersion||["#new","#login","#signup","#home","#features"].includes(location.hash))
           window.history.replaceState(null,"",location.pathname + location.search);

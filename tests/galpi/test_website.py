@@ -70,6 +70,37 @@ def login(c):
     return uid
 
 
+def test_only_current_versioned_assets_are_browser_cacheable(site, tmp_path):
+    from galpi.website import _versioned_assets
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir()
+    current = ["app-A1234_56.js","theme-Da-2_689.css","icon-01234abc.svg"]
+    other = ["plain.js","private-01234567.json","old-12345678.js"]
+    for name in current + other:
+        (assets/name).write_bytes(b"sample")
+    manifest = dist / "galpi-current-assets.json"
+    assert not _versioned_assets(dist)
+    for bad in ("{", "{}", "null"):
+        manifest.write_text(bad)
+        assert not _versioned_assets(dist)
+    manifest.write_text(json.dumps(["assets/"+name for name in current+other[:2]]+
+                                   ["index.html", "assets/missing-01234567.js", None]))
+    site.web.versioned_assets = _versioned_assets(dist)
+    for name in current:
+        for get in [site.get, site.head]:
+            r = get("/work/assets/"+name)
+            assert r.status_code == 200
+            assert r.headers["cache-control"] == "private, max-age=31536000, immutable"
+            assert r.headers["cdn-cache-control"] == "no-store"
+            assert "content-security-policy" in r.headers
+    for path in ["/", "/work/session", "/work/assets/missing-01234567.js",
+                 *["/work/assets/"+name for name in other]]:
+        assert "no-store" in site.get(path).headers["cache-control"]
+    blocked = site.get("/work/assets/"+current[0],headers={"Sec-Fetch-Site":"cross-site"})
+    assert blocked.status_code == 403 and "no-store" in blocked.headers["cache-control"]
+
+
 def test_closed_until_original_login(site):
     c=site
     assert c.get('/').text=='login'
