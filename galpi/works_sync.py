@@ -113,14 +113,28 @@ def enqueue(store, session, job, lease, spec, api):
                     rows,
                 )
 
+    return request
 
-def collect(store, session, user, job, lease, spec, api, row):
+
+def request_copy(api, request, message, file, data):
+    # A self-addressed request can have a second mailId in the inbox. Do not
+    # discard a real reply from the same address, even in the same second.
+    if any(request[k] != message[k] for k in ("sender", "time", "title")):
+        return False
+    return any(
+        part["name"] == file["name"] and api.attachment(request["id"], part) == data
+        for part in request["files"]
+    )
+
+
+def collect(store, session, user, job, lease, spec, api, request, row):
     number = row["mail_id"]
     msg = api.detail(number, sent=False)
     header = api.header(msg, spec, bool(row["threaded"]))
     if not header or not msg["files"]:
         return False
     failure = None
+    imported = False
     for file in msg["files"]:
         origin = digest(dump(["works", spec["identity"], number, file["id"]]).encode())
         with store.db() as db:
@@ -128,11 +142,14 @@ def collect(store, session, user, job, lease, spec, api, row):
                 "SELECT 1 FROM collection_mail_items WHERE job=? AND origin=?",
                 (job, origin),
             ).fetchone():
+                imported = True
                 continue
         try:
             if file.get("expired"):
                 raise WorksError("기한부 HWPX 첨부가 만료됐습니다. 다시 보내 달라고 요청하세요.")
             data = api.attachment(number, file)
+            if request_copy(api, request, msg, file, data):
+                continue
             item = messages.evidence(header, spec, file["name"], data, len(msg["files"]))
 
             def current(db):
@@ -140,20 +157,21 @@ def collect(store, session, user, job, lease, spec, api, row):
                 renew(db, job, lease)
 
             receipts.receive(store, user, job, item, file["name"], data, origin, guard=current)
+            imported = True
         except Interrupted:
             raise
         except WorksError as exc:
             failure = exc
     if failure:
         raise failure
-    return True
+    return imported
 
 
 def reconcile(store, user, job, spec, lease):
     try:
         session = Session(store, user)
         api = Works(session.get, session.bigfile)
-        enqueue(store, session, job, lease, spec, api)
+        request = enqueue(store, session, job, lease, spec, api)
         with store.db() as db:
             queue = db.execute(
                 """SELECT * FROM collection_works_queue WHERE job=? AND done=0
@@ -163,7 +181,7 @@ def reconcile(store, user, job, spec, lease):
         error = ""
         for row in queue:
             try:
-                imported = collect(store, session, user, job, lease, spec, api, row)
+                imported = collect(store, session, user, job, lease, spec, api, request, row)
             except Interrupted:
                 raise
             except WorksError as exc:

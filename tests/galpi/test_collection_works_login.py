@@ -172,6 +172,31 @@ def test_real_mail_recovery_uses_original_request_and_job(manager, works):
         assert db.execute("SELECT count(*) FROM hwpx_submissions").fetchone()[0] == 1
 
 
+def test_self_addressed_request_skips_inbox_copy_but_keeps_reply(manager, works):
+    authenticate(manager, works)
+    author = ("김하늘", works.account)
+    works.add(1, SENT, SUBJECT, table(2), recipients=[author])
+    mailbox = works.mail[works.account]
+    mailbox[2] = dict(mailbox[1], mailId=2, folderId=0)
+    # Same sender, subject and second as the request, but a completed attachment.
+    reply = table(2, "교육 20명")
+    works.add(3, SENT, SUBJECT, reply, author=author, thread=1)
+    mailbox[3]["file"]["filename"] = mailbox[1]["file"]["filename"]
+    item = manager.get(MAIL + "/sent?provider=works").json()[0]
+    detail = manager.get(MAIL + "/sent/" + item["id"]).json()
+    path = JOBS + "/" + start(manager, names=[author[0]]).json()["id"]
+    link = dict(id=item["id"], recipients=detail["recipients"])
+    assert manager.post(path + "/mail", json=link).status_code == 200
+    for _ in range(2):
+        board = manager.post(path + "/check").json()
+        assert not board["mail"]["pending"] and not board["mail"]["error"]
+        assert board["applied"] == 1 and not board["candidates"]
+        (entry,) = board["targets"][0]["history"]
+        assert manager.get(path + "/files/" + entry["source"] + "/download").content == reply
+        assert board["mail"]["ignored"] == 1
+    assert sorted(works.downloads) == [(1, 1), (1, 1), (2, 1), (3, 1)]
+
+
 def test_trial_app_replacement_reloads_without_restart(manager, works):
     abandoned = redirect(manager, works)
     works.client, works.secret = "replacement-app", "replacement-credential"
