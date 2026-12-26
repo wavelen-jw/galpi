@@ -468,6 +468,13 @@ class Run:
                 db.execute("delete from items where turn=?", (self.turn,))
             if self.status == "cancelled" and not any(r.get("operation") == "cancel_reason" for r in self.receipts):
                 self.receipts.insert(-1, dict(operation="cancelled", error=self.error or "stopped"))
+            # Admission validated ancestry and exact question equality. Keep the
+            # relation on the local receipt, never in the question or model input.
+            retry_of = getattr(self.params, "retry_of", None)
+            if retry_of:
+                if not self.receipts:
+                    self.receipts.append(dict(operation="regenerate"))
+                self.receipts[0]["retryOf"] = retry_of
             db.execute("update turns set answer=?,status=?,refs=?,receipts=? where id=? and owner=?",
                        (self.answer, self.status, dump(self.evidence.refs), dump(self.receipts),
                         self.turn, self.owner))

@@ -850,8 +850,8 @@ export function useDocuments(o: Options) {
     });
     return { context, pin, editor: e, writingMode:context.mode==="file" ? writingMode : undefined };
   }
-  async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit) {
-    if (s.context?.mode !== "working") setIntent(null);
+  async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit, retry=false) {
+    if (!retry && s.context?.mode !== "working") setIntent(null);
     if (turn?.status !== "completed" || !s.context) return;
     if(s.pin?.memoBatch){
       const batch=new MemoBatch(turn.id,s.pin.snapshot.binding,s.pin.memoBatch,turn.answer);
@@ -930,7 +930,7 @@ export function useDocuments(o: Options) {
     },
     unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
-    editor: e, reopenSaved, retryOpen,
+    editor: e, topic:o.chat?.title, reopenSaved, retryOpen,
     otherTab:otherTab?.account===owner?otherTab:undefined,
     dismissOther:()=>setOtherTab(undefined),
     readOther:()=>{if(otherTab&&otherTab.account===owner)o.leftTeam(otherTab.doc);setOtherTab(undefined);},
@@ -1030,7 +1030,8 @@ export type Control = ReturnType<typeof useDocuments>;
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
   const {auth, unapplied, dismissed, composed, links, desk, checking, show, saveMarkdown} = d;
-  const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
+  const {source, sourceTurn, name:editorName} = d.editor?.connected ? d.editor : {};
+  const topic=d.topic;
   const {current, layoutSource} = d.shelf;
   const home = d.writingFiles.home;
   const open = useAction(d.open);
@@ -1056,8 +1057,8 @@ export function useDocumentActions(d: Control) {
   });
   return useMemo(() => ({
     lastEdit, undoEdit, unapplied, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate,
-  }), [lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
+    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate, topic, editorName,
+  }), [topic, editorName, lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
        current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
 }
 
@@ -1089,6 +1090,7 @@ export function SelectionCard({
           <Icon name="chat" size={14}/>질문</button>
       </div><small>공동 문서 · {d.shared.pin.mode==="ask"?"답변만 받기":"선택 수정"}</small>
       <button className="icon-btn" disabled={disabled} aria-label="선택 영역 해제" onClick={d.unpin}><Icon name="cross" size={16}/></button></div>
+    {!d.stale&&d.shared.pin.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
     {!d.stale&&d.shared.changedSinceSelection&&<small role="status">선택 이후 변경 있음 · 전송 전 선택 원문 재확인</small>}
     {d.shared.pin.memo&&<small>함께 전달할 메모 · {d.shared.pin.memo}</small>}
     <p>{d.stale?"선택이 만료되었거나 문서가 바뀌었습니다. 다시 선택하세요.":d.shared.pin.read.text}</p>
@@ -1121,6 +1123,7 @@ export function SelectionCard({
           <Icon name="cross" size={16} />
         </button>
       </div>
+      {pin?.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
       {pin?.memo&&<small>함께 전달할 메모 · {pin.memo}</small>}
       {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
@@ -1522,7 +1525,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             (e.batch?<BatchDialog batch={e.batch} disabled={locked||!!e.operation||!!e.pendingSave} check={i=>void d.work(()=>e.reviewMemo(i))}
               finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
           {selected && (
-            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="선택한 글로 대화" disabled={locked}
+            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="수정하려면 한 문단이나 한 셀에서 서식이 같은 글을 선택하세요." disabled={locked}
               onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>
               <Icon name="quote" size={15} />선택한 글로 대화
             </button>

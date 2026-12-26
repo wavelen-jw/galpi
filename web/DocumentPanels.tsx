@@ -1,6 +1,7 @@
 import {answerView,documentBody} from "./citations";
 import { editingOriginal, literalChange } from "./composeHints";
 import { conversionIssue } from "./documentMarkdown";
+import { documentTitle } from "./documentName";
 import { useState, useRef, useEffect, useMemo } from "react";
 import type { Turn } from "./chatTypes";
 import type { Editor } from "./onedit";
@@ -27,19 +28,13 @@ const notes: Record<string, string> = {
   LITERAL_LIST_MARKERS: "목록 기호와 번호는 자동 번호 대신 글자로 표시합니다.",
   REPORT_PRESENTATION: "온편집의 기본 보고서 서식을 사용합니다.",
 };
-const title = (t: Turn) =>
-  documentBody(answerView(t.answer,t.refs.length).body)
-    .trim()
-    .split("\n")[0]
-    .replace(/^#+\s+/, "")
-    .slice(0, 70);
-
 export function DocumentActions({ restore, turn, originals, latest, docs: d, disabled }: {
   restore:()=>void; latest:boolean; originals: {id:string;name:string;version:number}[];
   turn: Turn; docs: ReturnType<typeof useDocumentActions>; disabled: boolean;
 }) {
   const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs.length).body),[turn.answer,turn.refs.length]);
   const issue = useMemo(()=>conversionIssue(body),[body]);
+  const title=useMemo(()=>documentTitle(body,d.topic,turn.question),[body,d.topic,turn.question]);
   // Saves are newest first. Anchor this answer to its first saved edition,
   // even if the user later saved a separate copy from the same turn.
   const linked = d.links.reduce<typeof d.links[number]|undefined>((first,l)=>l.turn===turn.id?l:first,undefined);
@@ -118,7 +113,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
         className="to-document"
         disabled={disabled}
         title="이 답변을 새 한글 문서로 열기"
-        onClick={() => void d.open({...turn,report:__ONEDIT_REPORT__ ? archivedReport(turn) : undefined,openDirect:true})}
+        onClick={() => void d.open({...turn,fileTitle:title,report:__ONEDIT_REPORT__ ? archivedReport(turn) : undefined,openDirect:true})}
       >
         <Icon name="file" size={16} />
         한글 문서로 열기
@@ -131,17 +126,17 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
       className="doc-card"
       disabled={disabled}
       onClick={() => (active ? d.show(true) : pending ? void d.resume(pending) :
-        void d.open(saved ? {...saved,openDirect:true} : {...turn,
+        void d.open(saved ? {...saved,openDirect:true} : {...turn,fileTitle:title,
           report:report ? reportPreview(turn) : undefined,press:press && !report ? draft() : undefined,openDirect:true}))}
     >
       <span className="doc-icon">
         <Icon name="file" size={21} />
       </span>
       <span>
-        <b>{pending?.name || saved?.name || title(turn)}</b>
+        <b>{(active && d.editorName) || pending?.name || saved?.name || title+".hwpx"}</b>
         <small>
           {active ? "편집 중인 문서" : pending ? "임시본 이어서 편집" : saved ? (linked?.latest?"최신본 · v":"한글 문서 · v") + saved.version + (linked?.latest?.final?" · 확정본":"") :
-            [writing?.key==="press-release" && !press ? "" : writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
+            ["제안 파일명",writing?.key==="press-release" && !press ? "" : writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
         </small>
       </span>
       <Icon name="external" size={17} />

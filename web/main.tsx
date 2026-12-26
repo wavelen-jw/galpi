@@ -17,7 +17,7 @@ import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./mess
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
-import { apiFor, hosted, preferredModel, type Model } from "./site";
+import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
 import { DocumentDivider } from "./DocumentDivider";
@@ -89,7 +89,7 @@ function saveBlob(blob: Blob, name: string) {
 const weeklyRequest="첨부한 부서별 제출본 전체를 바탕으로 주간업무보고 첫 쪽에 들어갈 요약을 한 쪽으로 작성해 줘.";
 
 type ChatStream = {
-  detached:boolean; streaming:boolean; chatId?:string;
+  detached:boolean; streaming:boolean; chatId?:string; retry:boolean;
   question:string; answer:string; step:string; startedAt:number;
 };
 
@@ -143,10 +143,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [chat, setChat] = useState<Chat | null>(null),
     [query, Q] = useState("");
   useEffect(()=>setFailedFiles([]),[storage,chat?.id,demo?.workspace,token]);
+  const [resetDraft,setResetDraft]=useState("");
   const drafts=useRef(new Map<string,{text:string; files:string[]; correction:boolean; workspace:string}>());
   function stashDraft() {
     if (!directChat) return;
-    if (acceptedChat) {
+    if (acceptedChat && !regenerating) {
       // The submitted attachments belong to the running turn, not the next draft.
       draftStore.write(acceptedChat,input);
       return;
@@ -188,7 +189,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [libraryRevision,refreshPages]=useState(0);
   const [searchRetry, retrySearch] = useState(0);
   const [searchFailed, setSearchFailed] = useState(false);
-  const [jump,setJump]=useState<{chat:string;turn:string;extra?:Turn}>();
+  const [jump,setJump]=useState<{chat:string;turn:string;question:boolean;extra?:Turn}>();
   const [found, setFound] = useState<Chat[] | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]),
     [mem, setMem] = useState<(Memory|Decision)[]>([]),
@@ -203,6 +204,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace]);
   const streams=useMemo(()=>new Map<string,ChatStream>(),[demo?.workspace,token]);
   const foreground=useRef<ChatStream|null>(null);
+  const regenerating=!!foreground.current?.retry;
   const [startedAt,setStartedAt]=useState(0);
   const [streaming,setStreaming]=useState(false);
   const [acceptedChat,setAcceptedChat]=useState<string>();
@@ -227,7 +229,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [scanImage,setScanImage]=useState("");
   const [scanLocation,setScanLocation]=useState("");
   const evidenceId=useRef(0);
-  function EV(body:string, source?:string, location="",pictures?:Ref["slides"]){evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);}
+  const [markdownView,setMarkdownView]=useState(false);
+  function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false){setMarkdownView(markdown);evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);}
   function returnToSource(tid:string){
     void navigate(async()=>{
       const row=await req("/turns/"+tid+"/origin");
@@ -501,7 +504,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       setMem(memories);
     });
   }
-  const load = async (id: string, home = storage, expected?: string) => {
+  const load = async (id: string, home = storage, expected?: string, keepComposer=false) => {
     warmMarkdown();
     // Account models share a file catalog. Switching between their conversations
     // needs only the transcript, not another copy of every document and memory.
@@ -527,12 +530,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setChat(got);
     showExample(null);
     setMobileOpen(false);
-    setWorkspace(prior?.workspace ?? "");
-    select(prior?.files ?? []);
-    if(!expected || !directChat) I(prior?.text ?? draftStore.read(id));
-    C(prior?.correction ?? false);
-    W(false);
-    A(false);
+    setResetDraft("");
+    if (!keepComposer) {
+      setWorkspace(prior?.workspace ?? "");
+      select(prior?.files ?? []);
+      if(!expected || !directChat) I(prior?.text ?? draftStore.read(id));
+      C(prior?.correction ?? false);
+      W(false);
+      A(false);
+    }
     EV("");
     return got;
   };
@@ -1082,6 +1088,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(!node||!transcript.current?.contains(node))return;
     stick.current=false;
     node.tabIndex=-1;
+    // A repeated question normally stays folded until its text is the search hit.
+    const repeated=jump.question && node.querySelector<HTMLDetailsElement>("details.retry-question");
+    if(repeated)repeated.open=true;
     node.classList.add("search-landing");
     node.focus({preventScroll:true});
     node.scrollIntoView({block:"start"});
@@ -1135,7 +1144,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     scope = workspace,
     retry?: Turn,
   ) {
-    if (!approvedForSend || !me || !text.trim() || busy || navigating || backgroundTurn) return;
+    if (!approvedForSend || !me || !text.trim() || foreground.current || busy || navigating || backgroundTurn) return;
     if(!retry&&questionTarget.current&&questionTarget.current!==selectedEditor){
       if(!confirm("문서 또는 선택한 글의 연결이 변경됐습니다. 취소하면 질문이 남습니다. 원래 대상 없이 현재 상태로 전송할까요?"))return;
       questionTarget.current=undefined;
@@ -1154,7 +1163,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     stick.current = true;
     warmMarkdown();
     const sentAt=performance.now();
-    const stream:ChatStream={detached:false,streaming:false,question:text,answer:"",step:"질문 전송 중",startedAt:sentAt};
+    const stream:ChatStream={retry:!!retry,detached:false,streaming:false,question:text,answer:"",step:"질문 전송 중",startedAt:sentAt};
     setStartedAt(sentAt);
     foreground.current=stream;
     B(true);
@@ -1211,14 +1220,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         }
         setAcceptedChat(id);
       }
-      work.accepted();
+      if(!retry)work.accepted();
       const done = await readReply(res.body, {
         start:turn=>{
           started=turn; R(turn);
           if(!parent&&pendingNote?.revision&&pendingNote.space===scope&&text.startsWith(pendingNote.prompt)&&!requestWeb){
             setNoteReview({turn,revision:pendingNote.revision});
           }
-          if(noteTask.current===pendingNote)noteTask.current=undefined;
+          if(!retry&&noteTask.current===pendingNote)noteTask.current=undefined;
           if(directChat){
             stream.chatId=id;
             streams.set(turn,stream);
@@ -1251,7 +1260,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         ? explain(Error(done.error)) : responseNotice(done.error));
       // Reload independent snapshots together. A text-only account turn does not
       // invalidate the whole file catalog (or its editor links and templates).
-      const current=load(id!,storage,started);
+      const current=load(id!,storage,started,!!retry);
       void syncList().catch(()=>setListState("failed"));
       const update=common && !requestFiles.length && !edit.context
         ? req("/memories").then(setMem) : refresh();
@@ -1260,7 +1269,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       })]);
       // Never preview a different device's answer against this editor selection.
       const saved = latest.turns.find(t=>t.id===started);
-      await finishEditor(edit,saved,proposal);
+      await finishEditor(edit,saved,proposal,!!retry);
       mark("대화 갱신 완료");
     } catch (e) {
       if(stream.detached)return;
@@ -1280,14 +1289,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             const last = restored.turns.at(-1);
             if (last?.id === restored.head && last.status === "completed") {
               E("연결이 끊겨 서버에 저장된 답변을 불러왔습니다.");
-              if(!directChat) I(current => current === text ? "" : current);
-              select([]);
+              if(!directChat && !retry) I(current => current === text ? "" : current);
+              if(!retry) select([]);
               void syncList().catch(()=>setListState("failed"));
             } else if (last?.status === "running") {
               E(directChat ? "서버에서 답변을 계속 작성하고 있습니다. 완료되면 이 대화에 표시됩니다."
                 : "서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
               if (directChat) {
-                select([]);
+                if(!retry) select([]);
                 void syncList().catch(()=>setListState("failed"));
               }
             }
@@ -1322,6 +1331,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       E("재생성할 내용을 모델에 전송하도록 먼저 승인하세요.");
       return;
     }
+    // Regenerate in this chat without touching a draft (even an identical one).
+    // Document selections require an explicit new selection and a separate send.
+    if (regen && !pinned) {
+      await send(chat.id, chat.head, t.question, t.attachments, t.workspace, t);
+      return;
+    }
     if (((input && input !== t.question) || selected.length) &&
         !confirm("입력 중인 내용과 첨부를 이전 질문으로 바꿀까요?")) return;
     draftStore.write(chat?.id ?? "",t.question);
@@ -1336,10 +1351,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       requestComposerFocus(true);
       return;
     }
-    // The new answer follows the current head. Keep all prior turns and the
-    // same chat ID, including when repeating a much earlier question.
-    if (regen) await send(chat.id, chat.head, t.question, t.attachments, t.workspace, t);
-    else requestComposerFocus(true);
+    requestComposerFocus(true);
   }
   const uploadHeaders=common?{...auth,"X-Library-Delta":"1"}:auth;
   const transmit = transfer(apiRoot + "/files",uploadHeaders,me?.upload_bytes);
@@ -1475,7 +1487,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               ? await fetch("/api/demo/archive/lock", {method:"POST",redirect:"error"})
               : await fetch("/work/session", {method:"DELETE", headers:auth, redirect:"error"});
             if (!result.ok && result.status!==401) throw Error("로그아웃을 완료하지 못했습니다.");
-            draftStore.clear();
+            setResetDraft(""); drafts.current.clear(); draftStore.clear();
             localStorage.setItem(reader && demo?.accountLogin ? "galpi-archive-lock" : "galpi-lock", String(Date.now()));
             window.history.replaceState(null, "", "/");
             location.reload();
@@ -1516,6 +1528,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     } else choose(next);
   }
   async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask}) {
+    const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
+    const needsChoice=selected.length>0 || input.trim().length>=30 || input.trim().includes("\n");
+    if(clearing && needsChoice && !task &&
+        !confirm("작성 중인 글과 첨부 선택을 버리고 새 대화를 시작할까요? 취소하면 계속 작성할 수 있습니다."))return;
     if(!await work.departure())return;
     if (!leaveStream())return;
     showSettings(null);
@@ -1531,14 +1547,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         // Create the next chat on send or when a document needs a stable ID.
         return navigate(async () => {
           if (model !== storage && !common) await refresh(model);
+          setResetDraft(clearing && !needsChoice && !project && !task ? input : "");
+          if(clearing && task)draftStore.write("","");
           if(task){
             showSettings(null);setChat(null);setWorkspace(task.space);select([]);setFailedFiles([]);setNewProject(navigation.projects.find(f=>f.space===task.space)?.id);
             noteTask.current=task.note?{space:task.space,...task.note}:undefined;
             I(task.note?.prompt??"");C(false);W(false);A(false);requestComposerFocus(true);return;
           }
           setChat(null); setWorkspace(project?.space ?? draft?.workspace ?? ""); select(draft?.files ?? []);setFailedFiles([]);setNewProject(project?.id);
-          drafts.current.delete("");
-          if(!chat)draftStore.write("","");
+          if(draft||clearing)drafts.current.delete("");
+          if(clearing)draftStore.write("","");
           I(draft?.text ?? (chat && !project ? draftStore.read("") : "")); C(draft?.correction ?? false); W(false); A(false); requestComposerFocus(true);
         });
       }
@@ -1566,7 +1584,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         throw Error("검색한 대화가 바뀌었습니다. 다시 검색해 주세요.");
       extra=page.turns[0];
     }
-    setJump({chat:row.id,turn,extra});
+    setJump({chat:row.id,turn,extra,question:row.match?.kind==="question"});
   }
   async function openChat(row:Chat){
     showSettings(null);
@@ -1634,7 +1652,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const editorPlace=work.editor && work.editor.chat===chat?.id && work.editor.name
     ? work.editor.draftLocation?.place : undefined;
   const restrictTo=homeProject?.space || editorPlace;
-  const showScope=!example && !web && !!(searchSpace||restrictTo||editorPlace!==undefined);
+  const showScope=!example && !web && !!(searchSpace||restrictTo||(!chat?.head&&editorPlace!==undefined));
   const scopeHelp=searchSpace ? "이 업무공간의 허용된 자료를 검색합니다." :
     "미분류 자료와 설정에 따라 일반 대화에서 참조를 허용한 업무공간을 검색합니다.";
   const showHistory = history && !threadOnly && !directChat;
@@ -1703,7 +1721,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             aria-expanded={work.visible} onClick={work.toggle} aria-label={work.visible?"온편집 숨기기":"온편집 열기"}
             title={work.visible?"온편집 숨기기":"온편집 열기"}>
             {work.starting ? <span className="progress" role="status">여는 중</span> :
-              <Icon name="editor" size={22}/>}{work.editor?.unsaved&&<i/>}
+              <Icon name="editor" size={22}/>}
+            {!work.starting && !work.visible && !work.editor?.name && !list.length && empty && directChat && !demo.enabled &&
+              <span className="first-editor-label">온편집 열기</span>}
+            {work.editor?.unsaved&&!work.editor.unchanged&&<i/>}
           </button>}
         </div>
       </header>
@@ -1741,7 +1762,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 if (example) EV(r.title + " · " + r.location + "\n\n" + (r.excerpt || ""));
                 else act(()=>see(t.id, i+1));
               }}
-              showText={EV}
+              showText={body=>EV(body,undefined,"",undefined,true)}
               save={answer=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}
               copy={(id,answer)=>act(async()=>{
                 await navigator.clipboard.writeText(answer);
@@ -1861,10 +1882,18 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 </button>)}
             </div>}
             {summaryMissing && <small role="alert">빠진 제출본을 다시 첨부하거나 취합 목록에서 요약을 다시 요청하세요.</small>}
+            {resetDraft && !input && !chat && !acceptedChat && !selected.length &&
+              <div className="compose-help" role="status">입력한 글을 지웠습니다.
+                <button type="button" disabled={blocked} onClick={()=>{
+                  draftStore.write("",resetDraft);I(resetDraft);setResetDraft("");requestComposerFocus(true);
+                }}>초안 복구</button>
+                <button type="button" aria-label="초안 복구 닫기" onClick={()=>setResetDraft("")}><Icon name="cross" size={14}/></button>
+              </div>}
             {slash.menu}
             <textarea disabled={!me || navigating || signingIn || (busy ? !acceptedChat : work.blocked)} ref={inputEl} aria-label="메시지" rows={1} {...slash.aria}
               value={busy && !acceptedChat ? "" : input} onChange={e => {
                 setHint(undefined);
+                setResetDraft("");
                 slash.update(e.target.value);
               }}
               placeholder={busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : (work.shared?.pin ?? work.editor?.pin)?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
@@ -1916,13 +1945,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   disabled={blocked} title="이번 요청의 작성법 선택" onClick={work.pickSkill}>
                   <Icon name="book" size={16}/><span>스킬</span><small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>
                 </button>}
-              {hosted ? <label className="model work-model" title="다음 답변에 사용할 모델">
+              {hosted ? <><label className="model work-model" title="다음 답변에 사용할 모델">
                 <span aria-hidden="true">{currentModel}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
-                  {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{m.id==="inkling"?" - 복잡한 작업":m.id==="solar"?" - 간결한 답변":""}</option>)}
+                  {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{modelUse(m)?" · "+modelUse(m):""}</option>)}
                 </select><Icon name="down" size={14}/>
-              </label> : <span className="model" title={currentModel}>
+              </label>
+                {!demo.enabled && <a className="model-assessment" aria-label="모델 종합평가" title="모델 종합평가" target="_blank" rel="noreferrer" href="/model-assessment/">
+                  <span>모델 종합평가</span><Icon name="external" size={15}/>
+                </a>}
+              </> : <span className="model" title={currentModel}>
                 <Brand size={18}/>{directChat ? <span>{currentModel}</span> : currentModel}
               </span>}
               {!demo.enabled && !directChat && <label className="consent"><input type="checkbox" disabled={blocked}
@@ -2154,7 +2187,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </section>}
       </div>
     </Modal>}
-    {evidence && <Modal title="출처 원문" closeLabel="원문 닫기" close={() => EV("")} variant="evidence">
+    {evidence && <Modal title={markdownView?"답변 원문(Markdown)":"출처 원문"} closeLabel={markdownView?"답변 원문 닫기":"원문 닫기"} close={() => EV("")} variant="evidence">
       <div className="panel-body">
         {origin?.startsWith("T") && !example && me?.workspaces && <button className="secondary" disabled={blocked}
           onClick={()=>returnToSource(origin)}>원래 대화로 이동</button>}

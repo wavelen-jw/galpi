@@ -307,6 +307,8 @@ def test_repeating_questions_appends_to_same_chat_and_blocks_implicit_branches(b
     record=c.get(p).json()
     assert [t['id'] for t in record['turns']]==[first,second,third]
     assert record['head']==third and record['turns'][-1]['parent']==second
+    assert record["turns"][-1]["receipts"][0]["retryOf"]==second
+    assert all("retryOf" not in r for t in record["turns"][:-1] for r in t["receipts"])
     assert record['turns'][-1]['question']==record['turns'][1]['question']
     assert len(c.get(SIDEBAR).json()['chats'])==len(before)
     assert c.get(SIDEBAR).json()['chats'][0]['title']==before[0]['title']
@@ -319,6 +321,8 @@ def test_repeating_questions_appends_to_same_chat_and_blocks_implicit_branches(b
         response=c.post(p+'/send',json=dict(parent=third,approve=True,model='luna',auto_tools=True)|payload)
         assert response.status_code==409 and response.json()['detail']=='retry_unavailable'
     assert c.get(p).json()['head']==third
+    say(c,p,"solar","다음 질문")
+    assert all("retryOf" not in r for r in c.get(p).json()["turns"][-1]["receipts"])
 
 
 def test_sibling_changes_not_grafted_onto_original(browsers,site):

@@ -147,15 +147,21 @@ def _location(db, s, row):
     return dict(place=_available(db,s.owner,place),scope=_available(db,s.owner,scope))
 
 
-def _remember(db, s, slot, head, context):
+def _remember(db, s, slot, head, context, *, reselected=False):
     if context is None:
+        db.execute("DELETE FROM galpi_desk_places WHERE slot=? AND owner=?",(slot,s.owner))
         return
     exact(context,"place scope")
     place=_available(db,s.owner,context["place"])
     scope=_available(db,s.owner,context["scope"])
+    # Another tab may have deleted a workspace and created a new one with the same
+    # name. An autosave must not revive a retired field, even when the name exists.
     db.execute("""INSERT INTO galpi_desk_places(slot,owner,head,place,scope) VALUES(?,?,?,?,?)
-                  ON CONFLICT(slot) DO UPDATE SET head=excluded.head,place=excluded.place,scope=excluded.scope
-                  WHERE galpi_desk_places.owner=excluded.owner""",(slot,s.owner,head,place,scope))
+                  ON CONFLICT(slot) DO UPDATE SET head=excluded.head,
+                   place=CASE WHEN ?=1 OR galpi_desk_places.place IS NOT NULL THEN excluded.place END,
+                   scope=CASE WHEN ?=1 OR galpi_desk_places.scope IS NOT NULL THEN excluded.scope END
+                  WHERE galpi_desk_places.owner=excluded.owner""",
+               (slot,s.owner,head,place,scope,int(reselected),int(reselected)))
 
 
 def change_scope(db, s, data):
@@ -169,7 +175,7 @@ def change_scope(db, s, data):
     row=verify(db,s,doc)
     _check(row["head"]==ident(data["ifMatch"]))
     context=_location(db,s,row)
-    _check(context["scope"]==data["previous"] and
+    _check(context["scope"] is not None and context["scope"]==data["previous"] and
            not db.execute("SELECT 1 FROM active_chats WHERE id=? AND owner=? AND head IS NOT NULL",
                           (s.chat,s.owner)).fetchone())
     scope=_available(db,s.owner,data["scope"])
@@ -189,7 +195,7 @@ def attach(db, s, data):
         verify(db, s, doc)
         if doc.get("reselected"):
             restore_check(db,s,doc)
-            _remember(db,s,doc["slot"],doc["head"],doc.pop("reselected"))
+            _remember(db,s,doc["slot"],doc["head"],doc.pop("reselected"),reselected=True)
     else:
         slot = uid('draft')
         if not doc["base"] and s.current["documentId"].startswith("T"):

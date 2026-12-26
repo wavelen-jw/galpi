@@ -1,0 +1,37 @@
+// Filename suggestions only. A document's actual text and its signed preview are independent.
+const sensitive=/@|(?:\d[().\s-]*){9}|https?:\/\/|주민등록번호|계좌번호|비밀번호|(?:성명|연락처|전화번호|주소|사번)\s*[:：]/iu;
+const structure=/[|｜]|^(?:[-*+]\s|[□■○●•※>\x60]|(?:\d+[.)]|\(\d+\))\s)/u;
+const reserved=/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
+
+function safe(text:string) {
+  const value=text.normalize("NFC").trim().replace(/\.hwpx?$/i,"");
+  if(sensitive.test(value) || structure.test(value))return "";
+  const clean=value.replace(/\[S\d+(?:[ ,]+S\d+)*\]/gi,"")
+    .replace(/[^\p{L}\p{N} .()_-]+/gu," ").replace(/\s+/g," ").replace(/^[ ._-]+/,"");
+  const title=Array.from(clean).slice(0,55).join("").replace(/[ ._-]+$/,"");
+  return /[\p{L}\p{N}]/u.test(title) && !reserved.test(title) ? title : "";
+}
+
+export function documentTitle(body:string,topic="",question="") {
+  const request=question.slice(0,1024);
+  const named=request.match(/(?:파일\s*(?:이름|명)|문서명)\s*(?:은|는|을|를|[:：])?\s*(?:["'“‘「]([^"'”’」\r\n]{1,160})["'”’」]|([^\r\n]{1,160}?\.hwpx?))/i)
+    ?? request.match(/(?:^|\n)\s*(?:파일\s*(?:이름|명)|문서명)\s*[:：]\s*([^\n\r]{1,160})(?:$|\n)/);
+  const explicit=named && safe(named[1]||named[2]);
+  if(explicit)return explicit;
+
+  const [line="",next]=body.trim().split(/\r?\n/,2);
+  const header=line.slice(0,384).trim();
+  const marked=/^#{1,6}\s+|^\*\*.+\*\*$/.test(header);
+  if(marked || (next!==undefined && header.length<=100 && !/[.!?。:：]$/.test(header))){
+    const title=safe(header.replace(/^#{1,6}\s+/,"").replace(/\*\*/g,""));
+    if(title)return title;
+  }
+  // A conversation title can be an automatically truncated request. Keep just the topic.
+  const original=topic.slice(0,256).split(/[\n\r]/,1)[0].trim();
+  const shorter=original
+    .replace(/(?:로|으로)?\s*(?:한글\s*)?(?:문서|표|목록|표와 목록)(?:로|으로|만)?\s*(?:작성|정리|요약|생성|만들어|보여|출력).*$/u,"")
+    .replace(/\s*(?:작성|정리|요약|생성|만들어|보여)(?:해)?\s*(?:줘|주세요|주십시오)[.!]?$/u,"");
+  const subject=shorter===original ? original : shorter.trim().replace(/[을를]$/,"");
+  if(/^(?:새 대화|새 채팅|대화|한글 문서|질문|아래|다음|위 내용)$/.test(subject))return "새 문서";
+  return safe(subject) || "새 문서";
+}

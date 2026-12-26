@@ -220,6 +220,13 @@ nav h2 { font-size:12px; padding:13px 12px 7px; font-weight:600; color:var(--sub
 .toolbar .work-model { min-width:0; gap:4px; color:var(--body); }
 .work-model select { border:0; border-radius:8px; color:inherit; background:transparent; font:inherit; min-width:0; padding:7px 3px; cursor:pointer; }
 .work-model select:hover { background:var(--tint); }
+.toolbar .model-assessment { display:inline-flex; align-items:center; color:var(--strong); font-size:12px;
+  min-width:26px; min-height:30px; justify-content:center; white-space:nowrap; }
+.work-model:not(:focus-within) + .model-assessment:not(:hover,:focus) { position:absolute; clip-path:inset(50%); }
+@container composer (max-width:440px) { .model-assessment span { display:none; } }
+@container composer (max-width:326px) {
+  .toolbar:has(.model-assessment:focus,.work-model:focus-within) .writing-trigger small { display:none; }
+}
 .work-model option { background:var(--bg); color:var(--ink); }
 .toolbar .consent { margin-left:auto; }
 .toolbar .consent + .send { margin-left:9px; }
@@ -284,6 +291,9 @@ article+article { margin-top:42px; }
 .from-user {
   display:flex; flex-direction:column; align-items:flex-end; gap:8px; margin-bottom:26px; position:relative;
 }
+.from-user .retry-question { max-width:88%; }
+.retry-question summary { color:var(--sub); cursor:pointer; font-size:13px; padding:5px; }
+.retry-question .question { max-width:100%; }
 .question {
   -webkit-user-select:text; user-select:text; cursor:text;
   white-space:pre-wrap; max-width:88%; padding:12px 18px; font-size:16px; line-height:1.7;
@@ -333,6 +343,8 @@ article+article { margin-top:42px; }
 .markdown table { border-spacing:0; width:100%; text-align:left; font-size:.925em; line-height:1.65; }
 .markdown th,.markdown td { min-width:6.5em; padding:10px 14px; word-break:keep-all; overflow-wrap:anywhere; vertical-align:top; }
 .markdown th { background:var(--well); color:var(--ink); font-weight:600; }
+.transcript .table-view td.medium-cell { min-width:9em; }
+.transcript .table-view td.long-cell { min-width:13em; overflow-wrap:anywhere; }
 .markdown td { border-top:1px solid var(--line); }
 .markdown td+td,.markdown th+th { border-left:1px solid var(--line); }
 .actions,.references,.data-actions { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin-top:13px; }

@@ -229,6 +229,28 @@ def test_save_requires_verified_bytes_and_one_receipt(api):
     assert not gate("getState",binding=dict(live,hostVersion=r["hostVersion"]))
 
 
+@pytest.mark.parametrize("answer,topic,presented,expected",[
+    ("| 구분 | 일정 |\n|---|---|\n| 제출 | 금요일 |","문서 검토",None,"문서 검토"),
+    ("- 청소\n- 정비","청사 점검",None,"청사 점검"),
+    ("확인했습니다.","010-1111-2222",None,"새 문서"),
+    ("# 자료 검토\n\n내용","청사 점검",None,"자료 검토"),
+    ("안내","안전관리","자료: 안내/검토?","자료 안내 검토"),
+    ("안내","안전관리","홍길동 user@example.org","안전관리"),
+    ("안내","안전관리","LPT1","안전관리"),
+    ("안내","안전관리","가"*80,"가"*55),
+])
+def test_new_document_filename_is_separate_from_original_response(api,answer,topic,presented,expected):
+    api.model.replies=[answer]
+    turn=send(api,api.chat,topic)
+    sid,_=start(api)
+    data=dict(kind="create",binding=LOCAL,sessionId=sid,turn=turn,hash=digest(answer.encode()))
+    if presented:
+        data["presentation"]=dict(style="document-v1",title=presented)
+    result=post(api,"plan",**data).json()
+    assert result["name"]==expected+".hwpx"
+    assert api.get(api.chat).json()["turns"][0]["answer"]==answer and len(api.model.inputs)==1
+
+
 def test_named_save_preserves_existing_versions_and_rejects_collisions(api):
     c=api
     sid,gate,b=create(c)

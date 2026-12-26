@@ -1,3 +1,6 @@
+.topbar .editor-toggle:has(.first-editor-label) {width:auto;gap:6px;padding-inline:8px}
+.first-editor-label {font-size:13px;font-weight:500;white-space:nowrap}
+@media(max-width:359px) { .first-editor-label {display:none} }
 .quick-start { margin:18px auto 0; container-type:inline-size; }
 .quick-actions,.quick-tools { display:flex; gap:10px; justify-content:center; align-items:center; }
 .quick-actions button { display:flex; align-items:center; justify-content:center; gap:9px; color:var(--body); font-weight:500; background:var(--canvas); border:1px solid var(--line); font-size:14px; padding:12px 18px; border-radius:14px; }

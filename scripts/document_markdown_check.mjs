@@ -8,6 +8,25 @@ const {documentFallback: project, verifyFallback: verify, basicReport, verifyBas
   await import("data:text/javascript;base64,"+Buffer.from(files.outputFiles[0].contents).toString("base64"));
 const p=text=>({kind:"paragraph",text});
 const table="| 구분 | 단계 |\n|---|---|\n| **자료** | 계획 > 확정 |";
+test("a proposed filename uses a safe title or topic, never table cells or a literal list",async()=>{
+  const code=await build({entryPoints:["web/documentName.ts"],platform:"node",format:"esm",bundle:true,write:false});
+  const {documentTitle:title}=await import("data:text/javascript;base64,"+Buffer.from(code.outputFiles[0].contents).toString("base64"));
+  assert.equal(title(table,"청사 안전점검 결과를 표로 정리해줘."),"청사 안전점검 결과");
+  for(const body of ["- 일정\n- 장소","○ 일정\n○ 장소","1. 일정\n2. 장소","접수가 완료됐습니다.",table]){
+    assert.equal(title(body,"시민 강좌 운영"),"시민 강좌 운영");
+    assert.equal(title(body,"담당 010-1111-2222"),"새 문서");
+    assert.equal(title(body,"가상 user@example.org"),"새 문서");
+  }
+  assert.equal(title("# 청년 정책\n\n본문","복지"),"청년 정책");
+  assert.equal(title("# 청년 정책\n\n본문","복지","파일 이름은 ‘청년 지원계획.hwpx’으로 해줘"),"청년 지원계획");
+  assert.equal(title(table,"복지","파일명: 취약계층 지원계획\n첨부 참고"),"취약계층 지원계획");
+  assert.equal(title(table,"시범마을"),"시범마을");
+  assert.equal(title("## **주민회의 자료** [S1]","주제"),"주민회의 자료");
+  assert.equal(title("# 홍길동 01012341234","주민센터 운영"),"주민센터 운영");
+  assert.equal(title("## 정책: 검토/예산* 신규?"),"정책 검토 예산 신규");
+  assert.equal(title("# CON"),"새 문서");
+  assert.equal(title("# "+"가".repeat(100)),"가".repeat(55));
+});
 test("quoted disclaimer keeps strong text, headings, list, table and original",()=>{
   const answer="# 자료 정리\n\n> **유의 사항:** 협의 중입니다.\n\n## 계획\n\n- **기한:** 2월\n\n"+table;
   const saved=answer;

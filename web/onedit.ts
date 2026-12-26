@@ -1,6 +1,7 @@
 import {traceId,measureOps,diagnostics} from "./operations";
 import {fetchDraft} from "./draftRetry";
 import {answerView,documentBody} from "./citations";
+import {documentTitle} from "./documentName";
 import { explain, friendly } from "./editorErrors";
 export { explain };
 import type {
@@ -24,7 +25,7 @@ import { DraftError, errorCode, unboundPlaceholder, watchWorkingCopy, type Draft
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
-import { withoutCitations, REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
+import { withoutCitations, REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, type Report } from "./publicReport";
 declare const __ONEDIT_RELEASE__: string;
 declare const __ONEDIT_HOST_OPEN__:boolean;
 declare const __ONEDIT_FIT__: boolean;
@@ -55,7 +56,7 @@ export type TemplateFile = { id:string; name:string; version:number; method:stri
 export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
-export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; openDirect?:boolean } | Source;
+export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
 export type Pin = { memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
@@ -743,10 +744,10 @@ export class Editor {
         kind: "create",
         turn: choice.id,
         hash: await hash(bytes.buffer),
-        ...(!report && !press && body!==choice.answer && copy.trim() ?
-          {presentation:{style:"document-v1",title:[...copy.trim().split("\n")[0].replace(/^#+\s+|\*\*/g,"").trim()].slice(0,96).join("") || "새 문서"}} : {}),
-        ...(report ? {presentation:{style:REPORT_STYLE,title:reportTitle(report.markdown)}} : {}),
-        ...(press && pressTools ? {presentation:{style:pressTools.PRESS_STYLE,title:[...press.title.trim()].slice(0,120).join("")}} : {}),
+        presentation:{
+          style:report ? REPORT_STYLE : pressTools ? pressTools.PRESS_STYLE : "document-v1",
+          title:choice.fileTitle || documentTitle(press?"# "+press.title:report?.markdown ?? copy),
+        },
       });
       const prepare = (markdown:string) => this.client.request(
         "prepareDocument",

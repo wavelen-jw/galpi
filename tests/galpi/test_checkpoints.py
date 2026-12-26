@@ -82,6 +82,10 @@ def test_draft_scope_is_not_the_destination_or_another_devices_head(draft):
         workspace.delete_space(db,s.owner,workspace.WorkspaceKey(workspace=name),bridge.store)
         workspace.create_space(db,s.owner,workspace.WorkspaceCreate(title=name))
     assert restore()["location"]==dict(place=None,scope="")
+    s.released=s.current
+    later=transport("continued in still-open editor")
+    first=put(c,dict(meta(s,later),context=dict(place=name,scope="")),later).json()["version"]
+    assert restore()["location"]==dict(place=None,scope="")
     with c.web.db() as db:
         with pytest.raises(HTTPException):
             desk.confirm_location(db,viewer,dict(place=name,scope=name))

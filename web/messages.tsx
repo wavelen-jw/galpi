@@ -163,7 +163,10 @@ function Message(p: Props) {
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
         {p.readOnly && <small>{p.index + 1}번째 질문</small>}
-        <Question text={t.question}/>
+        {t.receipts?.[0]?.retryOf ? <details className="retry-question">
+          <summary>{t.status==="completed"?"같은 질문으로 다시 받은 답변":"같은 질문으로 다시 요청"} · 질문 보기</summary>
+          <Question text={t.question}/>
+        </details> : <Question text={t.question}/>}
         {p.archiveFiles && t.archive_files?.map(file => (
           <div className="archive-attachment" key={file.id}>
             <a className="document" href={"/api/demo/archive/files/" + encodeURIComponent(file.id)}
