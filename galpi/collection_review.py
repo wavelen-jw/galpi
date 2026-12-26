@@ -6,6 +6,13 @@ from .backend.store import dump, now
 from .teams import require
 
 
+def grant_extract(db, job, source):
+    """A new immutable submission only, never its draft or a general file permission."""
+    db.execute("""INSERT INTO settings(name,value)
+                  SELECT 'collection.extract.'||?,job||':'||destination
+                  FROM collection_report_runs WHERE job=? AND destination<>''""", (source, job))
+
+
 def pending(db, target):
     row = db.execute(
         """SELECT h.id,coalesce(p.submitted,h.submitted) AS time,coalesce(p.number,h.number) AS number,r.issues

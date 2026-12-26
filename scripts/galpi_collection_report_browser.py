@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import re
 import time
+from typing import Any
 from zipfile import ZipFile
 
 from defusedxml import ElementTree as ET
@@ -26,7 +27,11 @@ const doc=HwpDocument.openExternalDocument(readFileSync(0),"hwpx");
 const pages=doc.pageCount();
 const svg=doc.renderPageSvg(0);
 const runs=JSON.parse(doc.getPageTextLayout(0)).runs;
+// A justified line can end with an invisible space. Its advance is rounded
+// separately from x. Measure the last printed character as well.
+const printedRight=r=>r.x+(/ $/.test(r.text) ? r.charX[Array.from(r.text.trimEnd()).length] : r.w);
 console.log(JSON.stringify({pages,svg,bottom:Math.max(...runs.map(r=>r.y+r.h)),
+    printedRight:Math.max(...runs.map(printedRight)),
     left:Math.min(...runs.map(r=>r.x)),right:Math.max(...runs.map(r=>r.x+r.w)),top:Math.min(...runs.map(r=>r.y))}));
 doc.free();
 """
@@ -47,7 +52,7 @@ def _compact(value):
     return "".join(value.split()).replace(",", "")
 
 
-def _inspect(assets, path, amount, markers):
+def _inspect(assets, path, markers) -> dict[str, Any]:
     payload = path.read_bytes()
     with ZipFile(path) as archive:
         assert archive.testzip() is None
@@ -55,31 +60,32 @@ def _inspect(assets, path, amount, markers):
         assert sections == ["Contents/section0.xml"]
         xml = ET.fromstring(archive.read(sections[0]))
         paragraphs = ["".join(p.itertext()) for p in xml.findall("{*}p")]
-    report = _native(assets, _INSPECT, payload)
+    report: dict[str, Any] = _native(assets, _INSPECT, payload)
     assert report["pages"] == 1
     root = ET.fromstring(report["svg"])
     body = next(
         node for node in root.iterfind(".//{*}clipPath") if node.get("id", "").startswith("body-clip-")
     )
     rect = body.find("{*}rect")
-    bottom = float(rect.get("y")) + float(rect.get("height"))
-    right = float(rect.get("x")) + float(rect.get("width"))
-    assert float(rect.get("x")) <= report["left"] <= report["right"] <= right
-    assert float(rect.get("y")) <= report["top"] <= report["bottom"] <= bottom
+    assert rect is not None
+    bottom = float(rect.attrib["y"]) + float(rect.attrib["height"])
+    right = float(rect.attrib["x"]) + float(rect.attrib["width"])
+    assert float(rect.attrib["x"]) <= report["left"] <= report["printedRight"] <= right
+    assert float(rect.attrib["y"]) <= report["top"] <= report["bottom"] <= bottom
     rendered = _compact("".join(node.text or "" for node in root.findall(".//{*}text")))
     stored = _compact("".join(paragraphs))
     assert stored == rendered
-    for value in [f"{amount}명", *markers]:
+    for value in markers:
         assert _compact(value) in stored and _compact(value) in rendered, (path.name, value, paragraphs)
     return dict(
         sha256=sha256(payload).hexdigest(),
         pages=1,
         bottom=report["bottom"],
+        printed_right=report["printedRight"],
         body_bottom=bottom,
         right=report["right"],
         body_right=right,
         overflow=False,
-        people=amount,
         text=paragraphs,
     )
 
@@ -258,8 +264,10 @@ def verify_collection_report(browser, host, code, site, out):
         else:
             path = download(btn(card, "한 쪽 보고서 다운로드"), label)
         checked = _inspect(
-            assets, path, amount, ("중간결과", f"전체 47곳 중 {len(applied)}곳 반영", *markers)
+            assets, path, (f"{amount}명", "중간결과", f"전체 47곳 중 {len(applied)}곳 반영", *markers)
         )
+        assert checked["right"] <= checked["body_right"]
+        checked["people"] = amount
         with site.db() as db:
             report = db.execute(
                 """SELECT r.*,s.hash FROM collection_reports r JOIN sources s ON s.id=r.source
@@ -310,6 +318,17 @@ def verify_collection_report(browser, host, code, site, out):
     page.locator(".collection-sent").filter(has_text=TITLE).click()
     btn(dialog, "취합 시작").click()
     expect(tally).to_have_text("0/47", timeout=60000)
+    preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
+    for enabled in (True, False):
+        btn(card, "보고 지침").click()
+        checkbox = preferences.get_by_role("checkbox", name="AI 분석으로 보고서 전체 작성")
+        expect(checkbox).to_be_checked(checked=not enabled)
+        checkbox.set_checked(enabled)
+        btn(preferences, "지침 저장").click()
+        expect(preferences).not_to_be_visible()
+        expect(card).to_contain_text("첫 제출이 반영되면 " + ("AI" if enabled else "자동 집계"))
+    assert not site.recorders[0].inputs
+    passed("Manager enabled and revoked AI writing before the first receipt. No data sent.")
     btn(board, "전체 링크 복사").click()
     expect(board.locator(".collection-notice")).to_contain_text("링크")
     pairs = page.evaluate("navigator.clipboard.readText()").splitlines()
@@ -321,7 +340,6 @@ def verify_collection_report(browser, host, code, site, out):
     passed("15 of 47 synthetic agencies submitted 405 people. The board and the first one-page report agree.")
 
     instruction = "교육 인원을 중심으로 작성해 주세요."
-    preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
     btn(card, "보고 지침").click()
     preferences.get_by_label("보고 지침", exact=True).fill(instruction)
     btn(preferences, "지침 저장").click()
@@ -494,3 +512,38 @@ def verify_collection_report(browser, host, code, site, out):
         template_sha256=sha256(docs["request"]).hexdigest(),
     )
     (out / "collection-report.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n")
+
+
+def verify_downloads(out):
+    """Replay the live synthetic run offline, with no account or model configuration."""
+    from galpi.onedit.assets import Config
+    from galpi_collection_report_samples import cases
+
+    _, assets = Config("https://galpi.test", "https://editor.test").assets()
+    audit = json.loads((out / "checks.json").read_bytes())
+    expected = ("01-interim", "02-full", "03-edited", "04-corrected")
+    for name, check in zip(expected, audit["reports"], strict=True):
+        n = 30 if name == "01-interim" else 47
+        rows = cases(name == "04-corrected")[:n]
+        top = max(rows, key=lambda r: r.hours)
+        count, hours = sum(r.count for r in rows), sum(r.hours for r in rows)
+        markers = [f"{count}건", f"{hours}시간", top.name, f"{top.hours}시간", "조사 개요",
+                   "제출 현황", "주요 결과", "향후 조치"]
+        if n < 47:
+            markers.append("중간결과")
+        if name in expected[2:]:
+            markers.append("민원인의 재방문과 담당자의 반복 확인을 줄인 사례를 중심으로 확대 조건 검토")
+        result = _inspect(assets, out / (name + ".hwpx"), markers)
+        assert name == check["name"] and check["applied"] == check["ai_sources"] == n
+        assert result["sha256"] == check["sha256"] and check["method"] == "policy-report"
+        assert check["count"] == count and check["hours"] == hours
+        print(name, n, count, hours, top.name, result["pages"], result["sha256"])
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=verify_downloads.__doc__)
+    parser.add_argument("--verify-downloads", type=Path, required=True)
+    verify_downloads(parser.parse_args().verify_downloads)

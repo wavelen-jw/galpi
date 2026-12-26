@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -37,7 +37,7 @@ def model(store, db, user):
             if spec.id in shared.ACCOUNT_MODELS and spec.id in allowed:
                 provider = allowed[spec.id]
                 if spec.matches(provider.key):
-                    return spec.name, digest(provider.key.encode()), provider
+                    return spec.name, digest(("policy-report-v2:" + provider.key).encode()), provider
     return "", "", None
 
 
@@ -84,9 +84,11 @@ def cover_inputs(db, job, source, user):
 
 
 def describe(store, db, job, user, targets):
-    run = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
+    run: Any = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
     if not run:
-        return None
+        # Offer the same instructions before the first valid submission without
+        # enqueuing a blank report or writing anything during a dashboard read.
+        run = dict(state="waiting", version=1, requested=0, problem=None, instruction="", destination="")
     prior = latest(db, job)
     current = file_info(prior)
     previous = {i["target"]: i["applied"] for i in current["inputs"]} if current else {}
@@ -115,13 +117,19 @@ def describe(store, db, job, user, targets):
         lines=[{k: row[k] for k in ("id", "section", "text", "edited", "proposal")} for row in lines],
         ai=bool(pin and run["destination"] == pin),
         aiModel=name,
+        aiRequested=bool(run["destination"]),
         aiBinding=binding(job, pin),
         aiUsed=bool(prior and prior["ai_used"]),
+        aiSources=lines[0].get("aiSources") if lines else None,
     )
 
 
 def change(store, db, job, user, data):
     run = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
+    if not run and data.action == "save":
+        db.execute("""INSERT INTO collection_report_runs(job,version,generation,requested,state)
+                      VALUES(?,1,0,0,'waiting')""", (job,))
+        run = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
     require(run)
     require(run["version"] == data.version and run["state"] != "pending", 409)
     prior = latest(db, job)
@@ -151,7 +159,8 @@ def change(store, db, job, user, data):
         for key, value in data.edits.items():
             require(key in rows and value.strip() and not re.search(r"[\x00-\x1f\u2028\u2029]", value), 422)
             row = rows[key]
-            edits[key] = dict(text=value.strip(), base=row["auto"], section=row["section"])
+            edits[key] = dict(text=value.strip(), base=row["auto"], section=row["section"],
+                              evidence=row.get("evidence"))
     else:
         key = data.line
         require(key in rows and key in edits, 409)
@@ -159,12 +168,13 @@ def change(store, db, job, user, data):
             require(run["state"] == "review" and rows[key]["proposal"], 409)
         if data.action == "keep":
             edits[key]["base"] = rows[key]["auto"]
+            edits[key]["evidence"] = rows[key].get("evidence")
         else:
             del edits[key]
     require(
         db.execute(
             """UPDATE collection_report_runs SET version=version+1,edits=?,instruction=?,destination=?,
-           state='pending',problem=NULL WHERE job=? AND version=?""",
+           state=CASE WHEN generation=0 THEN 'waiting' ELSE 'pending' END,problem=NULL WHERE job=? AND version=?""",
             (dump(edits), instruction, destination, job, data.version),
         ).rowcount,
         409,
@@ -177,6 +187,8 @@ def overlay(rows, edits):
         edit = edits.get(row["id"])
         value = edit["text"] if edit else row["auto"]
         conflict = edit and edit["base"] != row["auto"] and value != row["auto"]
+        if conflict and edit.get("evidence") and edit["evidence"] == row.get("evidence"):
+            conflict = False
         out.append(dict(row, text=value, edited=bool(edit), proposal=row["auto"] if conflict else None))
     # An edited observation may no longer have a source (e.g. the sole example was withdrawn).
     for key, edit in edits.items():
@@ -210,6 +222,7 @@ def manuscripts(title, rows):
                 if not row["edited"] and level:
                     if (
                         row["id"] == "examples"
+                        and not any(ref.startswith("M") or ref in ("기한", "기준", "현황") for ref in row.get("refs", []))
                         and level == 2
                         and any(r["id"] in ("metrics", "analysis") for r in rows)
                     ):
@@ -284,13 +297,15 @@ def active(db, task):
     ).fetchone()
 
 
-def publish(store, task, records, rows, result, ai_used):
+def publish(store, task, records, rows, result, ai_used, guard=None):
     state = "review" if any(r["proposal"] for r in rows) else "ready"
     job = task["job"]
 
     def reserve(db, sid, status):
         if status not in ("extracted", "partial"):
             raise ValueError("empty_report")
+        if guard:
+            guard(db)
         if (
             not active(db, task)
             or records != compilation.manifest(db, job)
@@ -335,6 +350,7 @@ def publish(store, task, records, rows, result, ai_used):
 
 ERRORS = {
     "overflow": "원고를 줄여도 한 쪽을 넘습니다. 직접 수정한 문장이나 보고 지침을 조정하세요.",
+    "ai": "AI 보고서 작성을 완료하지 못했습니다. 모델 연결과 자료 전송 권한을 확인한 뒤 다시 작성하세요.",
     "runtime": "온편집 조판 환경을 확인한 뒤 다시 작성하세요.",
     "integrity": "저장한 HWPX를 다시 열어 원고와 일치하는지 확인할 수 없습니다.",
     "layout": "온편집에서 한 쪽과 내용 넘침 여부를 확인하지 못했습니다.",
@@ -349,6 +365,8 @@ def render(bridge, markdown):
 
 
 async def build(bridge, job):
+    from .collection_insight import Unavailable
+
     store = bridge.store
     work = await asyncio.to_thread(claim, store, job)
     if not work:
@@ -358,15 +376,26 @@ async def build(bridge, job):
     try:
         error = "source"
         facts = await asyncio.to_thread(analysis.collect, store, job, items)
-        error = "layout"
-        insight = ""
         if task["destination"]:
-            from .collection_insight import insight_for
+            from . import collection_insight
 
-            insight = await insight_for(store, task, facts)
-        draft = analysis.draft(task, facts, insight)
+            error = "ai"
+            async with asyncio.timeout(240):
+                title, draft, expected = await collection_insight.compose(store, task, facts)
+
+            def recheck(db):
+                collection_insight.verify(store, db, task, facts, expected)
+            guard = recheck
+        else:
+            guard = None
+            draft = analysis.draft(task, facts)
+            title = analysis.clean(task["title"])
+        error = "layout"
         rows = overlay(draft, json.loads(task["edits"]))
-        title = analysis.clean(task["title"]) + (" 중간결과" if len(items) < task["total"] else " 종합결과")
+        if len(items) < task["total"]:
+            title += " 중간결과"
+        elif not guard:
+            title += " 종합결과"
         for markdown, selected in manuscripts(title, rows):
             with store.db() as db:
                 if not active(db, task):
@@ -378,7 +407,7 @@ async def build(bridge, job):
                     error = "layout"
                     break
                 error = "integrity"
-                await asyncio.to_thread(publish, store, task, items, selected, result, bool(insight))
+                await asyncio.to_thread(publish, store, task, items, selected, result, guard is not None, guard)
                 error = None
                 return
             if error != "overflow":
@@ -386,6 +415,8 @@ async def build(bridge, job):
     except compilation.Superseded:
         error = None
     except Exception as exc:
+        if isinstance(exc, Unavailable):
+            error = "ai"
         log.warning("Report generation failed (%s)", type(exc).__name__)
         error = error or "layout"
     finally:

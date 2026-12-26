@@ -786,6 +786,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             one(db, "sources", sid, o)
             db.execute("update sources set approved=? where id=?", (p.enabled, sid))
             if not p.enabled:
+                db.execute("DELETE FROM settings WHERE name=?", ("collection.extract." + sid,))
                 if hasattr(app.state, "work"):
                     from ..sharing import clear_ai
                     clear_ai(db,store,sid)

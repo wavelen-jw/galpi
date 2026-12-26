@@ -10,9 +10,9 @@ type ReportFile={
 };
 type Line={id:string;section:string;text:string;edited:boolean;proposal:string|null};
 export type Report={
-  status:"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
+  status:"waiting"|"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
   instruction:string;current:ReportFile|null;confirmed:ReportFile[];lines:Line[];
-  ai:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;
+  ai:boolean;aiRequested:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;
 };
 type Actions={
   board:Board;busy:boolean;
@@ -22,8 +22,16 @@ type Actions={
   bundle:(source:string)=>Promise<void>;
 };
 type Dialog="review"|"instruction";
-const scope=(file:ReportFile,total:number)=>
-  file.inputs.length+"/"+total+"곳 반영 · "+file.pages+"쪽 · "+stamp(file.time)+" 기준";
+function scope(file:ReportFile,total:number,report?:Report|null){
+  const details=[];
+  if(report?.current?.source===file.source){
+    details.push(!report.aiUsed?"자동 집계":report.aiSources==null?"자동 집계 · AI 결론":"AI 작성");
+    if(report.aiUsed&&report.aiSources!=null){
+      details.push(report.aiSources===0?"집계 수치만 사용":report.aiSources+"/"+file.inputs.length+"곳 발췌문 분석");
+    }
+  }
+  return [...details,file.inputs.length+"/"+total+"곳 반영",file.pages+"쪽",stamp(file.time)+" 기준"].join(" · ");
+}
 
 function ReportLinks({board,item,label,view,save}:Pick<Actions,"board"|"view"|"save">&{
   item:ReportFile;label:string;
@@ -32,7 +40,7 @@ function ReportLinks({board,item,label,view,save}:Pick<Actions,"board"|"view"|"s
   const [error,fail]=useState("");
   const file={
     source:item.source,filename:board.title+"_"+label+".hwpx",title:board.title+" · "+label,
-    report:scope(item,board.total)+(item.confirmed?" · 확정":" · 초안")
+    report:scope(item,board.total,board.report)+(item.confirmed?" · 확정":" · 초안")
   };
   async function download(){
     wait(true);fail("");
@@ -58,7 +66,8 @@ export function CollectionReport(props:Actions){
   if(!report)return null;
   const {current,status,waiting}=report;
   const pending=status==="pending",outdated=pending||status==="failed";
-  const label=pending?"갱신 중":status==="failed"?"조정 필요":status==="review"?"검토 필요":current?.confirmed?"확정":"초안";
+  const label=status==="waiting"?"제출 대기":pending?"갱신 중":status==="failed"?"갱신 실패":
+    status==="review"?"검토 필요":current?.confirmed?"확정":"초안";
   async function combine(source:string){
     wait(true);fail("");
     try{await props.bundle(source);}
@@ -75,17 +84,20 @@ export function CollectionReport(props:Actions){
     <div className="collection-tools">
       <div>
         <strong><Icon name="report" size={17}/>한 쪽 종합보고서 <span>{label}</span></strong>
-        {current&&<small>{outdated&&"이전 보고서 · "}{scope(current,board.total)}</small>}
+        {current&&<small>{outdated&&"이전 보고서 · "}{scope(current,board.total,report)}</small>}
         {outdated&&<small role="status">{stamp(report.requested)} 기준 · {waiting?waiting+"곳 반영 대기":"보고서 변경 대기"}</small>}
       </div>
       {current&&<ReportLinks {...props} item={current} label={outdated?"이전 보고서":"한 쪽 보고서"}/>}
     </div>
-    {report.ai&&current&&!report.aiUsed&&<small>현재 보고서는 자동 집계로 작성했습니다.</small>}
+    {report.aiRequested&&!report.ai?<small>기존 AI 연결을 사용할 수 없습니다. 보고 지침에서 작성 방식을 확인하세요.</small>:<>
+      {status==="waiting"&&<small>{report.ai?"첫 제출이 반영되면 AI가 보고서를 작성합니다.":"첫 제출이 반영되면 자동 집계로 보고서를 만듭니다."}</small>}
+      {(status==="ready"||status==="waiting")&&report.aiModel&&!report.ai&&<small>보고 지침에서 AI가 보고서 전체를 작성하도록 설정할 수 있습니다.</small>}
+    </>}
     {status==="review"&&<div className="report-warning">직접 쓴 문장과 새 자료가 달라졌습니다. 변경안을 검토해 주세요.</div>}
     {status==="failed"&&<div role="alert">{report.error}</div>}
     <div className="report-options">
-      <button className="collection-more" disabled={busy||pending||(!report.lines.length&&!current)} onClick={()=>show("review")}>
-        <Icon name="memoEdit" size={15}/>보고서 검토</button>
+      {(current||report.lines.length>0)&&<button className="collection-more" disabled={busy||pending} onClick={()=>show("review")}>
+        <Icon name="memoEdit" size={15}/>보고서 검토</button>}
       <button className="collection-more" disabled={busy||pending} onClick={()=>show("instruction")}>
         <Icon name="personalize" size={15}/>보고 지침</button>
       {status==="ready"&&current&&board.compilation?.status==="ready"&&
@@ -129,6 +141,7 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
   const [ai,analyze]=useState(draft.ai);
   const [error,fail]=useState("");
   const editing=mode==="review";
+  const staleModel=!editing&&draft.aiRequested&&!draft.ai;
   const providerChanged=draft.aiBinding!==report.aiBinding||draft.aiModel!==report.aiModel;
   const changed=draft.version!==report.version||draft.current?.source!==report.current?.source||providerChanged;
   const blocked=busy||changed||report.status==="pending";
@@ -157,7 +170,7 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
     if(blocked)return;
     fail("");
     // Editing text or instructions must never grant model access.
-    const consent=ai!==draft.ai?{ai,aiModel:draft.aiModel,aiBinding:draft.aiBinding}:{};
+    const consent=ai!==draft.ai||staleModel?{ai,aiModel:draft.aiModel,aiBinding:draft.aiBinding}:{};
     const fields=name==="save"?(editing?{edits}:{instruction,...consent}):line?{line}:{};
     try{
       await act("/report",{version:draft.version,action:name,...fields});
@@ -170,7 +183,7 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
     <div className="panel-body">
       {editing?<div>
         <h3>{board.title}</h3>
-        {item&&<small>{draft.status==="failed"&&"이전 보고서 · "}{scope(item,board.total)}</small>}
+        {item&&<small>{draft.status==="failed"&&"이전 보고서 · "}{scope(item,board.total,draft)}</small>}
         <p>직접 고친 문장은 다음 갱신에도 유지됩니다. 새 자료와 달라진 문장은 변경안을 확인할 수 있습니다.</p>
         {draft.status==="failed"&&<div role="alert">{draft.error}</div>}
         {draft.lines.map((line,i)=><div key={line.id} className="report-line" data-line={line.id}>
@@ -211,10 +224,12 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
           <textarea aria-label="보고 지침" data-initial-focus value={instruction} rows={4} disabled={busy}
             placeholder="시간 절감 효과를 중심으로 작성해 주세요." onChange={e=>guide(e.target.value)}/>
         </label>
-        <p>지침은 이번 취합의 수치와 사례를 정리할 때마다 적용됩니다. 지우고 저장하면 기본 순서로 돌아갑니다.</p>
+        <p>저장한 지침은 이 취합의 보고서를 갱신할 때마다 적용됩니다.</p>
+        {staleModel&&<p role="alert">기존 AI 연결을 사용할 수 없습니다. {draft.aiModel?"아래 모델을 선택하거나 자동 집계로 전환하세요.":"자동 집계로 전환할 수 있습니다."}</p>}
         {draft.aiModel&&<div className="report-ai">
-          <label><input type="checkbox" checked={ai} disabled={busy} onChange={e=>analyze(e.target.checked)}/>AI 분석</label>
-          <p>사용하면 보고서를 갱신할 때마다 갈피의 {draft.aiModel} 모델에 취합명, 보고 지침, 집계 수치와 전송이 허용된 반영본의 발췌를 보냅니다.</p>
+          <label><input type="checkbox" checked={ai} disabled={busy||providerChanged} onChange={e=>analyze(e.target.checked)}/>AI 분석으로 보고서 전체 작성</label>
+          <p>새 제출이나 정정으로 반영본이 바뀌면 AI가 기관별 내용을 분석해 한 쪽 보고서를 다시 씁니다. 직접 고친 문장은 유지됩니다.</p>
+          <p>갈피의 {draft.aiModel} 모델에 취합명, 기한, 기준 시각, 보고 지침과 집계 수치를 보냅니다. 사용 중 새로 접수하는 반영본은 이 보고서에 한해 수치와 내용 발췌를 함께 보냅니다. 이전 파일은 전송이 허용된 경우에만 포함합니다.</p>
         </div>}
       </>}
     </div>
@@ -226,12 +241,12 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
       {error&&<div role="alert">{error}</div>}
       <div className="collection-tools">
         {editing&&item&&<button className="secondary" onClick={()=>props.view({
-          source:item.source,filename:board.title+"_보고서.hwpx",title:board.title+" · 보고서",report:scope(item,board.total)
+          source:item.source,filename:board.title+"_보고서.hwpx",title:board.title+" · 보고서",report:scope(item,board.total,draft)
         })}>저장본 열기</button>}
         {editing&&item&&!item.confirmed&&draft.status==="ready"&&
           <button className="secondary" disabled={blocked||dirty} onClick={()=>void action("confirm")}>현재 판본 확정</button>}
-        <button className="primary" disabled={!dirty||blocked||invalid} onClick={()=>void action("save")}>
-          {busy?"저장 중…":editing?"수정 저장":"지침 저장"}
+        <button className="primary" disabled={(!dirty&&!staleModel)||blocked||invalid} onClick={()=>void action("save")}>
+          {busy?"저장 중…":editing?"수정 저장":staleModel&&!ai?"자동 집계로 전환":"지침 저장"}
         </button>
       </div>
     </div>

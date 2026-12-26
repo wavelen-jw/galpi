@@ -169,7 +169,7 @@ def fmt(value):
     return string.rstrip("0").rstrip(".") if "." in string else string
 
 
-def aggregate(records, instruction):
+def measures(records, instruction):
     units = defaultdict(set)
     for record in records:
         for label, _, unit in record["amounts"]:
@@ -189,15 +189,21 @@ def aggregate(records, instruction):
 
     ranked = sorted(totals, key=lambda k: (-score(k[0]), -len(totals[k])))
     metrics = []
-    examples = []
     cases = sum(r["cases"] for r in records)
     for label, unit in ranked:
         counts = totals[label, unit]
         total = fmt(sum(counts.values()))
         coverage = f"({len(counts)}곳)" if len(counts) < len(records) else ""
-        metrics.append(f"{label} 합계 {total}{unit}{coverage}")
+        metrics.append((label, f"{total}{unit}{coverage}"))
     if cases and not any(re.search("사례 *수", k[0]) for k in ranked):
-        metrics.append(f"사례 {cases}건")
+        metrics.append((None, f"{cases}건"))
+    return metrics, ranked, totals, score
+
+
+def aggregate(records, instruction):
+    values, ranked, totals, score = measures(records, instruction)
+    metrics = [f"{name} 합계 {value}" if name else f"사례 {value}" for name, value in values]
+    examples = []
     if ranked:
         label, unit = ranked[0]
         counts = totals[label, unit]
@@ -230,7 +236,7 @@ def aggregate(records, instruction):
     return metrics, evidence
 
 
-def draft(task, records, insight=""):
+def draft(task, records):
     n, total = len(records), task["total"]
     left = total - n
     stamp = datetime.fromtimestamp(task["requested"], KST).strftime("%Y. %m. %d. %H:%M")
@@ -245,11 +251,9 @@ def draft(task, records, insight=""):
     add("status", "제출 현황", f"전체 {total}곳 중 {n}곳 반영({100 * n / total:.1f}%) · {stamp} 기준")
     if metrics:
         add("metrics", "주요 결과", " · ".join(metrics[:3]), metrics[0])
-    if insight:
-        add("analysis", "주요 결과", insight)
     if examples:
-        add("examples", "주요 결과", " · ".join(examples[: 2 if not insight else 1]), examples[0])
-    if not metrics and not examples and not insight:
+        add("examples", "주요 결과", " · ".join(examples[:2]), examples[0])
+    if not metrics and not examples:
         add("metrics", "주요 결과", f"기관별 회신 {n}건을 반영했으며 공통 집계 항목은 확인이 필요합니다.")
     actions = []
     if task["reviews"]:

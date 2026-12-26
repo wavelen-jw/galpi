@@ -74,9 +74,9 @@ def test_never_guess_ambiguous_quantities(value):
 def test_reviewed_editions_and_recontact_do_not_trigger_unnecessary_work(manager, project, job, monkeypatch):
     status, change, refresh = job
     path, key, target, deliver = project
-    assert not status()
+    assert status()["status"] == "waiting" and not status()["current"]
     deliver(form(), 1)
-    assert not status()
+    assert status()["status"] == "waiting" and not status()["current"]
     calls = []
     original = facts.analyze
     monkeypatch.setattr(facts, "analyze", lambda raw, template: calls.append(1) or original(raw, template))
@@ -202,6 +202,24 @@ def test_overflow_reduces_examples_but_not_user_content(manager, project, job, m
     assert fixed["status"] == "ready" and line(fixed, "overview")["text"] == "짧은 문장"
 
 
+OUTLINE = """## 교육 실적 점검
+### 조사 개요
+○ 제출 기한 {기한}까지 교육 참여 현황 파악
+### 제출 현황
+○ {기준} {현황}
+### 주요 결과
+○ 반영 기관의 교육 실적은 {M1}
+○ 신청 절차의 공통 애로 점검
+### 향후 조치
+○ 추가 교육 수요 확인 검토"""
+
+
+def enable(job):
+    status, change, _ = job
+    first = status()
+    assert change("save", ai=True, aiModel=first["aiModel"], aiBinding=first["aiBinding"]).is_success
+
+
 def test_opt_in_model_grant_and_unsupported_claim(manager, project, job):
     path, key, target, deliver = project
     status, change, refresh = job
@@ -210,19 +228,119 @@ def test_opt_in_model_grant_and_unsupported_claim(manager, project, job):
     first = refresh()
     assert first["aiModel"] and not provider.inputs
     assert change("save", ai=True, aiModel=first["aiModel"], aiBinding="wrong").status_code == 409
-    assert change("save", ai=True, aiModel=first["aiModel"], aiBinding=first["aiBinding"]).is_success
-    provider.replies.append(json.dumps(dict(summary="반영 기관의 교육 실적을 중심으로 검토", basis=["M1"])))
+    enable(job)
+    provider.replies.extend(["근거 기반 전체 초안", OUTLINE])
     assisted = refresh()
     assert assisted["aiUsed"] and line(assisted, "analysis")["text"].startswith("반영 기관")
     wire = json.dumps(provider.inputs, ensure_ascii=False)
     assert "비공개" not in wire and "20명" in wire and target not in wire
+    assert "기획보고서" in wire and "근거 기반 전체 초안" in wire
+    assert provider.inputs[1][1] == {"role": "assistant", "content": "근거 기반 전체 초안"}
     deliver(form("교육 25명"), 2)
-    provider.replies.append(json.dumps(dict(summary="추정 결과는 1000명", basis=["M1"])))
+    provider.replies.extend(["두 번째 초안", OUTLINE.replace("{M1}", "1000명")])
     second = refresh()
-    assert not second["aiUsed"] and "25명" in line(second, "metrics")["text"]
-    assert len(provider.inputs) == 2
+    assert second["status"] == "failed" and "AI" in second["error"]
+    assert second["current"] == assisted["current"] and second["waiting"] == 1
+    assert len(provider.inputs) == 4
     assert change("save", ai=False).is_success
-    assert not refresh()["aiUsed"] and len(provider.inputs) == 2
+    third = refresh()
+    assert not third["aiUsed"] and "25명" in line(third, "metrics")["text"] and len(provider.inputs) == 4
+
+
+def test_full_report_edit_correction_and_confirmation(manager, project, job):
+    from galpi.writing import builtin, catalog
+
+    provider = manager.web.models.allowed["luna"]
+    status, change, refresh = job
+    _, _, _, deliver = project
+    enable(job)
+    assert status()["status"] == "waiting" and status()["aiRequested"] and not provider.inputs
+    deliver(form("교육 20명", optional="신청 서류 간소화"), 1)
+    provider.replies.extend(["신청 부담을 줄인 주요 기관 분석", OUTLINE])
+    first = refresh()
+    assert first["status"] == "ready" and first["aiUsed"]
+    guide, _ = builtin(next(m for m in catalog() if m["key"] == "policy-report"), "manual")
+    assert guide in provider.inputs[0][0]["content"]
+    assert "신청 서류 간소화" in provider.inputs[0][0]["content"]
+    assert "신청 서류 간소화" not in dump_inputs(provider.inputs[1])
+    assert change("save", edits=dict(overview="총괄자 원문", analysis="기존 교육 20명")).is_success
+    edited = refresh()
+    assert edited["status"] == "ready" and len(provider.inputs) == 2
+    assert change("confirm").is_success
+    deliver(form("교육 25명", optional="보완 안내 통합"), 2)
+    provider.replies.extend(["정정 내용 분석", OUTLINE.replace("참여 현황 파악", "현황 조사")])
+    revised = refresh()
+    assert "총괄자 원문" not in dump_inputs(provider.inputs) and "보완 안내 통합" in dump_inputs(
+        provider.inputs[2]
+    )
+    assert "신청 서류 간소화" not in dump_inputs(provider.inputs[2])
+    assert revised["status"] == "review" and revised["confirmed"][0]["source"] == edited["current"]["source"]
+    assert line(revised, "overview")["text"] == "총괄자 원문" and not line(revised, "overview")["proposal"]
+    assert "25명" in line(revised, "analysis")["proposal"]
+    assert line(revised, "analysis")["text"] == "기존 교육 20명"
+    assert change("accept", line="analysis").is_success
+    accepted = refresh()
+    assert accepted["status"] == "ready" and "25명" in line(accepted, "analysis")["text"]
+    assert len(provider.inputs) == 4
+
+
+def test_accept_removed_example_does_not_leave_empty_paragraph(manager, project, job):
+    provider = manager.web.models.allowed["luna"]
+    _, change, refresh = job
+    _, _, _, deliver = project
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    provider.replies.extend(["초안", OUTLINE])
+    refresh()
+    assert change("save", edits={"examples": "총괄자 사례"}).is_success
+    refresh()
+    deliver(form("교육 25명"), 2)
+    provider.replies.extend(["정정", OUTLINE.replace("○ 신청 절차의 공통 애로 점검\n", "")])
+    revised = refresh()
+    assert line(revised, "examples")["proposal"] == "이 문장 삭제"
+    assert change("accept", line="examples").is_success
+    accepted = refresh()
+    assert accepted["status"] == "ready" and len(provider.inputs) == 4
+    assert all(row["id"] != "examples" and row["text"] for row in accepted["lines"])
+
+
+def dump_inputs(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def test_revocation_during_layout_preserves_previous(manager, project, job, monkeypatch):
+    from tests.galpi.test_accounts import LUNA
+
+    status, change, refresh = job
+    path, _, _, deliver = project
+    provider = manager.web.models.allowed["luna"]
+    enable(job)
+    deliver(form("교육 20명", optional="시험 문장"), 1)
+    provider.replies.extend(["초안", OUTLINE])
+    source = manager.get(path).json()["targets"][0]["history"][0]["source"]
+
+    def render(_, manuscript):
+        assert manager.put(LUNA + "/files/" + source + "/permission", json=dict(enabled=False)).is_success
+        return sample(manuscript)
+
+    monkeypatch.setattr(report, "render", render)
+    failed = refresh()
+    assert failed["status"] == "failed" and not failed["current"]
+    assert change("retry").is_success
+    provider.replies.extend(["재작성", OUTLINE])
+    assert refresh()["aiUsed"] and "시험 문장" not in dump_inputs(provider.inputs[2])
+
+
+def test_provider_unavailable_never_silently_downgrades(manager, project, job, monkeypatch):
+    _, _, _, deliver = project
+    status, change, refresh = job
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(report, "model", lambda *a: ("", "", None))
+    failed = refresh()
+    assert failed["status"] == "failed" and failed["aiRequested"] and not failed["ai"]
+    assert change("save", ai=False).is_success
+    assert refresh()["status"] == "ready"
 
 
 def test_cover_requires_same_current_manifest_and_owner(manager, project, job, monkeypatch, browsers):
@@ -246,3 +364,106 @@ def test_cover_requires_same_current_manifest_and_owner(manager, project, job, m
     monkeypatch.setattr(compilation, "compile_ordered", slow)
     assert manager.get(url).status_code == 409
     assert manager.get(url).status_code == 409
+
+
+def test_model_job_does_not_override_revocations_or_suspension(manager, project, job):
+    status, change, refresh = job
+    path, key, _, deliver = project
+    enable(job)
+    deliver(form("교육 20명", optional="발송 실패 확인"), 1)
+    store = manager.web.work.state.store
+    user = manager.headers["X-Galpi-Workspace"]
+    provider = manager.web.models.allowed["luna"]
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT INTO settings(name,value) VALUES(?,?)", ("work.suspended." + user, "1"))
+    assert refresh()["status"] == "failed" and not provider.inputs
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM settings WHERE name=?", ("work.suspended." + user,))
+        assert (
+            db.execute(
+                "SELECT count(*) FROM sources WHERE approved=1 AND owner=?", ("@account-" + user,)
+            ).fetchone()[0]
+            == 0
+        )
+    assert change("retry").is_success
+    provider.replies.extend(["비교 초안", OUTLINE])
+    assert refresh()["aiSources"] == 1
+    assert change("save", ai=False).is_success
+    refresh()
+    deliver(form("교육 25명", optional="비공개 문구"), 2)
+    refresh()
+    enable(job)
+    provider.replies.extend(["비교 초안", OUTLINE])
+    assert refresh()["aiSources"] == 0
+    assert "비공개 문구" not in dump_inputs(provider.inputs)
+
+
+def test_local_substitution_and_unsupported_values():
+    from galpi.collection_insight import manuscript, resolve, Unavailable
+
+    slots = {
+        "기준": "오늘 기준",
+        "현황": "모두 반영",
+        "기한": "내일",
+        "M1": "12시간",
+        "A1": "새봄시",
+        "A2": "여울군",
+    }
+    assert resolve("{A1}은 {A2}는 {M1}로 집계", slots) == "새봄시는 여울군은 12시간으로 집계"
+    for invalid in ("{A9}", "9999명", "https://example.org", "{내부}", ""):
+        with pytest.raises(Unavailable):
+            manuscript(OUTLINE.replace("{M1}", invalid), slots)
+
+
+def test_aggregate_label_cannot_smuggle_hidden_field(manager, project, job):
+    _, _, _, deliver = project
+    _, _, refresh = job
+    provider = manager.web.models.allowed["luna"]
+    deliver(form("합계 비공개 20명", optional="별도 보안 자료"), 1)
+    refresh()
+    enable(job)
+    provider.replies.extend(["초안", OUTLINE])
+    assert refresh()["aiSources"] == 0
+    text = dump_inputs(provider.inputs)
+    assert "비공개" not in text and "보안 자료" not in text and "20명" in text
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_only_empty_length_failure_gets_existing_provider_budget(manager, project, job, partial):
+    provider = manager.web.models.allowed["luna"]
+    original = provider.stream
+    budgets = []
+
+    async def limited(inputs, tools, final, cap):
+        budgets.append(cap)
+        if len(budgets) == 1:
+            output = [dict(type="reasoning")]
+            if partial:
+                output.append(dict(type="message", content=[dict(type="output_text", text="partial")]))
+            yield (
+                "response",
+                dict(
+                    status="incomplete",
+                    output=output,
+                    usage={"output_tokens": cap},
+                    incomplete_details={"reason": "max_output_tokens"},
+                ),
+            )
+        else:
+            async for item in original(inputs, tools, final, cap):
+                yield item
+
+    provider.stream = limited
+    provider.empty_recovery_output_cap = 65536
+    provider.replies.extend(["초안", OUTLINE])
+    _, _, refresh = job
+    enable(job)
+    project[-1](form("교육 20명"), 1)
+    latest = refresh()
+    if partial:
+        assert latest["status"] == "failed" and len(budgets) == 1
+    else:
+        assert latest["status"] == "ready" and len(budgets) == 3
+        assert budgets[0] == budgets[2] < budgets[1] == provider.empty_recovery_output_cap

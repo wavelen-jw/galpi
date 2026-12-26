@@ -121,6 +121,7 @@ def receive(store, user, job, item, name, data, origin, *, guard=None):
             raise Duplicate(prior)
         reason = decision(db, item, target, item["stamp"], issues=issues) if target else item["reason"]
         submission = None
+        collection_review.grant_extract(db, job, sid)
         if not reason:
             submission = register(
                 db,
