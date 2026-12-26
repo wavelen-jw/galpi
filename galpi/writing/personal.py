@@ -159,6 +159,7 @@ def _visible(db, owner, key="", auto=False):
 def _summary(row, owned, added):
     return dict(key=row["id"], title=row["title"], description=row["description"],
                 owned=owned, added=added, audience=row["audience"], sha256=row["pin"],
+                attached=bool(row["attached"]),
                 available=not owned or bool(row["ready"]),
                 reserve=GUIDE_LIMIT if row["attached"] else row["cost"])
 
@@ -379,19 +380,54 @@ def keywords(query):
     return tuple(dict.fromkeys((*terms(query), *terms(tail))))
 
 
-def _excerpt(db, asset, words, room):
-    # Match only inside the selected skill's visible editions. Template headings
-    # have a fixed order. Examples can model style even without a topic match.
-    role = asset["role"]
-    query = () if role == "template" else words
-    if role == "knowledge" and not query:
-        return ""
-    rows = db.execute("""WITH passages AS (
+def matches(store, owner, spec, vector, query, original):
+    """Rank knowledge only after selection. Recheck the pin in bind before release."""
+    if vector is None:
+        return {}
+    from . import semantic
+    with store.db() as db:
+        if not db.in_transaction:
+            db.execute("BEGIN")
+        item = check(db, owner, spec, "auto")
+        assets = [a for a in _assets(db, item) if a["role"] == "knowledge"]
+        if not assets:
+            return {}
+        words = tuple(dict.fromkeys((*keywords(query), *keywords(original))))
+        # Keep block numbers only. Do not sort the same reference twice
+        # or keep a transaction open during encoding.
+        matches = {a["id"]: [n for n, _, hits in _ranked(db, a, words) if hits][:2]
+                   for a in assets}
+        pending = [a for a in assets if not matches[a["id"]]]
+        ranked, missing = semantic.passages(db, pending, vector)
+    for key, position in semantic.complete(store, ranked, missing, vector).items():
+        matches[key] = [position]
+    return matches
+
+
+def _ranked(db, asset, query):
+    if asset["role"] == "knowledge" and not query:
+        return []
+    return db.execute("""WITH passages AS (
         SELECT n,body FROM blocks WHERE source=? UNION ALL
         SELECT n,body FROM galpi_skill_passages WHERE material=?)
         SELECT n,body,(SELECT count(*) FROM json_each(?) WHERE instr(replace(lower(body),' ',''),value)>0) AS hits
         FROM passages ORDER BY hits DESC,n LIMIT 6""",
         (asset["source"], asset["material"], dump(query))).fetchall()
+
+
+def _excerpt(db, asset, words, room, positions=None):
+    # Match only inside the selected skill's visible editions. Template headings
+    # have a fixed order. Examples can model style even without a topic match.
+    role = asset["role"]
+    query = () if role == "template" else words
+    if positions is None:
+        rows = _ranked(db, asset, query)
+    else:
+        rows = []
+        for n in positions:
+            rows.extend(db.execute("""SELECT n,body,1 FROM blocks WHERE source=? AND n=?
+                UNION ALL SELECT n,body,1 FROM galpi_skill_passages WHERE material=? AND n=?""",
+                (asset["source"], n, asset["material"], n)))
     pieces = []
     for n, body, hits in rows:
         if not hits and role == "knowledge":
@@ -417,7 +453,7 @@ def _excerpt(db, asset, words, room):
     return head + body if body else ""
 
 
-def bind(db, owner, spec, query, selection, *, original=""):
+def bind(db, owner, spec, query, selection, *, original="", matches=None):
     # Keep the ACL decision, revision, prompt and all attachment reads together.
     if not db.in_transaction:
         db.execute("BEGIN")
@@ -427,6 +463,6 @@ def bind(db, owner, spec, query, selection, *, original=""):
     words = tuple(dict.fromkeys((*keywords(query), *keywords(original))))
     for i, asset in enumerate(assets):
         room = (GUIDE_LIMIT - limits(dump(guide))) // (len(assets) - i)
-        guide += _excerpt(db, asset, words, room)
+        guide += _excerpt(db, asset, words, room, (matches or {}).get(asset["id"]))
     return guide, dict(kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
                        selection=selection, deliveredSha256=digest(guide.encode()))

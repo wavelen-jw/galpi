@@ -48,11 +48,15 @@ def intent(text):
     return text, False
 
 
+def recall_requested(text):
+    return bool(_RECALL.search(intent(text)[0]))
+
+
 def self_contained(store, params, items):
     scope = getattr(store, "references", None)
     if (not scope or scope.documents or scope.history or scope.linked or store.files
             or params.target or getattr(params, "onedit", None) or params.correction
-            or _RECALL.search(intent(params.text)[0])):
+            or recall_requested(params.text)):
         return False
     # Compaction or a branch boundary means original reads may still be needed.
     rows = store.rows

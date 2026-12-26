@@ -157,8 +157,8 @@ def test_end_of_pasted_text_and_compound_spacing(api):
     assert "주민 강좌는 달빛홀" in result(api.model, "guide")["guidance"]
 
 
-@pytest.mark.parametrize("explicit", [False, True])
-def test_original_passage_survives_edit_without_lookup_and_is_rechecked(browsers, site, explicit):
+@pytest.mark.parametrize("explicit,repeat", [(False, False), (True, False), (False, True)])
+def test_original_passage_survives_edit_and_is_rechecked(browsers, site, explicit, repeat):
     author, reader = browsers(), browsers()
     register(author)
     register(reader, SECOND)
@@ -173,9 +173,13 @@ def test_original_passage_survives_edit_without_lookup_and_is_rechecked(browsers
     luna.replies = [action("writing_method", "pick", method=key, scope="document"), "수량 3대\n시간 11시"]
     first = say(reader, path, "luna", "나래길 장비 대여 공지", writing_mode="auto")
     solar.replies = ["수량 2대\n시간 11시"]
+    if repeat:
+        # Even a provider that reads the same method as a new document
+        # may still return just the requested literal substitution.
+        solar.replies.insert(0, action("writing_method", "repeat", method=key, scope="document"))
     say(reader, path, "solar", "3대만 2대로", writing_mode="auto", **({"target": first} if explicit else {}))
     receipt = reader.get(path).json()["turns"][-1]["receipts"][-1]
-    assert receipt["writingSource"] == first and "writingSkill" not in receipt
+    assert receipt["writingSource"] == first and ("writingSkill" in receipt) == repeat
     assert "북쪽 보관함" not in dump(solar.inputs)
     luna.replies = [action("writing_method", "again", method=key, scope="revision"), "수량 2대\n시간 11시\n북쪽 보관함"]
     say(reader, path, "luna", "기존 자료에서 빠뜨린 안내도 덧붙여 줘.", writing_mode="auto")

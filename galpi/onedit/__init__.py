@@ -6,7 +6,7 @@ import logging
 import secrets
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import ingest
 from galpi.backend.store import digest
@@ -456,7 +456,7 @@ def install(app):
     api=APIRouter(prefix="/api/onedit")
 
     @api.post("/{action}")
-    async def request(action:str, request:Request, owner:str=Depends(app.state.identity)):
+    async def request(action:str, request:Request, background:BackgroundTasks, owner:str=Depends(app.state.identity)):
         try:
             if action in ('save','checkpoint'):
                 check(request.headers.get("content-type")=="application/octet-stream")
@@ -495,7 +495,10 @@ def install(app):
                     bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
                     if bridge.distributed:
                         bridge.sessions.pop(result["sessionId"])
-                return result
+            if action in ("personal-save", "personal-copy"):
+                from ..writing.semantic import prime
+                background.add_task(prime, bridge.store, {k: result[k] for k in ("key", "sha256", "title", "description")})
+            return result
         except HTTPException as exc:
             if exc.detail in ("editor_session", "editor_access_changed", "editor_changed",
                               "editor_release_changed", "editor_save_verify"):

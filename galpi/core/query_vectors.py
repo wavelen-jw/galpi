@@ -29,6 +29,7 @@ class QueryVectors:
 
     def __init__(self):
         self._entries = {}
+        self.skill_vectors = {}  # Pinned title/description embeddings, no hits or text.
         self._lock = Lock()
 
     def _lookup(self, key):

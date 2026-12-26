@@ -14,7 +14,7 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
-from .models import features
+from .models import SOLAR, features
 from . import search_web
 from . import personal as memory
 from .continuity import fit
@@ -31,6 +31,9 @@ _UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batch
            "Disclose incomplete coverage.")
 _COMPLETE = (" All extracted text blocks of the current attachments are already present. "
              "Use the supplied passages and their refs directly.")
+_SEARCH = ("Find relevant originals across files, past chats and local collections "
+           "by keyword and meaning, even when the user gives no filename. "
+           "Results are original passages grouped by source, not decisions. ")
 
 
 def menu(web, personal, collections):
@@ -44,10 +47,7 @@ def menu(web, personal, collections):
     if "documents" in kinds:
         kinds.append("outline")
     search = schema(
-        "search", "Find relevant originals across files, past chats and local collections "
-        "by keyword and meaning, even when the user gives no filename. "
-        "Results are original passages grouped by source, not decisions. "
-        + " ".join(f"{k}: {desc}." for k, desc in collections.items()),
+        "search", _SEARCH + " ".join(f"{k}: {desc}." for k, desc in collections.items()),
         {"query": text})
     scoped = schema(
         "search_in", "Narrow a search to one collection. Use outline for file sections "
@@ -68,6 +68,51 @@ def menu(web, personal, collections):
         "attached files, same-name editions, or a confirmed record's origin. "
         "Links alone imply neither acceptance nor precedence.", {"source": text})
     return [search, scoped, reader, links] + options
+
+
+def _complete_dialogue(store, items):
+    """Check the packed first request, including visible text from another model."""
+    from .core.solar_stream import clean_tool_text
+    scope = getattr(store, "references", None)
+    if (not scope or scope.documents or scope.history or scope.linked or store.files
+            or not store.rows or len(items) != 2 * len(store.rows) + 1 or items[-1].get("role") != "user"):
+        return False
+    for row, question, answer in zip(store.rows, items[:-1:2], items[1::2], strict=True):
+        if (row["access"] not in ("raw", "shared") or json.loads(row["refs"])
+                or question.get("role") != "user" or question["content"][-1]["text"] != row["question"]
+                or answer.get("role") != "assistant" or not row["answer"] or answer["content"] != row["answer"]
+                or clean_tool_text(row["answer"])[1]):
+            return False
+    return True
+
+
+def _solar_skill_tools(menu, *, complete, delivered, selected_last=False):
+    # A shared skill's materials are not in the recipient's file search. Keep
+    # each description within the original menu's byte allowance.
+    if delivered:
+        hint = "스킬 지침과 참고 구간은 이미 제공됐습니다. 별도 근거가 필요할 때만 일반 자료를 검색하세요. "
+    else:
+        hint = "스킬 지식과 서식은 writing_method로 조회하세요. 별도 근거가 필요할 때만 일반 자료를 검색하세요. "
+    result = []
+    for tool in menu:
+        name = tool.get("name")
+        if complete and name in {"search", "search_in", "read", "related"}:
+            # The sole collection is the current dialogue, already included
+            # verbatim. Skill materials remain available via writing_method.
+            continue
+        if name == "search":
+            tool = dict(tool, description=hint + tool["description"].removeprefix(_SEARCH))
+        elif name == "search_in":
+            tool = dict(tool, description="일반 자료 한 곳 검색. outline은 목차·판본. 빈 검색어로 대화나 목차를 나열합니다.")
+        if name == "writing_method":
+            if complete and selected_last:
+                # The omitted reader more than covers this location hint.
+                tool = dict(tool, description="지정한 수정 원문은 바로 앞 assistant 메시지 전문입니다. "
+                            "그 문안에서 요청한 곳만 수정하세요. " + tool["description"])
+            result.insert(0, tool)
+        else:
+            result.append(tool)
+    return result
 
 
 class Access(tools.Access):
@@ -192,7 +237,7 @@ class Access(tools.Access):
                 self.guard(db)
             if time.monotonic() >= self.until:
                 raise TimeoutError
-            return self.writing.read(args)
+            return await asyncio.to_thread(self.writing.read, args)
         context = getattr(self.params, "onedit", None)
         if (context and context.get("mode") == "working" and name == "read"
                 and isinstance(args, dict) and args.get("source") == "working"):
@@ -319,8 +364,9 @@ class Run(engine.Run):
 
     def __init__(self, *args, skills=()):
         self.local_collections_only = False
+        self.only_conversations = False
         self.native_web = False
-        self.writing = None
+        self.writing: Lookup | None = None
         self.drafting = False
         self.started_at = time.monotonic()
         self.context_seconds = 0.0
@@ -348,6 +394,7 @@ class Run(engine.Run):
                         limited.append(option)
                 return limited
             self.local_collections_only = bool(collections) and set(collections) <= {"memory", "conversations"}
+            self.only_conversations = bool(collections) and set(collections) == {"conversations"}
             tracking = getattr(self.store, "auto_memory", True)
             available = menu(web, personal and tracking, collections)
             if getattr(self.store, "common", False) and personal and tracking and not web:
@@ -426,6 +473,10 @@ class Run(engine.Run):
                     or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "draft"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
+        if self.writing and (method := self.writing.refine(self.evidence)):
+            self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
+            self.tool_reserve = self.writing.reserve
+            self._tool_settings()
         from .packing import paired_changes
         paired_changes(frames[-1].records)
         context = getattr(self.params, "onedit", None)
@@ -443,7 +494,7 @@ class Run(engine.Run):
         if self.access.public_only:
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
-        from .reference_scope import self_contained
+        from .reference_scope import recall_requested, self_contained
         if self.local_collections_only and self_contained(self.store, self.params, items):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
         if self.access.live_connection:
@@ -454,6 +505,17 @@ class Run(engine.Run):
                     if tool.get("name") == "read" else tool for tool in menu]
         if self.writing and self.writing.delivered:
             menu = self.writing.remaining(menu)
+        if SOLAR.matches(self.provider.key):
+            manual = (getattr(self.params, "onedit", None) or {}).get("writing", {})
+            if manual.get("kind") == "personal":
+                return _solar_skill_tools(menu, complete=False, delivered=True)
+            if self.writing and any(k.startswith("personal-") for k in self.writing.methods):
+                complete = bool(self.writing.personal_source and self.only_conversations
+                                and not recall_requested(self.params.text)
+                                and _complete_dialogue(self.store, items))
+                delivered = any(p["kind"] == "personal" for p in self.writing.delivered.values())
+                selected_last = complete and self.params.target == self.store.rows[-1]["id"]
+                return _solar_skill_tools(menu, complete=complete, delivered=delivered, selected_last=selected_last)
         return menu
 
     async def measure(self, items, caps, bound):

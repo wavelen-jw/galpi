@@ -1,0 +1,143 @@
+"""Synthetic local vectors only. Verification at the model input and ACL boundaries."""
+from contextlib import nullcontext
+import sqlite3
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from galpi.backend import embeddings, materials
+from galpi.backend.store import dump
+from galpi.core import nemotron
+from galpi.core.query_vectors import QueryVectors
+from galpi.writing import semantic
+from galpi.writing.lookup import shortlist
+from tests.galpi.test_account_continuity import say
+from tests.galpi.test_accounts import SECOND, browsers, register
+from tests.galpi.test_application import action, result
+from tests.galpi.test_personal_skills import act, pin, upload
+from tests.galpi.test_skill_selection import capture
+from tests.galpi.test_website import site, _thread
+
+
+def test_semantic_position_and_lexical_fallback():
+    items = {str(i): dict(title=f"방문 {i}", description="방문") for i in range(4)}
+    items["x"] = dict(title="교통비", description="요금")
+    assert list(shortlist(items, "방문 1", None)) == ["1", "0", "2"]
+    assert list(shortlist(items, "방문 1", None, {"x": .6, "3": .01})) == ["1", "x", "0"]
+    assert list(shortlist(items, "방문 1", "2", {"x": .6, "3": .01})) == ["2", "1", "x", "0"]
+    assert list(shortlist(items, "방문 1과 방문 2", None, {"x": .6, "3": .4})) == ["1", "2", "x"]
+
+
+def test_reuse_question_and_versioned_metadata(monkeypatch):
+    index = SimpleNamespace(cold_encoder=False, query_vectors=QueryVectors(), foreground=lambda _: nullcontext())
+    question = "개인 질의"
+    cache = {(nemotron.CONTRACT.key, question): np.array([1., 0.])}
+    ev = SimpleNamespace(store=SimpleNamespace(history_index=index), scope="account", query_cache=cache)
+    skill = dict(key="x", title="제목", description="사용 시점", sha256="v1", prompt="NEVER_ENCODE")
+    queries = []
+    def encode(texts, role):
+        queries.append((role, texts))
+        return [np.array([1., 0.]) for _ in texts]
+    monkeypatch.setattr(materials, "embed", encode)
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    with nemotron.selected():
+        semantic.prime(ev.store, skill)
+        assert semantic.score(ev, {"x": skill}, "안녕하세요!") == (None, {})
+        for _ in range(2):
+            assert semantic.score(ev, {"x": skill}, question)[1] == {"x": 1.}
+        assert queries == [("passage", ["제목 사용 시점"])]
+        assert "제목" not in repr(index.query_vectors.skill_vectors)
+        semantic.score(ev, {"x": dict(skill, sha256="v2", title="다른 제목")}, question)
+        assert queries[-1] == ("passage", ["다른 제목 사용 시점"])
+        index.cold_encoder = True
+        assert semantic.score(ev, {"x": skill}, question) == (None, {})
+        index.cold_encoder = False
+        def down(*args):
+            raise embeddings.EmbeddingError("unavailable")
+        monkeypatch.setattr(materials, "embed", down)
+        assert semantic.score(ev, {"x": skill}, "새 질문") == (None, {})
+        semantic.prime(ev.store, dict(skill, sha256="v3"))
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy):
+    a, b = browsers(), browsers()
+    register(a)
+    register(b, SECOND)
+    published = upload(a, "public.txt", "시청 민원실 접수처는 서관입니다.")
+    unpublished = upload(a, "private.txt", "UNPUBLISHED")
+    skill = act(a, "save", title="행정 상담", description="시민의 불편 신고",
+                prompt="LOCATION_GUIDE", audience="all", attachments=[
+                    dict(source=published, role="knowledge", share=True),
+                    dict(source=unpublished, role="knowledge", share=False)]).json()
+    act(a, "save", title="NOT_ADDED", prompt="PRIVATE_PROMPT", audience="all").raise_for_status()
+    if copy:
+        skill = act(b, "copy", **pin(skill)).json()
+        a.put("/work/luna/api/files/"+published+"/permission", json={"enabled": False}).raise_for_status()
+    else:
+        act(b, "add", **pin(skill), added=True).raise_for_status()
+    key = skill["key"]
+    path = _thread(b)
+    luna, solar = site.models
+    menus = capture(luna)
+    recorded = []
+    def encode(texts, role):
+        recorded.extend(texts)
+        return [np.ones(nemotron.CONTRACT.dim, np.float32) / np.sqrt(nemotron.CONTRACT.dim) for _ in texts]
+
+    monkeypatch.setattr(materials, "embed", encode)
+    index = site.web.work.state.store.history_index
+    monkeypatch.setattr(type(index), "cold_encoder", property(lambda self: False))
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    luna.replies = [action("writing_method", "pick", method=key, scope="document"), "서관"]
+    q = "어디로 찾아가야 할까요?"
+    say(b, path, "luna", q, writing_mode="auto")
+    assert key in dump(menus[0])
+    assert "서관" not in dump(luna.inputs[0]) and "LOCATION_GUIDE" not in dump(luna.inputs[0])
+    assert "서관" in result(luna, "pick")["guidance"]
+    assert all(x not in dump(recorded) for x in ("UNPUBLISHED", "NOT_ADDED", "PRIVATE_PROMPT", "LOCATION_GUIDE"))
+    assert recorded.count(q) == 1
+    if not copy:
+        act(b, "add", **pin(skill), added=False).raise_for_status()
+        follow = capture(solar)
+        say(b, path, "solar", q, writing_mode="auto")
+        assert key not in dump(follow) and "LOCATION_GUIDE" not in dump(solar.inputs)
+    else:
+        size = len(recorded)
+        say(b, _thread(b), "solar", "금액", writing_mode="off")
+        assert "행정 상담" not in dump(recorded[size:])
+
+
+def test_plain_indexed_vector_beats_filename_and_ignores_stale_contract(monkeypatch):
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    db = sqlite3.connect(":memory:")
+    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+    with nemotron.selected():
+        contract = materials.contract()
+        q = np.zeros(contract.dim, np.float32)
+        q[0] = 1
+        blank = np.zeros_like(q)
+        for n, c, a, b in [(1, contract.key, q, blank), (2, contract.key, blank, q), (3, "stale", q, q)]:
+            db.execute("INSERT INTO blocks VALUES(?,?,?,?,?)", ("s", n, c, a.tobytes()+b.tobytes(), str(n)))
+        ranked, missing = semantic.passages(db, [dict(source="s", material=None, id="a")], q)
+        assert ranked["a"] == (1., 2) and missing == [("a", 3, "3")]
+        db.executemany("INSERT INTO blocks VALUES(?,?,?,?,?)",
+                       (("large", i, contract.key, blank.tobytes() * 2, "") for i in range(128)))
+        db.execute("INSERT INTO blocks VALUES(?,?,?,?,?)",
+                   ("large", 128, contract.key, blank.tobytes()+q.tobytes(), "last"))
+        ranked, missing = semantic.passages(db, [dict(source="large", material=None, id="b")], q)
+        assert ranked["b"] == (1., 128) and not missing
+    db.close()
+
+def test_pending_budget_is_shared_between_selected_files(monkeypatch):
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    db = sqlite3.connect(":memory:")
+    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+    db.executemany("INSERT INTO blocks VALUES(?,?,NULL,NULL,?)", (("s", i, "original") for i in range(20)))
+    db.executemany("INSERT INTO galpi_skill_passages VALUES(?,?,?)", (("m", i, "copy") for i in range(20)))
+    assets = [dict(id="a", source="s", material=None), dict(id="b", source=None, material="m")]
+    with nemotron.selected():
+        _, missing = semantic.passages(db, assets, None)
+        assert missing == [("a", i, "original") for i in range(3)] + [("b", i, "copy") for i in range(3)]
+    db.close()
