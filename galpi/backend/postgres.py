@@ -328,6 +328,15 @@ class Session:
         cur.executemany(adapt(sql), map(parameters, params))
         return cur
 
+    def copy_blocks(self, rows):
+        """Stream parsed blocks under the caller's existing atomic publication lock."""
+        self._write()
+        with self.pg.cursor() as cur, cur.copy(
+            "COPY blocks (source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) FROM STDIN"
+        ) as stream:
+            for row in rows:
+                stream.write_row(row)
+
 
 class Admission:
     """FIFO per class. Alternate short file lookups and regular leases if both wait."""

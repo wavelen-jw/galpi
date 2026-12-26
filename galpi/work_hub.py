@@ -72,16 +72,24 @@ def overview(db,owner,space):
         AND (d.side<>'answer' OR t.epoch=u.epoch)
         AND NOT EXISTS(SELECT 1 FROM withheld WHERE owner=m.owner AND turn=m.source)
         ORDER BY m.updated DESC,m.rowid DESC LIMIT 50""",(owner,space)).fetchall()
-    ids=[r[0] for r in db.execute("""SELECT k.source FROM galpi_file_keys k
-        LEFT JOIN galpi_editions e ON e.source=k.source
-        LEFT JOIN galpi_edition_marks m ON m.source=k.source
-        WHERE k.owner=:o AND k.space=:w AND (coalesce(e.series,k.source) IN (SELECT value FROM json_each(:pins))
-        OR m.is_final=1) ORDER BY k.created DESC,k.seq DESC""",args)]
+    # A workspace without pins needs only its confirmed versions. Joining every
+    # revision to resolve a series name here is unnecessary for the common case.
+    if prefs["pins"]:
+        featured_query = """SELECT k.source FROM galpi_file_keys k
+            LEFT JOIN galpi_editions e ON e.source=k.source
+            LEFT JOIN galpi_edition_marks m ON m.source=k.source
+            WHERE k.owner=:o AND k.space=:w AND (coalesce(e.series,k.source) IN (SELECT value FROM json_each(:pins))
+            OR m.is_final=1) ORDER BY k.created DESC,k.seq DESC"""
+    else:
+        featured_query = """SELECT k.source FROM galpi_edition_marks m
+            JOIN galpi_file_keys k ON k.source=m.source
+            WHERE m.is_final=1 AND k.owner=:o AND k.space=:w ORDER BY k.created DESC,k.seq DESC"""
+    ids=[r[0] for r in db.execute(featured_query,args)]
     docs=edition_pages.documents(db,owner,ids,heads=True)
     featured=[d for d in docs if d["id"]==d["newest"] and d["series"] in prefs["pins"]]
     featured.extend(d for d in docs if d["final"] and d not in featured)
     if not featured:
-        featured=edition_pages.page(db,owner,edition_pages.Page(workspace=space))["docs"][:3]
+        featured=edition_pages.page(db,owner,edition_pages.Page(workspace=space),limit=3)["docs"]
     reviews=db.execute("""SELECT d.team,d.id AS doc,d.name,d.head AS source,
             (SELECT count(*) FROM team_notes n WHERE n.doc=d.id AND NOT n.done) AS notes,
             EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head) AS reviewing

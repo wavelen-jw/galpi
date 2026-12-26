@@ -88,15 +88,18 @@ class FilePage(TypedDict):
     counts: NotRequired[list[dict]]
 
 
-def page(db, owner, req) -> FilePage:
+def page(db, owner, req, *, limit=40) -> FilePage:
     member(owner)
+    if not 1 <= limit <= 40:
+        raise ValueError("invalid_internal_page_size")
     matches = shared._matching_files(db,owner,req.query) if req.query else None
-    params = dict(owner=owner,space=req.workspace,match=dump(list(matches or ())),
+    params = dict(owner=owner,space=req.workspace,match=dump(list(matches or ())),take=limit+1,
                   at=req.before[0] if req.before else None,seq=req.before[1] if req.before else None)
     # Seek by (time,rowid), including files registered in the same second. A
     # matching historical row represents the family for a historical search.
-    query = """SELECT k.source,k.created,k.seq FROM galpi_file_keys k
-        LEFT JOIN galpi_editions e ON e.source=k.source WHERE k.owner=:owner"""
+    # Walk the folder or account index in display order. Looking up the series
+    # for each visited key avoids joining the entire edition table before LIMIT.
+    query = """SELECT k.source,k.created,k.seq FROM galpi_file_keys k WHERE k.owner=:owner"""
     if req.archived:
         query += " AND EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || k.source) AND a.value=k.owner)"
     if req.shared:
@@ -105,23 +108,25 @@ def page(db, owner, req) -> FilePage:
         query += """ AND EXISTS (SELECT 1 FROM sources f WHERE f.id=k.source AND f.owner=k.owner
                     AND (lower(f.name) LIKE '%.hwp' OR lower(f.name) LIKE '%.hwpx'))"""
     if "workspace" in req.model_fields_set:
-        query += " AND k.space IS :space"
+        query += " AND k.space IS NULL" if req.workspace is None else " AND k.space=:space"
     if req.before:
         query += " AND (k.created,k.seq)>(:at,:seq)" if req.oldest else " AND (k.created,k.seq)<(:at,:seq)"
     if matches is not None:
         query += " AND k.source IN (SELECT value FROM json_each(:match))"
     query += """ AND (k.space IS NULL OR NOT EXISTS(
         SELECT 1 FROM galpi_editions alt CROSS JOIN galpi_file_keys later ON later.source=alt.source
-        WHERE alt.series=e.series AND later.owner=k.owner AND later.space=k.space
+        WHERE alt.series=(SELECT e.series FROM galpi_editions e WHERE e.source=k.source)
+        AND later.owner=k.owner AND later.space=k.space
         AND (later.created,later.seq)>(k.created,k.seq)"""
     if req.archived:
         query += " AND EXISTS(SELECT 1 FROM settings ar WHERE ar.name=('galpi.archived.' || later.source) AND ar.value=later.owner)"
     if matches is not None and not req.latest:
         query += " AND later.source IN (SELECT value FROM json_each(:match))"
-    query += ")) ORDER BY k.created,k.seq LIMIT 41" if req.oldest else ")) ORDER BY k.created DESC,k.seq DESC LIMIT 41"
+    query += (")) ORDER BY k.created,k.seq LIMIT :take" if req.oldest
+              else ")) ORDER BY k.created DESC,k.seq DESC LIMIT :take")
     rows = db.execute(query,params).fetchall()
-    result: FilePage = {"docs": documents(db,owner,[r[0] for r in rows[:40]]),
-                  "before": list(rows[39][1:]) if len(rows)>40 else None}
+    result: FilePage = {"docs": documents(db,owner,[r[0] for r in rows[:limit]]),
+                  "before": list(rows[limit-1][1:]) if len(rows)>limit else None}
     if req.oldest:
         result["docs"].reverse()
     if req.counts:
