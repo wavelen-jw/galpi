@@ -1,6 +1,7 @@
 from . import runs
 from .chat_timing import ChatTiming
 from .compaction import context_settings
+from .download import attachment_response
 from .embeddings import EmbeddingError
 import asyncio
 import json
@@ -203,19 +204,34 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         else:
             invalidate(db, owner)
 
+    def model_profile(o):
+        provider = app.state.provider_for_owner(o)
+        context = context_settings(provider)
+        if direct_chat:
+            context.update(summary=True, summary_mode="extractive")
+        return {"provider": provider.key, "context": context}
+
+    def account_profile(o):
+        with store.db() as db:
+            row = db.execute("select org,personalize from users where id=?", (o,)).fetchone()
+            if not row:
+                raise HTTPException(401, "login_required")
+            result = dict(row)
+            if direct_chat:
+                result.update(direct_chat=True, upload_bytes=upload_limit)
+            if hasattr(app.state, "onedit") and not preview:
+                result["onedit"] = True
+            if hasattr(app.state, "work"):
+                result["workspaces"] = app.state.work.catalog(db, o)
+                result.update(app.state.work.accounts.options(db, o))
+            return result
+
     @app.get("/api/me")
     def me(o: Annotated[str, authenticated]):
-        provider = app.state.provider_for_owner(o)
-        with store.db() as db:
-            return dict(
-                db.execute(
-                    "select org,personalize from users where id=?", (o,)
-                ).fetchone()
-            ) | {"provider": provider.key, "context": context_settings(provider) | (
-                dict(summary=True, summary_mode="extractive") if direct_chat else {})} | (
-                {"direct_chat": True, "upload_bytes": upload_limit} if direct_chat else {}) | (
-                {"onedit": True} if hasattr(app.state, "onedit") and not preview else {}) | (
-                {"workspaces": app.state.work.catalog(db, o), **app.state.work.accounts.options(db, o)} if hasattr(app.state, "work") else {})
+        return model_profile(o) | account_profile(o)
+
+    app.state.model_profile = model_profile
+    app.state.account_profile = account_profile
 
     @app.get("/api/embedding-index")
     def embedding_index(o: Annotated[str, authenticated]):
@@ -796,14 +812,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.get("/api/files/{sid}/download")
-    def download(sid: str, o: Annotated[str, authenticated]):
+    def download(sid: str, request: Request, o: Annotated[str, authenticated]):
         with store.file_db() as db:
-            s = one(db, "sources", sid, o)
-        return FileResponse(
-            store.file_dir / s["hash"],
-            filename=s["name"],
-            media_type="application/octet-stream",
-        )
+            row = db.execute("SELECT hash, name FROM sources WHERE id=? AND owner=?", (sid, o)).fetchone()
+            if not row:
+                raise HTTPException(404, "not_found")
+        return attachment_response(request, store.file_dir / row["hash"], row["name"])
 
     @app.get("/api/files/{sid}/passages")
     def passages(sid: str, o: Annotated[str, authenticated], start: int = 1):

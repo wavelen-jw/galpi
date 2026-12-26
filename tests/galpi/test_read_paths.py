@@ -118,7 +118,7 @@ def test_first_load_hints_session_and_rechecks_model_grants(browsers, monkeypatc
     assert "link" not in c.get("/").headers
     register(c)
     home = c.get("/")
-    assert home.headers["link"] == "</work/session>; rel=preload; as=fetch; crossorigin"
+    assert home.headers["link"] == "</work/session?startup=1>; rel=preload; as=fetch; crossorigin"
     assert "no-store" in home.headers["cache-control"]
     assert "link" not in c.get("/model-assessment/reference/").headers
     uid = c.headers["x-galpi-workspace"]
@@ -165,3 +165,93 @@ def test_session_reads_grants_once_and_honors_empty_override(browsers, monkeypat
     assert c.delete("/work/session").status_code == 204
     assert c.get("/work/session").json()["workspace"] is None
     assert checked == []
+
+
+def test_startup_is_private_and_matches_the_authorized_model(browsers):
+    c = browsers()
+    path = "/work/session?startup=1"
+    assert "startup" not in c.get(path).json()
+    register(c)
+    uid = c.headers["x-galpi-workspace"]
+    assert "startup" not in c.get("/work/session").json()
+    assert c.get(path, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    for model in ("luna,solar", "luna", "solar", ""):
+        with c.web.db() as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("work.models."+uid, model))
+        response = c.get(path)
+        assert "no-store" in response.headers["cache-control"]
+        info = response.json()
+        if model:
+            startup = info["startup"]
+            assert set(startup["models"]) == set(model.split(","))
+            for key, options in startup["models"].items():
+                assert startup["profile"] | options == c.get(f"/work/{key}/api/me").json()
+        else:
+            assert "startup" not in info
+    assert c.delete("/work/session").status_code == 204
+    assert "startup" not in c.get(path).json()
+
+
+def test_rapid_download_retains_headers_and_streaming(tmp_path):
+    from starlette.requests import Request
+    from starlette.responses import FileResponse
+    from galpi.backend.download import attachment_response
+
+    file = tmp_path / "blob"
+    name = "검토 자료(1).hwpx"
+    scope = dict(type="http", method="GET", headers=[])
+    for size in (0, 1, FileResponse.chunk_size, FileResponse.chunk_size + 1):
+        file.write_bytes(b"x" * size)
+        response = attachment_response(Request(scope), file, name)
+        standard = FileResponse(file, filename=name, media_type="application/octet-stream",
+                                stat_result=file.stat())
+        assert dict(response.headers) == dict(standard.headers)
+        if size <= FileResponse.chunk_size:
+            assert not isinstance(response, FileResponse)
+            assert response.body == file.read_bytes()
+        else:
+            assert isinstance(response, FileResponse)
+    file.write_bytes(b"short")
+    for overrides in (dict(method="HEAD"), dict(headers=[(b"range", b"bytes=1-2")]),
+                      dict(extensions={"http.response.pathsend": {}})):
+        assert isinstance(attachment_response(Request(scope | overrides), file, name), FileResponse)
+
+
+def test_download_rechecks_library_session_and_ranges(browsers):
+    a, b = browsers(), browsers()
+    register(a)
+    register(b, email="second@example.org")
+    path = LUNA + "/files"
+    sid = a.post(path, headers={"x-filename": "test.txt"}, content=b"abcdef").json()["id"]
+    url = path + "/" + sid + "/download"
+    response = a.get(url)
+    assert response.status_code == 200 and response.content == b"abcdef"
+    assert "no-store" in response.headers["cache-control"]
+    part = a.get(url, headers={"Range": "bytes=1-3", "If-Range": response.headers["etag"]})
+    assert part.status_code == 206 and part.content == b"bcd"
+    assert a.get(url, headers={"Range": "bytes=7-8"}).status_code == 416
+    assert b.get(url).status_code == 404
+    assert b.get(url, headers={"x-galpi-workspace": a.headers["x-galpi-workspace"]}).status_code == 401
+    assert a.delete("/work/session").status_code == 204
+    assert a.get(url).status_code == 401
+
+
+def test_startup_skips_invalid_bindings_and_requires_verification(browsers, monkeypatch):
+    from starlette.exceptions import HTTPException
+    from tests.galpi.test_email_login import enable
+
+    c = browsers()
+    register(c)
+    path = "/work/session?startup=1"
+    state = c.web.work.state
+    original = state.model_profile
+
+    def only_solar(owner):
+        if owner.model != "solar":
+            raise HTTPException(409, "model_binding_changed")
+        return original(owner)
+
+    monkeypatch.setattr(state, "model_profile", only_solar)
+    assert list(c.get(path).json()["startup"]["models"]) == ["solar"]
+    enable(c)
+    assert "startup" not in c.get(path).json()
