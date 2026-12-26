@@ -76,22 +76,27 @@ def _digest(kept, originals, room, target):
         if correction:
             item["user_marked_correction"] = True
         relevant = False
+        prefer_pair = source == target or correction
         for name, role, text in (("question", "user", question), ("answer", "assistant_draft", answer)):
             if not text or (frame and name not in frame.shortened):
                 continue
             offset = frame.shortened[name]["omitted"][0] if frame else 0
             item[role], matched = _excerpt(source, name, text, offset, terms)
             relevant |= matched
+            if role == "assistant_draft":
+                prefer_pair |= matched
         if "user" in item or "assistant_draft" in item:
             if choices and not frame:
                 item["user_choices"] = _choice_excerpts(source,choices,question,answer)
             adopted = any("user_choice" in r for r in choices)
-            candidates.append(((source == target, adopted, bool(choices), correction, relevant, "user" in item, n), item, frame))
+            rank = (source == target, adopted, bool(choices), correction, relevant, "user" in item, n)
+            candidates.append((rank, item, frame, prefer_pair))
     # Keep chronological order when returning the chosen excerpts. Shortened
     # exchanges carry their own annotations so a later full refill removes them.
     earlier = []
+    drafts = []
     count = 0
-    for rank, item, frame in sorted(candidates, reverse=True):
+    for rank, item, frame, prefer_pair in sorted(candidates, reverse=True):
         if frame:
             for choice in frame.records:
                 if not ("user_choice" in choice or "current_work_record" in choice):
@@ -114,22 +119,37 @@ def _digest(kept, originals, room, target):
                     room -= cost
                     count += 1
         else:
-            cost = limits(dump(item)) + (4 if earlier else 140)
+            overhead = 4 if earlier else 140
+            cost = limits(dump(item)) + overhead
+            # For an omitted exchange a draft can crowd out several original
+            # user requests. Keep direct draft matches and marked work together
+            # when possible, then spend spare bytes on other replies in rank order.
+            if ("user" in item and "assistant_draft" in item and "user_choices" not in item
+                    and (not prefer_pair or cost > room)):
+                draft = item.pop("assistant_draft")
+                user_cost = limits(dump(item)) + overhead
+                if cost <= room:
+                    drafts.append((item, draft, cost - user_cost))
+                cost = user_cost
             if cost > room and "user_choices" in item:
                 item.pop("assistant_draft",None)
                 item.pop("user",None)
-                cost = limits(dump(item)) + (4 if earlier else 140)
+                cost = limits(dump(item)) + overhead
                 if cost > room:
                     for choice in item["user_choices"]:
                         if "read" in choice:
                             choice.pop("quote", None)
-                    cost = limits(dump(item)) + (4 if earlier else 140)
+                    cost = limits(dump(item)) + overhead
             if cost <= room:
                 earlier.append((rank[-1], item))
                 room -= cost
                 count += 1
         if room < 100:
             break
+    for item, draft, extra in drafts:
+        if extra <= room:
+            item["assistant_draft"] = draft
+            room -= extra
     if earlier:
         kept[-1].records.append(dict(earlier_turn_summary=[v for _, v in sorted(earlier)],
                                      excerpts_only=True))
