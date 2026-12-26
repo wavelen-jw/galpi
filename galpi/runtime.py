@@ -6,12 +6,10 @@ import json
 import time
 
 from galpi.core import engine, nemotron, tools
-from galpi.core.context import BOUNDARY, citation_counts
-from galpi.core.solar import ProviderProblem
-from galpi.backend.compaction import policy
+from galpi.core.context import BOUNDARY
 from galpi.backend.request_models import input_limit
 from galpi.backend.embeddings import EmbeddingError
-from galpi.backend.store import digest, dump
+from galpi.backend.store import dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import features
@@ -23,7 +21,6 @@ from .packing import refill, select_passages
 from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup
-from .writing.profiles import POLICY_FORMAT, policy_format
 
 
 _UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batches remaining "
@@ -329,7 +326,6 @@ class Run(engine.Run):
         self.native_web = False
         self.writing = None
         self.menu_saving = 0
-        self.drafting = False
         self.started_at = time.monotonic()
         self.context_seconds = 0.0
         self.weekly_excerpts = None
@@ -502,28 +498,19 @@ class Run(engine.Run):
         if not self.access.private_input:
             self.access.private_input = len(items) != 1 or items[0] != dict(
                 role="user", content=[dict(type="input_text", text=self.row["question"])])
-        # Only a delivered, single planning method can start a draft. A string
-        # from a file, a previous turn or a discarded tool result cannot.
         if self.writing and self.writing.returned:
             self.writing.observe(items)
         manual = (getattr(self.params, "onedit", None) or {}).get("writing")
-        chosen = [manual] if manual else list(self.writing.delivered.values()) if self.writing else []
         if manual and manual.get("submissions") and self.weekly_excerpts is None:
             # Measure only the packed first request, not the initial extractor
             # output. A later read is neither required nor credited here.
             from .onedit.weekly import excerpted_submissions
             self.weekly_excerpts = excerpted_submissions(items, manual["submissions"])
-        staged = (len(chosen) == 1 and chosen[0].get("key") == "policy-report"
-                  and chosen[0].get("formatSha256") == digest(POLICY_FORMAT.encode())
-                  and not self.form and not self.access.public_only)
-        if staged and not self.drafting:
-            await self.emit("phase", "policy_content")
-        self.drafting = staged
         if self.form and self.form.get("_pages"):
             for item in items:
                 if item.get("type") == "function_call_output":
                     self.form["_known"].update(self.form["_pages"].pop(item["output"], ()))
-        result = await self._attempt(items, final, cap, count, **options)
+        result = await super().attempt(items, final, cap, count, **options)
         if self.native_web and any(x["type"] == "web_search_call" for x in result["output"]):
             # Native web output must never trigger a read of local data in
             # the same turn, even if both requests arrive in one response.
@@ -560,22 +547,8 @@ class Run(engine.Run):
         self.receipts.append(dict(operation="empty_stop_recovery", original_status="empty_body",
                                   tool_results_as_reference=True, tools_enabled=False, output_cap=cap))
         await self.emit("retry", "")
-        terminal = await self._attempt(recovery, True, cap, size, omit_tools=True)
+        terminal = await super().attempt(recovery, True, cap, size, omit_tools=True)
         return terminal | {"recovery_exhausted": True}
-
-    async def _attempt(self, *args, buffer=False, **kwargs):
-        # Do not concatenate the private working draft and the formatted answer in SSE.
-        if not (self.drafting or buffer):
-            return await super().attempt(*args, **kwargs)
-        send = self.emit
-        async def progress(event, data) -> None:
-            if event != "delta":
-                await send(event, data)
-        self.emit = progress
-        try:
-            return await super().attempt(*args, **kwargs)
-        finally:
-            self.emit = send
 
     def save(self, kind, items):
         if kind == "input" and items:
@@ -585,139 +558,11 @@ class Run(engine.Run):
         if kind == "input" and items and getattr(self.store, "common", False):
             from .recall import receipt
             self.context_refs = receipt(items[-1])
-        if self.drafting and kind == "output" and not any(x.get("type") == "function_call" for x in items):
-            # Same ownership, cancellation and deletion as other provider items.
-            # Never replay two competing assistant versions in the next turn.
-            kind = "writing_draft"
         super().save(kind, items)
-
-    async def _format_with_recovery(self, items, cap, size, window, info):
-        try:
-            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True, formatting=True)
-        except ProviderProblem as exc:
-            # Only transport/service failures qualify. No new search, draft,
-            # provider or quality review. An interrupted response may be billed.
-            transient = (exc.code in {"provider_rate_limit", "provider_stream_error", "incomplete_provider_stream"}
-                         or (exc.code == "provider_network_or_status" and
-                             (exc.http_status is None or exc.http_status == 408 or exc.http_status >= 500)))
-            if not transient:
-                raise
-            if exc.code != "provider_rate_limit":
-                self.remaining -= size + cap
-            delay = exc.retry_after if exc.retry_after is not None else (10 if exc.code == "provider_rate_limit" else 3)
-            if (size + cap > min(self.remaining, window) or
-                    time.monotonic() + delay + 5 >= self.deadline or
-                    (self.timer and self.timer.expired())):
-                raise
-            info["retryError"] = exc.code
-            if exc.http_status is not None:
-                info["retryHttpStatus"] = exc.http_status
-            info["retryDelaySeconds"] = round(delay, 3)
-            self.answer = ""
-            await self.emit("phase", "policy_format_retry")
-            await asyncio.sleep(delay)
-            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True, formatting=True)
 
     async def execute(self):
         self.setup_seconds = time.monotonic() - self.started_at
         await super().execute()
-        if not self.drafting or self.status != "completed":
-            return
-        self.drafting = False
-        draft = self.answer
-        # Same model. Only the explicit request and the completed draft, no
-        # second retrieval, provider reasoning items or replayed attachments.
-        instructions = policy_format(draft)
-        items = [
-            dict(role="user", content=[dict(type="input_text", text=self.row["question"])]),
-            dict(role="assistant", content=draft),
-            dict(role="user", content=[dict(type="input_text", text=instructions)]),
-        ]
-        info:dict[str,str|int|float] = dict(operation="policy_format", draftSha256=digest(draft.encode()),
-                    draftChars=len(draft), instructionsSha256=digest(instructions.encode()),
-                    result="not_started")
-        self.receipts.append(info)
-        self.status, self.error = "incomplete", "policy_format_unavailable"
-        caps, _, _ = policy(self.provider)
-        cap = caps.output
-        available = min(self.remaining, caps.window) - cap
-        now = time.monotonic()
-        if available <= 0 or now >= self.deadline:
-            self.error = "token_budget" if available <= 0 else "time_budget"
-            info["result"] = "budget"
-            return
-        format_started = None
-        try:
-            size = await self.measure(items, caps, available)
-            if size > available:
-                self.error = "token_budget"
-                info["result"] = "budget"
-                return
-            # A long first pass can consume nearly the full turn. Reserve at
-            # most one normal window for the already selected, tool-free pass.
-            # The same time/token budget also bounds any technical recovery.
-            now = time.monotonic()
-            if now >= self.deadline or (self.timer and self.timer.expired()):
-                self.error = "time_budget"
-                info["result"] = "budget"
-                return
-            extra = min(now + engine.TURN_SECONDS, self.started + 2 * engine.TURN_SECONDS) - self.deadline
-            if extra > 0 and self.timer and (scheduled := self.timer.when()) is not None:
-                self.timer.reschedule(scheduled + extra)
-                self.deadline += extra
-                info["format_extension_ms"] = round(extra * 1000)
-            await self.emit("phase", "policy_format")
-            self.answer = ""
-            format_started = time.monotonic()
-            result = await self._format_with_recovery(items, cap, size, caps.window, info)
-            # At most one recovery in this stage, including a measured length exit.
-            retry = None if "retryError" in info else self.length_retry(result, cap, items, False, caps.window)
-            if retry:
-                self.save("incomplete_output", result["output"])
-                larger, size = retry
-                self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
-                                          next_cap=larger, finish_only=True, partial_chars=len(self.answer)))
-                self.answer = ""
-                result = await self._attempt(items, True, larger, size, omit_tools=True, buffer=True, formatting=True)
-            output = result["output"]
-            if (result.get("status") != "completed" or not self.answer.strip()
-                    or not any(x["type"] == "message" for x in output)
-                    or any(x["type"] not in {"message", "reasoning", "lab_reasoning"} for x in output)):
-                self.save("incomplete_output", output)
-                info["result"] = "incomplete"
-                if result.get("status") != "completed":
-                    reason = (result.get("incomplete_details") or {}).get("reason")
-                    self.error = (reason if isinstance(reason, str) and reason.isidentifier()
-                                  and len(reason) < 64 else "provider_incomplete")
-                elif any(x["type"] == "function_call" for x in output):
-                    self.error = "unexpected_tool_call"
-                else:
-                    self.error = "empty_body"
-                return
-            # Formatting cannot retrieve evidence. Keep the draft if it loses,
-            # replaces or repeats a link, including the second use of one source.
-            # Counts do not establish that a passage supports a particular claim.
-            if self.evidence.refs and citation_counts(draft, self.evidence.refs) != citation_counts(
-                    self.answer, self.evidence.refs):
-                self.save("incomplete_output", output)
-                info["result"] = "citation_mismatch"
-                self.error = "policy_citations_changed"
-                return
-            self.save("output", output)
-            info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))
-            self.status, self.error = "completed", None
-            await self.emit("delta", self.answer)
-        except ProviderProblem as exc:
-            if exc.http_status is not None:
-                info["httpStatus"] = exc.http_status
-            raise
-        finally:
-            if format_started is not None:
-                info["seconds"] = round(time.monotonic() - format_started, 3)
-            if self.status != "completed":
-                self.answer = draft
-                if info["result"] == "not_started":
-                    info["result"] = "interrupted"
 
     def guard(self, db):
         super().guard(db)
@@ -814,13 +659,6 @@ class Run(engine.Run):
             self.receipts[-1]["contextSeconds"] = round(self.context_seconds, 3)
             self.receipts[-1]["toolSeconds"] = round(self.tool_seconds, 3)
             self.receipts[-1]["generationSeconds"] = round(time.monotonic()-self.started_at, 3)
-        for receipt in self.receipts:
-            if receipt.get("operation") == "policy_format" and receipt.get("result") != "completed":
-                receipt["error"] = "cancelled" if self.status == "cancelled" else self.error or "policy_format_unavailable"
-        if self.status == "cancelled" and (self.drafting or any(
-                r.get("operation") == "policy_format" for r in self.receipts)):
-            # Neither buffered pass has been accepted as a visible answer.
-            self.answer = ""
         # Keep the explicit one-turn display choice with the existing receipt,
         # never in the model history, memory or a preference for the next turn.
         context = getattr(self.params, "onedit", None)

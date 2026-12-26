@@ -1037,7 +1037,6 @@ def run(root, browser):
         report = "## 독서 모임 운영 계획\n\n### 추진 방향\n\n○ **(운영)** 12월 시범 적용\n\n### 추진일정\n\n| 시기 | 주요 내용 |\n| --- | --- |\n| 12월 | 모임 접수 |"
         solar.replies = [
             action("writing_method", "fixture-method", method="policy-report", scope="document"),
-            "독서 모임을 12월부터 시범 운영하고 신청을 받습니다.",
             report,
         ]
         count_before = p.locator(".doc-card").count()
@@ -1178,33 +1177,24 @@ def run(root, browser):
             assert other not in runs.pending(db, owner)
         assert len(sends)==offset
         print("PASS fresh mobile device resumes a running turn and displays stored answer without resending",flush=True)
-        # The preserved draft and precise failure reason survive a browser reload.
-        from galpi.core.solar import ProviderProblem
-        from galpi.writing.profiles import POLICY_FORMAT
+        # A completed manuscript is final even if a spurious follow-up
+        # would have returned a simple acknowledgement.
         p.locator("#chat-sidebar .new-chat").click()
         combo.select_option("solar")
-        original=solar.stream
-        async def refused(items,tools,final,cap):
-            if final and not tools and POLICY_FORMAT in items[-1]["content"][0]["text"]:
-                raise ProviderProblem("provider_key_rejected",http_status=401)
-            async for event,value in original(items,tools,final,cap):
-                yield event,value
-        solar.stream=refused
-        case="서식 오류 원인 표시 시험 보고서"
-        solar.replies=[action("writing_method","format-test",method="policy-report",scope="document"),"복구할 수 있는 1차 원고"]
-        try:
-            msg.fill(case)
-            btn(p,"전송").click()
-            expect(p.locator("article .markdown").last).to_have_text("복구할 수 있는 1차 원고")
-            expect(p.locator("article .notice").last).to_contain_text("모델 인증이 거부됐습니다")
-            expect(p.locator(".error-banner")).to_contain_text("모델 인증이 거부됐습니다")
-        finally:
-            solar.stream=original
+        case = "작성 원문 유지 시험"
+        answer = "통행로는 점검 후 다시 엽니다."
+        solar.replies = [action("writing_method", "format-test", method="policy-report", scope="document"),
+                         answer, "확인했습니다."]
+        msg.fill(case)
+        btn(p,"전송").click()
+        expect(p.locator("article .markdown").last).to_have_text(answer)
         p.reload()
         expect(msg).to_be_enabled()
         p.locator("#chat-sidebar .chat-row").filter(has_text=case).click()
-        expect(p.locator("article .notice").last).to_contain_text("모델 인증이 거부됐습니다")
-        print("PASS actual cause and preserved draft remain visible after reopening",flush=True)
+        expect(p.locator("article .markdown").last).to_have_text(answer)
+        assert solar.replies == ["확인했습니다."]
+        solar.replies = []
+        print("PASS single manuscript survives reopening",flush=True)
         p.locator("#chat-sidebar .new-chat").click()
         combo.select_option("luna")
         press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."

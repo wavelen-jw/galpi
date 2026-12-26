@@ -9,7 +9,7 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import ingest
 from galpi.backend.store import digest
 from ..workspace import check_file, connect
-from .profiles import POLICY_CONTENT, POLICY_FORMAT, POLICY_LAYOUT, PROFILES, REPORT, REPORT_SHAPE, SHARED, STYLES
+from .profiles import POLICY_CONTENT, POLICY_LAYOUT, PROFILES, REPORT, REPORT_SHAPE, SHARED, STYLES
 
 
 ROOT = Path(__file__).parent
@@ -57,10 +57,8 @@ def catalog():
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
                             methodSha256=expected, version=7 if style == "public-report" else 5)
                 if key == "policy-report":
-                    item.update(version=15, operation="draft-format", principles=POLICY_LAYOUT)
-                # Pin both stages. A cached choice cannot silently change the second request.
-                guide = _guide(item)
-                item["sha256"] = digest((guide + ("\0"+POLICY_FORMAT if key=="policy-report" else "")).encode())
+                    item.update(version=16, principles=POLICY_LAYOUT)
+                item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:
             raise ValueError
@@ -86,17 +84,17 @@ PAIR = (
 )
 
 
-def _guide(item, *, single_pass=False):
+def _guide(item):
     method = f"{item['title']}\n필요한 자료 — {item['inputs']}\n{item['method']}"
-    if item.get("operation") == "draft-format" and not single_pass:
-        return f"{SHARED}\n\n{method}\n\n{POLICY_CONTENT}"
+    if item["key"] == "policy-report":
+        return f"{SHARED}\n\n{method}\n\n{POLICY_CONTENT}\n{item['principles']}"
     if item["key"] not in PROFILES:
         return REPORT + "\n" + GUIDE + "\n" + method
     return (f"{SHARED}\n\n{method}\n\n{item['styleTitle']} 기본 표현 원칙 "
             "(사용자가 지정한 형식과 부분 수정 범위 우선)\n" + item["principles"])
 
 
-def builtin(item, selection, *, single_pass=False):
+def builtin(item, selection):
     if item.get("operation") == "compile-hwpx":
         raise HTTPException(422, "editor_writing_selection")
     proof: dict = dict(kind="builtin", title=item["title"], key=item["key"], sha256=item["sha256"])
@@ -104,11 +102,9 @@ def builtin(item, selection, *, single_pass=False):
         proof.update(selection=selection, style=item["style"], styleTitle=item["styleTitle"],
                      version=item["version"], methodSha256=item["methodSha256"],
                      styleSha256=digest(item["principles"].encode()), sharedSha256=digest(SHARED.encode()))
-    guide = _guide(item, single_pass=single_pass)
-    if item.get("operation") == "draft-format":
-        proof.update(deliveredSha256=digest(guide.encode()), singlePass=single_pass)
-        if not single_pass:
-            proof.update(formatSha256=digest(POLICY_FORMAT.encode()))
+    guide = _guide(item)
+    if item["key"] == "policy-report":
+        proof.update(deliveredSha256=digest(guide.encode()), singlePass=True)
     return guide, proof
 
 
@@ -137,7 +133,7 @@ def bind(db, owner, files, spec, *, selected=False):
                     return guide, dict(kind="builtin", key=item["key"], title=item["title"], selection="manual",
                                        style="public-report", styleTitle="한 쪽 전체 요약", version=item["version"],
                                        sha256=item["sha256"], deliveredSha256=digest(guide.encode()), submissions=editions)
-                return builtin(item, "manual", single_pass=selected)
+                return builtin(item, "manual")
         raise HTTPException(409, "editor_writing_changed")
 
     def source(role, suffixes):

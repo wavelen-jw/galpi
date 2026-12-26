@@ -25,7 +25,7 @@ def test_automatic_only_reads_selected_guidance(api):
     for key in writing.PROFILES:
         api.model.replies=[action("writing_method","read1",method=key),"요청한 내용입니다."]
         send(api,api.chat,"원래 질문",writing_mode="auto")
-        idx = -2 if key == "policy-report" else -1
+        idx = -1
         assert "writing_method" in menu[idx-1]
         value=json.loads(next(x["output"] for x in api.model.inputs[idx] if x.get("type")=="function_call_output" and x["call_id"]=="read1"))
         assert value["not_a_source"] and value["writing_method"]==key

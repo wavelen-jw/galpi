@@ -236,7 +236,7 @@ def test_covered_subrange_uses_only_accepted_refs(browsers, site):
 
 
 def test_solar_followup_scope_and_single_pass(browsers, site):
-    from galpi.writing.profiles import EDIT_SCOPE, POLICY_FORMAT, REVISION
+    from galpi.writing.profiles import EDIT_SCOPE, POLICY_LAYOUT, REVISION
 
     c = browsers()
     register(c)
@@ -258,5 +258,5 @@ def test_solar_followup_scope_and_single_pass(browsers, site):
     assert EDIT_SCOPE not in menus[0]["description"] and EDIT_SCOPE in menus[1]["description"]
     assert "scope" in menus[1]["parameters"]["required"]
     assert result(p,"rev")["guidance"] == REVISION
-    assert len(p.inputs) == 3 and POLICY_FORMAT not in str(p.inputs)
+    assert len(p.inputs) == 3 and POLICY_LAYOUT not in str(p.inputs)
     assert "현장 운영" in str(p.inputs[-1])

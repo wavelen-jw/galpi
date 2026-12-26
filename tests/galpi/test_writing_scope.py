@@ -102,7 +102,7 @@ def test_full_document_can_switch_method(luna):
     luna.model.replies = [action("writing_method", "r", method="policy-report", scope="document"), "기획보고서"]
     tid = send(luna, luna.chat, "보고서 작성", writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
-    assert writing.POLICY_FORMAT in luna.model.inputs[-1][-1]["content"][0]["text"]
+    assert writing.POLICY_LAYOUT in result(luna.model, "r")["guidance"]
     luna.model.replies = [action("writing_method", "p", method="press-release", scope="document"), "보도자료"]
     send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
     assert writing.REPORT not in result(luna.model, "p")["guidance"]

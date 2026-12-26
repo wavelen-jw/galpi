@@ -56,7 +56,7 @@ POLICY_CONTENT = (
 )
 
 POLICY_LAYOUT = (
-    "공공보고서 GFM만 출력한다. 사용자가 지정하지 않은 부분에만 다음 기본값을 적용한다. "
+    "기획보고서는 GFM으로 작성한다. 사용자가 지정하지 않은 부분에만 다음 기본값을 적용한다. "
     "## 문서 제목, ### 장 제목(번호 미지정 시 생략). 짧은 장은 바로 ○로 쓰고 복합 과제만 □ **대제목**으로 묶는다.\n"
     "첫 장부터 모든 본문은 ‘○ **(소제목)** 내용’(괄호 유지). 조사를 살려 원인과 결과나 조치와 목적을 잇는다. "
     + _REPORT_ENDINGS + " "
@@ -64,35 +64,6 @@ POLICY_LAYOUT = (
     "○와 -는 각각 연속 최대 3개, ※는 연속 최대 2개. 빈 줄은 연속을 끊지 않는다. "
     "문단 사이 빈 줄, 끝 마침표 생략, 주요 수치는 **굵게**. 표는 GFM으로 해당 장에 둔다."
 )
-
-POLICY_GROUPING = (
-    REQUESTED_FORMAT + EDIT_BASIS +
-    "초안의 장 제목·순서·논리와 미정 사항을 지킨다. 인용은 뒷받침하는 문장·표 행과 함께 옮기고 번호를 추가·변경·삭제하지 않는다. "
-    "항목 수를 지정하지 않았을 때만 중복 항목을 합친다. "
-    "논점 하나에 ○ 하나를 기본으로 관련 조치와 사례를 함께 쓴다. 일정은 실행계획이나 사용자가 지정한 장에 한 번만 쓴다. "
-    "수치·핵심 대안·예외 대응·판단 조건을 살리고 금지·의무·검토의 뜻은 바꾸지 않는다."
-)
-
-POLICY_FORMAT = POLICY_GROUPING + "\n" + POLICY_LAYOUT
-
-
-def policy_format(draft: str) -> str:
-    """Describe an unambiguous heading level without copying draft text into instructions."""
-    lines = draft.strip().splitlines()
-    if not lines or any(line.lstrip().startswith(("```", "~~~")) for line in lines):
-        return POLICY_FORMAT
-    if not lines[0].startswith(("# ", "## ")):
-        return POLICY_FORMAT
-    headers = [line.partition(" ") for line in lines if line.startswith(("# ", "## ", "### "))]
-    if any(not text.strip(" #") for _, _, text in headers):
-        return POLICY_FORMAT
-    levels = [level for level, _, _ in headers]
-    title = levels[0]
-    chapter = title + "#"
-    if levels.count(title) != 1 or min(levels, key=len) != title or levels.count(chapter) < 2:
-        return POLICY_FORMAT
-    return f"요청한 목차와 일치하면 초안의 {chapter} 제목 {levels.count(chapter)}개를 각각 ### 장 제목으로 옮긴다.\n" + POLICY_FORMAT
-
 
 SHORTEN = "줄일 때는 대상·방법·조건을 남기고 중복 표현과 군더더기를 덜어 원문보다 짧게 쓴다."
 

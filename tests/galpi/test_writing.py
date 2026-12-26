@@ -28,7 +28,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 15, "event-plan": 7}.get(item["key"], 5)
+        assert item["version"] == receipt["version"] == {"policy-report": 16, "event-plan": 7}.get(item["key"], 5)
         assert item["shared"] in guide and "꼬리표" in item["shared"]
         assert (REPORT in guide) == (item["key"] == "event-plan")
         assert ("○와 -만" in item["principles"]) == (item["key"] == "event-plan")
@@ -81,11 +81,11 @@ def test_catalog_only_by_explicit_selection(api):
             assert r.status_code == 422
             continue
         send(api, api.chat, "자료로 작성해 줘", onedit=compose(**pair))
-        start = -2 if item["key"] == "policy-report" else -1
+        start = -1
         content = api.model.inputs[start][-1]["content"]
         assert content[-1]["text"] == "자료로 작성해 줘"
         expected_report = item.get("style", "public-report") == "public-report"
-        assert (REPORT in content[-2]["text"]) == (expected_report and start == -1)
+        assert (REPORT in content[-2]["text"]) == (expected_report and item["key"] != "policy-report")
         visible = "\n".join(part["text"] for turn in api.model.inputs[start] if turn.get("role") == "user"
                             for part in turn["content"] if part["type"] == "input_text")
         for method in items:
@@ -102,7 +102,8 @@ def test_catalog_only_by_explicit_selection(api):
     send(api, api.chat, "안녕")
     assert writing.GUIDE not in str(api.model.inputs[-1])
     assert REPORT not in str(api.model.inputs[-1])
-    assert len(api.model.inputs) == len(items)+1
+    # One request per authoring skill plus the chat. Compilation was rejected before generation.
+    assert len(api.model.inputs) == 1 + sum(m.get("operation") != "compile-hwpx" for m in items)
 
 
 def test_unreviewed_guide_never_becomes_trusted(api, monkeypatch, tmp_path):

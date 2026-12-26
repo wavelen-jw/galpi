@@ -73,11 +73,10 @@ def test_current_turn_in_signed_in_chat(browsers, site, q, manual, auto):
     tid = None
     for retry in (False, True):
         start = len(luna.inputs)
-        luna.replies = ([action('writing_method','f',method='policy-report',scope='document'),
-                         '## 초안\n\n□ 계획'] if auto else []) + ['## 보고\n\n□ 검토']
+        luna.replies = ([action('writing_method','f',method='policy-report',scope='document')] if auto else []) + ['## 보고\n\n□ 검토']
         tid = say(pc,path,'luna',q,writing_mode='auto' if auto else 'off',
                   **({'retry_of':tid} if retry else {'current_only':manual,'onedit':{'mode':'working'}}))
-        assert len(luna.inputs) - start == (3 if auto else 1)
+        assert len(luna.inputs) - start == (2 if auto else 1)
         for packet in luna.inputs[start:]:
             assert not any(v in dump(packet) for v in ('orchard','3819','paired tables','old12345'))
         turn = pc.get(path).json()['turns'][-1]

@@ -57,7 +57,7 @@ class Lookup:
             # A missing library must not take ordinary chat or evidence lookup down.
             self.failed = True
             return None
-        self.reserve = 1024 + max(limits(dump(builtin(m, "auto", single_pass=True)[0])) for m in self.methods.values())
+        self.reserve = 1024 + max(limits(dump(builtin(m, "auto")[0])) for m in self.methods.values())
         props = {"method": {"type": "string", "enum": list(self.methods)}}
         if self.scoped:
             description = ("작성할 문서의 작성법을 본문 작성 전에 선택합니다. 기획보고서를 새로 쓰거나 전체를 보강·재구성할 때는 policy-report의 document를 이용합니다. "
@@ -126,8 +126,7 @@ class Lookup:
             return {"error": "writing_method_unavailable"}
         if current != self.methods[key]:
             return {"error": "writing_method_changed"}
-        guide, proof = builtin(current, "auto", single_pass=scope in ("revision", "multiple")
-                               or bool(self.target and scope != "document"))
+        guide, proof = builtin(current, "auto")
         if scope is not None:
             proof["delivery"] = scope
         if scope == "revision":

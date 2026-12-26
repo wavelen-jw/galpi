@@ -148,7 +148,7 @@ function SkillDescription({item}:{item:Method}){
     <h3>{item.title}</h3>
     <p>{summary[item.key]?.purpose??item.description}</p>
     <div className="writing-need"><b>준비하면 좋은 자료</b>{item.inputs}</div>
-    {item.operation==="draft-format"&&<p className="stage-note">신규 작성과 전체 보강은 같은 모델이 초안 작성 후 구성과 서식을 정리합니다. 일부만 고칠 때는 나머지 문구와 서식을 유지합니다.</p>}
+    {item.key==="policy-report"&&<p className="stage-note">처음부터 내용과 서식을 함께 작성합니다. 일부만 고칠 때는 나머지 문구와 서식을 유지합니다.</p>}
     {item.method.split("\n").map((line,i)=>line.startsWith("## ") ? <h4 key={i}>{line.slice(3)}</h4> :
       line && <p key={i} className={line.startsWith("- ")?"writing-step":undefined}>{line.replace(/^- /,"")}</p>)}
     <details className="writing-detail">

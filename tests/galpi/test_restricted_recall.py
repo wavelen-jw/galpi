@@ -1,4 +1,4 @@
-"""Signed-in, synthetic chats. Check model inputs, including tool and formatting calls."""
+"""Signed-in, synthetic chats. Check model inputs, including tool calls."""
 import pytest
 
 from galpi import search_web
@@ -48,15 +48,13 @@ def library(browsers, site, monkeypatch):
     return client, path, model, files, other, old
 
 
-def assert_restricted(packets, menus, *, formatting=False):
-    assert len(packets) == len(menus) > int(formatting)
+def assert_restricted(packets, menus):
+    assert len(packets) == len(menus) > 0
     for i, (packet, menu) in enumerate(zip(packets, menus)):
         body = dump(packet)
         assert not [s for s in EXCLUDED if s in body], i
         assert not set(menu) & {"web_search", "search_web", "personal_memory"}, i
-        # The optional final pass gets the fixed draft, not another copy of the files.
-        if not formatting or i < len(packets) - 1:
-            assert not [s for s in REQUIRED if s not in body], i
+        assert not [s for s in REQUIRED if s not in body], i
 
 
 @pytest.mark.parametrize("question", [FILES, FILES_AND_CORRECTION], ids=["files", "files-and-correction"])
@@ -69,12 +67,10 @@ def test_previous_attachments_without_account_recall(library, question, mode):
     params = {"writing_mode": mode} if mode != "direct" else {"onedit": selected()}
     if mode == "auto":
         model.replies.insert(0, action("writing_method", "w", method="policy-report", scope="document"))
-    if mode != "off":
-        model.replies.append("## 도서관 개관\n\n○ 행사 일정")
     say(client, path, "solar", question, **params)
-    assert len(menus) == {"off": 1, "auto": 3, "direct": 2}[mode]
+    assert len(menus) == {"off": 1, "auto": 2, "direct": 1}[mode]
     assert ("writing_method" in menus[0]) == (mode == "auto")
-    assert_restricted(model.inputs[start:], menus, formatting=mode != "off")
+    assert_restricted(model.inputs[start:], menus)
     sources = {ref["source"] for ref in client.get(path).json()["turns"][-1]["refs"]}
     assert set(files) <= sources and not {old, other} & sources
 
