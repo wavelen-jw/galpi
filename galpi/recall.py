@@ -446,12 +446,18 @@ def _files(ev, db, words, rows, selected, files, ranks, hits, named):
     keys = [k for k in dict.fromkeys(primary + older) if k not in ev.store.files]
     editions, parallel = _comparison_samples(db,words,keys[:4],files,finals,latest)
     samples = editions | parallel
+    original = getattr(getattr(ev.store, "references", None), "original_file", None)
     for key in keys:
         f = files[key]
         rows_for_file = [hit[-1] for hit in sorted(hits[key], key=lambda h: (-h[0], -h[1]))]
         if not rows_for_file and words:
             rows_for_file = ranked(db, ev.owner, " ".join(words), source=key, limit=2,
                                    dense=False, include_structure=True)
+        if original and key == original[0]:
+            # Only within the already selected edition. Repeated title rows
+            # should not displace a passage matching the requested field.
+            fields = tuple(w for w in words if w != original[1])
+            rows_for_file.sort(key=lambda b: -_score(fields, b["body"]))
         if key in samples:
             changed = excerpt(db,key,samples[key],1,model_view=True)
             rows_for_file = changed + [r for r in rows_for_file if r["n"]!=samples[key]]

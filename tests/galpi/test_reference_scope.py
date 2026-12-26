@@ -1,4 +1,10 @@
 """Independent chats, deliberate recall and model switches on a single account."""
+import json
+from types import SimpleNamespace
+from urllib.parse import quote
+
+import pytest
+
 from tests.galpi.test_account_continuity import say, upload
 from tests.galpi.test_accounts import browsers, register
 from tests.galpi.test_application import action, result
@@ -119,3 +125,108 @@ def test_named_style_requires_its_document_title():
     rule = "제목이 ‘행사 준비표’인 문서에만 적용해. 번호를 제목보다 먼저 적어 줘."
     assert not same_subject(rule, "제목과 번호를 먼저 보여줘")
     assert same_subject(rule, "행사 준비표 제목과 번호를 정리해 줘")
+
+
+@pytest.mark.parametrize("model", ["solar", "luna"])
+def test_original_after_correction_is_exact_and_not_a_library_grant(browsers, site, model):
+    c = browsers()
+    register(c)
+    name = "강좌_참여일정표.txt"
+    line = "신청 일시: 9월 7일 10시"
+    active = upload(c, SOLAR, "참여일정표\n강좌 참여일정표\n담당\n이음팀\n" + line, quote(name))
+    other = upload(c, SOLAR, "다른 행사 18일", "other.txt")
+    sibling = say(c, _thread(c, SOLAR), "solar", "다른 대화의 독립 요청")
+    thread = _thread(c, SOLAR)
+    model_api = site.models[model == "solar"]
+    solar = site.models[1]
+    solar.replies = [action("read", "lookup", source=active, start=5, count=1), "자료 확인"]
+    say(c, thread, "solar", name + " 파일에서 신청 일시를 확인해 줘")
+    assert line in str(result(solar, "lookup"))
+    change = "원본 파일은 두고 현재 일시만 10일로 정정해."
+    turn = say(c, thread, "solar", change)
+    newer = upload(c, SOLAR, "다른 판본 23일", quote(name))
+    model_api.replies = [action("read", "original", source=active, start=5, count=1),
+                         action("read", "newer", source=newer, start=1, count=1),
+                         action("read", "other", source=other, start=1, count=1),
+                         action("read", "sibling", source=sibling, start=1, count=1), "결과"]
+    start = len(model_api.inputs)
+    reply = say(c, thread, model, "원본 참여일정표에 적힌 일시와 지금 일시를 구분해 줘.")
+    first = str(model_api.inputs[start])
+    assert change in first and turn in first and line in first and active in first
+    assert line in str(result(model_api, "original"))
+    for call in ("other", "newer", "sibling"):
+        assert "error" in result(model_api, call)
+    refs = c.get(thread).json()["turns"][-1]["refs"]
+    n = next(i for i, r in enumerate(refs, 1) if r["source"] == active and r["location"] == "line 5")
+    url = f"{SOLAR}/turns/{reply}/references/{n}"
+    reference = c.get(url).json()
+    assert reference["version"] == 1 and reference["excerpt"] == line
+    c.put(f"{SOLAR}/files/{active}/permission", json={"enabled": False}).raise_for_status()
+    assert c.get(url).status_code == 404
+    model_api.replies = [action("read", "denied", source=active, start=5, count=1), "사용 불가"]
+    say(c, thread, model, "원본 참여일정표에 적힌 일시를 알려 줘.")
+    assert "error" in result(model_api, "denied")
+
+
+def test_file_followup_requires_unambiguous_authorized_continuity():
+    from galpi.reference_scope import references
+
+    first = dict(access="shared", id="T1", parent=None, question="A_선정결과표.txt에서 업체를 알려줘",
+                 answer="다음과 같습니다 [S1].", attachments="[]", receipts="[]",
+                 refs=json.dumps([dict(source="D1", location="line 1", title="A_선정결과표.txt")]))
+    correction = dict(first, id="T2", parent="T1", question="반영 업체만 정정했어.", answer="확인했습니다.")
+    params = dict(text="원본 선정결과표에 기재된 업체는?", parent="T2", files=[])
+
+    def links(rows=(first, correction), **overrides):
+        scope = references(SimpleNamespace(**(params | overrides)), "", rows)
+        assert not scope.history and not scope.documents
+        return scope.linked
+
+    assert links() == {"D1"}
+    assert not links(text="원본 선정결과표는 제외하고 설명해 줘")
+    assert not links(text="현재 업체는 어디야?")
+    assert not links(text="원본 정산내역서에서 보낸 값은?")
+    assert not links(files=["D4"])
+    assert not links(target="T1")
+    assert not links(parent="T9")
+    assert not links((dict(first, access="question"), correction))
+    assert not links((dict(first, answer="인용 없음"), correction))
+    assert not links((first, dict(correction, question="오늘 별자리 알려 줘")))
+    assert not links((first, dict(correction, parent="T9")))
+    assert not links((first, dict(correction, attachments='["D3"]')))
+    both = dict(first, answer="확인 [S1, S2]", refs=json.dumps(
+        json.loads(first["refs"]) + [dict(source="D2", location="line 1", title="A_선정결과표.txt")]))
+    assert not links((both, correction))
+    assert not links((dict(first, question="BA_선정결과표.txt를 봐 줘"), correction))
+    assert not links((dict(first, attachments='["D1"]'), correction))
+    assert not links((first, dict(correction, question="B_선정결과표.txt 기준으로 변경")))
+    assert not links((first, dict(correction, question="이번 대화만 고려해서 변경")))
+    assert not links((first, dict(correction, question="기존 파일은 사용하지 마. 업체명만 정정.")))
+    assert not links((first, dict(correction, question="다른 사업 정정")))
+    assert not links((first, dict(correction, receipts='[{"currentOnly":true}]')))
+    assert not links((first, dict(correction, receipts='[{"documentMode":"edit"}]')))
+    assert not links((dict(first, refs=None), correction))
+    assert not links((dict(first, receipts="[", refs=[]), correction))
+    assert not links((dict(first, refs=[None, {}], receipts=[None]), correction))
+    assert links((dict(first, refs=json.loads(first["refs"]), receipts=[]), correction)) == {"D1"}
+    assert not links(text="원본 선정결과표와 원본 채점결과표 대조")
+    # An unparseable assistant citation never grants access. Only a delivered
+    # context reference plus the user's exact filename can anchor such a turn.
+    bad = dict(first, answer="확인 [S1, 3행]")
+    assert not links((bad, correction))
+    assert links((dict(bad, receipts='[{"contextReferences":[1]}]'), correction)) == {"D1"}
+    assert not links((dict(bad, receipts='[{"contextReferences":[1]}]', question="표에서 확인"), correction))
+
+
+def test_repeated_filename_prioritizes_the_field_inside_its_edition(browsers, site):
+    c = browsers()
+    register(c)
+    name = "강좌_참여일정표.txt"
+    line = "신청 일시: 9월 7일 10시"
+    doc = upload(c, SOLAR, "참여일정표\n참여일정표\n" + line + "\n비고" * 8, quote(name))
+    thread = _thread(c, SOLAR)
+    say(c, thread, "solar", name + " 파일에서 신청 일시를 확인해 줘")
+    say(c, thread, "solar", "현재 일시만 10일로 정정해.")
+    say(c, thread, "luna", name + " 원본 참여일정표에 적힌 일시와 지금 일시를 구분해 줘.")
+    first = str(site.models[0].inputs[-1])
+    assert line in first and doc in first

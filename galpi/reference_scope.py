@@ -1,5 +1,6 @@
 """Per-message boundaries for optional account recall, never new access grants."""
 from dataclasses import dataclass
+import json
 import re
 
 # Only references to an external source extend a conversation. Words like
@@ -32,6 +33,7 @@ class References:
     drafts: bool
     fresh: bool = False
     linked: frozenset[str] = frozenset()
+    original_file: tuple[str, str] | None = None
 
 
 _BODY = re.compile(r"\n\s*(?=#{1,6} |[□○] |\[(?:원문|참고자료|본문)(?:\]|\s*·)|\x60{3})")
@@ -70,6 +72,69 @@ def self_contained(store, params, items):
                for r in rows)
 
 
+def _records(row, key):
+    data = row.get(key)
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            return None
+    if isinstance(data, list) and all(isinstance(item, dict) for item in data):
+        return data
+    return None
+
+
+def _original_file(rows, q, named_only):
+    """A named source on this branch, optionally followed by one correction."""
+    from .core.context import _cited_numbers
+    from .recall import terms
+
+    labels = re.findall(r"(?<!\w)원(?:본|문)\s+([^\W_]+)", q)
+    if len(labels) != 1 or re.search(r"제외|금지|말고|말아|마세요|지\s*(?:마|말|않)|없이|배제|다른|아니|\bS\d+", q):
+        return None
+    words = terms(labels[0])
+    if not words or len(words[0]) < 3:
+        return None
+    label = words[0]
+    prior = rows[-1]
+    # Do not jump over a hidden turn, a new source or a scope change. A
+    # request not to *edit* the original is distinct from refusing its use.
+    change = prior.get("question") or ""
+    if re.search(r"정정|수정|변경|바꿔", change):
+        records = _records(prior, "receipts")
+        if (records is None or any(r.get("currentOnly") or r.get("documentMode") or r.get("documentOrigins")
+                                   for r in records)
+                or len(rows) < 2 or not prior.get("parent") or prior["parent"] != rows[-2].get("id")
+                or prior.get("attachments") not in ("[]", []) or _WORK.search(change) or _EXCLUDE.search(change)
+                or re.search(r"다른\s*(?:업무|사업|파일|문서|대화|자료)|대신|제외|배제|금지|"
+                             r"(?:사용|조회|열람|참조|참고|읽|보|검색|활용)(?:하)?지\s*(?:말|마|않)", change)):
+            return None
+        prior = rows[-2]
+    if prior.get("access") not in ("raw", "shared") or prior.get("attachments") not in ("[]", []):
+        return None
+    refs, receipts = _records(prior, "refs"), _records(prior, "receipts")
+    if refs is None or receipts is None or not isinstance(prior.get("question"), str):
+        return None
+    numbers = _cited_numbers(prior.get("answer") or "", len(refs))
+    if receipts:
+        sent = receipts[-1].get("contextReferences")
+        if isinstance(sent, list):
+            numbers.update(n for n in sent if type(n) is int)
+    matches = set()
+    for n, ref in enumerate(refs, 1):
+        if n not in numbers:
+            continue
+        sid, title = ref.get("source"), ref.get("title")
+        if (isinstance(sid, str) and sid.startswith("D") and isinstance(title, str) and title
+                and (not named_only or title in q)
+                and label in re.findall(r"[^\W_]+", title.rsplit(".", 1)[0].casefold())
+                and re.search(r"(?<!\w)" + re.escape(title), prior.get("question") or "")):
+            matches.add(sid)
+    if len(matches) == 1:
+        # Not a grant. ThreadView rechecks approval, destination and workspace.
+        return next(iter(matches)), label
+
+
 def references(params, workspace, rows):
     from .recall import previous_sources
     q = params.text.strip()
@@ -84,8 +149,15 @@ def references(params, workspace, rows):
     history = past or resume or (not params.parent and not params.files and bool(_LOOKUP.search(q)))
     documents = history or bool(_WORK.search(q)) or bool(workspace and not params.parent)
     linked: set[str] = set()
+    original = None
     if rows and not history and not params.files:
         last = rows[-1]
         if last["access"] in ("raw", "shared"):
             linked = previous_sources(last, q)
-    return References(documents, history, past and bool(_ORIGINAL.search(q)), linked=frozenset(linked))
+            if (not linked and not pasted and not getattr(params, "target", None)
+                    and not getattr(params, "onedit", None) and params.parent and params.parent == last.get("id")):
+                original = _original_file(rows, q, named_only=documents)
+                if original and not documents:
+                    linked.add(original[0])
+    return References(documents, history, past and bool(_ORIGINAL.search(q)),
+                      linked=frozenset(linked), original_file=original)
