@@ -373,6 +373,12 @@ _ROLES = {
 }
 
 
+def keywords(query):
+    # A pasted document often precedes the actual task. Keep both ends bounded.
+    tail = " ".join(query[-700:].split()[-12:])
+    return tuple(dict.fromkeys((*terms(query), *terms(tail))))
+
+
 def _excerpt(db, asset, words, room):
     # Match only inside the selected skill's visible editions. Template headings
     # have a fixed order. Examples can model style even without a topic match.
@@ -383,7 +389,7 @@ def _excerpt(db, asset, words, room):
     rows = db.execute("""WITH passages AS (
         SELECT n,body FROM blocks WHERE source=? UNION ALL
         SELECT n,body FROM galpi_skill_passages WHERE material=?)
-        SELECT n,body,(SELECT count(*) FROM json_each(?) WHERE instr(lower(body),value)>0) AS hits
+        SELECT n,body,(SELECT count(*) FROM json_each(?) WHERE instr(replace(lower(body),' ',''),value)>0) AS hits
         FROM passages ORDER BY hits DESC,n LIMIT 6""",
         (asset["source"], asset["material"], dump(query))).fetchall()
     pieces = []
@@ -392,8 +398,12 @@ def _excerpt(db, asset, words, room):
             continue
         if not hits and role == "example" and pieces:
             break
-        folded = body.casefold()
+        # Rank without spaces, then slice the original, preserving the text.
+        folded = body.casefold().replace(" ", "")
         anchor = min((pos for w in query if (pos := folded.find(w)) >= 0), default=0)
+        if anchor and " " in body:
+            offsets = [i for i, char in enumerate(body) if char != " " for _ in char.casefold()]
+            anchor = offsets[anchor]
         start = max(0, anchor - 64)
         pieces.append((n, body[start:start + (120 if role == "template" else 440)]))
         if len(pieces) == 2 and role != "template":
@@ -407,14 +417,14 @@ def _excerpt(db, asset, words, room):
     return head + body if body else ""
 
 
-def bind(db, owner, spec, query, selection):
+def bind(db, owner, spec, query, selection, *, original=""):
     # Keep the ACL decision, revision, prompt and all attachment reads together.
     if not db.in_transaction:
         db.execute("BEGIN")
     item = check(db, owner, spec, selection)
     guide = _base(_content(db, item)["prompt"])
     assets = _assets(db, item)
-    words = terms(query)
+    words = tuple(dict.fromkeys((*keywords(query), *keywords(original))))
     for i, asset in enumerate(assets):
         room = (GUIDE_LIMIT - limits(dump(guide))) // (len(assets) - i)
         guide += _excerpt(db, asset, words, room)

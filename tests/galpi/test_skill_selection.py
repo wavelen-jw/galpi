@@ -142,3 +142,60 @@ def test_draft_review_is_explicit_and_scope_limited(api, kind):
     assert saved["audience"] == "private" and saved["attachments"] == []
     assert all(x not in dump(saved) for x in (f, tid, "검토 전", "CURRENT_THREAD"))
     post(api, "writing-save", turn=tid, markdown="확인한 지침만").raise_for_status()
+
+
+def test_end_of_pasted_text_and_compound_spacing(api):
+    source = doc(api, "guide.txt", "중간 자료 " * 92 + "주민 강좌는 달빛홀에서 열립니다.")
+    skill = post(api, "personal-save", title="신청인 회신", description="주민 강좌 관련 문의",
+                 prompt="장소를 먼저 알립니다.", attachments=[dict(source=source, role="knowledge")]).json()
+    key = skill["key"]
+    menus = capture(api.model)
+    api.model.replies = [action("writing_method", "guide", method=key), "달빛홀입니다."]
+    records = "\n".join(f"{i} 항목 점검" for i in range(130))
+    send(api, api.chat, records + "\n주민강좌 장소를 묻는 분께 답장을 써 줘.", writing_mode="auto")
+    assert key in dump(menus[0]) and "달빛홀" not in dump(api.model.inputs[0])
+    assert "주민 강좌는 달빛홀" in result(api.model, "guide")["guidance"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_original_passage_survives_edit_without_lookup_and_is_rechecked(browsers, site, explicit):
+    author, reader = browsers(), browsers()
+    register(author)
+    register(reader, SECOND)
+    source = upload(author, "one.txt", "나래길 대여소의 분실물은 북쪽 보관함으로 보냅니다.")
+    skill = act(author, "save", title="장비 대여", prompt="두 줄로 씁니다.", audience="all",
+                attachments=[dict(source=source, role="knowledge", share=True)]).json()
+    key = skill["key"]
+    act(reader, "add", **pin(skill), added=True).raise_for_status()
+    path = _thread(reader)
+    luna, solar = site.models
+    menus = capture(solar)
+    luna.replies = [action("writing_method", "pick", method=key, scope="document"), "수량 3대\n시간 11시"]
+    first = say(reader, path, "luna", "나래길 장비 대여 공지", writing_mode="auto")
+    solar.replies = ["수량 2대\n시간 11시"]
+    say(reader, path, "solar", "3대만 2대로", writing_mode="auto", **({"target": first} if explicit else {}))
+    receipt = reader.get(path).json()["turns"][-1]["receipts"][-1]
+    assert receipt["writingSource"] == first and "writingSkill" not in receipt
+    assert "북쪽 보관함" not in dump(solar.inputs)
+    luna.replies = [action("writing_method", "again", method=key, scope="revision"), "수량 2대\n시간 11시\n북쪽 보관함"]
+    say(reader, path, "luna", "기존 자료에서 빠뜨린 안내도 덧붙여 줘.", writing_mode="auto")
+    assert "북쪽 보관함" in result(luna, "again")["guidance"]
+    assert reader.get(path).json()["turns"][-1]["receipts"][-1]["writingSource"] == first
+    # The receipt is only a pointer. Even if the source turn remains visible,
+    # the removed shared skill is no longer available to the next model.
+    act(reader, "add", **pin(skill), added=False).raise_for_status()
+    say(reader, path, "solar", "첫 줄만 고쳐 줘.", writing_mode="auto")
+    assert key not in dump(menus[-1]) and "두 줄로 씁니다." not in dump(solar.inputs[-1])
+    assert "writingSource" not in reader.get(path).json()["turns"][-1]["receipts"][-1]
+
+
+def test_common_signoff_does_not_carry_an_unrelated_skill(api):
+    menus = capture(api.model)
+    item = post(api, "personal-save", title="경로 문의", prompt="길을 알립니다.").json()
+    api.model.replies = [action("writing_method", "pick", method=item["key"]),
+                         "주차장은 동쪽입니다.\n감사합니다.", "주말에는 쉽니다.\n감사합니다."]
+    send(api, api.chat, "경로 문의", writing_mode="auto")
+    send(api, api.chat, "휴일 운영 여부를 안내해 줘", writing_mode="auto")
+    assert "writingSource" not in last(api)["receipts"][-1]
+    send(api, api.chat, "첫 줄만 다듬어 줘", writing_mode="auto")
+    assert item["key"] not in dump(menus[-1])
