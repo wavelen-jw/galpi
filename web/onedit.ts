@@ -1,4 +1,5 @@
 import {traceId,measureOps,diagnostics} from "./operations";
+import {fetchDraft} from "./draftRetry";
 import {answerView,documentBody} from "./citations";
 import { explain, friendly } from "./editorErrors";
 export { explain };
@@ -229,6 +230,7 @@ export class Editor {
   private unusedExport?: ExportRef;
   private writer?: Awaited<ReturnType<typeof watchWorkingCopy>>;
   private written?: Binding;
+  private draftConfirmedAt = "";
   private paused = false;
   needsSave = false;
   edited = false;
@@ -245,15 +247,17 @@ export class Editor {
   get canBackUp() { return !!this.writer && !this.writer.stopped; }
   private async putDraft(draft:DraftWrite,signal:AbortSignal) {
     const {bytes, ...claims}=draft;
-    const response=await fetch(this.auth.apiRoot+"/onedit/checkpoint",{
+    const response=await fetchDraft(this.auth.apiRoot+"/onedit/checkpoint",{
       method:"POST", body:bytes, cache:"no-store", redirect:"error", signal,
       headers:{ ...this.auth.headers, "Content-Type":"application/octet-stream",
         "X-Onedit-Export":JSON.stringify({sessionId:this.session.sessionId,...claims}) },
-    });
+    },()=>!this.closed&&!this.paused);
     if (response.status===409) {
       const detail=(await response.json().catch(()=>null))?.detail;
+      if(detail==="editor_changed")throw new DraftError("REVISION_REJECTED");
       if(detail==="editor_live_conflict")this.draftIssue=friendly.editor_live_conflict;
-      throw new DraftError("DRAFT_CONFLICT");
+      if(detail==="editor_draft_conflict"||detail==="editor_live_conflict")
+        throw new DraftError("DRAFT_CONFLICT");
     }
     return (await checkResponse(response)).json();
   }
@@ -268,19 +272,30 @@ export class Editor {
     try {
       this.paused=false;
       const binding=(await this.sync()).binding;
-      const head=await this.call<{slot:string;version:string|null}>("checkpoint-start",{binding});
-      if (this.closed) return;
+      const response=await fetchDraft(this.auth.apiRoot+"/onedit/checkpoint-start",{
+        method:"POST", cache:"no-store", redirect:"error",
+        headers:{...this.auth.headers,"Content-Type":"application/json"},
+        body:JSON.stringify({sessionId:this.session.sessionId,binding}),
+      },()=>!this.closed&&!this.paused);
+      const head:{slot:string;version:string|null}=await (await checkResponse(response)).json();
+      if (this.closed || this.paused) return;
       const writer=await watchWorkingCopy(this.client,{...head,binding,emptyAt:this.emptyAt,
         put:(data,signal)=>this.putDraft(data,signal),
         notify:notice=>{
           if (this.closed || this.paused) return;
-          if (notice.kind==="stored") { this.written=notice.result.binding; this.draftIssue=""; }
-          else if (notice.kind==="stopped" && !["STOPPED","WORKING_COPY_CHANGED","BASE_VERSION_CHANGED"].includes(notice.code))
-            this.draftIssue=notice.code==="DRAFT_CONFLICT" ? this.draftIssue||friendly.DRAFT_CONFLICT : "임시 저장이 중지되었습니다. 문서를 저장하거나 다운로드하세요.";
+          if (notice.kind==="stored") {
+            this.written=notice.result.binding;
+            this.draftConfirmedAt=new Date().toLocaleTimeString("ko-KR",{hour12:false});
+            this.draftIssue="";
+          } else if (notice.kind==="stopped" && !["STOPPED","WORKING_COPY_CHANGED","BASE_VERSION_CHANGED"].includes(notice.code)) {
+            const last=this.draftConfirmedAt ? "마지막 임시 저장 확인 "+this.draftConfirmedAt+" · " : "";
+            this.draftIssue=last+(notice.code==="DRAFT_CONFLICT" ? this.draftIssue||friendly.DRAFT_CONFLICT :
+              "임시 저장 중지 · 최신 입력의 저장을 확인하지 못했습니다. 문서를 저장하거나 다운로드하세요.");
+          }
           this.changed();
         },
       });
-      if (this.closed) { await writer.stop(); return; }
+      if (this.closed || this.paused) { await writer.stop(); return; }
       this.writer=writer;
       this.draftIssue="";
     } catch (error) {
@@ -1307,6 +1322,7 @@ export class Editor {
         throw Error("STALE_DOCUMENT");
       await this.pause();
       this.written=undefined;
+      this.draftConfirmedAt="";
       this.edited=false;
       this.needsSave=item.kind==="open" && !!item.plan.recovered;
       if(this.needsSave) this.written=newest.binding;
@@ -1506,6 +1522,7 @@ export class Editor {
       this.sourceHash = saved.sha256;
       this.needsSave=false;
       this.written=undefined;
+      this.draftConfirmedAt="";
       this.templateCopy = false;
       this.name = saved.name;
       this.versionBase = !!this.session.checkpoints;
