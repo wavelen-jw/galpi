@@ -97,7 +97,14 @@ def trial_remaining(email):
     if (len(allowed) > 2 or email not in allowed or not re.fullmatch(r"[0-9]{10}", deadline)
             or not all(re.fullmatch(r"galpi-qa-[a-f0-9]{14}@example[.]org", item) for item in allowed)):
         return 0
-    remaining = int(deadline) - int(time.time())
+    now = int(time.time())
+    remaining = int(deadline) - now
+    # Longer trials must have a fixed start. A restart cannot extend the window.
+    start = os.getenv("GALPI_TRIAL_FROM")
+    if start is not None:
+        if not re.fullmatch(r"[0-9]{10}", start):
+            return 0
+        return remaining if int(start) <= now < int(deadline) <= int(start) + 7 * 86400 else 0
     return remaining if 0 < remaining <= 86400 else 0
 
 

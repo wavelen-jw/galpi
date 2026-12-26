@@ -297,3 +297,39 @@ def test_trial_login(browsers, monkeypatch):
     assert client.post(BASE+"login",json={"email":EMAIL,"password":passwords[0]}).status_code==403
     monkeypatch.setenv("GALPI_TRIAL_UNTIL","1000000000")
     assert login(1).status_code==403
+
+
+def test_fixed_trial_week(browsers, monkeypatch):
+    import time
+    from galpi.email_login import trial_remaining
+
+    email = "galpi-qa-" + "a" * 14 + "@example.org"
+    member = browsers()
+    password = register(member, email)
+    mail = enable(member)
+    client = browsers()
+    start = int(time.time())
+    end = start + 7 * 86400
+    now = start
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setenv("GALPI_TRIAL_EMAILS", email)
+    monkeypatch.setenv("GALPI_TRIAL_UNTIL", str(end))
+    monkeypatch.delenv("GALPI_TRIAL_FROM", raising=False)
+    assert not trial_remaining(email)
+    for value in ("", "invalid", str(start + 1), str(start - 1)):
+        monkeypatch.setenv("GALPI_TRIAL_FROM", value)
+        assert not trial_remaining(email)
+    monkeypatch.setenv("GALPI_TRIAL_FROM", str(start))
+    assert trial_remaining(email) == 7 * 86400
+    assert not trial_remaining(EMAIL)
+    now = end - 60
+    data = dict(email=email, password=password)
+    login = client.post(BASE + "login", json=data)
+    assert login.status_code == 200
+    assert "max-age=60" in login.headers["set-cookie"].lower()
+    assert client.get(SESSION).json()["workspace"] == member.headers["X-Galpi-Workspace"]
+    now = end
+    assert not trial_remaining(email)
+    assert not client.get(SESSION).json().get("workspace")
+    assert client.post(BASE + "login", json=data).status_code == 403
+    assert not mail.sent
