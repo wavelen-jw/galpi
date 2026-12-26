@@ -1,7 +1,10 @@
 """Public revision principles shared by the answer guides, independent of any provider."""
 
 EDIT_GUIDANCE = (
-    "Edit only the requested parts of the intended draft. Keep its purpose and specified topics. "
-    "To rethink an approach, show who acts differently and to what effect. Adapt the user's chosen "
-    "principle per item. Retain the latest corrections and exclusions when shortening or reformatting."
+    "Write the replacement text for just the requested part. Use the surrounding purpose and principles; "
+    "leave out template instructions. For wording edits retain the means and roles. When the direction is "
+    "too narrow, keep each topic but rethink the means from the overall goal. For each, specify who does "
+    "what differently and how their actions change a decision or result. Apply a chosen principle through "
+    "actions specific to each topic. Preserve agreed scope, corrections and exclusions through shortening "
+    "and reformatting."
 )
