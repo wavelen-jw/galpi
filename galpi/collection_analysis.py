@@ -1,0 +1,262 @@
+"""Read-only collection facts. Never infer a case count from the number of senders."""
+
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+import json
+import re
+
+from .backend.store import dump
+from .collection_validation import sections, grid, entry
+from .collection_messages import clean
+from .teams import original
+
+KST = timezone(timedelta(hours=9))
+UNITS = r"명|건|개소|개|곳|회|시간|분|억원|만원|천원|원|일|대|가구"
+AMOUNT = re.compile(
+    rf"([^0-9.,:+~/%-]{{0,30}}?)\s*([+-]?(?:\d{{1,3}}(?:,\d{{3}})+|\d{{1,18}})(?:\.\d{{1,6}})?)\s*({UNITS})?"
+)
+UNIT = re.compile(rf"[（(]\s*({UNITS})\s*[)）]")
+CASE = re.compile(r"^(?:우수\s*)?(?:사례|과제|사업)\s*(?:명|제목)$")
+PRIVATE = re.compile(
+    r"연락처|전화|휴대폰|담당자|성명|메일|주소|생년|이름|계좌|주민|팩스|기관명|소속|부서명|작성자|일련번호"
+)
+MARKERS = re.compile(r"[（(\[]?\s*(?:필수|선택)(?:\s*입력)?\s*[)）\]]?|[＊*]")
+TOTAL = re.compile(r"^(?:소계|총계|합계|계)$")
+
+
+def field(value):
+    return clean(MARKERS.sub("", value).strip(" :："))
+
+
+def measurement(label, value):
+    """Accept one unambiguous quantity, never dates, identifiers, ranges or percentages."""
+    match = AMOUNT.fullmatch(value)
+    if not match or re.search(r"평균|비율|단가|누계|누적|일자|기한|날짜|코드|번호|목표 대비", label):
+        return
+    prefix, number, unit = match.groups()
+    declared = UNIT.search(label)
+    if declared and unit and unit != declared[1]:
+        return
+    unit = unit or (declared[1] if declared else "")
+    if not unit:
+        if re.search("인원|인원수|인력|참여자 수", label):
+            unit = "명"
+        elif re.search("건수|사례 수|사례수", label):
+            unit = "건"
+    if not unit and Decimal(number.replace(",", "")) != 0:
+        return
+    label = clean(UNIT.sub("", label))
+    prefix = prefix.strip()
+    if prefix and prefix not in label:
+        label = clean(label + " " + prefix)
+    if label and not TOTAL.match(label):
+        return label, number.replace(",", ""), unit
+
+
+def pairs(table):
+    cells = {key: text for key, (_, text, nested) in grid(table).items() if not nested}
+    by_row = defaultdict(dict)
+    for (r, c), v in cells.items():
+        by_row[r][c] = v
+    headers = by_row.get(0, {})
+    # Separate row records from key/value forms. A total row is never a second case.
+    columns = (
+        len(by_row) > 1
+        and len(headers) > 1
+        and all(not entry(value) and not measurement(field(value), value) for value in headers.values())
+        and (
+            any(CASE.fullmatch(field(v)) or UNIT.search(v) for v in headers.values())
+            or all(not v or entry(v) for v in by_row.get(1, {}).values())
+            or any(re.search(r"인원|사례명|절감|건수|금액|수량", v) for v in list(headers.values())[1:])
+        )
+    )
+    for r, row in sorted(by_row.items()):
+        if columns:
+            if r and not TOTAL.fullmatch(row.get(0, "").replace(" ", "")):
+                for c, v in row.items():
+                    yield headers.get(c, ""), v
+        else:
+            for c, v in row.items():
+                if c % 2 and c - 1 in row:
+                    yield row[c - 1], v
+
+
+def fields(raw):
+    for i, (paragraphs, tables) in enumerate(sections(raw)):
+        for j, para in enumerate(paragraphs):
+            line = re.split(r"[:：]", para, 1)
+            if len(line) == 2:
+                yield (i, -1, j), (line[0], line[1].strip())
+            elif len(para) > 12 and not tables:
+                yield (i, -1, j), ("제출 내용", para)
+        for j, table in enumerate(tables):
+            for k, pair in enumerate(pairs(table)):
+                yield (i, j, k), pair
+
+
+def analyze(raw, template=None):
+    amounts, entries = [], []
+    case_count = 0
+
+    def add(name, value):
+        nonlocal case_count
+        name = field(name)
+        if (
+            not name
+            or PRIVATE.search(name)
+            or entry(value)
+            or "@" in value
+            or re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I)
+        ):
+            return
+        if CASE.fullmatch(name):
+            case_count += 1
+        number = measurement(name, value)
+        if number:
+            amounts.append(number)
+        elif len(entries) < 12 and not re.search(r"\d{2,3}[- ]\d{3,4}[- ]\d{4}", value):
+            entries.append([name[:60], value[:240]])
+
+    for position, pair in fields(raw):
+        # Preprinted quantities and instructions are not fresh responses.
+        if template and template.get(position) == pair:
+            continue
+        add(*pair)
+    return dict(amounts=amounts, entries=entries, cases=case_count)
+
+
+def collect(store, job, items):
+    """Reuse facts only for the same target and immutable edition in this job."""
+    with store.db() as db:
+        source = db.execute(
+            "SELECT s.hash FROM hwpx_collections c JOIN sources s ON s.id=c.template WHERE c.id=?",
+            (job,),
+        ).fetchone()
+        cached = {
+            r["applied"]: r
+            for r in db.execute(
+                """SELECT f.* FROM collection_report_facts f JOIN hwpx_targets t
+               ON t.id=f.target AND t.collection=f.job AND t.applied=f.applied WHERE f.job=?""",
+                (job,),
+            )
+        }
+    out = []
+    template = None
+    inserts = []
+    for item in items:
+        row = cached.get(item["applied"])
+        if row and row["hash"] == item["hash"]:
+            facts = json.loads(row["facts"])
+        else:
+            if template is None:
+                template = dict(fields(original(store, source)))
+            facts = analyze(original(store, item), template)
+            inserts.append((job, item["target"], item["applied"], item["hash"], dump(facts)))
+        out.append(dict(item, **facts))
+    if inserts:
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.executemany(
+                "INSERT OR IGNORE INTO collection_report_facts(job,target,applied,hash,facts) VALUES(?,?,?,?,?)",
+                inserts,
+            )
+    return out
+
+
+def fmt(value):
+    string = format(value, ",f")
+    return string.rstrip("0").rstrip(".") if "." in string else string
+
+
+def aggregate(records, instruction):
+    units = defaultdict(set)
+    for record in records:
+        for label, _, unit in record["amounts"]:
+            if unit:
+                units[label].add(unit)
+    totals = defaultdict(lambda: defaultdict(Decimal))
+    for index, record in enumerate(records):
+        for label, number, unit in record["amounts"]:
+            if not unit and len(units[label]) == 1:
+                unit = next(iter(units[label]))
+            if unit:
+                totals[label, unit][index] += Decimal(number)
+    terms = re.findall(r"[가-힣a-zA-Z]{2,}", instruction)
+
+    def score(label):
+        return sum(1 for word in terms if word[:2] in label)
+
+    ranked = sorted(totals, key=lambda k: (-score(k[0]), -len(totals[k])))
+    metrics = []
+    examples = []
+    cases = sum(r["cases"] for r in records)
+    for label, unit in ranked:
+        counts = totals[label, unit]
+        total = fmt(sum(counts.values()))
+        coverage = f"({len(counts)}곳)" if len(counts) < len(records) else ""
+        metrics.append(f"{label} 합계 {total}{unit}{coverage}")
+    if cases and not any(re.search("사례 *수", k[0]) for k in ranked):
+        metrics.append(f"사례 {cases}건")
+    if ranked:
+        label, unit = ranked[0]
+        counts = totals[label, unit]
+        if len(counts) > 1:
+            mean = (sum(counts.values(), Decimal(0)) / len(counts)).quantize(
+                Decimal("0.1"), rounding=ROUND_HALF_UP
+            )
+            if mean or not any(counts.values()):
+                metrics[0] += f", 기관당 평균 {fmt(mean)}{unit}"
+        for n in sorted(counts, key=lambda n: -counts[n])[:2]:
+            examples.append(f"{records[n]['name']} {fmt(counts[n])}{unit}")
+    details = [(r["name"], label, v) for r in records for label, v in r["entries"]]
+    details.sort(key=lambda x: -score(x[1] + " " + x[2]))
+    themes = Counter()
+    for r in records:
+        themes.update(sorted(set(v for _, v in r["entries"] if len(v) > 1)))
+    repeated = [f"‘{v[:28]}’ {n}곳" for v, n in themes.most_common(2) if n > 1]
+    evidence = []
+    if repeated:
+        evidence.append("공통 응답은 " + " · ".join(repeated))
+    if details:
+        name, key, value = details[0]
+        evidence.append(f"{name} · {key} {value}")
+    if examples:
+        examples_text = "주요 제출 사례는 " + ", ".join(examples)
+        if details and score(details[0][1]) > score(ranked[0][0]):
+            evidence.append(examples_text)
+        else:
+            evidence.insert(0, examples_text)
+    return metrics, evidence
+
+
+def draft(task, records, insight=""):
+    n, total = len(records), task["total"]
+    left = total - n
+    stamp = datetime.fromtimestamp(task["requested"], KST).strftime("%Y. %m. %d. %H:%M")
+    metrics, examples = aggregate(records, task["instruction"])
+    rows = []
+
+    def add(key, section, text, short=None):
+        rows.append(dict(id=key, section=section, auto=text, short=short or text))
+
+    deadline = task["deadline"].replace("-", ". ") + "."
+    add("overview", "조사 개요", f"조사 대상 {total}개 기관 · 제출 기한 {deadline}")
+    add("status", "제출 현황", f"전체 {total}곳 중 {n}곳 반영({100 * n / total:.1f}%) · {stamp} 기준")
+    if metrics:
+        add("metrics", "주요 결과", " · ".join(metrics[:3]), metrics[0])
+    if insight:
+        add("analysis", "주요 결과", insight)
+    if examples:
+        add("examples", "주요 결과", " · ".join(examples[: 2 if not insight else 1]), examples[0])
+    if not metrics and not examples and not insight:
+        add("metrics", "주요 결과", f"기관별 회신 {n}건을 반영했으며 공통 집계 항목은 확인이 필요합니다.")
+    actions = []
+    if task["reviews"]:
+        actions.append(f"보완 필요 {task['reviews']}곳의 보완 결과 확인")
+    if left:
+        actions.append(f"미반영 {left}곳의 제출 여부 확인 후 추가 회신 반영")
+    else:
+        actions.append("기관별 최종 판본 확인 및 정정 사항 반영")
+    add("actions", "향후 조치", " · ".join(actions))
+    return rows

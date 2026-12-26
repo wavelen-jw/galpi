@@ -24,8 +24,9 @@ from galpi.backend.runtime import Luna
 from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
+REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
-WORKS = REVIEW or "--collection-works" in sys.argv
+WORKS = REPORT or REVIEW or "--collection-works" in sys.argv
 if WORKS:
     from galpi_test_works import WorksLab
 if WORKS or "--collection-mail" in sys.argv:
@@ -281,6 +282,12 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if REPORT:
+        from galpi_collection_report_browser import verify_collection_report
+
+        verify_collection_report(browser, host, code, site, OUT)
+        return
 
     if REVIEW:
         from galpi_collection_review_browser import verify_collection_review

@@ -387,10 +387,11 @@ def install(app, routes, user_auth):
             row = db.execute(
                 """SELECT s.hash,s.name FROM sources s WHERE s.owner=? AND s.id=? AND
                    (EXISTS(SELECT 1 FROM collection_mail_items m WHERE m.job=? AND m.source=s.id)
+                   OR EXISTS(SELECT 1 FROM collection_reports r WHERE r.job=? AND r.source=s.id)
                    OR EXISTS(SELECT 1 FROM collection_results b WHERE b.job=? AND b.source=s.id)
                    OR EXISTS(SELECT 1 FROM team_versions v JOIN hwpx_targets t ON t.doc=v.doc
                              WHERE t.collection=? AND v.source=s.id))""",
-                ("@account-" + user, source, job, job, job),
+                ("@account-" + user, source, job, job, job, job),
             ).fetchone()
             require(row)
         return Response(

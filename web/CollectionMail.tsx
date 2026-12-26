@@ -13,13 +13,13 @@ export type Sent=Letter & {generation?:string;deadline:string;recipients:Recipie
 export type MailInfo={provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
 export type Candidate={id:string;source:string;time:number;sender:string;subject:string;filename:string;reason:string;
   target:string|null;difference:Difference|null;issues?:Issue[]};
-export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string};
+export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string};
 type Action=(suffix:string,body?:object)=>Promise<Board>;
 type MailActions={board:Board;busy:boolean;act:Action;preview:(item:Preview)=>void};
 export const failure=(e:unknown)=>e instanceof Error&&!(e instanceof TypeError)?e.message:"네트워크 연결을 확인하고 다시 시도하세요.";
 const clock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"numeric",day:"numeric",
   hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
-const stamp=(time:number)=>time?clock.format(time*1000):"시각 미상";
+export const stamp=(time:number)=>time?clock.format(time*1000):"시각 미상";
 export const attachmentName=(f:Attachment)=>f.name+(f.expires===undefined?"":f.expired?" · 기한부 첨부 만료":" · 기한부 첨부 ("+stamp(f.expires)+"까지)");
 export function staleSelection(mailbox:Mailbox,mail?:Sent){
   return mail?.generation!==undefined&&mail.generation!==mailbox.works?.generation?

@@ -41,6 +41,17 @@ CREATE TABLE IF NOT EXISTS collection_reviews(
 CREATE TABLE IF NOT EXISTS collection_runs(
  job TEXT PRIMARY KEY, generation INTEGER NOT NULL, requested INTEGER NOT NULL,
  state TEXT NOT NULL, lease TEXT, expires INTEGER, failed TEXT, problem TEXT);
+CREATE TABLE IF NOT EXISTS collection_report_runs(
+ job TEXT PRIMARY KEY, version INTEGER NOT NULL, generation INTEGER NOT NULL, requested INTEGER NOT NULL,
+ state TEXT NOT NULL, lease TEXT, expires INTEGER, problem TEXT, instruction TEXT NOT NULL DEFAULT '',
+ edits TEXT NOT NULL DEFAULT '{}', destination TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS collection_reports(
+ source TEXT PRIMARY KEY, job TEXT NOT NULL, version INTEGER NOT NULL, generation INTEGER NOT NULL,
+ manifest TEXT NOT NULL, requested INTEGER NOT NULL, created INTEGER NOT NULL, pages INTEGER NOT NULL,
+ confirmed INTEGER, lines TEXT NOT NULL, ai_used INTEGER NOT NULL, UNIQUE(job,version));
+CREATE TABLE IF NOT EXISTS collection_report_facts(
+ job TEXT NOT NULL, target TEXT NOT NULL, applied TEXT NOT NULL, hash TEXT NOT NULL, facts TEXT NOT NULL,
+ PRIMARY KEY(job,target,applied));
 CREATE TABLE IF NOT EXISTS collection_results(
  source TEXT PRIMARY KEY, job TEXT NOT NULL, generation INTEGER NOT NULL, manifest TEXT NOT NULL,
  requested INTEGER NOT NULL, created INTEGER NOT NULL, pages INTEGER NOT NULL, UNIQUE(job,generation));

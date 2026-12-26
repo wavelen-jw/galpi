@@ -10,12 +10,12 @@ from typing import Annotated
 import unicodedata
 
 import httpx
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
-from . import collection_compile, collection_review
+from . import collection_compile, collection_review, collection_report
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
 from .backend.materials import ingest
 from .backend.store import digest, dump, now, uid
@@ -210,6 +210,7 @@ async def dashboard(store, panel, user, job):
 
         mail,candidates,versions=collection_receipts.describe(db,job,rows,history)
         compilation=collection_compile.describe(db,job)
+        report=collection_report.describe(store,db,job,user,rows)
     by_id = {h["id"]:h for entries in history.values() for h in entries}
     changes = await asyncio.gather(*(changed(panel, r, by_id.get(r["applied"]), bool(mail)) for r in rows))
     targets, dirty = [], []
@@ -232,7 +233,7 @@ async def dashboard(store, panel, user, job):
             db.executemany("""UPDATE hwpx_targets SET dirty=1 WHERE id=? AND applied IS ?
                                AND EXISTS(SELECT 1 FROM team_docs WHERE id=hwpx_targets.doc AND head=?)""", dirty)
     return dict(id=job, title=item["title"], deadline=item["deadline"], total=len(rows),
-                applied=sum(bool(r["applied"]) for r in rows), targets=targets,compilation=compilation,
+                applied=sum(bool(r["applied"]) for r in rows), targets=targets,compilation=compilation,report=report,
                 delayed=sum(value is None for value,_ in changes),mail=mail,candidates=candidates)
 
 
@@ -309,6 +310,30 @@ def install(app, routes, user_auth):
             managed(db,user,job)
             collection_review.accept(db,job,target,change.id,change.previous)
         return await dashboard(store,panel(),user,job)
+
+    @routes.post("/teams/collections/{job}/report")
+    async def report_action(user: Annotated[str,user_auth],job:str,change:collection_report.Change):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            managed(db,user,job)
+            collection_report.change(store,db,job,user,change)
+        return await dashboard(store,panel(),user,job)
+
+    @routes.get("/teams/collections/{job}/report/{source}/download")
+    def with_cover(user: Annotated[str,user_auth],job:str,source:str):
+        def snapshot():
+            with store.db() as db:
+                db.execute("BEGIN")
+                managed(db,user,job)
+                return collection_report.cover_inputs(db,job,source,user)
+
+        items=snapshot()
+        result=collection_compile.compile_ordered(app.state.onedit,items,cover=True)
+        require(result.get("error")!="busy",429)
+        require(not result.get("error"),422)
+        require(items==snapshot(),409)
+        return Response(result["hwpx"],media_type="application/octet-stream",
+                        headers={"Cache-Control":"private, no-store"})
 
     @routes.post("/teams/collections/{job}/compile")
     async def retry_compile(user: Annotated[str,user_auth],job:str):

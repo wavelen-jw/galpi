@@ -12,7 +12,7 @@ const layout = d => JSON.parse(d.getPageDef(0));
 // last bits of the serialized y coordinate. Compare vertical positions at SVG
 // float precision. Keep text, paths and every other attribute byte-exact.
 // Weekly reports retain the original exact SVG comparison.
-const collection = process.argv[3] === "collection";
+const collection = process.argv[3] === "collection" || process.argv[3] === "collection-cover";
 function signature(svg) {
   if (!collection) return hash(svg);
   return hash(svg.replace(/<[^>]+>/g, tag => tag.replace(/(\sy[12]?=")(-?[0-9.]+)"/g,
@@ -25,7 +25,7 @@ function page(d,i) {
 }
 const files = [], originals = [], spacing = [];
 const reference = new Map();
-const cover = process.argv[3] === "cover";
+const cover = process.argv[3] === "cover" || process.argv[3] === "collection-cover";
 // Diagnostics for public-report-v1, never formatting instructions. Comparing
 // submissions to one another cannot detect a shared, overly tight template.
 const standardBefore = new Map([["□",15],["○",10],["-",5],["※",3]]);

@@ -87,7 +87,7 @@ def claim(store, job):
         return dict(task), manifest(db, job)
 
 
-def compile_ordered(bridge, items):
+def compile_ordered(bridge, items, *, cover=False):
     for i, entry in enumerate(items):
         if (
             not re.fullmatch(r"[0-9a-f]{64}", entry["hash"] or "")
@@ -99,7 +99,7 @@ def compile_ordered(bridge, items):
     if not weekly._SLOTS.acquire(blocking=False):
         return dict(error="busy")
     try:
-        return weekly.combine_sources(bridge, [entry["hash"] for entry in items], collection=True)
+        return weekly.combine_sources(bridge, [entry["hash"] for entry in items], collection=True, cover=cover)
     finally:
         weekly._SLOTS.release()
 

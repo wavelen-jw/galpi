@@ -60,6 +60,16 @@ def apply(db, target, key, previous, *, override=False):
             (now(), target),
         )
 
+        # The report and the compilation share one applied-set generation and cut-off.
+        db.execute(
+            """INSERT INTO collection_report_runs(job,version,generation,requested,state)
+               SELECT job,1,generation,requested,'pending' FROM collection_runs
+               WHERE job=(SELECT collection FROM hwpx_targets WHERE id=?)
+               ON CONFLICT(job) DO UPDATE SET version=collection_report_runs.version+1,
+               generation=excluded.generation,requested=excluded.requested,state='pending',problem=NULL""",
+            (target,),
+        )
+
 
 def accept(db, job, target, key, previous):
     row = db.execute(

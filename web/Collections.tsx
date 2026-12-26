@@ -11,6 +11,7 @@ import {MailBox,MailDraft,MailPicker,Recipients,agency,applied,attachmentName,ch
 import {MailStart,WorksAccount,useMailbox,type Mailbox,type Provider} from "./WorksMail";
 import {Issues,type Issue} from "./CollectionIssues";
 import {Aggregate,Review,type Compilation} from "./CollectionReview";
+import {CollectionReport,type Report} from "./CollectionReport";
 import "./collections.css";
 
 type Summary={id:string;title:string;deadline:string;total:number;applied:number};
@@ -19,7 +20,7 @@ export type Submission={id:string;source:string;number:number;time:number;mailTi
 const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",submitted:"반영 완료"};
 export type Target={applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
-export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null};
+export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
 type Props={client:TeamClient;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
@@ -289,6 +290,10 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
   async function save(item:Preview){
     download(await request(client,path+"/files/"+item.source+"/download"),item.filename);
   }
+  async function bundle(source:string){
+    const blob=await request(client,path+"/report/"+source+"/download");
+    download(blob,board.title+"_보고서 포함 전체취합본.hwpx");
+  }
   function link(t:Target){
     if(!t.doc)return <button className="secondary" disabled={busy} onClick={()=>void change(t,"retry")}>생성 재시도</button>;
     if(!url(t))return <button className="secondary" disabled={busy} onClick={()=>void change(t,"reissue")}>링크 재발급</button>;
@@ -325,7 +330,10 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
         onClick={()=>{say("");select(status);}}>{statuses[status]} {board.targets.filter(t=>t.status===status).length}</button>)}
     </div>
     <MailBox mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
-    <Aggregate board={board} busy={busy} act={mailAction} view={view} save={save}/>
+    <div className="collection-results">
+      <CollectionReport board={board} busy={busy} act={mailAction} view={view} save={save} bundle={bundle}/>
+      <Aggregate board={board} busy={busy} act={mailAction} view={view} save={save}/>
+    </div>
     <p className="collection-guide">링크를 받은 사람은 누구나 해당 기관의 문서를 편집하고 제출할 수 있습니다. 기관별로 해당 링크만 전달하세요.</p>
     {missing>0&&<div role="alert">{missing}곳에 작성 링크가 없습니다. 해당 기관에서 생성 재시도 또는 링크 재발급을 선택하세요.</div>}
     {!current&&alerts}
@@ -394,6 +402,8 @@ function Reader({client,chat,item,save,close}:Pick<Props,"client"|"close">&{
   chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;
 }){
   const {source,filename:name,title,time,issues,compilation}=item;
+  const kind=item.report?"한 쪽 보고서":compilation?"전체취합본":"제출본";
+  const scope=item.report||compilation;
   const frame=useRef<HTMLIFrameElement>(null);
   const [ready,show]=useState(false);
   const [error,fail]=useState("");
@@ -421,9 +431,9 @@ function Reader({client,chat,item,save,close}:Pick<Props,"client"|"close">&{
     try{await save(item);}
     catch(e){report(message(e));}
   }
-  return <Modal title={title} variant="collection-reader" close={close} closeLabel={compilation?"전체취합본 닫기":"제출본 닫기"}>
+  return <Modal title={title} variant="collection-reader" close={close} closeLabel={item.report?"보고서 닫기":kind+" 닫기"}>
     <div className="collection-tools">
-      <span>읽기 전용{compilation?" · "+compilation:time?" · "+hhmm.format(time*1000)+" 제출":""}</span>
+      <span>읽기 전용{scope?" · "+scope:time?" · "+hhmm.format(time*1000)+" 제출":""}</span>
       <button className="secondary" onClick={()=>void download()}><Icon name="download" size={16}/>HWPX 다운로드</button>
     </div>
     {!!issues?.length&&<details className="collection-reader-issues" open>
@@ -431,8 +441,8 @@ function Reader({client,chat,item,save,close}:Pick<Props,"client"|"close">&{
     </details>}
     {issue&&<div role="alert">{issue}</div>}
     {error?<div role="alert">{error} 원본 HWPX를 내려받아 확인할 수 있습니다.</div>:
-      !ready&&<div role="status">온편집에서 {compilation?"전체취합본을":"제출 당시 문서를"} 여는 중…</div>}
-    <iframe ref={frame} title={compilation?"온편집 전체취합본":"온편집 제출본"} data-ready={ready&&!error} referrerPolicy="no-referrer"
+      !ready&&<div role="status">온편집에서 문서를 여는 중…</div>}
+    <iframe ref={frame} title={"온편집 "+kind} data-ready={ready&&!error} referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-same-origin" allow="clipboard-read 'none'; clipboard-write 'none'"/>
   </Modal>;
 }

@@ -1,0 +1,430 @@
+"""Revision-safe one-page briefing. Receipts and weekly assembly do not wait for this worker."""
+
+import asyncio
+from contextlib import asynccontextmanager
+import json
+import logging
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import collection_analysis as analysis, collection_compile as compilation, shared
+from .backend.materials import ingest
+from .backend.store import dump, digest, now, uid
+from .teams import require
+
+log = logging.getLogger(__name__)
+
+
+class Change(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(ge=1)
+    action: Literal["save", "accept", "keep", "reset", "retry", "confirm"]
+    instruction: str | None = None
+    edits: dict[str, str] = Field(default_factory=dict)
+    line: str = ""
+    ai: bool | None = None
+    aiModel: str = ""
+    aiBinding: str = ""
+
+
+def model(store, db, user):
+    models = getattr(store, "model_health", None)
+    if models:
+        allowed = models.for_workspace(db, user)
+        for spec in models.profiles:
+            if spec.id in shared.ACCOUNT_MODELS and spec.id in allowed:
+                provider = allowed[spec.id]
+                if spec.matches(provider.key):
+                    return spec.name, digest(provider.key.encode()), provider
+    return "", "", None
+
+
+def binding(job, pin):
+    return digest((job + ":" + pin).encode()) if pin else ""
+
+
+def file_info(row):
+    if not row:
+        return None
+    return dict(
+        source=row["source"],
+        time=row["requested"],
+        created=row["created"],
+        pages=row["pages"],
+        confirmed=row["confirmed"],
+        inputs=[
+            {k: r[k] for k in ("target", "name", "applied", "source")} for r in json.loads(row["manifest"])
+        ],
+    )
+
+
+def latest(db, job):
+    return db.execute(
+        "SELECT * FROM collection_reports WHERE job=? ORDER BY version DESC LIMIT 1", (job,)
+    ).fetchone()
+
+
+def cover_inputs(db, job, source, user):
+    """Combine only matching, current outputs, even if the caller has an older tab."""
+    row = db.execute(
+        """SELECT s.hash,r.manifest FROM collection_reports r
+        JOIN collection_report_runs rr ON rr.job=r.job AND rr.version=r.version
+        JOIN collection_runs c ON c.job=r.job AND c.generation=r.generation
+        JOIN collection_results a ON a.job=c.job AND a.generation=c.generation AND a.manifest=r.manifest
+        JOIN sources s ON s.id=r.source AND s.owner=?
+        WHERE r.job=? AND r.source=? AND rr.state='ready' AND c.state='ready' AND r.pages=1""",
+        ("@account-" + user, job, source),
+    ).fetchone()
+    require(row, 409)
+    items = json.loads(row["manifest"])
+    require(items and items == compilation.manifest(db, job), 409)
+    return [dict(hash=row["hash"]), *items]
+
+
+def describe(store, db, job, user, targets):
+    run = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
+    if not run:
+        return None
+    prior = latest(db, job)
+    current = file_info(prior)
+    previous = {i["target"]: i["applied"] for i in current["inputs"]} if current else {}
+    waiting = sum(t["applied"] != previous.get(t["id"]) for t in targets)
+    confirmed = [
+        file_info(r)
+        for r in db.execute(
+            "SELECT * FROM collection_reports WHERE job=? AND confirmed IS NOT NULL ORDER BY version DESC",
+            (job,),
+        )
+    ]
+    lines = json.loads(prior["lines"]) if prior else []
+    # Even a failed layout leaves the user's text editable. Never present it as the published file.
+    if run["state"] == "failed":
+        lines = overlay(lines, json.loads(run["edits"]))
+    name, pin, _ = model(store, db, user)
+    return dict(
+        status=run["state"],
+        version=run["version"],
+        requested=run["requested"],
+        waiting=waiting,
+        error=run["problem"] or "",
+        instruction=run["instruction"],
+        current=current,
+        confirmed=confirmed,
+        lines=[{k: row[k] for k in ("id", "section", "text", "edited", "proposal")} for row in lines],
+        ai=bool(pin and run["destination"] == pin),
+        aiModel=name,
+        aiBinding=binding(job, pin),
+        aiUsed=bool(prior and prior["ai_used"]),
+    )
+
+
+def change(store, db, job, user, data):
+    run = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
+    require(run)
+    require(run["version"] == data.version and run["state"] != "pending", 409)
+    prior = latest(db, job)
+    if data.action == "confirm":
+        require(prior and run["state"] == "ready" and prior["version"] == run["version"], 409)
+        db.execute(
+            "UPDATE collection_reports SET confirmed=coalesce(confirmed,?) WHERE source=?",
+            (now(), prior["source"]),
+        )
+        return
+    edits = json.loads(run["edits"])
+    instruction = run["instruction"]
+    destination = run["destination"]
+    rows = {row["id"]: row for row in json.loads(prior["lines"])} if prior else {}
+    if data.action == "retry":
+        require(run["state"] == "failed", 409)
+    elif data.action == "save":
+        if data.instruction is not None:
+            instruction = data.instruction.strip()
+            require("\0" not in instruction, 422)
+        if data.ai is not None:
+            name, pin, _ = model(store, db, user)
+            require(
+                not data.ai or (pin and name == data.aiModel and data.aiBinding == binding(job, pin)), 409
+            )
+            destination = pin if data.ai else ""
+        for key, value in data.edits.items():
+            require(key in rows and value.strip() and not re.search(r"[\x00-\x1f\u2028\u2029]", value), 422)
+            row = rows[key]
+            edits[key] = dict(text=value.strip(), base=row["auto"], section=row["section"])
+    else:
+        key = data.line
+        require(key in rows and key in edits, 409)
+        if data.action != "reset":
+            require(run["state"] == "review" and rows[key]["proposal"], 409)
+        if data.action == "keep":
+            edits[key]["base"] = rows[key]["auto"]
+        else:
+            del edits[key]
+    require(
+        db.execute(
+            """UPDATE collection_report_runs SET version=version+1,edits=?,instruction=?,destination=?,
+           state='pending',problem=NULL WHERE job=? AND version=?""",
+            (dump(edits), instruction, destination, job, data.version),
+        ).rowcount,
+        409,
+    )
+
+
+def overlay(rows, edits):
+    out = []
+    for row in rows:
+        edit = edits.get(row["id"])
+        value = edit["text"] if edit else row["auto"]
+        conflict = edit and edit["base"] != row["auto"] and value != row["auto"]
+        out.append(dict(row, text=value, edited=bool(edit), proposal=row["auto"] if conflict else None))
+    # An edited observation may no longer have a source (e.g. the sole example was withdrawn).
+    for key, edit in edits.items():
+        if not any(r["id"] == key for r in rows):
+            out.append(
+                dict(
+                    id=key,
+                    section=edit["section"],
+                    auto="",
+                    short="",
+                    text=edit["text"],
+                    edited=True,
+                    proposal="이 문장 삭제" if edit["base"] else None,
+                )
+            )
+    return out
+
+
+def manuscripts(title, rows):
+    # Shorten the manuscript before a new layout, never touch the exported HWPX.
+    last = None
+    for level in range(3):
+        selected = []
+        body = ["## " + title]
+        for section in ("조사 개요", "제출 현황", "주요 결과", "향후 조치"):
+            group = []
+            for row in rows:
+                if row["section"] != section:
+                    continue
+                text = row["text"]
+                if not row["edited"] and level:
+                    if (
+                        row["id"] == "examples"
+                        and level == 2
+                        and any(r["id"] in ("metrics", "analysis") for r in rows)
+                    ):
+                        continue
+                    if row["id"] != "metrics" or level == 2:
+                        text = row["short"]
+                group.append(dict(row, text=text, auto=text if not row["edited"] else row["auto"]))
+            if group:
+                body.append("□ **" + section + "**")
+                for row in group:
+                    selected.append(row)
+                    body.append("○ " + row["text"])
+        markdown = "\n\n".join(body)
+        if markdown != last:
+            yield markdown, selected
+            last = markdown
+
+
+def backfill(store):
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""INSERT OR IGNORE INTO collection_report_runs(job,version,generation,requested,state)
+            SELECT job,1,generation,requested,'pending' FROM collection_runs WHERE generation>0""")
+
+
+def due(store):
+    with store.db() as db:
+        return [
+            r[0]
+            for r in db.execute(
+                """SELECT job FROM collection_report_runs
+          WHERE state='pending' AND (lease IS NULL OR expires<=?) AND requested<=?
+          ORDER BY requested,rowid""",
+                (now(), now() - 2),
+            )
+        ]
+
+
+def claim(store, job):
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute(
+            """UPDATE collection_report_runs SET lease=?,expires=? WHERE job=? AND state='pending'
+            AND (lease IS NULL OR expires<=?)""",
+            (uid("R"), now() + 300, job, now()),
+        ).rowcount:
+            return
+        task = dict(
+            db.execute(
+                """SELECT r.*,c.title,c.manager,c.deadline FROM collection_report_runs r
+               JOIN hwpx_collections c ON c.id=r.job WHERE r.job=?""",
+                (job,),
+            ).fetchone()
+        )
+        task["total"] = db.execute("SELECT count(*) FROM hwpx_targets WHERE collection=?", (job,)).fetchone()[
+            0
+        ]
+        task["reviews"] = db.execute(
+            """SELECT count(DISTINCT t.id) FROM hwpx_targets t
+            JOIN hwpx_submissions h ON h.target=t.id JOIN collection_reviews q ON q.source=h.source
+            WHERE t.collection=? AND q.state='pending'""",
+            (job,),
+        ).fetchone()[0]
+        return task, compilation.manifest(db, job)
+
+
+def active(db, task):
+    return db.execute(
+        """SELECT 1 FROM collection_report_runs r JOIN collection_runs c ON c.job=r.job
+         WHERE r.job=? AND r.version=? AND r.lease=? AND r.generation=c.generation AND r.state='pending'""",
+        (task["job"], task["version"], task["lease"]),
+    ).fetchone()
+
+
+def publish(store, task, records, rows, result, ai_used):
+    state = "review" if any(r["proposal"] for r in rows) else "ready"
+    job = task["job"]
+
+    def reserve(db, sid, status):
+        if status not in ("extracted", "partial"):
+            raise ValueError("empty_report")
+        if (
+            not active(db, task)
+            or records != compilation.manifest(db, job)
+            or not db.execute(
+                """UPDATE collection_report_runs SET state=?,lease=NULL,expires=NULL,problem=NULL
+            WHERE job=? AND version=? AND lease=?""",
+                (state, job, task["version"], task["lease"]),
+            ).rowcount
+        ):
+            raise compilation.Superseded
+        first = db.execute(
+            "SELECT source FROM collection_reports WHERE job=? ORDER BY version LIMIT 1", (job,)
+        ).fetchone()
+        db.execute("INSERT INTO galpi_editions VALUES(?,?,?)", (sid, first[0] if first else sid, ""))
+        db.execute(
+            """INSERT INTO collection_reports(source,job,version,generation,manifest,requested,created,pages,lines,ai_used)
+          VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (
+                sid,
+                job,
+                task["version"],
+                task["generation"],
+                dump(records),
+                task["requested"],
+                now(),
+                1,
+                dump(rows),
+                int(ai_used),
+            ),
+        )
+
+    name = re.sub(r"[\\/\x00-\x1f]", "_", task["title"])[:164] + " 한 쪽 종합보고서.hwpx"
+    ingest(
+        store,
+        "@account-" + task["manager"],
+        name,
+        result["hwpx"],
+        reserve_version=reserve,
+        defer_vectors=True,
+    )
+
+
+ERRORS = {
+    "overflow": "원고를 줄여도 한 쪽을 넘습니다. 직접 수정한 문장이나 보고 지침을 조정하세요.",
+    "runtime": "온편집 조판 환경을 확인한 뒤 다시 작성하세요.",
+    "integrity": "저장한 HWPX를 다시 열어 원고와 일치하는지 확인할 수 없습니다.",
+    "layout": "온편집에서 한 쪽과 내용 넘침 여부를 확인하지 못했습니다.",
+    "source": "반영본 원문을 확인하지 못했습니다. 파일 상태를 확인하고 다시 작성하세요.",
+}
+
+
+def render(bridge, markdown):
+    from .onedit.collection_report import render as layout
+
+    return layout(bridge, markdown)
+
+
+async def build(bridge, job):
+    store = bridge.store
+    work = await asyncio.to_thread(claim, store, job)
+    if not work:
+        return
+    task, items = work
+    error = None
+    try:
+        error = "source"
+        facts = await asyncio.to_thread(analysis.collect, store, job, items)
+        error = "layout"
+        insight = ""
+        if task["destination"]:
+            from .collection_insight import insight_for
+
+            insight = await insight_for(store, task, facts)
+        draft = analysis.draft(task, facts, insight)
+        rows = overlay(draft, json.loads(task["edits"]))
+        title = analysis.clean(task["title"]) + (" 중간결과" if len(items) < task["total"] else " 종합결과")
+        for markdown, selected in manuscripts(title, rows):
+            with store.db() as db:
+                if not active(db, task):
+                    return
+            result = await asyncio.to_thread(render, bridge, markdown)
+            error = result.get("error")
+            if not error:
+                if result.get("pages") != 1 or result.get("overflow") is not False:
+                    error = "layout"
+                    break
+                error = "integrity"
+                await asyncio.to_thread(publish, store, task, items, selected, result, bool(insight))
+                error = None
+                return
+            if error != "overflow":
+                break
+    except compilation.Superseded:
+        error = None
+    except Exception as exc:
+        log.warning("Report generation failed (%s)", type(exc).__name__)
+        error = error or "layout"
+    finally:
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if error:
+                db.execute(
+                    """UPDATE collection_report_runs SET state='failed',problem=?
+                    WHERE job=? AND version=? AND lease=?""",
+                    (ERRORS.get(str(error), ERRORS["layout"]), job, task["version"], task["lease"]),
+                )
+            db.execute(
+                "UPDATE collection_report_runs SET lease=NULL,expires=NULL WHERE job=? AND lease=?",
+                (job, task["lease"]),
+            )
+
+
+@asynccontextmanager
+async def attached(bridge):
+    stop = asyncio.Event()
+    await asyncio.to_thread(backfill, bridge.store)
+
+    async def poll():
+        while not stop.is_set():
+            try:
+                for job in await asyncio.to_thread(due, bridge.store):
+                    if stop.is_set():
+                        break
+                    await build(bridge, job)
+            except Exception as exc:
+                log.warning("Report retry delayed (%s)", type(exc).__name__)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1)
+            except TimeoutError:
+                pass
+
+    worker = asyncio.create_task(poll())
+    try:
+        yield
+    finally:
+        stop.set()
+        await worker
