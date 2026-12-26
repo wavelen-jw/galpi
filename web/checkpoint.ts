@@ -10,7 +10,7 @@ export type DraftWrite = {
   slot: string; ifMatch: Head; writeId: string; binding: Binding;
   bytes: ArrayBuffer; byteLength: number; sha256: string;
 };
-export type DraftAck = { version: string; writeId: string; sha256: string };
+export type DraftAck = { version: Head; unchanged?:true; writeId: string; sha256: string };
 export type Checkpoint = { binding: Binding; version: Head; status: 'stored' | 'clean' | 'current' };
 export type Notice =
   | { kind: 'stored'; result: Checkpoint }
@@ -23,7 +23,8 @@ export type WriterOptions = {
 };
 
 export class DraftError extends Error {
-  constructor(readonly code: string, options?: ErrorOptions) { super(code, options); }
+  readonly code: string;
+  constructor(code: string, options?: ErrorOptions) { super(code, options); this.code=code; }
 }
 export function errorCode(e: unknown): string {
   const code = (e as {code?: unknown} | null)?.code;
@@ -173,12 +174,21 @@ export async function watchWorkingCopy(client: OneditHostClient, options: Writer
       ack = await put({slot, ifMatch:version, writeId, binding:structuredClone(binding),
         bytes:out.bytes, byteLength:out.byteLength, sha256:out.sha256}, controller.signal);
     } catch (cause) {
+      // Only a rejected, older export of this exact instance may be replaced
+      // by a fresh export. Never adopt a remote version on this path.
+      if (cause instanceof DraftError && cause.code === 'REVISION_REJECTED') {
+        const latest = await current(); // fences document, working copy and base
+        if (latest.binding.mutationRevision > binding.mutationRevision)
+          throw new DraftError('EDIT_MOVED', {cause});
+      }
       // A storage timeout may have committed. Never rebase onto a newer head.
       throw new DraftError(errorCode(cause) === 'DRAFT_CONFLICT' ? 'DRAFT_CONFLICT' : 'DRAFT_WRITE_UNKNOWN', {cause});
     }
     alive();
-    if (!ack || !ack.version || typeof ack.version !== 'string' || ack.version === version ||
-        ack.writeId !== writeId || ack.sha256 !== out.sha256) throw new DraftError('DRAFT_ACK_MISMATCH');
+    const accepted=ack?.unchanged===true ? ack.version===null :
+      !!ack?.version && typeof ack.version==='string' && ack.version!==version;
+    if (!accepted || ack.writeId !== writeId || ack.sha256 !== out.sha256)
+      throw new DraftError('DRAFT_ACK_MISMATCH');
     version = ack.version;
     last = structuredClone(binding);
     unannounced = true;

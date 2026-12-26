@@ -27,7 +27,23 @@ test("only remove supplied trailing citations and padding, preserve code",()=>{
   assert.equal(reportCopy(input,2),"첫 줄\n두 줄.\n[S2](link) [S3]\n```\n[S1]  \n```");
 });
 
-import {answerView,documentBody} from "../web/citations.ts";
+import {answerView,displayCitations,documentBody} from "../web/citations.ts";
+test("show supplied CJK-bracket citations without changing literal text or guessing refs",()=>{
+  const refs=Array.from({length:7},(_,n)=>({source:"D1",location:"line "+(n+1)}));
+  assert.equal(displayCitations("장소【S5】 인원【S6，S7】",refs),"장소[S5] 인원[S6，S7]");
+  for (const literal of ["【S0】","【S5，S8】","【S1-S8】","【S5]","【참고】",
+    "\\【S5】", "코드 \x60【S5】\x60","~~~\n【S5】\n~~~","[【S5】](link)"])
+    assert.equal(displayCitations(literal,refs),literal);
+  assert.equal(displayCitations("【S1】",[]),"【S1】");
+});
+test("link only exact file lines in a GFM citation column",()=>{
+  const refs=[{source:"D1",location:"line 5"},{source:"T1",location:"line 5"}];
+  const table="| 품목 | 근거 |\n| --- | --- |\n| S1 (line 5) | S1 (line 5) |";
+  assert.equal(displayCitations(table,refs),table.replace(" | S1 (line 5) |"," | [S1] (line 5) |"));
+  for(const text of [table.replace("근거","품번"),table.replaceAll("line 5","line 6"),table.replaceAll("S1","S2"),
+    table.replaceAll("S1","S8"),"~~~\n"+table+"\n~~~","S1 (line 5)"])
+    assert.equal(displayCitations(text,refs),text);
+});
 test("project only provider tokens, retain resolvable handles and substantive English",()=>{
   const tag="\uE200cite\uE202";
   const note="Wait, need to correct the citation format. Use [S1].";

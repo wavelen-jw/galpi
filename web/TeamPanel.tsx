@@ -743,7 +743,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {!e.ended&&((e.unknown||e.previousOperation)?<>
           <button onClick={()=>void (e.canFinalize?e.settle(false):e.resolve())} disabled={locked}>결과 확인</button>
           {e.canFinalize&&<button onClick={()=>void e.settle(true)} disabled={locked}>미반영 요청 취소</button>}</>:
-        e.canEdit&&<button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="선택한 글로 대화" onPointerDown={ev=>ev.preventDefault()}
+        e.canEdit&&<button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="수정하려면 한 문단이나 한 셀에서 서식이 같은 글을 선택하세요." onPointerDown={ev=>ev.preventDefault()}
            onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}><Icon name="quote" size={15}/>선택한 글로 대화</button>)}
         {visible&&!e.ended&&e.memoClient&&!e.pin&&!e.previousOperation&&!e.unknown&&
           (e.batch?<BatchDialog batch={e.batch} disabled={locked||!e.ready} check={i=>void e.reviewMemo(i)}

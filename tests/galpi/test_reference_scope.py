@@ -1,4 +1,10 @@
 """Independent chats, deliberate recall and model switches on a single account."""
+import json
+from types import SimpleNamespace
+from urllib.parse import quote
+
+import pytest
+
 from tests.galpi.test_account_continuity import say, upload
 from tests.galpi.test_accounts import browsers, register
 from tests.galpi.test_application import action, result
@@ -119,3 +125,224 @@ def test_named_style_requires_its_document_title():
     rule = "제목이 ‘행사 준비표’인 문서에만 적용해. 번호를 제목보다 먼저 적어 줘."
     assert not same_subject(rule, "제목과 번호를 먼저 보여줘")
     assert same_subject(rule, "행사 준비표 제목과 번호를 정리해 줘")
+
+
+@pytest.mark.parametrize("model", ["solar", "luna"])
+def test_original_after_correction_is_exact_and_not_a_library_grant(browsers, site, model):
+    c = browsers()
+    register(c)
+    name = "강좌_참여일정표.txt"
+    line = "신청 일시: 9월 7일 10시"
+    active = upload(c, SOLAR, "참여일정표\n강좌 참여일정표\n담당\n이음팀\n" + line, quote(name))
+    other = upload(c, SOLAR, "다른 행사 18일", "other.txt")
+    sibling = say(c, _thread(c, SOLAR), "solar", "다른 대화의 독립 요청")
+    thread = _thread(c, SOLAR)
+    model_api = site.models[model == "solar"]
+    solar = site.models[1]
+    solar.replies = [action("read", "lookup", source=active, start=5, count=1), "자료 확인"]
+    say(c, thread, "solar", name + " 파일에서 신청 일시를 확인해 줘")
+    assert line in str(result(solar, "lookup"))
+    change = "원본 파일은 두고 현재 일시만 10일로 정정해."
+    turn = say(c, thread, "solar", change)
+    newer = upload(c, SOLAR, "다른 판본 23일", quote(name))
+    model_api.replies = [action("read", "original", source=active, start=5, count=1),
+                         action("read", "newer", source=newer, start=1, count=1),
+                         action("read", "other", source=other, start=1, count=1),
+                         action("read", "sibling", source=sibling, start=1, count=1), "결과"]
+    start = len(model_api.inputs)
+    reply = say(c, thread, model, "원본 참여일정표에 적힌 일시와 지금 일시를 구분해 줘.")
+    first = str(model_api.inputs[start])
+    assert change in first and turn in first and line in first and active in first
+    assert line in str(result(model_api, "original"))
+    for call in ("other", "newer", "sibling"):
+        assert "error" in result(model_api, call)
+    saved = c.get(thread).json()["turns"][-1]
+    refs = saved["refs"]
+    n = next(i for i, r in enumerate(refs, 1) if r["source"] == active and r["location"] == "line 5")
+    pair = saved["receipts"][-1]["sourceComparison"]
+    assert pair["original"] == n and n in saved["receipts"][-1]["contextReferences"]
+    assert saved["answer"] == "결과"
+    correction = c.get(f"{SOLAR}/turns/{reply}/references/{pair['correction']}").json()
+    assert correction["source"] == turn and correction["excerpt"] == change
+    assert correction["location"].startswith("question:")
+    assert f"S{pair['correction']}" in first
+    url = f"{SOLAR}/turns/{reply}/references/{n}"
+    reference = c.get(url).json()
+    assert reference["version"] == 1 and reference["excerpt"] == line
+    c.put(f"{SOLAR}/files/{active}/permission", json={"enabled": False}).raise_for_status()
+    assert c.get(url).status_code == 404
+    model_api.replies = [action("read", "denied", source=active, start=5, count=1), "사용 불가"]
+    say(c, thread, model, "원본 참여일정표에 적힌 일시를 알려 줘.")
+    assert "error" in result(model_api, "denied")
+
+
+def test_file_followup_requires_unambiguous_authorized_continuity():
+    from galpi.reference_scope import references
+
+    first = dict(access="shared", id="T1", parent=None, question="A_선정결과표.txt에서 업체를 알려줘",
+                 answer="다음과 같습니다 [S1].", attachments="[]", receipts="[]",
+                 refs=json.dumps([dict(source="D1", location="line 1", title="A_선정결과표.txt")]))
+    correction = dict(first, id="T2", parent="T1", question="반영 업체만 정정했어.", answer="확인했습니다.")
+    params = dict(text="원본 선정결과표에 기재된 업체는?", parent="T2", files=[])
+
+    def links(rows=(first, correction), **overrides):
+        scope = references(SimpleNamespace(**(params | overrides)), "", rows)
+        assert not scope.history and not scope.documents
+        return scope.linked
+
+    assert links() == {"D1"}
+    assert not links(text="원본 선정결과표는 제외하고 설명해 줘")
+    assert not links(text="현재 업체는 어디야?")
+    assert not links(text="원본 정산내역서에서 보낸 값은?")
+    assert not links(files=["D4"])
+    assert not links(target="T1")
+    assert not links(parent="T9")
+    assert not links((dict(first, access="question"), correction))
+    assert not links((dict(first, answer="인용 없음"), correction))
+    assert not links((first, dict(correction, question="오늘 별자리 알려 줘")))
+    assert not links((first, dict(correction, parent="T9")))
+    assert not links((first, dict(correction, attachments='["D3"]')))
+    both = dict(first, answer="확인 [S1, S2]", refs=json.dumps(
+        json.loads(first["refs"]) + [dict(source="D2", location="line 1", title="A_선정결과표.txt")]))
+    assert not links((both, correction))
+    assert not links((dict(first, question="BA_선정결과표.txt를 봐 줘"), correction))
+    assert not links((dict(first, attachments='["D1"]'), correction))
+    assert not links((first, dict(correction, question="B_선정결과표.txt 기준으로 변경")))
+    assert not links((first, dict(correction, question="이번 대화만 고려해서 변경")))
+    assert not links((first, dict(correction, question="기존 파일은 사용하지 마. 업체명만 정정.")))
+    assert not links((first, dict(correction, question="다른 사업 정정")))
+    assert not links((first, dict(correction, receipts='[{"currentOnly":true}]')))
+    assert not links((first, dict(correction, receipts='[{"documentMode":"edit"}]')))
+    assert not links((dict(first, refs=None), correction))
+    assert not links((dict(first, receipts="[", refs=[]), correction))
+    assert not links((dict(first, refs=[None, {}], receipts=[None]), correction))
+    assert links((dict(first, refs=json.loads(first["refs"]), receipts=[]), correction)) == {"D1"}
+    assert not links(text="원본 선정결과표와 원본 채점결과표 대조")
+    # An unparseable assistant citation never grants access. Only a delivered
+    # context reference plus the user's exact filename can anchor such a turn.
+    bad = dict(first, answer="확인 [S1, 3행]")
+    assert not links((bad, correction))
+    assert links((dict(bad, receipts='[{"contextReferences":[1]}]'), correction)) == {"D1"}
+    assert not links((dict(bad, receipts='[{"contextReferences":[1]}]', question="표에서 확인"), correction))
+
+
+def test_repeated_filename_prioritizes_the_field_inside_its_edition(browsers, site):
+    c = browsers()
+    register(c)
+    name = "강좌_참여일정표.txt"
+    line = "신청 일시: 9월 7일 10시"
+    doc = upload(c, SOLAR, "참여일정표\n참여일정표\n" + line + "\n비고" * 8, quote(name))
+    thread = _thread(c, SOLAR)
+    say(c, thread, "solar", name + " 파일에서 신청 일시를 확인해 줘")
+    say(c, thread, "solar", "현재 일시만 10일로 정정해.")
+    say(c, thread, "luna", name + " 원본 참여일정표에 적힌 일시와 지금 일시를 구분해 줘.")
+    first = str(site.models[0].inputs[-1])
+    assert line in first and doc in first
+
+
+@pytest.mark.parametrize("name,padding", [
+    ("푸른마을_교육신청_확정결과.txt", 0),
+    ("확정결과.txt", 0),
+    ("푸른마을_교육신청_확정결과.txt", 90),
+    ("푸른마을_교육신청_확정결과_" + "모집공고" * 12 + ".txt", 12),
+])
+def test_named_file_supplies_fields_without_its_co_uploaded_draft(browsers, site, name, padding):
+    from tests.galpi.test_linked_work import work
+
+    c = browsers()
+    register(c)
+    fields = ["교육 일시 8월 15일", "장소 강당", "주관 부서 배움팀", "등록 정원 37명", "비용은 무료"]
+    lines = ["푸른마을 교육신청", "변경 내역", "변경 기준", "접수 안내",
+             *fields[:2], *["부속자료"] * padding, *fields[2:], "교육 일시와 장소는 이 문서로 확정"]
+    final = upload(c, SOLAR, "\n".join(lines), quote(name))
+    draft = upload(c, SOLAR, "교육 일시 7월 3일\n장소 별동\n등록 정원 19명", quote("푸른마을_교육신청_초안.txt"))
+    say(c, _thread(c, SOLAR), "solar", "푸른마을 교육신청 초안과 확정결과를 첨부합니다.", files=[draft, final])
+    model = site.models[1]
+    before = len(model.inputs)
+    thread = _thread(c, SOLAR)
+    reply = say(c, thread, "solar", name + "에서 교육 일시, 장소, 주관 부서, 등록 정원, 비용을 알려줘.")
+    assert len(model.inputs) == before + 1
+    docs = [r for r in work(model) if r.get("passages")]
+    assert [d["source"] for d in docs] == [final]
+    assert docs[0]["version"] == 1
+    parts = docs[0]["passages"]
+    assert set(fields) <= {p["body"] for p in parts}
+    if padding <= 12:
+        assert [p["body"] for p in parts] == lines
+    else:
+        assert "부속자료" not in str(parts)
+    for p in parts:
+        if p["body"] not in fields:
+            continue
+        source = c.get(f"{SOLAR}/turns/{reply}/references/{p['ref'][1:]}").json()
+        assert source["source"] == final and source["version"] == 1
+        assert source["location"] == f"line {p['n']}" and source["excerpt"] == p["body"]
+    say(c, _thread(c), "luna", name + "와 푸른마을_교육신청_초안.txt를 비교해 줘.")
+    assert {d["source"] for d in work(site.models[0]) if d.get("passages")} == {draft, final}
+
+
+def test_tight_file_budget_preserves_requested_evidence_and_bounds():
+    from galpi.recall import _fit_file
+
+    def sample():
+        return dict(title="파일이름.txt", source="D123", passages=[
+            dict(n=n, loc=f"line {n}", body=text, _address=("D123", f"line {n}", "파일이름.txt"))
+            for n, text in enumerate(("파일이름", "부록 " * 80, "대관료 면제"), 1)])
+
+    doc = sample()
+    assert 0 < _fit_file(doc, 184, "파일이름.txt에서 대관료는?") <= 184
+    assert [p["n"] for p in doc["passages"]] == [3]
+    assert not _fit_file(sample(), 80, "대관료는?")
+
+
+@pytest.mark.parametrize("length", [28, 900, 901])
+def test_comparison_requires_the_sent_change_and_correct_edition(length):
+    from galpi.core.context import BOUNDARY, Exchange, flatten
+    from galpi.recall import comparison_receipt, prepare_comparison, receipt
+    from galpi.reference_scope import OriginalFile
+
+    question = "신청 기한 정정".ljust(length, "가")
+    row = dict(id="T2", access="shared", question=question)
+    original = OriginalFile("D1", "신청안내문", row["id"])
+    store = SimpleNamespace(references=SimpleNamespace(original_file=original), rows=[row])
+    refs = [dict(source="D1", location="line 1"), dict(source="D1", location="line 2"),
+            dict(source="D9", location="line 2")]
+    def cite(source, location, title):
+        refs.append(dict(source=source, location=location, title=title))
+        return f"S{len(refs)}"
+
+    ev = SimpleNamespace(store=store, refs=refs, cite=cite)
+    change = Exchange("T2", question, "확인", records=[dict(turn="T2")])
+    doc = dict(source="D1", passages=[dict(ref="S1", body="신청안내문"),
+                                     dict(ref="S2", cells=["기한", "6일"])])
+    current = Exchange("T3", "원본 신청안내문 기한", None, records=[dict(related_work=[doc])])
+    frames = [change, current]
+    prepare_comparison(ev, frames)
+    assert refs[-1]["location"] == (f"question:0-{length}" if length <= 900 else "question")
+
+    def pair():
+        items = flatten(frames)
+        return comparison_receipt(ev, items, receipt(items[-1]))
+
+    assert pair() == dict(original=2, correction=4)
+    assert not comparison_receipt(ev, flatten(frames)[-1:], [1, 2])
+    assert not comparison_receipt(ev, flatten(frames), [])
+    for wrong in ("S2", "S999", "n/a"):
+        change.records[0]["question_ref"] = wrong
+        assert not pair()
+    change.records[0]["question_ref"] = "S4"
+    refs[-1]["source"] = "T9"
+    assert not pair()
+    refs[-1]["source"] = "T2"
+    change.question = "생략된 일부"
+    assert not pair()
+    change.question = question
+    doc["source"] = "D9"
+    assert not pair()
+    doc["source"] = "D1"
+    row["access"] = "question"
+    assert not pair()
+    row["access"] = "shared"
+    current.question = BOUNDARY + json.dumps(current.records)
+    current.records.clear()
+    assert not pair()

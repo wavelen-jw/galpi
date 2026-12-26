@@ -53,9 +53,10 @@ type MethodReceipt = {
 export type Turn = {
   parent?: string | null;
   id: string;
-  receipts?: {documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
+  receipts?: {retryOf?:string;documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
     seconds?:number; generationSeconds?:number; contextSeconds?:number; toolSeconds?:number; postSeconds?:number; currentOnly?:boolean; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
+    sourceComparison?:{original:number;correction:number};
     attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];
     memoryActions?: ("save"|"update"|"forget")[];
     memoryReason?: "repeated_preference";
@@ -71,14 +72,15 @@ export type Turn = {
   attachments: string[];
   archive_files?: { id: string; name: string; provenance: string }[];
 };
-export type Chat = { studio?:boolean; id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
+export type SearchHit = { kind:"title"|"question"|"answer"; turnId?:string; created?:number; before:string; hit:string; after:string };
+export type Chat = { studio?:boolean; match?:SearchHit; id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
 export type Example = Chat & {
   subtitle: string;
   documents: { name: string; text: string }[];
   kind?: "reference" | "chatnext" | "direct" | "gemma" | "inkling" | "solar";
 };
 export type Demo = { enabled: boolean; examples: Example[]; archive?: boolean; workspace?: string | null;
-  emailLogin?:boolean; manageAccounts?:boolean; modelImprovement?:boolean; diagnostics?:boolean; operations?:boolean; accountLogin?: boolean; institutionLogin?:boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
+  emailLogin?:boolean; verified?:boolean; manageAccounts?:boolean; modelImprovement?:boolean; diagnostics?:boolean; operations?:boolean; accountLogin?: boolean; institutionLogin?:boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
   modelCatalog?: ModelInfo[] };
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;
   commonModels?:Model[]; previousPrivate?:boolean; autoMemory?:boolean;

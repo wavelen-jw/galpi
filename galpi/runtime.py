@@ -56,13 +56,13 @@ def menu(web, personal, collections):
          "source": {"type": ["string", "null"], "description":
                     "Exact file, section or turn ID. Use JSON null for the whole collection."}})
     reader = tools.available(False, False)[1]
-    reader["description"] += " An S number reads its cited passage."
     if "documents" in kinds:
         scoped["parameters"]["properties"]["source"]["description"] = (
-            "Copy the file header ref (S number), section source or turn ID. "
-            "Use JSON null for the whole collection.")
-        reader["description"] += (" A file header ref reads that edition's blocks, count 1..30. "
-                                  "Copy next_read to continue. For a passage ref use start=1,count=1.")
+            "Copy the file source (D...), file header ref, section source or turn ID. "
+            "Never use a passage ref. JSON null only for the whole collection.")
+        reader["description"] += (" For file blocks use source D... or a file header ref, count 1..30. "
+                                  "Copy next_read to continue.")
+    reader["description"] += " A passage ref (S number) reads only that passage at start=1,count=1."
     links = schema(
         "related", "Use an exact source ID to look up adjacent turns by role and branch, "
         "attached files, same-name editions, or a confirmed record's origin. "
@@ -274,7 +274,8 @@ class Access(tools.Access):
             }:
                 raise
             return {"error": "invalid_range", "hint": "Use the returned range_source (max 900 "
-                    "characters) or its ref with start=1. File blocks are 1-based, count 1..30."}
+                    "characters) or a passage ref at start=1,count=1. For file blocks use the "
+                    "file source D..., start from 1, count 1..30."}
 
     async def _lookup(self, name, args):
         with self.evidence.store.db() as db:
@@ -303,7 +304,8 @@ class Access(tools.Access):
                                 (args["collection"] == "memory" or not isinstance(args["source"], str)
                                  or args["source"].strip().lower() in {"", "null"})):
                 return {"error": "invalid_search_source_scope",
-                        "hint": "Use an exact ID, or JSON null for the collection. Read a known memory ID."}
+                        "hint": "For one file copy its source D..., not a passage ref. For a whole "
+                        "collection use JSON null, not the string 'null'. Read a known memory ID."}
             source = args["source"]
             if args["collection"] == "documents" and source and "@" not in source:
                 # A misspelled ID is not a successful empty search. Keep the internal
@@ -371,6 +373,7 @@ class Run(engine.Run):
         self.started_at = time.monotonic()
         self.context_seconds = 0.0
         self.weekly_excerpts = None
+        self.source_comparison = None
 
         def active_menu(web, personal, collections):
             doc = getattr(self.params, "onedit", None)
@@ -474,6 +477,9 @@ class Run(engine.Run):
             self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
             self.tool_reserve = self.writing.reserve
             self._tool_settings()
+        if getattr(self.store, "references", None) and self.store.references.original_file:
+            from .recall import prepare_comparison
+            prepare_comparison(self.evidence, frames)
         from .packing import paired_changes
         paired_changes(frames[-1].records)
         context = getattr(self.params, "onedit", None)
@@ -546,6 +552,9 @@ class Run(engine.Run):
         return result[0] + self.overhead
 
     async def attempt(self, items, final, cap, count, **options):
+        if getattr(self, "context_refs", None) and items[-1].get("role") == "user":
+            from .recall import comparison_receipt
+            self.source_comparison = comparison_receipt(self.evidence, items, self.context_refs)
         if not self.access.private_input:
             self.access.private_input = len(items) != 1 or items[0] != dict(
                 role="user", content=[dict(type="input_text", text=self.row["question"])])
@@ -833,6 +842,8 @@ class Run(engine.Run):
             self.receipts[-1]["learningOff"] = True
         if getattr(self, "context_refs", None) and self.receipts:
             self.receipts[-1]["contextReferences"] = self.context_refs
+            if self.source_comparison and self.status == "completed":
+                self.receipts[-1]["sourceComparison"] = self.source_comparison
         reading = getattr(self.evidence, "reading", None)
         if reading and self.receipts and (missing := reading.summary()):
             self.receipts[-1]["attachmentGaps"] = missing
