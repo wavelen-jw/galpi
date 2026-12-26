@@ -240,6 +240,10 @@ def review(store, db, s, data):
         check(digest(before.encode())==e['sourceSha256'] and after==replacement
               and after.strip() and before!=after and 0<len(after)<=4000 and before.count('\n')==after.count('\n'),
               'editor_selection',409)
+        if 'target' not in e and 'literalHash' not in e:
+            from .working import within_scope
+            row = db.execute("SELECT question FROM turns WHERE id=? AND owner=?", (e['turn'], s.owner)).fetchone()
+            check(row and within_scope(row['question'], before, after), 'editor_selection', 409)
         # The native range ID is deliberately opaque. The editor verifies its own
         # proposal digest again on apply. Cross-check the actual before/after above.
         subject=ident(preview['proposalId'])
