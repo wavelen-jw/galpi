@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from galpi.backend import runtime
-from galpi.backend.edit_guidance import EDIT_GUIDANCE, EDIT_PURPOSE, REDESIGN_GUIDANCE
+from galpi.backend.edit_guidance import EDIT_GUIDANCE, EDIT_PURPOSE, INKLING_EDIT_GUIDANCE, REDESIGN_GUIDANCE
 from galpi.core import inkling, solar
 
 
@@ -50,7 +50,8 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
     assert asyncio.run(run()) == [("delta", "결과")]
     assert sent == [[dict(role="system", content=adapter.instructions), dict(role="user", content=question)]]
     current_inkling = type(adapter) is inkling.Inkling
-    assert adapter.instructions.count(REDESIGN_GUIDANCE) == int(current_inkling)
+    assert adapter.instructions.count(INKLING_EDIT_GUIDANCE) == int(current_inkling)
+    assert REDESIGN_GUIDANCE not in adapter.instructions
     assert adapter.instructions.count(EDIT_PURPOSE) == int(not current_inkling)
     if isinstance(adapter, solar._Provider):
         assert "Make joint actions explicitly joint" in adapter.instructions
@@ -61,6 +62,7 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
     assert "원본 다운로드" not in adapter.instructions
     assert EDIT_PURPOSE not in adapter.summary_instructions
     assert REDESIGN_GUIDANCE not in adapter.summary_instructions
+    assert INKLING_EDIT_GUIDANCE not in adapter.summary_instructions
 
 
 def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
@@ -101,17 +103,25 @@ def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
     assert sent[0]["instructions"] == counted[0]["instructions"] == compacted[0]["instructions"] == guide
     assert guide.count(REDESIGN_GUIDANCE) == 1
     assert EDIT_GUIDANCE not in guide
+    assert INKLING_EDIT_GUIDANCE not in guide
+    assert INKLING_EDIT_GUIDANCE not in runtime.GUIDE
+    assert INKLING_EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
     assert runtime.GUIDE.count(EDIT_GUIDANCE) == 1
     assert REDESIGN_GUIDANCE not in runtime.GUIDE
     assert REDESIGN_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
     assert EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
 
 
-def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_path, monkeypatch):
+@pytest.mark.parametrize("question", [
+    "추진 목적에 맞게 운영 방법만 다시 써 줘.",
+    "운영 방법은 확정됐어. 매년 실시한다는 조건을 지키고 표현만 다듬어 줘.",
+], ids=["redesign", "wording-only"])
+def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_path, monkeypatch, question):
     """A bare adapter lacks the hosted model's writing scope menu."""
     from fastapi.testclient import TestClient
 
     from galpi import create_app
+    from galpi.core.context import BOUNDARY
     from galpi.models import Destinations
     from tests.core.test_app import send
     from tests.galpi.test_onedit import Config, FRAME, HOST, RELEASE
@@ -136,7 +146,6 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     monkeypatch.setattr(adapter, "request", capture)
     app = create_app(tmp_path / "work", adapter)
     Destinations([(profile, adapter)]).bind(app.state.store)
-    question = "추진 목적에 맞게 운영 방법만 다시 써 줘."
     source = "이용자가 직접 운영하는 도서관\n운영 방법\n○ 매년 설문을 실시한다."
     with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
         client.headers["Authorization"] = "Bearer " + app.state.store.identity("writer")
@@ -146,8 +155,12 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     (messages, tools), = sent
     system, user = messages
     assert system == dict(role="system", content=adapter.instructions)
-    assert system["content"].count(REDESIGN_GUIDANCE) == 1
-    assert user["content"].endswith(question) and "매년 설문" in user["content"]
+    assert system["content"].count(INKLING_EDIT_GUIDANCE) == 1
+    assert user["role"] == "user"
+    assert user["content"].startswith(BOUNDARY) and user["content"].endswith(question)
+    assert user["content"].count(question) == 1
+    assert "이용자가 직접 운영" in user["content"] and "매년 설문" in user["content"]
+    assert INKLING_EDIT_GUIDANCE not in user["content"]
     menu, = [tool for tool in tools if tool["name"] == "writing_method"]
     assert "revision" in menu["parameters"]["properties"]["scope"]["enum"]
 
