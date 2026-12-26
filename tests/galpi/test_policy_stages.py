@@ -12,19 +12,21 @@ from tests.galpi.test_onedit import api, isolated
 from tests.galpi.test_writing import compose, doc
 from tests.galpi.test_writing_lookup import last
 from tests.galpi.test_writing_scope import luna
-from galpi.writing.profiles import POLICY_CONTENT, POLICY_LAYOUT
+from galpi.writing.profiles import SHARED, REPORT_SHAPE
+
+
+POLICY_CONTENT = "상위 목적과 독자가 판단할 쟁점"
 
 
 @pytest.mark.parametrize("mode", ["manual", "auto"])
 def test_policy_guide_pins_content_and_layout_together(mode):
     method = next(m for m in writing.catalog() if m["key"] == "policy-report")
     guide, receipt = writing.builtin(method, mode)
-    assert guide.count(POLICY_CONTENT) == 1 and guide.count(POLICY_LAYOUT) == 1
-    assert guide.index(POLICY_CONTENT) < guide.index(POLICY_LAYOUT)
-    assert "근거를 요청하면" in guide and "방향을 바꾸면" in guide
-    assert "번호·기호·항목 수와 인용 방식" in guide
-    assert "지정하지 않은 부분에만" in method["principles"]
-    assert "### 장 제목" in guide and "표는 GFM으로" in guide
+    assert guide.count(POLICY_CONTENT) == 1 and guide.count(REPORT_SHAPE) == 1
+    assert guide.index(POLICY_CONTENT) < guide.index(REPORT_SHAPE)
+    assert "근거를 요청하면" in guide and "부분 수정은 지정한 범위만" in guide
+    assert "지정한 서식·분량을 우선" in method["principles"]
+    assert "### 장 제목" in guide and "GFM" in guide
     assert receipt["sha256"] == receipt["deliveredSha256"] == digest(guide.encode())
     assert receipt["styleSha256"] == digest(method["principles"].encode())
     assert receipt["singlePass"] and "formatSha256" not in receipt
@@ -63,9 +65,13 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
     assert len(requests) == 1 + lookup + whole
     if whole:
         assert correction in str(requests[-2])
-        assert POLICY_LAYOUT not in str(requests[-2]) and POLICY_LAYOUT in requests[-1][-1]["content"]
+        assert REPORT_SHAPE not in str(requests[-2]) and REPORT_SHAPE in requests[-1][-1]["content"]
     assert correction in str(requests[-1])
-    assert_edit_basis(requests[-1])
+    if whole:
+        assert POLICY_CONTENT in str(requests[-2]) and POLICY_CONTENT not in str(requests[-1])
+        assert "최신 정정" in requests[-1][-1]["content"]
+    else:
+        assert_edit_basis(requests[-1])
     assert last(luna)["answer"] == final
 
 
@@ -163,7 +169,7 @@ def test_report_convention_follows_only_the_source_turn(luna):
 
 def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     from galpi.onedit.context import REPORT_STYLE
-    from galpi.writing.profiles import POLICY_FOLLOWUP, POLICY_LAYOUT
+    from galpi.writing.profiles import POLICY_FOLLOWUP, REPORT_SHAPE
 
     requests = []
     stream = luna.model.stream
@@ -184,10 +190,11 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     send(luna, luna.chat, "기획보고서 작성", onedit=selected())
     send(luna, luna.chat, "보고서 전체를 보강해 줘", writing_mode="auto")
     assert POLICY_FOLLOWUP in str(luna.model.inputs[2][0])
-    for request in requests[2:]:
-        assert_edit_basis(request)
-    assert POLICY_LAYOUT not in json.loads(luna.model.inputs[-2][-1]["output"])["guidance"]
-    assert POLICY_LAYOUT in luna.model.inputs[-1][-1]["content"]
+    assert_edit_basis(requests[2])
+    assert POLICY_CONTENT in requests[3] and POLICY_CONTENT not in requests[4]
+    assert "최신 정정" in requests[3] and "최신 정정" in requests[4]
+    assert REPORT_SHAPE not in json.loads(luna.model.inputs[-2][-1]["output"])["guidance"]
+    assert REPORT_SHAPE in luna.model.inputs[-1][-1]["content"]
     assert last(luna)["answer"] == full
     for day in (12, 15):
         send(luna, luna.chat, f"날짜만 {day}일로 바꾸고 전문을 돌려줘", writing_mode="auto")
@@ -398,7 +405,7 @@ def test_distinct_methods_together_retain_each_layout(luna):
     send(luna, luna.chat, "보고서와 보도자료 둘 다 작성", writing_mode="auto")
     assert len(luna.model.inputs) == 3
     guides = json.loads(luna.model.inputs[-1][-1]["output"])["guidance"]
-    assert "보도자료" in guides and POLICY_LAYOUT in guides
+    assert "보도자료" in guides and REPORT_SHAPE in guides
     assert all(x["singlePass"] for x in last(luna)["receipts"][-1]["writingSkills"])
 
 
@@ -425,13 +432,74 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     send(luna, luna.chat, question, **options)
     author, final = luna.model.inputs[-2:]
     assert "비용과 근거" in str(author)
-    assert "두 줄 이내" not in str(author) and "네 줄 이상 금지" not in str(author)
+    assert SHARED in str(author) and "60자" not in str(author)
+    assert (POLICY_CONTENT in str(author)) == (mode != "public")
     guide = final[-1]["content"]
-    assert "두 줄 이내" in guide and "때만 세 줄까지" in guide and "네 줄 이상 금지" in guide
-    assert ("표 밖의 지면" in guide) == single
-    assert ("하위 항목까지 합쳐" in guide) == single
+    assert question in str(final)
+    assert "60자 이내" in guide and "90자까지" in guide
+    assert "약 8줄" not in guide and "두 줄" not in guide and "한/글" not in guide
     assert guide.count(writing.REPORT_SHAPE) == 1
-    assert "연속 최대 3개" not in str(author)
+    assert SHARED not in guide and POLICY_CONTENT not in guide
+    assert ("제목과 표를 포함해 한 쪽" in guide) == single
+    assert last(luna)["receipts"][-1].get("onePage", False) == single
     if mode == "public":
         assert not any(r.get("writingSkill") for r in last(luna)["receipts"])
     assert len(luna.model.inputs) == 2 + automatic and question == last(luna)["question"]
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto", "multiple", "revision"])
+def test_method_does_not_replace_provider_or_leak_to_next_turn(luna, monkeypatch, mode):
+    chat = "original chat guide"
+    provider = luna.model
+    monkeypatch.setattr(provider, "instructions", chat, raising=False)
+    stream = type(provider).stream
+    systems = []
+
+    async def record(instance, *args, **kwargs):
+        assert instance is provider
+        systems.append(instance.instructions)
+        async for event in stream(instance, *args, **kwargs):
+            yield event
+
+    monkeypatch.setattr(type(provider), "stream", record)
+    question = "기획보고서를 써줘"
+    options = {"writing_mode": "auto"}
+    lookup = action("writing_method", "get", method="policy-report", scope="document")
+    if mode == "manual":
+        provider.replies = ["원고", "## 결정\n\n○ **(일정)** 운영"]
+        options = {"onedit": selected()}
+        expected = 2
+    elif mode == "auto":
+        provider.replies = [lookup, "원고", "## 결정\n\n○ **(일정)** 운영"]
+        expected = 3
+    elif mode == "multiple":
+        question = "기획보고서와 보도자료를 작성해줘"
+        provider.replies = [lookup, action("writing_method", "next", method="press-release", scope="document"),
+                            "두 문서"]
+        expected = 3
+    else:
+        question = "제목만 수정해줘"
+        options = {"onedit": selected()}
+        provider.replies = ["새 제목"]
+        expected = 1
+    send(luna, luna.chat, question, **options)
+    assert last(luna)["status"] == "completed"
+    send(luna, luna.chat, "2 더하기 3은?", writing_mode="off")
+    assert systems == [chat] * (expected + 1)
+    assert REPORT_SHAPE not in str(provider.inputs[-1]) and SHARED not in str(provider.inputs[-1])
+    assert provider.instructions == chat
+
+
+@pytest.mark.parametrize("key", writing.PROFILES)
+def test_method_is_delivered_to_author_and_style_to_editor(key):
+    from galpi.writing.stages import plan
+
+    item = next(m for m in writing.catalog() if m["key"] == key)
+    guide, proof = writing.builtin(item, "manual")
+    steps = plan(item, guide)
+    steps.record(proof)
+    assert steps.content.count(item["method"]) == 1
+    assert item["principles"] not in steps.content
+    assert steps.method == item["principles"] and item["method"] not in steps.method
+    assert proof["deliveredSha256"] == digest(steps.content.encode())
+    assert proof["formatSha256"] == digest(steps.method.encode())

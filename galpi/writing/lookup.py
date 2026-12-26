@@ -135,7 +135,7 @@ class Lookup:
                     if p.get("delivery") == "document" and p["key"] != key]
         if previous and scope in ("document", "multiple"):
             scope = "multiple"
-            guide += "\n다른 문서의 작성법\n" + "\n".join(p.method for p in previous)
+            guide += "\n다른 문서의 작성법\n" + "\n".join(builtin(self.methods[p.key], "auto")[0] for p in previous)
             proof.update(singlePass=True, deliveredSha256=digest(guide.encode()))
         if scope == "document":
             plan = stages.plan(current, guide)

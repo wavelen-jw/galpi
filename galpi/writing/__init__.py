@@ -9,7 +9,8 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import ingest
 from galpi.backend.store import digest
 from ..workspace import check_file, connect
-from .profiles import POLICY_CONTENT, POLICY_LAYOUT, PROFILES, REPORT, REPORT_SHAPE, SHARED, STYLES
+from .profiles import PROFILES, REPORT_SHAPE, SHARED, STYLES, author_guide
+from .profiles import REPORT as REPORT
 
 
 ROOT = Path(__file__).parent
@@ -49,15 +50,15 @@ def catalog():
                 # Compilation is local. Only the explicitly requested cover is
                 # authored, within the normal attachment and model boundary.
                 guide = _weekly_guide(item)
-                item.update(operation="compile-hwpx", version=4, methodSha256=expected,
+                item.update(operation="compile-hwpx", version=5, methodSha256=expected,
                             sha256=digest((expected + "\0" + guide).encode()))
             elif key in PROFILES:
                 style = PROFILES[key]
                 label, principles = STYLES[style]
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=9 if style == "public-report" else 5)
+                            methodSha256=expected, version=10 if style == "public-report" else 6)
                 if key == "policy-report":
-                    item.update(version=18, principles=POLICY_LAYOUT)
+                    item.update(version=19)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:
@@ -85,13 +86,7 @@ PAIR = (
 
 
 def _guide(item):
-    method = f"{item['title']}\n필요한 자료 — {item['inputs']}\n{item['method']}"
-    if item["key"] == "policy-report":
-        return f"{SHARED}\n\n{method}\n\n{POLICY_CONTENT}\n{item['principles']}"
-    if item["key"] not in PROFILES:
-        return REPORT + "\n" + GUIDE + "\n" + method
-    return (f"{SHARED}\n\n{method}\n\n{item['styleTitle']} 기본 표현 원칙 "
-            "(사용자가 지정한 형식과 부분 수정 범위 우선)\n" + item["principles"])
+    return author_guide(item) + "\n" + item.get("principles", REPORT_SHAPE)
 
 
 def builtin(item, selection):

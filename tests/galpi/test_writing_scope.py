@@ -37,8 +37,10 @@ def test_partial_guidance_and_same_turn_upgrade(key):
     assert obj.read(dict(args, method="event-plan"))["already_provided"]
     whole = obj.read(dict(args, scope="document"))
     guide, proof = writing.builtin(obj.methods[key], "auto")
-    assert whole["guidance"] == obj.plans[key].content and guide.startswith(REVISION)
-    assert obj.plans[key].method == guide
+    assert whole["guidance"] == obj.plans[key].content and guide.startswith(writing.SHARED)
+    assert obj.plans[key].method == obj.methods[key]["principles"]
+    assert obj.methods[key]["method"] in whole["guidance"]
+    assert obj.plans[key].method not in whole["guidance"]
     obj.plans[key].record(proof)
     obj.observe([dict(type="function_call_output", output=dump(whole))])
     assert obj.delivered == {key: dict(proof, delivery="document")}
@@ -78,7 +80,7 @@ def test_ordinary_reply_can_skip_the_offered_methods(luna):
     luna.model.replies = [original]
     send(luna, luna.chat, "초대에 답장해 줘", writing_mode="auto")
     assert len(menus) == 1 and "writing_method" in menus[0]
-    assert writing.POLICY_LAYOUT not in str(luna.model.inputs)
+    assert writing.REPORT_SHAPE not in str(luna.model.inputs)
     turn = last(luna)
     assert turn["answer"] == original
     assert not any(r.keys() & {"writingSkill", "writingSkills", "presentation"} for r in turn["receipts"])
@@ -125,8 +127,8 @@ def test_full_document_can_switch_method(luna):
     luna.model.replies = [action("writing_method", "r", method="policy-report", scope="document"), "보고서 초안", "기획보고서"]
     tid = send(luna, luna.chat, "보고서 작성", writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
-    assert writing.POLICY_LAYOUT not in str(luna.model.inputs[-2])
-    assert writing.POLICY_LAYOUT in luna.model.inputs[-1][-1]["content"]
+    assert writing.REPORT_SHAPE not in str(luna.model.inputs[-2])
+    assert writing.REPORT_SHAPE in luna.model.inputs[-1][-1]["content"]
     luna.model.replies = [action("writing_method", "p", method="press-release", scope="document"), "발표 초안", "보도자료"]
     send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])

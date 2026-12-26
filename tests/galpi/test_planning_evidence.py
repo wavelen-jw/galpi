@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from galpi.writing.profiles import POLICY_CONTENT
+from galpi.writing.profiles import REPORT_SHAPE
 from tests.core.test_app import send
 from tests.galpi.test_application import action
 from tests.galpi.test_onedit import api, isolated
@@ -33,5 +33,8 @@ def test_source_contrasts_reach_first_author_unchanged(luna, lookup, variants):
         for items in calls:
             payload = json.dumps(items, ensure_ascii=False)
             assert question in payload and current in payload and other not in payload
-        assert (POLICY_CONTENT in str(calls[-1])) == lookup
+        assert ("상위 목적과 독자가 판단할 쟁점" in str(calls)) == lookup
+        assert (REPORT_SHAPE in calls[-1][-1]["content"]) == lookup
+        if lookup:
+            assert REPORT_SHAPE not in str(calls[-2])
         assert luna.get(chat).json()["turns"][-1]["answer"] == "회의 자료"

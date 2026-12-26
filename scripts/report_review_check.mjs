@@ -59,7 +59,7 @@ const six=Array.from({length:6},(_,i)=>"○ **(대상)** 대상지 "+i).join("\n
 for (const receipts of [planning, [{presentation:"public-report-v1"}]]) {
   const warning=await preview(six,{receipts});
   assert.match(warning,/○ 항목이 6개 연속/);
-  assert.match(warning,/같은 기호는 세 개까지/);
+  assert.match(warning,/같은 기호는 최대 3개까지 연속/);
   const notes="※ 하나\n\n※ 둘\n\n※ 셋";
   assert.equal(await preview(notes,{receipts}),"direct");
   assert.match(await preview(notes+"\n\n※ 넷",{receipts}),/※ 항목이 4개 연속/);

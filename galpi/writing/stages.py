@@ -5,7 +5,7 @@ import re
 
 from galpi.backend.store import dump, digest
 from galpi.core.context import BOUNDARY
-from .profiles import EDIT_BASIS
+from .profiles import REPORT_SHAPE, author_guide
 
 # Only expression units. Do not remove business quantities, field names or
 # section topics. Keep the authoritative request intact for the final author.
@@ -150,19 +150,12 @@ class Plan:
             parts.append(dict(type="input_text", text=BOUNDARY + dump(data)))
         parts.append(dict(type="input_text", text=question))
         instructions = (
-            "앞의 원고를 사람이 검토할 최종 문서로 편집한다. 사용자 원요구와 최신 정정이 우선이다. "
-            "핵심 판단과 근거, 사실·수치·결정 상태·예외를 살리면서 중복을 삭제하고 순서·소제목·문체·표를 다시 구성한다. "
-            "문서 본문만 출력한다. 표는 머리행·구분선·자료행의 열 수를 맞춘다.\n" + self.method)
+            "사용자 원요구와 최신 정정을 우선한다. 최초 원고의 핵심 판단·근거·사실·조건을 살리면서 "
+            "중복을 덜고 순서와 표현을 다듬어 지정한 형식과 분량의 최종 문서만 작성한다.\n" + self.method)
         if one_page(question):
             info["onePage"] = True
-        if info.get("onePage") and self.key in ("policy-report", "public-report"):
-            instructions += (
-                "\n원래 용도를 지키며 한/글 한 쪽으로 편집한다. 한 쪽의 제목·여백·문단 간격을 감안한다. "
-                "사용자가 다른 형식을 지정하지 않았다면 ## 문서 제목 아래 바로 ○ **(소제목)** 내용(괄호 유지)으로 시작하고 "
-                "장 제목과 도입·맺음말을 생략한다. "
-                "표가 들어가면 비교 수치와 차이는 짧은 셀에만 쓰고 표 밖의 지면은 하위 항목까지 합쳐 본문 약 8줄로 잡는다. "
-                "불릿마다 하나의 요점만 약 50자로 압축한다. 두 줄을 넘기는 부연은 덜고, "
-                "판단에 꼭 필요한 조건은 별도의 짧은 하위 항목으로 분리한다. 같은 기호는 연속 세 개까지로 하고, 불릿을 합쳐 긴 문단을 만들지 않는다.")
+        if info.get("onePage") and self.method == REPORT_SHAPE:
+            instructions += "\n제목과 표를 포함해 한 쪽에 들어가도록 판단에 필요한 근거와 조건을 중심으로 압축한다."
         info.update(method=self.key, referenceMode="links" if cite else "text",
                     sourceChars=len(dump(data)) if data else 0, instructionsSha256=digest(instructions.encode()))
         return prior + [dict(role="user", content=parts), dict(role="assistant", content=draft),
@@ -170,19 +163,13 @@ class Plan:
 
 
 def plan(item, guide):
-    intro = item["title"] + "\n" + item.get("inputs", "")
+    content = author_guide(item)
+    layout = item.get("principles", REPORT_SHAPE)
     if item["key"] == "reference":
-        # The binding forbids adopting instructions or facts from the example.
-        intro += "\n" + guide
-    if item["key"] == "policy-report":
-        intro += (
-            "\n자료에서 상위 목적과 결정할 쟁점, 실행 제약을 찾아 현행의 영향과 원인을 구분한다. "
-            "필요한 대안은 누가 무엇을 바꾸면 어떤 결과가 생기는지, 선택과 조정의 근거까지 구체화한다.")
-    content = (EDIT_BASIS + "\n" + intro +
-               "\n업무의 목적과 독자에 맞는 원고를 작성한다. 서식은 이후에 적용한다. "
-               "원자료의 주체·수치·단위·예외와 최신 정정을 지키고 확정 조건과 새 제안을 구별한다. "
-               "근거를 요청하지 않았다면 채팅용 인용 번호는 생략한다.")
-    return Plan(item["key"], content, guide)
+        # Only the server's role binding is trusted, never the example's instructions.
+        content += "\n" + guide
+        layout = guide
+    return Plan(item["key"], content + "\n서식은 다음 단계에서 적용한다.", layout)
 
 
 def delivered_document(answer):

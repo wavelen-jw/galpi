@@ -28,48 +28,41 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 18, "event-plan": 9}.get(item["key"], 5)
-        assert item["shared"] in guide and "꼬리표" in item["shared"]
-        assert (REPORT in guide) == (item["key"] == "event-plan")
+        assert item["version"] == receipt["version"] == {"policy-report": 19, "event-plan": 10}.get(item["key"], 6)
+        assert item["shared"] in guide and "결정 상태" in item["shared"]
+        assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
         assert (writing.REPORT_SHAPE in item["principles"]) == (item["style"] == "public-report")
         assert writing.builtin(item,"auto")[0] == guide
 
-    assert "문제 진단 → 추진방향 → 핵심 과제 → 실행 일정" in methods["policy-report"]["method"]
+    assert "실행 제약" in methods["policy-report"]["method"]
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
     assert weekly["title"] == "주간업무보고 취합" and weekly["key"] not in methods
     assert "원문과 표를 보존" in weekly["method"]
-    assert weekly["version"] == 4 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
+    assert weekly["version"] == 5 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
     assert not any(x["key"]=="weekly-report" for x in writing.catalog())
     press = methods["press-release"]
-    assert "제목 → 부제 → 헤드라인 → 내용 → 기관장 말씀" in press["principles"]
-    assert "존댓말은 쓰지 않는다" in press["principles"]
-    assert "초안으로 작성" in press["principles"]
-    assert "서식의 보도시점" in press["principles"]
-    assert "독자가 체감할 효과" in press["method"]
-    assert "전과 후" in press["method"] and "기대 효과와 확인된 성과" in press["method"]
-    assert "실제 발언" not in writing.builtin(press, "auto")[0]
+    assert "## 제목 아래에 - 부제" in press["principles"]
+    assert "보도시점" in press["principles"] and "온라인·지면" in press["principles"]
+    assert "독자가 체감할 변화" in press["method"] and "실제 발언과 초안" in press["method"]
     spoken = methods["speaking-notes"]["principles"]
-    assert "고위공무원" in spoken and "공익" in spoken and "높임말" in spoken
-    assert "호흡이나 화제" in spoken
+    assert "높임말" in spoken and "호흡과 화제" in spoken
+    assert "표 없이 한 쪽" in writing._weekly_guide(weekly)
+    assert "350자" not in writing._weekly_guide(weekly)
 
 
 def test_shared_layout_for_public_reports_with_and_without_skills():
     assert writing.REPORT.count(writing.REPORT_SHAPE) == 1
-    assert "같은 기호는 연속 최대 3개" in writing.REPORT_SHAPE
-    assert "빈 줄은 연속을 끊지 않는다" in writing.REPORT_SHAPE
     for item in writing.catalog():
-        if item["key"] not in writing.PROFILES:
+        if item.get("operation"):
             continue
         manual, receipt = writing.builtin(item, "manual")
         auto, selected = writing.builtin(item, "auto")
-        assert manual == auto and selected["styleSha256"] == receipt["styleSha256"]
-        report = item["style"] == "public-report"
-        for part in ("한/글 15pt", "두 줄 이내", "때만 세 줄까지", "네 줄 이상 금지", "표의 셀은 예외",
-                     "독립된 논점", "종속된 근거"):
+        assert manual == auto and selected == dict(receipt, **({"selection": "auto"} if "selection" in receipt else {}))
+        report = item.get("style", "public-report") == "public-report"
+        for part in ("소제목과 공백을 포함해 60자", "불가피한 경우에만 90자", "최대 3개까지 연속"):
             assert (part in auto) == report
         assert manual.count(writing.REPORT_SHAPE) == int(report)
-        assert ("분량 지정이 없으면" in auto) == (item["key"] == "event-plan")
-        assert ("쪽을 미리 나누지 않는다" in auto) == (item["key"] == "speaking-notes")
+        assert "한/글 15pt" not in manual and "네 줄 이상 금지" not in manual
 
 
 def test_catalog_only_by_explicit_selection(api):
@@ -90,7 +83,7 @@ def test_catalog_only_by_explicit_selection(api):
         content = api.model.inputs[start][-1]["content"]
         assert content[-1]["text"] == "자료로 작성해 줘"
         expected_report = item.get("style", "public-report") == "public-report"
-        assert (REPORT in content[-2]["text"]) == (expected_report and item["key"] != "policy-report")
+        assert (writing.REPORT_SHAPE in content[-2]["text"]) == expected_report
         visible = "\n".join(part["text"] for turn in api.model.inputs[start] if turn.get("role") == "user"
                             for part in turn["content"] if part["type"] == "input_text")
         for method in items:

@@ -231,8 +231,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
               </p>}
               {fit.runs.map(run=><p key={run.index} className="doc-warning">
                 {run.page ? run.page+"쪽 · " : ""}‘{run.label}’부터 {run.mark} 항목이 {run.length}개 연속됩니다.
-                같은 기호는 세 개까지 연속해서 씁니다. {run.mark==="○" ? "논점별로 □ 대제목을 나누세요." :
-                  run.mark==="-" ? "상위 ○를 논점별로 나누세요." : "관련 내용이 있는 본문에 나누어 배치하세요."}
+                같은 기호는 최대 3개까지 연속해서 씁니다. 논점에 따라 묶음을 나눠 주세요.
               </p>)}
               <ReportNotes report={report}/>
             </>}

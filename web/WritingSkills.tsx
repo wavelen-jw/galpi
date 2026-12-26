@@ -19,7 +19,7 @@ type Pick = (choice:WritingChoice)=>void;
 // Short navigation copy. Details, prerequisites and the binding hash come
 // from the same reviewed catalog used to construct the model request.
 const summary:Record<string,{icon:SymbolName;purpose:string;short:string}> = {
-  "policy-report":{icon:"report",short:"문제와 과제, 추진일정",purpose:"문제와 원인을 짚고 추진방향, 핵심 과제, 실행 일정으로 연결합니다."},
+  "policy-report":{icon:"report",short:"쟁점과 대안, 판단 근거",purpose:"목적과 제약을 살펴 실행할 방안과 선택 근거를 제시합니다."},
   "press-release":{icon:"file",short:"독자가 체감할 변화",purpose:"독자가 체감할 변화와 효과를 제목과 첫 문단에 담습니다."},
   "speaking-notes":{icon:"quote",short:"행사 발언과 인사말",purpose:"화자와 청중, 발언 시간에 맞춰 낭독 원고나 현장용 요지를 씁니다."},
   "event-plan":{icon:"clock",short:"진행 순서와 역할",purpose:"행사 목적, 진행 순서, 시간과 담당자별 역할을 정리합니다."},
