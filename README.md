@@ -55,7 +55,7 @@
 
 ![회원 두 명과 게스트 한 명이 같은 한글 문서를 편집하는 세 화면](docs/images/galpi-coediting.webp)
 
-**[공동편집 영상 원본 받기 · MP4, 44초](docs/videos/galpi-coediting.mp4?raw=true)**
+**[공동편집 영상 원본 받기 · MP4, 44초](https://raw.githubusercontent.com/wavelen-jw/galpi/main/docs/videos/galpi-coediting.mp4)**
 
 운영 웹에서 시험 문서를 연 세 사람의 화면을 나란히 녹화했습니다. 일부 대기 구간을 생략하고 약 2배속으로 재생합니다. 32초부터는 문서 소유자가 v3를 내려받는 동안 동료들이 내용을 추가하고, 소유자가 v4를 저장하는 과정을 볼 수 있습니다.
 
