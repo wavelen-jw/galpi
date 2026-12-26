@@ -35,3 +35,8 @@ import {literalMarkdown} from "../web/literalMarkdown.ts";
 assert.equal(literalMarkdown("주민센터 **3곳**에서 **예약**을 실시"), "주민센터 **3곳**에서 **예약**을 실시");
 assert.equal(literalMarkdown("김**수 및 박**희"),"김\\*\\*수 및 박\\*\\*희");
 assert.equal(literalMarkdown("`김**수`"), "`김**수`");
+for (const sample of ["\x60**25%**만\x60", "~~~md\n**20%**이\n~~~", "[자료](https://example.org/**50%**값)", "김**수", "한 **상한**은"]){
+  const rendered=literalMarkdown(sample);
+  assert.equal(rendered,sample==="김**수"?"김\\*\\*수":sample);
+}
+assert.equal(reportParagraphs("ㅇ 설명\n  - 세부\nㅇ 다음"),"ㅇ 설명\n\n  - 세부\n\nㅇ 다음");

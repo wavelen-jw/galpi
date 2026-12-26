@@ -251,3 +251,12 @@ for (const receipt of [{writingUnavailable:true}, {writingMode:"off"}, {document
   assert.equal(archivedReport({...legacy,receipts:[...legacy.receipts,receipt]}), undefined);
 for (const answer of [plan,doc,legacy.answer+"\n## 부록",legacy.answer+"\n\n---\n\n후기",legacy.answer+"\n~~~"])
   assert.equal(archivedReport({...legacy,answer}), undefined);
+
+// Strong labels may include the marker itself. The safety check must
+// still catch a changed, deleted, added or reordered outline item.
+const inside=render("## 개요\n\n**ㅇ (요지)** 조건\n\n**□ 내용**\n\n**○ (검토)** 변경");
+const blocks=["ㅇ (요지) 조건","□ 내용","○ (검토) 변경"];
+assert.ok(inspect(inside,blocks).valid);
+for(const draft of [blocks.slice(1),blocks.toReversed(),blocks.concat("ㅇ 추가"),["○ (요지) 조건",...blocks.slice(1)]])
+  assert.ok(inspect(inside,draft).missing);
+assert.equal(render(header+"| 자료 <br/> 추가 | 확인 |").markdown,header+"| 자료 추가 | 확인 |");

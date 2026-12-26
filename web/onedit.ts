@@ -635,7 +635,7 @@ export class Editor {
       // The ordinary importer numbers H2 as a chapter. A single leading
       // title should remain an unnumbered title in the exported document.
       const titled=/^##[ \t]+/.test(copy) && !/\n#{1,2}[ \t]+/.test(copy) ? copy.slice(1) : copy;
-      const markdown=report ? reportSource(report.markdown) : literalMarkdown(titled);
+      const markdown=report ? reportSource(report.markdown) : literalMarkdown(documentMarkdown.documentStructure(titled));
       if (!spec && !markdown.trim()) throw Error("문서로 열 본문이 없습니다.");
       const plain=!spec && !report && (markdown!==choice.answer || choice.answer.includes("\n"))
         ? documentMarkdown.plainDocument(markdown) : undefined;

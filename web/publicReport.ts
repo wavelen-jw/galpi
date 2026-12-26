@@ -1,3 +1,5 @@
+import { foldCellBreaks } from "./tableMarkdown";
+import { strongBoundaries } from "./literalMarkdown";
 import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
 import { answerView, documentBody, citedNumbers, citationSpans, type CitationScope } from "./citations";
@@ -73,9 +75,6 @@ function closeTableRows(lines:string[]) {
       let s=lines[j].trim();
       if (!s.startsWith("|")) s="| "+s;
       if (!/(?<!\\)\|$/.test(s)) s+=" |";
-      // A cell is a single line in the report importer. Fold only plain
-      // breaks between text in a recognised table, never parse arbitrary HTML.
-      if (!/[\\`]/.test(s)) s=s.replace(/(?<=[^|\s<>])<br[ \t]*\/?>(?=[^|\s<>])/gi, " ");
       lines[j++]=s;
     }
     i=j-1;
@@ -160,7 +159,7 @@ export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];qu
   const detached:string[] = [], uncertain:string[] = [], out:string[] = [];
   let previousRow = false;
   let titleDepth = 2, chapterDepth = 3;
-  const lines = raw.split("\n");
+  const lines = foldCellBreaks(raw).split("\n");
   closeTableRows(lines);
   for (let i=0; i<lines.length; i++) {
     const original = lines[i].trim();
@@ -271,16 +270,7 @@ export function reportSource(markdown:string) {
     numbered || bare ? bold(name) : "## " + name);
   const literal = sections.replace(/`[^`\n]*`|https?:\/\/[^\s|]+|(?<![\\~])~(?!~)/g,
     text => text==="~" ? "\\~" : text);
-  // GFM punctuation boundaries: **25%**임 can otherwise paint the stars.
-  // Represent the adjacent letter by its exact GFM character reference.
-  // No added whitespace, invisible characters, or change in emphasis span.
-  const escapes = new Set<number>();
-  for (const m of literal.matchAll(/\x60[^\x60\n]*\x60|https?:\/\/[^\s|]+|(?<![\\*])\*\*([^*\n]+)\*\*(?!\*)/g)) {
-    if (!m[1]) continue;
-    if (/^[\p{P}\p{S}]/u.test(m[1])) escapes.add(m.index! - 1);
-    if (/[\p{P}\p{S}]$/u.test(m[1])) escapes.add(m.index! + m[0].length);
-  }
-  return literal.replace(/[가-힣A-Za-z0-9]/g, (c,i) => escapes.has(i) ? "&#"+c.charCodeAt(0)+";" : c);
+  return strongBoundaries(literal);
 }
 
 export function reportProblem(markdown:string) {
@@ -309,7 +299,9 @@ export function reportFit(draft:Prepared, markdown?:string, planning=false) {
   const marks = (v:string) => v.trim()[0]==="•" ? "-" : v.trim()[0];
   const copy=markdown?.split("\n");
   if (copy) closeTableRows(copy); // A local edit may have omitted the outer pipes.
-  const source = copy?.filter(v=>/^\s*(?:[○□※]|[ㅇ-]\s)/.test(v));
+  // The editor sees the visible marker even when a strong span starts
+  // before it. Compare the same sequence without changing the styled text.
+  const source = copy?.map(v=>v.replace(/^(\s*)\*\*([□○ㅇ※-])\s+([^*\n]+)\*\*/, "$1$2 **$3**")).filter(v=>/^\s*(?:[○□※]|[ㅇ-]\s)/.test(v));
   const missing = source!==undefined && source.map(marks).join("")!==bullets.map(b=>marks(b.text)).join("");
   // Review the current copy while emphasis is still visible. Plain SDK text
   // cannot distinguish a bold group heading from the body following it.

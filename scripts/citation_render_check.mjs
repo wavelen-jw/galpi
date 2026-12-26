@@ -77,3 +77,24 @@ test("soft breaks before outline items survive in ordered sections",()=>{
   assert.doesNotMatch(render("~~~text\n"+text+"\n~~~",refs),/<br\/>/);
   assert.doesNotMatch(render("일반\nㅇㅇ 확인",refs),/<br\/>/);
 });
+
+test("emphasis and citations survive punctuation before a Korean particle",()=>{
+  const input="**40%(잠정)**를 적용, **25%**만 [S1]\n\n" +
+    "| 구분 | 비율 |\n| --- | ---: |\n| 미정 | **15%**까지 |";
+  const html=render(input,refs);
+  assert.match(html,/<strong>40%\(잠정\)<\/strong>를/);
+  assert.match(html,/<strong>25%<\/strong>만/);
+  assert.match(html,/<strong>15%<\/strong>까지/);
+  assert.equal((html.match(/근거 S1 원문 보기/g)??[]).length,1);
+  assert.equal(answerView(input,refs).body,input);
+});
+
+test("table cell break is visible and notes do not become empty rows",()=>{
+  const input="2. 건수\n| 항목 | 수 |\n| --- | ---: |\n| 오전 <br /> 오후 | 3 |\n※ 중복 제외\n○ 검토 중";
+  const html=render(input,[]);
+  assert.match(html,/<td>오전 <br\/> 오후<\/td>/);
+  assert.match(html,/<\/table>[\s\S]*※ 중복 제외/);
+  assert.equal((html.match(/<tr>/g)??[]).length,2);
+  assert.doesNotMatch(render(input.replace("<br />","<br id=x>"),[]),/<br id=/);
+  assert.equal(reportCopy(input,[]),input);
+});

@@ -3,28 +3,7 @@ import Markdown from "react-markdown";
 import gfm from "remark-gfm";
 import type { Root, ElementContent } from "hast";
 import { citationSpans, type CitationScope } from "./citations";
-
-// A numbered heading immediately followed by a pipe table is parsed as one
-// list item. Split it only for an unambiguous, unindented GFM table.
-function tableBoundaries(text:string) {
-  if (!text.includes("|")) return text;
-  const lines=text.split("\n");
-  let fence="";
-  const cells=(line:string)=>/^\|[^\\\x60]+\|\s*$/.test(line) ? line.trimEnd().slice(1,-1).split("|") : [];
-  return lines.map((line,i)=>{
-    const marker=line.match(/^ {0,3}(\x60{3,}|~{3,})/)?.[1];
-    if (fence || marker) {
-      if (!fence) fence=marker!;
-      else if (marker?.startsWith(fence) && line.trim()===marker) fence="";
-      return line;
-    }
-    if (!/^ {0,3}\d{1,9}[.)][ \t]+\S/.test(line) || i+3>=lines.length) return line;
-    const heads=cells(lines[i+1]), divider=cells(lines[i+2]), row=cells(lines[i+3]);
-    if (heads.length<2 || heads.length!==divider.length || heads.length!==row.length ||
-        !heads.every(s=>s.trim()) || !divider.every(s=>/^\s*:?-{3,}:?\s*$/.test(s))) return line;
-    return line+"\n";
-  }).join("\n");
-}
+import { tableBoundaries } from "./tableMarkdown";
 
 // The display escapes masks and numeric tildes, but never adds brackets.
 // Match their original offsets, including escaped examples and repeated tokens.
@@ -73,6 +52,10 @@ function outlineBreaks() {
       for (const child of node.children) {
         if (child.type!=="element" || ["pre","code","a","button"].includes(child.tagName)) continue;
         walk(child);
+        if (child.tagName==="td" || child.tagName==="th") {
+          child.children=child.children.map(part=>part.type==="raw" && /^<br[ \t]*\/?>$/i.test(part.value)
+            ? {type:"element",tagName:"br",properties:{},children:[]} : part);
+        }
         if (child.tagName!=="li" && child.tagName!=="p") continue;
         child.children=child.children.flatMap((part):ElementContent[]=>{
           if (part.type!=="text") return [part];

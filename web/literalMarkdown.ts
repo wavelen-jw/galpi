@@ -15,7 +15,22 @@ export function literalMarkdown(text:string) {
     for(const pair of line.matchAll(/(?<![\p{L}\d*])\*\*(?!\s)([^*\x60]+?)(?<!\s)\*\*(?!\*)/gu)){
       paired.add(pair.index!+pair[0].length-2);
     }
-    return line.replace(/(\x60+).*?\1|\]\([^)]*\)|https?:\/\/\S+|(?<=[\p{L}\d])\*+(?=[\p{L}\d])|(?<=\d)~(?=\d)/gu,
+    const protectedLine=line.replace(/(\x60+).*?\1|\]\([^)]*\)|https?:\/\/\S+|(?<=[\p{L}\d])\*+(?=[\p{L}\d])|(?<=\d)~(?=\d)/gu,
       (token,_code,index)=>!paired.has(index) && (token.startsWith("*") || token==="~") ? [...token].map(c=>"\\"+c).join("") : token);
+    return strongBoundaries(protectedLine);
   }).join("\n");
+}
+
+export function strongBoundaries(literal:string) {
+  if (!literal.includes("**")) return literal;
+  // GFM punctuation boundaries: **25%**임 can otherwise paint the stars.
+  // Represent the adjacent letter by its exact GFM character reference.
+  // No added whitespace, invisible characters, or change in emphasis span.
+  const escapes = new Set<number>();
+  for (const m of literal.matchAll(/(\x60+).*?\1|\]\([^)]*\)|https?:\/\/[^\s|]+|(?<![\\*])\*\*([^*\n]+)\*\*(?!\*)/g)) {
+    if (!m[2]) continue;
+    if (/^[\p{P}\p{S}]/u.test(m[2])) escapes.add(m.index! - 1);
+    if (/[\p{P}\p{S}]$/u.test(m[2])) escapes.add(m.index! + m[0].length);
+  }
+  return literal.replace(/[가-힣A-Za-z0-9]/g, (c,i) => escapes.has(i) ? "&#"+c.charCodeAt(0)+";" : c);
 }

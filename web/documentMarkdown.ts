@@ -1,3 +1,5 @@
+import { foldCellBreaks, tableBoundaries } from "./tableMarkdown";
+import { reportParagraphs } from "./referenceMarkdown";
 import gfm from "remark-gfm";
 import parse from "remark-parse";
 import { unified } from "unified";
@@ -9,10 +11,14 @@ const shape = (tree:unknown) => JSON.stringify(tree, (key, value) => key === "po
 
 // Check actual GFM nodes, so escaped tags, inline code and table pipes
 // aren't mistaken for unsupported block syntax.
+export function documentStructure(text:string) {
+  return reportParagraphs(foldCellBreaks(tableBoundaries(text)));
+}
+
 export function conversionIssue(text:string) {
   if (!/[<\x60~]|^(?: {4}|\t)/m.test(text)) return "";
   type Node = {type:string; children?:Node[]};
-  const nodes: Node[] = [...reader.parse(text).children];
+  const nodes: Node[] = [...reader.parse(documentStructure(text)).children];
   while(nodes.length) {
     const node=nodes.pop()!;
     if(node.type==="code") return "코드 블록은 한글 문서로 열 수 없습니다. 답변을 복사하거나 MD 파일로 내려받으세요.";
