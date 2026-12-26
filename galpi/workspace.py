@@ -243,6 +243,10 @@ def bucket(space):
 
 
 def release_chats(db, owner, space):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_desk_places'").fetchone():
+        # A newly created workspace can reuse the old spelling. Never relink its drafts.
+        db.execute("""UPDATE galpi_desk_places SET place=nullif(place,?),scope=nullif(scope,?)
+                      WHERE owner=? AND (place=? OR scope=?)""",(space,space,owner,space,space))
     db.execute("UPDATE chat_nav SET section='recent',manual=NULL WHERE owner=? AND section=?",
                (owner,bucket(space)))
 

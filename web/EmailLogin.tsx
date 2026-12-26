@@ -12,9 +12,11 @@ const errors:Record<string,string>={
   enrollment:"가입 조건이 변경되었습니다. 다시 인증하세요.",
   email:"이메일 주소 또는 도메인을 확인하세요.",
 };
+class LoginRequired extends Error {}
 async function post(path:string,data:object,workspace=""){
   const r=await fetch("/work/account/"+path,{method:"POST",headers:{"X-Galpi-Workspace":workspace,"Content-Type":"application/json"},
     body:JSON.stringify(data),cache:"no-store",redirect:"error"});
+  if(path==="manage"&&(r.status===401||r.status===403))throw new LoginRequired("로그인 상태나 권한이 변경되었습니다. 다시 로그인하세요.");
   const v=await r.json();
   if(!r.ok)throw Error(errors[v.detail]||"요청을 처리할 수 없습니다. 입력 내용과 로그인 상태를 확인하세요.");
   return v;
@@ -83,19 +85,30 @@ export function AccountManager({admin,close,workspace,operations}:{operations?:b
   const visible=members.filter(m=>(!filter||memberStatus(m)===filter)&&
     (m.name+" "+m.email).toLowerCase().includes(query.trim().toLowerCase()));
   const action=admin?"members":"devices";
-  useEffect(()=>{let active=true;post("manage",{action},workspace).then(v=>{if(active)show(v);}).catch(e=>notify(e.message));return()=>{active=false;};},[action,workspace]);
+  const [attempt,retry]=useState(0),[canRetry,allowRetry]=useState(false);
+  function unavailable(error:unknown){
+    show(undefined);allowRetry(!(error instanceof LoginRequired));
+    notify(error instanceof LoginRequired?error.message:"목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.");
+  }
+  useEffect(()=>{
+    let active=true;
+    show(undefined);notify("");allowRetry(false);
+    post("manage",{action},workspace).then(v=>{if(active)show(v);}).catch(e=>{if(active)unavailable(e);});
+    return()=>{active=false;};
+  },[action,workspace,attempt]);
   async function change(data:object){
     lock(true);notify("");
     try{
       await post("manage",data,workspace);
-      show(await post("manage",{action},workspace));notify("처리했습니다.");
-    }catch(e){notify(String(e));}finally{lock(false);}
+      try{show(await post("manage",{action},workspace));notify("처리했습니다.");}catch(e){unavailable(e);}
+    }catch(e){if(e instanceof LoginRequired)unavailable(e);else notify(e instanceof Error?e.message:"요청을 처리하지 못했습니다.");}finally{lock(false);}
   }
   return <Modal variant={admin?"member-panel":""} title={admin?"회원 관리":"로그인 기기"} close={close}>
     <div className="panel-body">
     <fieldset className="email-auth" disabled={busy}>
       {!list&&!message&&<span>불러오는 중…</span>}
       {message&&<div role="status">{message}</div>}
+      {canRetry&&<button className="secondary" onClick={()=>retry(n=>n+1)}>다시 시도</button>}
       {list?.devices?.map(d=><div className="login-device" key={d.id}><span>{d.label||"브라우저"}<small>{date(d.expires)} 만료</small></span>
         {d.current?"현재 기기":<button className="secondary" onClick={()=>void change({action:"revoke",id:d.id})}>로그아웃</button>}</div>)}
       {(list?.devices?.length??0)>1&&<button className="secondary" onClick={()=>void change({action:"revoke",id:"others"})}>다른 모든 기기 로그아웃</button>}

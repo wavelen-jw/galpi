@@ -138,6 +138,8 @@ class Bridge(Policy):
         check(s.chat or name in ("close", "renew"))
         if name=='checkpoint-start':
             return checkpoints.attach(db,s,d)
+        if name=='checkpoint-place':
+            return checkpoints.change_scope(db,s,d)
         if name=='checkpoint-open':
             return checkpoints.download(db,s,d)
         if name=='close':
@@ -191,7 +193,7 @@ class Bridge(Policy):
         if name=='approve':
             if s.draft and s.review and s.review["grant"].get("method")=="openDocument":
                 if s.draft.get('head'):
-                    checkpoints.restore_check(db,s,s.draft)
+                    checkpoints.confirm_location(db,s,d.get("context"))
                 else:
                     templates.validate(db, s, s.draft)
             if s.review and s.review['grant'].get('form'):

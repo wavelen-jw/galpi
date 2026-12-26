@@ -424,12 +424,13 @@ const SidebarView = memo(function SidebarView(p: Props) {
     if(m.type==="account")return <>
       {!p.demo.enabled && <>
         {p.demo.email && <p className="account-email">{p.demo.email}</p>}
+        {hosted&&p.demo.emailLogin&&p.demo.verified===false&&<p className="account-email">시험 계정에서는 로그인 기기를 관리할 수 없습니다.</p>}
         <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
         {p.trash&&<button onClick={()=>{popup(null);p.trash?.();}}><Icon name="trash"/>휴지통</button>}
         <hr/>
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
-      {hosted&&p.demo.emailLogin&&<button onClick={()=>{popup(null);manager("devices");}}><Icon name="lock"/>로그인 기기</button>}
+      {hosted&&p.demo.emailLogin&&p.demo.verified&&<button onClick={()=>{popup(null);manager("devices");}}><Icon name="lock"/>로그인 기기</button>}
       {hosted&&p.demo.manageAccounts&&<button onClick={()=>{popup(null);manager("members");}}><Icon name="user"/>회원 관리</button>}
       {hosted&&p.demo.operations&&<a href="/work/ops" target="_blank" rel="noreferrer"><Icon name="report"/>운영 현황</a>}
       {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>서비스 소개</a>}

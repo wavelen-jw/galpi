@@ -13,6 +13,13 @@ CREATE TABLE IF NOT EXISTS galpi_desk(
  name TEXT NOT NULL, touched INTEGER NOT NULL, head TEXT, write_id TEXT, sha TEXT, content BLOB,
  CHECK ((head IS NULL) = (content IS NULL)));
 CREATE INDEX IF NOT EXISTS galpi_unsaved ON galpi_desk(owner,touched DESC) WHERE head IS NOT NULL;
+CREATE TABLE IF NOT EXISTS galpi_desk_places(
+ slot TEXT PRIMARY KEY, owner TEXT NOT NULL, head TEXT NOT NULL, place TEXT, scope TEXT);
+CREATE INDEX IF NOT EXISTS desk_places_owner ON galpi_desk_places(owner);
+CREATE TRIGGER IF NOT EXISTS draft_location_drop AFTER DELETE ON galpi_desk BEGIN
+ DELETE FROM galpi_desk_places WHERE slot=old.slot; END;
+CREATE TRIGGER IF NOT EXISTS draft_location_clear AFTER UPDATE OF head ON galpi_desk WHEN new.head IS NULL BEGIN
+ DELETE FROM galpi_desk_places WHERE slot=old.slot; END;
 CREATE INDEX IF NOT EXISTS draft_digest ON galpi_desk(sha);
 CREATE TRIGGER IF NOT EXISTS draft_removed AFTER DELETE ON galpi_desk WHEN old.sha IS NOT NULL BEGIN
  INSERT OR IGNORE INTO retired_objects VALUES ('drafts',old.sha); END;
@@ -69,13 +76,13 @@ def workspace_drafts(db, owner, *, recent=False, source=None):
     # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     rows=db.execute("""
         SELECT d.chat,d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
-               s.version AS edition,CASE WHEN d.source IS NOT NULL THEN coalesce(w.workspace,'')
-                   ELSE coalesce(t.workspace,'') END workspace
+               s.version AS edition,CASE WHEN d.base IS NOT NULL THEN coalesce(w.workspace,'')
+                   ELSE p.place END workspace
         FROM galpi_desk d
         JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner
         LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
         LEFT JOIN galpi_work_files w ON w.source=s.id
-        LEFT JOIN turns t ON t.id=coalesce(d.turn,c.head) AND t.owner=d.owner
+        LEFT JOIN galpi_desk_places p ON p.slot=d.slot AND p.owner=d.owner AND p.head=d.head
         WHERE d.owner=:owner AND d.head IS NOT NULL AND (d.source IS NULL OR s.id IS NOT NULL)
         """ + predicate + " ORDER BY d.touched DESC,d.rowid DESC " + limit,
         dict(owner=owner,source=source))
@@ -96,7 +103,7 @@ def list_work(db, owner, chat):
 
 def _found(db, s, slot):
     check(isinstance(s.owner, Member))
-    return db.execute("""SELECT slot,head,name,source,base,turn,write_id,sha,CASE typeof(content) WHEN 'integer' THEN content ELSE length(content) END AS size
+    return db.execute("""SELECT slot,head,name,source,base,turn,touched,write_id,sha,CASE typeof(content) WHEN 'integer' THEN content ELSE length(content) END AS size
                  FROM galpi_desk WHERE slot=? AND owner=? AND chat=?""",
                       (ident(slot), s.owner, s.chat)).fetchone()
 
@@ -111,6 +118,66 @@ def _matches(row, doc):
     return row and all(row[k] == doc[k] for k in ('source','base','turn','name'))
 
 
+def _available(db, owner, name):
+    """An explicit empty string means unrestricted/default. None always requires review."""
+    from fastapi import HTTPException
+    from ..workspace import require_workspace
+    if not isinstance(name, str) or len(name)>200 or "\x00" in name:
+        return None
+    try:
+        require_workspace(db,owner,name)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        return None
+    return name
+
+
+def _location(db, s, row):
+    from ..workspace import linked
+    saved=db.execute("""SELECT place,scope FROM galpi_desk_places WHERE slot=? AND owner=? AND head=?""",
+                     (row["slot"],s.owner,row["head"])).fetchone()
+    place,scope=saved if saved else (None,None)
+    if row["base"]:
+        place=linked(db,row["base"])
+    current=db.execute("""SELECT t.workspace FROM active_chats c JOIN turns t ON t.id=c.head AND t.owner=c.owner
+                          WHERE c.id=? AND c.owner=?""",(s.chat,s.owner)).fetchone()
+    if current:
+        scope=current[0]
+    return dict(place=_available(db,s.owner,place),scope=_available(db,s.owner,scope))
+
+
+def _remember(db, s, slot, head, context):
+    if context is None:
+        return
+    exact(context,"place scope")
+    place=_available(db,s.owner,context["place"])
+    scope=_available(db,s.owner,context["scope"])
+    db.execute("""INSERT INTO galpi_desk_places(slot,owner,head,place,scope) VALUES(?,?,?,?,?)
+                  ON CONFLICT(slot) DO UPDATE SET head=excluded.head,place=excluded.place,scope=excluded.scope
+                  WHERE galpi_desk_places.owner=excluded.owner""",(slot,s.owner,head,place,scope))
+
+
+def change_scope(db, s, data):
+    """Changing an unsent chat's scope updates only metadata of the exact working copy."""
+    exact(data,"sessionId binding slot ifMatch scope previous")
+    s.same(data['binding'])
+    doc=s.active
+    check(doc and not s.receipt and not doc.get("template") and doc.get("slot")==ident(data["slot"]))
+    _lock(db)
+    validate_access(db,s)
+    row=verify(db,s,doc)
+    _check(row["head"]==ident(data["ifMatch"]))
+    context=_location(db,s,row)
+    _check(context["scope"]==data["previous"] and
+           not db.execute("SELECT 1 FROM active_chats WHERE id=? AND owner=? AND head IS NOT NULL",
+                          (s.chat,s.owner)).fetchone())
+    scope=_available(db,s.owner,data["scope"])
+    _check(scope is not None)
+    _remember(db,s,row["slot"],row["head"],dict(context,scope=scope))
+    return {"version":row["head"],"scope":scope}
+
+
 def attach(db, s, data):
     """First register after approval. Never obtain a new writer token from an existing draft."""
     s.same(data['binding'])
@@ -120,6 +187,9 @@ def attach(db, s, data):
     validate_access(db, s)
     if doc.get("slot"):
         verify(db, s, doc)
+        if doc.get("reselected"):
+            restore_check(db,s,doc)
+            _remember(db,s,doc["slot"],doc["head"],doc.pop("reselected"))
     else:
         slot = uid('draft')
         if not doc["base"] and s.current["documentId"].startswith("T"):
@@ -179,8 +249,10 @@ def plan(db, s, data, doc, out):
     doc["expiresAt"]=ms()+120_000
     if doc["base"]:
         out["versionBase"]=True
+    doc["location"]=_location(db,s,row)
     out.update(file=doc["file"], expiresAt=doc["expiresAt"], name=doc["name"],
-               recovered=dict(slot=doc['slot'],version=doc['head'],source=doc['source'],turn=doc['turn']))
+               recovered=dict(slot=doc['slot'],version=doc['head'],source=doc['source'],turn=doc['turn'],
+                              touched=row["touched"],location=doc["location"]))
     s.draft=doc
     s.review=s.permit=s.incoming=None
     return out
@@ -189,6 +261,23 @@ def plan(db, s, data, doc, out):
 def restore_check(db, s, doc):
     row = verify(db, s, doc)
     _check(row['head'] and doc['file']['sha256']==row['sha'] and doc['file']['byteLength']==row['size'])
+    _check(doc.get("location")==_location(db,s,row))
+    if doc.get("reselected"):
+        for name in doc["reselected"].values():
+            _check(_available(db,s.owner,name) is not None)
+
+
+def confirm_location(db, s, context):
+    """Only missing values can be chosen. Write after confirmed open at attach()."""
+    doc=s.draft
+    restore_check(db,s,doc)
+    if context is not None:
+        exact(context,"place scope")
+        for key,name in context.items():
+            prior=doc["location"][key]
+            _check((prior is None or prior==name) and _available(db,s.owner,name) is not None)
+        if context != doc["location"]:
+            doc["reselected"]=context
 
 
 def download(db, s, data):
@@ -221,7 +310,13 @@ def _hwpx(raw):
 
 
 def write(bridge, owner, data, raw):
-    exact(data, 'sessionId binding slot ifMatch writeId sha256 byteLength')
+    has_context=isinstance(data,dict) and "context" in data
+    context=exact(data["context"],"place scope") if has_context else None
+    # Older hosts always issue an ordinary draft. A new host may propose
+    # retiring its OWN draft, but only a byte-identical formal file qualifies.
+    identical = isinstance(data, dict) and data.get("unchanged") is True
+    exact(data, 'sessionId binding slot ifMatch writeId sha256 byteLength'
+          + (' unchanged' if identical else '') + (' context' if has_context else ''))
     check(isinstance(owner, Member))
     nonce=ident(data['writeId'])
     value=digest(raw)
@@ -240,6 +335,14 @@ def write(bridge, owner, data, raw):
         check(doc and not s.receipt and not doc.get('template') and doc.get('slot')==ident(data['slot']))
         row=_found(db,s,doc['slot'])
         _check(_matches(row, doc))
+        if identical:
+            _check(doc["source"] and doc["source"] == doc["base"] == s.current["hostVersion"])
+            _check(record(db, owner, doc["source"])["hash"] == value)
+            _check((bridge.store.file_dir/value).read_bytes() == raw)
+            validate_access(db, s)
+            if row["write_id"] == nonce:
+                _check(row["head"] is None and doc["head"] is None)
+                return dict(version=None, unchanged=True, sha256=value, writeId=nonce)
         if row['write_id']==nonce:
             _check(row['sha']==value and doc['head']==row['head'])
             return dict(version=row['head'], sha256=value, writeId=nonce)
@@ -248,6 +351,18 @@ def write(bridge, owner, data, raw):
         _base(db,s,doc)
         _other(db,s,doc)
         personal_write(db,doc["base"])
+        if identical:
+            # Same slot, principal, current binding, approved source and exact
+            # predecessor as a normal checkpoint. Never write a formal version.
+            changed=db.execute("""UPDATE galpi_desk SET content=NULL,sha=NULL,head=NULL,write_id=?,touched=?
+                WHERE slot=? AND owner=? AND chat=? AND head IS ?""",
+                (nonce,ms(),row["slot"],owner,s.chat,data["ifMatch"]))
+            _check(changed.rowcount == 1)
+            if not getattr(bridge, "distributed", False):
+                db.commit()
+            doc["head"]=None
+            s.released=None
+            return dict(version=None, unchanged=True, sha256=value, writeId=nonce)
         if publish is not None:
             publish()
         else:
@@ -263,6 +378,7 @@ def write(bridge, owner, data, raw):
                    WHERE slot=? AND owner=? AND chat=? AND head IS ?""",
                    (len(raw),value,new,nonce,ms(),row["slot"],owner,s.chat,data['ifMatch']))
         _check(changed.rowcount==1)
+        _remember(db,s,row["slot"],new,context)
         if not getattr(bridge,'distributed',False):
             db.commit()
         doc['head']=new

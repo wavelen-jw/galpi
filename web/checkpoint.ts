@@ -10,7 +10,7 @@ export type DraftWrite = {
   slot: string; ifMatch: Head; writeId: string; binding: Binding;
   bytes: ArrayBuffer; byteLength: number; sha256: string;
 };
-export type DraftAck = { version: string; writeId: string; sha256: string };
+export type DraftAck = { version: Head; unchanged?:true; writeId: string; sha256: string };
 export type Checkpoint = { binding: Binding; version: Head; status: 'stored' | 'clean' | 'current' };
 export type Notice =
   | { kind: 'stored'; result: Checkpoint }
@@ -185,8 +185,10 @@ export async function watchWorkingCopy(client: OneditHostClient, options: Writer
       throw new DraftError(errorCode(cause) === 'DRAFT_CONFLICT' ? 'DRAFT_CONFLICT' : 'DRAFT_WRITE_UNKNOWN', {cause});
     }
     alive();
-    if (!ack || !ack.version || typeof ack.version !== 'string' || ack.version === version ||
-        ack.writeId !== writeId || ack.sha256 !== out.sha256) throw new DraftError('DRAFT_ACK_MISMATCH');
+    const accepted=ack?.unchanged===true ? ack.version===null :
+      !!ack?.version && typeof ack.version==='string' && ack.version!==version;
+    if (!accepted || ack.writeId !== writeId || ack.sha256 !== out.sha256)
+      throw new DraftError('DRAFT_ACK_MISMATCH');
     version = ack.version;
     last = structuredClone(binding);
     unannounced = true;

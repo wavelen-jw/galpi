@@ -720,6 +720,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const weekly=React.useMemo(()=>({summaryIds:undefined as string[]|undefined,current:undefined as import("./WritingSkills").WeeklySession|undefined}),
     [chat?.id,storage,workspace,chatScope,token,demo?.workspace]);
   const work=useDocuments({
+    restoreScope:setWorkspace,
     leftTeam:link=>{openSettings("library",true);setSharedVersion(link);},
     spaces:me?.workspaces,
     saveSpace:navigation.projects.find(f=>f.id===(chat?list.find(c=>c.id===chat.id)?.project:newProject))?.space??chatScope??workspace,
@@ -1630,13 +1631,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const homeProject=!example && assignedProject ? navigation.projects.find(p=>p.id===assignedProject) : undefined;
   const searchSpace=chat?.head ? chatScope ?? "" : workspace.trim();
   const searchLabel=searchSpace ? workspaceTitle(me?.workspaces,searchSpace) : "기본";
-  const showScope=!example && !web && !!(searchSpace||homeProject?.space);
+  const editorPlace=work.editor && work.editor.chat===chat?.id && work.editor.name
+    ? work.editor.draftLocation?.place : undefined;
+  const restrictTo=homeProject?.space || editorPlace;
+  const showScope=!example && !web && !!(searchSpace||restrictTo||editorPlace!==undefined);
   const scopeHelp=searchSpace ? "이 업무공간의 허용된 자료를 검색합니다." :
     "미분류 자료와 설정에 따라 일반 대화에서 참조를 허용한 업무공간을 검색합니다.";
   const showHistory = history && !threadOnly && !directChat;
   const enabledOptions = !!(showHistory || web || correction || showScope);
   const blockedWeb = work.attached || !!chat?.head || !!selected.length || showHistory || !supportsWeb;
-  const notice = error && <div className="error-banner" role="alert">
+  const notice = !work.visible && !error && work.editor?.saveError ?
+    <div className="error-banner" role="alert"><span>{work.editor.saveError}</span>
+      <button className="secondary" onClick={work.toggle}>문서로 이동</button>
+    </div> : error && <div className="error-banner" role="alert">
     <span>{error.replace(/^Error: /,"")}</span>
     <button className="icon-btn" aria-label="알림 닫기" onClick={() => E("")}><Icon name="cross" size={17}/></button>
   </div>;
@@ -1844,11 +1851,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
-              {showScope && (chat?.head ?
+              {showScope && (chat?.head || (!searchSpace&&!restrictTo) ?
                 <span className="search-range" title={scopeHelp}>AI 검색 범위 · {searchLabel}</span> :
                 <button className="search-range" disabled={blocked} title={scopeHelp}
                   aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
-                  onClick={()=>setWorkspace(searchSpace ? "" : homeProject?.space ?? "")}>
+                  onClick={()=>setWorkspace(searchSpace ? "" : restrictTo ?? "")}>
                   <span>AI 검색 범위 · {searchLabel}</span>
                   <strong>{searchSpace ? "제한 해제" : "이 공간으로 제한"}</strong>
                 </button>)}
@@ -1929,7 +1936,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 onClick={() => send()}><Icon name="send" size={21}/></button>}
             </div>
           </div>
-          {empty && directChat && !demo.enabled && !input && !selected.length && !web && !work.visible && !work.attached &&
+          {empty && directChat && !demo.enabled && !adding && !input && !selected.length && !web && !work.visible && !work.attached &&
             <QuickStart key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
               upload={()=>filePicker.current?.click()} open={work.enabled?()=>work.choose("open"):undefined}
               join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
@@ -2003,7 +2010,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           createDocument={common&&work.enabled?space=>{showSettings(null);void work.openWorkspace("blank",undefined,space);}:undefined}
           ask={(space,note)=>{if(!input.trim()&&!selected.length||confirm("입력 중인 내용을 두고 업무공간에서 새 대화를 시작할까요?"))void startChat(undefined,{space,note});}}
           origin={returnToSource} goChat={id=>{showSettings(null);void openChat({id,title:"",head:null,turns:[]});}}
-          historyFiles={documents} visitFile={d=>void visitDocument(d)} picking={picking} teams={teams} team={inTeam&&teamView} switchLibrary={switchLibrary} invitations={invitations} link={sharedVersion} onSpace={setHubSpace} docked={docked} filters={filters} key={storage+":"+hubKey} docs={docs} selected={selected}
+          historyFiles={documents} visitFile={d=>void visitDocument(d)} picking={picking} teams={teams} team={inTeam&&teamView} switchLibrary={switchLibrary} invitations={invitations} link={sharedVersion} onSpace={setHubSpace} docked={docked} filters={filters} key={demo?.workspace+":"+storage+":"+hubKey} docs={docs} selected={selected}
           blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
           conversationScope={chatScope??workspace} discover={!!me.personalize&&!threadOnly} model={model}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}

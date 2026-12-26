@@ -49,6 +49,71 @@ def put(c,m,blob):
         'Content-Type':'application/octet-stream','x-onedit-export':json.dumps(m)})
 
 
+def test_draft_scope_is_not_the_destination_or_another_devices_head(draft):
+    from galpi import workspace
+    c,bridge,s=draft
+    name="검토 문서"
+    with c.web.db() as db:
+        workspace.create_space(db,s.owner,workspace.WorkspaceCreate(title=name))
+    blob=transport("local-only")
+    s.released=s.current
+    checkpoint=dict(meta(s,blob),context=dict(place=name,scope=name))
+    first=put(c,checkpoint,blob).json()["version"]
+    viewer=Session(s.owner,s.chat,s.epoch,"","",connected=True,current=s.current)
+    def restore():
+        with c.web.db() as db:
+            doc=dict(destination={},operationId="op",binding=viewer.current)
+            return desk.plan(db,viewer,dict(resume=dict(slot=s.active['slot'],version=first)),doc,{})["recovered"]
+    assert restore()["location"] == checkpoint["context"]
+    update=dict(sessionId=s.sid,binding=s.current,slot=s.active["slot"],ifMatch=first,previous=name,scope="")
+    def change(**kwargs):
+        return c.post(SOLAR+"/onedit/checkpoint-place",json=dict(update,**kwargs))
+    assert change(slot="alien").status_code==403
+    assert change(ifMatch="stale").status_code==409
+    assert change(scope="다른 계정").status_code==409
+    assert change().json()==dict(version=first,scope="")
+    assert change().status_code==409
+    with c.web.db() as db:
+        with pytest.raises(HTTPException):
+            desk.restore_check(db,viewer,viewer.draft)
+        assert desk.workspace_drafts(db,s.owner)[0]["workspace"]==name
+    assert restore()["location"]==dict(place=name,scope="")
+    with c.web.db() as db:
+        workspace.delete_space(db,s.owner,workspace.WorkspaceKey(workspace=name),bridge.store)
+        workspace.create_space(db,s.owner,workspace.WorkspaceCreate(title=name))
+    assert restore()["location"]==dict(place=None,scope="")
+    with c.web.db() as db:
+        with pytest.raises(HTTPException):
+            desk.confirm_location(db,viewer,dict(place=name,scope=name))
+        desk.confirm_location(db,viewer,dict(place="",scope=""))
+        viewer.active=viewer.draft
+        desk.attach(db,viewer,dict(binding=viewer.current))
+        assert desk.workspace_drafts(db,s.owner)[0]["workspace"]==""
+        assert not db.execute("SELECT 1 FROM sources").fetchone()
+        db.execute("DELETE FROM galpi_desk WHERE slot=?",(s.active["slot"],))
+        assert not db.execute("SELECT 1 FROM galpi_desk_places").fetchone()
+
+
+def test_legacy_unknown_draft_distinct_from_unclassified(draft):
+    c,bridge,s=draft
+    blob=transport("legacy")
+    location=dict(place=None,scope=None)
+    for context in (None,dict(place="",scope=""),dict(place="",scope="invalid")):
+        s.released=s.current
+        data=meta(s,blob)
+        if context is not None:
+            data["context"]=context
+            location=dict(place="",scope="" if not context["scope"] else None)
+        version=put(c,data,blob).json()["version"]
+        viewer=Session(s.owner,s.chat,s.epoch,"","",connected=True,current=s.current)
+        with c.web.db() as db:
+            doc=dict(destination={},operationId="op",binding=viewer.current)
+            restored=desk.plan(db,viewer,dict(resume=dict(slot=s.active['slot'],version=version)),doc,{})["recovered"]
+            assert restored["location"]==location
+            assert restored["touched"]>0
+            assert desk.download(db,viewer,dict(operationId="op")).body==blob
+
+
 @pytest.mark.parametrize("change", ["none", "expired", "revoked", "pending", "release"])
 def test_editor_restart_preserves_only_live_stable_bindings(draft, change):
     c,bridge,s=draft

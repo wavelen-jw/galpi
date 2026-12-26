@@ -4,6 +4,7 @@ import { conversionIssue } from "./documentMarkdown";
 import { useState, useRef, useEffect, useMemo } from "react";
 import type { Turn } from "./chatTypes";
 import type { Editor } from "./onedit";
+import type { Space } from "./workspace";
 import { weeklyProof, weeklyParts, type Control, type useDocumentActions } from "./documents";
 import { archivedReport, publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
 import { Icon, Modal } from "./ui";
@@ -151,8 +152,36 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   );
 }
 
+function locationPath(spaces:Space[],name:string) {
+  const names=new Map(spaces.map(s=>[s.name,s]));
+  const path:string[]=[];
+  while(name && names.has(name)){
+    const part=names.get(name)!;
+    names.delete(name);
+    path.unshift(part.title||name);
+    name=part.parent??"";
+  }
+  return path.join(" › ") || name;
+}
+
 export function Review({ d, e }: { d: Control; e: Editor }) {
   const r = e.review!;
+  const recovery=r.kind==="open" ? r.plan.recovered : undefined;
+  const [chosen,select]=useState<{place?:string;scope?:string}>({});
+  const place=recovery?.location.place??chosen.place, scope=recovery?.location.scope??chosen.scope;
+  const location=place!==undefined&&scope!==undefined ? {place,scope} : undefined;
+  const spaces=d.spaces??[];
+  function field(key:"place"|"scope",label:string,empty:string){
+    if(!recovery)return null;
+    const name=recovery.location[key];
+    return <label><span>{label}</span>{name!==null ? <strong>{name?locationPath(spaces,name):empty}</strong> :
+      <select aria-label={label} disabled={e.working} value={chosen[key]===undefined?"":JSON.stringify(chosen[key])}
+        onChange={ev=>select({...chosen,[key]:JSON.parse(ev.target.value)})}>
+        <option disabled value="">선택하세요</option>
+        <option value={JSON.stringify("")}>{empty}</option>
+        {spaces.map(s=><option key={s.name} value={JSON.stringify(s.name)}>{locationPath(spaces,s.name)}</option>)}
+      </select>}</label>;
+  }
   if(r.kind==="form")return <FormReview key={r.turn} item={r} editor={e}
       approve={d.approve} run={d.work} source={d.source}/>;
   const edit = r.kind === "edit";
@@ -173,7 +202,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   const excerpts=weeklyProof(source)?.initialExcerpts;
   const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage) : null;
   const tooLong = !!weekly && r.kind==="create" && (r.prepared.layout.pageCount!==1 || page?.ok===false);
-  const blocked = tooLong || page?.ok===false || (!!fit && !fit.valid) ||
+  const blocked = (!!recovery&&!location) || tooLong || page?.ok===false || (!!fit && !fit.valid) ||
     (!!(fit || press) && r.kind==="create" && r.prepared.layout.overflow !== false);
   return (
     <Modal
@@ -271,7 +300,15 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
               {r.plan.recovered ? "임시본" : "v"+d.docs.find((f) => f.id === r.plan.file.destination.hostVersion)?.version} ·{" "}
               {r.plan.file.format.toUpperCase()} · {r.plan.file.byteLength.toLocaleString()}바이트
             </p>
-            {r.plan.recovered ? <p>저장본을 바꾸지 않고 마지막 임시본을 엽니다. 원래 기기의 실행 취소 기록은 옮겨지지 않습니다.</p> :
+            {recovery ? <>
+              <div className="draft-location">
+                <label><span>임시 저장</span><strong>{new Date(recovery.touched).toLocaleString("ko-KR")}</strong></label>
+                {field("place","저장 위치","미분류")}
+                {field("scope","AI 검색 범위","기본")}
+              </div>
+              {!location && <p className="doc-warning">이전 설정을 확인할 수 없는 항목만 다시 선택하세요.</p>}
+              <p>임시본을 열어도 정식 저장본은 바뀌지 않습니다. 실행 취소 기록은 복원되지 않습니다.</p>
+            </> :
               r.plan.template ? <p>등록한 HWPX의 내용을 그대로 복사합니다. 이전 문구가 남아 있는지 확인하세요.
               {r.turn && " 대화의 작성안은 왼쪽에 유지됩니다."} 처음 저장하면 원본과 분리됩니다.</p> : <p>
               온편집이 원본을 검사한 후 편집용 사본으로 엽니다.{" "}
@@ -313,7 +350,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
         <button className="secondary" disabled={e.working} onClick={cancel}>
           취소
         </button>
-        <button className="primary" disabled={e.working || blocked} onClick={() => void d.approve()}>
+        <button className="primary" disabled={e.working || blocked} onClick={() => void d.approve(location)}>
           {edit ? "문서에 반영" : r.kind === "open" ? (r.plan.recovered?"승인하고 복원":"승인하고 열기") : "승인하고 새 문서 열기"}
         </button>
       </div>

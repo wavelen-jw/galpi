@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import type {Doc} from "./chatTypes";
 import type {UploadItem} from "./uploadQueue";
 import type {VersionActions} from "./Versions";
@@ -20,9 +20,11 @@ export function mergeDocs(old:Doc[],updates:Doc[]){
 }
 
 export function useLibraryPages(read:VersionActions["read"],enabled:boolean,workspace:string|null|undefined,
-  query:string, latest:boolean, revision:number, counts=false, order="latest", kind="all") {
+  query:string, latest:boolean, revision:number, counts=false, order="latest", kind="all", status="all") {
   const [page,setPage]=useState<Page>();
-  const [totals,setTotals]=useState<Counts>([]);
+  // Counts cover all folders for this account, independent of the list filter.
+  // An empty response confirms zero. Before the first response there is no count.
+  const [totals,setTotals]=useState<Counts>();
   const [failed,setFailed]=useState(false);
   const [loading,setLoading]=useState(false);
   const [retry,reload]=useState(0);
@@ -54,26 +56,27 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
     setLoading(true);
     setFailed(false);
     try{
-      const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:kind==="shared",archived:kind==="archived",counts:counts&&!before}) as Page;
+      const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:status==="shared",archived:status==="archived",counts:counts&&!before}) as Page;
       if(id!==request.current)return;
       if(data.counts)setTotals(data.counts);
       setPage(old=>before&&old?{...data,docs:order==="oldest"?mergeDocs(old.docs,data.docs).reverse():mergeDocs(old.docs,data.docs)}:data);
     }catch{ if(id===request.current)setFailed(true); }
     finally{ if(id===request.current){pending.current=false;setLoading(false);} }
   };
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!enabled)return;
     setPage(undefined);
     setFailed(false);
     const timer=window.setTimeout(()=>void load(),query?160:0);
     return ()=>{request.current++;pending.current=false;window.clearTimeout(timer);};
-  },[read,enabled,workspace,query,latest,revision,retry,counts,order,kind]);
+  },[read,enabled,workspace,query,latest,revision,retry,counts,order,kind,status]);
 
   useEffect(()=>{
     const node=marker.current;
     if(!enabled||!node||!page?.before||failed||loading)return;
+    const id=request.current;
     const observer=new IntersectionObserver(entries=>{
-      if(entries.some(e=>e.isIntersecting))void load(page.before!);
+      if(id===request.current&&entries.some(e=>e.isIntersecting))void load(page.before!);
     });
     observer.observe(node);
     return ()=>observer.disconnect();
@@ -81,7 +84,7 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
 
   function apply(items:UploadItem[]){
     if(!enabled)return;
-    if(order!=="latest"||kind!=="all"||query||!page||pending.current||items.some(item=>item.id&&!item.doc)){
+    if(order!=="latest"||kind!=="all"||status!=="all"||query||!page||pending.current||items.some(item=>item.id&&!item.doc)){
       reload(n=>n+1);
       return;
     }
@@ -97,12 +100,13 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
     const extra=new Map<string|null,number>();
     for(const d of added)if(d.position===1)extra.set(d.workspace??"",(extra.get(d.workspace??"")??0)+1);
     setTotals(old=>{
+      if(!old)return old;
       const merged=new Map(old.map(c=>[c.space,c.total]));
       for(const [key,n] of extra)merged.set(key,(merged.get(key)??0)+n);
       return Array.from(merged,([space,total])=>({space,total}));
     });
   }
-  return {docs:page?.docs??[],total:(scope?:string|null)=>totals.reduce((n,c)=>n+(scope===undefined||c.space===scope?c.total:0),0),
+  return {docs:page?.docs??[],total:(scope?:string|null)=>totals?.reduce((n,c)=>n+(scope===undefined||c.space===scope?c.total:0),0),
     failed,loading:enabled&&!page&&!failed,apply,more:!!page?.before,marker,
     next:()=>void load(page?.before??undefined),reload:()=>reload(n=>n+1)};
 }

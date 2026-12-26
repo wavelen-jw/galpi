@@ -291,6 +291,14 @@ def test_trial_login(browsers, monkeypatch):
         session=client.get(SESSION).json()
         assert session["workspace"]==members[i].headers["X-Galpi-Workspace"]
         assert not session["verified"]
+        # A valid trial session is still ineligible for verified device management.
+        for action in ("devices", "revoke"):
+            response = client.post(
+                BASE+"manage", json={"action":action,"id":"others"},
+                headers={"X-Galpi-Workspace":session["workspace"]},
+            )
+            assert response.status_code==403
+        assert client.get(SESSION).json()["workspace"]==session["workspace"]
     assert not mail.sent
     monkeypatch.setenv("GALPI_OPS_ADMINS",members[0].headers["X-Galpi-Workspace"])
     assert login(0).status_code==401

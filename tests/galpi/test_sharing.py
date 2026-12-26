@@ -203,9 +203,16 @@ def test_open_local_file_is_private_even_when_name_and_bytes_match(browsers):
     other=send(put("different"))
     assert b.get(path).json()["docs"][0]["head"]==head
     assert b.get(LUNA+"/files/"+other+"/download").status_code==404
-    upload(a,"other.txt","not a document")
+    text=upload(a,"other.txt","not a document")
     result=a.post(LUNA+"/account/library/page",json={"hancom":True}).json()
     assert {d["id"] for d in result["docs"]}=={head,first,other}
+    assert a.post(API+"/bind",json={"source":text}).is_success
+    for source in (text,other):
+        assert a.put(LUNA+"/workspace-hub/archive",json={"source":source,"enabled":True}).is_success
+    for status,match in (("shared",head),("archived",other)):
+        result=a.post(LUNA+"/account/library/page",json={"hancom":True,status:True,"counts":True}).json()
+        assert [d["id"] for d in result["docs"]]==[match]
+        assert result["counts"]==[{"space":"","total":4}]
     assert a.post(LUNA+"/files?workspace=",headers=local[1],content=b"broken").status_code==422
 
 

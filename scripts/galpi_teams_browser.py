@@ -601,9 +601,9 @@ def run(kit, host, code, site, browser):
             btn(panel,"보관").click()
             expect(panel.locator(".hub-state").filter(has_text="보관")).to_be_visible()
             btn(panel,"필터").click()
-            panel.get_by_label("파일 필터").select_option("archived")
+            panel.get_by_label("파일 상태").select_option("archived")
             expect(panel.locator(".file-entry")).to_have_count(1)
-            panel.get_by_label("파일 필터").select_option("all")
+            panel.get_by_label("파일 상태").select_option("all")
             expect(panel.locator(".file-entry")).to_have_count(4)
             from tests.galpi.test_personal import change
             decision="생활민원을 우선 시범과제로 확정했어"
@@ -887,7 +887,7 @@ def run(kit, host, code, site, browser):
             btn(side,"행정AX 추진").click()
             expect(panel.locator(".file-entry")).to_have_count(4)
             assert side.bounding_box()["width"]<=panel.bounding_box()["x"]+1
-            btn(panel,"공간 관리").click()
+            btn(panel,"공간 목록").click()
             btn(panel,"행정AX 추진 옵션").click()
             btn(a,"하위 업무공간 만들기").click()
             panel.get_by_label("업무공간 이름",exact=True).fill("현장 의견 수렴")
@@ -1661,6 +1661,8 @@ def run(kit, host, code, site, browser):
             if "--menu" in sys.argv:
                 menu_probe(b,b.frame_locator('iframe[title="온편집"]'),"personal")
             btn(b,"파일 공유").click()
+            share=b.get_by_role("dialog",name="파일 공유 시작")
+            btn(share, "공유 시작" if "--menu" in sys.argv else "저장하고 공유 시작").click()
             if "--menu" not in sys.argv:
                 modal=b.get_by_role("dialog",name="문서 저장")
                 modal.get_by_label("파일명").fill("편집창공유")
