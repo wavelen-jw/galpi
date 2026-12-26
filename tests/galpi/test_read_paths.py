@@ -1,0 +1,119 @@
+"""Identity, transaction and HTTP invariants on the short read paths."""
+
+import json
+import os
+
+import pytest
+
+from galpi import shared
+from galpi.web_assets import precompress
+from galpi.website import _versioned_assets
+from tests.galpi.test_accounts import browsers, register
+from tests.galpi.test_website import LUNA, SOLAR, site
+from tests.galpi.test_workspace_io import store
+
+
+def test_file_lookup_rechecks_each_owner_and_current_row(store):
+    owner = shared.Member("@account-a", "solar", {})
+    other = shared.Member("@account-b", "luna", {})
+    with store.db() as db:
+        db.execute("INSERT INTO sources(id,owner,name,hash) VALUES(?,?,?,?)",
+                   ("D1", owner, "한글'자료.txt", "first"))
+    sql = 'SELECT hash, name AS "파일명" FROM sources WHERE id=? AND owner=?'
+    for _ in range(8):
+        with store.file_db() as db:
+            row = db.execute(sql, ("D1", owner)).fetchone()
+            assert row[0] == "first" and row["파일명"] == "한글'자료.txt"
+            assert not db.execute(sql, ("D1", other)).fetchone()
+    with store.db() as db:
+        db.execute("UPDATE sources SET owner=?,hash='second' WHERE id='D1'", (other,))
+    with store.file_db() as db:
+        assert not db.execute(sql, ("D1", owner)).fetchone()
+        assert db.execute(sql, ("D1", other)).fetchone()["hash"] == "second"
+
+
+@pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="disposable PG only")
+def test_file_lease_finishes_transaction_and_drops_temporary_scope(store):
+    with store.db() as db:
+        db.execute("INSERT INTO sources(id,owner) VALUES('D1','member')")
+    sql = "SELECT id FROM sources WHERE owner=?"
+    with store.file_db() as db:
+        db.execute("BEGIN")
+        for _ in range(8):
+            assert db.execute(sql, ("member",)).fetchone()["id"] == "D1"
+    with store.file_db() as db:
+        assert not db.in_transaction
+        db.scope("CREATE TEMP VIEW sources AS SELECT * FROM main.sources WHERE false",
+                 (), (), ())
+        assert not db.execute(sql, ("member",)).fetchone()
+    with store.file_db() as db:
+        assert db.execute(sql, ("member",)).fetchone()[0] == "D1"
+
+
+def test_static_gzip_keeps_cache_and_range_boundaries(site, tmp_path):
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir()
+    data = "업무공간".encode() * 500
+    names = ["app-12345678.js", "theme-12345678.css", "icon-12345678.svg"]
+    for name in [*names, "previous-87654321.js"]:
+        (assets/name).write_bytes(data)
+    outside = tmp_path / "outside"
+    outside.write_bytes(data)
+    (assets/"link-12345678.js").symlink_to(outside)
+    (dist/"galpi-current-assets.json").write_text(json.dumps(
+        ["assets/"+name for name in names + ["link-12345678.js", "missing-12345678.js"]]))
+    web = site.web
+    web.versioned_assets = _versioned_assets(dist)
+    assert not precompress(web.static, web.versioned_assets, budget=len(data)-1)
+    web.packed_assets = precompress(web.static, web.versioned_assets)
+    assert set(web.packed_assets) == {"/work/assets/"+name for name in names}
+    for path in web.packed_assets:
+        compressed = site.get(path, headers={"Accept-Encoding": "br, GZIP; q=0.8"})
+        h = compressed.headers
+        assert compressed.content == data and int(h["content-length"]) < len(data)
+        assert h["vary"] == "Accept-Encoding" and h["content-encoding"] == "gzip"
+        assert "immutable" in h["cache-control"] and h["cdn-cache-control"] == "no-store"
+        assert "content-security-policy" in h
+        head = site.head(path, headers={"Accept-Encoding": "gzip"})
+        assert not head.content and head.headers["content-length"] == h["content-length"]
+        assert site.get(path, headers={"If-None-Match": h["etag"]}).status_code == 304
+        assert site.get(path, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+        assert site.post(path).status_code == 405
+        for encoding in ("identity", "br", "gzip;q=0", "notgzip", "gzip;q=bad"):
+            plain = site.get(path, headers={"Accept-Encoding": encoding})
+            assert plain.content == data and "content-encoding" not in plain.headers
+            assert plain.headers["vary"] == "Accept-Encoding" and plain.headers["etag"] != h["etag"]
+        partial = site.get(path, headers={"Range": "bytes=0-5"})
+        assert partial.status_code == 206 and partial.content == data[:6]
+    for path in ("/", "/work/session", "/work/assets/previous-87654321.js"):
+        h = site.get(path).headers
+        assert "content-encoding" not in h and "no-store" in h["cache-control"]
+
+
+def test_first_load_only_hints_session_and_rechecks_model_grants(browsers, monkeypatch):
+    c = browsers()
+    assert "link" not in c.get("/").headers
+    register(c)
+    home = c.get("/")
+    assert home.headers["link"] == "</work/session>; rel=preload; as=fetch; crossorigin"
+    assert "no-store" in home.headers["cache-control"]
+    assert "link" not in c.get("/model-assessment/reference/").headers
+    uid = c.headers["x-galpi-workspace"]
+    original = c.web.models.for_workspace
+    checked = []
+
+    def track(db, user):
+        checked.append(user)
+        return original(db, user)
+
+    monkeypatch.setattr(c.web.models, "for_workspace", track)
+    assert c.get(SOLAR+"/chats").is_success
+    assert checked == [uid]
+    with c.web.db() as db:
+        db.execute("INSERT INTO settings VALUES(?,?)", ("work.models."+uid, "luna"))
+    assert c.get(SOLAR+"/chats").status_code == 401
+    assert c.get(LUNA+"/chats").is_success
+    assert c.delete("/work/session").status_code == 204
+    assert "link" not in c.get("/").headers
+    assert c.get(LUNA+"/chats").status_code == 401

@@ -28,6 +28,7 @@ from .app import build
 from .models import Destinations, LUNA, SOLAR
 from .onedit.assets import Config
 from .sidebar import sidebar
+from .web_assets import asset_response, precompress
 
 ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
 READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
@@ -116,6 +117,7 @@ class Site:
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
         self.versioned_assets = _versioned_assets("dist")
+        self.packed_assets = precompress(self.static, self.versioned_assets)
         from .team_link import configured
         self.team_link = configured(self)
         if accounts:
@@ -231,6 +233,12 @@ class Site:
                 raise HTTPException(403)
             if path in {"/", "/index.html"} or path in READERS:
                 response = await self.static.get_response("index.html", scope)
+                if (path in {"/", "/index.html"} and self.accounts and req.method == "GET"
+                        and response.status_code == 200 and req.cookies.get(ACCOUNT_COOKIE)
+                        and req.cookies.get(access.COOKIE)):
+                    # Hint only. The normal same-origin request still checks the
+                    # current session. No identity or grant goes into the HTML.
+                    response.headers["Link"] = "</work/session>; rel=preload; as=fetch; crossorigin"
             elif path in ASSESSMENT:
                 if req.method not in ("GET", "HEAD"):
                     raise HTTPException(405)
@@ -249,7 +257,7 @@ class Site:
                 # Existing bookmarks all lead to the same application.
                 response = RedirectResponse("/?model=" + path.split("/")[2] if path.count("/") == 3 else "/")
             elif re.fullmatch(r"/work/assets/[A-Za-z0-9_.-]+", path):
-                response = await self.static.get_response(path.removeprefix("/work/"), scope)
+                response = await asset_response(self.static, self.packed_assets, path, req)
             elif path == "/api/demo/archive/unlock":
                 # The pinned preview may predate the access controls.
                 response = await self.archive_unlock(req)
@@ -282,8 +290,8 @@ class Site:
                     response = await self.session_response(name, browser, grant, archive_name, expiry, account_token)
                 elif ((path == "/work/session" and req.method == "DELETE") or
                       (path == "/api/demo/archive/lock" and req.method == "POST")):
-                    if path == "/work/session" and (not name or not req.headers.get("x-galpi-workspace") or
-                            req.headers["x-galpi-workspace"] != await asyncio.to_thread(self.who, name, browser)):
+                    if path == "/work/session" and (not name or not await asyncio.to_thread(
+                            self.who, name, browser, req.headers.get("x-galpi-workspace"))):
                         raise HTTPException(401)
                     if grant:
                         await asyncio.to_thread(self.revoke, archive_name, expiry)
@@ -360,16 +368,16 @@ class Site:
                     match = re.fullmatch(r"/work/([^/]+)(/api/.*)", path)
                     if not match or match[1] not in self.models.allowed or match[2].startswith("/api/demo"):
                         raise HTTPException(404)
-                    uid = await asyncio.to_thread(self.who, name, browser, match[1]) if name else None
-                    if not uid or req.headers.get("x-galpi-workspace") != uid:
+                    owner = await asyncio.to_thread(
+                        self.who, name, browser, req.headers.get("x-galpi-workspace"), match[1]
+                    ) if name else None
+                    if not owner:
                         raise HTTPException(401)
                     inner = dict(scope, path=match[2], raw_path=match[2].encode())
                     inner.pop("galpi.verified_identity", None)
-                    allowed = await asyncio.to_thread(self.account_models, uid)
-                    inner["galpi.owner"] = (shared.principal(uid, match[1], allowed) if self.accounts
-                                            else match[1] + "-" + uid)
-                    if isinstance(inner["galpi.owner"], shared.Member) and getattr(self.team_link, "panel", None):
-                        inner["galpi.owner"].panel_login = name
+                    inner["galpi.owner"] = owner
+                    if isinstance(owner, shared.Member) and getattr(self.team_link, "panel", None):
+                        owner.panel_login = name
                     inner["galpi.session"] = name
                     return await self.work(inner, receive, protect)
         except StorageUnavailable:
@@ -552,21 +560,25 @@ class Site:
         with self.db() as db:
             return self.models.for_workspace(db,uid) if self.accounts else self.models.available()
 
-    def who(self, name, browser, model=None):
+    def who(self, name, browser, workspace, model=None):
+        """Resolve this request's workspace or model principal with one grant check."""
+        if not workspace or (self.accounts and not name.startswith("work.account-session.")):
+            return None
         with self.db() as db:
             uid = access.owner(db, name, browser)
+            if not uid or uid != workspace:
+                return None
+            if not model:
+                return uid
             # An old tab might address a model installed since its last
             # authenticated /work/session. Only the latter creates libraries.
-            if uid and model:
-                allowed = self.models.for_workspace(db,uid) if self.accounts else self.models.available()
-                if model not in allowed:
-                    return None
-                library = shared.library(uid, model) if self.accounts else model + "-" + uid
-                if not db.execute("SELECT 1 FROM users WHERE id=?", (library,)).fetchone():
-                    return None
-            if uid and self.accounts and not name.startswith("work.account-session."):
+            allowed = self.models.for_workspace(db,uid) if self.accounts else self.models.available()
+            if model not in allowed:
                 return None
-            return uid
+            library = shared.library(uid, model) if self.accounts else model + "-" + uid
+            if not db.execute("SELECT 1 FROM users WHERE id=?", (library,)).fetchone():
+                return None
+            return shared.principal(uid, model, allowed) if self.accounts else library
 
     def archive_allowed(self, name, browser):
         with self.db() as db:
