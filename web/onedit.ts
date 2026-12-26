@@ -1438,7 +1438,7 @@ export class Editor {
         if(!this.unsaved){
           try{
             await this.prepare({id:saved.hostVersion,name:saved.name,openDirect:true},saved);
-            if(!this.copyNeedsOpen)this.message="사본을 저장하고 열었습니다.";
+            if(!this.copyNeedsOpen)this.message="“"+saved.name+"” 사본을 저장하고 열었습니다.";
           }catch{
             // Preserve any input that arrived between the receipt and open.
           }
