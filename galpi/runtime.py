@@ -328,6 +328,7 @@ class Run(engine.Run):
         self.local_collections_only = False
         self.native_web = False
         self.writing = None
+        self.menu_saving = 0
         self.drafting = False
         self.started_at = time.monotonic()
         self.context_seconds = 0.0
@@ -398,8 +399,14 @@ class Run(engine.Run):
         self.access.writing = self.writing
         self.access.gateway = search_web.TOOL in self.tools
         if self.writing and self.writing.methods:
-            # Leave room for one actual method plus the call/result envelopes.
-            self.tool_reserve = self.writing.reserve
+            # The full menu and the retrieved guide never travel together. The
+            # largest follow-up menu still lists every method (revision only).
+            # Keep policy validation inside execute(), where failures are finalized.
+            capabilities = getattr(self.provider, "capabilities", None)
+            if not getattr(capabilities, "exact_count", False):
+                followup = self.writing.remaining(self.tools)
+                self.menu_saving = max(0, limits(self.tools) - limits(followup))
+            self.tool_reserve = max(0, self.writing.reserve - self.menu_saving)
         context = getattr(self.params, "onedit", None)
         self.evidence.document_only = self.evidence.conversation_only or bool(context and context.get("mode") in ("working", "ask", "edit"))
         from .recall import reuse_draft, terms
@@ -457,6 +464,17 @@ class Run(engine.Run):
         if self.writing and self.writing.delivered:
             menu = self.writing.remaining(menu)
         return menu
+
+    def release_tool_space(self, call, value, available):
+        # Only an intact result issued by this lookup triggers remaining().
+        # A discarded result must leave the original menu and budget intact.
+        if (self.menu_saving and self.writing and call.get("name") == "writing_method"
+                and value.get("output") in self.writing.returned
+                and limits(value) + 1 <= available + self.menu_saving):
+            saving, self.menu_saving = self.menu_saving, 0
+            self.overhead -= saving
+            return saving
+        return 0
 
     async def measure(self, items, caps, bound):
         if caps.exact_count:

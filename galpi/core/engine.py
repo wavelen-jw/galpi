@@ -77,6 +77,10 @@ class Run:
     def request_tools(self, items):
         return self.tools
 
+    def release_tool_space(self, call, value, available):
+        """Return bytes freed by a tool result that fits and shrinks subsequent menus."""
+        return 0
+
     async def measure(self, items, caps, bound):
         native = any(p.get("type") in {"input_file", "input_image"} for i in items
                      if isinstance(i.get("content"), list) for p in i["content"])
@@ -431,7 +435,10 @@ class Run:
                     self.tool_seconds += time.monotonic() - tool_start
                 # Bound all tool outputs together. Do not cut a cell or return
                 # a fragment as if it had been read in full.
-                if limits(value) > space - 256 * (len(calls) - j - 1) and not caps.exact_count:
+                later = 256 * (len(calls) - j - 1)
+                if not caps.exact_count:
+                    space += self.release_tool_space(call, value, space - later)
+                if not caps.exact_count and limits(value) + 1 > space - later:
                     del self.evidence.refs[before:]
                     value["output"] = dump({"error": "range_too_large", "hint": "Read a smaller interval."})
                     receipt["outcome"] = "range_too_large"
