@@ -244,6 +244,15 @@ def smoke(lab, cert, invite):
             browser.close()
 
 
+def startup_message(public_pin, invite):
+    # PTY clients consume one value per line. Keep separators out of the values.
+    return (
+        f"갈피 시험용 웹 {HOST}\n"
+        f"인증서 공개키 핀 {public_pin}\n"
+        f"이번 실행의 갈피 가입 코드 {invite}"
+    )
+
+
 def launch(options):
     isolate()
     archive = options.archive.resolve()
@@ -272,16 +281,7 @@ def launch(options):
                     smoke(lab, cert, invite)
                 else:
                     with open("/dev/tty", "w", encoding="utf-8") as tty:
-                        print(
-                            "갈피 시험용 웹",
-                            HOST,
-                            "\n인증서 공개키 핀",
-                            pin(cert),
-                            "\n이번 실행의 갈피 가입 코드",
-                            invite,
-                            file=tty,
-                            flush=True,
-                        )
+                        print(startup_message(pin(cert), invite), file=tty, flush=True)
                     print(
                         "전용 시험 계정만 사용하세요. 연결 해제 후 Ctrl+C로 종료하면 시험 DB와 문서가 삭제됩니다.",
                         flush=True,

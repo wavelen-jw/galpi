@@ -103,3 +103,18 @@ def test_status_never_echoes_invalid_input(root, monkeypatch, capsys):
     assert setup.main(["status", "--directory", str(root)]) == 1
     captured = capsys.readouterr()
     assert secret not in captured.err + captured.out
+
+
+def test_trial_pin_is_last_field_on_its_own_line():
+    from scripts.galpi_works_trial import startup_message
+
+    pin = "a" * 43 + "="
+    text = startup_message(pin, "test-invite")
+    for eol in ("\n", "\r\n"):
+        lines = text.replace("\n", eol).split(eol)
+        assert lines == [
+            f"갈피 시험용 웹 {setup.HOST}",
+            f"인증서 공개키 핀 {pin}",
+            "이번 실행의 갈피 가입 코드 test-invite",
+        ]
+        assert lines[1].rsplit(" ", 1)[-1] == pin
