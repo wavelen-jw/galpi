@@ -273,6 +273,12 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
 
+    if "--collection" in sys.argv:
+        from galpi_collection_browser import verify_collection
+
+        verify_collection(browser, host, code, site, OUT, FIXTURE)
+        return
+
     if "--persistent-link" in sys.argv:
         from galpi_persistent_browser import verify_persistent_link
 

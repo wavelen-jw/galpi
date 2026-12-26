@@ -1,7 +1,8 @@
 import {InviteCopy} from "./InviteCopy";
+import {SubmissionBar,syncIssue,type CollectionInfo,type SubmissionSession} from "./Submission";
 import {createPortal} from "react-dom";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
-import {OneditHostClient} from "onedit-live-sdk";
+import {OneditHostClient,type State} from "onedit-live-sdk";
 import {Icon,Modal} from "./ui";
 import {LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,type TeamClient,type PanelTarget} from "./Teams";
 import "./coauthor.css";
@@ -233,9 +234,10 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
   </>;
 }
 
-type Entry={origin:string;sessionId:string;sessionProof:string};
+type Entry={origin:string;sessionId:string;sessionProof:string;collection?:CollectionInfo};
 export function GuestPage({code,open}:{code:string;open:(target:Target & {account:string})=>void}){
   const [needsPassword,requirePassword]=useState<boolean>();
+  const [collection,setCollection]=useState(false);
   const [account,setAccount]=useState<string>();
   const [entry,admit]=useState<Entry>();
   const [busy,lock]=useState(false);
@@ -243,7 +245,7 @@ export function GuestPage({code,open}:{code:string;open:(target:Target & {accoun
   const [doc,token]=code.split(".");
   useEffect(()=>{
     let active=true;
-    lookup({doc,token}).then(v=>{if(active){setAccount(v.account);requirePassword(v.password);}}).catch(e=>{if(active)say(e.message);});
+    lookup({doc,token}).then(v=>{if(active){setAccount(v.account);setCollection(!!v.collection);requirePassword(v.password);}}).catch(e=>{if(active)say(e.message);});
     return ()=>{active=false;};
   },[doc,token]);
   async function join(fields:FormData){
@@ -259,11 +261,13 @@ export function GuestPage({code,open}:{code:string;open:(target:Target & {accoun
   }
   if(entry)return <GuestEditor entry={entry}/>;
   return <main className="guest-page"><div className="organize coauthor">
-    <strong>모두의 행정AI</strong><h2>함께 쓰기</h2>
+    <strong>모두의 행정AI</strong><h2>{collection?"자료 취합":"함께 쓰기"}</h2>
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();void join(new FormData(e.currentTarget));}}>
       {!account&&<label>이름<input name="name" autoFocus required maxLength={10} placeholder="참여자에게 표시할 이름"/></label>}
       {needsPassword&&<label>입장 암호<input autoFocus={!!account} name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
-      <p>{account?"로그인한 계정으로 참여합니다. 공동편집이 끝날 때까지 함께 쓰기에서 이 문서를 다시 열 수 있습니다.":
+      <p>{collection?(account?"로그인한 계정으로 함께 작성하고 제출할 수 있습니다.":
+        "로그인 없이 함께 작성하고 제출할 수 있습니다. 이름과 편집 내용은 다른 참여자에게 보입니다."):
+        account?"로그인한 계정으로 참여합니다. 공동편집이 끝날 때까지 함께 쓰기에서 이 문서를 다시 열 수 있습니다.":
         "로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다."}</p>
       <button className="primary" disabled={busy}>{busy?"입장 중…":"참여하기"}</button>
     </form>}
@@ -282,6 +286,8 @@ async function lookup(data:object){
 function GuestEditor({entry}:{entry:Entry}){
   const frame=useRef<HTMLIFrameElement>(null);
   const [note,say]=useState("공동 문서를 여는 중…");
+  const [submission,bind]=useState<SubmissionSession>();
+  const [synced,setSynced]=useState(false);
   useLayoutEffect(()=>{
     let client:OneditHostClient|undefined,active=true;
     const fail=()=>{if(active)say("연결할 수 없습니다. 초대 링크를 다시 열어 주세요.");};
@@ -291,20 +297,35 @@ function GuestEditor({entry}:{entry:Entry}){
       window.removeEventListener("message",ready);
       try{
         const result=await OneditHostClient.connect(frame.current,entry.origin,{
-          sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:["read","edit"]
+          sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:["read","edit"],
+          ...(entry.collection?{liveSync:true}:{})
         });
         client=result.client;
         if(!active)return client.close();
         clearTimeout(timer);
-        const update=(status?:string)=>say(status==="online"?"동기화됨":status==="revoked"||status==="ended"?"공동작성이 종료되었습니다.":"연결 확인 중…");
-        client.subscribe(e=>{if(e.state)update(e.state.live?.status);});
-        update((await client.request("getState",{})).live?.status);
+        const session=entry.collection&&{
+          collection:entry.collection,client,sessionId:entry.sessionId,url:"/work/guest/submission"
+        };
+        const update=(state:State)=>{
+          if(!active)return;
+          const status=state.live?.status;
+          const ended=status==="revoked"||status==="ended"||status==="restored";
+          const issue=session&&syncIssue(state);
+          if(session){
+            bind(ended?undefined:session);
+            setSynced(!issue);
+          }
+          say(status==="online"?issue||"동기화됨":ended?"공동작성이 종료되었습니다.":"연결 확인 중…");
+        };
+        client.subscribe(e=>{if(e.state)update(e.state);});
+        update(await client.request("getState",{}));
       }catch{fail();}
     }
     window.addEventListener("message",ready);
     return ()=>{active=false;clearTimeout(timer);window.removeEventListener("message",ready);client?.close();};
   },[entry]);
   return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note}</span></header>
+    {submission&&<SubmissionBar session={submission} disabled={!synced}/>}
     <iframe ref={frame} title="온편집 공동편집" sandbox="allow-scripts allow-same-origin" src={entry.origin+"/ai/live/"} referrerPolicy="no-referrer"/>
   </main>;
 }

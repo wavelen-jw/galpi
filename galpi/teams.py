@@ -20,6 +20,19 @@ from .backend.materials import ingest
 from .backend.store import digest, now, uid
 
 SCHEMA = sharing.SCHEMA + """
+CREATE TABLE IF NOT EXISTS hwpx_collections(
+ id TEXT PRIMARY KEY, manager TEXT NOT NULL, title TEXT NOT NULL, deadline TEXT NOT NULL,
+ template TEXT NOT NULL UNIQUE, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+ UNIQUE(manager,request_id));
+CREATE TABLE IF NOT EXISTS hwpx_targets(
+ id TEXT PRIMARY KEY, collection TEXT NOT NULL, ordinal INTEGER NOT NULL, name TEXT NOT NULL,
+ team TEXT UNIQUE, doc TEXT UNIQUE, link_seed TEXT, applied TEXT, dirty INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(collection,ordinal));
+CREATE TABLE IF NOT EXISTS hwpx_submissions(
+ id TEXT PRIMARY KEY, target TEXT NOT NULL, channel TEXT NOT NULL, request_id TEXT NOT NULL,
+ source TEXT NOT NULL, number INTEGER NOT NULL, submitted INTEGER NOT NULL, previous TEXT,
+ room TEXT, point INTEGER, revision INTEGER,
+ UNIQUE(target,channel,request_id), UNIQUE(target,source));
 CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY,title TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS team_members(
  team TEXT, account TEXT, role TEXT NOT NULL, joined INTEGER NOT NULL, grant_id TEXT UNIQUE,
@@ -277,6 +290,7 @@ def save(
     room=None,
     point=None,
     login=None,
+    submission=None,
 ):
     """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
     key = doc or uid("T")
@@ -294,7 +308,10 @@ def save(
         pass
 
     def reserve(db, sid, status):
-        if room and not restored:
+        if submission:
+            require(room and not restored and not personal, 409)
+            submission.check(db, team, doc, room)
+        elif room and not restored:
             panel_member(db, team, doc, account, ("owner", "edit"))
         else:
             member(db, team, account, ("owner",) if restored else ("owner", "edit"))
@@ -308,7 +325,8 @@ def save(
                 ).fetchone()
             )
         if room:
-            require(login and identify(db, login) == account, 403)
+            if not submission:
+                require(login and identify(db, login) == account, 403)
             existing = db.execute(
                 """SELECT source FROM team_versions
                                      WHERE room=? AND point=? AND doc=?""",
@@ -343,6 +361,15 @@ def save(
             "INSERT INTO team_versions VALUES(?,?,?,?,?,?,?)",
             (sid, key, number, account, restored or None, room, point),
         )
+        if submission:
+            # A later status check may reject submission after a peer edit.
+            # Keep the saved draft usable by already-open member clients.
+            require(db.execute(
+                """UPDATE team_live_binding SET saved=?,head=?,revision=?
+                   WHERE room=? AND generation=? AND edition=?""",
+                (sid, point, submission.data.revision, room,
+                 submission.data.generation, submission.data.edition),
+            ).rowcount, 409)
 
     try:
         sid = ingest(
@@ -377,6 +404,8 @@ def install(app, routes):
         return o.removeprefix("@account-")
 
     user_auth = Depends(account)
+    from . import collection
+    collection.install(app, routes, user_auth)
     work_review.install(routes,store,user_auth)
 
     @routes.post("/teams/member-search")
@@ -924,6 +953,7 @@ def install(app, routes):
                 item["canEnd"] = bool(item.pop("starter") or current["role"] == "owner")
             return dict(
                 members=members,
+                collection=bool(link and db.execute("SELECT 1 FROM hwpx_targets WHERE team=?", (team,)).fetchone()),
                 aiEnabled=bool(link and docs and sharing.permission(db,team,docs[0]["head"],o)),
                 docs=docs[:50],
                 more=len(docs) > 50,
@@ -997,8 +1027,8 @@ def install(app, routes):
                    EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
                    EXISTS(SELECT 1 FROM galpi_file_links l WHERE l.source=v.source) AS saved,
                    (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
-                   coalesce(nullif(a.display_name,''),a.email) AS author FROM team_versions v
-                   JOIN sources s ON s.id=v.source JOIN galpi_accounts a ON a.workspace=v.author
+                   coalesce(nullif(a.display_name,''),a.email,'게스트') AS author FROM team_versions v
+                   JOIN sources s ON s.id=v.source LEFT JOIN galpi_accounts a ON a.workspace=v.author
                    WHERE v.doc=? ORDER BY v.number DESC""",
                     (doc,),
                 )

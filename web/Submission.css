@@ -1,0 +1,15 @@
+.submission-bar {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px;
+  padding:8px 14px; background:var(--tint); border-bottom:1px solid var(--line);
+  color:var(--strong); font-size:13px; line-height:1.45; word-break:keep-all; overflow-wrap:anywhere;
+}
+.submission-target {flex:1 1 140px; min-width:0}
+.submission-target strong {color:var(--brand)}
+.submission-bar small {display:block; color:var(--sub); font-size:12px}
+.submission-status {color:var(--brand); font-variant-numeric:tabular-nums}
+.submission-status[role=alert] {color:var(--bad); flex:1 1 250px}
+.submission-bar button.primary {margin-left:auto; flex:none; min-height:34px; font-size:13px; padding:6px 15px}
+@media(max-width:550px) {
+  .submission-bar {gap:4px 8px; padding:6px 10px}
+  .submission-status {order:1; flex-basis:100%; font-size:12px}
+}

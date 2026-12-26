@@ -69,6 +69,8 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 
 ### 회원 데이터베이스 준비
 
+기존 PostgreSQL 설치는 이 버전을 기동하기 전에 [자료 취합 테이블 추가와 실행 권한 설정](HWPX-COLLECTION.md#기존-postgresql-설치-전환)을 진행합니다.
+
 기존 PostgreSQL에서 문서 메모 기능이 포함된 개발본으로 갱신할 때는 백업 후 스키마 소유자 계정으로 대상 갈피 스키마를 확인하고 `search_path`를 해당 스키마로 지정합니다. 새 버전 기동 전에 [메모 이력 추가 SQL](../scripts/galpi_memo_upgrade.sql)을 한 번 실행합니다. 새로 초기화하는 경우 이미 포함되어 있습니다.
 
 회원 웹과 색인 작업자의 기본 저장소는 PostgreSQL입니다. 백업에서 이관할 때는 아래 신규 설치 단계를 건너뛰고 [기존 회원 데이터 이관](STORAGE.md#회원용-업무-원장을-postgresql로-전환하기)을 따르세요.

@@ -1,0 +1,119 @@
+import {useEffect,useRef,useState} from "react";
+import type {OneditHostClient,State} from "onedit-live-sdk";
+import type {TeamClient} from "./Teams";
+import "./Submission.css";
+
+type Receipt={id:string;time:number;number:number};
+export type CollectionInfo={
+  room:string;credential?:string;title:string;name:string;deadline:string;current:Receipt|null;
+};
+export type SavedPoint={number:number;point:number;revision:number;source:string};
+export type SubmissionSession={
+  sessionId:string;collection:CollectionInfo;client:OneditHostClient;url:string;
+  access?:TeamClient;lock?:(busy:boolean)=>void;saved?:(checkpoint:SavedPoint)=>void;
+};
+
+export type LiveSync={queued:number;awaitingAck:number;receiving:number;reviewRequired:boolean;recoveryPending:boolean;parked:number};
+export function syncIssue(state:State & {live?:{sync?:LiveSync}}){
+  const live=state.live, sync=live?.sync;
+  if(live?.status!=="online"||live.role!=="editor"||!sync)return "동기화를 확인할 수 없습니다.";
+  if(sync.reviewRequired||sync.recoveryPending||sync.parked)return "온편집에서 미반영 입력을 확인하세요.";
+  if(state.composition||live.pending||sync.queued||sync.awaitingAck||sync.receiving)return "입력 동기화 중…";
+  return "";
+}
+
+const clock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+
+class SubmissionError extends Error{
+  constructor(status:number){
+    super(status===409?"공동 문서나 반영본이 바뀌었습니다. 동기화 후 내용을 확인하고 다시 제출하세요.":
+      [401,403,404,410].includes(status)?"제출 권한을 확인할 수 없습니다. 작성 링크를 다시 열어 주세요.":
+      status===422||status===502?"온편집에서 HWPX 저장을 확인하지 못했습니다. 문서를 확인하고 다시 제출하세요.":
+      "제출 결과를 확인하지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.");
+  }
+}
+
+async function post(session:SubmissionSession,fields?:object){
+  const {url,access,sessionId,collection:{room,credential}}=session;
+  const r=await fetch(url,{
+    method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
+    headers:{...access?.headers,"Content-Type":"application/json"},
+    body:JSON.stringify({sessionId,room,credential,...fields}),
+    signal:AbortSignal.timeout(fields?60000:10000)
+  });
+  if(!r.ok){
+    if(r.status===401)access?.onExpired?.();
+    throw new SubmissionError(r.status);
+  }
+  return r.json();
+}
+
+export function SubmissionBar({session,disabled}:{session:SubmissionSession;disabled:boolean}){
+  const {collection,client}=session;
+  const [current,receipt]=useState(collection.current);
+  const [busy,setBusy]=useState(false);
+  const [error,fail]=useState("");
+  const sending=useRef(false);
+
+  // Other authors can submit while this frame remains open. Ignore any read
+  // started before our write, even if its response arrives afterwards.
+  useEffect(()=>{
+    if(busy)return;
+    let active=true,reading=false;
+    async function refresh(){
+      if(document.hidden||reading||sending.current)return;
+      reading=true;
+      try{
+        const data=await post(session);
+        if(active&&!sending.current)receipt(data.current);
+      }catch{/* Keep the last receipt. A submit always checks the previous id on the server. */}
+      finally{reading=false;}
+    }
+    void refresh();
+    const timer=setInterval(refresh,5000);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+  },[session,busy]);
+
+  async function submit(){
+    if(disabled||sending.current)return;
+    sending.current=true;setBusy(true);session.lock?.(true);fail("");
+    try{
+      const state=await client.request("getState",{}).catch(()=>null);
+      const live=state?.live;
+      if(!state||!live||live.room!==collection.room){
+        fail("동기화를 확인하지 못했습니다. 연결 후 다시 시도하세요.");return;
+      }
+      const issue=syncIssue(state);
+      if(issue){fail(issue+" 동기화 후 다시 제출하세요.");return;}
+      const {generation,edition,head,revision}=live;
+      const request={requestId:crypto.randomUUID(),previous:current?.id??null,generation,edition,head,revision};
+      // A dropped response may already have committed. Retry only the exact
+      // request, never a newer editor state or a refreshed previous receipt.
+      const result=await post(session,request).catch(e=>{
+        if(e instanceof SubmissionError)throw e;
+        return post(session,request);
+      });
+      if(!result.current?.id||!result.source||result.number!==result.current.number||
+         result.point!==head||result.revision!==revision)throw new SubmissionError(502);
+      receipt(result.current);
+      session.saved?.(result);
+    }catch(e){fail((e instanceof SubmissionError?e:new SubmissionError(0)).message);}
+    finally{sending.current=false;setBusy(false);session.lock?.(false);}
+  }
+
+  const latest=current&&("v"+current.number+" · "+clock.format(current.time*1000));
+  return <section className="submission-bar" aria-label="자료 취합">
+    <div className="submission-target">
+      <strong>{collection.name}</strong> · {collection.title}
+      <small>{collection.deadline}까지</small>
+    </div>
+    <div className="submission-status" role={error?"alert":"status"}>
+      {error|| (busy?"동기화 및 HWPX 저장 확인 중…":current?"제출 완료 "+latest:"작성한 내용을 제출해 주세요.")}
+      {current&&!busy&&<small>{error?"최근 제출본 "+latest:"이후 편집은 수정 제출해야 반영됩니다."}</small>}
+    </div>
+    <button type="button" className="primary" disabled={disabled||busy} onClick={()=>void submit()}>
+      {busy?"제출 중…":current?"수정 제출":"제출하기"}
+    </button>
+  </section>;
+}

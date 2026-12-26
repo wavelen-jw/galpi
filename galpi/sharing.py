@@ -393,6 +393,10 @@ def end(db, store, link):
         head = db.execute("SELECT head FROM team_docs WHERE id=?", (doc,)).fetchone()[0]
         clear_ai(db, store, head)
         db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest."+doc,))
+        # The collection still owns this file's history. End external access
+        # without detaching the private series or orphaning its submissions.
+        if db.execute("SELECT 1 FROM hwpx_targets WHERE doc=?", (doc,)).fetchone():
+            return
         # Archive only the old room/author mapping. Never grant previous reviews
         # or shared history to future guests of a new invitation.
         db.execute(

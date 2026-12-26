@@ -63,7 +63,10 @@ def plan(store, db, s, data):
         ext=Path(row['name']).suffix.lower().lstrip('.')
         check(ext in ('hwp','hwpx'),"editor_format",422)
         file=store.file_dir/row['hash']
-        meta: dict = dict(format=ext,scope='edit',sha256=row['hash'],byteLength=file.stat().st_size,
+        readonly = data.get("readonly") is True
+        if readonly:
+            exact(data, "sessionId binding kind source readonly")
+        meta: dict = dict(format=ext,scope='readonly' if readonly else 'edit',sha256=row['hash'],byteLength=file.stat().st_size,
                   fileName=row["name"],destination=dest)
         check(0<meta['byteLength']<=EDITOR_BYTES,'editor_size',413)
         p['source']=dest['hostVersion']=row['id']
@@ -87,7 +90,7 @@ def plan(store, db, s, data):
                 check(digest(answer(store,db,s,p["turn"]).encode())==p["hash"],"editor_changed",409)
             title=title[:42]+" - 사본"
             out["template"]=p["template"]
-        elif ext=='hwpx' and latest==row['id']:
+        elif not readonly and ext=='hwpx' and latest==row['id']:
             p['base']=row['id']
         out['file']=meta
         out['expiresAt']=p['expiresAt']=ms()+180_000

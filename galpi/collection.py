@@ -1,0 +1,289 @@
+"""Manager-owned HWPX collections. A target owns one independent shared series."""
+
+import asyncio
+from datetime import date
+import json
+import logging
+import re
+import secrets
+from typing import Annotated
+import unicodedata
+
+import httpx
+from fastapi import HTTPException, Request
+from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
+
+from . import guest_edit, sharing, teams
+from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
+from .backend.materials import ingest
+from .backend.store import digest, dump, now, uid
+from .teams import require
+
+log = logging.getLogger(__name__)
+
+
+class Start(BaseModel):
+    requestId: str = Field(pattern=r"^[a-zA-Z0-9._-]{1,96}$")
+    title: str = Field(min_length=1, max_length=200)
+    names: list[str]
+    deadline: date
+
+
+class Replace(BaseModel):
+    previous: str | None = Field(max_length=64)
+
+
+def roster(names):
+    result = {}
+    for raw in names:
+        name = " ".join(unicodedata.normalize("NFC", raw).split())
+        if name:
+            require("\0" not in name, 422)
+            result.setdefault(name, name)
+    require(result, 422)
+    return list(result.values())
+
+
+def managed(db, user, job):
+    row = db.execute("SELECT * FROM hwpx_collections WHERE id=? AND manager=?", (job, user)).fetchone()
+    require(row)
+    return row
+
+
+def active_token(row):
+    if row["link_seed"] and row["guest"] and row["grant_id"]:
+        record = json.loads(row["guest"])
+        token = guest_edit.collection_token(row["doc"], row["link_seed"])
+        if (record["grant"] == row["grant_id"] and record.get("expires", 0) is None
+                and secrets.compare_digest(record["hash"], digest(token.encode()))):
+            return token
+    return None
+
+
+TARGETS = """SELECT t.*,s.value AS guest,m.grant_id,d.head,g.series,
+             r.room,r.owner_key,b.hash AS base_hash
+    FROM hwpx_targets t LEFT JOIN team_docs d ON d.id=t.doc AND d.team=t.team
+    LEFT JOIN team_members m ON m.team=d.team AND m.role='owner' AND m.joined=1 AND m.account=?
+    LEFT JOIN settings s ON s.name=('galpi.guest.' || t.doc)
+    LEFT JOIN galpi_shares g ON g.doc=t.doc
+    LEFT JOIN team_rooms r ON r.doc=t.doc LEFT JOIN sources b ON b.id=r.base
+    WHERE t.collection=? ORDER BY t.ordinal"""
+
+
+def provision(store, user, job, target):
+    """Clone the immutable original and its parsed blocks in one transaction per target."""
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        item = managed(db, user, job)
+        row = db.execute("SELECT * FROM hwpx_targets WHERE collection=? AND id=?", (job, target)).fetchone()
+        require(row)
+        if row["doc"]:
+            return
+        owner, sid = "@account-" + user, uid("D")
+        stem = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", row["name"] + " - " + item["title"])
+        stem = stem[:180].strip(". ") or "작성본"
+        name = stem + ".hwpx"
+        suffix = 1
+        while db.execute("SELECT 1 FROM sources WHERE owner=? AND name=? LIMIT 1", (owner, name)).fetchone():
+            suffix += 1
+            name = f"{stem} ({suffix}).hwpx"
+        # Content-addressed bytes are shared, but the document, permissions,
+        # file history, search blocks and all later checkpoints are independent.
+        db.execute("INSERT INTO galpi_editions VALUES(?,?,?)", (sid, sid, ""))
+        number = store.next_edition_number(db, owner, sid, name)
+        require(db.execute(
+            """INSERT INTO sources(id,owner,name,hash,version,approved,status,warnings,created)
+               SELECT ?,?,?,hash,?,0,status,warnings,? FROM sources WHERE id=? AND owner=?""",
+            (sid, owner, name, number, now(), item["template"], "@collection-" + job),
+        ).rowcount, 409)
+        db.execute(
+            """INSERT INTO blocks(source,n,loc,body,structure,vec_contract,vec_digest,vec_plain)
+               SELECT ?,n,loc,body,structure,'',vec_digest,vec_plain FROM blocks WHERE source=?""",
+            (sid, item["template"]),
+        )
+        team = sharing.attach(db, owner, dict(workspace="", series=sid, id=sid, name=name, version=number))
+        store.index_file(db, sid, name)
+        doc = sharing.binding(db, team)["doc"]
+        db.execute("UPDATE hwpx_targets SET team=?,doc=? WHERE id=?", (team, doc, target))
+        guest_edit.issue(db, team, doc, user, None)
+
+
+class Existing(Exception):
+    """Roll back the duplicate ingest, retaining the first request's identity."""
+
+
+def create(store, user, start, filename, data):
+    require(data and valid_empty_hwpx(data), 422)
+    job = uid("C")
+    names = roster(start.names)
+    deadline = start.deadline.isoformat()
+    fingerprint = digest(dump([start.title, deadline, names, digest(data)]).encode())
+
+    def reserve(db, sid, status):
+        prior = db.execute(
+            "SELECT id,fingerprint FROM hwpx_collections WHERE manager=? AND request_id=?",
+            (user, start.requestId),
+        ).fetchone()
+        if prior:
+            require(prior["fingerprint"] == fingerprint, 409)
+            raise Existing(prior["id"])
+        db.execute(
+            """INSERT INTO hwpx_collections(id,manager,title,deadline,template,request_id,fingerprint)
+               VALUES(?,?,?,?,?,?,?)""",
+            (job, user, start.title, deadline, sid, start.requestId, fingerprint),
+        )
+        db.executemany(
+            "INSERT INTO hwpx_targets(id,collection,ordinal,name) VALUES(?,?,?,?)",
+            [(uid("A"), job, number, name) for number, name in enumerate(names)],
+        )
+
+    try:
+        ingest(store, "@collection-" + job, filename, data, reserve_version=reserve,
+               upload_limit=MAX_UPLOAD, defer_vectors=True, allow_empty_hwpx=True)
+    except Existing as prior:
+        job = prior.args[0]
+    except ValueError as exc:
+        raise HTTPException(422, "collection_template") from exc
+    with store.db() as db:
+        pending = db.execute(
+            "SELECT id FROM hwpx_targets WHERE collection=? AND doc IS NULL ORDER BY ordinal", (job,)
+        ).fetchall()
+    for (target,) in pending:
+        try:
+            provision(store, user, job, target)
+        except Exception as exc:
+            # A failed target remains unassigned. Never expose link data or
+            # discard the links already handed out for successful targets.
+            log.warning("Collection target %s not provisioned (%s)", target, type(exc).__name__)
+    return job
+
+
+async def changed(panel, row, submitted):
+    """Check actual acknowledged operations, never admissions or presence."""
+    # A new series may start above v1 if a namesake was deleted.
+    if row["dirty"] or row["head"] != (submitted["source"] if submitted else row["series"]):
+        return True
+    if not row["room"]:
+        return False
+    if not panel:
+        return None
+    from .team_panel import position
+
+    try:
+        async with asyncio.timeout(3):
+            status = (await panel.rpc(row, "status")).json()
+        point = position(status, row["room"], row["base_hash"])
+    except (HTTPException, httpx.HTTPError, ValueError, OSError):
+        return None
+    baseline = submitted["point"] if submitted and submitted["room"] == row["room"] else 0
+    return (point["head"] or 0) > (baseline or 0)
+
+
+async def dashboard(store, panel, user, job):
+    with store.db() as db:
+        db.execute("BEGIN")
+        item = managed(db, user, job)
+        rows = db.execute(TARGETS, (user, job)).fetchall()
+        history = {r["id"]: [] for r in rows}
+        for record in db.execute(
+            """SELECT h.* FROM hwpx_submissions h JOIN hwpx_targets t ON t.id=h.target
+               WHERE t.collection=? ORDER BY h.rowid DESC""", (job,)
+        ):
+            history[record["target"]].append(record)
+
+    changes = await asyncio.gather(*(changed(panel, r, next(iter(history[r["id"]]), None)) for r in rows))
+    targets, dirty = [], []
+    for row, edited in zip(rows, changes, strict=True):
+        entries = history[row["id"]]
+        if edited and not row["dirty"]:
+            dirty.append((row["id"], row["applied"]))
+        targets.append(dict(
+            id=row["id"], name=row["name"], doc=row["doc"], team=row["team"], token=active_token(row),
+            history=[dict(id=h["id"], source=h["source"], number=h["number"], time=h["submitted"]) for h in entries],
+            status="submitted" if entries else "editing" if edited else "waiting",
+            revising=bool(entries and edited),
+        ))
+    if dirty:
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.executemany("UPDATE hwpx_targets SET dirty=1 WHERE id=? AND applied IS ?", dirty)
+    return dict(id=job, title=item["title"], deadline=item["deadline"], total=len(rows),
+                applied=sum(bool(r["applied"]) for r in rows), targets=targets,
+                delayed=changes.count(None))
+
+
+def install(app, routes, user_auth):
+    from .collection_submit import submit
+
+    store = app.state.store
+
+    def panel():
+        return getattr(app.state, "team_link", None)
+
+    @routes.get("/teams/collections")
+    def jobs(user: Annotated[str, user_auth]):
+        with store.db() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT c.id,c.title,c.deadline,count(t.id) AS total,count(t.applied) AS applied
+                   FROM hwpx_collections c JOIN hwpx_targets t ON c.id=t.collection WHERE c.manager=?
+                   GROUP BY c.id,c.title,c.deadline,c.rowid ORDER BY c.rowid DESC""", (user,)
+            )]
+
+    @routes.post("/teams/collections")
+    async def start(user: Annotated[str, user_auth], request: Request):
+        require(getattr(panel(), "panel", None), 503)
+        length = request.headers.get("content-length", "")
+        require(length.isdecimal() and len(length) < 12 and int(length) <= MAX_UPLOAD + 2**20, 413)
+        async with request.form(max_files=1, max_fields=5) as form:
+            try:
+                fields = Start.model_validate({
+                    "requestId": form.get("requestId"), "title": str(form.get("title", "")).strip(),
+                    "deadline": form.get("deadline"), "names": json.loads(str(form.get("names"))),
+                })
+            except (ValueError, RecursionError):
+                raise HTTPException(422) from None
+            require("\0" not in fields.title, 422)
+            file, source = form.get("file"), form.get("source")
+            if isinstance(file, UploadFile) and not source:
+                name = file.filename or ""
+                data = await file.read(MAX_UPLOAD + 1)
+            else:
+                require(not file and isinstance(source, str) and source, 422)
+                with store.db() as db:
+                    row = db.execute(
+                        "SELECT name,hash FROM sources WHERE owner=? AND id=?", ("@account-" + user, source)
+                    ).fetchone()
+                    require(row)
+                name = row["name"]
+                data = await asyncio.to_thread(teams.original, store, row)
+            require(len(data) <= MAX_UPLOAD, 413)
+            require(name.lower().endswith(".hwpx"), 422)
+            job = await asyncio.to_thread(create, store, user, fields, name, data)
+        return await dashboard(store, panel(), user, job)
+
+    @routes.get("/teams/collections/{job}")
+    async def detail(job: str, user: Annotated[str, user_auth]):
+        return await dashboard(store, panel(), user, job)
+
+    @routes.post("/teams/collections/{job}/{target}/retry")
+    async def retry(job: str, target: str, user: Annotated[str, user_auth]):
+        await asyncio.to_thread(provision, store, user, job, target)
+        return await dashboard(store, panel(), user, job)
+
+    @routes.post("/teams/collections/{job}/{target}/reissue")
+    async def reissue(job: str, target: str, change: Replace, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            managed(db, user, job)
+            row = next((r for r in db.execute(TARGETS, (user, job)) if r["id"] == target), None)
+            if not row or not row["doc"]:
+                raise HTTPException(404)
+            require(active_token(row) == change.previous, 409)
+            verifier = json.loads(row["guest"])["verifier"] if row["guest"] else None
+            guest_edit.issue(db, row["team"], row["doc"], user, verifier)
+        return await dashboard(store, panel(), user, job)
+
+    @routes.post("/teams/{team}/docs/{doc}/submission")
+    async def submit_member(team: str, doc: str, user: Annotated[str, user_auth], request: Request):
+        return await submit(panel(), request, user=user, team=team, doc=doc)

@@ -15,7 +15,7 @@ type Member={inherited?:number;direct?:Role;grantId:string;role:Role;joined:numb
 type Team=Member & {doc?:string;location?:string;kind?:"file"|"workspace";parent?:string;id:string; title:string;creator:string};
 type FileRow={canEnd?:boolean;reviewing?:boolean;approved?:number;id:string;name:string;head:string;number:number;final?:string;confirmed?:number;notes:number;opened?:number;generation?:string;status:string};
 type PanelConfig={hostOpen?:boolean;handoff?:boolean;liveSync?:boolean;extended?:boolean;origin:string;phase:number;rich?:boolean};
-type Library={aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
+type Library={collection?:boolean;aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
 export type PanelTarget=PanelConfig & {owner?:boolean;reviewMemos?:boolean;allowPrint?:boolean;team:string;doc:FileRow;downgraded?:boolean};
 type History={head:string;final:string|null;versions:{number:number;source:string;author:string;created:number;restored?:string;recovered?:boolean;saved?:boolean;point?:number;reviewed?:string|null}[];
   notes:{id:string;number:number;body:string;author:string;done:number}[]};
@@ -689,9 +689,10 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         </>:roleName[m.role]}
       </div>)}
       {owner&&team.kind&&!team.parent&&data.members.length===1&&<button className="danger" onClick={()=>{
-        if(confirm("공유를 종료할까요? 원본과 개인 판본은 유지되고 이 공유의 검토 의견은 닫힙니다. 별도 파일 초대는 유지됩니다."))
+        if(confirm(data.collection?"작성 링크와 초대를 해제할까요? 취합 업무와 제출 이력은 유지됩니다.":
+          "공유를 종료할까요? 원본과 개인 판본은 유지되고 이 공유의 검토 의견은 닫힙니다. 별도 파일 초대는 유지됩니다."))
           void run(async()=>{await request(client,url+"/binding","DELETE");back();say("공유를 종료했습니다.");});
-      }}>공유 종료</button>}
+      }}>{data.collection?"작성 링크와 초대 해제":"공유 종료"}</button>}
       {owner&&!team.kind&&<button className="team-link" onClick={()=>{
         const title=prompt("공유 공간 이름",team.title);if(title?.trim())void run(async()=>{await request(client,url,"PUT",{title});});
       }}>공간 이름 변경</button>}

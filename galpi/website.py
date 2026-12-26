@@ -254,7 +254,10 @@ class Site:
                     name = self.accounts.session(account_token, browser)
                 else:
                     name = archive_name if grant else ""
-                if path == "/work/guest":
+                if path == "/work/guest/submission":
+                    from .collection_submit import submit
+                    response = JSONResponse(await submit(self.team_link, req))
+                elif path == "/work/guest":
                     from .guest_edit import entry
                     response = await entry(self.team_link, req, name if self.accounts else "")
                 elif self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",

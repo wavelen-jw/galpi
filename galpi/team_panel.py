@@ -549,7 +549,10 @@ class Panel(Link):
                     min(now() + 60, proof["joinUntil"] // 1000),
                 ),
             )
+            from .collection_submit import admission
+            collection = admission(db, doc, room["room"]) if role == "editor" else None
         return dict(
+            **({"collection": collection} if collection else {}),
             previousApply=last,
             previousOperation=previous[0]
             if self.extended and previous and last == "unknown"
@@ -610,7 +613,7 @@ class Panel(Link):
             and name in status["extensions"]
         )
 
-    async def snapshot(self, team, doc, user, d, state, sha, end, session):
+    async def snapshot(self, team, doc, user, d, state, sha, end, session, *, submission=None):
         room = state["room"]
         status = (await self.rpc(state, "status")).json()
         # A successful finish can lose its HTTP response. Only an explicit
@@ -618,10 +621,15 @@ class Panel(Link):
         finished = end and status.get("closed") is True
         point = position(status, room, sha, finished=finished)
         head = point["head"]
+        if submission:
+            require(not end and submission.matches(point), 409)
 
         def check(db, expected):
-            require(identify(db, session) == user, 403)
-            if end:
+            if submission:
+                submission.check(db, team, doc, room)
+            elif identify(db, session) != user:
+                raise HTTPException(403)
+            elif end:
                 end_authority(db, team, doc, user)
             else:
                 panel_member(db, team, doc, user, EDIT)
@@ -678,6 +686,7 @@ class Panel(Link):
                     room=room,
                     point=head,
                     login=session,
+                    submission=submission,
                 )
             )["source"]
         with self.store.db() as db:
@@ -685,7 +694,7 @@ class Panel(Link):
             saved = source_row(db, doc, sid)
             require(not exported or saved["hash"] == exported, 409)
         await asyncio.to_thread(original, self.store, saved)
-        if end and not finished:
+        if submission or (end and not finished):
             fresh = (await self.rpc(state, "status")).json()
             require(position(fresh, room, sha) == point, 409)
         with self.store.db() as db:
@@ -695,6 +704,8 @@ class Panel(Link):
                 "UPDATE team_live_binding SET saved=?,head=?,revision=?,finishing=NULL WHERE room=?",
                 (sid, head, point["revision"], room),
             )
+            if submission:
+                return submission.record(db, saved)
         if end:
             if not finished:
                 try:
