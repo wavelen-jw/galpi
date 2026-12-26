@@ -192,14 +192,17 @@ const rendered=reportFit({
 assert.equal(rendered.valid,true);
 assert.deepEqual(rendered.overLimit.map(b=>[b.page,b.index,b.count]),[[1,2,4],[1,4,6]]);
 assert.equal(rendered.threeLines,2);
-const runs=(seq,planning=false)=>reportFit({
+const runs=(seq)=>reportFit({
   blocks:Array.from(seq,(mark,i)=>mark==="|" ? {kind:"table",rows:[["표"]]} : {kind:"paragraph",text:mark+" 항목"+i}),
   layout:{blockLines:Array.from(seq,(_,index)=>({index,lineCount:1,firstPage:1}))}
-},undefined,planning).runs.map(({index,mark,length})=>[index,mark,length]);
-assert.deepEqual(runs("□□□□□□※※※※"),[]);
-assert.deepEqual(runs("□□□□□□※※※※",true),[[6,"※",4]]);
-assert.deepEqual(runs("※※|※※○※※",true),[]);
-assert.deepEqual(runs("※※※",true),[[0,"※",3]]);
+}).runs.map(({index,mark,length})=>[index,mark,length]);
+assert.deepEqual(runs("□□□□□□※※※※"),[[0,"□",6],[6,"※",4]]);
+assert.deepEqual(runs("※※|※※○※※"),[]);
+for (const mark of ["□","○","-","※","ㅇ"]) {
+  assert.deepEqual(runs(mark.repeat(3)),[]);
+  assert.deepEqual(runs(mark.repeat(4)),[[0,mark,4]]);
+  assert.deepEqual(runs(mark.repeat(2)+"|"+mark.repeat(3)),[]);
+}
 assert.deepEqual(runs("□○○○○○□----"),[[1,"○",5],[7,"-",4]]);
 assert.deepEqual(runs("○○○□○○---|---"),[]);
 assert.deepEqual(runs("•-••"),[[0,"-",4]]);
@@ -244,7 +247,7 @@ function inspect(copy,blocks) {
   return reportFit({
     blocks:blocks.map(text=>typeof text==="string" ? {kind:"paragraph",text} : text),
     layout:{blockLines:blocks.map((_,index)=>({index,lineCount:1,firstPage:1}))}
-  },copy.markdown,copy.planning);
+  },copy.markdown);
 }
 const customFit=inspect(custom,["ㅇ 대상","ㅇ 범위"]);
 assert.equal(customFit.valid,true);
@@ -258,7 +261,7 @@ const paragraphs=["□ 자료 관리 담당자가 원본과 대조","○ 항목 
 const check=inspect(unclear,paragraphs);
 assert.deepEqual(check.issues.map(i=>i.kind),["mixed","label","label"]);
 assert.ok(check.needsReview && check.valid);
-assert.equal(inspect({...unclear,planning:false},paragraphs).needsReview,false);
+assert.equal(inspect({...unclear,planning:false},paragraphs).needsReview,true);
 const clear="## 제목\n\n□ **자료 관리**\n\n○ **(항목)** □ 표시를 확인\n\n| 대상 | 기호 |\n| --- | --- |\n| ○ | □ |";
 const corrected=inspect({...unclear,markdown:clear},["□ 자료 관리","○ (항목) □ 표시를 확인",{kind:"table",rows:[["○","□"]]}]);
 assert.ok(corrected.valid && !corrected.needsReview);

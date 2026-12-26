@@ -1234,7 +1234,7 @@ export class Editor {
     if (!item.report) return;
     const page=onePageReview(item.report,item.prepared.layout,this.canFitPage && !item.fitUnavailable);
     if (page && ((!page.ok && (direct || !page.allowOriginal)) || (direct && page.adjusted))) return "report_one_page";
-    const fit=reportFit(item.prepared,item.report.markdown,item.report.planning);
+    const fit=reportFit(item.prepared,item.report.markdown);
     if (!fit.valid || item.prepared.layout.overflow !== false) return "report_fit";
     // A single page can still contain overlong bullets. Pause only the
     // automatic opening, leaving explicit approval and weekly rules intact.

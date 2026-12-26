@@ -28,16 +28,17 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 17, "event-plan": 8}.get(item["key"], 5)
+        assert item["version"] == receipt["version"] == {"policy-report": 18, "event-plan": 9}.get(item["key"], 5)
         assert item["shared"] in guide and "꼬리표" in item["shared"]
         assert (REPORT in guide) == (item["key"] == "event-plan")
-        assert ("○와 -만" in item["principles"]) == (item["key"] == "event-plan")
+        assert (writing.REPORT_SHAPE in item["principles"]) == (item["style"] == "public-report")
         assert writing.builtin(item,"auto")[0] == guide
 
     assert "문제 진단 → 추진방향 → 핵심 과제 → 실행 일정" in methods["policy-report"]["method"]
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
     assert weekly["title"] == "주간업무보고 취합" and weekly["key"] not in methods
     assert "원문과 표를 보존" in weekly["method"]
+    assert weekly["version"] == 4 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
     assert not any(x["key"]=="weekly-report" for x in writing.catalog())
     press = methods["press-release"]
     assert "제목 → 부제 → 헤드라인 → 내용 → 기관장 말씀" in press["principles"]
@@ -52,7 +53,10 @@ def test_builtin_writing_conventions():
     assert "호흡이나 화제" in spoken
 
 
-def test_density_is_guidance_for_report_skills_only():
+def test_shared_layout_for_public_reports_with_and_without_skills():
+    assert writing.REPORT.count(writing.REPORT_SHAPE) == 1
+    assert "같은 기호는 연속 최대 3개" in writing.REPORT_SHAPE
+    assert "빈 줄은 연속을 끊지 않는다" in writing.REPORT_SHAPE
     for item in writing.catalog():
         if item["key"] not in writing.PROFILES:
             continue
@@ -63,8 +67,8 @@ def test_density_is_guidance_for_report_skills_only():
         for part in ("한/글 15pt", "두 줄 이내", "때만 세 줄까지", "네 줄 이상 금지", "표의 셀은 예외",
                      "독립된 논점", "종속된 근거"):
             assert (part in auto) == report
-        for part in ("불릿 끝의 마침표", "날짜·시각·소수점", "분량 지정이 없으면"):
-            assert (part in auto) == (item["key"] == "event-plan")
+        assert manual.count(writing.REPORT_SHAPE) == int(report)
+        assert ("분량 지정이 없으면" in auto) == (item["key"] == "event-plan")
         assert ("쪽을 미리 나누지 않는다" in auto) == (item["key"] == "speaking-notes")
 
 

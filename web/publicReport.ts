@@ -324,7 +324,7 @@ export function reportProblem(markdown:string) {
 // Do not substitute a character count for the layout of the *prepared* copy.
 // SDK 1.5.0 has no blockLines. Capability discovery and a conservative result
 // make the same host safe with both builds.
-export function reportFit(draft:Prepared, markdown?:string, planning=false) {
+export function reportFit(draft:Prepared, markdown?:string) {
   const lines=(draft.layout as {blockLines?:Metric[]}).blockLines;
   const measured=Array.isArray(lines) && lines.length===draft.blocks.length && lines.every((x,i)=>x?.index===i);
   const bullets=draft.blocks.flatMap((b,index)=>{
@@ -349,25 +349,24 @@ export function reportFit(draft:Prepared, markdown?:string, planning=false) {
   // Review the current copy while emphasis is still visible. Plain SDK text
   // cannot distinguish a bold group heading from the body following it.
   const issues:{kind:"mixed"|"label";text:string}[]=[];
-  if (planning && source) for (const text of source) {
+  if (source) for (const text of source) {
     if (/^\s*□\s+\*\*[^*]+\*\*(?:\s+|[:：]\s*)\S/.test(text)) issues.push({kind:"mixed",text});
     if (/^\s*○\s/.test(text) && !/^\s*○\s+\*\*\([^*\n]+\)\*\*(?:\s|$)/.test(text))
       issues.push({kind:"label",text});
   }
   // Advise on the actual sequence, never delete or reparent the author's text.
-  // A table, heading or note breaks a run. Empty GFM separators do not.
+  // Other markers, tables and headings break a run. Empty GFM separators do not.
   const runs:{index:number;page:number|null;label:string;mark:string;length:number}[]=[];
   for (let i=0; i<bullets.length;) {
     const first=bullets[i++], mark=marks(first.text);
-    if (mark!=="○" && mark!=="-" && !(planning && mark==="※")) continue;
     let length=1;
     while (i<bullets.length && bullets[i].index===first.index+length && marks(bullets[i].text)===mark) {
       i++;
       length++;
     }
-    if (length > (mark==="※" ? 2 : 3)) runs.push({index:first.index,page:first.page,mark,length,label:Array.from(first.text.slice(1).trim()).slice(0,19).join("")});
+    if (length > 3) runs.push({index:first.index,page:first.page,mark,length,label:Array.from(first.text.slice(1).trim()).slice(0,19).join("")});
   }
-  const needsReview=planning && (issues.length>0 || runs.length>0);
+  const needsReview=issues.length>0 || runs.length>0;
   return {bullets, overTarget, overLimit, threeLines, runs, issues, needsReview, missing,
     valid:measured && !missing && bullets.every(b=>b.count!==null)};
 }

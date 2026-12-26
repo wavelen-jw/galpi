@@ -54,11 +54,21 @@ const review=await preview(ambiguous);
 assert.equal(review,await preview(ambiguous,{direct:false}));
 assert.match(review,/□ 대제목 1개에 설명/);
 assert.match(review,/○ 항목 1개에 굵은 괄호 소제목/);
-assert.equal(await preview(ambiguous,{receipts:[]}),"direct");
+assert.equal(await preview(ambiguous,{receipts:[]}),review);
 const six=Array.from({length:6},(_,i)=>"○ **(대상)** 대상지 "+i).join("\n\n");
-assert.match(await preview(six),/○ 항목이 6개 연속/);
-assert.match(await preview("※ 하나\n\n※ 둘\n\n※ 셋"),/※ 항목이 3개 연속/);
-assert.equal(await preview(six.replaceAll("○","ㅇ"),{question:"ㅇ 여섯 개 유지"}),"direct");
+for (const receipts of [planning, [{presentation:"public-report-v1"}]]) {
+  const warning=await preview(six,{receipts});
+  assert.match(warning,/○ 항목이 6개 연속/);
+  assert.match(warning,/같은 기호는 세 개까지/);
+  const notes="※ 하나\n\n※ 둘\n\n※ 셋";
+  assert.equal(await preview(notes,{receipts}),"direct");
+  assert.match(await preview(notes+"\n\n※ 넷",{receipts}),/※ 항목이 4개 연속/);
+  assert.equal(await preview(six,{ordinary:true,receipts}),"direct");
+}
+const customCopies=[];
+const customSix=six.replaceAll("○","ㅇ");
+assert.match(await preview(customSix,{question:"ㅇ 여섯 개 유지",copies:customCopies}),/ㅇ 항목이 6개 연속/);
+assert.ok(customCopies[0].includes(customSix));
 assert.equal(await preview("○ **(현황)** 기간 확인",{lineCount:3}),"direct");
 assert.match(await preview("○ **(현황)** 기간 확인",{overflow:true}),/본문이 영역을 벗어납니다/);
 const text="○ **(현황)** 확인 중";

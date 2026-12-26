@@ -49,15 +49,15 @@ def catalog():
                 # Compilation is local. Only the explicitly requested cover is
                 # authored, within the normal attachment and model boundary.
                 guide = _weekly_guide(item)
-                item.update(operation="compile-hwpx", version=3, methodSha256=expected,
+                item.update(operation="compile-hwpx", version=4, methodSha256=expected,
                             sha256=digest((expected + "\0" + guide).encode()))
             elif key in PROFILES:
                 style = PROFILES[key]
                 label, principles = STYLES[style]
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=8 if style == "public-report" else 5)
+                            methodSha256=expected, version=9 if style == "public-report" else 5)
                 if key == "policy-report":
-                    item.update(version=17, principles=POLICY_LAYOUT)
+                    item.update(version=18, principles=POLICY_LAYOUT)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:

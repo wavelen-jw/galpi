@@ -410,13 +410,14 @@ def test_format_only_instructions_leave_comparison_criteria_in_content():
         assert count not in text and "표" not in text
 
 
-@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("mode", ["public", "manual", "auto"])
 @pytest.mark.parametrize("single", [False, True])
-def test_layout_budget_is_scoped_to_the_report_finisher(luna, automatic, single):
+def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     question = "두 운영 방식의 비용과 근거를 비교해 기획보고서 작성"
     if single:
         question += ". A4 한 쪽, 표 한 개."
-    options = {"onedit": selected()}
+    automatic = mode == "auto"
+    options = {"onedit": dict(mode="compose", style="public-report-v1") if mode == "public" else selected()}
     luna.model.replies = ["운영 방식 검토 초안", "## 운영안\n\n○ **(결정)** 운영방식 결정"]
     if automatic:
         options = {"writing_mode": "auto"}
@@ -428,4 +429,8 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, automatic, single)
     guide = final[-1]["content"]
     assert "두 줄 이내" in guide and "때만 세 줄까지" in guide and "네 줄 이상 금지" in guide
     assert ("표 밖의 지면" in guide) == single
+    assert guide.count(writing.REPORT_SHAPE) == 1
+    assert "연속 최대 3개" not in str(author)
+    if mode == "public":
+        assert not any(r.get("writingSkill") for r in last(luna)["receipts"])
     assert len(luna.model.inputs) == 2 + automatic and question == last(luna)["question"]
