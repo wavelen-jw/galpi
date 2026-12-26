@@ -695,7 +695,8 @@ class Panel(Link):
             check(db, sid)
             saved = source_row(db, doc, sid)
             require(not exported or saved["hash"] == exported, 409)
-        await asyncio.to_thread(original, self.store, saved)
+        raw = await asyncio.to_thread(original, self.store, saved)
+        issues = await asyncio.to_thread(submission.inspect, self.store, raw) if submission else []
         if submission or (end and not finished):
             fresh = (await self.rpc(state, "status")).json()
             require(position(fresh, room, sha) == point, 409)
@@ -707,7 +708,7 @@ class Panel(Link):
                 (sid, head, point["revision"], room),
             )
             if submission:
-                return submission.record(db, saved)
+                return submission.record(db, saved, issues)
         if end:
             if not finished:
                 try:

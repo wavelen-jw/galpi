@@ -119,7 +119,9 @@ class Site:
                 with selected():
                     async with work.router.lifespan_context(work), self.ops.running():
                         if self.daily:
-                            async with self.daily.attached(), work.state.collection_mail.attached():
+                            from . import collection_compile
+                            async with (self.daily.attached(), work.state.collection_mail.attached(),
+                                        collection_compile.attached(work.state.onedit)):
                                 yield
                         else:
                             yield

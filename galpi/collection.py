@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
+from . import collection_compile, collection_review
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
 from .backend.materials import ingest
 from .backend.store import digest, dump, now, uid
@@ -32,6 +33,10 @@ class Start(BaseModel):
 
 class Replace(BaseModel):
     previous: str | None = Field(max_length=64)
+
+
+class Accept(Replace):
+    id: str
 
 
 def roster(names):
@@ -196,13 +201,15 @@ async def dashboard(store, panel, user, job):
         rows = db.execute(TARGETS, (user, job)).fetchall()
         history = {r["id"]: [] for r in rows}
         for record in db.execute(
-            """SELECT h.*,s.hash FROM hwpx_submissions h JOIN hwpx_targets t ON t.id=h.target
+            """SELECT h.*,s.hash,q.issues,q.state AS review_state FROM hwpx_submissions h JOIN hwpx_targets t ON t.id=h.target
+               LEFT JOIN collection_reviews q ON q.source=h.source
                JOIN sources s ON s.id=h.source
                WHERE t.collection=? ORDER BY h.rowid DESC""", (job,)
         ):
             history[record["target"]].append(record)
 
         mail,candidates,versions=collection_receipts.describe(db,job,rows,history)
+        compilation=collection_compile.describe(db,job)
     by_id = {h["id"]:h for entries in history.values() for h in entries}
     changes = await asyncio.gather(*(changed(panel, r, by_id.get(r["applied"]), bool(mail)) for r in rows))
     targets, dirty = [], []
@@ -210,10 +217,13 @@ async def dashboard(store, panel, user, job):
         applied=row["applied"]
         if edited and not row["dirty"]:
             dirty.append((row["id"], row["applied"],row["head"]))
+        review=next((h for h in versions[row["id"]] if h["state"]=="review"),None)
         targets.append(dict(
+            review=review["id"] if review else None,
+            request=collection_review.request_text(item["title"],row["name"],review["issues"]) if review else "",
             id=row["id"], name=row["name"], doc=row["doc"], team=row["team"], token=active_token(row),
             history=versions[row["id"]],stamp=stamp,applied=applied,draft=row["head"],opened=bool(row["room"]),dirty=bool(edited),
-            status="submitted" if applied else "editing" if edited else "waiting",
+            status="review" if review else "submitted" if applied else "editing" if edited else "waiting",
             revising=bool(applied and edited),
         ))
     if dirty:
@@ -222,7 +232,7 @@ async def dashboard(store, panel, user, job):
             db.executemany("""UPDATE hwpx_targets SET dirty=1 WHERE id=? AND applied IS ?
                                AND EXISTS(SELECT 1 FROM team_docs WHERE id=hwpx_targets.doc AND head=?)""", dirty)
     return dict(id=job, title=item["title"], deadline=item["deadline"], total=len(rows),
-                applied=sum(bool(r["applied"]) for r in rows), targets=targets,
+                applied=sum(bool(r["applied"]) for r in rows), targets=targets,compilation=compilation,
                 delayed=sum(value is None for value,_ in changes),mail=mail,candidates=candidates)
 
 
@@ -291,6 +301,23 @@ def install(app, routes, user_auth):
     @routes.get("/teams/collections/{job}")
     async def detail(job: str, user: Annotated[str, user_auth]):
         return await dashboard(store, panel(), user, job)
+
+    @routes.post("/teams/collections/{job}/{target}/accept")
+    async def accept(user: Annotated[str,user_auth], job:str,target:str, change:Accept):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            managed(db,user,job)
+            collection_review.accept(db,job,target,change.id,change.previous)
+        return await dashboard(store,panel(),user,job)
+
+    @routes.post("/teams/collections/{job}/compile")
+    async def retry_compile(user: Annotated[str,user_auth],job:str):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            managed(db,user,job)
+            db.execute("""UPDATE collection_runs SET state='pending',problem=NULL,failed=NULL
+              WHERE job=? AND state='failed'""",(job,))
+        return await dashboard(store,panel(),user,job)
 
     @routes.post("/teams/collections/{job}/{target}/retry")
     async def retry(job: str, target: str, user: Annotated[str, user_auth]):

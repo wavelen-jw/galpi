@@ -182,7 +182,7 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
     tables = installation_sql()
     assert tables == SCHEMA_FILE.read_text()
     upgrades = []
-    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql", "galpi_collection_works_upgrade.sql"):
+    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql", "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql"):
         sql = (ROOT / "scripts" / name).read_text()
         ddl = sql.partition("BEGIN;\n")[2].partition("\nCOMMIT;")[0]
         assert ddl in tables and ddl
@@ -208,6 +208,10 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
             pg.execute(upgrades[1])
             pg.execute("INSERT INTO collection_mail(job,spec) VALUES('job','{}')")
             pg.execute(upgrades[2])
+            pg.execute("INSERT INTO collection_works_queue VALUES('job','9223372036854775807','test',9,1,0)")
+            pg.execute(upgrades[3])
+            assert pg.execute("SELECT done FROM collection_works_queue").fetchall()==[(0,)]
+            assert pg.execute("SELECT count(*) FROM collection_results").fetchone()[0]==0
             assert (
                 pg.execute("""SELECT link_seed,h.source,h.number,m.cursor_uid FROM hwpx_targets t
                    JOIN hwpx_submissions h ON t.applied=h.id JOIN collection_mail m ON m.job=t.collection""").fetchall()

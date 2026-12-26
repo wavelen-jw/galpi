@@ -9,15 +9,17 @@ import {DiffSummary,type Difference} from "./Versions";
 import {MailBox,MailDraft,MailPicker,Recipients,agency,applied,attachmentName,channels,edition,failure as message,mappings,staleSelection,submitted,
   type Candidate,type MailInfo,type Preview,type Sent} from "./CollectionMail";
 import {MailStart,WorksAccount,useMailbox,type Mailbox,type Provider} from "./WorksMail";
+import {Issues,type Issue} from "./CollectionIssues";
+import {Aggregate,Review,type Compilation} from "./CollectionReview";
 import "./collections.css";
 
 type Summary={id:string;title:string;deadline:string;total:number;applied:number};
 export type Submission={id:string;source:string;number:number;time:number;mailTime:number|null;channels:string[];senders:string[];
-  state:"applied"|"previous"|"candidate"|"ignored";difference:Difference|null};
-const statuses={waiting:"미제출",editing:"작성 중",submitted:"반영 완료"};
+  state:"applied"|"previous"|"candidate"|"ignored"|"review";difference:Difference|null;issues?:Issue[];overridden?:boolean};
+const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",submitted:"반영 완료"};
 export type Target={applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
-  status:keyof typeof statuses;revising:boolean;history:Submission[]};
-export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[]};
+  status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
+export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null};
 type Props={client:TeamClient;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
@@ -25,6 +27,7 @@ const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric
   hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const when=(s:Submission)=>hhmm.format(s.time*1000);
 const url=(t:Target)=>t.doc&&t.token?location.origin+"/#join="+t.doc+"."+t.token:"";
+const pending=(t:Target)=>t.review?t.history.find(s=>s.id===t.review):undefined;
 
 export function Collections(props:Props){
   const [jobs,list]=useState<Summary[]>();
@@ -210,6 +213,7 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
   const chat=useRef<Promise<string>|undefined>(undefined);
   const path="/collections/"+board.id;
   const current=board.targets.find(t=>t.id===detail);
+  const review=current&&pending(current);
   useEffect(()=>{
     if(!notice)return;
     const timer=window.setTimeout(()=>say(""),4000);
@@ -282,12 +286,17 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
     });
     open(item);
   }
+  async function save(item:Preview){
+    download(await request(client,path+"/files/"+item.source+"/download"),item.filename);
+  }
   function link(t:Target){
     if(!t.doc)return <button className="secondary" disabled={busy} onClick={()=>void change(t,"retry")}>생성 재시도</button>;
     if(!url(t))return <button className="secondary" disabled={busy} onClick={()=>void change(t,"reissue")}>링크 재발급</button>;
     return <button className="secondary" disabled={busy} onClick={()=>void copy(t)}><Icon name="copy" size={15}/>링크 복사</button>;
   }
   function primary(t:Target){
+    if(t.status==="review")return <button className="secondary" disabled={busy}
+      onClick={()=>{clear();show(t.id);}}>보완 확인</button>;
     const s=applied(t);
     return s?<button className="secondary" disabled={busy} onClick={()=>view(submitted(t,s))}>제출본 열기</button>:
       t.status==="editing"?<button className="secondary" disabled={busy} onClick={()=>void draft(t)}>작성본 보기</button>:link(t);
@@ -316,23 +325,28 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
         onClick={()=>{say("");select(status);}}>{statuses[status]} {board.targets.filter(t=>t.status===status).length}</button>)}
     </div>
     <MailBox mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
+    <Aggregate board={board} busy={busy} act={mailAction} view={view} save={save}/>
     <p className="collection-guide">링크를 받은 사람은 누구나 해당 기관의 문서를 편집하고 제출할 수 있습니다. 기관별로 해당 링크만 전달하세요.</p>
     {missing>0&&<div role="alert">{missing}곳에 작성 링크가 없습니다. 해당 기관에서 생성 재시도 또는 링크 재발급을 선택하세요.</div>}
     {!current&&alerts}
     <div className="collection-heading" aria-hidden="true"><span>기관명</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
     {!rows.length&&<p className="collection-no-rows">이 상태의 기관이 없습니다.</p>}
     {rows.map(t=>{
-      const used=applied(t);
+      const used=applied(t),latest=pending(t)??used;
       const candidates=board.candidates?.filter(c=>c.target===t.id).length;
       return <div className="collection-row" key={t.id}>
-      <strong>{t.name}{used&&<small>{channels(used)}</small>}
+      <strong>{t.name}{latest&&<small>{channels(latest)}</small>}
         {!!candidates&&<small>확인할 후보 {candidates}건</small>}</strong>
-      <span className="collection-state" data-status={t.status}>{statuses[t.status]}{t.revising&&" · 수정 중"}</span>
-      <span className="collection-when">{used?when(used):"—"}</span>
+      <span className="collection-state" data-status={t.status}>
+        {statuses[t.status]}{t.status==="review"?(used&&" · 이전본 반영 중"):(t.revising&&" · 수정 중")}
+      </span>
+      <span className="collection-when">{latest?when(latest):"—"}</span>
       <div>{primary(t)}<button className="collection-more" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세<Icon name="right" size={14}/></button></div>
     </div>;})}
     {current&&<Modal title={current.name} variant="collection collection-detail" closeLabel="상세 닫기" close={()=>{if(!busy){show("");clear();}}}>
       <div className="panel-body">
+        {review&&<Review target={current} item={review} link={url(current)} busy={busy} act={mailAction} view={view}
+          accepted={()=>say(current.name+"의 보완본을 정상 처리해 반영했습니다.")}/>}
         <h3>공동 작성본</h3>
         <p>작성 중인 변경은 제출한 뒤에만 현황에 반영됩니다.</p>
         <div className="collection-detail-actions">
@@ -345,15 +359,19 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
         {!current.history.length&&<p>아직 제출하지 않았습니다.</p>}
         {current.history.map(s=>{
           const active=s.id===current.applied;
-          const title=active?"현재 반영본":s.state==="candidate"?"확인할 후보":s.state==="ignored"?"제외한 후보":"이전 제출본";
+          const title=active?"현재 반영본":s.id===current.review?"보완 필요":s.state==="candidate"?"확인할 후보":
+            s.state==="ignored"?"제외한 후보":s.issues?.length&&!s.overridden?"이전 보완본":"이전 제출본";
           return <div className="collection-submission" key={s.id} data-current={active}>
-            <span><b>{title} · {edition(s)}</b><small>{when(s)} · {channels(s)}</small>
+            <span><b>{title} · {edition(s)}{s.overridden&&" · 정상 처리"}</b><small>{when(s)} · {channels(s)}</small>
               {s.mailTime&&s.number>0?<small>메일 발송 {hhmm.format(s.mailTime*1000)}</small>:null}
               {s.senders.map(sender=><small key={sender}>{sender}</small>)}
             </span>
             {s.channels.includes("mail")&&current.draft&&s.state!=="candidate"&&s.state!=="ignored"&&
               <button className="secondary" disabled={busy} onClick={()=>{clear();prepare({target:current,submission:s});}}>작성본으로 보완</button>}
             <button className="secondary" onClick={()=>view(submitted(current,s))}>열기</button>
+            {!!s.issues?.length&&s.id!==current.review&&<details className="collection-history-issues">
+              <summary>접수 당시 보완 항목 {s.issues.length}건</summary><Issues items={s.issues}/>
+            </details>}
             {s.difference&&<details className="version-diff"><summary>현재 반영본과 비교</summary>
               <DiffSummary result={s.difference}/></details>}
           </div>;
@@ -362,7 +380,7 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
     </Modal>}
     {repair&&<MailDraft {...repair} act={mailAction} preview={view} busy={busy} live={()=>void draft(repair.target)}
       close={()=>prepare(undefined)}/>}
-    {preview&&chat.current&&<Reader {...preview} path={path} client={client} chat={chat.current} download={download} close={()=>open(undefined)}/>}
+    {preview&&chat.current&&<Reader item={preview} client={client} chat={chat.current} save={save} close={()=>open(undefined)}/>}
     {manual&&<Modal title="링크 직접 복사" variant="collection" close={()=>copyByHand("")}>
       <div className="panel-body">
         <p>브라우저가 복사를 허용하지 않았습니다. 선택된 내용을 직접 복사하세요.</p>
@@ -372,9 +390,10 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
   </div>;
 }
 
-function Reader({client,chat,source,filename:name,title,time,path,download,close}:Pick<Props,"client"|"download"|"close">&Preview&{
-  chat:Promise<string>;path:string;
+function Reader({client,chat,item,save,close}:Pick<Props,"client"|"close">&{
+  chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;
 }){
+  const {source,filename:name,title,time,issues,compilation}=item;
   const frame=useRef<HTMLIFrameElement>(null);
   const [ready,show]=useState(false);
   const [error,fail]=useState("");
@@ -391,26 +410,29 @@ function Reader({client,chat,source,filename:name,title,time,path,download,close
       if(!active){e.close();return;}
       await e.connect(frame.current!);
       await e.prepare({id:source,name,readonly:true,openDirect:true});
-      if(e.source!==source||!e.state?.readonly)throw Error("제출한 판본을 확인할 수 없습니다.");
+      if(e.source!==source||!e.state?.readonly)throw Error("선택한 판본을 확인할 수 없습니다.");
       if(active)show(true);
     }
     void load().catch(e=>{if(active){fail(explain(e));editor?.close();}});
     return ()=>{active=false;editor?.close();};
   },[chat,client,source,name]);
-  async function save(){
+  async function download(){
     report("");
-    try{download(await request(client,path+"/files/"+source+"/download"),name);}
+    try{await save(item);}
     catch(e){report(message(e));}
   }
-  return <Modal title={title} variant="collection-reader" close={close} closeLabel="제출본 닫기">
+  return <Modal title={title} variant="collection-reader" close={close} closeLabel={compilation?"전체취합본 닫기":"제출본 닫기"}>
     <div className="collection-tools">
-      <span>읽기 전용{time?" · "+hhmm.format(time*1000)+" 제출":""}</span>
-      <button className="secondary" onClick={()=>void save()}><Icon name="download" size={16}/>HWPX 다운로드</button>
+      <span>읽기 전용{compilation?" · "+compilation:time?" · "+hhmm.format(time*1000)+" 제출":""}</span>
+      <button className="secondary" onClick={()=>void download()}><Icon name="download" size={16}/>HWPX 다운로드</button>
     </div>
+    {!!issues?.length&&<details className="collection-reader-issues" open>
+      <summary>접수 당시 보완 위치 {issues.length}건</summary><Issues items={issues}/>
+    </details>}
     {issue&&<div role="alert">{issue}</div>}
     {error?<div role="alert">{error} 원본 HWPX를 내려받아 확인할 수 있습니다.</div>:
-      !ready&&<div role="status">온편집에서 제출 당시 문서를 여는 중…</div>}
-    <iframe ref={frame} title="온편집 제출본" data-ready={ready&&!error} referrerPolicy="no-referrer"
+      !ready&&<div role="status">온편집에서 {compilation?"전체취합본을":"제출 당시 문서를"} 여는 중…</div>}
+    <iframe ref={frame} title={compilation?"온편집 전체취합본":"온편집 제출본"} data-ready={ready&&!error} referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-same-origin" allow="clipboard-read 'none'; clipboard-write 'none'"/>
   </Modal>;
 }

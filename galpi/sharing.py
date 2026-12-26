@@ -249,8 +249,9 @@ def guard(db, ids):
         not db.execute(
             """SELECT 1 FROM team_versions v JOIN galpi_shares a ON a.doc=v.doc
         WHERE v.source IN (SELECT value FROM json_each(?))
-        UNION ALL SELECT 1 FROM collection_mail_items WHERE source IN (SELECT value FROM json_each(?)) LIMIT 1""",
-            (dump(ids),dump(ids)),
+        UNION ALL SELECT 1 FROM collection_mail_items WHERE source IN (SELECT value FROM json_each(?))
+        UNION ALL SELECT 1 FROM collection_results WHERE source IN (SELECT value FROM json_each(?)) LIMIT 1""",
+            (dump(ids),dump(ids),dump(ids)),
         ).fetchone()
     )
 

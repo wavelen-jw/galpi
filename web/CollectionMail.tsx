@@ -4,6 +4,7 @@ import {Icon,Modal} from "./ui";
 import {DiffSummary,type Difference} from "./Versions";
 import type {Board,Target,Submission} from "./Collections";
 import {MailStart,WorksButton,type Mailbox,type Provider} from "./WorksMail";
+import {Issues,type Issue} from "./CollectionIssues";
 
 type Letter={id:string;title:string;time:number};
 export type Recipient={name:string;email:string};
@@ -11,8 +12,8 @@ type Attachment={id:string;name:string;expires?:number;expired?:boolean};
 export type Sent=Letter & {generation?:string;deadline:string;recipients:Recipient[];files:Attachment[]};
 export type MailInfo={provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
 export type Candidate={id:string;source:string;time:number;sender:string;subject:string;filename:string;reason:string;
-  target:string|null;difference:Difference|null};
-export type Preview={source:string;title:string;filename:string;time?:number};
+  target:string|null;difference:Difference|null;issues?:Issue[]};
+export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string};
 type Action=(suffix:string,body?:object)=>Promise<Board>;
 type MailActions={board:Board;busy:boolean;act:Action;preview:(item:Preview)=>void};
 export const failure=(e:unknown)=>e instanceof Error&&!(e instanceof TypeError)?e.message:"네트워크 연결을 확인하고 다시 시도하세요.";
@@ -28,7 +29,7 @@ export const applied=(t:Target)=>t.history.find(s=>s.id===t.applied);
 export const edition=(s:Submission)=>s.number?"v"+s.number:"메일";
 export const channels=(s:Submission)=>s.channels.map(c=>c==="mail"?"메일":"공동편집").join(" · ");
 export const submitted=(t:Target,s:Submission):Preview=>({
-  title:t.name+" · 제출본 "+edition(s),filename:t.name+"_제출본_"+edition(s)+".hwpx",source:s.source,time:s.time,
+  title:t.name+" · 제출본 "+edition(s),filename:t.name+"_제출본_"+edition(s)+".hwpx",source:s.source,time:s.time,issues:s.issues,
 });
 export const agency=(s:string)=>s.normalize("NFC").trim().replace(/\s+/g," ");
 export function mappings(recipients:Recipient[]){
@@ -202,6 +203,10 @@ function CandidateRow({item,board,busy,act,preview}:MailActions & {item:Candidat
     <h3>{item.subject}</h3>
     <small>{item.sender} · {stamp(item.time)} · {item.filename}</small>
     <p>{item.reason}</p>
+    {!!item.issues?.length&&<>
+      <Issues items={item.issues}/>
+      <small>이 판본을 반영하면 보완 항목도 정상 처리됩니다.</small>
+    </>}
     <label>반영할 기관
       <select aria-label="기관 선택" disabled={busy} value={target} onChange={e=>{
         const target=e.target.value;
@@ -214,7 +219,7 @@ function CandidateRow({item,board,busy,act,preview}:MailActions & {item:Candidat
     <div className="collection-mail-actions">
       {prior&&selected&&<button className="secondary" onClick={()=>preview(submitted(selected,prior))}>반영본 열기</button>}
       <button className="secondary" onClick={()=>preview({source:item.source,title:"회신 후보 · "+item.subject,
-        filename:item.filename||"회신_후보.hwpx",time:item.time})}>후보 열기</button>
+        filename:item.filename||"회신_후보.hwpx",time:item.time,issues:item.issues})}>후보 열기</button>
     </div>
     {prior&&selected?.id===item.target&&item.difference&&<div className="version-diff">
       <b>현재 반영본과 후보의 본문 차이</b><DiffSummary result={item.difference}/>

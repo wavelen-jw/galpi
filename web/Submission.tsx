@@ -1,11 +1,15 @@
 import {useEffect,useRef,useState} from "react";
 import type {OneditHostClient,State} from "onedit-live-sdk";
 import type {TeamClient} from "./Teams";
+import {Modal} from "./ui";
+import {Issues,type Issue} from "./CollectionIssues";
 import "./Submission.css";
 
 type Receipt={id:string;time:number;number:number};
+type Review=Receipt&{issues:Issue[]};
+type Attempt={requestId:string;previous:string|null;reviewId:string|null;generation:number;edition:number;head:number;revision:number};
 export type CollectionInfo={
-  room:string;credential?:string;title:string;name:string;deadline:string;current:Receipt|null;
+  room:string;credential?:string;title:string;name:string;deadline:string;current:Receipt|null;review?:Review|null;
 };
 export type SavedPoint={number:number;point:number;revision:number;source:string};
 export type SubmissionSession={
@@ -26,7 +30,7 @@ const clock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"2-digi
 
 class SubmissionError extends Error{
   constructor(status:number){
-    super(status===409?"공동 문서나 반영본이 바뀌었습니다. 동기화 후 내용을 확인하고 다시 제출하세요.":
+    super(status===409?"공동 문서나 제출 이력이 바뀌었습니다. 동기화 후 내용을 확인하고 다시 제출하세요.":
       [401,403,404,410].includes(status)?"제출 권한을 확인할 수 없습니다. 작성 링크를 다시 열어 주세요.":
       status===422||status===502?"온편집에서 HWPX 저장을 확인하지 못했습니다. 문서를 확인하고 다시 제출하세요.":
       "제출 결과를 확인하지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.");
@@ -51,6 +55,8 @@ async function post(session:SubmissionSession,fields?:object){
 export function SubmissionBar({session,disabled}:{session:SubmissionSession;disabled:boolean}){
   const {collection,client}=session;
   const [current,receipt]=useState(collection.current);
+  const [review,pending]=useState(collection.review);
+  const [warning,warn]=useState<{request:Attempt;issues:Issue[]}>();
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState("");
   const sending=useRef(false);
@@ -65,7 +71,7 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
       reading=true;
       try{
         const data=await post(session);
-        if(active&&!sending.current)receipt(data.current);
+        if(active&&!sending.current){receipt(data.current);pending(data.review);}
       }catch{/* Keep the last receipt. A submit always checks the previous id on the server. */}
       finally{reading=false;}
     }
@@ -75,9 +81,9 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
   },[session,busy]);
 
-  async function submit(){
+  async function submit(confirmed?:Attempt){
     if(disabled||sending.current)return;
-    sending.current=true;setBusy(true);session.lock?.(true);fail("");
+    sending.current=true;setBusy(true);session.lock?.(true);fail("");warn(undefined);
     try{
       const state=await client.request("getState",{}).catch(()=>null);
       const live=state?.live;
@@ -87,33 +93,62 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
       const issue=syncIssue(state);
       if(issue){fail(issue+" 동기화 후 다시 제출하세요.");return;}
       const {generation,edition,head,revision}=live;
-      const request={requestId:crypto.randomUUID(),previous:current?.id??null,generation,edition,head,revision};
+      const previous=current?.id??null, reviewId=review?.id??null;
+      // Consent only covers the exact checkpoint that produced the warning.
+      if(confirmed&&(confirmed.previous!==previous||confirmed.reviewId!==reviewId||confirmed.generation!==generation||
+        confirmed.edition!==edition||confirmed.head!==head||confirmed.revision!==revision)){
+        throw new SubmissionError(409);
+      }
+      const request=confirmed?{...confirmed,acknowledge:true}:
+        {requestId:crypto.randomUUID(),previous,reviewId,generation,edition,head,revision};
       // A dropped response may already have committed. Retry only the exact
       // request, never a newer editor state or a refreshed previous receipt.
       const result=await post(session,request).catch(e=>{
         if(e instanceof SubmissionError)throw e;
         return post(session,request);
       });
-      if(!result.current?.id||!result.source||result.number!==result.current.number||
-         result.point!==head||result.revision!==revision)throw new SubmissionError(502);
-      receipt(result.current);
+      if(!result.source||result.point!==head||result.revision!==revision)throw new SubmissionError(502);
+      if(result.warning){
+        if(!result.issues?.length)throw new SubmissionError(502);
+        session.saved?.(result);
+        warn({request,issues:result.issues});
+        return;
+      }
+      const saved=result.review??result.current;
+      if(!saved?.id||result.number!==saved.number)throw new SubmissionError(502);
+      receipt(result.current);pending(result.review);
       session.saved?.(result);
     }catch(e){fail((e instanceof SubmissionError?e:new SubmissionError(0)).message);}
     finally{sending.current=false;setBusy(false);session.lock?.(false);}
   }
 
   const latest=current&&((current.number?"v"+current.number:"메일")+" · "+clock.format(current.time*1000));
-  return <section className="submission-bar" aria-label="자료 취합">
+  return <><section className="submission-bar" aria-label="자료 취합">
     <div className="submission-target">
       <strong>{collection.name}</strong> · {collection.title}
       <small>{collection.deadline}까지</small>
     </div>
-    <div className="submission-status" role={error?"alert":"status"}>
-      {error|| (busy?"동기화 및 HWPX 저장 확인 중…":current?"제출 완료 "+latest:"작성한 내용을 제출해 주세요.")}
-      {current&&!busy&&<small>{error?"최근 제출본 "+latest:"이후 편집은 수정 제출해야 반영됩니다."}</small>}
+    <div className="submission-status" role={error?"alert":"status"} data-review={!!review}>
+      {error||(busy?"동기화 및 HWPX 저장 확인 중…":review?
+        <>보완 필요 · {review.number?"v"+review.number:"메일"} 접수 {clock.format(review.time*1000)}
+          <small>{latest?"이전본 반영 중 · "+latest:"보완 후 수정 제출해 주세요."}</small></>:
+        current?"제출 완료 "+latest:"작성한 내용을 제출해 주세요.")}
+      {current&&!busy&&(error||!review)&&<small>{error?"최근 반영본 "+latest:"이후 편집은 수정 제출해야 반영됩니다."}</small>}
+      {review&&!busy&&<details><summary>보완 위치 보기</summary><Issues items={review.issues}/></details>}
     </div>
     <button type="button" className="primary" disabled={disabled||busy} onClick={()=>void submit()}>
-      {busy?"제출 중…":current?"수정 제출":"제출하기"}
+      {busy?"제출 중…":current||review?"수정 제출":"제출하기"}
     </button>
-  </section>;
+  </section>
+  {warning&&<Modal title="제출 전 확인" variant="submission-review" close={()=>warn(undefined)}>
+    <div className="panel-body">
+      <strong>{collection.name} · 보완이 필요한 항목 {warning.issues.length}건</strong>
+      <Issues items={warning.issues}/>
+      <p>그대로 제출하면 보완 필요로 접수됩니다. {current?"이전 반영본은 유지됩니다.":"보완하거나 총괄자가 정상 처리하면 반영됩니다."}</p>
+      <div className="submission-actions">
+        <button type="button" className="secondary" disabled={disabled||busy} onClick={()=>void submit(warning.request)}>그대로 제출</button>
+        <button type="button" data-initial-focus className="primary" onClick={()=>warn(undefined)}>돌아가서 수정</button>
+      </div>
+    </div>
+  </Modal>}</>;
 }

@@ -247,6 +247,7 @@ def evidence(header, spec, filename, data, count):
         ):
             item["reason"] = "첨부 이름의 조사 기간이 다릅니다."
         elif spec["shape"] and shape(data) != spec["shape"]:
+            item["structure"] = True
             item["reason"] = "요청 서식과 첨부 표 구성이 다릅니다."
         elif not item["threaded"] and not spec["shape"]:
             item["reason"] = "원 요청의 회신 관계와 서식 일치를 확인할 수 없습니다."

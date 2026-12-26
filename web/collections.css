@@ -43,7 +43,7 @@
 .collection-filter button:hover {background:var(--hover)}
 .collection-filter button[aria-pressed=true] {background:var(--tint);color:var(--strong);box-shadow:inset 0 0 0 1px var(--brand)}
 .collection p.collection-guide {margin:12px 0 18px;font-size:13px}
-.collection-heading,.collection-row {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 144px 154px 172px;gap:12px;padding:12px}
+.collection-heading,.collection-row {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 186px 146px 172px;gap:12px;padding:12px}
 .collection-heading {background:var(--well);color:var(--sub);border-radius:9px;font-size:13px;font-weight:600}
 .collection-heading span:last-child {text-align:center}
 .collection-row {border-bottom:1px solid var(--line);min-height:62px}
@@ -55,6 +55,7 @@
 .collection-state {justify-self:start;font-size:13px;line-height:1.5;border-radius:6px;padding:4px 9px;font-weight:600;background:var(--hover);color:var(--sub)}
 .collection-state[data-status=editing] {background:var(--tint);color:var(--strong)}
 .collection-state[data-status=submitted] {background:#e0f5ec;color:#11654e}
+.collection-state[data-status=review] {background:var(--bad-bg);color:var(--bad);word-break:keep-all}
 [data-theme=dark] .collection-state[data-status=submitted] {background:#193d38;color:#87e3c3}
 .collection p.collection-no-rows {text-align:center;padding:28px 8px 0}
 .collection-detail .panel-head h2,.collection-reader .panel-head h2 {overflow-wrap:anywhere}
@@ -69,6 +70,9 @@
 .collection-reader :is([role=status],[role=alert]) {padding:16px 20px}
 .collection-reader iframe {width:100%;flex:1;min-height:0;border:0}
 .collection-reader iframe[data-ready=false] {visibility:hidden}
+.collection-reader-issues {background:var(--well);padding:9px 20px;font-size:13px;max-height:25dvh;overflow:auto}
+.collection-reader-issues summary {color:var(--bad);font-weight:600}
+.collection-reader-issues .collection-issues {margin-bottom:2px}
 @media(max-width:800px){
   .collection-heading {display:none}
   .collection-row {grid-template-columns:1fr auto;gap:7px;padding:14px 2px;border-top:1px solid var(--line);border-bottom:0}
@@ -146,4 +150,36 @@
 @media(max-width:620px){
   .collection-mail>.collection-tools .collection-mail-actions button {flex:1 0 auto}
   .collection-mail>.collection-tools .collection-mail-actions {justify-content:flex-start}
+}
+
+/* Submission validation and the last successfully compiled immutable HWPX. */
+.collection-review {border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:22px}
+.collection-review h3 {font-size:16px;color:var(--bad);margin-bottom:2px}
+.collection-review .collection-issues,.collection-history-issues .collection-issues {max-height:24dvh;overflow:auto}
+.collection-review .collection-detail-actions {margin-bottom:14px}
+.collection-review .collection-tools,.collection-aggregate .collection-tools {margin:0;flex-wrap:wrap;gap:8px 12px}
+.collection-review .collection-tools {padding-top:12px;border-top:1px solid var(--line)}
+.collection-review .collection-tools:last-of-type {margin-top:12px}
+.collection-review .secondary,.collection-aggregate .secondary {font-size:13px;min-height:34px;padding:6px 11px}
+.collection-review [role=status] {font-size:13px;margin-top:6px;color:var(--strong)}
+.collection-review .collection-request-text {background:var(--well);line-height:1.6;font-size:13px;margin-bottom:4px;field-sizing:content;max-height:26dvh}
+.collection-history-issues {width:100%;font-size:13px;color:var(--sub)}
+.collection-aggregate {margin-top:12px;border:1px solid var(--border);border-radius:12px;padding:12px 15px}
+.collection-aggregate strong {display:flex;align-items:center;gap:6px}
+.collection-aggregate strong svg {color:var(--brand)}
+.collection-aggregate small {display:block;font-weight:400;margin-top:3px}
+.collection-aggregate .collection-prior {border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.collection-aggregate details {font-size:12px;color:var(--sub);margin-top:5px}
+.collection-aggregate ol {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));max-height:22dvh;overflow:auto;margin:8px 0 0;padding:0}
+.collection-aggregate li {list-style-position:inside;padding:2px}
+.collection-aggregate [role=alert] {margin-bottom:0}
+@media(max-width:620px){
+  .collection-aggregate .collection-tools {flex-direction:column;align-items:stretch}
+  .collection-aggregate .collection-mail-actions button {flex:1 0 auto}
+  .collection-aggregate ol {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .collection-review {padding:12px}
+  .collection-review .secondary,.collection-aggregate .secondary {font-size:12px;padding:6px 8px}
+}
+@media(max-width:350px){
+  .collection-row .collection-state {max-width:130px}
 }

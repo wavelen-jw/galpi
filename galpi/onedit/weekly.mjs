@@ -8,12 +8,20 @@ initSync({module: readFileSync("engine.wasm")});
 const open = bytes => HwpDocument.openExternalDocument(bytes, "hwpx");
 const hash = data => createHash("sha256").update(data).digest("hex");
 const layout = d => JSON.parse(d.getPageDef(0));
-// Keep exact rendered equality as the gate. Coordinates explain a failed
-// comparison; no SVG text or raw document content leaves the worker.
+// In long collections subtracting the preceding pages' heights can change the
+// last bits of the serialized y coordinate. Compare vertical positions at SVG
+// float precision. Keep text, paths and every other attribute byte-exact.
+// Weekly reports retain the original exact SVG comparison.
+const collection = process.argv[3] === "collection";
+function signature(svg) {
+  if (!collection) return hash(svg);
+  return hash(svg.replace(/<[^>]+>/g, tag => tag.replace(/(\sy[12]?=")(-?[0-9.]+)"/g,
+    (_, key, value) => key + Math.fround(Number(value)) + '"')));
+}
 function page(d,i) {
   const svg=d.renderPageSvg(i);
   const y=svg.match(/<text\b[^>]*\sy="(-?[0-9.]+)"/)?.[1];
-  return {hash:hash(svg),firstTextY:y===undefined ? null : Number(y)};
+  return {hash:signature(svg),firstTextY:y===undefined ? null : Number(y)};
 }
 const files = [], originals = [], spacing = [];
 const reference = new Map();
@@ -38,7 +46,7 @@ function inspect(d, row) {
   if (row.pages !== 1) issues.add("pages");
   for (let i=0; i<row.paragraphs; i++) {
     const para = paragraph(d,i,signature);
-    if (row.cover) continue;
+    if (row.cover || collection) continue;
     const len = d.getParagraphLength(0, i);
     const text = d.getTextRange(0, i, 0, len).trim();
     if (!text) { run=0; continue; }
@@ -68,7 +76,7 @@ function inspect(d, row) {
     family=mark;
   }
   spacing.push(signature.digest("hex"));
-  if (row.cover) return;
+  if (row.cover || collection) return;
   if (narrow.size) {
     issues.add("before");
     row.before = [...narrow].map(([mark,pt])=>({mark,pt,standard:standardBefore.get(mark)}));

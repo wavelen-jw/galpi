@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS collection_points(
  room TEXT NOT NULL, point INTEGER NOT NULL, revision INTEGER NOT NULL,
  source TEXT NOT NULL, number INTEGER NOT NULL, submitted INTEGER NOT NULL,
  UNIQUE(target,request_id), UNIQUE(target,room,point));
+CREATE TABLE IF NOT EXISTS collection_reviews(
+ source TEXT PRIMARY KEY, issues TEXT NOT NULL, state TEXT NOT NULL, resolved INTEGER);
+CREATE TABLE IF NOT EXISTS collection_runs(
+ job TEXT PRIMARY KEY, generation INTEGER NOT NULL, requested INTEGER NOT NULL,
+ state TEXT NOT NULL, lease TEXT, expires INTEGER, failed TEXT, problem TEXT);
+CREATE TABLE IF NOT EXISTS collection_results(
+ source TEXT PRIMARY KEY, job TEXT NOT NULL, generation INTEGER NOT NULL, manifest TEXT NOT NULL,
+ requested INTEGER NOT NULL, created INTEGER NOT NULL, pages INTEGER NOT NULL, UNIQUE(job,generation));
 CREATE TABLE IF NOT EXISTS collection_works_state(
  ticket TEXT PRIMARY KEY, workspace TEXT NOT NULL, environment TEXT NOT NULL, login TEXT NOT NULL,
  expires INTEGER NOT NULL, pending TEXT, UNIQUE(workspace,environment));

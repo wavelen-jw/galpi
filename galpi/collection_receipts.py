@@ -5,7 +5,7 @@ import json
 from .backend.extraction import MAX_UPLOAD
 from .backend.materials import ingest
 from .backend.store import dump, digest, now, uid
-from . import edition_review
+from . import edition_review, collection_review, collection_validation
 from .collection_submit import register
 from .teams import require
 
@@ -36,7 +36,7 @@ def same(db, target, sha):
     ).fetchone()
 
 
-def decision(db, item, target, stamp):
+def decision(db, item, target, stamp, *, issues=()):
     current = db.execute(
         """SELECT h.*,s.hash FROM hwpx_submissions h JOIN sources s ON s.id=h.source
            WHERE h.id=? AND h.target=?""",
@@ -44,14 +44,20 @@ def decision(db, item, target, stamp):
     ).fetchone()
     if item["reason"]:
         return item["reason"]
-    if not current:
-        return ""
     # Time is a veto, never sufficient evidence for a replacement.
     newest = db.execute(
-        "SELECT max(submitted) FROM hwpx_submissions WHERE target=?", (target["id"],)
+        """SELECT max(submitted) FROM (
+               SELECT submitted FROM hwpx_submissions WHERE target=?
+               UNION ALL SELECT submitted FROM collection_points WHERE target=?
+           ) AS receipts""",
+        (target["id"], target["id"]),
     ).fetchone()[0]
-    if stamp <= newest:
+    if newest is not None and stamp <= newest:
         return "기존 반영본보다 발송 시각이 이르거나 같습니다."
+    # A known reply needing completion can be registered without changing
+    # the applied file. Ambiguous identity, round and older mail stay candidates.
+    if not current or (issues and item["threaded"]):
+        return ""
     if not item["correction"]:
         return "다른 내용의 회신입니다. 정정 대상이 명확하지 않습니다."
     authors = db.execute("SELECT 1 FROM collection_points WHERE submission=?", (current["id"],)).fetchone()
@@ -87,6 +93,11 @@ def receive(store, user, job, item, name, data, origin, *, guard=None):
     """Pin bytes and their disposition together. Never write a mail arrival to the live team head."""
     sha = digest(data)
     key = uid("M")
+    issues = collection_validation.inspect(store, job, data)
+    if issues and item.get("structure") and item["threaded"]:
+        # The request and sender are known. Record a malformed reply as a
+        # submission under review, never an eligible automatic replacement.
+        item = dict(item, reason="")
 
     def reserve(db, sid, status):
         if guard:
@@ -108,7 +119,7 @@ def receive(store, user, job, item, name, data, origin, *, guard=None):
         # Multiple message identifiers can attest to the same immutable file.
         if prior:
             raise Duplicate(prior)
-        reason = decision(db, item, target, item["stamp"]) if target else item["reason"]
+        reason = decision(db, item, target, item["stamp"], issues=issues) if target else item["reason"]
         submission = None
         if not reason:
             submission = register(
@@ -119,7 +130,10 @@ def receive(store, user, job, item, name, data, origin, *, guard=None):
                 dict(id=sid, number=0),
                 target["applied"],
                 submitted=item["stamp"],
+                issues=issues,
             )["id"]
+        elif issues:
+            collection_review.flag(db, sid, issues, "candidate")
         db.execute("INSERT INTO galpi_editions VALUES(?,?,?)", (sid, sid, ""))
         db.execute(
             """INSERT INTO collection_mail_items
@@ -207,7 +221,7 @@ def choose(db, job, change):
     prior = same(db, change.target, item["hash"])
     if prior:
         submission = prior["id"]
-        db.execute("UPDATE hwpx_targets SET applied=? WHERE id=?", (submission, change.target))
+        collection_review.apply(db, change.target, submission, change.previous, override=True)
     else:
         submission = register(
             db,
@@ -217,6 +231,7 @@ def choose(db, job, change):
             dict(id=item["source"], number=0),
             change.previous,
             submitted=item["stamp"] or now(),
+            override=True,
         )["id"]
     db.execute(
         "UPDATE collection_mail_items SET submission=?,target=?,state='accepted' WHERE id=?",
@@ -283,7 +298,8 @@ def describe(db, job, rows, history):
             ignored=link["ignored"],
         )
         for r in db.execute(
-            "SELECT * FROM collection_mail_items WHERE job=? ORDER BY rowid DESC",
+            """SELECT i.*,r.issues FROM collection_mail_items i LEFT JOIN collection_reviews r ON r.source=i.source
+               WHERE i.job=? ORDER BY i.rowid DESC""",
             (job,),
         ):
             if r["submission"]:
@@ -304,6 +320,7 @@ def describe(db, job, rows, history):
                         reason=r["reason"],
                         filename=r["filename"],
                         difference=difference,
+                        issues=json.loads(r["issues"] or "[]"),
                     )
                 )
 
@@ -319,6 +336,7 @@ def describe(db, job, rows, history):
                         senders=[r["sender"]],
                         state=r["state"],
                         difference=difference,
+                        issues=json.loads(r["issues"] or "[]"),
                     )
                 )
 
@@ -338,7 +356,13 @@ def describe(db, job, rows, history):
             channels=channels,
             mailTime=mail_times.get(key),
             senders=sorted(senders.get(key, ())),
-            state="applied" if applied[h["target"]] == key else "previous",
+            state="applied"
+            if applied[h["target"]] == key
+            else "review"
+            if h["review_state"] == "pending"
+            else "previous",
+            issues=json.loads(h["issues"] or "[]"),
+            overridden=h["review_state"] == "overridden",
             difference=None,
         )
 
