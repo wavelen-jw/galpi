@@ -124,6 +124,10 @@ class HistoryIndex:
                 Job(str(owner), "file", source, None, CURRENT if current else UPLOAD)
             )
 
+    def submit_skill(self, owner, kind, item):
+        if self.recover and materials.contract().dim:
+            self._enqueue(Job(str(owner), "skill", kind + ":" + item, None, UPLOAD))
+
     def close(self):
         with self.condition:
             self.closed = True
@@ -214,6 +218,9 @@ class HistoryIndex:
                             job.priority = UPLOAD
                         job.offset, job.epoch = cursor
                         self._enqueue(job)
+                elif job.kind == "skill":
+                    from ..writing import passage_index
+                    passage_index.step(self, job)
                 elif job.kind == "memory":
                     self._memories(job)
                 else:
@@ -231,6 +238,27 @@ class HistoryIndex:
 
     def _recover(self):
         c = materials.contract()
+        with self.store.db() as db:
+            skills = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_skill_assets'").fetchone()
+        if skills:
+            cursor = 0
+            while not self.closed:
+                with self.store.db() as db:
+                    jobs = db.execute("""SELECT a.rowid,p.owner,a.source,a.material
+                        FROM galpi_skill_assets a JOIN galpi_writing_skills p ON p.id=a.skill
+                        WHERE a.rowid>? AND a.role='knowledge'
+                        AND (a.material IS NOT NULL OR EXISTS (SELECT 1 FROM sources s
+                            WHERE s.id=a.source AND s.approved=1 AND s.owner=p.owner))
+                        AND NOT EXISTS (SELECT 1 FROM galpi_skill_vectors v
+                            WHERE v.kind=CASE WHEN a.source IS NULL THEN 'material' ELSE 'source' END
+                            AND v.item=coalesce(a.source,a.material) AND v.fingerprint='' AND v.contract=?)
+                        ORDER BY a.rowid LIMIT 64""", (cursor, c.key)).fetchall()
+                if not jobs:
+                    break
+                for cursor, owner, source, material in jobs:
+                    key = "source:" + source if source else "material:" + material
+                    yield Job(owner, "skill", key, None, BACKFILL)
+
         for kind, sql, args in (
             (
                 "file",

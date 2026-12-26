@@ -407,6 +407,25 @@ def test_site_requires_postgres_by_default(tmp_path, monkeypatch):
         check_work_store(tmp_path)
 
 
+def check_skill_vector_cleanup(db):
+    db.execute("INSERT INTO sources(id,approved) VALUES('a',1),('b',1)")
+    db.execute(
+        "INSERT INTO galpi_skill_vectors(kind,item,fingerprint,contract) "
+        "VALUES('source','a','','v'),('source','b','','v'),('material','a','','v')"
+    )
+    db.execute("UPDATE sources SET approved=0 WHERE id='a'")
+    assert {row[0] for row in db.execute(
+        "SELECT item FROM galpi_skill_vectors WHERE kind='source'"
+    )} == {"b"}
+    db.execute("DELETE FROM sources WHERE id='b'")
+    assert [row[0] for row in db.execute("SELECT kind FROM galpi_skill_vectors")] == ["material"]
+
+
+def test_sqlite_skill_vector_cleanup(tmp_path):
+    with Store(tmp_path).db() as db:
+        check_skill_vector_cleanup(db)
+
+
 @pytest.mark.skipif(
     os.getenv("GALPI_TEST_PG") != "1", reason="disposable test server only"
 )
@@ -428,6 +447,7 @@ def test_new_postgres_home(tmp_path, monkeypatch):
             assert first.objects == root
             with first.db() as db:
                 assert db.namespace == ns
+                check_skill_vector_cleanup(db)
                 db.execute("INSERT INTO settings VALUES('test_write','survived')")
             with Store(root).db() as db:
                 assert (
@@ -443,9 +463,35 @@ def test_new_postgres_home(tmp_path, monkeypatch):
             pg.execute(statement("DROP SCHEMA {} CASCADE", ns))
 
 
+@pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="disposable server only")
+def test_skill_index_upgrade_preserves_existing_sources():
+    from galpi.pg_primary import SCHEMA_FILE
+    upgrade = SCHEMA_FILE.parents[1] / "scripts/galpi_skill_vectors_upgrade.sql"
+    ns = "galpi_upgrade" + uuid4().hex
+    with postgres() as pg:
+        pg.execute(statement("CREATE SCHEMA {}", ns))
+        try:
+            pg.execute(statement("SET search_path TO {},pg_temp", ns))
+            pg.execute("CREATE TABLE sources(id text PRIMARY KEY,approved bigint)")
+            pg.execute("INSERT INTO sources VALUES('old',1)")
+            pg.commit()
+            pg.execute(upgrade.read_text())
+            check_skill_vector_cleanup(pg)
+            assert pg.execute("SELECT approved FROM sources WHERE id='old'").fetchone() == (1,)
+        finally:
+            pg.rollback()
+            pg.execute(statement("DROP SCHEMA IF EXISTS {} CASCADE", ns))
+
+
 def test_installation_matches_import_schema():
     from galpi.pg_primary import installation_sql, SCHEMA_FILE
-    assert SCHEMA_FILE.read_text() == installation_sql()
+    schema = SCHEMA_FILE.read_text()
+    assert schema == installation_sql()
+    upgrade = SCHEMA_FILE.parents[1] / "scripts/galpi_skill_vectors_upgrade.sql"
+    definitions = upgrade.read_text().split("BEGIN;")[1].split("COMMIT;")[0]
+    assert definitions.count("CREATE TRIGGER ") == 2
+    for ddl in definitions.strip().split("\nCREATE "):
+        assert ddl in schema
 
 
 def test_unavailable_storage_web_response(browsers, monkeypatch):

@@ -35,6 +35,8 @@ def test_queue_resume_retry_and_citations(tmp_path,monkeypatch):
     assert calls==[1]
     with store.db() as db:
         assert jobs.info(db,sid)["remaining"]==21
+        db.executemany("INSERT INTO galpi_skill_vectors(kind,item,fingerprint,contract) VALUES('source',?,?,'v1')",
+                       [(sid,""),(sid,"previous")])
         old=list(map(tuple,db.execute("SELECT n,loc,body FROM blocks WHERE source=? ORDER BY n",(sid,))))
     assert jobs.step(store)
     store=Store(tmp_path)
@@ -42,6 +44,7 @@ def test_queue_resume_retry_and_citations(tmp_path,monkeypatch):
         pass
     with store.db() as db:
         assert jobs.info(db,sid)["pages"]==[2]
+        assert [r[0] for r in db.execute("SELECT fingerprint FROM galpi_skill_vectors WHERE item=?", (sid,))]==["previous"]
         assert not jobs.retry(db,"other",sid)
         assert jobs.retry(db,"u",sid)
         assert not jobs.retry(db,"u",sid)

@@ -822,8 +822,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     async def permission(sid: str, p: Toggle, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            one(db, "sources", sid, o)
+            prior = one(db, "sources", sid, o)
             db.execute("update sources set approved=? where id=?", (p.enabled, sid))
+            restore_excerpts = p.enabled and not prior["approved"] and hasattr(app.state, "onedit") and db.execute(
+                """SELECT 1 FROM galpi_skill_assets a JOIN galpi_writing_skills p ON p.id=a.skill
+                   WHERE p.owner=? AND a.source=? AND a.role='knowledge' LIMIT 1""", (o, sid)).fetchone()
             if not p.enabled:
                 if hasattr(app.state, "work"):
                     from ..sharing import clear_ai
@@ -832,6 +835,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         index=getattr(store,"history_index",None)
         if p.enabled and index and getattr(o,"destinations",None):
             index.submit_file(o,sid)
+            if restore_excerpts:
+                index.submit_skill(o, "source", sid)
         return {"ok": True}
 
     @app.get("/api/files/{sid}/download")

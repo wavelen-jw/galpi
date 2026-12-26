@@ -500,6 +500,12 @@ def install(app):
                     bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
                     if bridge.distributed:
                         bridge.sessions.pop(result["sessionId"])
+            if action in ("personal-save", "personal-copy", "studio-checkpoint"):
+                from ..writing.passage_index import schedule
+                if action == "studio-checkpoint":
+                    background.add_task(schedule, bridge.store, owner, draft=d["snapshot"].get("materials"))
+                else:
+                    background.add_task(schedule, bridge.store, owner, skill=result["key"])
             if action in ("personal-save", "personal-copy"):
                 from ..writing.semantic import prime
                 background.add_task(prime, bridge.store, {k: result[k] for k in ("key", "sha256", "title", "description")})

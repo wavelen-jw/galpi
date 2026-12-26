@@ -99,7 +99,8 @@ def test_manual_revocation_between_retrieval_and_release(browsers, site, monkeyp
 def test_pending_deduplicates_and_reaches_last_file(monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
     db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
+                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
     assets = [dict(id=i, source=None, material=i) for i in range(personal.MAX_MATERIALS)]
     db.executemany("INSERT INTO galpi_skill_passages VALUES(?,?,?)",
                    ((a["id"], n, "특별 조항" if n == 180 else "반복된 안내") for a in assets for n in range(200)))
@@ -113,7 +114,8 @@ def test_pending_deduplicates_and_reaches_last_file(monkeypatch):
 def test_indexed_or_short_files_do_not_waste_the_pending_budget(monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
     db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
+                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
     db.executemany("INSERT INTO blocks VALUES('long',?,NULL,NULL,?)", ((i, str(i)) for i in range(80)))
     db.execute("INSERT INTO galpi_skill_passages VALUES('copy',1,'짧은 안내문')")
     assets = [dict(id="a", source="long", material=None), dict(id="b", source="indexed", material=None),
@@ -144,7 +146,8 @@ def _passage_test(monkeypatch, rows):
 
     monkeypatch.setattr(materials, "embed", encode)
     with nemotron.selected(), closing(sqlite3.connect(":memory:")) as db:
-        db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+        db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
+                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
         for n, (body, score) in enumerate(rows):
             blob = None if score is None else (vector * score).tobytes() * 2
             db.execute("INSERT INTO blocks VALUES('doc',?,?,?,?)", (n, nemotron.CONTRACT.key, blob, body))

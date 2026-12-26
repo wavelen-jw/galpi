@@ -89,8 +89,10 @@ def prepare(site, author, dense):
         if key == "hall" and dense:
             with nemotron.selected():
                 worker = Worker(store)
+                started = monotonic()
                 while worker.process():
                     assert not worker.errors
+                print("index seconds", round(monotonic() - started, 4), flush=True)
     with store.db() as db:
         rows = db.execute("""SELECT a.skill, count(*), sum(CASE WHEN b.vec_contract=? AND length(b.vec)=?
                            THEN 1 ELSE 0 END) FROM blocks b JOIN galpi_skill_assets a ON b.source=a.source
@@ -171,20 +173,21 @@ def measure(c, pins, case, model, direct):
     t, = c.get(API+"/chats/"+r.headers["X-Galpi-Chat"]).json()["turns"]
     assert t["status"] == "completed" and t["question"] == QUESTIONS[case] and not t["parent"]
     assert trace and all(row["cap"] == 16384 and "hidden" not in row["offered"] for row in trace)
-    used, tools = [], []
+    used, tools, guides = [], [], []
     for receipt in t["receipts"]:
         for s in receipt.get("writingSkills", []) + ([receipt["writingSkill"]] if "writingSkill" in receipt else []):
             used.append(keys.get(s["key"], s["key"]))
+            guides.append(s.get("deliveredSha256"))
         if "name" in receipt:
             tools.append(receipt["name"])
     return dict(model=model, direct=direct, case=case, target=TARGETS.get(case), used=used,
                 offered=trace[0]["offered"], calls=len(trace), tools=tools, provider=trace[0]["model"],
-                windows=times.get("windows", 0), encoded=times.get("encoded", 0), encodeTime=times.get("encodeTime", 0),
+                guides=guides, windows=times.get("windows", 0), encoded=times.get("encoded", 0), encodeTime=times.get("encodeTime", 0),
                 first=round(times["first"], 4), seconds=round(seconds, 4), answer=t["answer"],
                 marker=times.get("marker", False) if case in MARKERS else None)
 
 
-def run(root, adapters, mode, tasks, save):
+def run(root, adapters, mode, tasks, save, *, cold=False):
     dense = mode == "semantic"
     if dense:
         os.environ.pop("CHATNEXT_EMBEDDING", None)
@@ -206,8 +209,12 @@ def run(root, adapters, mode, tasks, save):
             for i, (case, direct, model) in enumerate(tasks[offset:offset+10]):
                 with ExitStack() as accounts:
                     c, pins = reader(site, accounts, invite, f"reader{i}{model}", skills)
+                    if cold:
+                        # Simulate each reader on a fresh web process for passages.
+                        # Keep the persisted index and the primed skill menu.
+                        site.work.state.store.history_index.query_vectors.passage_vectors.clear()
                     row = measure(c, pins, case, model, direct)
-                    print(json.dumps(row | dict(mode=mode), ensure_ascii=False), file=save, flush=True)
+                    print(json.dumps(row | dict(mode=mode, cold=cold), ensure_ascii=False), file=save, flush=True)
                     print(model, mode, case, direct, row["used"], row["marker"], row["seconds"], flush=True)
 
 
@@ -218,6 +225,7 @@ def main():
     parser.add_argument("name")
     parser.add_argument("--model", choices=["luna", "solar", "both"], default="both")
     parser.add_argument("--cases", nargs="+", choices=QUESTIONS)
+    parser.add_argument("--cold", action="store_true", help="Clear the passage cache before each question")
     parser.add_argument("--direct", action="store_true", help="Only force the chosen skills")
     parser.add_argument("--skip", type=int, default=0, help="Already completed turns of an interrupted run")
     args = parser.parse_args()
@@ -239,7 +247,7 @@ def main():
     if not 0 <= args.skip < len(batch) or any(direct and k not in TARGETS for k, direct in tasks):
         parser.error("Invalid turn range or direct control")
     with TemporaryDirectory() as tmp, (out/f"{args.name}.jsonl").open("x") as save:
-        run(Path(tmp)/"fixture", [(LUNA, Luna()), (SOLAR, solar)], args.mode, batch[args.skip:], save)
+        run(Path(tmp)/"fixture", [(LUNA, Luna()), (SOLAR, solar)], args.mode, batch[args.skip:], save, cold=args.cold)
 
 
 if __name__ == "__main__":

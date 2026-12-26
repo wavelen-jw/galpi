@@ -221,6 +221,8 @@ def _remove_asset(db, asset):
     db.execute("DELETE FROM galpi_skill_assets WHERE id=?", (asset["id"],))
     material = asset["material"]
     if material:
+        db.execute("""DELETE FROM galpi_skill_vectors WHERE kind='material' AND item=? AND NOT EXISTS
+            (SELECT 1 FROM galpi_skill_assets WHERE material=?)""", (material, material))
         db.execute("""DELETE FROM galpi_skill_passages WHERE material=? AND NOT EXISTS
             (SELECT 1 FROM galpi_skill_assets WHERE material=?)""", (material, material))
 
@@ -311,11 +313,14 @@ def _copy_assets(db, key, original):
     for a in _assets(db, original):
         if not a["available"]:
             raise HTTPException(403, "editor_file_permission")
-        # Share one immutable snapshot among copies. No raw bytes, metadata or vectors.
+        # Share one immutable snapshot among copies. Keep only the approved body and its exact excerpt index.
         material = a["material"] or a["id"]
         if not db.execute("SELECT 1 FROM galpi_skill_passages WHERE material=? LIMIT 1", (material,)).fetchone():
             db.execute("INSERT INTO galpi_skill_passages SELECT ?,n,body FROM blocks WHERE source=?",
                        (material, a["source"]))
+            if a["role"] == "knowledge":
+                from .passage_index import copy_vectors
+                copy_vectors(db, a["source"], material)
         db.execute("INSERT INTO galpi_skill_assets VALUES(?,?,?,?,0,?,NULL,?)",
                    (uid(), key, a["position"], a["role"], a["name"], material))
 
@@ -449,8 +454,8 @@ def _matches(store, resolve, vector, query, original, evidence):
         if not db.in_transaction:
             db.execute("BEGIN")
         resolve(db)
-        scores, missing = semantic.passages(db, pending, vector)
-    for key, position in semantic.complete(store, scores, missing, vector).items():
+        scores, candidates = semantic.passages(db, pending, vector)
+    for key, position in semantic.complete(store, scores, candidates, vector).items():
         n = position[0] if isinstance(position, tuple) else position
         if len(matches[key]) == 1 and matches[key][0] != n:
             matches[key].append(position)

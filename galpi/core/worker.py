@@ -61,8 +61,10 @@ class Jobs(HistoryIndex):
                 db.execute(
                     """INSERT INTO index_jobs(owner,kind,item,epoch,priority,offset) VALUES(?,?,?,?,?,?)
                  ON CONFLICT(owner,kind,item) DO UPDATE SET priority=min(priority,excluded.priority),
-                 epoch=excluded.epoch,offset=0,refreshed=1,attempts=0,
-                 until=CASE WHEN lease IS NULL THEN 0 ELSE until END WHERE excluded.priority<?""",
+                 epoch=excluded.epoch,offset=CASE WHEN index_jobs.kind='skill' THEN index_jobs.offset ELSE 0 END,
+                 refreshed=1,attempts=0,
+                 until=CASE WHEN lease IS NULL THEN 0 ELSE until END WHERE excluded.priority<?
+                 AND (index_jobs.kind<>'skill' OR excluded.priority<index_jobs.priority)""",
                     (
                         job.owner,
                         job.kind,
@@ -162,6 +164,9 @@ class Worker(Jobs):
                     if job.priority == CURRENT:
                         job.priority = UPLOAD
                     self.continuation = job
+            elif job.kind == "skill":
+                from ..writing import passage_index
+                passage_index.step(self, job)
             elif job.kind == "turn":
                 self._warm(job)
             elif job.kind == "memory":

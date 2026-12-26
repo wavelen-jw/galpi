@@ -92,6 +92,7 @@ def step(store):
         n, size = db.execute("SELECT coalesce(max(n),0),coalesce(sum(length(body)),0) FROM blocks WHERE source=?",
                              (sid,)).fetchone()[:2]
         entries = []
+        refresh_excerpts = False
         for i,line in novel_lines(text,native):
             meta = {"grid_xywh":scans.cells[i]} if i in scans.cells else {}
             entries.append((sid,n+len(entries)+1,f"page {page}/OCR {i}",line,dump(meta),None,
@@ -106,6 +107,9 @@ def step(store):
             marks.update(notes)
             if entries:
                 db.executemany("INSERT INTO blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) VALUES(?,?,?,?,?,?,?,?,?)",entries)
+                # Preserve prior vectors while marking an indexed source for another pass.
+                refresh_excerpts = db.execute(
+                    "DELETE FROM galpi_skill_vectors WHERE kind='source' AND item=? AND fingerprint=''", (sid,)).rowcount
         if not pages:
             marks.discard("ocr_pending")
         if not failed:
@@ -120,6 +124,8 @@ def step(store):
     index = getattr(store,"history_index",None)
     if index and entries:
         index.submit_file(owner,sid)
+        if refresh_excerpts:
+            index.submit_skill(owner, "source", sid)
     return True
 
 

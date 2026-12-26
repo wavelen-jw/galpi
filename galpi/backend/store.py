@@ -86,6 +86,13 @@ CREATE TABLE IF NOT EXISTS source_media(source TEXT, name TEXT, loc TEXT, mime T
 CREATE TRIGGER IF NOT EXISTS media_delete AFTER DELETE ON sources BEGIN DELETE FROM source_media WHERE source=old.id; END;
 CREATE TRIGGER IF NOT EXISTS outline_delete AFTER DELETE ON sources BEGIN DELETE FROM document_outlines WHERE source=old.id; END;
 CREATE TRIGGER IF NOT EXISTS outline_revoke AFTER UPDATE OF approved ON sources WHEN new.approved=0 BEGIN DELETE FROM document_outlines WHERE source=new.id; END;
+CREATE TABLE IF NOT EXISTS galpi_skill_vectors(
+ kind TEXT NOT NULL,item TEXT NOT NULL,fingerprint TEXT NOT NULL,contract TEXT NOT NULL,
+ vec BLOB, PRIMARY KEY(kind,item,fingerprint));
+CREATE TRIGGER IF NOT EXISTS skill_vectors_delete AFTER DELETE ON sources BEGIN
+ DELETE FROM galpi_skill_vectors WHERE kind='source' AND item=old.id; END;
+CREATE TRIGGER IF NOT EXISTS skill_vectors_revoke AFTER UPDATE OF approved ON sources WHEN new.approved=0 BEGIN
+ DELETE FROM galpi_skill_vectors WHERE kind='source' AND item=new.id; END;
 CREATE INDEX IF NOT EXISTS source_digest ON sources(hash);
 CREATE INDEX IF NOT EXISTS chat_owner_recent ON chats(owner,updated DESC);
 CREATE INDEX IF NOT EXISTS turn_running ON turns(owner,id) WHERE status='running';

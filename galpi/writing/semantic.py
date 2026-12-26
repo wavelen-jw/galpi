@@ -118,15 +118,15 @@ def _sample(db, asset, contract, focus):
             OR (pos * ?) % nullif(last_pos,0) < ?
         ORDER BY n""", (asset["source"], contract.key, 8 * contract.dim, EXCERPT, focus, focus, asset["material"],
                          PENDING_LIMIT, intervals, intervals))
-    # A multi-page paragraph can occupy a single 10,000-character block.
-    # Encode an excerpt we can actually deliver, not the prefix of that block.
-    windows = []
-    for n, body in rows:
-        windows.append(((n, 0) if len(body) > EXCERPT else n, body[:EXCERPT]))
-        for end in range(EXCERPT, len(body), EXCERPT):
-            start = min(end, len(body) - EXCERPT)
-            windows.append(((n, start), body[start:start+EXCERPT]))
-    return _spread(windows, PENDING_LIMIT)
+    return _spread([w for n, body in rows for w in split(n, body)], PENDING_LIMIT)
+
+
+def split(n, body):
+    """Positions of the exact excerpts used by retrieval and background indexing."""
+    yield ((n, 0) if len(body) > EXCERPT else n, body[:EXCERPT])
+    for end in range(EXCERPT, len(body), EXCERPT):
+        start = min(end, len(body) - EXCERPT)
+        yield (n, start), body[start:start+EXCERPT]
 
 
 def passages(db, assets, vector):
@@ -160,19 +160,24 @@ def passages(db, assets, vector):
                 break
             last = page[-1][0]
         ranked[asset["id"]] = best
-        # Immutable shared copies contain text only. A newly uploaded file
-        # can also be waiting for the normal document indexer.
         # A truncated prefix may have missed the topic entirely. In that
         # case sample long paragraphs just like pending or copied ones.
         if windows := _sample(db, asset, contract, focus[1]):
-            pending.append((asset["id"], windows))
-    # Fill short files first. Indexed excerpts consume no foreground slots.
-    missing = []
+            pending.append((asset, windows))
+    # Allocate the same candidates before looking up cached excerpts. Cache
+    # coverage must not change a document's share or the order of tied hits.
+    from .passage_index import cached
+    candidates = []
     pending.sort(key=lambda pair: len(pair[1]))
-    for i, (key, windows) in enumerate(pending):
-        share = (PENDING_LIMIT - len(missing)) // (len(pending) - i)
-        missing.extend((key, n, text) for n, text in _spread(windows, share))
-    return ranked, missing
+    for i, (asset, windows) in enumerate(pending):
+        share = (PENDING_LIMIT - len(candidates)) // (len(pending) - i)
+        selected = _spread(windows, share)
+        keys = [sha256(text.encode()).hexdigest() for _, text in selected]
+        kind = "source" if asset["source"] else "material"
+        found = cached(db, kind, asset[kind], keys, contract)
+        for key, (pos, text) in zip(keys, selected, strict=True):
+            candidates.append((asset["id"], pos, found.get(key, text)))
+    return ranked, candidates
 
 
 def _windows(index, missing):
@@ -194,13 +199,18 @@ def _windows(index, missing):
         return [found.get(k) for k in keys]
 
 
-def complete(store, ranked, missing, vector):
+def complete(store, ranked, candidates, vector):
+    missing = [row for row in candidates if isinstance(row[2], str)]
+    fresh = iter(())
     if missing:
         try:
-            encoded = _windows(getattr(store, "history_index", None), missing)
-            for (asset, n, _), passage in zip(missing, encoded, strict=True):
-                if passage is not None and (score := float(passage @ vector)) > ranked[asset][0]:
-                    ranked[asset] = score, n
+            fresh = iter(_windows(getattr(store, "history_index", None), missing))
         except embeddings.EmbeddingError:
-            pass
+            pass  # Already indexed windows remain usable.
+    for asset, n, value in candidates:
+        passage = next(fresh, None) if isinstance(value, str) else np.frombuffer(value, "<f4")
+        if passage is not None:
+            score = float(passage @ vector)
+            if np.isfinite(score) and score > ranked[asset][0]:
+                ranked[asset] = score, n
     return {asset: n for asset, (_, n) in ranked.items() if n is not None}

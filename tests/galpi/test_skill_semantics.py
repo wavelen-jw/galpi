@@ -112,7 +112,8 @@ def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy):
 def test_plain_indexed_vector_beats_filename_and_ignores_stale_contract(monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
     db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
+                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
     with nemotron.selected():
         contract = materials.contract()
         q = np.zeros(contract.dim, np.float32)
@@ -133,7 +134,8 @@ def test_plain_indexed_vector_beats_filename_and_ignores_stale_contract(monkeypa
 def test_pending_budget_is_shared_between_selected_files(monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
     db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
+    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
+                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
     db.executemany("INSERT INTO blocks VALUES(?,?,NULL,NULL,?)", (("s", i, f"original {i}") for i in range(80)))
     db.executemany("INSERT INTO galpi_skill_passages VALUES(?,?,?)", (("m", i, f"copy {i}") for i in range(80)))
     assets = [dict(id="a", source="s", material=None), dict(id="b", source=None, material="m")]
@@ -176,3 +178,19 @@ def test_window_cache_is_bounded_and_scoped_to_asset_text_store_and_contract(mon
         assert len(a.query_vectors.passage_vectors) == 256
         # A hit in this batch can be evicted by the first new fragment.
         assert all(x is not None for x in semantic._windows(a, [first, ("file2", 4, "4")]))
+
+
+def test_reapproval_notifies_index_for_linked_knowledge_only(browsers, site, monkeypatch):
+    user = browsers()
+    register(user)
+    knowledge = upload(user, "knowledge.txt", "업무 절차" * 200)
+    example = upload(user, "example.txt", "작성 사례")
+    act(user, "save", title="안내", prompt="안내문을 작성합니다.", attachments=[
+        dict(source=knowledge, role="knowledge"), dict(source=example, role="example")]).raise_for_status()
+    requests = []
+    index = site.web.work.state.store.history_index
+    monkeypatch.setattr(index, "submit_skill", lambda owner, kind, item: requests.append((kind, item)))
+    for source in (knowledge, example):
+        for enabled in (False, True):
+            user.put("/work/luna/api/files/" + source + "/permission", json=dict(enabled=enabled)).raise_for_status()
+    assert requests == [("source", knowledge)]
