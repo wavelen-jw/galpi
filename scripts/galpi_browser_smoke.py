@@ -479,6 +479,10 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     source.locator("summary").first.click()
     source.get_by_label("기존 대화 검색").fill("접수 절차도")
     expect(source.get_by_text("검색 결과 1건")).to_be_visible()
+    expect(source.locator("button.source-row mark")).to_have_text("접수 절차도")
+    expect(source.locator("button.source-row")).to_contain_text("내 질문")
+    if dest:
+        studio.screenshot(path=Path(dest)/"conversation-search.png")
     source.locator("button.source-row").click()
     expect(btn(source, "대화 추가 · 4개 항목")).to_be_enabled()
     btn(source, "일부 구간").click()
@@ -573,7 +577,8 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
             runs.append(request.post_data_json)
 
     page.on("request", capture)
-    solar.replies = ["산책 프로그램 개요", "산책 참가 신청 기한"]
+    wide_table = "| 대상 | 장소 | 접수 | 기한 | 기록 보관 |\n|---|---|---|---|---|\n| 주민 | 은빛공원 | 현장 | 금요일 | 파란 보관함 |"
+    solar.replies = ["산책 프로그램 개요", "산책 참가 신청 기한\n\n" + wide_table]
     btn(studio, "시험 실행").click()
     unapplied = studio.get_by_role("article", name="스킬 미적용")
     expect(unapplied).to_contain_text("산책 프로그램 개요")
@@ -593,8 +598,18 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     for data in (control,test):
         assert sample in data and "은빛공원" in data
         assert all(x not in data for x in ("독서모임 공지","채택본","[일자] [신청 방법]",principle,"초록문","삭제할 지침"))
+    def verify_table():
+        assert applied.locator(".table-view").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    verify_table()
     if dest:
         studio.screenshot(path=Path(dest)/"trial.png")
+    btn(studio, "결과 넓게 보기").click()
+    expect(studio.locator(".studio-edit")).not_to_be_visible()
+    verify_table()
+    if dest:
+        studio.screenshot(path=Path(dest)/"trial-wide.png")
+    btn(studio, "편집 함께 보기").click()
+    expect(rule).to_be_visible()
     final = "신청 기한과 담당자 연락처를 표로 정리합니다."
     rule.fill(final)
     expect(heading).to_contain_text("다시 확인 필요")
@@ -621,9 +636,19 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     other_studio = other.locator(".skill-studio")
     expect(other_studio.get_by_label("지침 1", exact=True)).to_have_value(final)
     expect(other_studio.get_by_role("article", name="초안 적용")).to_contain_text("기한 및 연락처 재시험 결과")
+    other.set_viewport_size(dict(width=390, height=844))
+    btn(other_studio, "시험 실행으로 이동").click()
+    expect(other_studio.get_by_label("시험 질문", exact=True)).to_be_in_viewport()
+    expect(other_studio.locator(".skill-trial")).to_contain_text("일반 대화에서는")
+    if dest:
+        other.screenshot(path=Path(dest)/"mobile-test.png")
+    btn(other_studio, "지침 검토로 이동").click()
+    expect(other_studio.get_by_label("지침 1", exact=True)).to_be_in_viewport()
     updated_usage = "모임 업무를 인계할 때"
     with other.expect_response(lambda r:r.url.endswith("/studio-checkpoint") and r.ok):
         other_studio.get_by_label("사용 시점").fill(updated_usage)
+    if dest:
+        other.screenshot(path=Path(dest)/"mobile-review.png")
     other.close()
     page.reload()
     expect(composer).to_be_enabled()
@@ -640,9 +665,10 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     history.click()
     expect(history.locator("..")).to_contain_text("스킬 시험 ·")
     expect(history.locator("..")).to_contain_text("스킬 초안 ·")
-    with page.expect_request(lambda r:r.url.endswith("/personal-save")) as saved:
+    with page.expect_response(lambda r:r.url.endswith("/personal-save")) as published:
         btn(studio, "내 스킬로 저장").click()
-    payload = saved.value.post_data_json
+    created_key = published.value.json()["key"]
+    payload = published.value.request.post_data_json
     assert payload["audience"] == "private" and len(payload["attachments"])==1
     assert payload["attachments"][0]["role"]=="knowledge" and not payload["attachments"][0]["share"]
     assert final in payload["prompt"] and all(x not in str(payload) for x in ("채택본","파란 보관함","은빛공원",principle,"[일자]"))
@@ -660,6 +686,35 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(page, "스킬 목록").click()
     expect(btn(page, "모임 인계표")).to_be_visible()
     print("PASS isolated comparison, retest, temporary restore and private save",flush=True)
+
+    # Use the just-authored skill in separate new chats. The recorder
+    # simulates method selection only when the model sees a matching option.
+    handover = "모임 인계표를 작성해 줘. 신청 기한은 금요일이고 기록 보관함도 안내해 줘."
+    for mode in ("direct", "auto"):
+        fresh = page.context.new_page()
+        fresh.goto(SITE)
+        fresh.get_by_role("combobox", name="대화 모델").select_option("solar")
+        if mode=="direct":
+            btn(fresh, "작성 스킬").click()
+            btn(fresh, "모임 인계표").click()
+            btn(fresh, "이번 요청에 사용").click()
+        solar.replies = ([] if mode=="direct" else [
+            action("writing_method", "write", method=created_key, scope="document")
+        ]) + ["| 신청 기한 | 기록 보관 |\n|---|---|\n| 금요일 | 파란 보관함 |"]
+        fresh.get_by_label("메시지", exact=True).fill(handover)
+        btn(fresh, "전송").click()
+        expect(fresh.locator("article table")).to_contain_text("파란 보관함")
+        expect(btn(fresh, "재생성")).to_be_enabled()
+        if mode=="auto":
+            expect(fresh.get_by_text("자동 선택한 스킬 · 모임 인계표", exact=True)).to_be_visible()
+            assert final not in str(solar.inputs[-2])
+        data = str(solar.inputs[-1])
+        assert final in data and "기록은 파란 보관함에 넣습니다." in data
+        assert all(x not in data for x in ("채택본", "초록문", "재시험 결과", "은빛공원", principle))
+        if dest:
+            fresh.screenshot(path=Path(dest)/("new-chat-"+mode+".png"))
+        fresh.close()
+    print("PASS new chats with the newly authored skill, direct and automatic", flush=True)
 
     phone = visit(mobile=True)
     phone.get_by_role("link", name="회원가입").click()
@@ -733,6 +788,41 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     assert "시간과 장소를 먼저" in str(solar.inputs[-1]) and "시간과 장소를 먼저" not in str(solar.inputs[-2])
     print("PASS mobile specific-recipient share, auto opt-in, private copy, edit and automatic reuse", flush=True)
 
+    # Share the exact skill generated above, with only the chosen file.
+    btn(page, "스킬 목록").click()
+    btn(page, "모임 인계표").click()
+    btn(page.get_by_role("dialog"), "수정").click()
+    page.get_by_label("공유 범위").select_option("people")
+    page.get_by_placeholder("갈피에 가입한 이메일", exact=False).fill(recipient)
+    page.get_by_label("manual.txt 공유").check()
+    if dest:
+        page.get_by_role("dialog").screenshot(path=Path(dest)/"share.png")
+    btn(page, "스킬 저장").click()
+    expect(btn(page, "이번 요청에 사용")).to_be_visible()
+    colleague = phone.context.new_page()
+    colleague.goto(SITE)
+    btn(colleague, "작성 스킬").click()
+    btn(colleague, "모임 인계표").click()
+    expect(colleague.locator(".skill-text")).to_contain_text(final)
+    expect(colleague.get_by_role("dialog")).to_contain_text("manual.txt")
+    expect(colleague.get_by_role("dialog")).not_to_contain_text("format.txt")
+    btn(colleague, "내 스킬로 복제").click()
+    expect(colleague.get_by_label("공유 범위")).to_have_value("private")
+    colleague.get_by_label("스킬 이름").fill("회원 모임 인계표")
+    if dest:
+        colleague.screenshot(path=Path(dest)/"mobile-copy.png")
+    btn(colleague, "스킬 저장").click()
+    btn(colleague, "만들기에서 편집").click()
+    copied = colleague.locator(".skill-studio")
+    expect(copied.get_by_label("지침 1", exact=True)).to_have_value(final)
+    expect(copied.get_by_label("시험 질문", exact=True)).to_have_value("")
+    expect(copied).not_to_contain_text("채택본")
+    expect(copied.locator(".proof-list").first).to_contain_text("근거 연결")
+    colleague.close()
+    print("PASS private evidence isolation in mobile recipient copy",flush=True)
+    btn(page, "스킬 목록").click()
+    btn(page, title).click()
+
     # A different test model can hand a completed answer to the actual editor.
     btn(page, "만들기에서 편집").click()
     studio.get_by_label("시험 모델").select_option("luna")
@@ -763,6 +853,18 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(btn(page.locator(".example-footer"), "스킬 만들기")).to_have_count(1)
     expect(btn(page, "재생성")).to_have_count(0)
     print("PASS test answer rendered in Onedit",flush=True)
+    page.on("dialog", lambda d:d.accept())
+    btn(page.locator(".example-footer"), "스킬 만들기").click()
+    expect(rule).to_have_value(updated)
+    expect(question).to_have_value("다음 독서모임 장소와 기록 보관함 안내를 문서로 만들어 줘.")
+    expect(applied).to_contain_text("토요일")
+    if dest:
+        studio.screenshot(path=Path(dest)/"onedit-return.png")
+    btn(studio, "스킬 목록").click()
+    btn(page, "이번 요청에 사용").click()
+    expect(composer).to_be_enabled()
+    expect(btn(page, "작성 스킬 해제")).to_be_visible()
+    print("PASS back from Onedit to original studio and usable composer",flush=True)
     for p in (phone, page):
         p.context.unroute_all(behavior="wait")
         p.context.close()

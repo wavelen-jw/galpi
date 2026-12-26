@@ -15,7 +15,10 @@
 .skill-sources .source-row > button,.skill-sources [role=alert] button { color:var(--strong); font-weight:600; }
 .skill-sources button.source-row { width:100%; text-align:left; border-radius:7px; min-height:36px; }
 .skill-sources button.source-row:hover { background:var(--well); }
-.skill-sources button.source-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.skill-sources .search-content { grid-template-columns:minmax(0,1fr); gap:2px; }
+.skill-sources .search-content :is(b:has(mark),.search-excerpt) {
+  white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
+}
 .skill-sources .source-scroll { max-height:210px; overflow:auto; overscroll-behavior:contain; }
 .skill-sources .source-scroll:empty { display:none; }
 .skill-sources .source-scroll details { padding:2px 6px; font-size:13px; line-height:1.6; }
@@ -32,3 +35,5 @@
 @media (max-width:500px) {
   .skill-sources :is(input[type=search],select) { font-size:16px; }
 }
+
+.skill-sources .source-scroll details summary { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

@@ -1554,7 +1554,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       void navigate(async () => { await refresh(next); choose(next); });
     } else choose(next);
   }
-  async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask}) {
+  async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask},resumeStudio=false) {
     const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
     const needsChoice=selected.length>0 || input.trim().length>=30 || input.trim().includes("\n");
     if(clearing && needsChoice && !task &&
@@ -1584,7 +1584,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           setChat(null); setWorkspace(project?.space ?? draft?.workspace ?? ""); select(draft?.files ?? []);setFailedFiles([]);setNewProject(project?.id);
           if(draft||clearing)drafts.current.delete("");
           if(clearing)draftStore.write("","");
-          I(draft?.text ?? (chat && !project ? draftStore.read("") : "")); C(draft?.correction ?? false); W(false); A(false); requestComposerFocus(true);
+          I(draft?.text ?? (chat && !project ? draftStore.read("") : "")); C(draft?.correction ?? false); W(false); A(false);
+          if(resumeStudio)work.choose(work.trialOrigin?.chat===chat?.id?"studio":"skill");
+          else requestComposerFocus(true);
         });
       }
       if (chat && !chat.head && !input && !selected.length) {
@@ -1824,7 +1826,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         {notice}
         <div className="studio-buttons">
           <button className="secondary" disabled={navigationBlocked} onClick={()=>startChat()}><Icon name="compose" size={17}/>새 대화</button>
-          <button className="primary" disabled={blocked} aria-haspopup="dialog" onClick={work.pickSkill}><Icon name="book" size={17}/>스킬 만들기</button>
+          <button className="primary" disabled={blocked} aria-haspopup="dialog" onClick={()=>void startChat(undefined,undefined,true)}><Icon name="book" size={17}/>스킬 만들기</button>
         </div>
       </div> : <div className="composer-area">
         <div className="column">

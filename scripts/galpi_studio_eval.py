@@ -101,14 +101,21 @@ def run(c, model, save, case):
     log("review", kept=len(draft["rules"]), edited=rule["text"], proof=rule["quotes"])
     prompt = "\n".join(("- " if x.get("bullet") else "") + x["text"] for x in draft["rules"])
     assert "«" not in prompt and "[T1" not in prompt
-    f = c.post(API+"/files", content=document.encode(), headers={"x-filename": quote(case+".txt")})
-    f.raise_for_status()
-    sid = f.json()["id"]
-    c.put(API+"/files/"+sid+"/permission", json=dict(enabled=True)).raise_for_status()
-    materials = [dict(source=sid, role="knowledge")]
+    # Verify the delivered knowledge and the actual output template together.
+    files = [(case+".txt", "knowledge", document)]
+    if case == "stock":
+        files.append(("layout.txt", "template", "| 비품 | 장부 | 실사 | 차이 | 조치 |\n|---|---:|---:|---:|---|"))
+    materials, linked = [], []
+    for name, role, text in files:
+        f = c.post(API+"/files", content=text.encode(), headers={"x-filename": quote(name)})
+        f.raise_for_status()
+        sid = f.json()["id"]
+        c.put(API+"/files/"+sid+"/permission", json=dict(enabled=True)).raise_for_status()
+        materials.append(dict(source=sid, role=role))
+        linked.append(dict(source=sid, role=role, linked=True, share=False, name=name))
     ask("control", query, dict(studio="control"))
     chat, answer, trial = ask("test", query, dict(studio="test", prompt=prompt, attachments=materials))
-    snapshot = dict(draft=draft, turns=turns, materials=[dict(**materials[0], linked=True, name=case+".txt")],
+    snapshot = dict(draft=draft, turns=turns, materials=linked,
                     skills=[], request=request, trial=dict(question=query, attachments=[], compare=False),
                     model=model, trialModel=model, result=dict(answer=dict(chat=chat, id=answer["id"]), model=model,
                                                               question=query, attachments=[], compare=False, prompt=prompt))
@@ -123,4 +130,6 @@ def run(c, model, save, case):
     _, _, manual = ask("manual", query, pin)
     log("summary", selected=auto.get("key")==pin["key"], methods=[
         x.get("deliveredSha256")==trial.get("deliveredSha256") for x in (rerun, auto, manual)])
-    assert trial.get("materials") and trial["deliveredSha256"] == manual.get("deliveredSha256")
+    assert {p["role"] for p in trial["materials"]} == {m["role"] for m in materials}
+    assert trial["materials"] == rerun["materials"]
+    assert trial["deliveredSha256"] == manual.get("deliveredSha256")

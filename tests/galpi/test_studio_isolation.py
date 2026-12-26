@@ -119,7 +119,13 @@ def test_upgrade_keeps_originals_and_user_followups(browsers, site):
     assert not detail.get("studio")
     assert [t["answer"] for t in detail["turns"]] == ["OLD_TRIAL", "regular answer"]
     assert not c.get(LUNA + "/chats", params=dict(q="OLD_TRIAL")).json()
-    assert c.get(LUNA + "/chats", params=dict(q="regular answer")).json()[0]["id"] == mixed
+    # A UIUX search hit and its jump target must refer to the ordinary
+    # follow-up, even when the recovered conversation has a studio root.
+    hit, = c.get(LUNA + "/chats", params=dict(q="regular answer")).json()
+    assert hit["id"] == mixed and hit["match"]["kind"] == "answer"
+    assert hit["match"]["turnId"] == followup and hit["match"]["hit"] == "regular answer"
+    page = c.get(path, params=dict(at=hit["match"]["turnId"], snapshot=hit["head"], limit=1)).json()
+    assert [t["answer"] for t in page["turns"]] == ["regular answer"]
     store = c.web.work.state.store
     with c.web.db() as db:
         row = db.execute("SELECT epoch,provider FROM turns WHERE id=?", (followup,)).fetchone()

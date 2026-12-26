@@ -31,7 +31,12 @@
 .studio-actions .writing-back { margin:0; }
 .skill-studio [role=alert] { color:var(--danger); }
 .studio-actions [role=status] { color:var(--strong); font-weight:600; }
+.studio-jumps { display:none; }
 @media(max-width:780px) {
+  .studio-jumps { display:flex; flex:none; gap:6px; padding:6px 14px; border-bottom:1px solid var(--line); }
+  .studio-jumps button { flex:1; background:var(--well); border-radius:8px; padding:8px 0; font-size:13px; font-weight:600; min-height:36px; }
+  .studio-jumps button:is(:active,:focus-visible) { color:var(--strong); background:var(--tint); }
+  .studio-setup>summary,.studio-edit h3 { scroll-margin-top:12px; }
   .panel.skill-studio,.skill-studio>.panel-inner { width:100vw; height:100dvh; max-height:100dvh; border-radius:0; }
   .studio-columns { display:block; overflow:auto; overscroll-behavior:contain; }
   .studio-edit,.studio-test { padding:14px 16px 20px; overflow:visible; }

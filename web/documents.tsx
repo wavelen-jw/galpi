@@ -79,7 +79,10 @@ export function useDocuments(o: Options) {
     screen.addEventListener("change",restore);
     return ()=>screen.removeEventListener("change",restore);
   },[solo]);
-  const [chooser, choose] = useState<false|"skill"|"weekly"|"open">(false);
+  const [chooser, choose] = useState<false|"skill"|"weekly"|"open"|"studio">(false);
+  // Retain only the return address. Re-read the current skill and the
+  // private draft after leaving the editor, including any changed grants.
+  const [trialOrigin,rememberTrial]=useState<{chat:string;key:string}>();
   const [off, setOff] = useState(false);
   const [starting, start] = useState(false);
   const [, redraw] = useReducer((v: number) => v + 1, 0);
@@ -939,7 +942,7 @@ export function useDocuments(o: Options) {
     frame: e ?? standby, standby,
     visible: available && visible,
     show,
-    chooser, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
+    chooser, trialOrigin, rememberTrial, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
@@ -1215,8 +1218,10 @@ function OpenDocument({d}:{d:Control}){
 }
 function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
-  if (skills || d.chooser==="skill" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
-    openTrial={({chat,turn})=>{
+  if (skills || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
+    resumeKey={d.chooser==="studio"?d.trialOrigin?.key:undefined}
+    openTrial={({chat,turn},key)=>{
+      d.rememberTrial({chat,key});
       showSkills(false);d.choose(false);
       void d.openWorkspace({answer:turn.answer,id:turn.id,refs:turn.refs,openDirect:true},chat);
     }}

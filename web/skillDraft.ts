@@ -70,23 +70,26 @@ export function differences(before:string,after:string) {
 export const cleanQuote=(s:string)=>s.replace(/\s+/g," ").trim();
 export function parseDraft(answer:string,sources:Draft["sources"],original?:Skill):Draft {
   // Keep line breaks inside quotation hints out of the rule list.
-  const joined=answer.replace(/«\s*[a-z]\d+\s*[|｜:：][^«»]*»/gi,cleanQuote);
+  const joined=answer.replace(/«[^«»]*»/g,cleanQuote);
   const fields=draftFields(joined,original);
   const rules:Rule[]=[];
+  // A model may give the origin once, outside the guillemets. Keep such
+  // quotations private even if the link is ambiguous or incomplete.
   const strip=(t:string)=>t.split(/«\s*[A-Z]\d+\s*[|｜:：]/i)[0]
-    .replace(/(?:\s*\[\s*[TDPS]\d+(?:[\s,，·]+[TDPS]\d+)*\s*\])+\s*$/i,"").trim();
-  for(const line of fields.prompt.replace(/\r?\n\s*(?=«\s*[A-Z]\d+\s*[|｜:：])/gi," ").split(/\r?\n/)){
+    .replace(/(?:\s*\[\s*[TDPS]\d+(?:[\s,，·]+[TDPS]\d+)*\s*\])+\s*(?:«.*)?$/i,"").trim();
+  for(const line of fields.prompt.replace(/\r?\n\s*(?=«)/g," ").split(/\r?\n/)){
     const plain=strip(line);
     const text=plain.replace(/^[-*•]\s+/,"").trim();
     if(!text)continue;
     const tail=line.trim().slice(plain.length);
     const refs=new Set<string>();
     const quotes:Record<string,string>={};
-    for(const id of tail.split("«")[0].toUpperCase().match(/[TDPS]\d+/g)??[]){
+    const labels=tail.split("«")[0].toUpperCase().match(/[TDPS]\d+/g)??[];
+    for(const id of labels){
       if(Object.hasOwn(sources,id))refs.add(id);
     }
-    for(const m of tail.matchAll(/«\s*([TDPS]\d+)\s*[|｜:：]([^«»]*)»/gi)){
-      const id=m[1].toUpperCase(), q=cleanQuote(m[2]);
+    for(const m of tail.matchAll(/«\s*(?:([A-Z]\d+)\s*[|｜:：])?([^«»]*)»/gi)){
+      const id=m[1]?.toUpperCase()??(labels.length===1?labels[0]:""), q=cleanQuote(m[2]);
       if(!Object.hasOwn(sources,id))continue;
       refs.add(id);
       if(q && q.length<=200 && !quotes[id])quotes[id]=q;

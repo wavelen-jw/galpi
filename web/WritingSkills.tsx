@@ -207,14 +207,26 @@ function SkillDescription({item}:{item:Method}){
   </div>;
 }
 
-export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download,openTrial}:{
+export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download,openTrial,resumeKey}:{
   auth:HostAccess; pick:Pick; files:WritingFiles; back?:()=>void; close:()=>void;
   mode:"auto"|"manual"|"off"; chooseMode:(disable:boolean)=>void;
-  openTrial:(answer:TrialAnswer)=>void; weekly:boolean;open:(id:string,name:string)=>void;download:(data:Blob,name:string)=>void;
+  resumeKey?:string; openTrial:(answer:TrialAnswer,key:string)=>void; weekly:boolean;open:(id:string,name:string)=>void;download:(data:Blob,name:string)=>void;
 }) {
   const {methods,error,personal,personalError,reload}=useCatalog(auth);
   const [selected,select]=useState<PersonalSummary>();
-  const [studio,enter]=useState<"new"|Skill>();
+  const [studio,enter]=useState<"new"|Skill|undefined>(resumeKey==="new"?"new":undefined);
+  const [resuming,resume]=useState(!!resumeKey && resumeKey!=="new");
+  const [resumeError,failResume]=useState("");
+  useEffect(()=>{
+    if(!resumeKey || resumeKey==="new")return;
+    let active=true;
+    hostApi<Skill>(auth,"personal-get",{key:resumeKey}).then(item=>{
+      if(!active)return;
+      if(!item.owned)throw Error("editor_skill_access");
+      select(item);enter(item);
+    }).catch(e=>{if(active)failResume(explain(e));}).finally(()=>{if(active)resume(false);});
+    return ()=>{active=false;};
+  },[auth,resumeKey]);
   const [current,setCurrent] = useState<Method>();
   const [direct,setDirect] = useState(weekly);
   const [query,search] = useState("");
@@ -222,8 +234,11 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   const reset=()=>{search("");filter("전체");};
   const compile=direct || current?.operation==="compile-hwpx";
   const local=methods?.find(m=>m.operation==="compile-hwpx");
+  if(resuming || (studio && !personal && !personalError))return <Modal title="스킬 만들기" variant="writing-panel" close={close}>
+    <div className="panel-body" role="status">편집한 초안과 시험 결과를 불러오고 있습니다.</div>
+  </Modal>;
   if(studio && files.studio && personal)return <SkillStudio auth={auth} files={files} options={files.studio}
-    catalog={[...personal.items,...(methods??[]).filter(m=>m.styleTitle)]} original={studio==="new"?undefined:studio} openTrial={openTrial}
+    catalog={[...personal.items,...(methods??[]).filter(m=>m.styleTitle)]} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
     back={()=>enter(undefined)} saved={item=>{select(item);enter(undefined);}}/>;
   if(selected && personal)return <PersonalSkill auth={auth} selected={selected} library={personal} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
@@ -237,6 +252,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   </button>;
   return <Modal title={compile?"주간업무보고 취합":"작성 스킬"} variant="writing-panel" close={close}>
     <div className="panel-body" key={current?.key||String(direct)}>
+      {resumeError && <p role="alert">{resumeError}</p>}
       {(current || back || direct || selected) && <button className="writing-back" onClick={()=>selected ? select(undefined) : direct ? setDirect(false) : current ? setCurrent(undefined) : back?.()}>
         <Icon name="arrow" size={15}/>{current || direct || selected ? "스킬 목록" : "한글 문서"}
       </button>}

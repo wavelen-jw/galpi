@@ -54,7 +54,13 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const recorded=useRef(-1);
   const published=useRef(false);
   const [expand,setExpand]=useState(!original);
+  const setup=useRef<HTMLElement>(null);
   const review=useRef<HTMLHeadingElement>(null);
+  const trialPanel=useRef<HTMLDivElement>(null);
+  function jump(target:HTMLElement|null){
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"start"});
+  }
   const active=useRef<AbortController|null>(null);
   useEffect(()=>()=>active.current?.abort(),[]);
   const storage=composerDrafts(account);
@@ -205,11 +211,16 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   }
   const cancel=()=>active.current?.abort();
   return <Modal title={original?"스킬 만들기 · 내 스킬 편집":"스킬 만들기"} variant="skill-studio" close={leave}>
+    <nav className="studio-jumps" aria-label="스킬 만들기 바로가기">
+      <button aria-label="초안 자료로 이동" onClick={()=>{setExpand(true);jump(setup.current);}}>초안 자료</button>
+      <button aria-label="지침 검토로 이동" onClick={()=>jump(review.current)}>지침 검토</button>
+      <button aria-label="시험 실행으로 이동" onClick={()=>jump(trialPanel.current)}>시험 실행</button>
+    </nav>
     <div className="studio-columns">
       <div className="studio-edit">
         <StudioHistory auth={auth}/>
         <details open={expand} onToggle={e=>setExpand(e.currentTarget.open)} className="studio-setup">
-          <summary>초안 자료{turns.length+skills.length+materials.length>0 && " · "+(turns.length+skills.length+materials.length)+"개 항목"}</summary>
+          <summary ref={setup}>초안 자료{turns.length+skills.length+materials.length>0 && " · "+(turns.length+skills.length+materials.length)+"개 항목"}</summary>
           <fieldset disabled={locked} className="skill-form">
             <label>만들 스킬 설명<textarea data-initial-focus rows={3} value={request}
               placeholder="반복할 업무와 꼭 지킬 원칙을 적거나 아래에서 자료를 선택하세요."
@@ -261,7 +272,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
           </div>}
         </fieldset>
       </div>
-      <div className="studio-test">
+      <div className="studio-test" ref={trialPanel} tabIndex={-1}>
         <SkillTrial model={trialModel} models={models} setModel={v=>{chooseTrial(v);changed();}} turns={turns}
           fields={fields} linked={linked} original={original} materialsBlocked={blocked} files={allowed} trial={trial} update={v=>{test(v);changed();}}
           run={run} open={answer=>void perform("loading",async()=>{await checkpoint();openTrial(answer);})} locked={!ready || (!!task && task!=="trial")} cancel={cancel} busy={task==="trial"}/>

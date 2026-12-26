@@ -55,6 +55,7 @@ function TrialOutput({answer, title, open, disabled}:{
 export function SkillTrial({model,models,setModel,fields,turns,files,trial,linked,original,materialsBlocked,update,run,open,locked,cancel,busy}:Props) {
   const {question,attachments,compare,result,previous,replay}=trial;
   const [compareLast,showLast]=useState(false);
+  const [wide,widen]=useState(false);
   const accepted=replay && (turns.find(t=>t.chat===replay.chat && t.role==="final")
     ?? turns.find(t=>t.chat===replay.chat && t.id===replay.id && t.role==="both"));
   const links=JSON.stringify(linked.map(a=>[a.source??a.original??a.id,a.role,a.available!==false]));
@@ -62,8 +63,12 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
   const [phase,setPhase]=useState("");
   const stopped=useRef(false);
   const results=useRef<HTMLDivElement>(null);
+  const revealAnswer=useRef(false);
   useEffect(()=>{
-    if(result?.answer)results.current?.scrollIntoView({block:"start"});
+    if(revealAnswer.current && result?.answer){
+      revealAnswer.current=false;
+      results.current?.scrollIntoView({block:"start"});
+    }
   },[result?.answer]);
   const picker=useRef<HTMLInputElement>(null);
   const input=useRef<HTMLTextAreaElement>(null);
@@ -118,13 +123,16 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
       }
       setPhase((compare?"2/2 · ":"")+"초안으로 답변 작성 중");
       const answer=await run(snapshot.question,[...ids],{studio:"test",prompt,...binding});
-      if(!stopped.current)change({previous:last,result:{...snapshot,control,answer}});
+      if(!stopped.current){
+        revealAnswer.current=true;
+        change({previous:last,result:{...snapshot,control,answer}});
+      }
     } catch(e) {
       if(!stopped.current)setError(explain(e));
     } finally { setPhase(""); }
   }
 
-  return <section className="skill-trial" aria-label="시험 실행">
+  return <section className={wide && result?"skill-trial wide":"skill-trial"} aria-label="시험 실행">
     <fieldset className="skill-form" disabled={disabled}>
       <div className="trial-row">
         <h3>시험 실행</h3>
@@ -146,7 +154,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         {requests.map(t=><option value={t.id} key={t.id}>{t.label} · {t.question.slice(0,80)}</option>)}
       </select>}
       {accepted?.answer && <details>
-        <summary>채택 답변 대조 · 모델 전송 제외</summary>
+        <summary>{accepted.role==="final"?"채택 답변":"원래 답변"} 대조 · 모델 전송 제외</summary>
         <Body text={accepted.answer}/>
       </details>}
       <textarea aria-label="시험 질문" ref={input} value={question}
@@ -180,8 +188,9 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         <b>적용할 때 검색하는 스킬 자료</b>
         {linked.map((a,i)=><span key={i}>{a.name} · {roles[a.role]}{a.available===false?" · 사용 불가":""}</span>)}
       </div>}
-      <small>질문과 시험 파일은 두 실행에 똑같이 보냅니다. 초안에는 지침과 연결 자료의 관련 구간이 추가됩니다.
-        원대화와 채택 답변은 자동으로 보내지 않습니다. 올린 파일은 업무공간에 남습니다.</small>
+      <small><b>시험 범위</b> · 두 실행에 같은 질문과 시험 파일을 보냅니다. 적용할 때 지침과 연결 자료의 관련 구간을 더합니다.
+        원대화·채택 답변·개인 기억은 자동으로 보내지 않습니다. 올린 파일은 업무공간에 남습니다.</small>
+      <small>일반 대화에서는 허용한 검색과 개인화가 적용되어 결과가 달라질 수 있습니다.</small>
       <div className="trial-row">
         <label><input type="checkbox" checked={compare} onChange={e=>change({compare:e.target.checked})}/>
           적용 전후 비교 · 같은 입력으로 두 번 실행</label>
@@ -204,6 +213,10 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
     {result && <>
       <div className="trial-row" ref={results}>
         <b>시험 결과 · {models.find(m=>m.id===result.model)?.name??result.model}</b>
+        <button type="button" className="secondary trial-wide" aria-pressed={wide} onClick={()=>{
+          widen(!wide);
+          requestAnimationFrame(()=>results.current?.scrollIntoView({block:"start"}));
+        }}>{wide?"편집 함께 보기":"결과 넓게 보기"}</button>
         {!phase && !result.answer && <small>스킬 미적용 답변만 생성되었습니다.</small>}
         {changed && <small className="trial-stale" role="status">지침 또는 시험 조건이 바뀌었습니다. 다시 시험하세요.</small>}
       </div>

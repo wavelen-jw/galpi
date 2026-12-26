@@ -14,7 +14,7 @@ const short = (text:string) => text.trim().replace(/\s+/g," ").slice(0,70);
 
 function Excerpt({part}:{part:SelectedTurn}) {
   return <details>
-    <summary>{part.label} · {short(part.question || part.answer)}</summary>
+    <summary>{part.label.split(" · ").at(-1)} · {short(part.question || part.answer)}</summary>
     {part.question && <p><b>요청</b>{part.question}</p>}
     {part.answer && <p><b>답변</b>{part.answer}</p>}
   </details>;
@@ -80,6 +80,21 @@ function ChooseTurns({chat, replace, add}:{chat:Chat; replace:boolean; add:(part
   </>;
 }
 
+function SourceChoice({chat,open}:{chat:Chat;open:()=>void}) {
+  const {match}=chat;
+  const snippet=match && <>{match.before}<mark>{match.hit}</mark>{match.after}</>;
+  const time=match?.created??chat.updated;
+  return <button type="button" className="source-row" onClick={open}>
+    <span className="search-content">
+      <b>{match?.kind==="title"?snippet:chat.title || "제목 없는 대화"}</b>
+      {match && match.kind!=="title" && <span className="search-excerpt">{snippet}</span>}
+      <small>{match && (match.kind==="title"?"대화 제목 · ":match.kind==="question"?"내 질문 · ":"AI 답변 · ")}
+        {!!time && new Date(time*1000).toLocaleDateString("ko-KR")}</small>
+    </span>
+    <Icon name="right" size={15}/>
+  </button>;
+}
+
 function Browser({auth,selected,change}:Omit<Props,"disabled">) {
   const [query,setQuery] = useState("");
   const [id,setId] = useState("");
@@ -114,11 +129,7 @@ function Browser({auth,selected,change}:Omit<Props,"disabled">) {
       : Array.isArray(result) ? <>
         <small role="status">{!result.length?"대화가 없습니다.":query.trim()?"검색 결과 "+result.length+"건":"최근 대화"}</small>
         <div className="source-scroll">
-          {result.map(c=><button key={c.id} type="button" className="source-row" onClick={()=>setId(c.id)}>
-            <span>{c.title || "제목 없는 대화"}</span>
-            {!!c.updated && <small>{new Date(c.updated*1000).toLocaleDateString("ko-KR")}</small>}
-            <Icon name="right" size={15}/>
-          </button>)}
+          {result.map(c=><SourceChoice key={c.id} chat={c} open={()=>setId(c.id)}/>)}
         </div>
       </> : <ChooseTurns key={result.id} chat={result} replace={selected.some(s=>s.chat===result.id)}
         add={parts=>{change([...selected.filter(s=>s.chat!==result.id),...parts]);setId("");}}/>}

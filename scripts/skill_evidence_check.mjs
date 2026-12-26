@@ -23,6 +23,15 @@ assert.deepEqual(third.refs,["T1"]);
 assert.deepEqual(fourth.quotes,{D1:"목차 차례"});
 assert.equal(draft.rules.length,5);
 assert.doesNotMatch(draft.rules.map(ruleText).join("\n"),/«|»|T1|담당자|별관|공휴일|잘못된|차례|따옴표/);
+const abbreviated=parseDraft([
+  "# 수량 대조","사용 시점: 물품 비교","","## 지침",
+  "- 수량을 구분한다. [T1] «비공개 장부 37개»",
+  "- 입력 단위를 쓴다. [T1, P1] «비공개 3개»",
+  "- 결과는 표로 쓴다. [D1]","«비공개 양식»",
+  "- 확인한 값만 쓴다. [T1] «비공개 미완료",
+].join("\n"),sources);
+assert.deepEqual(abbreviated.rules.map(r=>r.quotes),[{T1:"비공개 장부 37개"},{},{D1:"비공개 양식"},{}]);
+assert.doesNotMatch(abbreviated.rules.map(ruleText).join("\n"),/비공개|«|»|T1|D1|P1/);
 const old={...first,status:"confirmed"};
 const relinked=setEvidence(old,"D1","P1","기한은 공휴일을 제외");
 assert.equal(relinked.status,"pending");
