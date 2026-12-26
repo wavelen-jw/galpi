@@ -6,7 +6,7 @@ import os
 import pytest
 
 from galpi import shared
-from galpi.web_assets import precompress
+from galpi.web_assets import entry_hints, precompress
 from galpi.website import _versioned_assets
 from tests.galpi.test_accounts import browsers, register
 from tests.galpi.test_website import LUNA, SOLAR, site
@@ -91,7 +91,29 @@ def test_static_gzip_keeps_cache_and_range_boundaries(site, tmp_path):
         assert "content-encoding" not in h and "no-store" in h["cache-control"]
 
 
-def test_first_load_only_hints_session_and_rechecks_model_grants(browsers, monkeypatch):
+def test_entry_hints_only_use_current_public_entrypoints(site, tmp_path):
+    dist = tmp_path / "dist"
+    assets = {"/work/assets/index-12345678.js", "/work/assets/index-12345678.css",
+              "/work/assets/index-98765432.js"}
+    (dist/"index.html").write_text("""
+        <script type="module" crossorigin src="https://example.org/work/assets/index-12345678.js"></script>
+        <script type="module" crossorigin src="/work/assets/index-previous.js"></script>
+        <script type="module" crossorigin src="/work/assets/index-12345678.js"></script>
+        <link rel="stylesheet" crossorigin href="/work/assets/index-12345678.css">
+        <link rel="icon" href="/work/session">
+    """)
+    assert entry_hints(site.web.static, assets) == (
+        "</work/assets/index-12345678.js>; rel=modulepreload; crossorigin",
+        "</work/assets/index-12345678.css>; rel=preload; as=style; crossorigin",
+    )
+    assert entry_hints(site.web.static, {}) == ()
+    (dist/"index.html").write_text('<link rel="stylesheet" href="/work/assets/index-12345678.css">')
+    assert entry_hints(site.web.static, assets) == ()
+    (dist/"index.html").write_bytes(b"x" * 16385)
+    assert entry_hints(site.web.static, assets) == ()
+
+
+def test_first_load_hints_session_and_rechecks_model_grants(browsers, monkeypatch):
     c = browsers()
     assert "link" not in c.get("/").headers
     register(c)
@@ -117,3 +139,29 @@ def test_first_load_only_hints_session_and_rechecks_model_grants(browsers, monke
     assert c.delete("/work/session").status_code == 204
     assert "link" not in c.get("/").headers
     assert c.get(LUNA+"/chats").status_code == 401
+
+
+def test_session_reads_grants_once_and_honors_empty_override(browsers, monkeypatch):
+    c = browsers()
+    register(c)
+    uid = c.headers["x-galpi-workspace"]
+    checked = []
+    original = c.web.models.for_workspace
+
+    def track(db, user):
+        checked.append(user)
+        return original(db, user)
+
+    monkeypatch.setattr(c.web.models, "for_workspace", track)
+    for models in ("solar", "", "luna"):
+        with c.web.db() as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("work.models."+uid, models))
+        session = c.get("/work/session").json()
+        assert session["workspace"] == uid
+        assert session["models"] == ([models] if models else [])
+        assert [m["id"] for m in session["modelCatalog"]] == session["models"]
+        assert checked == [uid]
+        checked.clear()
+    assert c.delete("/work/session").status_code == 204
+    assert c.get("/work/session").json()["workspace"] is None
+    assert checked == []

@@ -28,7 +28,7 @@ from .app import build
 from .models import Destinations, LUNA, SOLAR
 from .onedit.assets import Config
 from .sidebar import sidebar
-from .web_assets import asset_response, precompress
+from .web_assets import asset_response, entry_hints, precompress
 
 ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
 READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
@@ -118,6 +118,8 @@ class Site:
         self.static = StaticFiles(directory="dist")
         self.versioned_assets = _versioned_assets("dist")
         self.packed_assets = precompress(self.static, self.versioned_assets)
+        self.home_links = ", ".join(("</work/session>; rel=preload; as=fetch; crossorigin",
+                                     *entry_hints(self.static, self.packed_assets)))
         from .team_link import configured
         self.team_link = configured(self)
         if accounts:
@@ -238,7 +240,7 @@ class Site:
                         and req.cookies.get(access.COOKIE)):
                     # Hint only. The normal same-origin request still checks the
                     # current session. No identity or grant goes into the HTML.
-                    response.headers["Link"] = "</work/session>; rel=preload; as=fetch; crossorigin"
+                    response.headers["Link"] = self.home_links
             elif path in ASSESSMENT:
                 if req.method not in ("GET", "HEAD"):
                     raise HTTPException(405)
@@ -465,8 +467,9 @@ class Site:
 
     async def session_response(self, name, browser, grant, archive_name, expiry, account_token):
         details, device, renew = {}, None, False
+        grants = None
         if self.accounts:
-            details, renew = await asyncio.to_thread(self.accounts.describe, name, browser)
+            details, renew, grants = await asyncio.to_thread(self.accounts.describe, name, browser)
             uid = details.pop("workspace")
             details["accountLogin"] = True
             if uid and self.ops.enabled:
@@ -487,7 +490,8 @@ class Site:
             from .email_login import trial_remaining
             if not details["verified"] and not trial_remaining(details.get("email") or ""):
                 uid=None
-        allowed = await asyncio.to_thread(self.account_models,uid) if uid and self.accounts else self.models.available()
+        # Match the libraries just checked for this request, including an empty grant.
+        allowed = grants if uid and grants is not None else self.models.available()
         response = JSONResponse(dict(enabled=False, archive=True, examples=[],
                                      workspace=uid, version=__version__, models=list(allowed),
                                      modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],

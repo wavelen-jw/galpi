@@ -3,6 +3,7 @@
 from email.utils import formatdate
 import gzip
 from hashlib import sha256
+from html.parser import HTMLParser
 from mimetypes import guess_type
 from pathlib import Path
 import re
@@ -10,6 +11,46 @@ from stat import S_ISREG
 
 from starlette.responses import Response
 from starlette.staticfiles import NotModifiedResponse
+
+
+class _EntryLinks(HTMLParser):
+    """Follow only the entry module and stylesheet actually referenced by Vite."""
+
+    def __init__(self, assets):
+        super().__init__()
+        self.assets = assets
+        self.links = {}
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if "crossorigin" not in values or values["crossorigin"] not in (None, "", "anonymous"):
+            return
+        if tag == "script" and values.get("type") == "module":
+            path, suffix, hint = values.get("src"), ".js", "modulepreload"
+        elif tag == "link" and values.get("rel") == "stylesheet" and "media" not in values:
+            path, suffix, hint = values.get("href"), ".css", "preload; as=style"
+        else:
+            return
+        if path and path in self.assets and path.endswith(suffix) and suffix not in self.links:
+            self.links[suffix] = f"<{path}>; rel={hint}; crossorigin"
+
+
+def entry_hints(static, assets):
+    """Build once from the current hashed public assets. No lazy chunks or API data."""
+    try:
+        source, info = static.lookup_path("index.html")
+        if not info or not S_ISREG(info.st_mode) or info.st_size > 16384:
+            return ()
+        with Path(source).open("rb") as stream:
+            html = stream.read(info.st_size + 1)
+        if len(html) != info.st_size:
+            return ()
+        parser = _EntryLinks(assets)
+        parser.feed(html.decode("utf-8"))
+        parser.close()
+        return tuple(parser.links.values())
+    except (OSError, ValueError):
+        return ()
 
 
 def precompress(static, paths, budget=8 * 1024 * 1024):
