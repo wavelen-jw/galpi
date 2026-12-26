@@ -99,6 +99,7 @@ type UnknownOperation = { id: string; check: Check };
 type ExportRef = Pick<Export, "exportId" | "binding" | "sha256" | "exportRevision">;
 async function checkResponse(r: Response) {
   if (!r.ok) {
+    if (r.status===401) throw Error("login_required");
     const data = await r.json().catch(() => ({}));
     throw Error(typeof data.detail === "string" ? data.detail : "온편집 연결을 확인하세요.");
   }
@@ -236,6 +237,11 @@ export class Editor {
   edited = false;
   draftIssue = "";
   private emptyAt?: Binding;
+  get canRestartOpen() {
+    return !!this.state && unboundPlaceholder(this.state.binding) && !this.state.composition &&
+      !this.name && !this.source && !this.unsaved && !this.review && !this.pin &&
+      !this.working && !this.closed && !this.operation && !this.pendingSave && !this.recoveryRequired;
+  }
   get untouched() { return !!(this.emptyAt && this.state && !this.state.composition && same(this.emptyAt,this.state.binding)); }
   get unsaved() { return this.needsSave || (!!this.state?.dirty && !this.untouched); }
   get draftLabel() {

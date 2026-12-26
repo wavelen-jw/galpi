@@ -1,4 +1,5 @@
 import {liveInAnotherTab} from "./liveTab";
+import {traceId} from "./operations";
 import {EditorHistory} from "./Versions";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
@@ -96,6 +97,7 @@ export function useDocuments(o: Options) {
   const requestedMode=useRef<Pin["mode"] | undefined>(undefined);
   const [composed, mark] = useState("");
   const waiting = useRef<Choice | "blank" | null>(null);
+  const [failedOpen,setFailedOpen]=useState<{editor:Editor;id:string;name:string}>();
   const [standby, setStandby] = useState<Editor|null>(null);
   const warm = useRef<WarmEditor|null>(null);
   const opening=useRef(false);
@@ -270,6 +272,7 @@ export function useDocuments(o: Options) {
     }
     if (e) refreshDesk();
     e?.close();
+    setFailedOpen(undefined);
     requestedMode.current=undefined;
     setEditor(null);
     setSolo(false);
@@ -407,8 +410,10 @@ export function useDocuments(o: Options) {
     if(o.common && !shared && choice!=="blank" && !("answer" in choice) && choice.openDirect &&
        !choice.resume && !choice.template && /\.hwpx$/i.test(choice.name)){
       opening.current=true;
+      const trace=traceId();
       try{
-        const [draft]=await hostApi<(DeskItem & {chat:string;workspace?:string})[]>(o.auth,"workspace-drafts",{source:choice.id});
+        const access={...o.auth,headers:{...o.auth.headers,"X-Galpi-Trace":trace}};
+        const [draft]=await hostApi<(DeskItem & {chat:string;workspace?:string})[]>(access,"workspace-drafts",{source:choice.id});
         if(draft){
           choice={...choice,resume:draft};
           resumeChat=draft.chat;
@@ -417,8 +422,10 @@ export function useDocuments(o: Options) {
           const id=choice.id;
           space=o.docs.find(f=>f.id===id)?.workspace??undefined;
         }
-      }catch{
-        o.issue("임시본을 확인하지 못했습니다. 문서를 다시 열어 주세요.");
+      }catch(error){
+        const reason=(error as Error).message==="login_required" ? friendly.login_required :
+          "임시본을 확인하지 못했습니다. 문서를 다시 열어 주세요.";
+        o.issue(reason+" 작업번호 "+trace);
         return;
       }finally{opening.current=false;}
     }
@@ -493,6 +500,7 @@ export function useDocuments(o: Options) {
   }
   const openingAt=useRef(0);
   async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string,space?:string) {
+    setFailedOpen(undefined);
     openingAt.current=performance.now();
     setSolo(false);
     opening.current=true;
@@ -545,9 +553,28 @@ export function useDocuments(o: Options) {
         setEditor(null);
         show(false);
         o.issue(explain(err));
-      } else if (narrow()) o.issue(explain(err));
+      } else {
+        const code=(err as {code?:string})?.code || (err as Error).message;
+        if(!("answer" in choice) && choice.openDirect && !choice.change && !choice.resume &&
+           !choice.template && current.canRestartOpen &&
+           (err instanceof TypeError || ["PERMISSION_DENIED","TIMEOUT","editor_session"].includes(code))){
+          // A failed first open has no document to restore. Keep only the
+          // requested version, never an approval, grant or downloaded bytes.
+          current.invalid=err instanceof TypeError ? "문서 전송이 중단되어 열지 못했습니다." :
+            "문서를 열지 못했습니다. 다시 연결해 로그인과 문서 권한을 확인하세요.";
+          setFailedOpen({editor:current,id:choice.id,name:choice.name});
+        }else if(narrow())o.issue(explain(err));
+      }
     } finally { opening.current=false;start(false); }
   }
+  const retryOpen=failedOpen && e && e===failedOpen.editor && e.chat===o.chat?.id &&
+    e.canRestartOpen && !shared ? async()=>{
+      if(opening.current || starting || !e.canRestartOpen)return;
+      e.close();
+      setEditor(null);
+      o.issue("");
+      await startEditor({id:failedOpen.id,name:failedOpen.name,openDirect:true},false);
+    }:undefined;
   function attach(frame: HTMLIFrameElement, mounted:Editor) {
     if(returning.current?.editor===mounted)return returning.current.mount(frame);
     if (!e) {
@@ -886,7 +913,7 @@ export function useDocuments(o: Options) {
     },
     unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
-    editor: e, reopenSaved,
+    editor: e, reopenSaved, retryOpen,
     otherTab:otherTab?.account===owner?otherTab:undefined,
     dismissOther:()=>setOtherTab(undefined),
     readOther:()=>{if(otherTab&&otherTab.account===owner)o.leftTeam(otherTab.doc);setOtherTab(undefined);},
@@ -1451,6 +1478,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               {!e.draftIssue && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
           </EditorStatus>
+          {d.retryOpen && <button className="secondary" disabled={busy||d.blocked}
+            onClick={()=>void d.retryOpen?.()}>다시 연결</button>}
           {e.draftIssue&&e.source&&!e.invalid&&!e.working&&!e.pendingSave&&
             <button className="secondary" onClick={()=>d.setConflict(e.session.sessionId)}>변경 비교</button>}
           {e.operation && !e.working && (
