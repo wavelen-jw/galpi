@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, process_time, sleep
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -119,7 +119,30 @@ def reader(site, stack, invite, name, skills):
     return c, pins
 
 
-def measure(c, pins, case, model, direct):
+def cpu_sample():
+    # Linux host CPU counters. Exclude guest time already charged to user/nice.
+    values = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
+    return sum(values), values[3]
+
+
+def busy(start):
+    ticks, idle = cpu_sample()
+    return round(100 * (1 - (idle - start[1]) / (ticks - start[0])), 2)
+
+
+def wait_idle(limit):
+    if limit is None:
+        return None
+    start = monotonic()
+    while monotonic() - start < 600:
+        before = cpu_sample()
+        sleep(2)
+        if (usage := busy(before)) <= limit:
+            return usage
+    raise TimeoutError("host_not_idle")
+
+
+def measure(c, pins, case, model, direct, *, idle=None):
     keys = {v["key"]: k for k, v in pins.items()}
     data = dict(text=QUESTIONS[case], approve=True, model=model, auto_tools=True, use_attached=True)
     if direct:
@@ -127,6 +150,7 @@ def measure(c, pins, case, model, direct):
     else:
         data["writing_mode"] = "auto"
     trace, times = [], {}
+    stages, calls, headers, encodes = {}, [], [], []
     event = ChatTiming.event
     embed = semantic.materials.embed
     windows = semantic._windows
@@ -137,7 +161,10 @@ def measure(c, pins, case, model, direct):
 
     def count_embeddings(texts, role):
         start = monotonic()
+        cpu = process_time()
         vectors = embed(texts, role)
+        encodes.append(dict(role=role, count=len(texts), seconds=round(monotonic()-start, 4),
+                            cpu=round(process_time()-cpu, 4)))
         if role == "passage" and times.get("windows"):
             times["encoded"] = len(texts)
             times["encodeTime"] = round(monotonic()-start, 4)
@@ -147,6 +174,14 @@ def measure(c, pins, case, model, direct):
         event(self, kind, value, listening)
         if kind == "done":
             times["first"] = self.first_text
+            stages.update(self.sample(value, listening))
+            for receipt in value.get("receipts") or []:
+                if "modelStartSeconds" in receipt:
+                    usage = receipt.get("usage") or {}
+                    details = usage.get("output_tokens_details") or {}
+                    calls.append(dict(start=receipt["modelStartSeconds"], seconds=receipt["seconds"],
+                                      first=receipt.get("modelFirstTextSeconds"),
+                                      output=usage.get("output_tokens"), reasoning=details.get("reasoning_tokens")))
 
     def wrap(send):
         record = observe(send, keys, trace, [])
@@ -157,6 +192,10 @@ def measure(c, pins, case, model, direct):
                 assert CATALOG["hidden"][2] not in wire
                 if case in MARKERS and MARKERS[case] in wire:
                     times["marker"] = True
+                sent = monotonic()
+                response = await record(client, request, **options)
+                headers.append(round(monotonic()-sent, 4))
+                return response
             return await record(client, request, **options)
         return capture
 
@@ -166,9 +205,14 @@ def measure(c, pins, case, model, direct):
         stack.enter_context(patch.object(ChatTiming, "event", timing))
         stack.enter_context(patch.object(semantic, "_windows", count_windows))
         stack.enter_context(patch.object(semantic.materials, "embed", count_embeddings))
+        pre = wait_idle(idle)
+        load = cpu_sample() if idle is not None else None
+        cpu = process_time()
         start = monotonic()
         r = c.post(API+"/chats/new/send", json=data)
         seconds = monotonic()-start
+        used_cpu = process_time()-cpu
+        host = busy(load) if load else None
     r.raise_for_status()
     t, = c.get(API+"/chats/"+r.headers["X-Galpi-Chat"]).json()["turns"]
     assert t["status"] == "completed" and t["question"] == QUESTIONS[case] and not t["parent"]
@@ -180,14 +224,16 @@ def measure(c, pins, case, model, direct):
             guides.append(s.get("deliveredSha256"))
         if "name" in receipt:
             tools.append(receipt["name"])
-    return dict(model=model, direct=direct, case=case, target=TARGETS.get(case), used=used,
+    return dict(stages=stages, callTimes=calls, headerTimes=headers, encodes=encodes,
+                cpu=round(used_cpu, 4), busyBefore=pre, busyDuring=host,
+                model=model, direct=direct, case=case, target=TARGETS.get(case), used=used,
                 offered=trace[0]["offered"], calls=len(trace), tools=tools, provider=trace[0]["model"],
                 guides=guides, windows=times.get("windows", 0), encoded=times.get("encoded", 0), encodeTime=times.get("encodeTime", 0),
                 first=round(times["first"], 4), seconds=round(seconds, 4), answer=t["answer"],
                 marker=times.get("marker", False) if case in MARKERS else None)
 
 
-def run(root, adapters, mode, tasks, save, *, cold=False):
+def run(root, adapters, mode, tasks, save, *, cold=False, idle=None):
     dense = mode == "semantic"
     if dense:
         os.environ.pop("CHATNEXT_EMBEDDING", None)
@@ -202,6 +248,7 @@ def run(root, adapters, mode, tasks, save, *, cold=False):
     # Use independent small installations. The site's normal invitation quota
     # and login rules apply to synthetic accounts too.
     for offset in range(0, len(tasks), 10):
+        wait_idle(idle)
         site, invite = fixture(root/str(offset), adapters, dense=True)
         with ExitStack() as stack:
             stack.enter_context(TestClient(site, base_url=HOST))
@@ -213,7 +260,7 @@ def run(root, adapters, mode, tasks, save, *, cold=False):
                         # Simulate each reader on a fresh web process for passages.
                         # Keep the persisted index and the primed skill menu.
                         site.work.state.store.history_index.query_vectors.passage_vectors.clear()
-                    row = measure(c, pins, case, model, direct)
+                    row = measure(c, pins, case, model, direct, idle=idle)
                     print(json.dumps(row | dict(mode=mode, cold=cold), ensure_ascii=False), file=save, flush=True)
                     print(model, mode, case, direct, row["used"], row["marker"], row["seconds"], flush=True)
 
@@ -227,6 +274,10 @@ def main():
     parser.add_argument("--cases", nargs="+", choices=QUESTIONS)
     parser.add_argument("--cold", action="store_true", help="Clear the passage cache before each question")
     parser.add_argument("--direct", action="store_true", help="Only force the chosen skills")
+    parser.add_argument("--idle", type=int, choices=range(1, 101), metavar="PERCENT",
+                        help="Require at most this much host CPU use over two seconds before each send (Linux)")
+    parser.add_argument("--repeat", type=int, choices=range(1, 11), default=1,
+                        help="Repeat with new accounts, alternating model order")
     parser.add_argument("--skip", type=int, default=0, help="Already completed turns of an interrupted run")
     args = parser.parse_args()
     if not args.name.isalnum():
@@ -243,11 +294,12 @@ def main():
     tasks = [(case, args.direct) for case in args.cases or (EXTRA if args.direct else QUESTIONS)]
     if not args.cases and not args.direct:
         tasks += [(case, True) for case in EXTRA]
-    batch = [(case, direct, model) for case, direct in tasks for model in models]
+    batch = [(case, direct, model) for i in range(args.repeat) for case, direct in tasks
+             for model in (models[::-1] if i % 2 else models)]
     if not 0 <= args.skip < len(batch) or any(direct and k not in TARGETS for k, direct in tasks):
         parser.error("Invalid turn range or direct control")
     with TemporaryDirectory() as tmp, (out/f"{args.name}.jsonl").open("x") as save:
-        run(Path(tmp)/"fixture", [(LUNA, Luna()), (SOLAR, solar)], args.mode, batch[args.skip:], save, cold=args.cold)
+        run(Path(tmp)/"fixture", [(LUNA, Luna()), (SOLAR, solar)], args.mode, batch[args.skip:], save, cold=args.cold, idle=args.idle)
 
 
 if __name__ == "__main__":

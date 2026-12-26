@@ -67,6 +67,21 @@ def ready(db, kind, item, c):
         WHERE kind=? AND item=? AND fingerprint='' AND contract=?""", (kind, item, c.key)).fetchone()
 
 
+def _earlier(db, owner, source, keys, c):
+    """Only approved editions of this owner's file can supply an exact excerpt."""
+    if not keys:
+        return {}
+    # Prefer a byte-identical upload, then the previous same-name edition.
+    row = db.execute("""SELECT s.id FROM sources s JOIN sources cur ON cur.id=?
+        WHERE s.owner=? AND s.approved=1 AND s.id<>cur.id
+        AND (s.hash=cur.hash OR s.name=cur.name)
+        AND EXISTS (SELECT 1 FROM galpi_skill_vectors v
+                    WHERE v.kind='source' AND v.item=s.id AND v.contract=? AND v.fingerprint<>'')
+        ORDER BY CASE WHEN s.hash=cur.hash THEN 0 ELSE 1 END, s.version DESC LIMIT 1""",
+        (source, owner, c.key)).fetchone()
+    return cached(db, "source", row[0], keys, c) if row else {}
+
+
 def step(index, job):
     """One encoding quantum. Persist progress even across worker restarts."""
     c = materials.contract()
@@ -82,15 +97,22 @@ def step(index, job):
             # Any long block can be the focus of a future question.
             rows = db.execute("""SELECT n,body FROM blocks WHERE source=? AND n>?
                 AND length(body)>? ORDER BY n LIMIT 2""", (item, job.offset, semantic.EXCERPT)).fetchall()
-            windows = list(semantic.split(*rows[0])) if rows else []
+            windows = semantic._spread(list(semantic.split(*rows[0])), semantic.PENDING_LIMIT) if rows else []
+            # With several long blocks a low-scoring query can spread its slots
+            # differently. Add that sample once, on the last block. A partial
+            # upload must not change the sample of the finished document.
+            if job.offset and len(rows) == 1:
+                windows += semantic._sample(db, dict(source=item, material=None), c, -1, long_only=True)
         else:
             rows = []
             windows = _snapshot(db, item, c)
         texts = {digest(text.encode()): text for _, text in windows}
         for key in cached(db, kind, item, texts, c):
             del texts[key]
+        result = _earlier(db, job.owner, item, texts, c) if kind == "source" else {}
+        for key in result:
+            del texts[key]
     batch = list(islice(texts, index.batch))
-    result = {}
     if batch:
         with index._encoding():
             vectors = materials.embed([texts[k] for k in batch], "passage")
@@ -117,6 +139,9 @@ def step(index, job):
                 job.offset = last
         _save(db, kind, item, c, result)
     if "" not in result:
+        from galpi.core.indexing import BACKFILL
+        # Yield subsequent batches to regular uploads and interactive work.
+        job.priority = BACKFILL
         index._enqueue(job)
 
 

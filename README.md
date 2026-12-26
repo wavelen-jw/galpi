@@ -63,7 +63,7 @@
 
 **공유받은 스킬**에서 바로 사용하거나 **자동 선택에 추가**할 수 있습니다. 제작자가 수정하면 새 버전을 확인하고 다시 추가하세요. **내 스킬로 복제**하면 공유된 자료의 추출문을 포함하는 독립된 비공개 사본을 수정할 수 있습니다. 공유를 종료해도 이미 만든 사본과 기존 답변은 남습니다.
 
-[통합 사용성 점검과 실모델 결과](docs/SKILL-UIUX-INTEGRATION.md) · [키워드와 Nemotron 비교](docs/SKILL-SEARCH-CPU.md) · [첨부 색인 재사용과 첫 응답 실측](docs/SKILL-PREINDEX.md) · [2단계 마켓·커넥터 설계안](docs/SKILL-MARKET-CONNECTORS.md)
+[통합 사용성 점검과 실모델 결과](docs/SKILL-UIUX-INTEGRATION.md) · [키워드와 Nemotron 비교](docs/SKILL-SEARCH-CPU.md) · [첨부 색인 재사용과 첫 응답 실측](docs/SKILL-PREINDEX.md) · [저부하 반복 측정과 추가 색인 비용](docs/SKILL-LOW-LOAD.md) · [2단계 마켓·커넥터 설계안](docs/SKILL-MARKET-CONNECTORS.md)
 
 **주간업무보고 취합**은 직접 선택해 실행합니다. HWPX 제출본을 2개 이상 고르고 순서를 확인하세요. 그림·쪽 번호·머리말이 포함된 문서는 취합이 제한될 수 있습니다.
 

@@ -25,6 +25,13 @@ def _vectors(index, items):
     # edition. Every lookup starts with the caller's current authorized IDs.
     cache = getattr(getattr(index, "query_vectors", None), "skill_vectors", {})
     contract = materials.contract().key
+    items = list(items)
+    # A complete hit needs no encoder slot. Concurrent eviction is just a
+    # miss, and the locked path below checks every immutable key again.
+    try:
+        return {item["key"]: cache[contract, item["key"], item["sha256"]] for item in items}
+    except KeyError:
+        pass
     with index.foreground(None) if index else nullcontext(), embeddings.query_slot():
         found, missing = {}, {}
         for item in items:
@@ -101,14 +108,14 @@ def _spread(windows, share):
     return [windows[i] for i in sorted(keep)]
 
 
-def _sample(db, asset, contract, focus):
+def _sample(db, asset, contract, focus, *, long_only=False):
     # Duplicate headers/rows must not take every slot in a long document.
     # Number the distinct texts in source order, then interpolate positions
     # including both ends. Return only those bodies to the app (also on PG).
     intervals = PENDING_LIMIT - 1
     rows = db.execute("""WITH pending AS (
             SELECT n,body FROM blocks WHERE source=?
-            AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?
+            AND ((?=0 AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?))
                  OR (length(body)>? AND (?<0 OR n=?)))
             UNION ALL SELECT n,body FROM galpi_skill_passages WHERE material=?),
         numbered AS (
@@ -116,7 +123,7 @@ def _sample(db, asset, contract, focus):
                    count(*) OVER ()-1 AS last_pos FROM pending GROUP BY body)
         SELECT n,body FROM numbered WHERE last_pos<? OR pos=last_pos
             OR (pos * ?) % nullif(last_pos,0) < ?
-        ORDER BY n""", (asset["source"], contract.key, 8 * contract.dim, EXCERPT, focus, focus, asset["material"],
+        ORDER BY n""", (asset["source"], int(long_only), contract.key, 8 * contract.dim, EXCERPT, focus, focus, asset["material"],
                          PENDING_LIMIT, intervals, intervals))
     return _spread([w for n, body in rows for w in split(n, body)], PENDING_LIMIT)
 
@@ -186,6 +193,10 @@ def _windows(index, missing):
     cache = getattr(getattr(index, "query_vectors", None), "passage_vectors", {})
     contract = materials.contract().key
     keys = [(contract, asset, sha256(text.encode()).digest()) for asset, _, text in missing]
+    try:
+        return [cache[k] for k in keys]
+    except KeyError:
+        pass
     with index.foreground(None) if index else nullcontext(), embeddings.query_slot():
         found = {k: cache[k] for k in keys if k in cache}
         needed = {k: row[2] for k, row in zip(keys, missing, strict=True) if k not in found}

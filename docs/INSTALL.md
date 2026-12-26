@@ -73,7 +73,7 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 
 개인 스킬 기능을 처음 도입하는 기존 PostgreSQL 설치에서는 백업 후 갈피 스키마 소유자로 대상 `search_path`를 확인하고, 새 웹 프로세스를 시작하기 전에 [개인 스킬 추가 SQL](../scripts/galpi_personal_skills_upgrade.sql)을 한 번 실행합니다. 별도 웹 계정을 사용한다면 아래 3단계에 따라 새 테이블·뷰와 시퀀스 권한도 설정하세요. 신규 PostgreSQL 설치와 SQLite에는 자동으로 포함됩니다.
 
-기존 PostgreSQL에 `galpi_skill_vectors`가 없으면 웹과 색인 작업자를 갱신하기 전에 백업하고, 위와 같은 스키마 소유자와 대상 스키마에서 [스킬 첨부 구간 색인 SQL](../scripts/galpi_skill_vectors_upgrade.sql)을 한 번 적용하세요. 별도 실행 계정에는 새 테이블과 시퀀스 권한도 부여하세요. 신규 PostgreSQL과 SQLite는 자동으로 준비됩니다. 기존 자료는 재업로드할 필요가 없습니다. 색인 작업자가 승인된 지식 자료의 누락 구간을 찾아 채웁니다. [구간 재사용 방식과 실측](SKILL-PREINDEX.md)
+기존 PostgreSQL은 웹과 색인 작업자를 갱신하기 전에 백업하고 개인 스킬 테이블이 있는지 확인하세요. 스키마 소유자로 `search_path`를 대상 갈피 스키마와 `pg_temp` 순으로 지정하고 같은 연결에서 [스킬 첨부 구간 색인 SQL](../scripts/galpi_skill_vectors_upgrade.sql)을 실행하세요. 다시 실행해도 기존 벡터와 부여한 권한이 유지됩니다. 별도 실행 계정에는 아래 3단계처럼 새 테이블과 시퀀스 권한도 부여하세요. 신규 PostgreSQL과 SQLite는 자동으로 준비됩니다. 기존 자료는 재업로드할 필요가 없습니다. 색인 작업자가 승인된 지식 자료의 누락 구간을 찾아 채웁니다. [구간 재사용 방식과 실측](SKILL-PREINDEX.md)
 
 회원 웹과 색인 작업자의 기본 저장소는 PostgreSQL입니다. 백업에서 이관할 때는 아래 신규 설치 단계를 건너뛰고 [기존 회원 데이터 이관](STORAGE.md#회원용-업무-원장을-postgresql로-전환하기)을 따르세요.
 

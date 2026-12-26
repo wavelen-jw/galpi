@@ -186,3 +186,81 @@ def test_embedded_worker_backfills_existing_links_and_preserves_tie_order(tmp_pa
         assert retrieve(store, q, "first") == (2, 444)
     finally:
         embeddings.local_backend.reset(token)
+
+
+def _drain(store, owner, source):
+    store.history_index.submit_skill(owner, "source", source)
+    worker = Worker(store)
+    while worker.process():
+        assert not worker.errors
+
+
+@pytest.mark.parametrize("owner,revoked,changes,expected",
+                         [("author", False, False, 0), ("reader", False, False, 3),
+                          ("author", True, False, 3), ("author", False, True, 1)])
+def test_only_exact_approved_edition_vectors_are_reused(tmp_path, vectors, owner, revoked, changes, expected):
+    store = Store(tmp_path)
+    q, encoded = vectors
+    setup(store, q)
+    _drain(store, "author", "doc")
+    assert len(encoded) == 3
+    encoded.clear()
+    with store.db() as db:
+        db.execute("UPDATE sources SET approved=? WHERE id='doc'", (int(not revoked),))
+        db.execute("INSERT INTO sources(id,owner,name,approved,status) VALUES('new',?,'file',1,'extracted')",
+                   (owner,))
+        old = db.execute("SELECT body FROM blocks WHERE source='doc' AND n=2").fetchone()[0]
+        text = "첫" + old[1:] if changes else old
+        db.execute("INSERT INTO blocks(source,n,body) VALUES('new',1,?)", (text,))
+    _drain(store, owner, "new")
+    assert len(encoded) == expected
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM galpi_skill_vectors WHERE item='new' AND vec IS NOT NULL").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize("count", [1, 2, 5])
+def test_index_only_searchable_windows_and_cover_fallback(tmp_path, vectors, count):
+    from galpi.core.indexing import BACKFILL
+    store = Store(tmp_path)
+    q, encoded = vectors
+    setup(store, q)
+    contract = materials.contract()
+    asset = dict(id="asset", source="doc", material=None)
+    with store.db() as db:
+        db.execute("DELETE FROM blocks WHERE source='doc'")
+        for n in range(1, count + 1):
+            body = "".join(str(n*100000+i).zfill(6) for i in range(1666))
+            db.execute("INSERT INTO blocks(source,n,body,vec_contract,vec) VALUES('doc',?,?,?,?)",
+                       (n, body, contract.key, q.tobytes()*2))
+        needed = {text for focus in [-1, *range(1, count+1)]
+                  for _, text in semantic._sample(db, asset, contract, focus)}
+    store.history_index.submit_skill("author", "source", "doc")
+    worker = Worker(store)
+    assert worker.process()
+    with store.db() as db:
+        assert db.execute("SELECT priority FROM index_jobs WHERE kind='skill'").fetchone()[0] == BACKFILL
+    while worker.process():
+        assert not worker.errors
+    assert set(encoded) == needed and len(needed) == len(encoded) < 23 * count
+    with store.db() as db:
+        for query in (q, -q):
+            _, candidates = semantic.passages(db, [asset], query)
+            assert len(candidates) == semantic.PENDING_LIMIT and all(type(r[2]) is bytes for r in candidates)
+
+
+def test_memory_hits_do_not_wait_behind_unrelated_encoding(vectors):
+    from types import SimpleNamespace
+    from galpi.core.query_vectors import QueryVectors
+
+    q, encoded = vectors
+    cache = QueryVectors()
+    item = dict(key="skill", sha256="edition", title="일정", description="안내문")
+    window = ("asset", 1, "본문")
+    index = SimpleNamespace(query_vectors=cache, foreground=lambda _: pytest.fail("cache hit waited"))
+    from hashlib import sha256
+    c = materials.contract().key
+    cache.skill_vectors[c, "skill", "edition"] = q
+    cache.passage_vectors[c, "asset", sha256(window[-1].encode()).digest()] = q
+    assert semantic._vectors(index, [item])["skill"] is q
+    assert semantic._windows(index, [window])[0] is q
+    assert not encoded

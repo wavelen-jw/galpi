@@ -465,17 +465,36 @@ def test_new_postgres_home(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="disposable server only")
 def test_skill_index_upgrade_preserves_existing_sources():
-    from galpi.pg_primary import SCHEMA_FILE
+    from psycopg.errors import RaiseException
+    from galpi.pg_primary import SCHEMA_FILE, VERSION
     upgrade = SCHEMA_FILE.parents[1] / "scripts/galpi_skill_vectors_upgrade.sql"
     ns = "galpi_upgrade" + uuid4().hex
     with postgres() as pg:
         pg.execute(statement("CREATE SCHEMA {}", ns))
         try:
-            pg.execute(statement("SET search_path TO {},pg_temp", ns))
+            pg.execute("SET search_path TO public")
+            pg.commit()
+            with pytest.raises(RaiseException, match="galpi_schema_required"):
+                pg.execute(upgrade.read_text())
+            pg.rollback()
+            pg.execute(statement("SET search_path TO {},public,pg_temp", ns))
+            pg.execute("CREATE TABLE _galpi_primary(version integer)")
+            pg.execute("INSERT INTO _galpi_primary VALUES(%s)", (VERSION,))
             pg.execute("CREATE TABLE sources(id text PRIMARY KEY,approved bigint)")
             pg.execute("INSERT INTO sources VALUES('old',1)")
             pg.commit()
+            with pytest.raises(RaiseException, match="galpi_personal_skills_required"):
+                pg.execute(upgrade.read_text())
+            pg.rollback()
+            pg.execute("CREATE TABLE galpi_skill_assets(id text PRIMARY KEY)")
+            pg.commit()
             pg.execute(upgrade.read_text())
+            old = pg.execute("""INSERT INTO galpi_skill_vectors(kind,item,fingerprint,contract,vec)
+                VALUES('source','old','hash','model',%s) RETURNING rowid,vec""", (b"existing",)).fetchone()
+            pg.commit()
+            pg.execute(upgrade.read_text())
+            assert pg.execute("SELECT rowid,vec FROM galpi_skill_vectors").fetchone() == old
+            pg.execute("DELETE FROM galpi_skill_vectors WHERE item='old'")
             check_skill_vector_cleanup(pg)
             assert pg.execute("SELECT approved FROM sources WHERE id='old'").fetchone() == (1,)
         finally:
@@ -488,10 +507,13 @@ def test_installation_matches_import_schema():
     schema = SCHEMA_FILE.read_text()
     assert schema == installation_sql()
     upgrade = SCHEMA_FILE.parents[1] / "scripts/galpi_skill_vectors_upgrade.sql"
-    definitions = upgrade.read_text().split("BEGIN;")[1].split("COMMIT;")[0]
+    definitions = upgrade.read_text().split("END $scope$;")[1].split("COMMIT;")[0]
+    definitions = definitions.replace("CREATE OR REPLACE ", "CREATE ").replace(
+        "CREATE TABLE IF NOT EXISTS ", "CREATE TABLE "
+    )
     assert definitions.count("CREATE TRIGGER ") == 2
-    for ddl in definitions.strip().split("\nCREATE "):
-        assert ddl in schema
+    for ddl in definitions.split("\nCREATE ")[1:]:
+        assert "CREATE " + ddl.strip() in schema
 
 
 def test_unavailable_storage_web_response(browsers, monkeypatch):
