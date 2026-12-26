@@ -1,4 +1,4 @@
-"""Pinned local BF16 encoder for the independent agent only."""
+"""Pinned BF16 encoder for the independent agent only."""
 import json
 import logging
 import os
@@ -19,6 +19,12 @@ CONTRACT = embeddings.Contract(
 
 @lru_cache(maxsize=1)
 def load():
+    # Merely configuring an endpoint must never route local data off-host.
+    device = os.getenv("CHATNEXT_EMBED_DEVICE", "auto")
+    if device == "api":
+        from .embedding_api import EmbeddingAPI
+        return EmbeddingAPI(CONTRACT)
+
     import torch
     from transformers import AutoModel, AutoTokenizer
 
@@ -29,7 +35,6 @@ def load():
                                         padding_side="left")
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token
-    device = os.getenv("CHATNEXT_EMBED_DEVICE", "auto")
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
     if device not in {"cpu", "cuda"}:

@@ -192,6 +192,35 @@ unset CHATNEXT_EMBEDDING
 
 **GPU 전환 전 검사**는 CUDA와 BF16을 지원하는 대상 장비의 별도 프로세스에서 `python -m scripts.check_embedding_device`로 실행합니다. 로컬 합성 문구로 CPU·GPU의 질문과 두 본문 표현을 대조합니다. 종료 코드 0은 최소 코사인 유사도 0.995 이상 및 1위 일치, 1은 불일치, 2는 장치 미지원입니다. 이 검사는 운영 데이터를 수정하지 않습니다. 통과 후 대표 업무 원문 검색 결과도 검증하고 기존 벡터를 유지한 채 `CHATNEXT_EMBED_DEVICE=cuda`로 전환하세요. 호환성이 확인되지 않으면 CPU 설정을 유지하세요. 이 절차는 운영자 확인 사항이며 `auto`는 GPU가 있으면 자동 선택합니다.
 
+### 별도 GPU 서버의 Nemotron API로 전환
+
+현재 장비에서 추론하는 `cpu`·`cuda`와 기관 내부 서버를 사용하는 `api` 중에서 관리자가 선택합니다. `auto`는 로컬 장치만 선택합니다. URL을 지정해도 장치 설정이 `api`일 때만 전송합니다.
+
+1. **전송 범위를 먼저 확인합니다.** 스킬을 비롯해 갈피에서 같은 임베딩 모델을 쓰는 모든 검색과 색인이 이 경로를 사용합니다. 질문, 스킬 이름과 설명, 색인 대상 파일명·본문, 권한이 있는 대화·확정 기억의 텍스트가 서버로 전달될 수 있습니다. 같은 기관의 승인된 처리 환경에서만 사용합니다. 접근을 갈피 서버로 제한하고 요청 본문·인증 헤더 기록을 끄세요. 인터넷에 공개하지 마세요.
+2. **추론 서버를 분리합니다.** 이 저장소의 서버 의존성, GPU에 맞는 CUDA용 PyTorch와 기존 Transformers·모델을 준비합니다. BF16을 지원하는 장비에서 먼저 위의 CPU·CUDA 호환성 검사를 실행합니다. 양쪽 호스트에 동일한 임의의 긴 Bearer 토큰을 소유자만 읽을 수 있는 절대 경로의 파일로 준비합니다. 예시에서는 같은 호스트의 기관 HTTPS 프록시 뒤에서 하나의 프로세스를 실행합니다.
+
+```sh
+# 추론 서버
+unset CHATNEXT_EMBEDDING
+export ASTRA_NEMOTRON_DIR="$HOME/models/nemotron-3-embed-1b-bf16"
+export CHATNEXT_EMBED_DEVICE=cuda
+export GALPI_EMBED_API_TOKEN_FILE=/run/secrets/galpi-embedding
+python -m uvicorn galpi.embedding_service:create_app --factory --host 127.0.0.1 --port 8041 --no-access-log
+```
+
+3. **전환 전 CPU 기준과 비교합니다.** 아래 명령은 로컬 CPU 모델을 실행할 수 있는 별도 검증 환경에서 합성 문구만 사용합니다. 사설 인증기관을 사용하는 경우 `GALPI_EMBED_API_CA_FILE`에 신뢰할 CA 인증서 경로를 지정합니다.
+
+```sh
+unset CHATNEXT_EMBEDDING
+export GALPI_EMBED_API_URL=https://embedding.example.org/v1/encode
+export GALPI_EMBED_API_TOKEN_FILE=/run/secrets/galpi-embedding
+python -m scripts.check_embedding_device --target api
+```
+
+4. **검사를 통과한 후 전환합니다.** 기존 색인과 같은 계약, 문장별 최소 코사인 유사도 0.995 이상, 본문·파일명 포함 검색의 1위 일치를 확인합니다. 대표 업무 검색과 지연도 확인합니다. 웹 및 별도 색인 작업자 모두에 위 URL·토큰·필요 시 CA 설정을 적용하고 `CHATNEXT_EMBEDDING=lexical`을 해제한 뒤 `CHATNEXT_EMBED_DEVICE=api`로 재시작합니다. API 전용 클라이언트에는 PyTorch·Transformers·모델 파일이 필요 없습니다. 오류가 발생하면 기존 CPU 환경에서 장치를 `cpu`로 되돌리고 재시작합니다. 호환되지 않는 벡터를 기존 색인에 혼합하지 마세요.
+
+전용 경로는 `POST /v1/encode`입니다. 요청에는 모델과 전처리 규격을 식별하는 `contract`, `role`(query 또는 passage), 접두사 없는 `input` 문자열 배열이 들어갑니다. 서버가 기존 모델로 접두사와 풀링을 적용하고 같은 순서로 `contract`와 `embeddings`를 반환합니다. 규격 불일치, 잘못된 응답 개수·차원·정규화, 비유한 값은 거부합니다. 요청 상한은 512개·32 MiB이며 기본 전송 묶음은 8개입니다. 키워드 검색이 가능한 경로는 장애 시 계속 동작할 수 있으므로 웹과 색인 처리 상태를 모두 점검하세요.
+
 ### 채팅 지연 확인
 
 색인 작업자를 따로 실행하는 `GALPI_INDEX_MODE=worker` 구성에서는 웹 프로세스도 질문 검색용 Nemotron을 백그라운드에서 미리 불러옵니다. 웹 시작은 이를 기다리지 않습니다. 준비 중에 의미 검색이 필요한 첫 요청은 기다릴 수 있습니다. 프로세스마다 모델 메모리를 별도로 사용하므로 용량을 확인하세요. `GALPI_QUERY_PRELOAD=0`이면 첫 검색까지 로딩을 미룹니다. 키워드 전용 모드에는 적용되지 않습니다.

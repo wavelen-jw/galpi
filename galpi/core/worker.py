@@ -178,8 +178,9 @@ class Worker(Jobs):
 
     def run(self, drain):
         self.cpus = index_resources.configure()
-        _, model = nemotron.load()
-        self.batch = index_resources.quantum(model.device.type == "cuda")
+        backend = nemotron.load()
+        device = backend[1].device.type if isinstance(backend, tuple) else "api"
+        self.batch = index_resources.quantum(device == "cuda")
         scan = None
         refresh = 0
         while True:
@@ -208,7 +209,7 @@ class Worker(Jobs):
                     committed=self.committed,
                     reused=self.reused,
                     errors=self.errors,
-                    device=model.device.type,
+                    device=device,
                 )
             )
         )
