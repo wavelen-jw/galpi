@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from galpi.backend import runtime
-from galpi.backend.edit_guidance import EDIT_GUIDANCE
+from galpi.backend.edit_guidance import EDIT_GUIDANCE, EDIT_PURPOSE
 from galpi.core import inkling, solar
 
 
@@ -49,10 +49,15 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
 
     assert asyncio.run(run()) == [("delta", "결과")]
     assert sent == [[dict(role="system", content=adapter.instructions), dict(role="user", content=question)]]
-    assert adapter.instructions.count(EDIT_GUIDANCE) == 1
+    assert adapter.instructions.count(EDIT_PURPOSE) == 1
+    if isinstance(adapter, solar._Provider):
+        assert "Make joint actions explicitly joint" in adapter.instructions
+        assert EDIT_GUIDANCE not in adapter.instructions
+    else:
+        assert EDIT_GUIDANCE in adapter.instructions
     assert runtime.GUIDE not in adapter.instructions
     assert "원본 다운로드" not in adapter.instructions
-    assert EDIT_GUIDANCE not in adapter.summary_instructions
+    assert EDIT_PURPOSE not in adapter.summary_instructions
 
 
 def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
@@ -86,3 +91,55 @@ def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
     assert sent[0]["instructions"] == counted[0]["instructions"] == runtime.GUIDE
     assert runtime.GUIDE.count(EDIT_GUIDANCE) == 1
     assert EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
+
+
+@pytest.mark.parametrize("factory", [
+    pytest.param(lambda: solar._Provider("fixture", None), id="solar"),
+    pytest.param(lambda: inkling.Inkling("fixture"), id="inkling"),
+])
+def test_revision_preserves_user_roles_and_keeps_a_mistaken_draft_on_its_branch(factory, tmp_path, monkeypatch):
+    """Exercise the real adapter up to its network boundary, without judging generated prose."""
+    from fastapi.testclient import TestClient
+
+    from galpi import create_app
+    from tests.core.test_app import send
+
+    adapter = factory()
+    sent = []
+    instruction = "기록 담당이 후보를 추천하고 선정은 위원회가 맡아. 현장팀과 결과를 함께 확인해 줘."
+    wrong = "기록 담당이 선정하고 위원회가 결과를 단독 확인한다."
+    update = "선정만 총회로 바꿔 줘."
+    follow = "이제 한 문장으로 줄여 줘."
+    replies = iter(["임시 원고", wrong, "다음 초안", "최종 문안", "별도 초안"])
+
+    async def capture(messages, tools, final, cap):
+        sent.append(messages)
+        answer = next(replies)
+        yield "delta", answer
+        yield "response", dict(status="completed", output=[dict(
+            type="message", role="assistant", content=[dict(type="output_text", text=answer)])])
+
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
+    monkeypatch.setattr(adapter, "request", capture)
+    app = create_app(tmp_path / "private", adapter)
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + app.state.store.identity("author")
+        path = "/api/chats/" + client.post("/api/chats").json()["id"]
+        send(client, path, "선정 방법을 써 줘.")
+        correction = send(client, path, instruction)
+        send(client, path, update)
+        send(client, path, follow)
+        branch = client.post(path + "/branch", json={"before": correction, "explicit": True})
+        branch.raise_for_status()
+        send(client, "/api/chats/" + branch.json()["id"], follow)
+
+    assert len(sent) == 5
+    assert all(batch[0] == dict(role="system", content=adapter.instructions) for batch in sent)
+    assert update not in str(sent[:2])
+    assert [m["role"] for m in sent[3]] == ["system", "user", "assistant", "user", "assistant",
+                                          "user", "assistant", "user"]
+    assert sent[3][3]["content"].endswith(instruction)
+    assert sent[3][4]["content"] == wrong
+    assert sent[3][5]["content"].endswith(update)
+    assert sent[3][-1]["content"].endswith(follow)
+    assert all(text not in str(sent[4]) for text in (instruction, wrong, update))

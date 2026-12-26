@@ -19,8 +19,8 @@ from galpi.backend.compaction import Capabilities
 from galpi.backend.edit_guidance import EDIT_GUIDANCE
 from galpi.backend.store import dump
 from galpi.models import Model
-from .solar import (FUN_FIELDS, OUTPUT, PUBLIC_GUIDE, PUBLIC_SUMMARY, ProviderProblem,
-                    chat_messages, chat_usage, check_http, read_sse)
+from .solar import (FUN_FIELDS, OUTPUT, PUBLIC_SUMMARY, ProviderProblem,
+                    chat_messages, chat_usage, check_http, public_guide, read_sse)
 
 ROUTER = "https://openrouter.ai/api/v1"
 
@@ -297,7 +297,7 @@ class Inkling:
 
 class LegacyInkling(Inkling):
     # Only the current route was evaluated for scoped tools and reduced effort.
-    instructions = PUBLIC_GUIDE
+    instructions = public_guide(EDIT_GUIDANCE)
 
     def format_stream(self, inputs, cap):
         return self.stream(inputs, [], True, cap)
