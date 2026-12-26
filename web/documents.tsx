@@ -753,15 +753,17 @@ export function useDocuments(o: Options) {
   async function download() {
     if (!e) return;
     await work(async () => {
-      const x = await e.export();
+      const x = await e.export("download");
+      let delivered=false;
       try {
         const filename=e.source && e.unsaved ? e.name.replace(/(?:\.hwpx?)?$/i," (수정본).hwpx") : e.name;
         o.download(new Blob([x.bytes], { type: "application/hwp+zip" }), filename);
+        delivered=true;
         e.message = !e.unsaved && e.source && !e.state?.source?.conversionRequired
           ? "업무공간에 저장된 HWPX 다운로드를 시작했습니다."
           : "HWPX 다운로드를 시작했습니다. 업무공간에 저장하려면 저장을 누르세요.";
       } finally {
-        await e.releaseExport(x);
+        await e.releaseExport(x,delivered);
       }
     });
   }

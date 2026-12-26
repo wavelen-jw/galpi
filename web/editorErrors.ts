@@ -44,6 +44,8 @@ export const friendly: Record<string, string> = {
   RECOVERY_REQUIRED: "문서 복구 상태를 확인할 수 없어 편집을 중단했습니다. 저장본을 확인한 뒤 문서를 다시 여세요.",
   editor_release_changed: "온편집 버전이 바뀌었습니다. 작업을 저장하고 채팅 화면을 새로고침한 뒤 다시 여세요.",
   STALE_DOCUMENT: "문서가 변경되었습니다. 최신 문서에서 다시 선택하세요.",
+  WORKING_COPY_CHANGED: "편집 중인 문서가 바뀌었습니다. 현재 문서를 확인하세요.",
+  EDIT_MOVED: "입력이 계속되어 문서 상태를 확인하지 못했습니다. 입력을 마친 뒤 다시 시도하세요.",
   SOURCE_MISMATCH: "선택한 원문이 달라졌습니다. 수정할 부분을 다시 선택하세요.",
   UNSAVED_CHANGES: "먼저 작업 중인 문서를 저장하세요. 저장하지 않은 내용은 덮어쓰지 않습니다.",
   PREVIEW_EXPIRED: "미리보기 기한이 지났습니다. 최신 원문으로 다시 검토하세요.",

@@ -56,7 +56,81 @@ console.log(n + " checks passed");
 
 // Run the actual writer. A rejected export and a lost receipt are different
 // events, even if both happen while the author continues typing.
-const { DraftError, watchWorkingCopy } = await import("../web/checkpoint.ts");
+const { DraftError, watchWorkingCopy, exportState, releaseHandle } = await import("../web/checkpoint.ts");
+const original = { documentId:"doc",documentInstanceId:"open",workingCopyId:"copy",hostVersion:"v1",mutationRevision:1 };
+const newer = {...original,mutationRevision:2};
+for (const [binding, expected] of [[original,1],[newer,2]]) {
+  let reads=0;
+  const state=await exportState(original,async()=>{ reads++; return {binding}; });
+  assert.deepEqual(state.binding,binding);
+  assert.equal(reads,expected);
+}
+for (const change of [{documentId:"other"},{documentInstanceId:"new"},{workingCopyId:"different"}]) {
+  const read=async()=>({binding:{...newer,...change}});
+  await assert.rejects(exportState(original,read),{code:"WORKING_COPY_CHANGED"});
+  await releaseHandle({request:method=>{ assert.equal(method,"getState"); return read(); }},original,"old");
+}
+for (const change of [{hostVersion:"v2"},{mutationRevision:0}]) {
+  await assert.rejects(exportState(original,async()=>({binding:{...original,...change}})),{code:"STALE_DOCUMENT"});
+}
+let revision=1;
+await assert.rejects(exportState(original,async()=>({binding:{...original,mutationRevision:++revision}})),{code:"EDIT_MOVED"});
+assert.equal(revision,4);
+for (const denied of ["getState","releaseExport"]) {
+  let denials=0;
+  await assert.rejects(releaseHandle({request:async method=>{
+    if (method===denied) { denials++; throw new DraftError("PERMISSION_DENIED"); }
+    assert.equal(method,"getState");
+    return {binding:original};
+  }},original,"ticket"),{code:"PERMISSION_DENIED"});
+  assert.equal(denials,1);
+}
+console.log("PASS export checks document identity, revision, bounded reads and genuine denial");
+
+// The authority checked the old binding, but the editor answered with a
+// concurrent edit. A draft may use the new revision only after another read.
+for (const phase of ["exportDocument","releaseExport"]) {
+  let current=original, authority, ticket, armed=false;
+  const writes=[];
+  const client={
+    subscribe:()=>()=>{},
+    request:async(method,body,options)=>{
+      if(method==="getCapabilities")return {methods:["getState","exportDocument","releaseExport"],formats:{export:["hwpx"]}};
+      if(method==="getState"){
+        authority=current;
+        if(armed && (ticket ? "releaseExport" : "exportDocument")===phase){
+          current=newer;
+          armed=false;
+        }
+        return {binding:current,dirty:true};
+      }
+      assert.deepEqual(options.binding,authority);
+      if(method==="exportDocument"){
+        assert.equal(ticket,undefined);
+        ticket="x"+current.mutationRevision;
+        return {binding:current,exportRevision:current.mutationRevision,exportId:ticket,format:"hwpx",bytes:new ArrayBuffer(1),byteLength:1,sha256:"h"};
+      }
+      assert.equal(method,"releaseExport");
+      assert.equal(body.exportId,ticket);
+      ticket=undefined;
+      return {};
+    }
+  };
+  const writer=await watchWorkingCopy(client,{slot:"slot",version:"A",binding:original,put:async draft=>{
+    writes.push(draft.binding);
+    return {version:"B",writeId:draft.writeId,sha256:draft.sha256};
+  }});
+  try {
+    armed=true;
+    if(phase==="releaseExport")await assert.rejects(writer.flush(),{code:"EDIT_MOVED"});
+    assert.equal((await writer.flush()).version,"B");
+    assert.deepEqual(writes,[newer]);
+    assert.equal(ticket,undefined);
+    assert.equal(writer.stopped,undefined);
+    console.log("PASS writer recovers from concurrent edit before",phase);
+  }finally{await writer.stop();}
+}
+
 for (const change of ["typing","same","other-copy","other-base","conflict","unknown"]) {
   const binding = { documentInstanceId:"doc1",documentId:"doc",workingCopyId:"copy",hostVersion:"v1",mutationRevision:2 };
   let current = binding;

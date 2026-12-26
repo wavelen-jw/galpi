@@ -1,4 +1,4 @@
-"""Run with the pinned Onedit 2.1.0 kit and a Galpi development build, in temporary local storage."""
+"""Run with the pinned Onedit 2.1 kit and a Galpi development build, in temporary local storage."""
 
 import os
 import tarfile
@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
 from tests.core.test_app import Recorder
+from scripts.stage_onedit import DEV_LINKS
 from galpi.backend import api
 from galpi.backend.preview import ConversationArchive, new_access_codes
 from galpi.backend.runtime import Luna
@@ -25,9 +26,8 @@ from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
-KIT_VERSION = "2.1.0"
-LINK_2100 = "1d1390aa91fb50f7819227f6e0cd491b5765ac6ead85cebf60dafd406f8db5a0"
-assert json.loads((OUT / "dist/onedit.json").read_bytes())["version"] == KIT_VERSION
+KIT_VERSION = json.loads((OUT / "dist/onedit.json").read_bytes())["version"]
+assert KIT_VERSION in ("2.1.0", "2.1.1")
 pin = json.loads((KIT / "PIN.json").read_bytes())
 assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
 if "--open" in sys.argv:
@@ -52,7 +52,7 @@ for env_key in tuple(os.environ):
 @contextmanager
 def init(tmp):
     path = KIT / "onedit-link-workspace.tar.gz"
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == LINK_2100
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == DEV_LINKS[KIT_VERSION]
     kit = tmp / "server"
     # Pinned test archive with explicit data-only extraction filter.
     # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal

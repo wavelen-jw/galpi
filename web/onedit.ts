@@ -23,7 +23,7 @@ import type {
   TargetEntry,
   TargetWindow,
 } from "onedit-ai-host-sdk";
-import { DraftError, errorCode, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
+import { DraftError, errorCode, exportState, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
@@ -1557,11 +1557,29 @@ export class Editor {
         : "다시 실행했습니다."
       : "변경 사항이 없습니다.";
   }
-  async export(): Promise<Export> {
+  async export(purpose: "snapshot" | "download" = "snapshot"): Promise<Export> {
+    const previous=this.state?.binding;
+    if (!previous) throw Error("STALE_DOCUMENT");
     if (this.unusedExport) await this.releaseExport(this.unusedExport);
-    const { binding, composition } = await this.sync();
-    if(composition)throw Error("COMPOSITION_IN_PROGRESS");
-    const result = await this.client.request("exportDocument", { format: "hwpx" }, { binding });
+    const prepare = async (from:Binding) => {
+      const state=await exportState(from,()=>this.sync());
+      if(state.composition)throw Error("COMPOSITION_IN_PROGRESS");
+      return state.binding;
+    };
+    const request = (binding:Binding) => this.client.request("exportDocument", {format:"hwpx"}, {binding});
+    let binding=await prepare(previous);
+    let result:Export;
+    try {
+      result=await request(binding);
+    } catch (error) {
+      // No bytes were returned. Only a download can follow a newer local edit
+      // once. A save or approval must stay pinned to the original snapshot.
+      if (purpose!=="download" || errorCode(error)!=="STALE_DOCUMENT") throw error;
+      const next=await prepare(binding);
+      if (next.mutationRevision<=binding.mutationRevision) throw error;
+      binding=next;
+      result=await request(binding);
+    }
     requireSame(binding, result.binding);
     if (
       result.exportRevision !== binding.mutationRevision ||
@@ -1573,10 +1591,17 @@ export class Editor {
     }
     return result;
   }
-  async releaseExport({ exportId, binding: old, sha256, exportRevision }: ExportRef) {
+  async releaseExport({ exportId, binding: old, sha256, exportRevision }: ExportRef, delivered=false) {
     // Preserve the ticket only, never the file bytes. Retry BUSY on the next export.
     this.unusedExport = { exportId, binding: old, sha256, exportRevision };
-    await releaseHandle(this.client,old,exportId);
+    try {
+      await releaseHandle(this.client,old,exportId);
+    } catch (error) {
+      // Continued typing can outlast the cleanup window. Keep this ticket for
+      // the next export; a genuine denial must always reach the user.
+      if (delivered && errorCode(error)==="EDIT_MOVED") return;
+      throw error;
+    }
     this.unusedExport = undefined;
   }
   async save(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {

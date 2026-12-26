@@ -14,8 +14,8 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 // Only the paired explicit-close kit may advertise live editing. A personal
 // build still uses the same import alias but emits no live admission stamps.
 if (process.env.GALPI_ONEDIT_PEER_RUNTIME || process.env.GALPI_LINK_SDK)
-  throw Error("Use the paired Onedit 2.1.0 kit for collaboration");
-const paired = JSON.parse(stamp).version === "2.1.0";
+  throw Error("Use the paired Onedit 2.1 kit for collaboration");
+const paired = ["2.1.0", "2.1.1"].includes(JSON.parse(stamp).version);
 const liveDir = paired ? join(kit, "sdk") : undefined;
 const liveManifest = liveDir && join(liveDir, "SDK-DIST-SHA256.json");
 if (liveManifest) {

@@ -441,6 +441,7 @@ def run(root, browser):
     faults = set()
     held_sidebar = []
     held_preload = []
+    held_download = []
     sends = []
     increments = []
     visits = []
@@ -488,6 +489,16 @@ def run(root, browser):
             if "set-cookie" in response:
                 response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
             body = res.content
+            if u.path == "/api/onedit-ai/authorize" and req.method == "POST":
+                method = req.post_data_json.get("method")
+                if "watch_export" in faults and method == "exportDocument":
+                    faults.remove("watch_export")
+                    faults.add("delay_export_cleanup")
+                elif "delay_export_cleanup" in faults and method == "getState":
+                    # Hold the real decision after the server saw the old revision.
+                    faults.remove("delay_export_cleanup")
+                    held_download.append(lambda: route.fulfill(status=res.status_code, headers=response, body=body))
+                    return
             if "/chats/" in u.path and u.query.startswith("after="):
                 increments.append(res.json())
             if u.path.endswith("/send"):
@@ -648,6 +659,30 @@ def run(root, browser):
         expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
         assert "Galpi" in "".join(blank.locator("text").all_text_contents())
         expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+        faults.add("watch_export")
+        with p.expect_download() as earlier:
+            btn(p,"한글 파일 받기").click()
+        for _ in range(100):
+            if held_download:
+                break
+            p.wait_for_timeout(20)
+        assert held_download
+        blank.click(position={"x":140,"y":130},force=True)
+        p.keyboard.press("Home")
+        p.keyboard.type("RaceMarker ")
+        held_download.pop()()
+        expect(btn(p,"한글 파일 받기")).to_be_enabled()
+        expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+        expect(p.locator(".editor-status")).not_to_contain_text("권한")
+        with p.expect_download() as later:
+            btn(p,"한글 파일 받기").click()
+        for download, changed in ((earlier, False), (later, True)):
+            with ZipFile(download.value.path()) as z:
+                assert z.testzip() is None
+                section = z.read("Contents/section0.xml")
+                assert b"Galpi" in section and (b"RaceMarker" in section) == changed
+        expect(btn(p,"한글 파일 받기")).to_be_enabled()
+        print("PASS typing during download cleanup preserves both snapshots and draft saving",flush=True)
         combo = p.get_by_role("combobox", name="대화 모델")
         combo.select_option("luna")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)

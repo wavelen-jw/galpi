@@ -20,9 +20,12 @@ from .web_access import identify, session_owner
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
 APP_2100 = "6804d4564a9ac9dff2944f5a69145b7e20b8eb68c1d7e460d255452d8287a5b2"
+APP_2101 = "e9bcced6977fdfbc7027f78cfc77ba9540c65a3e533ba991572dc4364be2174b"
 KITS = {
+    (APP_2101, "4daff63ae18f78d230179dfbacd182b2a65dcdf548e38b2185a46b04bddb8a5b"):
+        ("9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa", 3, "2.1.1"),
     (APP_2100, "2d77d685bb9a94581facb54df176a4965b19bdfaaec7a0483721071ddb9420ae"):
-        ("9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa", 3),
+        ("9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa", 3, "2.1.0"),
 }
 ROUTE = re.compile(r"/r/([0-9a-f]{36})/shared/(redeem|preview|apply|operation)")
 SCHEMA = """
@@ -144,7 +147,7 @@ class Panel(Link):
         app = state["pin"]["app"]
         if Path("dist/onedit-live.app").read_text().strip() != app:
             raise ValueError("link_panel_app_mismatch")
-        if json.loads(Path("dist/onedit.json").read_bytes()).get("version") != "2.1.0":
+        if json.loads(Path("dist/onedit.json").read_bytes()).get("version") != pin[2]:
             raise ValueError("link_personal_editor_mismatch")
         self.phase = pin[1]
         super().__init__(site, state["port"], state["token"])
