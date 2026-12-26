@@ -12,19 +12,15 @@ _PRESERVE = "Preserve agreed scope, corrections and exclusions through shortenin
 
 EDIT_GUIDANCE = f"{EDIT_PURPOSE} {_PRESERVE}"
 
-# The example shows how the same aim changes different decisions. Keep the
-# shared edit rules out of compaction and the routes using the shorter guide.
+# Keep the decision criterion close to the evidence. The user chooses the output.
 REDESIGN_GUIDANCE = (
-    "부분 편집은 그 자리에 들어갈 원고만 쓴다. 별도 요청이 없으면 원문의 작성 주체와 각 항목을 일대일로 맞추고, "
-    "제목과 본문을 원래 분량 안에서 교체한다. 전체 개요, 유형 목록, 작성 지침이나 해설은 넣지 않는다. "
-    "윤문·축약은 수단과 역할을 지킨다. 방향 전환은 소재마다 사업의 이름과 목적만 남기고 수단을 처음부터 다시 설계한다. "
-    "사용자가 정한 조건과 결정된 권한은 항상 우선한다. "
-    "먼저 상위 취지가 실제로 실현된 모습을 떠올려 각 사업의 핵심 산출물이 누구의 손에서 어떻게 달라질지 쓴다. "
-    "참여가 목적이라면 이미 만든 것의 평가를 부탁하는 데서 벗어나 참여자가 처음부터 결과물을 만들게 한다. "
-    "협업에서는 필요한 쪽이 해결할 문제를 제시하고 역량을 가진 쪽이 자신만의 해법을 만들어 현장에서 함께 검증하도록 한다. "
-    "가령 접근성 개선에 이용자는 동선을 직접 바꿔 보고, 제작자는 작동하는 보조 기기를 선보여 사용 결과로 도입 여부를 가리는 식이다. "
-    "예시 내용은 옮기지 말고 각 사업에 고유한 선택과 결과로 구체화한다."
-    f" {_PRESERVE}"
+    "부분 편집은 요청한 자리에 들어갈 원고만 쓴다. 윤문·축약은 수단과 역할을 지킨다. "
+    "방향을 바꿀 때는 확정 조건을 지키면서 상위 목적이 소재별 실행 방식과 결과에 드러나게 한다. "
+    "자료의 표현을 줄여도 의미는 그대로 둔다. 특히 어떤 대상에 어디까지 해당하는지, 무엇이 아직 미정인지, "
+    "근거가 얼마나 확실한지 지킨다. 조건이 붙은 말에서 조건을 떼지 않는다. "
+    "기획에서는 이 자료로 무엇을 결정해야 하는가? 목적과 현장의 제약에 비춰 실제로 가능한 방법을 제안하고 "
+    "그 선택이 나은 이유를 구체화한다. 판단에 필요한 정보가 부족하면 사실을 지어내지 말고 선택 기준을 제시한다. "
+    f"{_PRESERVE}"
 )
 
 # Keep the direction change conditional. Wording-only edits must preserve
