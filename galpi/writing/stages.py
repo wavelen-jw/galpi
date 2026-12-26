@@ -158,11 +158,11 @@ class Plan:
         if info.get("onePage") and self.key in ("policy-report", "public-report"):
             instructions += (
                 "\n원래 용도를 지키며 한/글 한 쪽으로 편집한다. 한 쪽의 제목·여백·문단 간격을 감안한다. "
-                "사용자가 다른 형식을 지정하지 않았다면 문서 제목 아래 핵심 판단부터 쓰고 "
+                "사용자가 다른 형식을 지정하지 않았다면 ## 문서 제목 아래 바로 ○ **(소제목)** 내용(괄호 유지)으로 시작하고 "
                 "장 제목과 도입·맺음말을 생략한다. "
-                "표가 들어가면 비교 수치와 차이는 짧은 셀에만 쓰고 표 밖의 지면은 본문 약 8줄로 잡는다. "
-                "두 줄을 넘기는 부연은 덜고, "
-                "판단에 꼭 필요한 조건은 별도의 짧은 하위 항목으로 분리한다. 같은 불릿이 네 개 이상 이어지지 않게 묶는다.")
+                "표가 들어가면 비교 수치와 차이는 짧은 셀에만 쓰고 표 밖의 지면은 하위 항목까지 합쳐 본문 약 8줄로 잡는다. "
+                "불릿마다 하나의 요점만 약 50자로 압축한다. 두 줄을 넘기는 부연은 덜고, "
+                "판단에 꼭 필요한 조건은 별도의 짧은 하위 항목으로 분리한다. 같은 기호는 연속 세 개까지로 하고, 불릿을 합쳐 긴 문단을 만들지 않는다.")
         info.update(method=self.key, referenceMode="links" if cite else "text",
                     sourceChars=len(dump(data)) if data else 0, instructionsSha256=digest(instructions.encode()))
         return prior + [dict(role="user", content=parts), dict(role="assistant", content=draft),

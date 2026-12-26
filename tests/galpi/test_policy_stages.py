@@ -429,6 +429,7 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     guide = final[-1]["content"]
     assert "두 줄 이내" in guide and "때만 세 줄까지" in guide and "네 줄 이상 금지" in guide
     assert ("표 밖의 지면" in guide) == single
+    assert ("하위 항목까지 합쳐" in guide) == single
     assert guide.count(writing.REPORT_SHAPE) == 1
     assert "연속 최대 3개" not in str(author)
     if mode == "public":
