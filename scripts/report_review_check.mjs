@@ -15,9 +15,10 @@ const result=await build({
 const {Editor,Review,publicReport}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"));
 const planning=[{operation:"policy_format",result:"completed"}];
 async function preview(body,{receipts=planning,question="",lineCount=1,overflow=false,direct=true,
-    fitCap=false,pageFit,pageCount=1,problem,fitError,requests=[],ordinary=false,alignmentError,copies=[]}={}) {
+    fitCap=false,pageFit,pageCount=1,problem,fitError,requests=[],ordinary=false,alignmentError,copies=[],summary=false}={}) {
   const turn={id:"t",answer:"## 계획\n\n"+body,question,receipts};
   const report=publicReport(turn);
+  if (summary) report.onePage="summary";
   const e=new Editor({},"c",{},()=>{});
   e.sync=async()=>({binding:{},dirty:false});
   e.call=async()=>({});
@@ -30,7 +31,8 @@ async function preview(body,{receipts=planning,question="",lineCount=1,overflow=
     if (fitError && fitPage) throw Object.assign(new Error(fitError),{code:fitError});
     const blocks=spec ? spec.blocks.map(b=>({kind:"paragraph",text:b.text})) :
       markdown.split("\n").filter(Boolean).map(line=>({kind:"paragraph",text:line.replaceAll("**","")}));
-    return {blocks,layout:{overflow,pageCount,pageFit,blockLines:blocks.map((_,index)=>({index,lineCount,firstPage:1}))}};
+    return {blocks,layout:{overflow,pageCount,pageFit,blockLines:blocks.map((_,index)=>({
+      index,lineCount:Array.isArray(lineCount) ? lineCount[index] : lineCount,firstPage:1}))}};
   }};
   let opened=false;
   e.commit=async()=>{opened=true};
@@ -41,6 +43,10 @@ async function preview(body,{receipts=planning,question="",lineCount=1,overflow=
   assert.equal(e.creationProblem(e.review),problem ?? (overflow ? "report_fit" : undefined));
   const html=renderToStaticMarkup(createElement(Review,{d:{turn:()=>turn},e}));
   assert.equal(/class="primary" disabled/.test(html),overflow || !!problem);
+  if (!overflow && !problem) {
+    await e.approve();
+    assert.equal(opened,true);
+  }
   return html;
 }
 const ambiguous="□ **현장 점검** 담당자가 확인\n\n○ **대상** 대상지 조사";
@@ -81,6 +87,20 @@ assert.deepEqual(rejected,["uniform-line-spacing","original"]);
 await assert.rejects(preview(text,{...target,fitError:"TIMEOUT"}),/TIMEOUT/);
 const aligned=text+"\n\n| 구분 | 시간 | 비교 |\n|---|---:|:---:|\n| A | 4 × 3 = **12** | 12:30 예정 |";
 const allowed={...target,pageFit:{...fitted,status:"unchanged",adjusted:false,originalPages:1,resultPercent:160}};
+// Measure the prepared copy. The same short test text may occupy 2, 3 or 4
+// lines. A one-page fit does not make a 4-line bullet eligible for direct open.
+for (const n of [2,3]) assert.equal(await preview(text,{...allowed,lineCount:n}),"direct");
+assert.match(await preview(text,{...allowed,direct:false,lineCount:3}),/3줄 예외 1개/);
+assert.equal(await preview(text,{...allowed,summary:true,lineCount:4}),"direct");
+const mixedLines=[text,"○ **(검토)** 접수","○ **(운영)** 시범"].join("\n\n");
+const longPreview=await preview(mixedLines,{...allowed,lineCount:[1,3,4,6]});
+assert.match(longPreview,/이미 한 쪽입니다/);
+assert.match(longPreview,/4줄 이상 2개 · 첫 항목 1쪽 4줄/);
+assert.match(longPreview,/3줄 예외 · 편집/);
+assert.match(longPreview,/6줄 · 편집/);
+assert.match(longPreview,/줄 수를 다시 확인/);
+assert.match(await preview(text,{lineCount:4,receipts:[{presentation:"public-report-v1"}]}),/4줄 이상 1개/);
+assert.equal(await preview(text,{lineCount:4,ordinary:true}),"direct");
 const copies=[], attempts=[];
 assert.equal(await preview(aligned,{...allowed,copies}),"direct");
 assert.equal(copies.length,1);

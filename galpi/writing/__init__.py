@@ -55,9 +55,9 @@ def catalog():
                 style = PROFILES[key]
                 label, principles = STYLES[style]
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=7 if style == "public-report" else 5)
+                            methodSha256=expected, version=8 if style == "public-report" else 5)
                 if key == "policy-report":
-                    item.update(version=16, principles=POLICY_LAYOUT)
+                    item.update(version=17, principles=POLICY_LAYOUT)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:

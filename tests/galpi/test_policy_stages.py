@@ -408,3 +408,24 @@ def test_format_only_instructions_leave_comparison_criteria_in_content():
         text = content_question(f"과장님께 두 방식의 비용·처리량을 비교표 {count}로 정리해 줘.")
         assert "비교" in text and "비용·처리량" in text and "과장님" in text
         assert count not in text and "표" not in text
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("single", [False, True])
+def test_layout_budget_is_scoped_to_the_report_finisher(luna, automatic, single):
+    question = "두 운영 방식의 비용과 근거를 비교해 기획보고서 작성"
+    if single:
+        question += ". A4 한 쪽, 표 한 개."
+    options = {"onedit": selected()}
+    luna.model.replies = ["운영 방식 검토 초안", "## 운영안\n\n○ **(결정)** 운영방식 결정"]
+    if automatic:
+        options = {"writing_mode": "auto"}
+        luna.model.replies.insert(0, action("writing_method", "r", method="policy-report", scope="document"))
+    send(luna, luna.chat, question, **options)
+    author, final = luna.model.inputs[-2:]
+    assert "비용과 근거" in str(author)
+    assert "두 줄 이내" not in str(author) and "네 줄 이상 금지" not in str(author)
+    guide = final[-1]["content"]
+    assert "두 줄 이내" in guide and "때만 세 줄까지" in guide and "네 줄 이상 금지" in guide
+    assert ("표 밖의 지면" in guide) == single
+    assert len(luna.model.inputs) == 2 + automatic and question == last(luna)["question"]

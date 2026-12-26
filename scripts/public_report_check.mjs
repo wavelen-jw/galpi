@@ -169,17 +169,29 @@ assert.equal(fit(metrics).overTarget.length,0);
 assert.equal(fit(metrics).bullets.length,1);
 assert.equal(fit(metrics.slice().reverse()).valid,false);
 assert.equal(fit(undefined).valid,false);
-for(const n of [3,4]){
+for(const n of [3,4,6]){
   metrics[1].lineCount=n;
   const review=fit(metrics);
   assert.equal(review.valid,true);
   assert.deepEqual(review.overTarget.map(b=>b.count),[n]);
+  assert.deepEqual(review.overLimit.map(b=>b.count),n>3 ? [n] : []);
+  assert.equal(review.threeLines,n===3 ? 1 : 0);
 }
 for(const n of [0,null,1.9,NaN]){
   metrics[1].lineCount=n;
   assert.equal(fit(metrics).valid,false);
   assert.deepEqual(fit(metrics).overTarget,[]);
+  assert.deepEqual(fit(metrics).overLimit,[]);
 }
+const rendered=reportFit({
+  blocks:["제목","○ (결정) 안건","○ (권고) 기본안",null,"○ (운영) 시범","  - 예외","  ※ 확인"]
+    .map(text=>text===null ? {kind:"table",rows:[["기한","2주"]]} : {kind:"paragraph",text}),
+  layout:{pageCount:1,overflow:false,blockLines:[1,2,4,null,6,3,3].map((lineCount,index)=>
+    ({index,lineCount,firstPage:lineCount===null ? null : 1}))}
+});
+assert.equal(rendered.valid,true);
+assert.deepEqual(rendered.overLimit.map(b=>[b.page,b.index,b.count]),[[1,2,4],[1,4,6]]);
+assert.equal(rendered.threeLines,2);
 const runs=(seq,planning=false)=>reportFit({
   blocks:Array.from(seq,(mark,i)=>mark==="|" ? {kind:"table",rows:[["표"]]} : {kind:"paragraph",text:mark+" 항목"+i}),
   layout:{blockLines:Array.from(seq,(_,index)=>({index,lineCount:1,firstPage:1}))}

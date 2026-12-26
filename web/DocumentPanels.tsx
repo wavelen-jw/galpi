@@ -168,7 +168,8 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   const fit = report && r.kind==="create" ? reportFit(r.prepared,report.markdown,report.planning) : null;
   const mixed = fit?.issues.filter(i=>i.kind==="mixed").length ?? 0;
   const labels = (fit?.issues.length ?? 0) - mixed;
-  const focus = fit?.issues[0]?.text ?? fit?.bullets.find(b=>b.index===fit.runs[0]?.index)?.text ?? fit?.overTarget[0]?.text;
+  const firstLong = fit?.overLimit[0];
+  const focus = firstLong?.text ?? fit?.issues[0]?.text ?? fit?.bullets.find(b=>b.index===fit.runs[0]?.index)?.text ?? fit?.overTarget[0]?.text;
   const weekly=weeklyParts(source);
   const excerpts=weeklyProof(source)?.initialExcerpts;
   const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage && !r.fitUnavailable) : null;
@@ -212,11 +213,15 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             {press && <p className={blocked ? "doc-warning" : "doc-notes"}>{blocked ? "조판 범위를 확인할 수 없습니다. 수정한 뒤 다시 미리 보세요." :
               (press.simpleTables?"세로 병합 없이 일반 표로 작성합니다. ":"")+"보도자료의 표 배치를 사용합니다. 글꼴과 셀 너비는 온편집 기본값이며 기관 로고는 복사하지 않습니다."}</p>}
             {report && fit && <>
-              <div className={"report-fit"+(!fit.valid || r.prepared.layout.overflow!==false ? " attention":"")} role="status">
+              <div className={"report-fit"+(!fit.valid || firstLong || r.prepared.layout.overflow!==false ? " attention":"")} role="status">
                 <strong>{fit.missing ? "원문과 문단 기호가 다릅니다" : !fit.valid || r.prepared.layout.overflow == null ? "조판을 확인할 수 없습니다" : r.prepared.layout.overflow ? "본문이 영역을 벗어납니다" :
-                  fit.overTarget.length ? `세 줄 이상인 항목 ${fit.overTarget.length}개 · 그대로 열 수 있습니다` : fit.bullets.length ? `불릿 ${fit.bullets.length}개 모두 두 줄 이내` : "확인할 불릿이 없습니다"}</strong>
-                <span>항목당 두 줄 권장 · 표 제외</span>
+                  firstLong ? `4줄 이상 ${fit.overLimit.length}개 · 첫 항목 ${firstLong.page ? firstLong.page+"쪽 " : ""}${firstLong.count}줄` :
+                  fit.threeLines ? `3줄 예외 ${fit.threeLines}개` : fit.bullets.length ? `불릿 ${fit.bullets.length}개 모두 두 줄 이내` : "확인할 불릿이 없습니다"}</strong>
+                <span>항목당 두 줄 · 불가피한 경우만 세 줄 · 표 제외</span>
               </div>
+              {firstLong && fit.valid && !blocked && <p className="doc-warning" role="status">
+                ‘본문 수정’에서 긴 항목을 줄이거나 세부 설명을 나눈 뒤 줄 수를 다시 확인하세요. 승인하면 현재 원고 그대로 열립니다.
+              </p>}
               {(!fit.valid || r.prepared.layout.overflow!==false) && <p className="doc-warning">{fit.missing ? "대제목·목록 기호와 번호를 확인하고 다시 미리 보세요." :
                 "본문과 표의 배치를 확인하고 다시 미리 보세요."}</p>}
               {fit.issues.length>0 && <p className="doc-warning" role="status">
@@ -240,7 +245,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
                       report && /^\s*□/.test(b.text) ? "report-task" : undefined}>
                     {b.text}
                     {report && fit?.overTarget.filter(x=>x.index===i).map(x=><button className="report-count" key={i} disabled={e.working}
-                      onClick={()=>void d.work(()=>e.editReport(report,x.text))}>{x.page?`${x.page}쪽 · `:""}{x.count}줄 · 편집</button>)}
+                      onClick={()=>void d.work(()=>e.editReport(report,x.text))}>{x.page?`${x.page}쪽 · `:""}{x.count}줄{x.count===3 ? " 예외" : ""} · 편집</button>)}
                   </p>
                 ) : "rows" in b ? (
                   <div className="table-view" key={i}>
@@ -341,6 +346,7 @@ function ReportNotes({report}:{report:Report}) {
 function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Control;e:Editor;close:()=>void}) {
   const [text,change]=useState(report.markdown);
   const issue=reportProblem(text);
+  const recheck=!!focus && report.onePage!=="summary";
   // Restore only the unedited projection of this exact turn. Never overwrite
   // the user's changes, including edits made before reopening the preview.
   const withSources=useMemo(()=>{
@@ -364,7 +370,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
   },[focus]);
   return <Modal title="공공보고서 본문 수정" close={close} variant="doc-review">
     <div className="panel-body">
-      <p className="report-help">첫 줄은 ## 제목, 본문은 □·○·-·※ 순으로 필요한 단계만 씁니다. 항목 끝은 ‘지원 예정’, ‘검토 중’처럼 실제 상태를 살린 명사형으로 씁니다. 채팅 원문은 그대로 유지됩니다.</p>
+      <p className="report-help">첫 줄은 ## 제목, 본문은 □·○·-·※ 순으로 필요한 단계만 씁니다. 항목은 소제목을 포함해 두 줄, 불가피할 때만 세 줄까지 씁니다. 항목 끝은 ‘지원 예정’, ‘검토 중’처럼 실제 상태를 살린 명사형으로 씁니다. 채팅 원문은 그대로 유지됩니다.</p>
       {withSources && <button className="report-action" disabled={e.working || text!==report.markdown}
         onClick={()=>change(withSources.markdown)}>원문 근거 번호 포함</button>}
       <textarea ref={editor} className="report-editor" aria-label="제출용 GFM 본문" value={text}
@@ -375,7 +381,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
     <div className="doc-foot">
       <button className="secondary" disabled={e.working} onClick={close}>취소</button>
       <button className="primary" disabled={e.working || !!issue}
-        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,...(withSources?.markdown===text ? withSources : {}),markdown:text.trim()},openDirect:true}))}>한글 문서 열기</button>
+        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,...(withSources?.markdown===text ? withSources : {}),markdown:text.trim()},openDirect:!recheck}))}>{recheck ? "줄 수 다시 확인" : "한글 문서 열기"}</button>
     </div>
   </Modal>;
 }

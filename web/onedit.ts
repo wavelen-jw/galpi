@@ -1236,9 +1236,10 @@ export class Editor {
     if (page && ((!page.ok && (direct || !page.allowOriginal)) || (direct && page.adjusted))) return "report_one_page";
     const fit=reportFit(item.prepared,item.report.markdown,item.report.planning);
     if (!fit.valid || item.prepared.layout.overflow !== false) return "report_fit";
-    // Planning advice pauses automatic opening only. Explicit approval keeps
-    // the user's grouping and labels exactly as previewed.
-    if (direct && fit.needsReview) return "report_review";
+    // A single page can still contain overlong bullets. Pause only the
+    // automatic opening, leaving explicit approval and weekly rules intact.
+    if (direct && (fit.needsReview || (item.report.onePage!=="summary" && fit.overLimit.length)))
+      return "report_review";
   }
   private async commit(item:Review|undefined) {
     if (!item?.grant || this.operation) throw Error("PREVIEW_EXPIRED");

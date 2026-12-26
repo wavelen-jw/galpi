@@ -1176,7 +1176,7 @@ function DocumentChooser({ d }: { d: Control }) {
         {__ONEDIT_REPORT__ && <button className="doc-line new-report" onClick={()=>d.compose("report")}>
           <Icon name="file" />
           <span><b>공공보고서 작성</b>
-            <small>명사종결형 개조식과 표로 작성합니다. 15pt 본문은 항목당 두 줄을 권장합니다.</small>
+            <small>명사종결형 개조식과 표로 작성합니다. 15pt 본문은 항목당 두 줄, 꼭 필요한 경우에만 세 줄까지 씁니다.</small>
           </span>
         </button>}
         <button className="doc-line writing-open" disabled={!d.canPick} onClick={()=>showSkills(true)}>

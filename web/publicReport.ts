@@ -334,8 +334,11 @@ export function reportFit(draft:Prepared, markdown?:string, planning=false) {
     return [{index, text:b.text.trim(), page:line?.firstPage ?? null,
       count:typeof count==="number" && Number.isSafeInteger(count) && count>0 ? count : null}];
   });
-  // A measured long paragraph is a writing suggestion, never a layout error.
+  // Count rendered lines, including the label. A three-line exception is
+  // distinct from a paragraph that needs the author's attention before opening.
   const overTarget=bullets.filter(b=>b.count!==null && b.count>2);
+  const overLimit=overTarget.filter(b=>b.count!==3);
+  const threeLines=overTarget.length-overLimit.length;
   const marks = (v:string) => v.trim()[0]==="•" ? "-" : v.trim()[0];
   const copy=markdown?.split("\n");
   if (copy) closeTableRows(copy); // A local edit may have omitted the outer pipes.
@@ -365,6 +368,6 @@ export function reportFit(draft:Prepared, markdown?:string, planning=false) {
     if (length > (mark==="※" ? 2 : 3)) runs.push({index:first.index,page:first.page,mark,length,label:Array.from(first.text.slice(1).trim()).slice(0,19).join("")});
   }
   const needsReview=planning && (issues.length>0 || runs.length>0);
-  return {bullets, overTarget, runs, issues, needsReview, missing,
+  return {bullets, overTarget, overLimit, threeLines, runs, issues, needsReview, missing,
     valid:measured && !missing && bullets.every(b=>b.count!==null)};
 }
