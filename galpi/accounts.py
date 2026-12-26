@@ -108,7 +108,8 @@ class Accounts:
                 raise ValueError("email_login_configuration_required")
         # Only the schema is known after successful initialization. Each request
         # still reads the current account and its model permissions.
-        self.models.account_schema = True
+        if self.models is not None:  # Schema generation runs without model bindings.
+            self.models.account_schema = True
 
     def session(self, token, device, binding=""):
         return _session(token, device, binding)
