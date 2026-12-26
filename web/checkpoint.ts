@@ -3,7 +3,7 @@
  * authenticated host slot, document instance, working copy and saved version.
  * The host, not this module, owns the slot, authorization and atomic storage.
  */
-import type { Binding, OneditHostClient, State } from 'onedit-ai-host-sdk';
+import type { Binding, Export, OneditHostClient, State } from 'onedit-ai-host-sdk';
 
 export type Head = string | null; // null means create only if absent
 export type DraftWrite = {
@@ -18,6 +18,7 @@ export type Notice =
 export type WriterOptions = {
   binding: Binding; slot: string; version: Head; emptyAt?: Binding;
   put: (draft: DraftWrite, signal: AbortSignal) => Promise<DraftAck>;
+  compare?: (out: Pick<Export,'binding'|'exportId'|'sha256'>) => Promise<void>;
   notify?: (event: Notice) => void;
   idleMs?: number; maxDelayMs?: number;
 };
@@ -48,15 +49,26 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Acknowledge neither a download nor a draft. Release only our own handle.
  * Manual typing, another save or an IME can intervene during authority checks. */
-async function release(client: OneditHostClient, owner: Binding, exportId: string) {
+export async function releaseHandle(client: OneditHostClient, owner: Binding, exportId: string) {
+  let rejected:Binding|undefined;
   for (const delay of [0, 40, 120]) {
     if (delay) await sleep(delay);
+    let current:Binding|undefined;
     try {
       const {binding} = await client.request('getState', {});
       if (!sameCopy(owner, binding)) return; // adoption revoked the previous handles
+      // An edit can move the authority's binding between getState and release.
+      // Retry only this non-writing release, on a verified newer revision.
+      if (rejected && (binding.hostVersion!==rejected.hostVersion ||
+          binding.mutationRevision<=rejected.mutationRevision)) throw new DraftError('PERMISSION_DENIED');
+      current=binding;
       await client.request('releaseExport', {exportId}, {binding});
       return; // released:false means no longer pending
     } catch (e) {
+      if (current && errorCode(e)==='PERMISSION_DENIED' && !rejected && delay!==120) {
+        rejected=current;
+        continue;
+      }
       if (!temporary(e) || delay === 120) throw e;
     }
   }
@@ -85,7 +97,7 @@ export async function watchWorkingCopy(client: OneditHostClient, options: Writer
   async function drain() {
     if (!pendingRelease) return;
     try {
-      await release(client, owner, pendingRelease);
+      await releaseHandle(client, owner, pendingRelease);
       pendingRelease = undefined;
     } catch (e) {
       if (temporary(e)) throw e;
@@ -159,6 +171,9 @@ export async function watchWorkingCopy(client: OneditHostClient, options: Writer
       if (!sameBinding(binding, out.binding) || out.exportRevision !== binding.mutationRevision ||
           out.bytes.byteLength !== out.byteLength || out.format !== 'hwpx')
         throw new DraftError('EXPORT_MISMATCH');
+      // A display comparison needs this live handle. Do not export again or
+      // release a manual save's ticket. Storage still verifies the full bytes.
+      if (!stopped && options.compare) await options.compare(out);
     } finally {
       // Release before any network write. A transport failure cannot consume
       // one more slot on the next edit. Never use a different save's exportId.

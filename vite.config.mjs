@@ -14,8 +14,9 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 // Only the paired explicit-close kit may advertise live editing. A personal
 // build still uses the same import alias but emits no live admission stamps.
 if (process.env.GALPI_ONEDIT_PEER_RUNTIME || process.env.GALPI_LINK_SDK)
-  throw Error("Use the paired Onedit 2.0.32 kit for collaboration");
-const liveDir = JSON.parse(stamp).version === "2.0.32" ? join(kit, "sdk") : undefined;
+  throw Error("Use the paired Onedit 2.1.0 kit for collaboration");
+const paired = JSON.parse(stamp).version === "2.1.0";
+const liveDir = paired ? join(kit, "sdk") : undefined;
 const liveManifest = liveDir && join(liveDir, "SDK-DIST-SHA256.json");
 if (liveManifest) {
   const contents = JSON.parse(readFileSync(liveManifest, "utf8"));
@@ -36,7 +37,7 @@ const fitPage = prepare.some(x => x.properties?.reportMode?.const === "public-re
 
 export default {
   resolve: { alias: { "onedit-ai-host-sdk": sdk, "onedit-live-sdk": sdk } },
-  define: { __ONEDIT_MEMOS__: ["2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_HOST_OPEN__: ["2.0.9","2.0.10","2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
+  define: { __ONEDIT_210__: paired, __ONEDIT_MEMOS__: paired || ["2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_HOST_OPEN__: paired || ["2.0.9","2.0.10","2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
   plugins: [{
     name: "galpi-onedit-release",
     generateBundle(_options, bundle) {

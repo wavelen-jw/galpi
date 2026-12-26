@@ -1,7 +1,9 @@
 """An Undo may clean only the exact current draft, never a formal version."""
+import pytest
+from fastapi import HTTPException
+
 from galpi.backend.store import digest
 from galpi.onedit import checkpoints
-from galpi.onedit.policy import edition
 from tests.galpi.test_checkpoints import draft, meta, put, transport
 from tests.galpi.test_accounts import browsers
 from tests.galpi.test_website import site
@@ -16,9 +18,32 @@ def test_compare_formal_bytes_before_retiring_a_draft(draft):
     m.update(sha256=digest(raw), byteLength=len(raw))
     saved = bridge.persist(s.owner, m, raw)
     sid = saved["hostVersion"]
-    s.current = dict(s.current, hostVersion=sid)
-    s.active.update(source=sid, base=sid, name=saved["name"], head=None, destination=edition(s.current))
-    s.receipt = None
+    compare = dict(exportId="undo-export", hostVersion=sid, sha256=digest(raw))
+    with c.web.db() as db:
+        s.decide(db,dict(method="acknowledgeSaved",binding=s.current,
+                         receipt=dict(exportId=m["exportId"],binding=s.current,sha256=m["sha256"],
+                                      newVersion=sid,proof=saved["proof"])))
+        def verify(data):
+            s.decide(db,dict(method="getState",binding=s.current,comparison=data))
+        with pytest.raises(HTTPException):
+            verify(compare)
+        s.decide(db,dict(method="exportDocument",binding=s.current))
+        for changed in (dict(hostVersion="other"),dict(sha256="a"*64)):
+            with pytest.raises(HTTPException):
+                verify(compare|changed)
+        verify(compare)
+        assert s.receipt is None
+        s.decide(db,dict(method="releaseExport",binding=s.current,exportId=compare["exportId"]))
+        with pytest.raises(HTTPException):
+            verify(compare)
+    # A manual save may arrive before the Undo comparison runs. The SDK
+    # cannot acknowledge another save to its existing hostVersion.
+    s.observed.add("exportDocument")
+    again=dict(m,binding=s.current,exportId="no-op",namedReceipt=True)
+    assert bridge.persist(s.owner,again,raw)["hostVersion"]==sid
+    with c.web.db() as db:
+        s.decide(db,dict(method="releaseExport",binding=s.current,exportId="no-op"))
+        assert s.receipt is None
     s.released = s.current
     other = transport("<p><run><t>동일 길이</t></run></p>")
     assert len(raw) == len(other)

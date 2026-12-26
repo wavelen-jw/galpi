@@ -35,7 +35,7 @@
 
 ### 편집 중인 문서에서 검토하기
 
-온편집 2.0.32 연동 기준으로 개인 문서와 편집 권한이 있는 공동 문서에서 사용할 수 있습니다.
+온편집 2.1.0 연동 기준으로 개인 문서와 편집 권한이 있는 공동 문서에서 사용할 수 있습니다.
 
 1. 문장이나 셀 안의 글을 선택하고 온편집의 **메모**에서 의견을 추가합니다. 기존 메모는 **수정·삭제**에서 관리합니다. 단순한 중첩 표는 3단까지 메모 편집을 지원합니다.
 2. **메모로 수정**에서 원문과 메모를 확인합니다. 선택한 메모가 대화 입력창 위에 표시됩니다. 요청을 보내면 해당 메모 내용이 대화에 남습니다. 메모 작성자 정보나 다른 메모 목록을 수정 요청에 덧붙이지 않습니다.
@@ -77,7 +77,7 @@
 
 ## 선택형 온편집 연결
 
-갈피의 실시간 공동편집은 온편집 **2.0.32**의 직접 종료 방식만 지원합니다. 공동 서버가 없는 환경에서는 개인 편집과 파일 공유를 계속 사용할 수 있습니다.
+갈피의 실시간 공동편집은 온편집 **2.1.0**의 직접 종료 방식만 지원합니다. 공동 서버가 없는 환경에서는 개인 편집과 파일 공유를 계속 사용할 수 있습니다.
 
 ### 기존 서비스 전환 순서
 
@@ -100,11 +100,11 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 새 공동편집의 수동 종료에는 `explicit-close-v1`을 지원하는 온편집 서버가 필요합니다. 개발 키트의 SDK·런타임·공동 서버를 함께 검증하고 같은 버전으로 실행합니다. 아래 명령은 기존 기본판을 유지하고 별도 폴더에 개발본을 빌드합니다.
 
 ```sh
-KIT=/path/to/open232/kit
-(cd "$KIT" && sha256sum -c SHA256SUMS && sha256sum -c EVIDENCE.sha256) || exit 1
-python3 scripts/stage_onedit.py --dev-232 "$KIT" || exit 1
+KIT=/path/to/open2100/kit
+(cd "$KIT" && sha256sum -c SHA256SUMS) || exit 1
+python3 scripts/stage_onedit.py --dev-2100 "$KIT" || exit 1
 BUILD=$(mktemp -d) || exit 1
-GALPI_ONEDIT_DEV_KIT=2.0.32 node_modules/.bin/vite build --base /work/ --outDir "$BUILD/dist"
+GALPI_ONEDIT_DEV_KIT=2.1.0 node_modules/.bin/vite build --base /work/ --outDir "$BUILD/dist"
 ```
 
 사용자가 창을 닫거나 로그아웃해도 방과 문서는 남습니다. 개별 접속 자격은 유효 시간이 있으며 회원·게스트 권한을 확인해 갱신합니다. 같은 버전으로 재시작할 때는 기존 갈피 데이터와 온편집 작업 저장소를 함께 유지하고 같은 주소와 포트에서 `node start-workspace.mjs --resume work-XXXXXX`를 사용하세요.

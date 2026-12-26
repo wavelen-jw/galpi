@@ -78,6 +78,26 @@ def test_linked_exact_read_then_pin_once(api):
     assert not gate('previewEdits',binding=req['binding'])
 
 
+@pytest.mark.parametrize("kind", ["body", "cell"])
+def test_exact_phrase_authorization_is_opaque_and_bound_to_one_window(api, kind):
+    sid, gate, b = create(api)
+    req = dict(sessionId=sid, binding=b, method="listTargets")
+    page = dict(kind=kind, start=9, count=8)
+    if kind == "cell":
+        page["includeCellInfo"] = True
+    query = dict(page, exactTextOnly=True)
+    for change in (dict(exactText="원문"), dict(exactTextOnly=1), dict(exactTextOnly=False),
+                   dict(count=9), dict(start=0)):
+        assert not post(api, "targets", **req, query=query | change).is_success
+    post(api, "targets", **req, query=query).raise_for_status()
+    for wrong in (page, dict(query, start=1), dict(query, count=7), dict(query, exactText="원문"),
+                  dict(query, exactTextOnly=1)):
+        assert not gate("listTargets", binding=b, targetRequest=wrong)
+    assert gate("listTargets", binding=b, targetRequest=query)
+    assert not gate("listTargets", binding=b, targetRequest=query)
+    assert not gate("previewEdits", binding=b)
+
+
 @pytest.mark.parametrize('calls',[[],[read(2)],[read(True)],[read(count=31)],[read(changed=True)]])
 def test_preview_excerpt_or_another_target_is_not_a_read(api,calls):
     req,gate,ctx=linked(api)

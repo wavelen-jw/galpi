@@ -169,7 +169,23 @@ class Session:
         if method in ('getCapabilities','getCatalog'):
             check(b is None)
         elif method == 'getState':
-            self.sync(b)
+            if 'comparison' in data:
+                # The editor verifies the live handle and its export hash.
+                # Authorize the exact formal revision on the server as well.
+                from . import checkpoints
+                self.same(b)
+                comparison=exact(data['comparison'],'exportId hostVersion sha256')
+                ident(comparison['exportId'])
+                check('save' in self.permissions and 'exportDocument' in self.observed
+                      and self.active and self.active.get('slot') and not self.receipt
+                      and not self.active.get('location') and not self.active.get('template')
+                      and self.source and self.source==self.active.get('base')==b['hostVersion']
+                      ==comparison['hostVersion'])
+                checkpoints.guard(db,self)
+                checkpoints.personal_write(db,self.source)
+                check(record(db,self.owner,self.source)['hash']==sha(comparison['sha256']))
+            else:
+                self.sync(b)
         elif method in ('getOperation','cancelOperation'):
             op=exact(data.get('operation'),'id kind phase')
             check(op['phase']==('read-receipt' if method=='getOperation' else 'cancel-pending')
@@ -217,24 +233,36 @@ class Session:
                 permit['remaining']-=1
             elif method=='releaseExport':
                 export=ident(data.get('exportId'))
-                check(self.active and 'save' in SCOPES and
-                      not (self.receipt and self.receipt['claims']['exportId']==export))
+                check(self.active and 'save' in self.permissions)
+                if self.receipt and self.receipt['claims']['exportId']==export:
+                    # Ctrl+S immediately after Undo can beat the idle comparison.
+                    # Only a byte-identical no-op can release without advancing
+                    # hostVersion. Real saves still require acknowledgeSaved.
+                    claims=self.receipt['claims']
+                    check(claims['newVersion']==b['hostVersion']==self.source and
+                          claims['binding']['documentInstanceId']==b['documentInstanceId'] and
+                          edition(claims['binding'])==edition(b))
+                    if 'slot' in self.active:
+                        self.active['head']=None
+                    self.receipt=None
                 if 'exportDocument' in self.observed:
                     self.released=b
                 self.observed.discard('exportDocument')
             elif method=='acknowledgeSaved':
-                r=exact(data.get('receipt'),'exportId binding sha256 newVersion proof')
+                named=bool(self.receipt and 'fileName' in self.receipt['claims'])
+                r=exact(data.get('receipt'),'exportId binding sha256 newVersion proof'+(' fileName' if named else ''))
                 check(self.receipt and self.receipt['until']>ms() and matches(r['proof'],self.receipt['proof'])
                       and {k:v for k,v in r.items() if k!='proof'}==self.receipt['claims'])
                 row=record(db,self.owner,r['newVersion'])
                 captured=binding(r['binding'])
                 if not self.active:
                     raise HTTPException(403, 'editor_denied')
-                check(row['hash']==r['sha256'] and
+                check(row['hash']==r['sha256'] and (not named or (captured==b and r['fileName']==row['name'])) and
                       captured['documentInstanceId']==b['documentInstanceId'] and
                       edition(captured)==edition(b) and captured['mutationRevision']<=b['mutationRevision'])
                 self.active.update(source=row['id'],name=row['name'],base=row['id'])
                 self.active.pop("template",None)
+                self.active.pop("location",None)
                 self.active.pop("head",None)
                 if 'slot' in self.active:
                     self.active['head']=None
@@ -250,6 +278,8 @@ class Session:
                     raise HTTPException(403, 'editor_denied')
                 check(grant['until']>ms() and grant['method']==method
                       and grant['binding']==b and grant['query']==data.get('targetRequest'))
+                if grant['query'].get('exactTextOnly'):
+                    check(data['targetRequest']['exactTextOnly'] is True)
                 self.targeting=None
                 if grant.get('form'):
                     if self.form is None or FORM_SCOPE not in self.permissions:

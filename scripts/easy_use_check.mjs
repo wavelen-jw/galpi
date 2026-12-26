@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composeHint, editingOriginal, literalChange } from "../web/composeHints.ts";
+import { composeHint, editingOriginal, literalChange, quotedChange } from "../web/composeHints.ts";
 import { reportCopy } from "../web/citations.ts";
 
 test("missing current attachment and local UI questions",()=>{
@@ -21,6 +21,16 @@ test("specific edit requires an explicit pair, with identical units",()=>{
   assert.deepEqual(literalChange("2,750원을 2,970원으로 변경"),{before:"2,750원",after:"2,970원"});
   for (const other of ["12명을 15개로 변경","12명을 15명으로 변경 후 4개를 5개로 변경","36명은 예시. 정원 확대 예정"])
     assert.equal(literalChange(other),undefined);
+});
+test("one exact quoted phrase in the current document, preserving spaces and Unicode",()=>{
+  assert.deepEqual(quotedChange("현재 문서에서 “ 1차  점검 ”을 “3차 점검”으로 바꿔줘. 다른 내용과 서식은 유지해."),
+    {before:" 1차  점검 ",after:"3차 점검"});
+  assert.deepEqual(quotedChange("표에서 ‘점검’만 ‘점검 완료’로 변경"),{before:"점검",after:"점검 완료",kind:"cell"});
+  assert.deepEqual(quotedChange("'가'를 '가'로 수정해 주세요."),{before:"가",after:"가"});
+  for(const q of ["‘원문’을 ‘원문’으로 변경","‘원문’을 ‘제안’으로 변경하지 마","‘원문’을 ‘제안’으로 변경할까요?",
+      "‘다른’을 ‘문구’로 변경하고 ‘원문’을 ‘제안’으로 교체","‘여러\n줄’을 ‘한 줄’로 수정",
+      "지난 보고서에서 ‘가’를 ‘나’로 바꿔줘","‘’를 ‘나’로 수정","‘가’를 ‘ ’로 수정"])
+    assert.equal(quotedChange(q),undefined);
 });
 test("only remove supplied trailing citations and padding, preserve code",()=>{
   const input="첫 줄 [S1] [S2]  \n두 줄 [S1–S2].  \n[S2](link) [S3]\n```\n[S1]  \n```";

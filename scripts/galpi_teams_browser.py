@@ -1,4 +1,4 @@
-"""Run with the pinned Onedit 2.0.32 kit and a Galpi development build, in temporary local storage."""
+"""Run with the pinned Onedit 2.1.0 kit and a Galpi development build, in temporary local storage."""
 
 import os
 import tarfile
@@ -25,8 +25,8 @@ from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
-KIT_VERSION = "2.0.32"
-LINK_232 = "2efeadec73ab400e6e311413fc79bb5cb58afb411882f527edf3922ccf5a109c"
+KIT_VERSION = "2.1.0"
+LINK_2100 = "1d1390aa91fb50f7819227f6e0cd491b5765ac6ead85cebf60dafd406f8db5a0"
 assert json.loads((OUT / "dist/onedit.json").read_bytes())["version"] == KIT_VERSION
 pin = json.loads((KIT / "PIN.json").read_bytes())
 assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
@@ -52,7 +52,7 @@ for env_key in tuple(os.environ):
 @contextmanager
 def init(tmp):
     path = KIT / "onedit-link-workspace.tar.gz"
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == LINK_232
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == LINK_2100
     kit = tmp / "server"
     # Pinned test archive with explicit data-only extraction filter.
     # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal

@@ -54,6 +54,8 @@ DEV_219 = ('92200be75513b79c245299e674a2c3835c00bd859f03101d342f325c9b7a7771', '
 DEV_LINK_219 = '7e92a7b3aef0fd76e48f8d70228a6b3e58c0be195aa3788f61f93fa208c364ad'
 DEV_221 = ('00c99418bd6258c5f3b3b3b81d683ed6dee785f64dd52ebddc7058242f444802', '36a42cc563542b8c0595de11bbae7f657e29f13628dbb3c197366571c24d46bb')
 DEV_LINK_221 = '74f16e77512c28c35af97b277b81f18041f13410c1f4149036a7d7e3da03e95f'
+DEV_2100 = ('5a27df4009ac45543a2a6d8bb689ce5c037c6e94d8f100ec30668d72952c5c6e', 'cab1b7ac6f71590f492ce53ad6cd80821af6a90f528ead9dce5fb1f992eac1a1')
+DEV_LINK_2100 = '1d1390aa91fb50f7819227f6e0cd491b5765ac6ead85cebf60dafd406f8db5a0'
 DEV_232 = ('4c9449c1fb27ac690228af36028a385a5dc1f0c95825808ce32ff2b8496e99b5', '40d490d8c2ff127fa9d4fe6de1e37fb5f41fdae0ee9e9d2344271450f8f95939')
 DEV_LINK_232 = '2efeadec73ab400e6e311413fc79bb5cb58afb411882f527edf3922ccf5a109c'
 DEV_231 = ('b8d4df8cd43ff7c5a76a3b9300e39ecb8a1256888cb06d71d7725f21a8f526f6', '69fdbb0cafc97c0622e6b7b80d372f36527588f55f273c12baad6a0db97f9a13')
@@ -66,9 +68,9 @@ DEV_227 = ('f0a9ac023265b2b291c05535f90f09ffa645e4d3aac9641dbd013a39031cbce2', '
 DEV_LINK_227 = 'ed6139a912231bf0263e22146d6ca11ebd1a6761cb76a069270ba1142f4ae143'
 DEV_226 = ('64b78f79a9719d2f0571bd869be73f955d35834ceed70462c427ac84810a75ff', 'b9b155af5f753593789acca300b419f764cdbe31646f9fa649404a0a2e50bf03')
 DEV_LINK_226 = '70de37ca657d158f4e22917de0b8a17d9ae3f70a996cb525c3621bfaf56bc95b'
-DEV_LINKS = {'2.0.32': DEV_LINK_232, '2.0.31': DEV_LINK_231, '2.0.30': DEV_LINK_230, '2.0.29': DEV_LINK_229, '2.0.27': DEV_LINK_227, '2.0.26': DEV_LINK_226, '2.0.21': DEV_LINK_221, '2.0.19': DEV_LINK_219, '2.0.18': DEV_LINK_218, '2.0.17': DEV_LINK_217, '2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
-DEV_PAIRS = {'2.0.32': DEV_232, '2.0.31': DEV_231, '2.0.30': DEV_230, '2.0.29': DEV_229, '2.0.27': DEV_227, '2.0.26': DEV_226, '2.0.21': DEV_221, '2.0.19': DEV_219, '2.0.18': DEV_218, '2.0.17': DEV_217, '2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
-DEV_SOURCES = {'2.0.32': '4f59d8ab7f9adcc9138d200725db1ae8ab312351', '2.0.31': 'edcfe44bb792dc4ebf9ed39adc7b58680151d9b6', '2.0.30': '0d9ba8fe2a14482d15d57c088912b3331f43e45b', '2.0.29': '081223d5d23c42c513db0e53debb7664764c5dcb', '2.0.27': 'b82dfabfb8cb668877b48a71806c7675a9047a5b', '2.0.26': 'ba9768e9ff201f0c7f2c23d38f10088bbfa1af91',
+DEV_LINKS = {'2.1.0': DEV_LINK_2100, '2.0.32': DEV_LINK_232, '2.0.31': DEV_LINK_231, '2.0.30': DEV_LINK_230, '2.0.29': DEV_LINK_229, '2.0.27': DEV_LINK_227, '2.0.26': DEV_LINK_226, '2.0.21': DEV_LINK_221, '2.0.19': DEV_LINK_219, '2.0.18': DEV_LINK_218, '2.0.17': DEV_LINK_217, '2.0.10': DEV_LINK_210, '2.0.9': DEV_LINK_209, '2.0.4': DEV_LINK_204, '2.0.5': DEV_LINK_205, '2.0.7': DEV_LINK_207}
+DEV_PAIRS = {'2.1.0': DEV_2100, '2.0.32': DEV_232, '2.0.31': DEV_231, '2.0.30': DEV_230, '2.0.29': DEV_229, '2.0.27': DEV_227, '2.0.26': DEV_226, '2.0.21': DEV_221, '2.0.19': DEV_219, '2.0.18': DEV_218, '2.0.17': DEV_217, '2.0.10': DEV_210, '2.0.9': DEV_209, '2.0.4': DEV_204, '2.0.5': DEV_205, '2.0.7': DEV_207}
+DEV_SOURCES = {'2.1.0': 'f75614ba6ae3d0976f56535a1948ce66dbab03b1', '2.0.32': '4f59d8ab7f9adcc9138d200725db1ae8ab312351', '2.0.31': 'edcfe44bb792dc4ebf9ed39adc7b58680151d9b6', '2.0.30': '0d9ba8fe2a14482d15d57c088912b3331f43e45b', '2.0.29': '081223d5d23c42c513db0e53debb7664764c5dcb', '2.0.27': 'b82dfabfb8cb668877b48a71806c7675a9047a5b', '2.0.26': 'ba9768e9ff201f0c7f2c23d38f10088bbfa1af91',
                '2.0.21': '61f1f68991e4ae822e1dfe16f4d9b82daae2ab71',
                '2.0.19': '97f3d551f9bd2c73ad2b90bb91e3a2f3b6fce03c',
                '2.0.18': '3e950e09888ea313a7bb645e7cfcba401de58ec9',
@@ -317,7 +319,7 @@ def stage_dev_204(directory, root=ROOT):
 
 def stage_handoff(directory, version, root=ROOT):
     """Accept only the complete local SDK, runtime and collaboration handoff."""
-    flat = version in ('2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30', '2.0.31', '2.0.32')
+    flat = version in ('2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30', '2.0.31', '2.0.32', '2.1.0')
     assets = directory if flat else directory/'assets'
     names = (f'onedit-ai-host-sdk-{version}.tgz', RUNTIME)
     expected: dict[str, str] = dict(zip(names, DEV_PAIRS[version], strict=True))
@@ -355,7 +357,7 @@ def _stage_dev(root, version, hashes, names, read, pin=None):
             meta = json.loads((Path(td)/'sdk/METADATA.json').read_bytes())['editor']
             require(pin['source']==DEV_SOURCES[version] and meta['source']==pin['app']
                     and all(meta[k]==pin[k] for k in ('app','wasm','ui')), 'development identity mismatch')
-            if version in ('2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30', '2.0.31', '2.0.32'):
+            if version in ('2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30', '2.0.31', '2.0.32', '2.1.0'):
                 manifest = (Path(td)/'runtime/asset-manifest.json').read_bytes()
                 require(sha(manifest) == pin.get('manifest') and
                         len(json.loads(manifest)['files']) == pin.get('assetCount'), 'development manifest mismatch')
@@ -434,6 +436,7 @@ if __name__ == '__main__':
                         or os.getenv('npm_config_offline')=='true')
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
     dev = parser.add_mutually_exclusive_group()
+    dev.add_argument('--dev-2100', type=Path, help='verify the paired Onedit 2.1.0 handoff')
     dev.add_argument('--dev-232', type=Path, help='verify the 2.0.32 isolated handoff')
     dev.add_argument('--dev-231', type=Path, help='verify the 2.0.31 isolated handoff')
     dev.add_argument('--dev-230', type=Path, help='verify the 2.0.30 isolated handoff')
@@ -452,7 +455,9 @@ if __name__ == '__main__':
     dev.add_argument('--dev-201', type=Path, help='stage only the pinned A handoff in an isolated directory')
     args=parser.parse_args()
     try:
-        if args.dev_232:
+        if args.dev_2100:
+            print('Verified paired kit', stage_handoff(args.dev_2100, '2.1.0'))
+        elif args.dev_232:
             print('Verified development kit', stage_handoff(args.dev_232, '2.0.32'))
         elif args.dev_231:
             print('Verified development kit', stage_handoff(args.dev_231, '2.0.31'))

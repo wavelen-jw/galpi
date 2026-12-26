@@ -4,6 +4,7 @@ import {traceId,measureOps,diagnostics} from "./operations";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,memoPayload,memoOptions,selectMemo,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
+import {watchSelection,type SelectionGate} from "./selectionStatus";
 import * as sdk from "onedit-live-sdk";
 import {useHostSave} from "./useHostSave";
 import {useLayoutEffect,useRef,useState} from "react";
@@ -108,6 +109,7 @@ export class SharedEditor {
   error="";
   notice="";
   selectionHint=false;
+  selection?:SelectionGate;
   canEdit=false;
   rich=false;
   memoEnabled=false;
@@ -182,6 +184,7 @@ export class SharedEditor {
   expire(){
     if(this.closing||this.expired)return;
     this.expired=true;
+    this.selection?.close();
     void this.suspend();
     accessChanged();
     this.redraw();
@@ -309,6 +312,7 @@ export class SharedEditor {
       this.advance("동기화 연결 중");
       client.subscribe(event=>{if(event.state)this.update(event.state);});
       this.update(await client.request("getState",{}));
+      if(this.canEdit&&!this.closing&&!this.expired)this.selection=watchSelection(client,caps,this.redraw);
       if(info.previousApply)this.notice=info.previousApply==="committed"?"이전 수정이 반영됐습니다.":"이전 수정의 반영 여부가 불확실합니다. 최신 문서와 이력을 확인해 주세요.";
     });
     if(this.error&&!this.live){
@@ -396,6 +400,7 @@ export class SharedEditor {
   }
   async close(){
     this.closing=true;
+    this.selection?.close();
     await this.endMetrics?.("close").catch(()=>false);
     this.endMetrics=undefined;
     this.client?.close();
@@ -482,6 +487,10 @@ export class SharedEditor {
   async capture(focus:(memo?:boolean,batch?:boolean)=>void,memo?:MemoChoice){
     const client=this.client;
     if(!this.canEdit||!client||!this.ready||this.unknown||this.previousOperation)return;
+    const gate=memo?undefined:this.selection, selection=gate?.status;
+    if(gate?.disabled){
+      this.selectionHint=selection?.askReason==="NO_SELECTION";this.redraw();return;
+    }
     await this.job(async()=>{
       const prior=this.pin?.mode;
       if(this.pin)await this.clear();
@@ -491,20 +500,33 @@ export class SharedEditor {
       if(!this.ready || state.composition)throw Error("입력과 동기화가 끝난 뒤 다시 선택해 주세요.");
       if(state.hasSelection===false){this.selectionHint=true;return;}
       const head=this.live!.head;
-      const snapshot=await client.request("captureSelection",{includeCellInfo:true},{binding:state.binding});
+      if(gate&&(!gate.matches(state)||selection!==gate.status))throw Error(staleMessage);
+      const mode=memo?.batch?"ask":memo?"edit":selection&&!selection.canEdit?"ask":selection&&!selection.canAsk?"edit":prior??"ask";
+      const snapshot=gate ? await gate.capture(mode) :
+        await client.request("captureSelection",{includeCellInfo:true},{binding:state.binding});
       try{
         const read=await client.request("readSelection",{snapshotId:snapshot.snapshotId,context:{before:80,after:80}},{binding:snapshot.binding});
-        if(this.closing || !this.ready || (!this.rich&&head!==this.live?.head) || !read.text)throw Error("공동 문서의 최신 원문을 다시 선택하세요.");
+        if(this.closing || !this.ready || (!this.rich&&head!==this.live?.head) || !read.text || gate&&!gate.matches(snapshot))throw Error("공동 문서의 최신 원문을 다시 선택하세요.");
         if(memo&&(selected!==snapshot.selectionRevision||read.text!==memo.entry.quote||!same(snapshot.binding,memo.binding)||head!==this.live?.head))
           throw Error(staleMessage);
         checkText(read.text,this.rich);
-        this.pin={mode:memo?.batch?"ask":memo?"edit":prior??"ask",memoBatch:memo?.batch,snapshot,read,memo:memo?.entry.text};this.head=head;
+        this.pin={mode,memoBatch:memo?.batch,snapshot,read,memo:memo?.entry.text,selection};this.head=head;
         focus(!!memo,!!memo?.batch);
       }catch(e){
         await client.request("releaseSnapshot",{snapshotId:snapshot.snapshotId},{binding:snapshot.binding}).catch(()=>{});
         throw e;
       }
     });
+  }
+  async changeMode(mode:Pin["mode"]){
+    const pin=this.pin, gate=this.selection;
+    if(!pin||this.invalid||this.busy||this.review||this.unknown||this.previousOperation)return;
+    if(gate&&pin.selection&&pin.mode!==mode){
+      await this.job(()=>gate.switchMode(pin,mode,80,()=>this.pin===pin&&!this.invalid));
+    }else{
+      this.pin={...pin,mode};
+      this.redraw();
+    }
   }
   async context(){
     const state=await this.client!.request("getState",{});
@@ -743,8 +765,8 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {!e.ended&&((e.unknown||e.previousOperation)?<>
           <button onClick={()=>void (e.canFinalize?e.settle(false):e.resolve())} disabled={locked}>결과 확인</button>
           {e.canFinalize&&<button onClick={()=>void e.settle(true)} disabled={locked}>미반영 요청 취소</button>}</>:
-        e.canEdit&&<button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="수정하려면 한 문단이나 한 셀에서 서식이 같은 글을 선택하세요." onPointerDown={ev=>ev.preventDefault()}
-           onClick={()=>void e.capture(focus)} disabled={locked||!e.ready}><Icon name="quote" size={15}/>선택한 글로 대화</button>)}
+        e.canEdit&&<button className="use-selection quote-selection" aria-label="선택한 글로 대화" title={e.selection?.hint||"선택한 글을 질문하거나 수정합니다."} onPointerDown={ev=>ev.preventDefault()}
+           onClick={()=>void e.capture(focus)} disabled={locked||!e.ready||e.selection?.disabled&&e.selection.status?.askReason!=="NO_SELECTION"}><Icon name="quote" size={15}/>선택한 글로 대화</button>)}
         {visible&&!e.ended&&e.memoClient&&!e.pin&&!e.previousOperation&&!e.unknown&&
           (e.batch?<BatchDialog batch={e.batch} disabled={locked||!e.ready} check={i=>void e.reviewMemo(i)}
             finish={()=>{e.batch=undefined;e.refresh();}}/>:<MemoPicker initial={e.reviewMemos&&e.ready} openedOnce={()=>{e.reviewMemos=false;}} client={e.memoClient} disabled={locked||!e.ready} pick={m=>void e.capture(focus,m)}/>)}
@@ -753,6 +775,8 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
           {!e.error && e.versionStatus && <> · <span className="live-version">{e.versionStatus}</span>
             <span className="live-short" aria-hidden="true">v{e.savedVersion}</span></>}
           {e.selectionHint&&<small> · 질문하거나 수정할 글을 먼저 선택한 뒤 ‘선택한 글로 대화’을 누르세요.</small>}
+          {!e.error&&!e.pin&&e.selection?.hint&&e.selection.status?.askReason!=="NO_SELECTION"&&e.ready&&
+            <small> · {e.selection.hint}</small>}
           {!!others&&!e.error&&!e.selectionHint&&!e.leaveBlocked&&<small className="live-peers"> · {others}</small>}
         </EditorStatus>
         {!e.ended&&!e.hostOpen&&openFile&&<button className="icon-btn" title="불러오기" aria-label="불러오기" disabled={locked||!e.ready}

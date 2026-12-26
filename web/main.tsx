@@ -1192,12 +1192,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         id = c.id;
       }
       const only=directChat && retry?.receipts?.some(r=>r.currentOnly);
-      const edit=await work.beforeSend(id ?? "",retry);
+      const edit=await work.beforeSend(id ?? "",retry,text);
       if(only && edit.context && edit.context.mode!=="compose")
         throw Error("이전 답변과 같은 자료로 다시 시도하려면 편집 중인 문서 선택을 해제해 주세요.");
       const requestFiles = edit.context?.mode==="file" && work.current
         ? [...new Set([...files,work.current.id])]
-        : edit.context?.mode==="form" || edit.context?.mode==="working"
+        : edit.context?.mode==="form" || edit.context?.mode==="working" || edit.exactReplacement!==undefined
           ? files.filter(id=>id!==edit.editor?.source) : files;
       const requestWeb = !retry && web, requestCorrection = !retry && correction;
       const pendingNote=noteTask.current;

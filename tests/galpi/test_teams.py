@@ -392,7 +392,7 @@ def panel_host(browsers, site, monkeypatch):
     config.write_text(
         json.dumps(
             dict(
-                pin=dict(app=team_panel.DEV_232),
+                pin=dict(app=team_panel.APP_2100),
                 port=1,
                 token="server-only",
                 listenHost="127.0.0.1",
@@ -407,19 +407,19 @@ def panel_host(browsers, site, monkeypatch):
     monkeypatch.setenv("GALPI_LINK_PRIVATE", str(config))
     monkeypatch.setenv("GALPI_LINK_RUNTIME", ".")
     monkeypatch.setattr(
-        team_panel, "KITS", {(team_panel.DEV_232, digest(manifest.encode())): ("sdk", 3)}
+        team_panel, "KITS", {(team_panel.APP_2100, digest(manifest.encode())): ("sdk", 3)}
     )
     Path("dist/onedit-live.sha256").write_text("sdk")
     stamp = Path("dist/onedit-live.app")
     stamp.write_text("wrong")
     with pytest.raises(ValueError, match="link_panel_app_mismatch"):
         team_link.configured(a.web)
-    stamp.write_text(team_panel.DEV_232)
+    stamp.write_text(team_panel.APP_2100)
     editor = Path("dist/onedit.json")
     editor.write_text(json.dumps({"version": "2.0.31"}))
     with pytest.raises(ValueError, match="link_personal_editor_mismatch"):
         team_link.configured(a.web)
-    editor.write_text(json.dumps({"version": "2.0.32"}))
+    editor.write_text(json.dumps({"version": "2.1.0"}))
     link = team_link.configured(a.web)
     a.web.team_link = a.web.work.state.team_link = (
         a.web.work.state.onedit.team_panel
@@ -849,9 +849,9 @@ def test_closed_workspace_has_no_export_position():
 
 
 def test_panel_extensions_require_kit_and_capability():
-    from galpi.team_panel import DEV_232, KITS, Panel
+    from galpi.team_panel import APP_2100, KITS, Panel
 
-    assert {app for app, _ in KITS} == {DEV_232}
+    assert {app for app, _ in KITS} == {APP_2100}
     panel = Panel.__new__(Panel)
     flags = ["resolve-approval-v1", "refresh-session-v1", "explicit-close-v1"]
     for flag in flags:

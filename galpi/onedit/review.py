@@ -275,8 +275,11 @@ def review(store, db, s, data):
             else:
                 check(digest(answer(store,db,s,d['turn']).encode())==d['hash'])
             subject=ident(preview['candidateId'])
-            parts=[subject,s.current,sha(preview['bytesHash']),d['destination'],
-                   False,expiry,preview['layout'],preview['warnings']]
+            parts=[subject,s.current,sha(preview['bytesHash']),d['destination'],False,expiry]
+            if 'fileName' in preview:
+                check(preview['fileName']==d['name'],'editor_preview_mismatch',409)
+                parts.append(dict(fileName=d['name']))
+            parts.extend((preview['layout'],preview['warnings']))
             # Host 1.0 wire 2 signs the complete list for a merged-grid preview.
             # Never accept an alternative digest or persist the preview text.
             if 'blocks' in preview:
@@ -332,11 +335,16 @@ def allow_target(s,data):
     check(s.active)
     query=data['query']
     if data['method']=='listTargets':
+        fields='kind start count'
+        if isinstance(query,dict) and "exactTextOnly" in query:
+            # The phrase is local to the editor. Authorize one window only.
+            fields+=' exactTextOnly'
+            check(query["exactTextOnly"] is True and {'read','edit','targets-v1'}<=set(s.permissions))
         if isinstance(query,dict) and "includeCellInfo" in query:
-            exact(query,'kind start count includeCellInfo')
+            exact(query,fields+' includeCellInfo')
             check(query["kind"]=="cell" and query["includeCellInfo"] is True)
         else:
-            exact(query,'kind start count')
+            exact(query,fields)
         check(query['kind'] in ('body','cell') and type(query['start']) is int and 1<=query['start']<=100000
               and type(query['count']) is int and 1<=query['count']<=8)
     else:

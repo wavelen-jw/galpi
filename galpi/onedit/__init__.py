@@ -15,7 +15,7 @@ from . import forms, review, templates, checkpoints
 from .context import REPORT_STYLE
 from .. import writing
 from .assets import Config, FrameBoundary, body, payload
-from .policy import Policy, TTL, binding, check, exact, ident, ms, record, sha, validate_access
+from .policy import Policy, TTL, binding, check, edition, exact, ident, ms, record, sha, validate_access
 
 # Only a source-to-chat relationship. Versions, bytes, hashes, ACL and blocks remain in sources.
 LINKS = """
@@ -152,6 +152,11 @@ class Bridge(Policy):
         if name=='renew':
             check(s.connected)
             s.expires=ms()+TTL
+            if 'matching' in d:
+                # A previous Undo match is a display hint, never a save.
+                current=(binding(d['matching'])==s.current and s.source and s.active
+                         and s.active.get('base')==s.source and checkpoints.current(db,s,s.active))
+                return {'expiresAt':s.expires, 'matching':bool(current)}
             return {'expiresAt':s.expires}
         if name=='plan':
             check(not s.receipt,'editor_save_pending',409)
@@ -212,15 +217,25 @@ class Bridge(Policy):
         if name=='save-state':
             # A lost HTTP response must not cause a second insert. Only an existing,
             # verified receipt for exactly the same export can be re-issued.
-            exact(d,'sessionId binding exportId sha256')
+            advanced=d.get('advanced') is True
+            exact(d,'sessionId binding exportId sha256'+(' advanced' if advanced else ''))
             r=s.receipt
             if not r or not s.current:
                 raise HTTPException(409,'editor_save_pending')
-            check(r['claims']==dict(exportId=ident(d['exportId']),binding=binding(d['binding']),
-                  sha256=sha(d['sha256']),newVersion=r['claims']['newVersion']),'editor_save_pending',409)
+            expected=dict(exportId=ident(d['exportId']),binding=binding(d['binding']),
+                          sha256=sha(d['sha256']),newVersion=r['claims']['newVersion'])
             row=record(db,owner,r['claims']['newVersion'])
+            if 'fileName' in r['claims']:
+                expected['fileName']=row['name']
+            check(r['claims']==expected,'editor_save_pending',409)
             check(row['hash']==d['sha256'] and s.current['documentInstanceId']==d['binding']['documentInstanceId'])
-            return self.issue_receipt(s,row,r['claims'])
+            if advanced:
+                # A newer edit cannot accept the older title. Re-issue the
+                # same confirmed export without a title, with a new proof.
+                check(edition(s.current)==edition(d['binding']) and
+                      s.current['mutationRevision']>d['binding']['mutationRevision'],'editor_save_pending',409)
+                expected.pop('fileName',None)
+            return self.issue_receipt(s,row,expected)
         if name=='discard':
             if s.review and d['reviewId']==s.review['handle']:
                 # Only the verified, not yet approved proposal can be discarded.
@@ -238,6 +253,9 @@ class Bridge(Policy):
     def persist(self,owner,d,data):
         from ..shared import Member, latest
         fields='sessionId binding exportId exportRevision sha256 byteLength'
+        named=isinstance(d,dict) and d.get('namedReceipt') is True
+        if named:
+            fields += ' namedReceipt'
         if isinstance(d,dict) and 'fileName' in d:
             fields += ' fileName'
             if 'destination' in d:
@@ -273,7 +291,10 @@ class Bridge(Policy):
                 if name.lower().endswith(('.hwp','.hwpx')):
                     name=name.rsplit('.',1)[0].rstrip()
                 check(bool(name) and name not in ('.','..') and len(name)<=195 and
-                      not any(c in '/\\<>:"|?*' or ord(c)<32 for c in name), 'editor_filename',422)
+                      not any(c in '/\\<>:"|?*' or ord(c)<32 or 127<=ord(c)<=159
+                              or c in '\u061c\u200e\u200f' or '\u202a'<=c<='\u202e'
+                              or '\u2066'<=c<='\u2069' or '\ud800'<=c<='\udfff' for c in name),
+                      'editor_filename',422)
                 name += '.hwpx'
             blocked=bool(s.source and record(db,owner,s.source)['approved']==0)
             # Only an unchanged, current formal edition can acknowledge a no-op export.
@@ -289,7 +310,7 @@ class Bridge(Policy):
                     checkpoints.saved(db,s,doc,s.source,name)
                     s.observed.discard("exportDocument")
                     return self.issue_receipt(s,row,dict(exportId=export,binding=d["binding"],
-                                                       sha256=d["sha256"],newVersion=s.source))
+                                                       sha256=d["sha256"],newVersion=s.source),named=named)
         forked = False
         def reserve(db,sid,status):
             nonlocal forked
@@ -403,11 +424,13 @@ class Bridge(Policy):
             check(row and row['hash']==d['sha256'] and
                   digest((self.store.file_dir/row['hash']).read_bytes())==row['hash'],'editor_save_verify',409)
             claims=dict(exportId=export,binding=d['binding'],sha256=d['sha256'],newVersion=sid)
-            return self.issue_receipt(latest_session,row,claims)
+            return self.issue_receipt(latest_session,row,claims,named=named)
 
     @staticmethod
-    def issue_receipt(s,row,claims):
+    def issue_receipt(s,row,claims,*,named=False):
         proof=secrets.token_urlsafe(32)
+        if named:
+            claims=dict(claims,fileName=row['name'])
         s.receipt=dict(proof=digest(proof.encode()),claims=claims,until=ms()+120000)
         return dict(hostVersion=claims['newVersion'],sha256=row['hash'],proof=proof,
                     name=row['name'],version=row['version'])

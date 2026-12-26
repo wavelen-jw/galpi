@@ -4,11 +4,13 @@ import {EditorHistory} from "./Versions";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
+import {restriction} from "./selectionStatus";
 import {flushSync} from "react-dom";
 import {GuestLink} from "./Coauthor";
 import {bindShare,type TeamLink as SharingTarget} from "./Teams";
 type ShareAction={share?:(link:SharingTarget)=>void};
 import {friendly} from "./editorErrors";
+import {quotedChange} from "./composeHints";
 import {workspaceTitle,WorkspaceOptions, type Space} from "./workspace";
 import {notifyLibraryChanged,useLibraryPages} from "./libraryPages";
 import {useHostSave} from "./useHostSave";
@@ -29,7 +31,7 @@ import type {PanelTarget,ReviewDrafts} from "./Teams";
 declare const __ONEDIT_REPORT__: boolean;
 
 type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice | null;
-type Send = { context?: ModelSelection; pin?: Pin; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
+type Send = { context?: ModelSelection; pin?: Pin; exactReplacement?:string; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
 type WarmEditor = {
   frame?:Editor;
   ready:Promise<Editor>;
@@ -653,9 +655,9 @@ export function useDocuments(o: Options) {
   function capture(ordinal?: number,memo?:MemoChoice) {
     if (!e) return;
     void work(async () => {
-      const selection=await (ordinal===undefined?e.capture(undefined,memo):e.captureEntry(ordinal));
+      const selection=await (ordinal===undefined?e.capture(undefined,memo,requestedMode.current):e.captureEntry(ordinal));
       if(memo)o.suggestMemo(!!memo.batch);
-      if(!memo&&requestedMode.current) selection.mode=requestedMode.current;
+      if(ordinal!==undefined&&requestedMode.current) selection.mode=requestedMode.current;
       requestedMode.current=undefined;
       detached.current=selection.snapshot.binding.documentInstanceId;
       useChat();
@@ -808,7 +810,7 @@ export function useDocuments(o: Options) {
     setOff(false);
     if (writing) setIntent(null);
   }
-  async function beforeSend(id: string, retry?: Turn): Promise<Send> {
+  async function beforeSend(id: string, retry?: Turn, question=""): Promise<Send> {
     if (!available) return {};
     if (shared?.pin) {
       if(retry)throw Error("STALE_DOCUMENT");
@@ -841,6 +843,21 @@ export function useDocuments(o: Options) {
     if (intent === "compose") return { context: { mode: intent }, writingMode };
     if (!e || !e.connected || e.chat !== id || e.operation || needsGrant)
       throw Error(needsGrant ? "editor_file_permission" : "STALE_DOCUMENT");
+    const change = !pin && intent==="working" ? quotedChange(question) : undefined;
+    if (change) {
+      return e.run(async()=>{
+        if (e.copyNeedsOpen) throw Error("STALE_DOCUMENT");
+        const selected=await e.captureExact(normalizedRange,instance.current,change.before,change.kind);
+        try {
+          const context=await e.context(selected,true);
+          setIntent(null);
+          return {context,pin:selected,editor:e,exactReplacement:change.after};
+        } catch(err) {
+          if (e.pin===selected) await e.release();
+          throw err;
+        }
+      });
+    }
     const context = await e.run(async () => {
       if (e.copyNeedsOpen) throw Error("사본의 연결을 확인하지 못했습니다. 변경 내용을 보관하고 업무공간에서 사본을 다시 열어 주세요.");
       if (pin) return e.context(pin);
@@ -917,6 +934,11 @@ export function useDocuments(o: Options) {
     if (!s.pin || s.editor !== e || !e || e.closed) return;
     if (s.pin.mode === "ask") {
       await e.release();
+      return;
+    }
+    if(s.exactReplacement!==undefined && turn.answer!==s.exactReplacement) {
+      if(e.pin===s.pin)await e.release();
+      o.issue("답변과 요청한 변경 문구가 달라 문서를 변경하지 않았습니다. 원문과 수정안을 확인하세요.");
       return;
     }
     reveal();
@@ -996,7 +1018,7 @@ export function useDocuments(o: Options) {
     shorten:()=>{useChat();o.suggestShorter();},
     repeatMode:(mode:"ask"|"edit"|"working")=>{
       requestedMode.current=mode==="working" ? undefined : mode;
-      if(e?.pin && mode!=="working") e.pin={...e.pin,mode};
+      if(e?.pin && !e.pin.selection && mode!=="working") e.pin={...e.pin,mode};
     },
     unpin,
     intent,
@@ -1007,10 +1029,16 @@ export function useDocuments(o: Options) {
     starting,
     changeMode: (mode: Pin["mode"]) => {
       if (shared?.pin && !shared.review && !shared.unknown && !shared.busy) {
-        shared.pin = {...shared.pin, mode};
-        shared.refresh();
-        o.focus();
+        void shared.changeMode(mode).then(o.focus);
       } else if (pin && e) {
+        const gate=e.selection;
+        if(gate&&pin.selection&&mode!==pin.mode){
+          void work(async()=>{
+            await gate.switchMode(pin,mode,120,()=>e.pin===pin&&e.connected&&!e.closed);
+            o.focus();
+          });
+          return;
+        }
         e.pin = { ...pin, mode };
         redraw();
         o.focus();
@@ -1077,6 +1105,14 @@ export function SelectionCard({
       <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>현재 문서에 연결</button>
     </div></div> : null;
   const multiple=(d.shared?.pin??pin)?.memoBatch;
+  const attached=d.shared?.pin??pin;
+  const gate=(d.shared??d.editor)?.selection;
+  const checked=!!attached?.selection;
+  const matched=checked&&gate?.matches(attached!.snapshot);
+  const status=matched?gate?.status:undefined;
+  const noEdit=disabled||d.blocked||checked&&!status?.canEdit;
+  const noAsk=disabled||d.blocked||checked&&!status?.canAsk;
+  const limit=checked&&!matched?"선택을 바꾸려면 문서에서 글을 다시 선택하세요.":restriction(status);
   if(multiple)return <div className="doc-selection">
     <button disabled={disabled} onClick={d.unpin}>선택 해제</button>
     <details><summary>검토 메모 {multiple.length}개 · 반영 전 개별 확인</summary>
@@ -1084,13 +1120,14 @@ export function SelectionCard({
   </div>;
   if (d.shared?.pin)return <div className="doc-selection">
     <div><div className="selection-mode" role="group" aria-label="공동 문서 선택 영역">
-        <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="edit"} onClick={()=>d.changeMode("edit")}>
+        <button disabled={noEdit} aria-pressed={d.shared.pin.mode==="edit"} onClick={()=>d.changeMode("edit")}>
           <Icon name="pen" size={14}/>수정</button>
-        <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="ask"} onClick={()=>d.changeMode("ask")}>
+        <button disabled={noAsk} aria-pressed={d.shared.pin.mode==="ask"} onClick={()=>d.changeMode("ask")}>
           <Icon name="chat" size={14}/>질문</button>
       </div><small>공동 문서 · {d.shared.pin.mode==="ask"?"답변만 받기":"선택 수정"}</small>
       <button className="icon-btn" disabled={disabled} aria-label="선택 영역 해제" onClick={d.unpin}><Icon name="cross" size={16}/></button></div>
-    {!d.stale&&d.shared.pin.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
+    {!d.stale&&limit&&<small role="status">{limit}</small>}
+    {!checked&&!d.stale&&d.shared.pin.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
     {!d.stale&&d.shared.changedSinceSelection&&<small role="status">선택 이후 변경 있음 · 전송 전 선택 원문 재확인</small>}
     {d.shared.pin.memo&&<small>함께 전달할 메모 · {d.shared.pin.memo}</small>}
     <p>{d.stale?"선택이 만료되었거나 문서가 바뀌었습니다. 다시 선택하세요.":d.shared.pin.read.text}</p>
@@ -1104,10 +1141,10 @@ export function SelectionCard({
       <div>
         {pin ? <>
           <div className="selection-mode" role="group" aria-label="선택한 글 사용 방법">
-            <button disabled={disabled} aria-pressed={pin.mode==="edit"} onClick={() => d.changeMode("edit")}>
+            <button disabled={noEdit} aria-pressed={pin.mode==="edit"} onClick={() => d.changeMode("edit")}>
               <Icon name="pen" size={14}/>수정
             </button>
-            <button disabled={disabled} aria-pressed={pin.mode==="ask"} onClick={() => d.changeMode("ask")}>
+            <button disabled={noAsk} aria-pressed={pin.mode==="ask"} onClick={() => d.changeMode("ask")}>
               <Icon name="chat" size={14}/>질문
             </button>
           </div>
@@ -1123,7 +1160,8 @@ export function SelectionCard({
           <Icon name="cross" size={16} />
         </button>
       </div>
-      {pin?.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
+      {limit&&<small role="status">{limit}</small>}
+      {!limit&&pin?.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
       {pin?.memo&&<small>함께 전달할 메모 · {pin.memo}</small>}
       {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
@@ -1417,7 +1455,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   const selected = state?.hasSelection && !state.composition && !e.operation && !e.pendingSave &&
     (!e.pin || e.pin.snapshot.selectionRevision !== state.selectionRevision);
   const weekly = d.weeklyTurn;
-  const saveDisabled = locked || (!e.pendingSave && !e.unsaved && !!e.source && !state?.source?.conversionRequired);
+  const saveDisabled = locked || (!e.pendingSave && (e.unchanged ||
+    (!e.unsaved && !!e.source && !state?.source?.conversionRequired)));
   const [sharingAfterSave,setSharingAfterSave]=useState(false);
   const [shareCheck,reviewShare]=useState<{binding:NonNullable<Editor["state"]>["binding"];save:boolean}>();
   const proposing=useRef(false);
@@ -1493,6 +1532,10 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     active && !saveDisabled && saveName===undefined ? requestSave : undefined,
     active&&e.caps?.notes.includes("host-open-request-v1")&&!locked&&!d.chooser&&saveName===undefined ? ()=>d.choose("open") : undefined);
   const stored = d.current || d.links.find(l=>l.id===e.source);
+  useEffect(()=>{
+    if (e.unchanged && d.links.some(l=>l.id===e.source && l.latest && l.latest.id!==e.source))
+      e.clearSavedMatch();
+  },[e,e.unchanged,e.source,d.links]);
   const destination = d.current ? d.destination : "업무공간";
   const confirmed=d.current?.final ? d.current : d.docs.find(f=>f.id===d.current?.confirmed);
   const versionLabel = !e.name ? "" : e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
@@ -1525,7 +1568,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             (e.batch?<BatchDialog batch={e.batch} disabled={locked||!!e.operation||!!e.pendingSave} check={i=>void d.work(()=>e.reviewMemo(i))}
               finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
           {selected && (
-            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="수정하려면 한 문단이나 한 셀에서 서식이 같은 글을 선택하세요." disabled={locked}
+            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title={e.selection?.hint||"수정하려면 한 문단이나 한 셀에서 서식이 같은 글을 선택하세요."} disabled={locked||e.selection?.disabled}
               onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>
               <Icon name="quote" size={15} />선택한 글로 대화
             </button>
@@ -1534,6 +1577,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
           <EditorStatus alert={!!(warning||e.draftIssue)} urgent={!!(e.operation||e.pendingSave)}>
             {warning ? <>{warning} {e.invalid&&e.trace && <small>작업번호 {e.trace}</small>}</> : <>
+              {selected&&e.selection?.hint&&<small>{e.selection.hint} </small>}
               {versionLabel && <span className="stored-version" data-short={e.unchanged?"변경 없음":e.unsaved?"미저장":"v"+stored?.version}>
                 {versionLabel}{(e.draftLabel||notice)?" · ":""}</span>}
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}

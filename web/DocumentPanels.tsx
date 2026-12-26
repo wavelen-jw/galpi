@@ -208,6 +208,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
       <div className="panel-body">
         {r.kind === "create" && (
           <>
+            <div className="doc-notes">{r.plan.name}</div>
             <div className="doc-meta">
               <b>{r.prepared.layout.pageCount}쪽</b>
               {report && !weekly && e.canFitPage && (report.onePage || r.prepared.layout.pageCount>1) &&

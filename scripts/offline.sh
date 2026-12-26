@@ -12,7 +12,7 @@ test -s "$dest/LICENSE.md"
 git diff --quiet HEAD -- LICENSE.md galpi scripts web requirements.lock package.json package-lock.json public vite.config.mjs index.html
 version=2.0.2
 if [[ -n "${GALPI_LINK_ARCHIVE:-}" ]]; then
-    version=2.0.32
+    version=2.1.0
     test -s dist/onedit-live.sha256
     test -s dist/onedit-live.app
 fi
@@ -26,7 +26,7 @@ cp ".onedit/releases/$version/runtime/SBOM.cdx.json" "$dest/sbom/onedit.cdx.json
 if [[ -n "${GALPI_LINK_ARCHIVE:-}" ]]; then
     bundle="$dest/.onedit/onedit-link-workspace.tar.gz"
     cp -- "$GALPI_LINK_ARCHIVE" "$bundle"
-    echo "2efeadec73ab400e6e311413fc79bb5cb58afb411882f527edf3922ccf5a109c  $bundle" | sha256sum -c -
+    echo "1d1390aa91fb50f7819227f6e0cd491b5765ac6ead85cebf60dafd406f8db5a0  $bundle" | sha256sum -c -
     .venv/bin/python -m pip download --only-binary=:all: -r requirements-link.txt -d "$dest/wheels"
 fi
 git rev-parse HEAD > "$dest/REVISION"

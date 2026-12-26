@@ -32,3 +32,24 @@ export function literalChange(question:string) {
   if (before===after || before.replace(/^[\d,.]+/,"")!==after.replace(/^[\d,.]+/,"")) return;
   return {before,after};
 }
+
+// Only one explicitly quoted edit in the linked document. Never trim or
+// normalize the two strings, or take a target from a previous assistant turn.
+export function quotedChange(question:string) {
+  const quotes = [...question.matchAll(/“([^“”\r\n]+)”|‘([^‘’\r\n]+)’|"([^"\r\n]+)"|'([^'\r\n]+)'/gu)];
+  if (quotes.length !== 2) return;
+  const [a,b] = quotes;
+  const prefix = question.slice(0,a.index).trim();
+  const middle = question.slice(a.index!+a[0].length,b.index).trim();
+  const suffix = question.slice(b.index!+b[0].length).trim();
+  if (prefix && !/^(?:(?:지금|현재|이|열린|편집 중인)\s*)?(?:문서|작업본|파일|본문|표|온편집)(?:에서|의)?$/u.test(prefix)) return;
+  if (!/^(?:을|를|만|에서|→|->)$/u.test(middle)) return;
+  const [instruction, qualifier, ...rest] = suffix.split(/[.!]\s+/u);
+  if (rest.length || !/^(?:으로|로)?\s*(?:바꿔|고쳐|(?:변경|수정|교체|정정|치환)(?:해)?)(?:\s*(?:줘|주세요|주십시오))?[.!]?$/u.test(instruction)) return;
+  if (qualifier && !/^(?:(?:다른|나머지|기존)\s*)?(?:내용|문구|서식|형식)(?:과\s*서식)?(?:은|을)?\s*(?:유지|보존)(?:해)?(?:\s*(?:줘|주세요))?[.!]?$/u.test(qualifier)) return;
+  const [before,after] = [a,b].map(m=>m[1]??m[2]??m[3]??m[4]);
+  if (before===after || [before,after].some(v=>!v.trim()||[...v].length>4000||/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(v))) return;
+  if (prefix.includes("표")) return {before,after,kind:"cell" as const};
+  if (prefix.includes("본문")) return {before,after,kind:"body" as const};
+  return {before,after};
+}

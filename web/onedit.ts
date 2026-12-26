@@ -1,4 +1,6 @@
 import {traceId,measureOps,diagnostics} from "./operations";
+import {watchSelection,same,type SelectionGate,type SelectionStatus} from "./selectionStatus";
+export {same};
 import {fetchDraft} from "./draftRetry";
 import {answerView,documentBody} from "./citations";
 import {documentTitle} from "./documentName";
@@ -21,7 +23,7 @@ import type {
   TargetEntry,
   TargetWindow,
 } from "onedit-ai-host-sdk";
-import { DraftError, errorCode, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
+import { DraftError, errorCode, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
@@ -57,7 +59,7 @@ export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
-export type Pin = { memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
+export type Pin = { selection?:SelectionStatus; memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
 type Paragraphs = {start:number; more:boolean; entries:{
@@ -130,15 +132,6 @@ async function hash(data: ArrayBuffer) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
-}
-export function same(a: Binding, b: Binding) {
-  return (
-    a.documentInstanceId === b.documentInstanceId &&
-    a.documentId === b.documentId &&
-    a.workingCopyId === b.workingCopyId &&
-    a.hostVersion === b.hostVersion &&
-    a.mutationRevision === b.mutationRevision
-  );
 }
 function requireSame(a: Binding, b: Binding) {
   if (!same(a, b)) throw Error("STALE_DOCUMENT");
@@ -215,6 +208,7 @@ function checkPin(snap: Snapshot) {
   if (snap.expiresAt <= Date.now()) throw Error("PREVIEW_EXPIRED");
 }
 export class Editor {
+  selection?:SelectionGate;
   client!: OneditHostClient;
   state?: State;
   caps?: Capabilities;
@@ -252,8 +246,36 @@ export class Editor {
   // Only after the checkpoint server verified the exact formal file and
   // retired any older draft. Keep raw SDK dirty for operation/exit guards.
   private identicalAt?:Binding;
+  private comparedAt?:Binding;
+  private get canCompareSaved(){
+    return __ONEDIT_210__ && this.caps?.notes.includes("saved-match-v1") &&
+      this.caps.methods.includes("releaseExport");
+  }
+  private get canName(){
+    return __ONEDIT_210__ && this.caps?.notes.includes("document-name-v1");
+  }
+  private async compareSaved({binding,sha256,exportId}:Pick<Export,"binding"|"sha256"|"exportId">) {
+    if (!navigator.onLine || !this.versionBase || this.needsSave || this.pendingSave || this.source!==binding.hostVersion ||
+        this.sourceHash!==sha256 || this.closed || this.paused) return;
+    this.comparedAt=binding;
+    try {
+      const compared:State & {matchesSaved?:boolean}=await this.client.request("getState",{
+        compareSaved:{binding,exportId,sha256,hostVersion:binding.hostVersion},
+      });
+      if(!compared.matchesSaved || !same(compared.binding,binding)) this.clearSavedMatch(binding);
+    } catch {
+      // Comparison is optional, unlike draft protection. Still try the checkpoint.
+      this.clearSavedMatch(binding);
+    }
+  }
+  clearSavedMatch(binding=this.comparedAt){
+    if(!binding || !this.comparedAt || !same(binding,this.comparedAt))return;
+    this.comparedAt=this.identicalAt=undefined;
+    if(!this.closed)void this.client.request("getState",{compareSaved:{binding,clear:true}}).catch(()=>{});
+    this.changed();
+  }
   get unchanged(){
-    return !!(this.identicalAt && this.state && !this.state.composition && !this.draftIssue &&
+    return !!(this.connected && this.identicalAt && this.state && !this.state.composition && !this.draftIssue &&
       !this.needsSave && !this.pendingSave && this.source===this.state.binding.hostVersion &&
       same(this.state.binding,this.identicalAt));
   }
@@ -336,17 +358,20 @@ export class Editor {
       this.draftSlot=head.slot;
       this.recordedScope=this.draftLocation?.scope;
       const writer=await watchWorkingCopy(this.client,{...head,binding,emptyAt:this.emptyAt,
+        compare:this.canCompareSaved ? out=>this.compareSaved(out) : undefined,
         put:(data,signal)=>this.putDraft(data,signal),
         notify:notice=>{
           if (this.closed || this.paused) return;
           if (notice.kind==="stored") {
-            this.identicalAt=notice.result.version===null ? notice.result.binding : undefined;
+            this.identicalAt=notice.result.version===null && (!this.canCompareSaved ||
+              this.comparedAt && same(this.comparedAt,notice.result.binding)) ? notice.result.binding : undefined;
             this.written=notice.result.binding;
             this.draftConfirmedAt=new Date().toLocaleTimeString("ko-KR",{hour12:false});
             this.draftIssue="";
             if(this.draftLocation && this.draftLocation.scope!==this.recordedScope)
               this.changeDraftScope(this.draftLocation.scope);
           } else if (notice.kind==="stopped" && !["STOPPED","WORKING_COPY_CHANGED","BASE_VERSION_CHANGED"].includes(notice.code)) {
+            this.clearSavedMatch();
             const last=this.draftConfirmedAt ? "마지막 임시 저장 확인 "+this.draftConfirmedAt+" · " : "";
             this.draftIssue=last+(notice.code==="DRAFT_CONFLICT" ? this.draftIssue||friendly.DRAFT_CONFLICT :
               "임시 저장 중지 · 최신 입력의 저장을 확인하지 못했습니다. 문서를 저장하거나 다운로드하세요.");
@@ -406,8 +431,9 @@ export class Editor {
     measureOps(this.auth.headers,"editor.open",{durationMs:ms});
   }
   get trace(){return this.auth.headers["X-Galpi-Trace"];}
+  private offline = () => this.clearSavedMatch();
   private resume = () => {
-    if (document.visibilityState === "visible" && this.connected && Date.now()-this.renewedAt >= 60000) {
+    if (document.visibilityState === "visible" && this.connected && (this.unchanged || Date.now()-this.renewedAt >= 60000)) {
       measureOps(this.auth.headers,"editor.resume",{dirty:this.unsaved});
       void this.keepAlive();
     }
@@ -418,8 +444,10 @@ export class Editor {
     // don't extend an unused preload while its tab is hidden.
     if (!this.chat && document.visibilityState !== "visible") return;
     this.renewing = true;
+    const matching=this.unchanged?this.comparedAt:undefined;
     try {
-      await this.call("renew");
+      const result=await this.call<{matching?:boolean}>("renew",matching?{matching}:{});
+      if(matching && !result.matching)this.clearSavedMatch(matching);
       this.renewedAt = Date.now();
       if (!this.closed && this.connected && this.renewWarning && this.invalid === this.renewWarning) {
         this.invalid = "";
@@ -428,6 +456,7 @@ export class Editor {
       this.renewWarning = "";
     } catch (error) {
       if (this.closed || !this.connected) return;
+      if(matching)this.clearSavedMatch(matching);
       if (this.connectionLost(error)) {
         this.connected = false;
         this.invalid = explain(error);
@@ -470,6 +499,7 @@ export class Editor {
     const plan=await this.call<Plan>("plan",{kind:"create",binding,blank:true});
     const prepared=await this.client.request("prepareDocument",{
       destination:plan.destination, replaceDirty:false,
+      ...(this.canName?{fileName:plan.name}:{}),
       spec:{templateId:"public-report",templateVersion:"1",blocks:[{kind:"paragraph",styleId:"body",text:""}]},
     },{binding});
     const [block]=prepared.blocks;
@@ -572,12 +602,14 @@ export class Editor {
             throw Error("편집기와 SDK의 버전이 다릅니다. 연결을 확인하세요.");
           this.endMetrics=diagnostics(client,this.caps.notes,this.auth.headers);
           await this.sync();
+          this.selection=watchSelection(client,this.caps,this.changed);
           this.connected = true;
           this.renewedAt = Date.now();
           this.clock = window.setInterval(() => void this.keepAlive(), 240000);
           document.addEventListener("visibilitychange", this.resume);
           window.addEventListener("pageshow", this.resume);
           window.addEventListener("online", this.resume);
+          window.addEventListener("offline", this.offline);
           this.changed();
           finish();
         } catch (err) {
@@ -594,12 +626,14 @@ export class Editor {
     void this.pause().catch(()=>{});
     this.finish?.(Error("편집 연결이 취소됐습니다."));
     this.unlisten?.();
+    this.selection?.close();
     if(this.endMetrics)void this.endMetrics("close").catch(()=>false).finally(()=>this.client?.close());
     else this.client?.close();
     window.clearInterval(this.clock);
     document.removeEventListener("visibilitychange", this.resume);
     window.removeEventListener("pageshow", this.resume);
     window.removeEventListener("online", this.resume);
+    window.removeEventListener("offline", this.offline);
     void fetch(this.auth.apiRoot + "/onedit/close", {
       method: "POST",
       headers: { ...this.auth.headers, "Content-Type": "application/json" },
@@ -610,6 +644,8 @@ export class Editor {
   }
   private observe(state: State) {
     if (this.closed) return;
+    if(this.comparedAt && (!same(state.binding,this.comparedAt) || state.composition))
+      this.comparedAt=this.identicalAt=undefined;
     if (this.state && (!same(state.binding, this.state.binding) ||
       (state.hasSelection && this.state.selectionRevision !== state.selectionRevision))) this.message = "";
     if (this.name && state.dirty && this.state?.binding.documentInstanceId===state.binding.documentInstanceId &&
@@ -752,6 +788,7 @@ export class Editor {
       const prepare = (markdown:string) => this.client.request(
         "prepareDocument",
         { destination: plan.destination, replaceDirty: false,
+          ...(this.canName?{fileName:plan.name}:{}),
           ...(spec || plain ? {spec:spec ?? plain!} : report ? {markdown, reportMode:REPORT_STYLE,
             ...(report.onePage && this.canFitPage ? {fitPage:"uniform-line-spacing" as const} : {}),
             ...(supersedesPreparedId ? {supersedesPreparedId} : {})} : {markdown}) },
@@ -786,7 +823,7 @@ export class Editor {
         const simple=basicReport(markdown);
         requireSame(binding,(await this.sync()).binding);
         const asSpec=(spec:typeof simple)=>this.client.request("prepareDocument",
-          {destination:plan.destination,replaceDirty:false,spec},{binding});
+          {destination:plan.destination,replaceDirty:false,spec,...(this.canName?{fileName:plan.name}:{})},{binding});
         let candidate=simple;
         const draft=await asSpec(simple).catch(async (error:unknown)=>{
           if((error as {code?:string}).code!=="INVALID_SPEC")throw error;
@@ -958,9 +995,14 @@ export class Editor {
       throw Error("SOURCE_MISMATCH");
     return read;
   }
-  async capture(target?: string,memo?:MemoChoice) {
+  async capture(target?: string,memo?:MemoChoice,requested?:Pin["mode"]) {
     const old = this.pin;
-    const binding = (await this.sync()).binding;
+    const gate=target||memo ? undefined : this.selection;
+    const selection=gate?.status;
+    const state=await this.sync(), {binding}=state;
+    if(gate&&(!gate.matches(state)||selection!==gate.status))throw Error("STALE_DOCUMENT");
+    const mode=memo?.batch?"ask":memo?"edit":requested??
+      (selection&&!selection.canEdit?"ask":selection&&!selection.canAsk?"edit":old?.mode ?? this.staleMode ?? "ask");
     if (target) {
       if (!this.window?.entries.some((v) => v.supported && v.id === target)) throw Error("STALE_DOCUMENT");
       requireSame(binding, this.window.binding);
@@ -969,17 +1011,18 @@ export class Editor {
     const selected=memo?await selectMemo(this.client,memo):undefined;
     const snap = target
       ? await this.client.request("pinTarget", { id: target }, { binding })
-      : await this.client.request("captureSelection", {}, { binding });
+      : gate ? await gate.capture(mode) : await this.client.request("captureSelection", {}, { binding });
     try {
       const read = await this.read(snap);
       requireSame(binding, (await this.sync()).binding);
+      if(gate && !gate.matches(snap))throw Error("STALE_DOCUMENT");
       if(memo&&(selected!==snap.selectionRevision||memo.entry.quote!==read.text||!same(memo.binding,snap.binding)))
         throw Error("STALE_DOCUMENT");
       const entry=target && this.window?.entries.find(v=>v.supported && v.id===target);
       const place=entry ? (entry.cell ? "표 "+(entry.cellLocation?entry.cellLocation.table+" · ":"")+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
         : [read.context?.before.slice(-28),read.context?.after.slice(0,28)].filter(Boolean).join(" … ");
       this.forgetCancelled();
-      this.pin = { read, snapshot: snap, memo:memo?.entry.text, memoBatch:memo?.batch, mode:memo?.batch?"ask":memo?"edit":old?.mode ?? this.staleMode ?? "ask", place };
+      this.pin = { read, snapshot: snap, memo:memo?.entry.text, memoBatch:memo?.batch, mode, place, selection };
       this.staleMode=undefined;
       this.window = undefined;
     } catch (err) {
@@ -1027,23 +1070,72 @@ export class Editor {
     this.window=fresh;
     return this.capture(entry.id);
   }
-  private async targets(binding:Binding,query:TargetWindow) {
+  private async targets(binding:Binding,query:TargetWindow,exactText?:string) {
     if (!this.caps?.methods.includes("listTargets") || !this.caps.methods.includes("pinTarget"))
       throw Error("문단 조회가 지원되지 않습니다. 편집기에서 선택하세요.");
     if(query.kind==="cell"&&this.caps.notes.includes("cell-info-v1"))query={...query,includeCellInfo:true};
-    await this.call("targets", { method: "listTargets", query, binding });
-    const list = await this.client.request("listTargets", query, { binding });
+    // The host authorizes the same window without receiving the quoted text.
+    const grant = exactText === undefined ? query : {...query, exactTextOnly:true};
+    const params = exactText === undefined ? query : {...query, exactText};
+    await this.call("targets", { method: "listTargets", query:grant, binding });
+    const list = await this.client.request("listTargets", params, { binding });
     requireSame(binding, list.binding);
-    if (list.entries.some((entry,i)=>entry.ordinal!==query.start+i)) throw Error("STALE_DOCUMENT");
+    if (exactText !== undefined) {
+      // Exact results are sparse. The runtime rejects duplicates, even in other cells.
+      if(list.entries.length>1 || list.entries.some(t=>!t.supported || t.text!==exactText ||
+         t.ordinal<query.start || t.ordinal>=query.start+query.count)) throw Error("SOURCE_MISMATCH");
+    } else if (list.entries.some((entry,i)=>entry.ordinal!==query.start+i)) throw Error("STALE_DOCUMENT");
     return { ...list, kind:query.kind, start:query.start };
   }
-  async workingContext(range:string,instance:string):Promise<WorkingCopy> {
+  private async workingRange(range:string,instance:string) {
     const state=await this.sync(), binding=state.binding;
     if (!this.canLink || state.readonly || state.composition || this.pendingSave || this.review ||
         instance!==binding.documentInstanceId) throw Error("STALE_DOCUMENT");
     if (!/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(range))
       throw Error("본문과 표의 시작 문단 번호를 입력하세요. 예시 1,65");
     const [body,cell=body]=range.split(",").map(Number);
+    return {body,cell,binding};
+  }
+  async captureExact(range:string,instance:string,original:string,requestedKind?:TargetWindow["kind"]) {
+    if (!__ONEDIT_210__ || !this.caps?.notes.includes("exact-text-target-v1") ||
+        !this.session.permissions.includes("targets-v1") || !this.session.permissions.includes("edit") ||
+        !this.session.permissions.includes("read")) throw Error("editor_unknown_target");
+    const expected=this.state?.binding;
+    if (!expected || this.pin || this.operation || this.closed) throw Error("STALE_DOCUMENT");
+    const scope=await this.workingRange(range,instance);
+    const {binding}=scope;
+    requireSame(expected,binding);
+    try {
+      // Preserve the same per-lane limit and user-selected starts as workingContext.
+      for(const kind of ["body","cell"] as const) {
+        if (requestedKind && kind!==requestedKind) continue;
+        const stop=Math.min(100001,scope[kind]+64);
+        for(let start=scope[kind];start<stop;start+=8) {
+          const page=await this.targets(binding,{kind,start,count:Math.min(8,stop-start)},original);
+          const hit=page.entries[0];
+          if(hit?.supported) {
+            this.window=page;
+            const pin=await this.capture(hit.id,undefined,"edit");
+            if (!same(binding,pin.snapshot.binding) || pin.read.text!==original) {
+              if(this.pin===pin) await this.release();
+              throw Error("SOURCE_MISMATCH");
+            }
+            return pin;
+          }
+          if(!page.more)break;
+        }
+      }
+      throw Error("editor_unknown_target");
+    } catch(err) {
+      if ((err as {code?:string}).code==="UNSUPPORTED_SELECTION")
+        throw Error("editor_unknown_target",{cause:err});
+      throw err;
+    } finally {
+      this.window=undefined;
+    }
+  }
+  async workingContext(range:string,instance:string):Promise<WorkingCopy> {
+    const {body,cell,binding}=await this.workingRange(range,instance);
     // Native windows are at most 8 entries. Never send handles to the model or retain them in chat.
     const lane=async (kind:TargetWindow["kind"],start:number):Promise<Paragraphs>=>{
       const entries:Paragraphs["entries"]=[];
@@ -1138,7 +1230,7 @@ export class Editor {
       this.window=undefined;
     }
   }
-  async context(pin: Pin): Promise<ModelSelection> {
+  async context(pin: Pin, quoteOnly=false): Promise<ModelSelection> {
     const binding = (await this.sync()).binding;
     if (pin !== this.pin) throw Error("STALE_DOCUMENT");
     requireSame(pin.snapshot.binding, binding);
@@ -1157,7 +1249,7 @@ export class Editor {
       text: read.text,
       snapshot: pin.snapshot,
       transfer: true,
-      ...(adjacent && (adjacent.before || adjacent.after)
+      ...(!quoteOnly && adjacent && (adjacent.before || adjacent.after)
         ? { adjacent: { before: adjacent.before, after: adjacent.after } }
         : {}),
     };
@@ -1269,7 +1361,8 @@ export class Editor {
       throw err;
     }
   }
-  private createGrant(plan:Plan, binding:Binding, prepared:Prepared) {
+  private createGrant(plan:Plan, binding:Binding, prepared:Prepared & {fileName?:string}) {
+    if(this.canName && prepared.fileName!==plan.name)throw Error("editor_preview_mismatch");
     return this.call<Grant>("review", {
       kind: "create",
       operationId: plan.operationId,
@@ -1283,6 +1376,7 @@ export class Editor {
         expiresAt: prepared.expiresAt,
         layout: prepared.layout,
         warnings: prepared.warnings,
+        ...(this.canName ? {fileName:prepared.fileName} : {}),
         // Host 1.0 appends the complete preview to its digest only for a grid.
         ...(prepared.blocks.some(b=>"grid" in b) ? {blocks:prepared.blocks} : {}),
       },
@@ -1482,16 +1576,7 @@ export class Editor {
   async releaseExport({ exportId, binding: old, sha256, exportRevision }: ExportRef) {
     // Preserve the ticket only, never the file bytes. Retry BUSY on the next export.
     this.unusedExport = { exportId, binding: old, sha256, exportRevision };
-    const { binding } = await this.sync();
-    if (
-      binding.documentInstanceId !== old.documentInstanceId ||
-      binding.documentId !== old.documentId ||
-      binding.workingCopyId !== old.workingCopyId
-    ) {
-      this.unusedExport = undefined;
-      throw Error("STALE_DOCUMENT");
-    }
-    await this.client.request("releaseExport", { exportId }, { binding });
+    await releaseHandle(this.client,old,exportId);
     this.unusedExport = undefined;
   }
   async save(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
@@ -1531,7 +1616,8 @@ export class Editor {
       await this.releaseExport(x);
       throw Error("editor_size");
     }
-    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName, destination, keepHistory:keepHistory||undefined };
+    const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName, destination,
+      ...(this.canName?{namedReceipt:true}:{}),keepHistory:keepHistory||undefined };
     this.pendingSave = { exportId, binding, sha256, exportRevision };
     let response: Response;
     try {
@@ -1578,10 +1664,30 @@ export class Editor {
     try {
       const live = await this.sync();
       if (live.binding.documentInstanceId !== binding.documentInstanceId) throw Error("STALE_DOCUMENT");
+      if (saved.hostVersion===binding.hostVersion && saved.hostVersion===this.source &&
+          saved.name===this.name && this.sourceHash===sha256 && this.versionBase && !this.needsSave) {
+        // The server verified an unchanged formal file. An SDK save ack
+        // must advance hostVersion, so just release and let watch() compare.
+        await this.releaseExport({exportId,binding,sha256,exportRevision});
+        this.pendingSave=undefined;
+        this.message=same(live.binding,binding) ? "저장본과 같아 새 판본을 만들지 않았습니다." :
+          "저장 중 추가한 변경은 아직 저장되지 않았습니다.";
+        return saved;
+      }
+      const named=this.canName && same(live.binding,binding);
+      if (this.canName && !named) {
+        // Confirm the saved revision only. Never apply an old title to a
+        // later edit or reuse a proof that includes a different set of fields.
+        const verified=await this.call<Saved>("save-state",{exportId,binding,sha256,advanced:true});
+        if(verified.hostVersion!==saved.hostVersion || verified.sha256!==sha256 ||
+          verified.name!==saved.name || verified.version!==saved.version)throw Error("editor_export");
+        saved=verified;
+      }
       try {
         const ack = await this.client.request(
           "acknowledgeSave",
-          { exportId, sha256, hostVersion: saved.hostVersion, proof: saved.proof },
+          { exportId, sha256, hostVersion: saved.hostVersion, proof: saved.proof,
+            ...(named?{fileName:saved.name}:{}) },
           { binding: live.binding },
         );
         if (ack.savedRevision !== exportRevision) throw Error("STALE_DOCUMENT");
