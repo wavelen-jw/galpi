@@ -644,7 +644,15 @@ export function useDocuments(o: Options) {
     let saved=false;
     await work(async () => {
       try {
+        const original=e.state?.binding.documentInstanceId;
         const result=await e.save(fileName,keepHistory,place);
+        const reopened=e.state?.binding.documentInstanceId;
+        if(original && reopened && original!==reopened && e.source===result.hostVersion && !e.copyNeedsOpen){
+          // Re-evaluate the new file's permission. Never carry over the old
+          // instance, selected range or an explicit opt-out as an opt-in.
+          if(detached.current===original)detached.current=reopened;
+          if(intent==="working" || intent==="file" || intent==="form")setIntent(null);
+        }
         if(o.common && result) {
           void o.read("/account/library/lookup","POST",{ids:[result.hostVersion]})
             .then(rows=>o.remember(rows as Doc[])).catch(()=>{});
