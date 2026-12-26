@@ -7,10 +7,10 @@ from uuid import uuid4
 
 import pytest
 
-from galpi import edition_pages, edition_review, editions, onedit, pg_primary, shared, workspace
+from galpi import edition_pages, edition_review, editions, onedit, pg_primary, shared, work_bin, workspace
 from galpi.backend import materials, scan_jobs
 from galpi.backend.extraction import novel_lines
-from galpi.backend.store import Store
+from galpi.backend.store import Store, dump
 from galpi.ops_log import Operations
 
 
@@ -127,3 +127,45 @@ def test_ops_bulk_and_daily_atomicity(store):
             ops.flush(pg, [*batch, (*batch[0][:-1], "{")])
         assert pg.execute("SELECT count(*) FROM events").fetchone() == (80,)
         assert pg.execute("SELECT sum(n) FROM daily").fetchone() == (80,)
+
+
+def test_suggestions_batch_preserves_order_scope_and_confirmation(store, monkeypatch):
+    owner = shared.Member("@account-a", "solar", {})
+    calls = []
+    def measured(*args, **kwargs):
+        calls.append(kwargs["anchors"])
+        return editions.families(*args, **kwargs)
+    monkeypatch.setattr(edition_review, "families", measured)
+    with store.db() as db:
+        ids = []
+        for i in range(4):
+            add(db, owner, f"old{i}", "plan", f"A{i}", f"계획안{i} 초안.hwp")
+            add(db, owner, f"new{i}", "plan", f"B{i}", f"계획안{i} v2.hwpx")
+            ids.append(f"new{i}")
+        for sid in ("old3", "new3"):
+            db.execute("INSERT INTO galpi_edition_marks VALUES (?,1,NULL)",(sid,))
+        add(db, owner, "extra", "other", "C", "계획안2 v3.hwpx")
+        add(db, "outsider", "private", "plan", "D", "계획안2 v4.hwpx")
+        for i in range(10):
+            add(db, owner, f"x{i}", "plan", "E", "내부점검.txt")
+            ids.append(f"x{i}")
+        hints = edition_review.suggestions(db, owner, ids+ids)
+        assert [(h["id"],h["other"]) for h in hints] == [
+            ("new2","old2"), ("new1","old1"), ("new0","old0")]
+        assert len(calls) == 2
+        for h in hints:
+            assert h["token"] == editions.stamp(editions.family(db,owner,h["id"]))
+            assert h["otherToken"] == editions.stamp(editions.family(db,owner,h["other"]))
+
+
+def test_archive_version_reservations_across_batches(store):
+    with store.db() as db:
+        ids = [f"doc{i}" for i in range(265)]
+        for sid in ids:
+            db.execute("INSERT INTO sources(id,owner,name,version) VALUES (?,'A',?,3)",(sid,sid))
+        db.execute("INSERT INTO sources(id,owner,name,version) VALUES ('secret','B','doc2',9)")
+        kept = materials.file_version_key("A", "doc1")
+        db.execute("INSERT INTO settings VALUES (?, '7')", (kept,))
+        work_bin._remember_versions(db,"A",dump([*ids,"secret"]))
+        rows = {r[0]:r[1] for r in db.execute("SELECT name,value FROM settings WHERE name LIKE 'galpi.deleted.version.%'")}
+        assert rows == {materials.file_version_key("A",sid):("7" if sid=="doc1" else "3") for sid in ids}

@@ -55,11 +55,12 @@ def documents(db, owner, ids, *, heads=False, history=False):
                 workspace=row["workspace"], editions=len(group), confirmed=final,
                 position=len(group)-pos, final=bool(row["is_final"]),
                 restored=bool(row["restored_from"]), saved=bool(row["editor"]))
+    source_ids = dump(list(meta))
     if meta and db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
         for source,team,reviewing in db.execute("""SELECT d.head,d.team,
                 EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head)
                 FROM team_docs d JOIN galpi_shares a ON a.doc=d.id
-                WHERE a.owner=? AND d.head IN (SELECT value FROM json_each(?))""",(owner,dump(list(meta)))):
+                WHERE a.owner=? AND d.head IN (SELECT value FROM json_each(?))""",(owner,source_ids)):
             meta[source]["sharedTeam"]=team
             if reviewing: meta[source]["reviewing"]=True
         if history:
@@ -70,14 +71,14 @@ def documents(db, owner, ids, *, heads=False, history=False):
                     (SELECT count(*) FROM team_notes n WHERE n.doc=v.doc AND NOT n.done) AS unresolved
                     FROM team_versions v JOIN galpi_shares g ON g.doc=v.doc
                     JOIN galpi_accounts a ON a.workspace=v.author
-                    WHERE g.owner=? AND v.source IN (SELECT value FROM json_each(?))""",(owner,dump(list(meta)))):
+                    WHERE g.owner=? AND v.source IN (SELECT value FROM json_each(?))""",(owner,source_ids)):
                 meta[item["source"]].update(recovered=bool(item["recovered"]),reviewed=item["reviewed"],sharedSave=item["point"] is not None,
                     sharedAuthor=item["display_name"],liveRoom=bool(item["opened"]),
                     unresolved=item["unresolved"],restored=bool(item["restored"]) or meta[item["source"]]["restored"])
     rows = db.execute("""SELECT s.id,s.name,s.version,s.approved,s.status,s.warnings,s.created,s.rowid seq,
         EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || s.id) AND a.value=s.owner) archived
         FROM json_each(?) j CROSS JOIN sources s ON s.id=j.value
-        WHERE s.owner=? ORDER BY s.created DESC,s.rowid DESC""",(dump(list(meta)),owner))
+        WHERE s.owner=? ORDER BY s.created DESC,s.rowid DESC""",(source_ids,owner))
     return [dict(r,**meta[r["id"]],**({"approved":0,"pending":True} if r["approved"] is None else {}))
             for r in rows]
 

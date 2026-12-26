@@ -111,12 +111,13 @@ def measure(root, count, workers, repeats):
     for concurrency in workers:
         for op in ("file", "sparse", "space0", "overview", "suggest"):
             gate = Barrier(concurrency)
+            rounds = max(repeats, ceil((1000 if op == "file" else 30) / concurrency))
 
             def batch(i):
                 expected = call(s, op, i, count)
                 gate.wait(timeout=90)
                 outcomes = []
-                for _ in range(repeats):
+                for _ in range(rounds):
                     start = perf_counter()
                     assert call(s, op, i, count) == expected
                     outcomes.append((start, perf_counter()))
