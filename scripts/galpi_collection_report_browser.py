@@ -516,11 +516,35 @@ def verify_collection_report(browser, host, code, site, out):
 
 def verify_downloads(out):
     """Replay the live synthetic run offline, with no account or model configuration."""
+    from galpi.collection_analysis import analyze
     from galpi.onedit.assets import Config
-    from galpi_collection_report_samples import cases
+    from galpi_collection_report_samples import cases, long_evidence
 
     _, assets = Config("https://galpi.test", "https://editor.test").assets()
     audit = json.loads((out / "checks.json").read_bytes())
+    coverage = out / "coverage.json"
+    long = False
+    if coverage.exists():
+        records = json.loads(coverage.read_bytes())
+        long = any(r["evidence"] for r in records)
+        assert len(records) == 48
+        assert {(r["agency"], r["corrected"]) for r in records} == {
+            *((f"A{i}", False) for i in range(1, 48)), ("A1", True)
+        }
+        for r in records:
+            i = int(r["agency"][1:]) - 1
+            key = "corrected" if r["corrected"] else str(i)
+            raw = (out / "originals" / (key + ".hwpx")).read_bytes()
+            assert r["sha256"] == sha256(raw).hexdigest()
+            paragraphs = analyze(raw)["body"]
+            assert isinstance(paragraphs, list)
+            body = "\n".join(paragraphs)
+            assert sha256(body.encode()).hexdigest() == r["input_sha256"]
+            assert r["matched"] == r["runs"] > 0
+            if long:
+                evidence = long_evidence(i, r["corrected"])
+                assert tuple(r["evidence"]) == evidence and r["in_input"] == [True, True]
+                assert all(_compact(w) in _compact(r["summary"]) for w in evidence)
     expected = ("01-interim", "02-full", "03-edited", "04-corrected")
     for name, check in zip(expected, audit["reports"], strict=True):
         n = 30 if name == "01-interim" else 47
@@ -531,9 +555,13 @@ def verify_downloads(out):
                    "제출 현황", "주요 결과", "향후 조치"]
         if n < 47:
             markers.append("중간결과")
+        if long:
+            markers.extend(long_evidence(0, name == "04-corrected"))
         if name in expected[2:]:
             markers.append("민원인의 재방문과 담당자의 반복 확인을 줄인 사례를 중심으로 확대 조건 검토")
         result = _inspect(assets, out / (name + ".hwpx"), markers)
+        if long and name == "04-corrected":
+            assert all(_compact(w) not in _compact("".join(result["text"])) for w in long_evidence(0))
         assert name == check["name"] and check["applied"] == check["ai_sources"] == n
         assert result["sha256"] == check["sha256"] and check["method"] == "policy-report"
         assert check["count"] == count and check["hours"] == hours

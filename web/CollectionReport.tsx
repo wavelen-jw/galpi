@@ -12,7 +12,7 @@ type Line={id:string;section:string;text:string;edited:boolean;proposal:string|n
 export type Report={
   status:"waiting"|"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
   instruction:string;current:ReportFile|null;confirmed:ReportFile[];lines:Line[];
-  ai:boolean;aiRequested:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;
+  ai:boolean;aiRequested:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;aiFullText?:boolean;
 };
 type Actions={
   board:Board;busy:boolean;
@@ -27,7 +27,8 @@ function scope(file:ReportFile,total:number,report?:Report|null){
   if(report?.current?.source===file.source){
     details.push(!report.aiUsed?"자동 집계":report.aiSources==null?"자동 집계 · AI 결론":"AI 작성");
     if(report.aiUsed&&report.aiSources!=null){
-      details.push(report.aiSources===0?"집계 수치만 사용":report.aiSources+"/"+file.inputs.length+"곳 발췌문 분석");
+      const range=report.aiFullText?"본문·표 전체 분석":"발췌문 분석";
+      details.push(report.aiSources===0?"집계 수치만 사용":report.aiSources+"/"+file.inputs.length+"곳 "+range);
     }
   }
   return [...details,file.inputs.length+"/"+total+"곳 반영",file.pages+"쪽",stamp(file.time)+" 기준"].join(" · ");
@@ -89,7 +90,7 @@ export function CollectionReport(props:Actions){
       </div>
       {current&&<ReportLinks {...props} item={current} label={outdated?"이전 보고서":"한 쪽 보고서"}/>}
     </div>
-    {report.aiRequested&&!report.ai?<small>기존 AI 연결을 사용할 수 없습니다. 보고 지침에서 작성 방식을 확인하세요.</small>:<>
+    {report.aiRequested&&!report.ai?<small>AI로 계속 작성하려면 보고 지침에서 모델과 전송 범위를 다시 확인하세요.</small>:<>
       {status==="waiting"&&<small>{report.ai?"첫 제출이 반영되면 AI가 보고서를 작성합니다.":"첫 제출이 반영되면 자동 집계로 보고서를 만듭니다."}</small>}
       {(status==="ready"||status==="waiting")&&report.aiModel&&!report.ai&&<small>보고 지침에서 AI가 보고서 전체를 작성하도록 설정할 수 있습니다.</small>}
     </>}
@@ -170,7 +171,7 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
     if(blocked)return;
     fail("");
     // Editing text or instructions must never grant model access.
-    const consent=ai!==draft.ai||staleModel?{ai,aiModel:draft.aiModel,aiBinding:draft.aiBinding}:{};
+    const consent=ai!==draft.ai||staleModel?{ai,aiModel:draft.aiModel,aiBinding:draft.aiBinding,aiFullText:ai}:{};
     const fields=name==="save"?(editing?{edits}:{instruction,...consent}):line?{line}:{};
     try{
       await act("/report",{version:draft.version,action:name,...fields});
@@ -225,11 +226,12 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
             placeholder="시간 절감 효과를 중심으로 작성해 주세요." onChange={e=>guide(e.target.value)}/>
         </label>
         <p>저장한 지침은 이 취합의 보고서를 갱신할 때마다 적용됩니다.</p>
-        {staleModel&&<p role="alert">기존 AI 연결을 사용할 수 없습니다. {draft.aiModel?"아래 모델을 선택하거나 자동 집계로 전환하세요.":"자동 집계로 전환할 수 있습니다."}</p>}
+        {staleModel&&<p role="alert">{draft.aiModel?"모델이나 전송 범위가 변경됐습니다. 아래 내용을 확인하고 AI 작성을 다시 선택하거나 자동 집계로 전환하세요.":"기존 AI 연결을 사용할 수 없습니다. 자동 집계로 전환할 수 있습니다."}</p>}
         {draft.aiModel&&<div className="report-ai">
-          <label><input type="checkbox" checked={ai} disabled={busy||providerChanged} onChange={e=>analyze(e.target.checked)}/>AI 분석으로 보고서 전체 작성</label>
-          <p>새 제출이나 정정으로 반영본이 바뀌면 AI가 기관별 내용을 분석해 한 쪽 보고서를 다시 씁니다. 직접 고친 문장은 유지됩니다.</p>
-          <p>갈피의 {draft.aiModel} 모델에 취합명, 기한, 기준 시각, 보고 지침과 집계 수치를 보냅니다. 사용 중 새로 접수하는 반영본은 이 보고서에 한해 수치와 내용 발췌를 함께 보냅니다. 이전 파일은 전송이 허용된 경우에만 포함합니다.</p>
+          <label><input type="checkbox" aria-describedby="report-transfer report-privacy" checked={ai} disabled={busy||providerChanged} onChange={e=>analyze(e.target.checked)}/>AI 분석으로 보고서 전체 작성</label>
+          <p id="report-transfer">이 보고서를 작성하기 위해 {draft.aiModel} 모델에 <strong>현재와 이후 반영본의 본문·표 텍스트 전체</strong>를 보냅니다. 취합명, 기한, 기준 시각, 보고 지침과 집계 수치도 함께 보냅니다.</p>
+          <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일과 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
+          <p>반영본이 바뀌면 한 쪽 보고서를 다시 씁니다. 직접 고친 문장은 유지됩니다.</p>
         </div>}
       </>}
     </div>

@@ -25,6 +25,7 @@ class Change(BaseModel):
     edits: dict[str, str] = Field(default_factory=dict)
     line: str = ""
     ai: bool | None = None
+    aiFullText: bool = False
     aiModel: str = ""
     aiBinding: str = ""
 
@@ -37,7 +38,7 @@ def model(store, db, user):
             if spec.id in shared.ACCOUNT_MODELS and spec.id in allowed:
                 provider = allowed[spec.id]
                 if spec.matches(provider.key):
-                    return spec.name, digest(("policy-report-v2:" + provider.key).encode()), provider
+                    return spec.name, digest(("policy-report-full-v1:" + provider.key).encode()), provider
     return "", "", None
 
 
@@ -120,6 +121,7 @@ def describe(store, db, job, user, targets):
         aiRequested=bool(run["destination"]),
         aiBinding=binding(job, pin),
         aiUsed=bool(prior and prior["ai_used"]),
+        aiFullText=bool(lines and lines[0].get("aiFullText")),
         aiSources=lines[0].get("aiSources") if lines else None,
     )
 
@@ -153,7 +155,8 @@ def change(store, db, job, user, data):
         if data.ai is not None:
             name, pin, _ = model(store, db, user)
             require(
-                not data.ai or (pin and name == data.aiModel and data.aiBinding == binding(job, pin)), 409
+                not data.ai or (data.aiFullText and pin and name == data.aiModel
+                                and data.aiBinding == binding(job, pin)), 409
             )
             destination = pin if data.ai else ""
         for key, value in data.edits.items():
@@ -380,8 +383,7 @@ async def build(bridge, job):
             from . import collection_insight
 
             error = "ai"
-            async with asyncio.timeout(240):
-                title, draft, expected = await collection_insight.compose(store, task, facts)
+            title, draft, expected = await collection_insight.compose(store, task, facts)
 
             def recheck(db):
                 collection_insight.verify(store, db, task, facts, expected)

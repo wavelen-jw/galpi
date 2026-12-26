@@ -1,5 +1,6 @@
 """Full policy reports from the current, authorised application set only."""
 
+import asyncio
 from contextlib import aclosing
 from datetime import datetime
 from decimal import Decimal
@@ -10,7 +11,8 @@ import re
 from . import collection_analysis as analysis, collection_compile as compilation, shared, writing
 from .backend.compaction import policy
 from .backend.runtime import GUIDE, limits, visible_answer_text
-from .backend.store import digest, dump
+from .backend.store import digest, dump, now
+from . import collection_reading as reading
 from .writing.profiles import policy_format
 
 SECTIONS = ("조사 개요", "제출 현황", "주요 결과", "향후 조치")
@@ -26,8 +28,8 @@ REQUEST = """기관별 반영 자료를 비교해 총괄자가 결정을 내릴 
 제목은 수치 없이 간결하게 쓴다. 제출 현황에는 {기준}, {현황}, 제출 기한 {기한}을 모은다.
 {기한}은 제출 기한이며 향후 조치 일정에 쓰지 않는다. 주요 합계는 항목명과 함께 본문에 넣고, 지침에서 요청한 수치들은 빠짐없이 담는다. 미반영 기관 추정에 관한 작성 지시는 원고에서 뺀다.
 기호에 이미 포함된 단위·기준·기한 등의 말은 중복하지 않는다. 대표 기관을 언급할 때는 {A1} 같은 기호로 지칭한다.
-기관별 발췌를 종합해 어떤 절차가 어떤 부담을 줄였는지 비교하고 이를 뒷받침하는 구체적 사례를 고른다.
-공통 경향은 기관 명단 없이 설명한다. 기관을 직접 언급할 때는 그 기관의 발췌에서 확인한 절차와 결과만
+기관별 제출 내용과 분석을 종합해 어떤 절차가 어떤 부담을 줄였는지 비교하고 이를 뒷받침하는 구체적 사례를 고른다.
+공통 경향은 기관 명단 없이 설명한다. 기관을 직접 언급할 때는 그 기관의 자료에서 확인한 절차와 결과만
 연결한다. 비슷한 목적을 가진 기관도 실제 방법이 다르면 같은 조치를 했다고 묶지 않는다.
 판단에 필요한 대표 사례와 대조 사례에 집중한다. 향후 조치는 이 비교로 알 수 있는 적용 조건을 제안한다.
 주요 결과는 두세 문단, 나머지 장은 각 한 문단으로 작성한다. 한 문단은 한두 줄로 읽히게 압축한다.
@@ -44,6 +46,10 @@ FORMAT = """한 쪽용 최종 원고만 출력한다. 첫 줄 ## 제목, 네 장
 
 class Unavailable(Exception):
     """Cannot issue, finish or verify the authorised report."""
+
+
+class OutputLimit(Unavailable):
+    """An unfinished answer cannot be used as an analysis."""
 
 
 def packet(store, db, task, facts):
@@ -71,16 +77,16 @@ def packet(store, db, task, facts):
     blocked = shared.blocked(db, owner, model_id) | shared.blocked_live(
         db, owner, getattr(store, "live_sources", ()), provider.key, ""
     )
-    # A new submission may have a grant for this report alone. It never grants
-    # general library access. An explicit file revocation removes the grant.
+    # The full-text grant is bound to the current application set and model.
+    # It never grants general library access. Individual revocations take priority.
     permitted = {
         r[0]
         for r in db.execute(
             """SELECT s.id FROM sources s JOIN hwpx_submissions h ON h.source=s.id
                JOIN hwpx_targets t ON t.applied=h.id AND t.id=h.target
                LEFT JOIN settings g ON g.name='collection.extract.'||s.id
-               WHERE t.collection=? AND s.owner=? AND (s.approved=1 OR g.value=?)""",
-            (task["job"], owner, task["job"] + ":" + pin),
+               WHERE t.collection=? AND s.owner=? AND (s.approved=1 OR coalesce(g.value,'')<>'revoked')""",
+            (task["job"], owner),
         )
     } - blocked
     previous = db.execute(
@@ -100,14 +106,20 @@ def packet(store, db, task, facts):
     entries = {}
     changed = []
     names = {}
-    for index, row in enumerate(facts, 1):
+    for row in facts:
         if row["source"] not in permitted:
             continue
-        key = f"A{index}"
+        key = row["agency"]
         names[key] = row["name"]
         if row["applied"] not in prior:
             changed.append(key)
-        entries[key] = dict(text=row["entries"], values={})
+        body = "\n".join(row["body"])
+        if not body.strip():
+            raise Unavailable
+        # Retain named cases alongside each reading even when the model
+        # paraphrases a case title. User instructions can refer to it by name.
+        titles = [value for name, value in row["entries"] if analysis.CASE.fullmatch(name)]
+        entries[key] = dict(text=body, cases=titles, values={})
         for j, (label, number, unit) in enumerate(row["amounts"], 1):
             ref = f"{key}_{j}"
             entries[key]["values"][ref] = label
@@ -136,6 +148,11 @@ def packet(store, db, task, facts):
 
 
 async def complete(provider, items, recheck):
+    async with asyncio.timeout(240):
+        return await _complete(provider, items, recheck)
+
+
+async def _complete(provider, items, recheck):
     caps = policy(provider)[0]
     cap = caps.output
     size = limits(items) + limits(getattr(provider, "instructions", GUIDE)) + 1024
@@ -157,14 +174,13 @@ async def complete(provider, items, recheck):
         # reasoning-only length exit. Never continue or replay a partial answer.
         larger = getattr(provider, "empty_recovery_output_cap", 0)
         if (
-            attempt
-            or larger <= cap
-            or result.get("status") != "incomplete"
+            result.get("status") != "incomplete"
             or (result.get("incomplete_details") or {}).get("reason") != "max_output_tokens"
             or (result.get("usage") or {}).get("output_tokens") != cap
-            or any(i["type"] != "reasoning" for i in result["output"])
         ):
             raise Unavailable
+        if attempt or larger <= cap or any(i["type"] != "reasoning" for i in result["output"]):
+            raise OutputLimit
         recheck()
         cap = larger
     else:
@@ -265,14 +281,19 @@ async def compose(store, task, facts):
 
     def recheck():
         with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             verify(store, db, task, facts, expected)
+            db.execute("UPDATE collection_report_runs SET expires=? WHERE job=? AND lease=?",
+                       (now() + 300, task["job"], task["lease"]))
 
     request = REQUEST + "\n보고 지침\n" + task["instruction"]
-    draft = await complete(
-        provider,
-        [dict(role="user", content=guide + "\n" + request + "\n제출 자료(JSON)\n" + dump(data))],
-        recheck,
-    )
+    prefix = guide + "\n" + request + "\n제출 자료(JSON)\n"
+    prepared = data
+    if len(data["agencies"]) > 1 or reading.room(provider, reading.request(prefix + dump(data))) < 0:
+        prepared = await reading.analyze(store, task, facts, expected, recheck)
+        prepared = await reading.fit(provider, prefix, prepared, recheck)
+    recheck()
+    draft = await complete(provider, reading.request(prefix + dump(prepared)), recheck)
     recheck()
     # Same draft-format workflow as Galpi's planning report. Only the request
     # and the completed draft travel to the second pass, no original attachments.
@@ -301,5 +322,6 @@ async def compose(store, task, facts):
         if row["section"] in ("주요 결과", "향후 조치") and not refs:
             basis["inputs"] = [item["hash"] for item in facts]
         row["evidence"] = digest(dump([data["instruction"], basis]).encode())
-    rows[0].update(title=title, signature=signature, method=proof["sha256"], aiSources=len(data["agencies"]))
+    rows[0].update(title=title, signature=signature, method=proof["sha256"],
+                   aiFullText=True, aiSources=len(data["agencies"]))
     return title, rows, expected

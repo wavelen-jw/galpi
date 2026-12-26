@@ -373,12 +373,6 @@ def save(
                 ).fetchone()
             )
         if room:
-            # A normal version save may later be submitted unchanged. The
-            # grant is usable only after the exact source becomes applied.
-            from .collection_review import grant_extract
-            target = db.execute("SELECT collection FROM hwpx_targets WHERE team=? AND doc=?", (team, doc)).fetchone()
-            if target:
-                grant_extract(db, target["collection"], sid)
             if not submission:
                 require(login and identify(db, login) == account, 403)
             existing = db.execute(

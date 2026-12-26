@@ -7,7 +7,9 @@ import json
 import re
 
 from .backend.store import dump
-from .collection_validation import sections, grid, entry
+from .backend.extraction import _tag
+from .collection_text import TEXT_VERSION, paragraphs, redact, roots
+from .collection_validation import text, grid, entry
 from .collection_messages import clean
 from .teams import original
 
@@ -83,12 +85,18 @@ def pairs(table):
 
 
 def fields(raw):
-    for i, (paragraphs, tables) in enumerate(sections(raw)):
+    yield from _fields(roots(raw))
+
+
+def _fields(sections):
+    for i, root in enumerate(sections):
+        tables = list(root.iterfind(".//{*}tbl"))
+        paragraphs = (text(p) for p in root if _tag(p) == "p")
         for j, para in enumerate(paragraphs):
             line = re.split(r"[:：]", para, 1)
             if len(line) == 2:
                 yield (i, -1, j), (line[0], line[1].strip())
-            elif len(para) > 12 and not tables:
+            elif para:
                 yield (i, -1, j), ("제출 내용", para)
         for j, table in enumerate(tables):
             for k, pair in enumerate(pairs(table)):
@@ -106,7 +114,6 @@ def analyze(raw, template=None):
             not name
             or PRIVATE.search(name)
             or entry(value)
-            or "@" in value
             or re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I)
         ):
             return
@@ -115,15 +122,22 @@ def analyze(raw, template=None):
         number = measurement(name, value)
         if number:
             amounts.append(number)
-        elif len(entries) < 12 and not re.search(r"\d{2,3}[- ]\d{3,4}[- ]\d{4}", value):
-            entries.append([name[:60], value[:240]])
+        else:
+            entries.append([redact(name), redact(value)])
 
-    for position, pair in fields(raw):
+    sections = list(roots(raw))
+    for position, pair in _fields(sections):
         # Preprinted quantities and instructions are not fresh responses.
         if template and template.get(position) == pair:
             continue
         add(*pair)
-    return dict(amounts=amounts, entries=entries, cases=case_count)
+    return dict(
+        amounts=amounts,
+        entries=entries,
+        cases=case_count,
+        body=paragraphs(sections),
+        textVersion=TEXT_VERSION,
+    )
 
 
 def collect(store, job, items):
@@ -133,6 +147,11 @@ def collect(store, job, items):
             "SELECT s.hash FROM hwpx_collections c JOIN sources s ON s.id=c.template WHERE c.id=?",
             (job,),
         ).fetchone()
+        # An earlier ordinal arriving later must not renumber the institutions
+        # whose analyses are already current.
+        keys = {r[0]: f"A{r[1] + 1}" for r in db.execute(
+            "SELECT id,ordinal FROM hwpx_targets WHERE collection=?", (job,)
+        )}
         cached = {
             r["applied"]: r
             for r in db.execute(
@@ -146,19 +165,19 @@ def collect(store, job, items):
     inserts = []
     for item in items:
         row = cached.get(item["applied"])
-        if row and row["hash"] == item["hash"]:
-            facts = json.loads(row["facts"])
-        else:
+        facts = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
+        if facts.get("textVersion") != TEXT_VERSION or "body" not in facts:
             if template is None:
                 template = dict(fields(original(store, source)))
             facts = analyze(original(store, item), template)
             inserts.append((job, item["target"], item["applied"], item["hash"], dump(facts)))
-        out.append(dict(item, **facts))
+        out.append(dict(item, agency=keys[item["target"]], **facts))
     if inserts:
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.executemany(
-                "INSERT OR IGNORE INTO collection_report_facts(job,target,applied,hash,facts) VALUES(?,?,?,?,?)",
+                """INSERT INTO collection_report_facts(job,target,applied,hash,facts) VALUES(?,?,?,?,?)
+                   ON CONFLICT(job,target,applied) DO UPDATE SET hash=excluded.hash,facts=excluded.facts""",
                 inserts,
             )
     return out
