@@ -64,11 +64,15 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
 
 
 def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
-    sent, counted = [], []
+    sent, counted, compacted = [], [], []
 
     async def count(**kwargs):
         counted.append(kwargs)
         return SimpleNamespace(input_tokens=100)
+
+    async def compact(**kwargs):
+        compacted.append(kwargs)
+        return SimpleNamespace(output=[], usage=SimpleNamespace(model_dump=lambda **kw: {}))
 
     async def create(**kwargs):
         sent.append(kwargs)
@@ -78,7 +82,8 @@ def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
 
     @asynccontextmanager
     async def client(_):
-        yield SimpleNamespace(responses=SimpleNamespace(create=create, input_tokens=SimpleNamespace(count=count)))
+        endpoints = SimpleNamespace(create=create, compact=compact, input_tokens=SimpleNamespace(count=count))
+        yield SimpleNamespace(responses=endpoints)
 
     monkeypatch.setattr(runtime, "client", client)
     inputs = [dict(role="user", content="기존 역할을 유지하고 간단히 정리해 줘.")]
@@ -86,15 +91,65 @@ def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
     async def run():
         luna = runtime.Luna()
         assert await luna.count_input(inputs, []) == 100
+        await luna.compact(inputs)
         return [event async for event in luna.stream(inputs, [], False, 512)]
 
     assert asyncio.run(run()) == [("delta", "결과")]
-    assert len(sent) == len(counted) == 1
-    assert sent[0]["input"] == counted[0]["input"] == inputs
-    assert sent[0]["instructions"] == counted[0]["instructions"] == runtime.GUIDE
+    assert len(sent) == len(counted) == len(compacted) == 1
+    assert sent[0]["input"] == counted[0]["input"] == compacted[0]["input"] == inputs
+    guide = runtime.Luna.instructions
+    assert sent[0]["instructions"] == counted[0]["instructions"] == compacted[0]["instructions"] == guide
+    assert guide.count(REDESIGN_GUIDANCE) == 1
+    assert EDIT_GUIDANCE not in guide
     assert runtime.GUIDE.count(EDIT_GUIDANCE) == 1
     assert REDESIGN_GUIDANCE not in runtime.GUIDE
+    assert REDESIGN_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
     assert EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
+
+
+def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_path, monkeypatch):
+    """A bare adapter lacks the hosted model's writing scope menu."""
+    from fastapi.testclient import TestClient
+
+    from galpi import create_app
+    from galpi.models import Destinations
+    from tests.core.test_app import send
+    from tests.galpi.test_onedit import Config, FRAME, HOST, RELEASE
+
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
+    monkeypatch.setenv("GALPI_ONEDIT_HOST_ORIGIN", HOST)
+    monkeypatch.setenv("GALPI_ONEDIT_EDITOR_ORIGIN", FRAME)
+    monkeypatch.setattr(Config, "assets", lambda self: (RELEASE, {"/ai/editor/": b"<html></html>"}))
+    monkeypatch.setenv("GALPI_INKLING_ACCOUNTS", "writer@example.org")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture")
+    monkeypatch.delenv("GALPI_INKLING_ROUTE", raising=False)
+    monkeypatch.delenv("GALPI_INKLING_KEY_FILE", raising=False)
+    (profile, adapter), = inkling.configured()
+    sent = []
+
+    async def capture(messages, tools, final, cap):
+        sent.append((messages, tools))
+        yield "delta", "원고"
+        yield "response", dict(status="completed", output=[dict(
+            type="message", role="assistant", content=[dict(type="output_text", text="원고")])])
+
+    monkeypatch.setattr(adapter, "request", capture)
+    app = create_app(tmp_path / "work", adapter)
+    Destinations([(profile, adapter)]).bind(app.state.store)
+    question = "추진 목적에 맞게 운영 방법만 다시 써 줘."
+    source = "이용자가 직접 운영하는 도서관\n운영 방법\n○ 매년 설문을 실시한다."
+    with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
+        client.headers["Authorization"] = "Bearer " + app.state.store.identity("writer")
+        sid = client.post("/api/files", headers={"X-Filename": "brief.txt"}, content=source.encode()).json()["id"]
+        path = "/api/chats/" + client.post("/api/chats").json()["id"]
+        send(client, path, question, files=[sid], current_only=True, use_attached=True, writing_mode="auto")
+    (messages, tools), = sent
+    system, user = messages
+    assert system == dict(role="system", content=adapter.instructions)
+    assert system["content"].count(REDESIGN_GUIDANCE) == 1
+    assert user["content"].endswith(question) and "매년 설문" in user["content"]
+    menu, = [tool for tool in tools if tool["name"] == "writing_method"]
+    assert "revision" in menu["parameters"]["properties"]["scope"]["enum"]
 
 
 @pytest.mark.parametrize("factory", [
