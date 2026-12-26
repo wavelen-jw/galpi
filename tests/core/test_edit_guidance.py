@@ -112,12 +112,17 @@ def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
     assert EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
 
 
-@pytest.mark.parametrize("question", [
-    "추진 목적에 맞게 운영 방법만 다시 써 줘.",
-    "이용자 의견이 실제 결정으로 이어지게 운영 방법을 바꿔 줘. 승인권과 확정된 조건은 유지해.",
-    "운영 방법은 확정됐어. 매년 실시한다는 조건을 지키고 표현만 다듬어 줘.",
-], ids=["redesign", "handoff", "wording-only"])
-def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_path, monkeypatch, question):
+_SHORTEN = "운영 방법만 두 문장으로 줄여 줘. 접수 경로와 한도, 승인권은 남기고 검토 중인 안은 빼 줘."
+
+
+@pytest.mark.parametrize(("question", "use_revision"), [
+    ("추진 목적에 맞게 운영 방법만 다시 써 줘.", False),
+    ("이용자 의견이 실제 결정으로 이어지게 운영 방법을 바꿔 줘. 승인권과 확정된 조건은 유지해.", False),
+    ("운영 방법은 확정됐어. 매년 실시한다는 조건을 지키고 표현만 다듬어 줘.", False),
+    (_SHORTEN, False),
+    (_SHORTEN, True),
+], ids=["redesign", "handoff", "wording-only", "shorten", "shorten-with-revision"])
+def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_path, monkeypatch, question, use_revision):
     """A bare adapter lacks the hosted model's writing scope menu."""
     from fastapi.testclient import TestClient
 
@@ -125,6 +130,7 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     from galpi.backend.store import digest, dump
     from galpi.core.context import BOUNDARY
     from galpi.models import Destinations
+    from galpi.writing.profiles import REVISION
     from tests.core.test_app import send
     from tests.galpi.test_onedit import Config, FRAME, HOST, RELEASE
 
@@ -141,6 +147,11 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
 
     async def capture(messages, tools, final, cap):
         sent.append((messages, tools))
+        if use_revision and len(sent) == 1:
+            yield "response", dict(status="completed", output=[dict(
+                type="function_call", name="writing_method", call_id="revision",
+                arguments=dump(dict(method="policy-report", scope="revision")))])
+            return
         yield "delta", "원고"
         yield "response", dict(status="completed", output=[dict(
             type="message", role="assistant", content=[dict(type="output_text", text="원고")])])
@@ -148,28 +159,40 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     monkeypatch.setattr(adapter, "request", capture)
     app = create_app(tmp_path / "work", adapter)
     Destinations([(profile, adapter)]).bind(app.state.store)
-    source = (
-        "이용자가 직접 운영하는 도서관\n확정 사항\n○ 최종 승인권자는 관장이다.\n"
-        "운영 방법\n○ 매년 설문을 실시한다.\n○ 담당자가 설문 응답을 취합한다."
-    )
+    source = "\n".join([
+        "이용자가 직접 운영하는 도서관", "확정 사항",
+        "○ 도서관 누리집에서 제안을 받는다.",
+        "○ 1인당 월 2건, 도서관 전체 월 30건까지 접수한다.",
+        "○ 최종 승인권자는 관장이다.",
+        "운영 방법", "○ 매년 설문을 실시한다.", "○ 담당자가 설문 응답을 취합한다.",
+        "검토 중", "○ 월 50건으로 확대하는 방안은 미정이다.",
+    ])
     with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
         client.headers["Authorization"] = "Bearer " + app.state.store.identity("writer")
         sid = client.post("/api/files", headers={"X-Filename": "brief.txt"}, content=source.encode()).json()["id"]
         path = "/api/chats/" + client.post("/api/chats").json()["id"]
         send(client, path, question, files=[sid], current_only=True, use_attached=True, writing_mode="auto")
         receipts = client.get(path).json()["turns"][-1]["receipts"]
-    (messages, tools), = sent
+    assert len(sent) == (2 if use_revision else 1)
+    messages, tools = sent[0]
     system, user = messages
     assert system == dict(role="system", content=adapter.instructions)
     assert system["content"].count(INKLING_EDIT_GUIDANCE) == 1
     assert user["role"] == "user"
     assert user["content"].startswith(BOUNDARY) and user["content"].endswith(question)
     assert user["content"].count(question) == 1
-    assert "이용자가 직접 운영" in user["content"] and "매년 설문" in user["content"]
-    assert "최종 승인권자는 관장" in user["content"] and "설문 응답을 취합" in user["content"]
+    # A short output request must not trim source conditions outside the edit span.
+    remaining = user["content"]
+    for line in source.splitlines():
+        _, found, remaining = remaining.partition(line)
+        assert found, line
     assert INKLING_EDIT_GUIDANCE not in user["content"]
-    settings = digest(dump([system["content"], tools, adapter.key]).encode())
-    assert [r["settings_sha256"] for r in receipts if "settings_sha256" in r] == [settings]
+    if use_revision:
+        follow, _ = sent[1]
+        assert follow[:2] == messages
+        assert follow[-1]["role"] == "tool" and REVISION in follow[-1]["content"]
+    settings = [digest(dump([batch[0]["content"], menu, adapter.key]).encode()) for batch, menu in sent]
+    assert [r["settings_sha256"] for r in receipts if "settings_sha256" in r] == settings
     menu, = [tool for tool in tools if tool["name"] == "writing_method"]
     assert "revision" in menu["parameters"]["properties"]["scope"]["enum"]
 
