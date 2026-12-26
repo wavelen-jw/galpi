@@ -40,6 +40,18 @@ ASSESSMENT_CSP = (
 )
 
 
+def _versioned_assets(directory):
+    """Vite emits this list for the current build, excluding retained old chunks."""
+    try:
+        files = json.loads((Path(directory) / "galpi-current-assets.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+    if not isinstance(files, list):
+        return frozenset()
+    return frozenset("/work/" + name for name in files if isinstance(name, str) and
+                     re.fullmatch(r"assets/[\w.-]+-[\w-]{8}\.(?:js|css|svg)", name, re.ASCII))
+
+
 def private(root, luna, solar, *, skills=()):
     """Compatibility entry point for the current site and its replay clients."""
     return private_models(root, ((LUNA, luna), (SOLAR, solar)), skills=skills)
@@ -103,6 +115,7 @@ class Site:
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
+        self.versioned_assets = _versioned_assets("dist")
         from .team_link import configured
         self.team_link = configured(self)
         if accounts:
@@ -193,6 +206,9 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
+                if (path in self.versioned_assets and message["status"] == 200
+                        and req.method in ("GET", "HEAD") and "set-cookie" not in headers):
+                    headers["Cache-Control"] = "private, max-age=31536000, immutable"
                 if path == "/work/ops":
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP

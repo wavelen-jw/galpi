@@ -520,8 +520,16 @@ def install(app, routes):
         return {}
 
     @routes.get("/teams")
-    def teams(user: Annotated[str, user_auth]):
+    def teams(user: Annotated[str, user_auth], invitation_count: bool = False):
         with store.db() as db:
+            if invitation_count:
+                # Use the same membership and creator visibility as the directory.
+                count = db.execute("""SELECT count(*) FROM team_members m
+                    JOIN teams t ON t.id=m.team
+                    JOIN team_members creator ON creator.team=t.id AND creator.role='owner'
+                    JOIN galpi_accounts a ON a.workspace=creator.account
+                    WHERE m.account=? AND m.joined=0""", (user,)).fetchone()[0]
+                return {"count": count}
             return [
                 dict(r)
                 for r in db.execute(
