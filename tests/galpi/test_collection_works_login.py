@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import json
 import ssl
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -51,10 +51,16 @@ def test_callback_single_use_bound_to_login(manager, browsers, works):
     register(other, SECOND)
     abandoned = redirect(manager, works)
     url = redirect(manager, works)
+    assert manager.get(MAIL).json()["works"]["step"] == "waiting"
+    assert not other.get(MAIL).json()["works"]["step"]
+    store = manager.web.work.state.store
+    user = manager.headers["X-Galpi-Workspace"]
+    assert not works_auth.status(store, user, HOST, "another-login")["step"]
     assert manager.get(abandoned).status_code == 403
     assert manager.get(CALLBACK + "?code=bad&state=wrong").status_code == 403
     landing = manager.get(url, headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
     assert landing.status_code == 200
+    assert manager.get(MAIL).json()["works"]["step"] == "returned"
     assert "no-store" in landing.headers["cache-control"]
     assert all(v in landing.headers["set-cookie"].lower() for v in ("secure", "httponly", "samesite=strict"))
     assert manager.get(url).status_code == 403
@@ -63,6 +69,7 @@ def test_callback_single_use_bound_to_login(manager, browsers, works):
     assert other.post(CALLBACK).status_code == 403
     assert not works.calls["authorization_code"]
     assert manager.post(CALLBACK).status_code == 204
+    assert not manager.get(MAIL).json()["works"]["step"]
     assert manager.post(CALLBACK).status_code == 403
     assert works.calls["authorization_code"] == 1
     assert not other.get(MAIL).json()["works"]["connected"]
@@ -79,6 +86,24 @@ def test_callback_single_use_bound_to_login(manager, browsers, works):
     assert not manager.post(DISCONNECT).json()["works"]["connected"]
     assert manager.get(pending).status_code == 403
     assert works.calls["revoke"] == 1 and not works.refresh and not works.access
+
+
+def test_oauth_events_only_identify_stages(manager, works):
+    ops = manager.web.ops
+    ops.enabled = True
+    url = redirect(manager, works)
+    assert manager.get(url).status_code == 200
+    receipt = manager.cookies.get(works_auth.COOKIE)
+    assert manager.post(CALLBACK).status_code == 204
+    events = list(ops.q.queue)
+    assert [(row[2], row[3]) for row in events if "works_" in row[2]] == [
+        ("teams.works_connect.POST", 200),
+        ("web.works_callback.GET", 200),
+        ("web.works_callback.POST", 204),
+    ]
+    query = parse_qs(urlsplit(url).query)
+    sensitive = (query["state"][0], query["code"][0], receipt, works.secret, *works.access, *works.refresh)
+    assert not any(value in str(events) for value in sensitive)
 
 
 def test_rotation_is_single_flight_and_no_silent_account_reuse(manager, works):
@@ -147,6 +172,18 @@ def test_real_mail_recovery_uses_original_request_and_job(manager, works):
         assert db.execute("SELECT count(*) FROM hwpx_submissions").fetchone()[0] == 1
 
 
+def test_trial_app_replacement_reloads_without_restart(manager, works):
+    abandoned = redirect(manager, works)
+    works.client, works.secret = "replacement-app", "replacement-credential"
+    works.path.write_text(json.dumps(dict(works.settings, client_id=works.client, client_secret=works.secret)))
+    assert not manager.get(MAIL).json()["works"]["step"]
+    assert manager.get(abandoned).status_code == 403
+    authenticate(manager, works)
+    assert works.calls["authorization_code"] == 1
+    assert manager.get(abandoned).status_code == 403
+    assert manager.get(MAIL).json()["works"]["connected"]
+
+
 def test_environment_and_callback_isolation(manager, works):
     authenticate(manager, works)
     original = works.settings.copy()
@@ -194,16 +231,54 @@ def test_rate_limit_survives_restart_and_refresh_without_rotation(manager, works
     assert works.calls["attachment"] == 2
 
 
-def test_oauth_cancellation_and_timeout_invalidate_state(manager, works):
+def test_oauth_cancellation_and_timeout_invalidate_state(manager, works, monkeypatch):
     url = redirect(manager, works)
-    from urllib.parse import parse_qs
-
     state = parse_qs(urlsplit(url).query)["state"][0]
     assert manager.get(CALLBACK, params=dict(state=state, error="access_denied")).status_code == 403
     assert manager.get(url).status_code == 403
+    assert manager.get(MAIL).json()["works"]["step"] == "rejected"
     fresh = redirect(manager, works)
-    with manager.web.db() as db:
-        db.execute("UPDATE collection_works_state SET expires=0")
+    clock = works_auth.now() + 601
+    monkeypatch.setattr(works_auth, "now", lambda: clock)
+    assert manager.get(MAIL).json()["works"]["step"] == "expired"
     assert manager.get(fresh).status_code == 403
     assert manager.post(CALLBACK).status_code == 403
     assert not works.calls["authorization_code"]
+    clock += 90
+    assert not manager.get(MAIL).json()["works"]["step"]
+
+
+def test_failed_exchange_is_visible_and_cannot_overwrite_retry(manager, works, monkeypatch):
+    authenticate(manager, works)
+    initial = manager.get(MAIL).json()["works"]
+    exchange = works_auth.exchange
+
+    def observe(*args, **kwargs):
+        assert manager.get(MAIL).json()["works"]["step"] == "exchange"
+        return exchange(*args, **kwargs)
+
+    monkeypatch.setattr(works_auth, "exchange", observe)
+    url = redirect(manager, works)
+    assert manager.get(url).status_code == 200
+    works.codes.clear()
+    assert manager.post(CALLBACK).status_code == 403
+    assert manager.get(MAIL).json()["works"] == dict(initial, step="failed")
+    assert manager.get(url).status_code == 403
+    assert manager.post(CALLBACK).status_code == 403
+    assert works.calls["invalid_grant"] == 1
+
+    retry = []
+
+    def restart(*args, **kwargs):
+        retry.append(redirect(manager, works))
+        raise works_auth.Interrupted(works_auth.UNAVAILABLE)
+
+    assert manager.get(redirect(manager, works)).status_code == 200
+    monkeypatch.setattr(works_auth, "exchange", restart)
+    assert manager.post(CALLBACK).status_code == 403
+    assert manager.get(MAIL).json()["works"] == dict(initial, step="waiting")
+    monkeypatch.setattr(works_auth, "exchange", observe)
+    assert manager.get(retry.pop()).status_code == 200
+    assert manager.post(CALLBACK).status_code == 204
+    result = manager.get(MAIL).json()["works"]
+    assert result["connected"] and not result["step"] and result["generation"] != initial["generation"]

@@ -211,18 +211,73 @@ def smoke(lab, cert, invite):
             button("가입하고 비밀번호 받기").click()
             button("보관했어요. 시작하기").click()
             button("자료 취합").click()
+
+            # A provider can sever the opener's window reference before the user approves.
+            def pause_login(route):
+                route.fulfill(
+                    content_type="text/html; charset=utf-8",
+                    headers={
+                        "Cross-Origin-Opener-Policy": "same-origin",
+                        "Cache-Control": "no-store",
+                        "Referrer-Policy": "no-referrer",
+                    },
+                    body='<button onclick="location.reload()">계속</button>',
+                )
+
+            page.context.route(
+                lambda url: url.startswith(lab.settings["authorize_url"] + "?"), pause_login, times=1
+            )
             with page.expect_popup() as opened:
                 button("네이버웍스 연결").click()
-            if not opened.value.is_closed():
-                opened.value.wait_for_event("close", timeout=15000)
+            popup = opened.value
+            proceed = popup.get_by_role("button", name="계속", exact=True)
+            expect(proceed).to_be_visible()
+            page.bring_to_front()
+            account = page.locator(".collection-account")
+            for _ in range(2):
+                response = page.wait_for_event(
+                    "response", predicate=lambda r: r.url.endswith("/collections/mail"), timeout=10000
+                )
+                if not response.ok or lab.calls["authorize"]:
+                    raise RuntimeError("OAuth waiting check failed")
+                expect(account.get_by_role("status")).to_contain_text("인증 결과를 기다리고 있습니다.")
+                expect(account.get_by_role("alert")).to_have_count(0)
+                expect(account.get_by_role("button", name="인증 다시 시작", exact=True)).to_be_enabled()
+            popup.bring_to_front()
+            proceed.click()
+            if not popup.is_closed():
+                popup.wait_for_event("close", timeout=15000)
+            page.bring_to_front()
+            expect(account).to_contain_text("네이버웍스 연결됨")
             expect(button("네이버웍스 재인증")).to_be_enabled()
+            # A retry must replace the old state. A late redirect from the
+            # abandoned window cannot exchange a second code or undo success.
+            page.context.route(
+                lambda url: url.startswith(lab.settings["authorize_url"] + "?"), pause_login, times=1
+            )
+            with page.expect_popup() as stale:
+                button("네이버웍스 재인증").click()
+            late = stale.value.get_by_role("button", name="계속", exact=True)
+            expect(late).to_be_visible()
+            page.bring_to_front()
+            with page.expect_popup() as current:
+                button("인증 다시 시작").click()
+            if not current.value.is_closed():
+                current.value.wait_for_event("close", timeout=15000)
+            page.bring_to_front()
+            expect(button("네이버웍스 재인증")).to_be_enabled()
+            late.click()
+            expect(stale.value.locator("body[data-error]")).to_be_visible()
+            stale.value.close()
+            expect(account).to_contain_text("네이버웍스 연결됨")
+            expect(account.get_by_role("alert")).to_have_count(0)
             page.once("dialog", lambda event: event.accept())
             with page.expect_response(lambda r: r.url.endswith("/mail/works/disconnect")) as outcome:
                 button("네이버웍스 연결 해제").click()
             if not outcome.value.ok:
                 raise RuntimeError("disconnect_failed")
             expect(button("네이버웍스 연결")).to_be_visible(timeout=15000)
-            if not all(lab.calls[k] == 1 for k in ("authorize", "authorization_code", "revoke")):
+            if (lab.calls["authorize"], lab.calls["authorization_code"], lab.calls["revoke"]) != (3, 2, 2):
                 raise RuntimeError("OAuth lifecycle failed")
             print(
                 json.dumps(
@@ -234,6 +289,8 @@ def smoke(lab, cert, invite):
                         onedit="2.0.32",
                         provider="local HTTPS mock",
                         login="PASS",
+                        coop_wait="PASS",
+                        retry_and_late_callback="PASS",
                         callback="PASS",
                         revoke="PASS",
                         live_provider="NOT_RUN",

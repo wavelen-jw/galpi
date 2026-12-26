@@ -243,13 +243,36 @@ def grant_row(db, key):
     ).fetchone()
 
 
-def status(store, workspace, host):
+def login_step(db, workspace, environment, login):
+    if not login:
+        return ""
+    row = db.execute(
+        """SELECT ticket, pending IS NOT NULL, expires FROM collection_works_state
+        WHERE workspace=? AND environment=? AND login=?""",
+        (workspace, environment, digest(login.encode())),
+    ).fetchone()
+    if not row:
+        return ""
+    ticket, received, expires = row
+    remaining = expires - now()
+    if remaining <= 0:
+        return "expired" if remaining > -90 else ""
+    # Only state and receipt hashes are redeemable. After consumption, a tagged
+    # random claim tracks this attempt without retaining a usable credential.
+    phase = ticket.partition(":")[0]
+    if phase in ("exchange", "rejected", "failed"):
+        return phase
+    return "returned" if received else "waiting"
+
+
+def status(store, workspace, host, login=""):
     try:
         config = settings(host)
     except Interrupted:
         return dict(available=False, connected=False, generation="", reauth=False)
     with store.db() as db:
         row = grant_row(db, (workspace, config.namespace))
+        step = login_step(db, workspace, config.namespace, login)
     connected = False
     if row and row["sealed"]:
         try:
@@ -262,6 +285,7 @@ def status(store, workspace, host):
         connected=connected,
         generation=row["generation"] if row else "",
         reauth=bool(row and not connected),
+        step=step,
     )
 
 
@@ -333,7 +357,10 @@ def land(store, host, query):
         if not row:
             raise HTTPException(403)
         if not query.get("code") or "error" in query:
-            db.execute("DELETE FROM collection_works_state WHERE ticket=?", (ticket,))
+            db.execute(
+                "UPDATE collection_works_state SET ticket=?,expires=? WHERE ticket=?",
+                ("rejected:" + secrets.token_hex(32), now() + 90, ticket),
+            )
             return failed()
         db.execute(
             "UPDATE collection_works_state SET ticket=?,pending=?,expires=? WHERE ticket=?",
@@ -355,7 +382,7 @@ def land(store, host, query):
 def finish(store, host, login, receipt):
     config = settings(host)
     ticket = digest(receipt.encode())
-    claim = secrets.token_hex(32)
+    claim = "exchange:" + secrets.token_hex(32)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
@@ -370,12 +397,20 @@ def finish(store, host, login, receipt):
             "UPDATE collection_works_state SET ticket=?,pending=NULL WHERE ticket=?",
             (claim, ticket),
         )
-    token = exchange(
-        config,
-        grant_type="authorization_code",
-        redirect_uri=config.redirect_uri,
-        code=config.unseal(workspace, row["pending"]),
-    )
+    try:
+        token = exchange(
+            config,
+            grant_type="authorization_code",
+            redirect_uri=config.redirect_uri,
+            code=config.unseal(workspace, row["pending"]),
+        )
+    except WorksError:
+        with store.db() as db:
+            db.execute(
+                "UPDATE collection_works_state SET ticket=?,expires=? WHERE ticket=?",
+                ("failed:" + secrets.token_hex(32), now() + 90, claim),
+            )
+        raise
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         ok = db.execute(

@@ -283,17 +283,17 @@ def install(app, routes, user_auth):
     async def board(user, job):
         return await dashboard(store, getattr(app.state, "team_link", None), user, job)
 
-    def status(user) -> dict:
+    def status(user, login="") -> dict:
         try:
             imap = bool(provider.configured(user))
         except provider.MailError:
             imap = True
-        works = works_auth.status(store, user, app.state.onedit.config.host)
+        works = works_auth.status(store, user, app.state.onedit.config.host, login)
         return dict(enabled=imap or works["connected"], imap=imap, works=works)
 
     @routes.get("/teams/collections/mail")
-    def available(user: Annotated[str, user_auth]):
-        return status(user)
+    def available(user: Annotated[str, user_auth], request: Request):
+        return status(user, request.scope["galpi.session"])
 
     @routes.post("/teams/collections/mail/works/connect")
     def authorize(user: Annotated[str, user_auth], request: Request):

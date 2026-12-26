@@ -125,7 +125,7 @@ def status(root, host):
 
 def main(args=None):
     parser = argparse.ArgumentParser(description="네이버웍스 전용 시험 앱 등록과 로컬 설정 검사")
-    parser.add_argument("operation", choices=("configure", "status"))
+    parser.add_argument("operation", choices=("configure", "status", "match"))
     parser.add_argument("--directory", type=Path, default=directory())
     parser.add_argument("--origin", default=HOST, help="갈피 회원 웹 HTTPS 주소")
     opts = parser.parse_args(args)
@@ -134,6 +134,11 @@ def main(args=None):
         if opts.operation == "configure":
             configure(opts.directory, opts.origin)
         result = status(opts.directory, opts.origin)
+        if opts.operation == "match":
+            supplied = hidden("시험 앱 Client ID만 입력하세요 (숨김) ")
+            matches = works_auth.settings(opts.origin).client_id == supplied
+            print("시험 앱 ID 일치" if matches else "시험 앱 ID 불일치")
+            return 0 if matches else 2
     except (Exception, KeyboardInterrupt):
         print(
             "설정 미준비. 실계정은 연결하지 않았습니다. 비공개 경로와 파일 권한, HTTPS 주소, 입력값 및 의존성을 확인하세요.",

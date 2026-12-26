@@ -55,6 +55,19 @@ def test_setup_and_rotation_do_not_print_or_replace_key(root, monkeypatch, capsy
     assert json.loads(captured.out)["실계정 연결"] == "미확인"
 
 
+def test_check_application_without_changing_or_printing_config(root, monkeypatch, capsys):
+    app, secret = register(root, monkeypatch)
+    other = secrets.token_urlsafe(32)
+    path = root / setup.FILE
+    original = path.read_bytes()
+    for value, expected in ((other, 2), (app, 0)):
+        monkeypatch.setattr(setup, "hidden", lambda label, value=value: value)
+        assert setup.main(["match", "--directory", str(root)]) == expected
+        output = capsys.readouterr()
+        assert all(v not in output.out + output.err for v in (app, secret, other))
+        assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("problem", ["wrong_origin", "truncated", "permissive", "link", "checkout"])
 def test_unsafe_or_broken_configuration_refused_before_prompt(root, problem, monkeypatch):
     register(root, monkeypatch)
