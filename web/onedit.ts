@@ -59,9 +59,7 @@ type Paragraphs = {start:number; more:boolean; entries:{
 }[]};
 type WorkingCopy = {mode:"working"; binding:Binding; sessionId:string; transfer:true;
   body:Paragraphs; cell:Paragraphs};
-export type WritingSpec = {key:string; sha256:string} | {template:string; example:string} | {reference:string}
-  | {draft:"edit";key:string;sha256:string} | {draft:"revise";turn:string}
-  | {draft:"request";roles?:string} | {draft:"conversation"} | {draft:"template"|"example";source:string};
+export type WritingSpec = {key:string; sha256:string} | {reference:string};
 export type ModelSelection =
   | {mode:"edit"|"ask";panel:string;snapshot:Snapshot;text:string;transfer:true;adjacent?:{before:string;after:string}}
   | { mode: "compose"; style?: typeof REPORT_STYLE; writing?: WritingSpec }
@@ -98,7 +96,7 @@ export type Port = {
 export type Saved = { hostVersion: string; sha256: string; proof: string; name: string; version: number };
 type UnknownOperation = { id: string; check: Check };
 type ExportRef = Pick<Export, "exportId" | "binding" | "sha256" | "exportRevision">;
-async function checkResponse(r: Response) {
+export async function checkResponse(r: Response) {
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
     throw Error(typeof data.detail === "string" ? data.detail : "온편집 연결을 확인하세요.");

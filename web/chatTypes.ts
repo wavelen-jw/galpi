@@ -43,9 +43,8 @@ export type Memory = {
 };
 export type Ref = { article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
-  kind:"builtin" | "draft" | "reference" | "personal"; key?:string; title?:string; sha256?:string;
-  draft?:"conversation"|"template"|"example"|"request"|"edit"|"revise"; turn?:string; source?:string; roles?:string;
-  template?:string; example?:string; reference?:string;
+  kind:"builtin" | "studio" | "draft" | "reference" | "personal"; key?:string; title?:string; sha256?:string;
+  studio?:"create"|"control"|"test"; reference?:string;
   selection?:"manual"|"auto"; style?:string; styleTitle?:string; version?:number;
   delivery?:"revision"; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
 };

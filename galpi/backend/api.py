@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, conversation_draft, restricted_input
+from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
 from .store import search_text, Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
@@ -455,7 +455,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             )
         return {"id": id, "target": target} if target else {"id": id}
 
-    async def send(cid: str, p: Send, o: str):
+    async def send(cid: str, p: Send, o: str, *, studio=False):
         timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
         default_provider = provider = app.state.provider_for_owner(o)
         selected = getattr(p, "model", None)
@@ -486,12 +486,6 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 p.onedit = None
                 if automatic and p.writing_mode is None:
                     p.writing_mode = "auto"
-        if (isinstance(p, DirectSend) and p.parent and p.writing_mode == "auto" and not preview
-                and hasattr(app.state, "onedit") and p.onedit in (None, {"mode": "compose"})
-                and not (p.files or p.web or p.target or p.correction or p.current_only or retry_of)
-                and conversation_draft(p.text)):
-            p.writing_mode = None
-            p.onedit = {"mode": "compose", "writing": {"draft": "conversation"}}
         if getattr(p, "writing_mode", None) is not None and (
             preview or not hasattr(app.state, "onedit") or p.web or p.correction
             or (p.onedit is not None and p.onedit != {"mode": "compose"}
@@ -502,10 +496,15 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         # All target and attachment grants are still checked below.
         writing_spec = p.onedit.get("writing") if p.onedit and p.onedit.get("mode") == "compose" else None
         guide_target = isinstance(writing_spec, dict) and set(writing_spec) == {"key", "sha256"}
-        request_draft = isinstance(writing_spec, dict) and writing_spec.get("draft") == "request"
-        if request_draft and isinstance(p, DirectSend):
-            # Preserve the same input-only boundary on a retry without the draft menu.
+        if studio:
+            # Only this endpoint may start an independent, non-personalized run.
+            if (not common or not isinstance(p, DirectSend) or not automatic or not p.use_attached
+                    or p.parent or retry_of or p.target or p.writing_mode
+                    or not isinstance(writing_spec, dict) or "studio" not in writing_spec):
+                raise HTTPException(400, "incompatible_writing_options")
             p.current_only = True
+        elif isinstance(writing_spec, dict) and "studio" in writing_spec:
+            raise HTTPException(400, "incompatible_writing_options")
         if p.onedit is not None and (preview or not hasattr(app.state, "onedit")
                                      or p.web or (p.target and not guide_target) or p.correction):
             raise HTTPException(403, "editor_unavailable")
@@ -544,7 +543,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if isinstance(p, DirectSend) and p.current_only and (
                     p.target or p.web or (p.onedit is not None and (
                         p.onedit.get("mode") != "compose"
-                        or ("writing" in p.onedit and not guide_target and not request_draft)))):
+                        or ("writing" in p.onedit and not guide_target and not studio)))):
                 raise HTTPException(400, "conflicting_source_scope")
             workspace = (p.workspace or "").strip().casefold()
             if p.parent:
@@ -596,6 +595,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if models is None:
                     raise HTTPException(403, "model_unavailable")
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
+                if studio:
+                    turn_store.auto_memory = False
             elif work:
                 turn_store = work.view(store, db, o, p, epoch, key, workspace)
             if p.target and (
@@ -619,6 +620,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             rid = uid("T")
             if p.onedit is not None:
                 p.onedit = app.state.onedit.for_model(db, o, cid, rid, p, key, workspace, turn_store=turn_store)
+            if studio and isinstance(writing_spec, dict):
+                label = {"create": "스킬 초안", "control": "스킬 적용 전", "test": "스킬 시험"}
+                title = label[writing_spec["studio"]] + " · " + title
             if preview:
                 if len(active) >= 3 or any(u == o for u, _ in active.values()):
                     raise HTTPException(429, "preview_busy")
@@ -709,6 +713,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return await send(cid, p, o)
 
     app.post("/api/chats/{cid}/send", name="send")(direct_send if direct_chat else standard_send)
+
+    if direct_chat:
+        @app.post("/api/skill-studio/run")
+        async def studio_run(p: DirectSend, o: Annotated[str, authenticated]):
+            return await send("new", p, o, studio=True)
 
     @app.post("/api/runs/{rid}/seen")
     def mark_seen(rid: str, o: Annotated[str, authenticated]):

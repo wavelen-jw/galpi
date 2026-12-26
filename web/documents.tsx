@@ -724,7 +724,7 @@ export function useDocuments(o: Options) {
   const invalidRange=intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
   const attached = !!(shared?.pin || pin || intent || stale);
   const writing = intent && typeof intent === "object" ? intent : null;
-  const exactFiles = writing && (writing.weekly || "draft" in writing.spec || "template" in writing.spec);
+  const exactFiles = writing?.weekly;
   const missingFile = !!exactFiles && (writing.files.length!==o.writingFiles.files.length ||
     writing.files.some((id,i)=>id!==o.writingFiles.files[i]?.id)) || !!writing?.files.some(id=>{
     const files = id===writing.fromLibrary ? o.writingFiles.saved : o.writingFiles.files;
@@ -758,18 +758,6 @@ export function useDocuments(o: Options) {
       const w=r?.writingSkill ?? r?.requestedWriting;
       if ((w?.kind==="builtin" || w?.kind==="personal") && w.selection!=="auto" && w.key && w.sha256)
         return {context:{mode:"compose",writing:{key:w.key,sha256:w.sha256}}};
-      if (w?.kind==="draft" && w.template && w.example)
-        return {context:{mode:"compose",writing:{template:w.template,example:w.example}}};
-      if (w?.kind==="draft" && w.draft==="request")
-        return {context:{mode:"compose",writing:{draft:"request",roles:w.roles}}};
-      if (w?.kind==="draft" && w.draft==="edit" && w.key && w.sha256)
-        return {context:{mode:"compose",writing:{draft:"edit",key:w.key,sha256:w.sha256}}};
-      if (w?.kind==="draft" && w.draft==="revise" && w.turn)
-        return {context:{mode:"compose",writing:{draft:"revise",turn:w.turn}}};
-      if (w?.kind==="draft" && w.draft==="conversation")
-        return {context:{mode:"compose",writing:{draft:"conversation"}}};
-      if (w?.kind==="draft" && (w.draft==="template" || w.draft==="example") && w.source)
-        return {context:{mode:"compose",writing:{draft:w.draft,source:w.source}}};
       if (w?.kind==="reference" && w.reference)
         return {context:{mode:"compose",writing:{reference:w.reference}}};
       // Inherited presentation is a preview choice, not a new composition request.
@@ -800,17 +788,7 @@ export function useDocuments(o: Options) {
   }
   async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit) {
     if (s.context?.mode !== "working") setIntent(null);
-    if (turn?.status !== "completed") return;
-    const draft=turn.receipts?.find(r=>r.writingSkill?.kind==="draft")?.writingSkill;
-    if (draft) {
-      // Explicit, dismissible composer state in this tab. Never infer a revision
-      // from an arbitrary old turn when opening a chat or starting a new one.
-      setIntent({spec:{draft:"revise",turn:turn.id},files:[],
-        title:draft.key?"내 스킬 수정 중":"스킬 초안 다듬기",
-        hint:"수정을 요청하거나 “저장해 줘”를 입력해 검토하세요. 일반 대화로 돌아가려면 연결을 해제하세요."});
-      return;
-    }
-    if (!s.context) return;
+    if (turn?.status !== "completed" || !s.context) return;
     if(s.pin?.memoBatch){
       const batch=new MemoBatch(turn.id,s.pin.snapshot.binding,s.pin.memoBatch,turn.answer);
       if(s.shared && s.shared===shared && !shared.closing && shared.pin===s.pin){
@@ -833,7 +811,7 @@ export function useDocuments(o: Options) {
     }
     if (s.context.mode === "compose") {
       if (s.layoutPin) rememberLayout({turn:turn.id,handle:s.layoutPin});
-      if (!s.context.writing || !("template" in s.context.writing || "draft" in s.context.writing)) mark(turn.id);
+      mark(turn.id);
       return;
     }
     if (s.context.mode==="working") {
@@ -901,10 +879,7 @@ export function useDocuments(o: Options) {
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
-    finishDraft:(turn:string)=>setIntent(active=>active && typeof active==="object" &&
-      "draft" in active.spec && active.spec.draft==="revise" && active.spec.turn===turn ? null : active),
     writing, missingFile, writingFiles:o.writingFiles, auth:o.auth, saveMarkdown:o.download,
-    refreshFiles:o.refresh,
     changedHistory:useAction((rows:Doc[],restored?:Doc)=>{
       if(!e?.source||!rows.some(row=>row.id===e.source))return;
       o.remember(rows);
@@ -987,25 +962,12 @@ export type Control = ReturnType<typeof useDocuments>;
 // Isolate the small subset of editor state displayed alongside past answers.
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
-  const {auth, unapplied, dismissed, composed, links, desk, checking, show, saveMarkdown} = d;
+  const {unapplied, dismissed, composed, links, desk, checking, show} = d;
   const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
   const {current, layoutSource} = d.shelf;
-  const home = d.writingFiles.home;
   const open = useAction(d.open);
   const resume = useAction(d.resume);
   const openTemplate = useAction(d.shelf.open);
-  const refreshFiles = useAction(d.refreshFiles);
-  const {library, spaces, pending, loadLibrary} = d.writingFiles;
-  const keep = useAction(d.writingFiles.keep);
-  const permit = useAction(d.writingFiles.permit);
-  const compose = useAction(d.compose);
-  const finishDraft = useAction(d.finishDraft);
-  const reviewDraft = useRef<(()=>void) | null>(null);
-  const revising = d.writing && "draft" in d.writing.spec && d.writing.spec.draft==="revise"
-    ? d.writing.spec.turn : undefined;
-  const useSkill = d.canPick && (!d.writing || revising) ? compose : undefined;
-  const materials = useMemo(()=>({library, spaces, pending, loadLibrary, keep, permit}),
-    [library, spaces, pending, loadLibrary, keep, permit]);
   const lastEdit=d.editor?.lastEdit;
   const undoEdit=useAction((turn:string)=>{
     const editor=d.editor;
@@ -1024,10 +986,10 @@ export function useDocumentActions(d: Control) {
     void d.work(()=>e.find(pos.kind,pos.ordinal,link.binding));
   });
   return useMemo(() => ({
-    lastEdit, undoEdit, unapplied, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate, materials, useSkill, finishDraft, revising, reviewDraft,
-  }), [lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-       current, layoutSource, home, open, resume, openTemplate, refreshFiles, materials, useSkill, finishDraft, revising]);
+    lastEdit, undoEdit, unapplied, retry, reviewing, reopen, dismissed, composed, links, desk, checking, show, source, sourceTurn,
+    current, layoutSource, open, resume, openTemplate, reference, locate,
+  }), [lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, dismissed, composed, links, desk, checking, show, source, sourceTurn,
+       current, layoutSource, open, resume, openTemplate]);
 }
 
 export function SelectionCard({
@@ -1187,6 +1149,10 @@ function OpenDocument({d}:{d:Control}){
 function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
   if (skills || d.chooser==="skill" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
+    openTrial={({chat,turn})=>{
+      showSkills(false);d.choose(false);
+      void d.openWorkspace({answer:turn.answer,id:turn.id,refs:turn.refs,openDirect:true},chat);
+    }}
     weekly={d.chooser==="weekly"} download={d.saveMarkdown} open={(id,name)=>void d.open({id,name})}
     back={skills?()=>showSkills(false):undefined} close={()=>{showSkills(false);d.choose(false);}}
     mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;

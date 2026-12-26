@@ -374,11 +374,8 @@ class Run(engine.Run):
 
         def active_menu(web, personal, collections):
             doc = getattr(self.params, "onedit", None)
-            guide = (doc or {}).get("writing", {})
-            draft = guide.get("kind") == "draft"
-            # A draft may see the selected inputs, never unrelated account recall.
-            self.evidence.attachments_only = self.current_input_only() or (draft and guide.get("draft") != "conversation")
-            self.evidence.conversation_only = conversation_only(self.params) or draft
+            self.evidence.attachments_only = self.current_input_only()
+            self.evidence.conversation_only = conversation_only(self.params)
             if self.evidence.attachments_only or self.evidence.conversation_only:
                 self.evidence.personal = self.evidence.history = False
                 limited = []
@@ -470,7 +467,7 @@ class Run(engine.Run):
             doc = getattr(self.params, "onedit", None)
             if (self.params.web or self.params.target or (doc and (
                     doc.get("mode") not in ("file", "compose")
-                    or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "draft"))))):
+                    or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
         if self.writing and (method := self.writing.refine(self.evidence)):

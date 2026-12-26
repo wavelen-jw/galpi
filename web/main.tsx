@@ -15,7 +15,7 @@ import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
-import { useSkillShortcuts, type WritingChoice } from "./WritingSkills";
+import { useSkillShortcuts } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
@@ -141,7 +141,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [chat, setChat] = useState<Chat | null>(null),
     [query, Q] = useState("");
   useEffect(()=>setFailedFiles([]),[storage,chat?.id,demo?.workspace,token]);
-  const drafts=useRef(new Map<string,{text:string; files:string[]; correction:boolean; workspace:string; creation?:WritingChoice}>());
+  const drafts=useRef(new Map<string,{text:string; files:string[]; correction:boolean; workspace:string}>());
   function stashDraft() {
     if (!directChat) return;
     if (acceptedChat) {
@@ -150,10 +150,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       return;
     }
     const id=chat?.id ?? "";
-    // Keep a prepared draft's input-only scope with the unsent files in this
-    // account's live tab. Never persist an editor grant or trigger a send.
-    const creation=work.writing && ("draft" in work.writing.spec || "template" in work.writing.spec) ? work.writing : undefined;
-    if (input || selected.length) drafts.current.set(id,{text:input,files:selected,correction,workspace,creation});
+    if (input || selected.length) drafts.current.set(id,{text:input,files:selected,correction,workspace});
     else drafts.current.delete(id);
   }
   const [searchOpen, setSearchOpen] = useState(false);
@@ -530,7 +527,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setWorkspace(prior?.workspace ?? "");
     select(prior?.files ?? []);
     if(!expected || !directChat) I(prior?.text ?? draftStore.read(id));
-    if(prior?.creation)work.compose(prior.creation);
     C(prior?.correction ?? false);
     W(false);
     A(false);
@@ -750,16 +746,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       weekly,permit:permitWriting,loadLibrary:loadWritingLibrary,spaces:me?.workspaces,
       files:selected.flatMap(id=>filesById.get(id) ?? []),
       ...writingSources,
-      home:hosted && storage && !common ? info(storage)?.name+" 업무공간" : "업무공간",
       workspace:chatScope ?? workspace,
-      hasConversation:!!chat?.turns.some(t=>t.status==="completed" && t.answer),
-      prepareDraft:(ids,text)=>{
-        if ((input.trim() || selected.some(id=>!ids.includes(id))) &&
-          !confirm("입력 중인 내용과 첨부를 초안 요청으로 바꿀까요? 업무공간의 원본은 유지됩니다.")) return false;
-        select(ids);
-        I(text);
-        return true;
-      },
+      studio:common && demo?.workspace ? {account:demo.workspace,model,models:catalog.filter(m=>me?.commonModels?.includes(m.id))} : undefined,
       prepareSummary:(ids,tableOnly)=>{
         if (selected.some(id=>!ids.includes(id)) &&
           !confirm("취합 목록에 없는 첨부는 이번 요청에서 제외할까요? 업무공간의 원본은 유지됩니다.")) return false;
@@ -1152,17 +1140,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     retry?: Turn,
   ) {
     if (!approvedForSend || !me || !text.trim() || busy || navigating || backgroundTurn) return;
-    // A save command opens the same review as the card. No model call, no
-    // write, and no implicit update of a shared skill before confirmation.
-    if (!retry && documentActions.revising && !files.length &&
-        /^(?:이대로|그대로|이걸)?(?:내)?(?:스킬로|스킬을|스킬|변경사항을?)?저장(?:해(?:줘요?|주세요)?)?[.!]*$/.test(text.replace(/\s/g,""))) {
-      const review = documentActions.reviewDraft.current;
-      if (!review) {E("수정할 초안의 검토 버튼을 눌러 저장하세요.");return;}
-      review();
-      draftStore.write(id ?? "", "");
-      I("");
-      return;
-    }
     if(!retry&&questionTarget.current&&questionTarget.current!==selectedEditor){
       if(!confirm("문서 또는 선택한 글의 연결이 변경됐습니다. 취소하면 질문이 남습니다. 원래 대상 없이 현재 상태로 전송할까요?"))return;
       questionTarget.current=undefined;
@@ -1565,7 +1542,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           }
           setChat(null); setWorkspace(project?.space ?? draft?.workspace ?? ""); select(draft?.files ?? []);setFailedFiles([]);setNewProject(project?.id);
           drafts.current.delete("");
-          if(draft?.creation)work.compose(draft.creation);
           if(!chat)draftStore.write("","");
           I(draft?.text ?? (chat && !project ? draftStore.read("") : "")); C(draft?.correction ?? false); W(false); A(false); requestComposerFocus(true);
         });
@@ -1856,8 +1832,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               }}
               placeholder={busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : (work.shared?.pin ?? work.editor?.pin)?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 (work.shared?.pin ?? work.editor?.pin)?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
-                documentActions.revising ? "초안에서 바꿀 점을 입력하세요" :
-                work.writing && "draft" in work.writing.spec && work.writing.spec.draft==="edit" ? "스킬에서 바꿀 점을 입력하세요" :
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
                 work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" :
                 work.visible && work.editor && !work.editor.source && !work.editor.sourceTurn ? "문서 작성을 요청하거나 편집할 내용을 선택하세요" :

@@ -7,7 +7,6 @@ import type { Editor } from "./onedit";
 import { weeklyProof, weeklyParts, type Control, type useDocumentActions } from "./documents";
 import { archivedReport, publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
 import { Icon, Modal } from "./ui";
-import { SkillDraft } from "./SkillDraft";
 import { FormReview } from "./FormReview";
 import { PressEditor } from "./PressEditor";
 import { cellsFor, layouts, pressDraft, pressLayoutRequested } from "./pressRelease";
@@ -79,9 +78,6 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
       d.unapplied===turn.id?"문서에 반영되지 않았습니다. 수정할 부분을 선택해 다시 요청하세요.":"이전 작업본 수정 요청 · 최신 문서에서 확인하세요."}</small>;
   }
   if (turn.receipts?.some(r=>r.documentMode==="edit")) return <small>선택 영역 수정안 · 반영 여부는 작업본에서 확인</small>;
-  if (writing?.kind==="draft") return <SkillDraft key={turn.id} turn={turn} disabled={disabled} download={d.saveMarkdown}
-    reviewRef={d.revising===turn.id ? d.reviewDraft : undefined}
-    auth={d.auth} home={d.home} refresh={d.refreshFiles} files={d.materials} pick={d.useSkill} onSaved={()=>d.finishDraft(turn.id)}/>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
   const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
     turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(m=>m.delivery!=="revision");

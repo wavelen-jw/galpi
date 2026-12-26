@@ -3,7 +3,9 @@ import {createPortal} from "react-dom";
 import type {Doc} from "./chatTypes";
 import {explain, hostApi, type HostAccess, type WritingSpec} from "./onedit";
 import {Icon, Modal, type SymbolName} from "./ui";
-import {DraftSetup, PersonalSkill, skillChoice,
+import {SkillStudio, type StudioOptions} from "./SkillStudio";
+import type {TrialAnswer} from "./SkillTrial";
+import {PersonalSkill, skillChoice, type Skill,
   type PersonalCatalog, type PersonalSummary} from "./PersonalSkills";
 import {WeeklyCompilation} from "./WeeklyCompilation";
 
@@ -13,9 +15,9 @@ export type WritingChoice = {spec:WritingSpec; title:string; hint:string; files:
 export type WeeklySession = {order:string[]; skipped:string[]; review?:import("./WeeklyCompilation").Review; output?:File};
 export type WritingFiles = {
   loadLibrary?:()=>Promise<void>;
-  spaces?:import("./workspace").Space[]; library:Doc[]; permit:(id:string, enabled:boolean)=>Promise<void>; hasConversation:boolean; prepareDraft:(ids:string[],text:string)=>boolean;
+  spaces?:import("./workspace").Space[]; library:Doc[]; permit:(id:string, enabled:boolean)=>Promise<void>; studio?:StudioOptions;
   weekly: {current: WeeklySession | undefined};
-  saved:Doc[]; home:string;
+  saved:Doc[];
   prepareSummary:(ids:string[],tableOnly?:boolean)=>boolean; originals:Doc[]; workspace:string; keep:(file:File)=>Promise<string>;
   files:Doc[]; pending:boolean;
 };
@@ -205,13 +207,14 @@ function SkillDescription({item}:{item:Method}){
   </div>;
 }
 
-export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download}:{
+export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download,openTrial}:{
   auth:HostAccess; pick:Pick; files:WritingFiles; back?:()=>void; close:()=>void;
   mode:"auto"|"manual"|"off"; chooseMode:(disable:boolean)=>void;
-  weekly:boolean;open:(id:string,name:string)=>void;download:(data:Blob,name:string)=>void;
+  openTrial:(answer:TrialAnswer)=>void; weekly:boolean;open:(id:string,name:string)=>void;download:(data:Blob,name:string)=>void;
 }) {
   const {methods,error,personal,personalError,reload}=useCatalog(auth);
-  const [selected,select]=useState<"new"|"draft"|PersonalSummary>();
+  const [selected,select]=useState<PersonalSummary>();
+  const [studio,enter]=useState<"new"|Skill>();
   const [current,setCurrent] = useState<Method>();
   const [direct,setDirect] = useState(weekly);
   const [query,search] = useState("");
@@ -219,7 +222,10 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   const reset=()=>{search("");filter("전체");};
   const compile=direct || current?.operation==="compile-hwpx";
   const local=methods?.find(m=>m.operation==="compile-hwpx");
-  if(selected && selected!=="draft" && personal)return <PersonalSkill auth={auth} selected={selected} library={personal}
+  if(studio && files.studio && personal)return <SkillStudio auth={auth} files={files} options={files.studio}
+    catalog={[...personal.items,...(methods??[]).filter(m=>m.styleTitle)]} original={studio==="new"?undefined:studio} openTrial={openTrial}
+    back={()=>enter(undefined)} saved={item=>{select(item);enter(undefined);}}/>;
+  if(selected && personal)return <PersonalSkill auth={auth} selected={selected} library={personal} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
   const groups=catalogMatches(methods,personal,query).filter(g=>category==="전체"||category===g.label);
   const waiting=(!methods&&!error)||(!personal&&!personalError);
@@ -229,13 +235,13 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
       <small>{summary[m.key]?.purpose??m.description}</small></span>
     <Icon name="right" size={16}/>
   </button>;
-  return <Modal title={compile?"주간업무보고 취합":selected?"스킬 초안 만들기":"작성 스킬"} variant="writing-panel" close={close}>
-    <div className="panel-body" key={current?.key||(selected==="draft"?"draft":String(direct))}>
+  return <Modal title={compile?"주간업무보고 취합":"작성 스킬"} variant="writing-panel" close={close}>
+    <div className="panel-body" key={current?.key||String(direct)}>
       {(current || back || direct || selected) && <button className="writing-back" onClick={()=>selected ? select(undefined) : direct ? setDirect(false) : current ? setCurrent(undefined) : back?.()}>
         <Icon name="arrow" size={15}/>{current || direct || selected ? "스킬 목록" : "한글 문서"}
       </button>}
       {compile ? <WeeklyCompilation backToChat={()=>{chooseMode(false);close();}} auth={auth} files={files} open={open} download={download} pick={pick} method={local}/> :
-       current ? <SkillDescription item={current}/> : selected==="draft" ? <DraftSetup files={files} pick={pick}/> : <>
+       current ? <SkillDescription item={current}/> : <>
         <div className="skill-mode-line">
           <div><b>이번 요청</b><p>자동은 기본·내 스킬과 추가한 공유 스킬에서 찾습니다.</p></div>
           <div className="writing-modes">
@@ -243,11 +249,10 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
             <button aria-pressed={mode==="off"} onClick={()=>chooseMode(true)}>끄기</button>
           </div>
         </div>
-        <div className="skill-create">
-          <button className="primary" disabled={!personal} onClick={()=>{reset();select("new");}}><Icon name="plus" size={16}/>새 스킬</button>
-          <button className="secondary" aria-describedby="skill-draft-help" onClick={()=>select("draft")}><Icon name="compose" size={16}/>초안 만들기</button>
-          <small id="skill-draft-help">요청을 설명하거나 대화·문서에서 초안을 만들 수 있습니다.</small>
-        </div>
+        {files.studio && <div className="skill-create">
+          <button className="primary" disabled={!personal} onClick={()=>{reset();enter("new");}}><Icon name="compose" size={16}/>스킬 만들기</button>
+          <small>대화와 자료로 지침을 만들고 저장 전에 시험해 보세요.</small>
+        </div>}
         <div className="skill-find">
           <label><Icon name="search" size={17}/><input type="search" aria-label="스킬 검색" placeholder="이름 또는 사용 시점"
             value={query} onChange={e=>search(e.target.value)}/></label>
@@ -265,7 +270,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
         ])}
         {!waiting && !error && !personalError && !groups.length && <div className="skill-empty">
           <p role="status">{query.trim()?"일치하는 스킬이 없습니다.":
-            category==="내 스킬"?"아직 만든 스킬이 없습니다. 새 스킬이나 초안 만들기로 시작하세요.":
+            category==="내 스킬"?"아직 만든 스킬이 없습니다. 스킬 만들기에서 시작하세요.":
             category==="추가한 공유 스킬"?"받은 공유 스킬에서 자동 선택에 추가할 수 있습니다.":
             category==="받은 공유 스킬"?"아직 추가하지 않은 공유 스킬이 없습니다.":"이 분류에 스킬이 없습니다."}</p>
           <button className="secondary" onClick={reset}>전체 보기</button>

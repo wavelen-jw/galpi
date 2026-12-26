@@ -10,7 +10,7 @@ from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_application import action, result
 from tests.galpi.test_onedit import api, isolated, post
 from tests.galpi.test_personal_skills import act, pin, upload
-from tests.galpi.test_website import site, _thread, _menus
+from tests.galpi.test_website import site, _thread
 from tests.galpi.test_writing import compose, doc
 from tests.galpi.test_writing_lookup import last
 
@@ -120,28 +120,19 @@ def test_revocation_while_model_chooses_prevents_delivery(browsers, site):
 
 
 @pytest.mark.parametrize("kind", ["conversation", "template", "example"])
-def test_draft_review_is_explicit_and_scope_limited(api, kind):
-    menus = _menus(api.model)
+def test_old_draft_choices_are_not_chat_skills(api, kind):
     f = doc(api, "form.txt", "SINGLE_SOURCE")
-    if kind == "conversation":
-        denied = api.post(api.chat + "/send", json=dict(text="초안", approve=True, onedit=compose(draft=kind)))
-        assert denied.status_code == 409
-    send(api, api.chat, "CURRENT_THREAD")
-    api.put("/api/memories/new", json=dict(body="PRIVATE_MEMORY", scope="global", confirmed=True)).raise_for_status()
+    tid = send(api, api.chat, "CURRENT_THREAD")
     spec = {"draft": kind} if kind == "conversation" else {"draft": kind, "source": f}
     files = [] if kind == "conversation" else [f]
-    api.model.replies = ["# 초안\n\n검토 전 내용"]
-    tid = send(api, api.chat, "재사용할 지침을 제안해 줘", files=files, onedit=compose(**spec))
-    packet = dump(api.model.inputs[-1])
-    assert ("CURRENT_THREAD" in packet) == (kind == "conversation")
-    assert ("SINGLE_SOURCE" in packet) == (kind != "conversation")
-    assert "PRIVATE_MEMORY" not in packet and set(menus[-1]) <= {"read"}
-    assert last(api)["receipts"][-1]["writingSkill"] == dict(kind="draft", **spec)
+    denied = api.post(api.chat + "/send", json=dict(text="초안", parent=tid, approve=True,
+                                                    files=files, onedit=compose(**spec)))
+    assert denied.status_code == 422
+    assert last(api)["id"] == tid and len(api.model.inputs) == 1
     assert post(api, "personal-list").json()["items"] == []
     saved = post(api, "personal-save", title="검토한 버전", prompt="확인한 지침만").json()
     assert saved["audience"] == "private" and saved["attachments"] == []
-    assert all(x not in dump(saved) for x in (f, tid, "검토 전", "CURRENT_THREAD"))
-    post(api, "writing-save", turn=tid, markdown="확인한 지침만").raise_for_status()
+    assert all(x not in dump(saved) for x in (f, tid, "SINGLE_SOURCE", "CURRENT_THREAD"))
 
 
 def test_end_of_pasted_text_and_compound_spacing(api):

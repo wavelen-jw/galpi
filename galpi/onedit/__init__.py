@@ -45,17 +45,9 @@ class Bridge(Policy):
             exact(data, "mode writing")
             spec = data["writing"]
             from ..backend.request_models import conversation_only, restricted_input
-            if isinstance(spec, dict) and spec.get("draft") in ("edit", "revise"):
-                from ..writing import revisions
-                if params.files or params.target or restricted_input(params):
-                    raise HTTPException(400, "conflicting_source_scope")
-                rows = []
-                if spec["draft"] == "revise":
-                    epoch = db.execute("SELECT epoch FROM users WHERE id=?", (owner,)).fetchone()[0]
-                    rows = (turn_store or self.store).admitted(db, owner, params.parent, epoch, destination, workspace)
-                elif getattr(turn_store, "thread_only", False) or conversation_only(params):
-                    raise HTTPException(400, "conflicting_source_scope")
-                return revisions.bind(db, owner, spec, rows)
+            if isinstance(spec, dict) and "studio" in spec:
+                from ..writing import studio
+                return studio.bind(db, owner, spec, params, turn_store or self.store, destination, workspace)
             if (isinstance(spec, dict) and set(spec) == {"key", "sha256"}
                     and all(type(v) is str for v in spec.values()) and spec["key"].startswith("personal-")):
                 if (getattr(turn_store, "thread_only", False) or restricted_input(params)
@@ -70,11 +62,6 @@ class Bridge(Policy):
                 return dict(mode="compose", writing=receipt)
             else:
                 guide, receipt = writing.bind(db, owner, params.files, spec, selected=bool(params.target))
-                if receipt.get("draft") == "conversation":
-                    epoch = db.execute("SELECT epoch FROM users WHERE id=?", (owner,)).fetchone()[0]
-                    rows = (turn_store or self.store).admitted(db, owner, params.parent, epoch, destination, workspace)
-                    if not any(r["access"] in ("raw", "shared") for r in rows):
-                        raise HTTPException(409, "editor_writing_empty")
             selected = dict(mode="compose", guide=guide, writing=receipt)
             if receipt["kind"] == "builtin" and receipt.get("style", "public-report") == "public-report":
                 selected["style"] = REPORT_STYLE
@@ -496,9 +483,6 @@ def install(app):
                 emit("editor.saved", data={"version":result.get("version"), "bytes":len(raw)})
                 return result
             d=await payload(request,forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536)
-            if action == "writing-save":
-                exact(d, "turn markdown")
-                return await asyncio.to_thread(writing.save, bridge.store, owner, ident(d["turn"]), d["markdown"])
             if action == "weekly-compile":
                 from .weekly import compile_weekly
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))
