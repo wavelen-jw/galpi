@@ -7,7 +7,7 @@ from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
 from . import builtin, catalog, PROFILES
-from .profiles import EDIT_SCOPE, POLICY_FOLLOWUP, REVISION, SHORTEN
+from .profiles import EDIT_BASIS, EDIT_SCOPE, POLICY_FOLLOWUP, REVISION, SHORTEN
 
 
 def previous_method(store, row, target, methods):
@@ -70,6 +70,8 @@ class Lookup:
         source = target or (row["parent"] if row else None)
         previous, original = previous_method(store, row, source, self.methods) or (None, "")
         if previous == "policy-report":
+            # remaining() replaces this description once the guide carries the same rule.
+            description += EDIT_BASIS
             self.report_source = source
             self.edit_guide = POLICY_FOLLOWUP
             first, _, body = original.strip().partition("\n")

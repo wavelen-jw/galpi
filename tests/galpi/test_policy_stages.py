@@ -56,6 +56,43 @@ def selected(key="policy-report"):
     return compose(key=key, sha256=method["sha256"])
 
 
+def assert_edit_basis(items):
+    for rule in ("그대로 복원할 때는 지정 시점", "최신 정정을 우선", "제안·결정·수행·확인", "공동·단독"):
+        assert str(items).count(rule) == 1
+
+
+@pytest.mark.parametrize("mode", ["manual", "document", "target", "revision"])
+def test_user_only_correction_reaches_authoring_but_history_stays_out_of_formatting(luna, mode):
+    correction = "현장팀도 기록팀과 함께 심사해. 문자 안내는 승인하되 자동 배차는 제외해."
+    luna.model.replies = ["기록팀이 심사한다.", "알겠습니다."]
+    original = send(luna, luna.chat, "접수 절차를 써 줘.")
+    send(luna, luna.chat, correction)
+    draft = "현장팀과 기록팀이 공동 심사하고 문자로 안내한다."
+    final = "## 접수 절차\n\n### 심사\n\n○ **(방법)** 현장팀과 기록팀의 공동 심사 후 문자 안내"
+    staged = mode in ("manual", "document")
+    lookup = mode in ("document", "revision")
+    luna.model.replies = [draft, final] if staged else [final]
+    options = {"onedit": selected()}
+    if lookup:
+        options = {"writing_mode": "auto"}
+        luna.model.replies.insert(0, action("writing_method", "report", method="policy-report", scope=mode))
+    if mode == "target":
+        options["target"] = original
+    question = "보완한 내용으로 기획보고서를 써 줘." if staged else "심사 방식만 고쳐 줘."
+    start = len(luna.model.inputs)
+    send(luna, luna.chat, question, **options)
+    requests = luna.model.inputs[start:]
+    assert len(requests) == 1 + lookup + staged
+    authoring = requests[-2 if staged else -1]
+    assert correction in str(authoring)
+    assert_edit_basis(authoring)
+    if staged:
+        assert_edit_basis(requests[-1])
+        assert correction not in str(requests[-1])
+        assert [item["content"] for item in requests[-1]] == [
+            [{"type": "input_text", "text": question}], draft, [{"type": "input_text", "text": POLICY_FORMAT}]]
+
+
 def events(client, text="신규 사업을 검토해 줘.", **data):
     resp = client.post(client.chat+"/send", json={
         "text": text, "parent": client.get(client.chat).json()["head"], "approve": True, **data})
@@ -255,6 +292,16 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     from galpi.onedit.context import REPORT_STYLE
     from galpi.writing.profiles import POLICY_FOLLOWUP, POLICY_LAYOUT
 
+    requests = []
+    stream = luna.model.stream
+
+    async def record(items, tools, final, cap):
+        # The engine appends subsequent tool results to the same input list.
+        requests.append(json.dumps([items, tools], ensure_ascii=False))
+        async for event in stream(items, tools, final, cap):
+            yield event
+
+    luna.model.stream = record
     first = "## 운영 계획\n\n### 일정\n\n□ **개방**\n\n○ **(시작)** 10일"
     full = first + "\n\n  - **(안내)** 전주에 공지"
     luna.model.replies = ["기획 초안", first,
@@ -264,6 +311,8 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     send(luna, luna.chat, "기획보고서 작성", onedit=selected())
     send(luna, luna.chat, "보고서 전체를 보강해 줘", writing_mode="auto")
     assert POLICY_FOLLOWUP in str(luna.model.inputs[2][0])
+    for request in requests[2:]:
+        assert_edit_basis(request)
     assert POLICY_LAYOUT in luna.model.inputs[-1][-1]["content"][0]["text"]
     assert last(luna)["answer"] == full
     for day in (12, 15):
@@ -271,6 +320,7 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
         turn = last(luna)
         assert turn["answer"] == full.replace("10일", f"{day}일")
         assert POLICY_FOLLOWUP in str(luna.model.inputs[-1][-3])
+        assert_edit_basis(requests[-1])
         assert all("writingSkill" not in r for r in turn["receipts"])
         assert turn["receipts"][-1]["presentation"] == REPORT_STYLE
     send(luna, luna.chat, "다른 질문", writing_mode="auto")
