@@ -45,14 +45,29 @@ class Bridge(Policy):
             exact(data, "mode writing")
             spec = data["writing"]
             from ..backend.request_models import conversation_only, restricted_input
+            if isinstance(spec, dict) and spec.get("draft") in ("edit", "revise"):
+                from ..writing import revisions
+                if params.files or params.target or restricted_input(params):
+                    raise HTTPException(400, "conflicting_source_scope")
+                rows = []
+                if spec["draft"] == "revise":
+                    epoch = db.execute("SELECT epoch FROM users WHERE id=?", (owner,)).fetchone()[0]
+                    rows = (turn_store or self.store).admitted(db, owner, params.parent, epoch, destination, workspace)
+                elif getattr(turn_store, "thread_only", False) or conversation_only(params):
+                    raise HTTPException(400, "conflicting_source_scope")
+                return revisions.bind(db, owner, spec, rows)
             if (isinstance(spec, dict) and set(spec) == {"key", "sha256"}
                     and all(type(v) is str for v in spec.values()) and spec["key"].startswith("personal-")):
                 if (getattr(turn_store, "thread_only", False) or restricted_input(params)
                         or conversation_only(params)):
                     raise HTTPException(400, "conflicting_source_scope")
-                guide, receipt = personal_skills.bind(db, owner, spec, params.text, "manual")
+                # Only pin access here. Reading a long attachment or waiting
+                # for local embeddings must not block the admission write lock.
+                item = personal_skills.check(db, owner, spec, "manual")
+                receipt = dict(kind="personal", selection="manual", title=item["title"], **spec)
                 if turn_store is not None and getattr(turn_store, "common", False):
                     turn_store.editor_origins.update(personal_skills.origins(db, owner, receipt))
+                return dict(mode="compose", writing=receipt)
             else:
                 guide, receipt = writing.bind(db, owner, params.files, spec, selected=bool(params.target))
                 if receipt.get("draft") == "conversation":

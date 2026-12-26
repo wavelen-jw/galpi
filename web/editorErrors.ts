@@ -8,6 +8,7 @@ export const friendly: Record<string, string> = {
   editor_skill_recipient: "공유 대상을 확인하세요. 가입한 계정이나 참여 중인 공유 업무공간만 선택할 수 있습니다.",
   editor_skill_attachment: "자료를 읽을 수 없습니다. 파일의 추출 상태와 사용 권한을 확인해 주세요.",
   editor_writing_library: "기본 작성 스킬을 확인하지 못했습니다. 다른 문서 작업은 계속할 수 있습니다.",
+  editor_skill_draft_missing: "현재 대화에서 이 초안을 사용할 수 없습니다. 전송할 수 있는 초안을 다시 선택하세요.",
   editor_writing_empty: "저장할 작성법의 내용을 확인하세요.",
   editor_template: "내용을 비운 편집 가능한 HWPX 파일을 선택하세요.",
   editor_template_gone: "서식 연결이나 원본 판본이 바뀌었습니다. 업무공간에서 판본을 확인하세요.",

@@ -134,10 +134,15 @@ def test_pending_budget_is_shared_between_selected_files(monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
     db = sqlite3.connect(":memory:")
     db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);")
-    db.executemany("INSERT INTO blocks VALUES(?,?,NULL,NULL,?)", (("s", i, "original") for i in range(20)))
-    db.executemany("INSERT INTO galpi_skill_passages VALUES(?,?,?)", (("m", i, "copy") for i in range(20)))
+    db.executemany("INSERT INTO blocks VALUES(?,?,NULL,NULL,?)", (("s", i, f"original {i}") for i in range(80)))
+    db.executemany("INSERT INTO galpi_skill_passages VALUES(?,?,?)", (("m", i, f"copy {i}") for i in range(80)))
     assets = [dict(id="a", source="s", material=None), dict(id="b", source=None, material="m")]
     with nemotron.selected():
         _, missing = semantic.passages(db, assets, None)
-        assert missing == [("a", i, "original") for i in range(3)] + [("b", i, "copy") for i in range(3)]
+        assert len(missing) == semantic.PENDING_LIMIT
+        for asset, name in (("a", "original"), ("b", "copy")):
+            positions = [n for key, n, body in missing if key == asset and body == f"{name} {n}"]
+            assert len(positions) == semantic.PENDING_LIMIT // 2
+            assert positions[0] == 0 and positions[-1] == 79
+            assert any(30 <= p <= 50 for p in positions)
     db.close()

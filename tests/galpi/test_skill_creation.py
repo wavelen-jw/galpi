@@ -3,6 +3,7 @@ import pytest
 
 from galpi.backend.store import dump
 from galpi.writing import DRAFT_FORMAT
+from galpi.writing.personal import MAX_MATERIALS
 from tests.core.test_app import send
 from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import browsers, register
@@ -45,7 +46,7 @@ def test_request_draft_preserves_only_explicit_sources_and_roles(api):
 
 
 def test_request_draft_validates_materials_before_model_access(api):
-    files = [doc(api, f"sample-{i}.txt", f"material {i}") for i in range(7)]
+    files = [doc(api, f"sample-{i}.txt", f"material {i}") for i in range(MAX_MATERIALS + 1)]
     for ids, spec in [
         ([], dict(roles="template")),
         (files[:1], {}),
@@ -54,7 +55,7 @@ def test_request_draft_validates_materials_before_model_access(api):
         (files[:1], dict(roles="template", source=files[1])),
         (files[:2], dict(roles="template")),
         (files[:2], dict(roles=["template", "example"])),
-        (files, dict(roles=",".join(["template"] * 7))),
+        (files, dict(roles=",".join(["template"] * len(files)))),
     ]:
         request = dict(approve=True, text="초안", files=ids, onedit=compose(draft="request", **spec))
         assert api.post(api.chat + "/send", json=request).status_code == 422
@@ -63,7 +64,8 @@ def test_request_draft_validates_materials_before_model_access(api):
     request = dict(approve=True, text="초안", files=[foreign], onedit=compose(draft="request", roles="knowledge"))
     assert api.post(api.chat + "/send", json=request).status_code == 404
     assert not api.get(api.chat).json()["turns"] and not api.model.inputs
-    send(api, api.chat, "초안", files=files[:6], onedit=compose(draft="request", roles=",".join(["knowledge"] * 6)))
+    send(api, api.chat, "초안", files=files[:-1],
+         onedit=compose(draft="request", roles=",".join(["knowledge"] * MAX_MATERIALS)))
     assert len(api.model.inputs) == 1
 
 

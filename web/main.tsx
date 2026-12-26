@@ -1152,6 +1152,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     retry?: Turn,
   ) {
     if (!approvedForSend || !me || !text.trim() || busy || navigating || backgroundTurn) return;
+    // A save command opens the same review as the card. No model call, no
+    // write, and no implicit update of a shared skill before confirmation.
+    if (!retry && documentActions.revising && !files.length &&
+        /^(?:이대로|그대로|이걸)?(?:내)?(?:스킬로|스킬을|스킬|변경사항을?)?저장(?:해(?:줘요?|주세요)?)?[.!]*$/.test(text.replace(/\s/g,""))) {
+      const review = documentActions.reviewDraft.current;
+      if (!review) {E("수정할 초안의 검토 버튼을 눌러 저장하세요.");return;}
+      review();
+      draftStore.write(id ?? "", "");
+      I("");
+      return;
+    }
     if(!retry&&questionTarget.current&&questionTarget.current!==selectedEditor){
       if(!confirm("문서 또는 선택한 글의 연결이 변경됐습니다. 취소하면 질문이 남습니다. 원래 대상 없이 현재 상태로 전송할까요?"))return;
       questionTarget.current=undefined;
@@ -1845,6 +1856,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               }}
               placeholder={busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : (work.shared?.pin ?? work.editor?.pin)?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 (work.shared?.pin ?? work.editor?.pin)?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
+                documentActions.revising ? "초안에서 바꿀 점을 입력하세요" :
+                work.writing && "draft" in work.writing.spec && work.writing.spec.draft==="edit" ? "스킬에서 바꿀 점을 입력하세요" :
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
                 work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" :
                 work.visible && work.editor && !work.editor.source && !work.editor.sourceTurn ? "문서 작성을 요청하거나 편집할 내용을 선택하세요" :

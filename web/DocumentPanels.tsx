@@ -80,7 +80,8 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   }
   if (turn.receipts?.some(r=>r.documentMode==="edit")) return <small>선택 영역 수정안 · 반영 여부는 작업본에서 확인</small>;
   if (writing?.kind==="draft") return <SkillDraft key={turn.id} turn={turn} disabled={disabled} download={d.saveMarkdown}
-    auth={d.auth} home={d.home} refresh={d.refreshFiles} files={d.materials} pick={d.useSkill}/>;
+    reviewRef={d.revising===turn.id ? d.reviewDraft : undefined}
+    auth={d.auth} home={d.home} refresh={d.refreshFiles} files={d.materials} pick={d.useSkill} onSaved={()=>d.finishDraft(turn.id)}/>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
   const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
     turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(m=>m.delivery!=="revision");

@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
+from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, conversation_draft, restricted_input
 from .store import search_text, Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
@@ -486,6 +486,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 p.onedit = None
                 if automatic and p.writing_mode is None:
                     p.writing_mode = "auto"
+        if (isinstance(p, DirectSend) and p.parent and p.writing_mode == "auto" and not preview
+                and hasattr(app.state, "onedit") and p.onedit in (None, {"mode": "compose"})
+                and not (p.files or p.web or p.target or p.correction or p.current_only or retry_of)
+                and conversation_draft(p.text)):
+            p.writing_mode = None
+            p.onedit = {"mode": "compose", "writing": {"draft": "conversation"}}
         if getattr(p, "writing_mode", None) is not None and (
             preview or not hasattr(app.state, "onedit") or p.web or p.correction
             or (p.onedit is not None and p.onedit != {"mode": "compose"}

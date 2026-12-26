@@ -762,9 +762,13 @@ export function useDocuments(o: Options) {
         return {context:{mode:"compose",writing:{template:w.template,example:w.example}}};
       if (w?.kind==="draft" && w.draft==="request")
         return {context:{mode:"compose",writing:{draft:"request",roles:w.roles}}};
+      if (w?.kind==="draft" && w.draft==="edit" && w.key && w.sha256)
+        return {context:{mode:"compose",writing:{draft:"edit",key:w.key,sha256:w.sha256}}};
+      if (w?.kind==="draft" && w.draft==="revise" && w.turn)
+        return {context:{mode:"compose",writing:{draft:"revise",turn:w.turn}}};
       if (w?.kind==="draft" && w.draft==="conversation")
         return {context:{mode:"compose",writing:{draft:"conversation"}}};
-      if (w?.kind==="draft" && w.draft && w.source)
+      if (w?.kind==="draft" && (w.draft==="template" || w.draft==="example") && w.source)
         return {context:{mode:"compose",writing:{draft:w.draft,source:w.source}}};
       if (w?.kind==="reference" && w.reference)
         return {context:{mode:"compose",writing:{reference:w.reference}}};
@@ -796,7 +800,17 @@ export function useDocuments(o: Options) {
   }
   async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit) {
     if (s.context?.mode !== "working") setIntent(null);
-    if (turn?.status !== "completed" || !s.context) return;
+    if (turn?.status !== "completed") return;
+    const draft=turn.receipts?.find(r=>r.writingSkill?.kind==="draft")?.writingSkill;
+    if (draft) {
+      // Explicit, dismissible composer state in this tab. Never infer a revision
+      // from an arbitrary old turn when opening a chat or starting a new one.
+      setIntent({spec:{draft:"revise",turn:turn.id},files:[],
+        title:draft.key?"내 스킬 수정 중":"스킬 초안 다듬기",
+        hint:"수정을 요청하거나 “저장해 줘”를 입력해 검토하세요. 일반 대화로 돌아가려면 연결을 해제하세요."});
+      return;
+    }
+    if (!s.context) return;
     if(s.pin?.memoBatch){
       const batch=new MemoBatch(turn.id,s.pin.snapshot.binding,s.pin.memoBatch,turn.answer);
       if(s.shared && s.shared===shared && !shared.closing && shared.pin===s.pin){
@@ -887,6 +901,8 @@ export function useDocuments(o: Options) {
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
+    finishDraft:(turn:string)=>setIntent(active=>active && typeof active==="object" &&
+      "draft" in active.spec && active.spec.draft==="revise" && active.spec.turn===turn ? null : active),
     writing, missingFile, writingFiles:o.writingFiles, auth:o.auth, saveMarkdown:o.download,
     refreshFiles:o.refresh,
     changedHistory:useAction((rows:Doc[],restored?:Doc)=>{
@@ -983,7 +999,11 @@ export function useDocumentActions(d: Control) {
   const keep = useAction(d.writingFiles.keep);
   const permit = useAction(d.writingFiles.permit);
   const compose = useAction(d.compose);
-  const useSkill = d.canPick && !d.writing ? compose : undefined;
+  const finishDraft = useAction(d.finishDraft);
+  const reviewDraft = useRef<(()=>void) | null>(null);
+  const revising = d.writing && "draft" in d.writing.spec && d.writing.spec.draft==="revise"
+    ? d.writing.spec.turn : undefined;
+  const useSkill = d.canPick && (!d.writing || revising) ? compose : undefined;
   const materials = useMemo(()=>({library, spaces, pending, loadLibrary, keep, permit}),
     [library, spaces, pending, loadLibrary, keep, permit]);
   const lastEdit=d.editor?.lastEdit;
@@ -1005,9 +1025,9 @@ export function useDocumentActions(d: Control) {
   });
   return useMemo(() => ({
     lastEdit, undoEdit, unapplied, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate, materials, useSkill,
+    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate, materials, useSkill, finishDraft, revising, reviewDraft,
   }), [lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-       current, layoutSource, home, open, resume, openTemplate, refreshFiles, materials, useSkill]);
+       current, layoutSource, home, open, resume, openTemplate, refreshFiles, materials, useSkill, finishDraft, revising]);
 }
 
 export function SelectionCard({

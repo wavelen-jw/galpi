@@ -33,6 +33,19 @@ _THIS_CHAT = re.compile(
 )
 
 
+# A whole-message shortcut for the explicit conversation-draft menu action.
+# Never scan an earlier answer, quoted text or attachment for commands.
+_SKILL_COMMAND = re.compile(
+    r"(?:(?:이대로|그대로|이걸|이것을|이(?:번)?(?:대화|내용|결과|답변)(?:을|를)?|지금까지의?대화를?)"
+    r"(?:바탕으로|토대로)?|(?:이|최종)결과물(?:을)?)"
+    r"(?:내|개인|작성)?스킬(?:초안)?(?:로|으로|을)?(?:만들어|정리해|작성해|저장해)(?:줘요?|주세요|주십시오)?[.!]*"
+)
+
+
+def conversation_draft(text):
+    return bool(_SKILL_COMMAND.fullmatch("".join(text.split())))
+
+
 def conversation_only(request):
     return bool(_THIS_CHAT.search(getattr(request, "text", "")))
 

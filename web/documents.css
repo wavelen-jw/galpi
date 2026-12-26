@@ -441,6 +441,12 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .skill-form .skill-material select { min-width:8em; padding:6px 8px; }
 .skill-request textarea { height:clamp(90px,13dvh,126px); }
 .skill-review textarea { height:clamp(114px,15dvh,160px); }
+.actions .skill-refine { margin:7px 0 0 5px; color:var(--strong); font-size:13px; }
+.skill-compare { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:8px; }
+.skill-compare div { padding:10px 12px; background:var(--well); border-radius:10px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; }
+.skill-compare div:last-child { background:var(--tint); }
+.skill-compare small { display:block; margin-bottom:4px; color:var(--sub); font-weight:650; }
+.skill-compare div:last-child small { color:var(--strong); }
 .skill-prepare { display:flex; justify-content:flex-end; position:sticky; bottom:0; padding-block:8px; background:var(--panel); }
 .skill-material label { grid-column:1/-1; display:flex; align-items:center; font-size:13px; font-weight:400; }
 .skill-actions [role=alert] { flex-basis:100%; }

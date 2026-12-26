@@ -483,6 +483,9 @@ class Run(engine.Run):
         if context:
             # One turn only, before the existing budget fit. Never replay selection handles.
             from .onedit.context import document_frame
+            if context.get("writing", {}).get("kind") == "personal" and "guide" not in context:
+                from .writing.personal import manual
+                context["guide"], context["writing"] = manual(self.evidence, context["writing"], self.row["question"])
             frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
         if self.writing and self.writing.methods:
             self.writing.annotate(frames, document=bool(context))

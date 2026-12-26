@@ -5,8 +5,9 @@ import {explain, hostApi, type HostAccess, type WritingSpec} from "./onedit";
 import {Icon, Modal} from "./ui";
 import type {WritingChoice, WritingFiles} from "./WritingSkills";
 
-const audiences = {private:"나만 사용", people:"특정인", workspace:"업무공간", all:"전체 공유"};
+export const audiences = {private:"나만 사용", people:"특정인", workspace:"업무공간", all:"전체 공유"};
 export const roles = {example:"모범 사례", knowledge:"지식 자료", template:"출력 서식"};
+export const MAX_MATERIALS = 16;
 type Audience = keyof typeof audiences;
 export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
 export type Fields = {title:string; description:string; prompt:string};
@@ -16,7 +17,7 @@ export type PersonalSummary = {
 export type PersonalCatalog = {
   items:PersonalSummary[]; teams:{id:string;title:string}[]; canShare:boolean;
 };
-type Skill = PersonalSummary & Fields & {attachments:Attachment[]; emails:string[]; team:string};
+export type Skill = PersonalSummary & Fields & {attachments:Attachment[]; emails:string[]; team:string};
 const blank:Skill = {title:"", description:"", prompt:"", key:"", sha256:"", owned:true, added:false,
   audience:"private", team:"", emails:[], attachments:[]};
 const version = ({key,sha256}:PersonalSummary)=>({key,sha256});
@@ -30,11 +31,14 @@ export type MaterialFiles = Pick<WritingFiles,"library"|"spaces"|"pending"|"perm
 
 export function saveSkill(auth:HostAccess, fields:Fields, attachments:Attachment[], existing?:Skill, emails:string[]=[]) {
   const audience=existing?.audience ?? "private";
-  return hostApi<Skill>(auth,"personal-save",{
+  const payload={
     ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
     team:audience==="workspace"?existing?.team:"", emails:audience==="people"?emails:[],
     attachments:attachments.map(({id,source,role,share})=>({id,source,role,share:audience!=="private" && share})),
-  });
+  };
+  if(new TextEncoder().encode(JSON.stringify(payload)).length>65_536)
+    throw Error("저장할 내용이 64 KiB를 넘습니다. 공유할 이메일 수를 줄이거나 업무공간 공유를 선택하세요.");
+  return hostApi<Skill>(auth,"personal-save",payload);
 }
 export const blockedFiles=(files:MaterialFiles, selected:Attachment[])=>selected.some(a=>
   a.source && !files.library.some(d=>d.id===a.source && d.approved));
@@ -80,15 +84,15 @@ export function SkillMaterials({attachments,files,update,run,sharing=false,draft
   const choices=files.library.filter(d=>(d.approved || d.pending) && !attachments.some(a=>(a.source||a.original)===d.id));
   const change=(index:number,patch:Partial<Attachment>)=>update(attachments.map((a,i)=>i===index?{...a,...patch}:a));
   return <div className="skill-materials">
-    <div className="skill-subheading"><b>{draft?"초안에 쓸 자료":"참고 자료"} · {attachments.length}/6</b>
+    <div className="skill-subheading"><b>{draft?"초안에 쓸 자료":"참고 자료"} · {attachments.length}/{MAX_MATERIALS}</b>
       <input type="file" hidden ref={picker} onChange={e=>{
         const file=e.target.files?.[0];e.target.value="";if(file)upload(file);
       }}/>
-      <button className="secondary" disabled={attachments.length>=6} onClick={()=>picker.current?.click()}>
+      <button className="secondary" disabled={attachments.length>=MAX_MATERIALS} onClick={()=>picker.current?.click()}>
         <Icon name="clip" size={16}/>파일 올리기
       </button>
     </div>
-    {attachments.length<6 && <select aria-label="자료 선택" value="" onChange={e=>{
+    {attachments.length<MAX_MATERIALS && <select aria-label="자료 선택" value="" onChange={e=>{
       const file=choices.find(d=>d.id===e.target.value);
       if(file)update([...attachments,{source:file.id,name:file.name,role:"knowledge",share:false}]);
     }}><option value="">업무공간에서 자료 선택</option><FileChoices files={files} options={choices}/></select>}
@@ -141,7 +145,7 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
     working(true);issue("");notify("");
     try{await work();}catch(e){issue(explain(e));}finally{working(false);}
   }
-  const recipients=emails.split(/[\s,;]+/).filter(Boolean);
+  const recipients=[...new Set(emails.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
   function save(item:Skill) {
     void run(async()=>{
       const next=await saveSkill(auth,item,item.attachments,item,recipients);
@@ -151,7 +155,7 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
   const sharing=skill && skill.audience!=="private";
   const unavailable=skill?.attachments.some(a=>a.available===false);
   const blocked=skill && blockedFiles(files,skill.attachments);
-  const ready=skill && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || (recipients.length>0 && recipients.length<=20))
+  const ready=skill && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
     && (skill.audience!=="workspace" || library.teams.some(t=>t.id===skill.team));
   return <Modal title={edit?skill?.key?"스킬 수정":"새 스킬":skill?.owned?"내 스킬":"공유 스킬"}
       variant="writing-panel" close={()=>leave(close)}>
@@ -168,9 +172,9 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
             </select>
           </label>
           {skill.audience==="people" && <label>공유할 이메일
-            <input aria-label="공유할 이메일" value={emails} onChange={e=>{addresses(e.target.value);touched(true);issue("");}}
-              placeholder="갈피에 가입한 이메일을 쉼표로 구분해 입력하세요"/>
-            <small>최대 20명 · {recipients.length}명 입력</small>
+            <textarea aria-label="공유할 이메일" value={emails} onChange={e=>{addresses(e.target.value);touched(true);issue("");}}
+              placeholder="갈피에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>
+            <small>중복을 제외한 공유 대상 {recipients.length}명</small>
           </label>}
           {skill.audience==="workspace" && <label>공유할 업무공간
             <select value={skill.team} onChange={e=>update({team:e.target.value})}>
@@ -210,6 +214,10 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick}:{
             notify("지침을 복사했습니다. 참고 자료와 공유 범위는 새로 선택하세요.");
           }}>지침으로 새로 만들기</button>
           <button className="secondary" disabled={busy} onClick={()=>{editing(true);notify("");issue("");}}>수정</button>
+          <button className="secondary" disabled={busy || unavailable} onClick={()=>pick({
+            spec:{draft:"edit",...version(skill)},title:"스킬 수정 · "+skill.title,files:[],
+            hint:"바꿀 내용을 입력하세요. 기존 스킬과 수정안을 비교한 뒤 저장할 수 있습니다."
+          })}><Icon name="chat" size={16}/>대화로 수정</button>
         </>:<>
           <button className="secondary" disabled={busy} onClick={()=>void run(async()=>{
             await hostApi(auth,"personal-add",{...version(skill),added:!skill.added});

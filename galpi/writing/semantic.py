@@ -8,6 +8,10 @@ from galpi.backend import embeddings, materials
 # Candidate floor, not a decision to use the skill. Short Korean skill
 # descriptions have lower scores than passages in account history.
 MIN_SCORE = 0.12
+# One bounded foreground batch across all knowledge files. Cover even the
+# last attachment when none of them has a usable document index yet.
+PENDING_LIMIT = 16
+EXCERPT = 440
 
 
 def _enabled(index):
@@ -68,17 +72,52 @@ def score(ev, methods, query):
             if vector is None:
                 return None, {}
             ev.query_cache[key] = vector
-        vectors = _vectors(index, methods.values())
+        vectors = _vectors(index, methods.values()) if methods else {}
         return vector, {k: float(v @ vector) for k, v in vectors.items()}
     except embeddings.EmbeddingError:
         return None, {}
 
 
+def _spread(windows, share):
+    if len(windows) <= share:
+        return windows
+    if share == 1:
+        return windows[-1:]
+    return [windows[i * (len(windows) - 1) // (share - 1)] for i in range(share)]
+
+
+def _sample(db, asset, contract):
+    # Duplicate headers/rows must not take every slot in a long document.
+    # Number the distinct texts in source order, then interpolate positions
+    # including both ends. Return only those bodies to the app (also on PG).
+    intervals = PENDING_LIMIT - 1
+    rows = db.execute("""WITH pending AS (
+            SELECT n,body FROM blocks WHERE source=?
+            AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?)
+            UNION ALL SELECT n,body FROM galpi_skill_passages WHERE material=?),
+        numbered AS (
+            SELECT min(n) AS n,body,row_number() OVER (ORDER BY min(n))-1 AS pos,
+                   count(*) OVER ()-1 AS last_pos FROM pending GROUP BY body)
+        SELECT n,body FROM numbered WHERE last_pos<? OR pos=last_pos
+            OR (pos * ?) % nullif(last_pos,0) < ?
+        ORDER BY n""", (asset["source"], contract.key, 8 * contract.dim, asset["material"],
+                         PENDING_LIMIT, intervals, intervals))
+    # A multi-page paragraph can occupy a single 10,000-character block.
+    # Encode an excerpt we can actually deliver, not the prefix of that block.
+    windows = []
+    for n, body in rows:
+        windows.append((n, body[:EXCERPT]))
+        for end in range(EXCERPT, len(body), EXCERPT):
+            start = min(end, len(body) - EXCERPT)
+            windows.append(((n, start), body[start:start+EXCERPT]))
+    return _spread(windows, PENDING_LIMIT)
+
+
 def passages(db, assets, vector):
     """Use only the plain-text half of existing document vectors, never a filename."""
-    ranked, missing = {}, []
+    ranked, pending = {}, []
     contract = materials.contract()
-    for i, asset in enumerate(assets):
+    for asset in assets:
         best = (MIN_SCORE, None)
         # The Postgres client buffers result sets. Read only the body
         # vectors, a page at a time, even for a large reference manual.
@@ -98,13 +137,14 @@ def passages(db, assets, vector):
         ranked[asset["id"]] = best
         # Immutable shared copies contain text only. A newly uploaded file
         # can also be waiting for the normal document indexer.
-        share = (6 - len(missing)) // (len(assets) - i)
-        for n, text in db.execute("""SELECT n,body FROM blocks WHERE source=?
-                AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?)
-                UNION ALL SELECT n,body FROM galpi_skill_passages WHERE material=?
-                ORDER BY n LIMIT ?""", (asset["source"], contract.key, 8 * contract.dim,
-                                        asset["material"], share)):
-            missing.append((asset["id"], n, text))
+        if windows := _sample(db, asset, contract):
+            pending.append((asset["id"], windows))
+    # Fill short files first. Indexed files consume no foreground slots.
+    missing = []
+    pending.sort(key=lambda pair: len(pair[1]))
+    for i, (key, windows) in enumerate(pending):
+        share = (PENDING_LIMIT - len(missing)) // (len(pending) - i)
+        missing.extend((key, n, text) for n, text in _spread(windows, share))
     return ranked, missing
 
 

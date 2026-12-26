@@ -509,8 +509,9 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     composer.fill("점검 기록의 위치를 알려 줘.")
     solar.replies=["점검 기록은 파란 보관함에 넣습니다."]
     btn(page,"전송").click()
-    expect(page.get_by_text("점검 기록은 파란 보관함에 넣습니다.",exact=True)).to_be_visible()
+    expect(page.locator("p").filter(has_text="점검 기록은 파란 보관함에 넣습니다.")).to_be_visible()
     assert "작업과 마감일" in str(solar.inputs[-1]) and "파란 보관함" in str(solar.inputs[-1])
+    expect(btn(page, "전송")).to_be_visible()
     composer.fill("/현장 점검표 내일 할 일")
     expect(page.get_by_role("option",name="현장 점검표")).to_be_visible()
     composer.press("Enter")
@@ -518,6 +519,78 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(page, "작성 스킬 해제").click()
     composer.fill("")
     print("PASS skill catalog search, prompt and roles, private review, linked material, immediate reuse",flush=True)
+
+    # Ask from an ordinary chat, then refine the new draft without opening the menu.
+    heading = "# 기록 인계\n사용 시점: 보관 위치를 인계할 때\n\n## 지침\n"
+    first = "보관 위치를 알립니다."
+    revised = first + "\n위치가 불명확하면 확인을 요청합니다."
+    solar.replies = [heading + first]
+    composer.fill("이대로 스킬로 만들어줘")
+    btn(page, "전송").click()
+    expect(cards).to_have_count(3)
+    assert "점검 기록은 파란 보관함에 넣습니다." in str(solar.inputs[-1])
+    expect(btn(page, "작성 스킬 해제")).to_be_visible()
+    solar.replies = [heading + revised]
+    composer.fill("위치를 확인할 수 없을 때 어떻게 할지도 추가해 줘.")
+    with page.expect_request(lambda r:r.url.endswith("/send")) as follow:
+        btn(page, "전송").click()
+    revision = follow.value.post_data_json["onedit"]["writing"]
+    assert revision["draft"] == "revise" and revision["turn"]
+    expect(cards).to_have_count(4)
+    assert first in str(solar.inputs[-1])
+    expect(btn(page, "작성 스킬 해제")).to_be_visible()
+    if dest:
+        page.screenshot(path=Path(dest)/"conversation.png")
+    calls = len(solar.inputs)
+    composer.fill("이대로 저장해 줘")
+    btn(page, "전송").click()
+    expect(review.get_by_label("작성 스킬 본문")).to_have_value(revised)
+    assert len(solar.inputs) == calls
+    btn(review, "내 스킬로 저장").click()
+    btn(review, "확인").click()
+    expect(btn(page, "작성 스킬 해제")).to_have_count(0)
+
+    # The owner can compare and edit all three fields before replacing the pinned version.
+    btn(page, "작성 스킬").click()
+    btn(page, "기록 인계").click()
+    btn(page, "대화로 수정").click()
+    expect(btn(page, "작성 스킬 해제")).to_be_visible()
+    proposed = "자료명과 보관 위치를 표로 작성합니다."
+    solar.replies = ["# 자료 인계표\n사용 시점: 자료를 인계할 때\n\n## 지침\n" +
+                     revised.replace(first, proposed) + "\n요청하지 않은 추가 문장"]
+    composer.fill("이름과 사용 시점을 자료 인계에 맞추고 위치를 표로 정리하게 바꿔 줘.")
+    with page.expect_request(lambda r:r.url.endswith("/send")) as edit:
+        btn(page, "전송").click()
+    pin = edit.value.post_data_json["onedit"]["writing"]
+    assert pin["draft"] == "edit" and pin["key"] and pin["sha256"]
+    page.get_by_role("button", name="스킬 변경 내용 검토").click()
+    changes = page.get_by_role("dialog", name="스킬 변경 내용 검토")
+    expect(changes.locator(".skill-compare")).to_have_count(4)
+    btn(changes, "이 변경 취소").last.click()
+    expect(changes.get_by_label("작성 스킬 본문")).to_have_value(revised.replace(first, proposed))
+    expect(changes.locator(".skill-compare")).to_have_count(3)
+    before, after = changes.locator(".skill-compare").last.locator("div").all()
+    expect(before).to_contain_text(first)
+    expect(after).to_contain_text(proposed)
+    assert revised.splitlines()[-1] in str(solar.inputs[-1]) and "파란 보관함" not in str(solar.inputs[-1])
+    final = revised.replace(first, "담당자, 자료명과 보관 위치를 표로 작성합니다.")
+    changes.get_by_label("작성 스킬 본문").fill(final)
+    expect(after).to_contain_text("담당자")
+    if dest:
+        changes.screenshot(path=Path(dest)/"compare-skill.png")
+    with page.expect_request(lambda r:r.url.endswith("/personal-save")) as edited:
+        btn(changes, "변경 사항 저장").click()
+    update = edited.value.post_data_json
+    assert update["key"] == pin["key"] and update["sha256"] == pin["sha256"] and update["prompt"] == final
+    btn(changes, "확인").click()
+    expect(btn(page, "작성 스킬 해제")).to_have_count(0)
+    btn(page, "작성 스킬").click()
+    expect(btn(page, "기록 인계")).to_have_count(0)
+    btn(page, "자료 인계표").click()
+    expect(page.locator(".skill-text")).to_have_text(final)
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    print("PASS conversational draft, follow-up, private save, owner comparison and persisted changes",flush=True)
 
     phone = visit(mobile=True)
     phone.get_by_role("link", name="회원가입").click()
@@ -546,6 +619,23 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     page.get_by_label("bookclub.txt 공유").check()
     btn(page, "스킬 저장").click()
     expect(btn(page, "이번 요청에 사용")).to_be_visible()
+    # Only the editable fields change. Neither grant list nor asset goes to the model.
+    btn(page, "대화로 수정").click()
+    solar.replies = ["# " + title + "\n사용 시점: 독서모임 회원에게 알릴 때\n\n## 지침\n"
+                     "시간과 장소를 먼저 제시합니다. 준비물은 마지막에 씁니다."]
+    composer.fill("준비물은 마지막에 적도록 해 줘")
+    btn(page, "전송").click()
+    edit_cards = page.get_by_role("button", name="스킬 변경 내용 검토")
+    expect(edit_cards).to_have_count(2)
+    edit_cards.last.click()
+    expect(changes.get_by_text("특정인 1명", exact=False)).to_be_visible()
+    assert recipient not in str(solar.inputs[-1]) and "별관" not in str(solar.inputs[-1])
+    with page.expect_request(lambda r:r.url.endswith("/personal-save")) as shared_save:
+        btn(changes, "변경 사항 저장").click()
+    retained = shared_save.value.post_data_json
+    assert retained["emails"] == [recipient] and retained["audience"] == "people"
+    assert len(retained["attachments"]) == 1 and retained["attachments"][0]["share"]
+    btn(changes, "확인").click()
     btn(phone, "작성 스킬").click()
     expect(btn(phone, "모임 안내문")).to_have_count(0)
     expect(btn(phone, "현장 점검표")).to_have_count(0)
@@ -553,6 +643,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     if dest:
         phone.get_by_role("dialog").screenshot(path=Path(dest)/"catalog-mobile.png")
     btn(phone, title).click()
+    expect(btn(phone, "대화로 수정")).to_have_count(0)
     with phone.expect_request(lambda r: r.url.endswith("/personal-add")) as add:
         btn(phone, "자동 선택에 추가").click()
     shared = add.value.post_data_json["key"]
@@ -567,7 +658,8 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(phone, "이번 요청에 사용").click()
     phone.get_by_label("메시지", exact=True).fill("독서모임 안내를 써 줘")
     btn(phone, "전송").click()
-    expect(phone.get_by_text("기본 응답", exact=True)).to_be_visible()
+    expect(phone.locator("article p").filter(has_text="기본 응답")).to_be_visible()
+    expect(btn(phone, "전송")).to_be_visible()
     assert any("신청 일정을 덧붙입니다." in str(x) and "별관" in str(x) for x in [*solar.inputs, *luna.inputs])
     phone.get_by_role("combobox", name="대화 모델").select_option("solar")
     solar.replies = [action("writing_method", "write", method=shared, scope="document"), "모임 일정 안내입니다."]

@@ -155,7 +155,7 @@ def observe(send, keys, trace, previous):
     return measured
 
 
-def evaluate(root, adapters, model, case, save, *, dense=False):
+def fixture(root, adapters, *, dense=False):
     os.environ.update(GALPI_HOME=str(root), GALPI_PREVIEW_DIR=str(Path.cwd()), GALPI_WORK_DB="sqlite",
                       CHATNEXT_PREVIEW_EXAMPLES=str(root / "empty.json"), CHATNEXT_PREVIEW_ARCHIVE=str(root / "empty.json"),
                       CHATNEXT_ARCHIVE_ACCESS_FILE=str(root / "access.json"), CHATNEXT_DATA=str(root / "preview"),
@@ -166,7 +166,11 @@ def evaluate(root, adapters, model, case, save, *, dense=False):
     else:
         os.environ["CHATNEXT_EMBEDDING"] = "lexical"
     invite = initialize()["invite"]
-    site = create_site(bindings=adapters)
+    return create_site(bindings=adapters), invite
+
+
+def evaluate(root, adapters, model, case, save, *, dense=False):
+    site, invite = fixture(root, adapters, dense=dense)
     with ExitStack() as stack:
         if dense:
             stack.enter_context(TestClient(site, base_url=HOST))

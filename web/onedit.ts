@@ -60,6 +60,7 @@ type Paragraphs = {start:number; more:boolean; entries:{
 type WorkingCopy = {mode:"working"; binding:Binding; sessionId:string; transfer:true;
   body:Paragraphs; cell:Paragraphs};
 export type WritingSpec = {key:string; sha256:string} | {template:string; example:string} | {reference:string}
+  | {draft:"edit";key:string;sha256:string} | {draft:"revise";turn:string}
   | {draft:"request";roles?:string} | {draft:"conversation"} | {draft:"template"|"example";source:string};
 export type ModelSelection =
   | {mode:"edit"|"ask";panel:string;snapshot:Snapshot;text:string;transfer:true;adjacent?:{before:string;after:string}}
