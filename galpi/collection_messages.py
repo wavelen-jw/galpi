@@ -15,7 +15,7 @@ CORRECTION = re.compile(
     r"(?<![가-힣a-z])(?:(?:정정|수정|보완)(?:본|분|안|제출|회신|송부)?|재제출|재송부|correction|revised)(?![가-힣a-z])",
     re.I,
 )
-CALENDAR = re.compile(r"(?:(20\d{2})\s*(?:년|[-./])\s*)?(\d{1,2})\s*(?:월|[-./])\s*(\d{1,2})(?:일)?(?!\d)")
+CALENDAR = re.compile(r"(?:(20\d{2})\s*(?:년|[-./])\s*)?(\d{1,2})\s*(?:월|[-./])\s*(\d{1,2})(?:\s*일)?(?!\d)")
 
 
 def clean(value):

@@ -76,6 +76,14 @@ def test_sent_all_or_search_with_cursor_and_full_detail():
     assert sent["files"] == [dict(id="3", name="가람시_교육 실적.hwpx")]
 
 
+def test_deadline_with_html_spans_on_numbers_and_nonbreaking_spaces():
+    result = detail(REQUEST, PART)
+    result["mail"]["body"] = (
+        "<p><span>2027</span> 년&nbsp; <span>1</span> 월&nbsp; <span>8</span> 일까지 제출</p>"
+    )
+    assert Works(lambda *_: result, None).detail(str(REQUEST))["deadline"] == "2027-01-08"
+
+
 def test_inbox_walks_read_attachment_pages_regardless_of_thread_search_or_mail_id_order():
     ids = [600, *range(1, 47)]
     pages = {None: ids[:12], "cursor+/==": ids[11:30], "tail": ids[30:]}
