@@ -48,6 +48,11 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
                 "context_length":1048576,"max_completion_tokens":16384}]}})
         body = json.loads(request.content)
         seen.append(body)
+        # The receipt and budget use this guide for the initial request,
+        # tool continuation and the isolated formatting request alike.
+        assert [m for m in body["messages"] if m["role"] == "system"] == [
+            {"role": "system", "content": adapter.instructions}
+        ]
         assert body["model"]==model and body["provider"]["only"]==["primeintellect/fp4"]
         assert body["provider"]["allow_fallbacks"] is False
         if len(seen)==3:

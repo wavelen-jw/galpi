@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from galpi.backend import runtime
-from galpi.backend.edit_guidance import EDIT_GUIDANCE, EDIT_PURPOSE
+from galpi.backend.edit_guidance import EDIT_GUIDANCE, EDIT_PURPOSE, REDESIGN_GUIDANCE
 from galpi.core import inkling, solar
 
 
@@ -49,15 +49,18 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
 
     assert asyncio.run(run()) == [("delta", "결과")]
     assert sent == [[dict(role="system", content=adapter.instructions), dict(role="user", content=question)]]
-    assert adapter.instructions.count(EDIT_PURPOSE) == 1
+    current_inkling = type(adapter) is inkling.Inkling
+    assert adapter.instructions.count(REDESIGN_GUIDANCE) == int(current_inkling)
+    assert adapter.instructions.count(EDIT_PURPOSE) == int(not current_inkling)
     if isinstance(adapter, solar._Provider):
         assert "Make joint actions explicitly joint" in adapter.instructions
         assert EDIT_GUIDANCE not in adapter.instructions
-    else:
+    elif not current_inkling:
         assert EDIT_GUIDANCE in adapter.instructions
     assert runtime.GUIDE not in adapter.instructions
     assert "원본 다운로드" not in adapter.instructions
     assert EDIT_PURPOSE not in adapter.summary_instructions
+    assert REDESIGN_GUIDANCE not in adapter.summary_instructions
 
 
 def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
@@ -90,6 +93,7 @@ def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
     assert sent[0]["input"] == counted[0]["input"] == inputs
     assert sent[0]["instructions"] == counted[0]["instructions"] == runtime.GUIDE
     assert runtime.GUIDE.count(EDIT_GUIDANCE) == 1
+    assert REDESIGN_GUIDANCE not in runtime.GUIDE
     assert EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
 
 

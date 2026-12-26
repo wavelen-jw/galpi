@@ -8,6 +8,17 @@ EDIT_PURPOSE = (
     "actions specific to each topic."
 )
 
-EDIT_GUIDANCE = (
-    f"{EDIT_PURPOSE} Preserve agreed scope, corrections and exclusions through shortening and reformatting."
+_PRESERVE = "Preserve agreed scope, corrections and exclusions through shortening and reformatting."
+
+EDIT_GUIDANCE = f"{EDIT_PURPOSE} {_PRESERVE}"
+
+REDESIGN_GUIDANCE = (
+    "For edits, return replacement prose for the requested passage. Locate its filled entries and keep "
+    "their scope, scale and structure. Use the rest of the document for purpose and constraints. Leave "
+    "out template directions. For wording edits keep the existing means and roles. When the user wants "
+    "a change of direction, keep the subjects and redesign how each works. Separate the aim of each "
+    "initiative from its current method. You may replace that method. Turn the wider principle into a "
+    "different concrete proposal for each subject: whose action can change what, and how will that "
+    "change be used in the work itself? Show this in the proposed text. Avoid repeating a generic process. "
+    f"{_PRESERVE}"
 )
