@@ -423,10 +423,40 @@ def _comparison_samples(db, words, keys, files, finals, latest):
     return editions, related
 
 
-def _files(ev, db, words, rows, selected, files, ranks, hits, named):
+def _named_rows(db, owner, key, title, question, anchors):
+    """Bound a named document by size, not the number of short lines it contains."""
+    page = excerpt(db, key, 1, 31, model_view=True)
+    if len(page) <= 30 and limits(page) <= 2000:
+        return page
+
+    # Filename tokens can use up the keyword budget before the last requested field.
+    # Preserve the ranked anchors, then cover distinct terms within this edition.
+    fields = terms(question.casefold().replace(title.casefold(), " "))
+    if not fields:
+        return anchors
+    if len(page) > 30:
+        page = ranked(db, owner, " ".join(fields), source=key, limit=24, dense=False,
+                      similarities={}, include_structure=True)
+    chosen = {b["n"]: b for b in anchors}
+    room = 2000 - sum(limits(model_passage(b, preview=640)) for b in anchors)
+    matches = [(b, _matched(fields, b["body"])) for b in page if b["n"] not in chosen]
+    remaining = set(fields)
+    while remaining and room > 0 and matches:
+        row, covered = max(matches, key=lambda pair: (len(pair[1] & remaining), -len(pair[1])))
+        if not covered.intersection(remaining):
+            break
+        matches.remove((row, covered))
+        cost = limits(model_passage(row, preview=640)) + 1
+        if cost <= room:
+            chosen[row["n"]] = row
+            remaining.difference_update(covered)
+            room -= cost
+    return list(chosen.values())
+
+
+def _files(ev, db, words, linked, selected, files, ranks, hits, named, question):
     """Explicit application and latest saved revision are independent signals."""
     applied = {m["applied"] for m in selected if m.get("applied")}
-    linked = list(dict.fromkeys(sid for r in reversed(rows) for sid in r["files"] if sid in files))
     candidates = sorted((sid for sid in files if sid in ranks), key=lambda k: -ranks[k])
     latest = {}
     for key, f in files.items():
@@ -472,11 +502,9 @@ def _files(ev, db, words, rows, selected, files, ranks, hits, named):
             data["edition"] = "editor_save"
         passages = (rows_for_file or excerpt(db, key, 1, 2, model_view=True))[:2]
         if key in named:
-            whole = excerpt(db, key, 1, 9, model_view=True)
-            if len(whole) <= 8 and sum(limits(b) for b in whole) <= 2000:
-                passages = whole
+            passages = _named_rows(db, ev.owner, key, f["name"], question, passages)
         for b in passages:
-            passage = model_passage(b, preview=640)
+            passage = model_passage(b, preview=None if key in named and limits(b) <= 2000 else 640)
             if limits(passage) > 2400:
                 continue
             if editions.get(key)==b["n"]:
@@ -487,6 +515,28 @@ def _files(ev, db, words, rows, selected, files, ranks, hits, named):
             data["passages"].append(passage)
         if data["passages"]:
             yield data
+
+
+def _fit_file(doc, room, question):
+    """Reserve the outgoing ref, not a repeated copy of the internal address."""
+    size = limits(dict(doc, passages=[])) + 32
+    parts = [(p, limits({k: v for k, v in p.items() if k != "_address"}) + 20)
+             for p in doc["passages"]]
+    if size + sum(cost for _, cost in parts) > room:
+        # Preserve edition differences and requested fields before title rows.
+        fields = terms(question.replace(doc["title"].casefold(), " "))
+        def priority(pair):
+            part = pair[0]
+            text = part.get("body") or dump(part.get("cells") or part.get("parts") or "")
+            return not (part.get("edition_difference") or part.get("matching_field")), -_score(fields, text)
+        parts.sort(key=priority)
+    kept = []
+    for part, cost in parts:
+        if size + cost <= room:
+            kept.append(part)
+            size += cost
+    doc["passages"] = kept
+    return size if kept else 0
 
 
 def _supporting_notes(db, document, words, room):
@@ -596,20 +646,25 @@ def project(ev, db, row, provider, frames):
         sourceSearchSeconds=round(after_history - after_vector, 4),
     )
     ranks = _rank(scores, dense, past, previous)
-    # An unambiguous multi-part filename is stronger than repeated boilerplate
+    # An unambiguous filename is stronger than repeated boilerplate
     # in other questions. Retain versions and conversations tied to that file.
     named = set()
-    raw = set(re.findall(r"[^\W_]+", q[:700].casefold()))
+    folded = q[:700].casefold()
+    raw = set(re.findall(r"[^\W_]+", folded))
     raw.update(words)
     if len(words) >= 2:
         for key, file in files.items():
             if not scores.get(key):
                 continue
-            parts = set(re.findall(r"[^\W_]+", file["name"].rsplit(".", 1)[0].casefold()))
-            if len(parts) >= 2 and parts <= raw:
+            title = file["name"].casefold()
+            parts = set(re.findall(r"[^\W_]+", title.rsplit(".", 1)[0]))
+            if (len(parts) >= 2 and parts <= raw) or (
+                    "." in title and title in folded and re.search(
+                        r"(?<!\w)" + re.escape(title) + r"(?![a-z0-9_]|\.\w)", folded)):
                 named.add(key)
     series = {files[k]["series"] for k in named}
-    if len(series) == 1 and not (past or previous or reuse_draft(q) or ev.current_files):
+    focused = len(series) == 1 and not (past or previous or reuse_draft(q) or ev.current_files)
+    if focused:
         keep = named | {k for k in ranks if k in files and files[k]["series"] in series}
         ranks = {k:v for k,v in ranks.items() if k in keep or
                  (k in rows and (keep.intersection(rows[k]["files"]) or keep.intersection(rows[k]["used"])))}
@@ -637,7 +692,7 @@ def project(ev, db, row, provider, frames):
         nonlocal room
         if not data or (not past and data.get("applies_to") == "original_request_only"):
             return False
-        size = limits(data)+32
+        size = limits(data) + 32
         if size > room:
             return False
         result.append(data)
@@ -683,11 +738,17 @@ def project(ev, db, row, provider, frames):
             parent = rows[m["source"]]["parent"]
             if parent in ids:
                 drafts.insert(0, parent)
-    for i, f in enumerate(_files(ev, db, words, ordered, saved, files, ranks, hits, named)):
+    # A prior turn can link several uploads. Do not reintroduce a different
+    # document through that link after focusing on a single named series.
+    linked = dict.fromkeys(k for r in reversed(ordered) for k in r["files"]
+                           if k in files and (not focused or files[k]["series"] in series))
+    for i, f in enumerate(_files(ev, db, words, linked, saved, files, ranks, hits, named, q)):
         if i >= (4 if broad else 2) or room < 420:
             break
-        if not add(f) and len(f["passages"]) > 1:
-            add(dict(f, passages=f["passages"][:1]))
+        cost = _fit_file(f, room, folded)
+        if cost:
+            result.append(f)
+            room -= cost
     # A turn may contain several independent decisions. Share a window only
     # when it already contains the selected wording and its context.
     windows = defaultdict(list)

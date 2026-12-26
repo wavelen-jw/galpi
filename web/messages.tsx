@@ -3,7 +3,7 @@ import type {TeamClient} from "./Teams";
 import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { answerView, citedNumbers, reportCopy } from "./citations";
+import { answerView, citedNumbers, displayCitations, reportCopy } from "./citations";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
 import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
@@ -139,15 +139,16 @@ function Message(p: Props) {
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
-  const {answer, clean, preview, cited, broken} = useMemo(() => {
+  const {answer, clean, preview, display, cited, broken} = useMemo(() => {
     const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
     const clean=reportCopy(answer,t.refs.length);
     const report = t.receipts?.some(r => r.reportMethodSha256 ||
       (r.operation === "policy_format" && r.result === "completed"));
     const fenced = fencedMarkdown(answer);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
-    return {answer, clean, preview, broken, cited: citedNumbers(preview ?? answer, t.refs.length)};
-  }, [t.answer,t.refs.length,t.receipts]);
+    const display = displayCitations(preview ?? answer, t.refs);
+    return {answer, clean, preview, display, broken, cited: citedNumbers(display, t.refs.length)};
+  }, [t.answer,t.refs,t.receipts]);
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
@@ -184,7 +185,7 @@ function Message(p: Props) {
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
-      {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={preview ?? answer}/>}
+      {full ? <Body text={display} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={display}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">

@@ -240,6 +240,61 @@ def test_repeated_filename_prioritizes_the_field_inside_its_edition(browsers, si
     assert line in first and doc in first
 
 
+@pytest.mark.parametrize("name,padding", [
+    ("푸른마을_교육신청_확정결과.txt", 0),
+    ("확정결과.txt", 0),
+    ("푸른마을_교육신청_확정결과.txt", 90),
+    ("푸른마을_교육신청_확정결과_" + "모집공고" * 12 + ".txt", 12),
+])
+def test_named_file_supplies_fields_without_its_co_uploaded_draft(browsers, site, name, padding):
+    from tests.galpi.test_linked_work import work
+
+    c = browsers()
+    register(c)
+    fields = ["교육 일시 8월 15일", "장소 강당", "주관 부서 배움팀", "등록 정원 37명", "비용은 무료"]
+    lines = ["푸른마을 교육신청", "변경 내역", "변경 기준", "접수 안내",
+             *fields[:2], *["부속자료"] * padding, *fields[2:], "교육 일시와 장소는 이 문서로 확정"]
+    final = upload(c, SOLAR, "\n".join(lines), quote(name))
+    draft = upload(c, SOLAR, "교육 일시 7월 3일\n장소 별동\n등록 정원 19명", quote("푸른마을_교육신청_초안.txt"))
+    say(c, _thread(c, SOLAR), "solar", "푸른마을 교육신청 초안과 확정결과를 첨부합니다.", files=[draft, final])
+    model = site.models[1]
+    before = len(model.inputs)
+    thread = _thread(c, SOLAR)
+    reply = say(c, thread, "solar", name + "에서 교육 일시, 장소, 주관 부서, 등록 정원, 비용을 알려줘.")
+    assert len(model.inputs) == before + 1
+    docs = [r for r in work(model) if r.get("passages")]
+    assert [d["source"] for d in docs] == [final]
+    assert docs[0]["version"] == 1
+    parts = docs[0]["passages"]
+    assert set(fields) <= {p["body"] for p in parts}
+    if padding <= 12:
+        assert [p["body"] for p in parts] == lines
+    else:
+        assert "부속자료" not in str(parts)
+    for p in parts:
+        if p["body"] not in fields:
+            continue
+        source = c.get(f"{SOLAR}/turns/{reply}/references/{p['ref'][1:]}").json()
+        assert source["source"] == final and source["version"] == 1
+        assert source["location"] == f"line {p['n']}" and source["excerpt"] == p["body"]
+    say(c, _thread(c), "luna", name + "와 푸른마을_교육신청_초안.txt를 비교해 줘.")
+    assert {d["source"] for d in work(site.models[0]) if d.get("passages")} == {draft, final}
+
+
+def test_tight_file_budget_preserves_requested_evidence_and_bounds():
+    from galpi.recall import _fit_file
+
+    def sample():
+        return dict(title="파일이름.txt", source="D123", passages=[
+            dict(n=n, loc=f"line {n}", body=text, _address=("D123", f"line {n}", "파일이름.txt"))
+            for n, text in enumerate(("파일이름", "부록 " * 80, "대관료 면제"), 1)])
+
+    doc = sample()
+    assert 0 < _fit_file(doc, 184, "파일이름.txt에서 대관료는?") <= 184
+    assert [p["n"] for p in doc["passages"]] == [3]
+    assert not _fit_file(sample(), 80, "대관료는?")
+
+
 @pytest.mark.parametrize("length", [28, 900, 901])
 def test_comparison_requires_the_sent_change_and_correct_edition(length):
     from galpi.core.context import BOUNDARY, Exchange, flatten
