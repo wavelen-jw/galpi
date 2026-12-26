@@ -4,7 +4,6 @@ import os
 import pytest
 from pathlib import Path
 from tests.galpi.test_accounts import browsers, site, HOST, EMAIL
-from tests.galpi.test_email_login import enable
 
 import shutil
 
@@ -16,7 +15,6 @@ def test_chat_navigation_and_copy(browsers, site):
     from playwright.sync_api import sync_playwright, expect
 
     c = browsers()
-    m = enable(c)
     shutil.copytree(Path(os.environ["GALPI_TEST_WEB_DIST"]), "dist", dirs_exist_ok=True)
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
@@ -60,15 +58,13 @@ def test_chat_navigation_and_copy(browsers, site):
 
         t.route("**/*", serve)
         try:
-            t.goto(HOST + "/#login")
-            t.locator("input[type=email]").fill(EMAIL)
-            t.locator("input[name=remember]").check()
-            t.get_by_text("인증번호 받기", exact=True).click()
-            t.locator("input[name=otp]").fill(m.sent[EMAIL])
-            t.get_by_text("계속하기", exact=True).click()
-            t.locator("input[name=name]").fill("시험회원")
-            t.locator("input[name=code]").fill(c.invite)
-            t.get_by_text("가입하기", exact=True).click()
+            t.goto(HOST + "/")
+            t.get_by_role("link", name="회원가입").click()
+            t.locator("#account-email").fill(EMAIL)
+            t.locator("#signup-code").fill(c.invite)
+            t.get_by_label("이름", exact=True).fill("시험회원")
+            t.get_by_role("button", name="가입하고 비밀번호 받기").click()
+            t.get_by_role("button", name="보관했어요. 시작하기").click()
             msg = t.locator("textarea").first
             msg.wait_for()
             for model in site.models:

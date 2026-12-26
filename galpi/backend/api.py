@@ -12,7 +12,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
-from .store import search_text, Store, uid, dump, digest, now
+from .store import search_text, Store, uid, dump, digest, now, studio_turn
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
@@ -176,7 +176,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 return {"ok": True}
 
     owned_rows = {
-        "chats": "select id,owner,title,head,updated from active_chats where id=? and owner=?",
+        # An author can reopen a saved run by id, including in Onedit.
+        # Only normal chats can be sent to, branched or moved to chat trash.
+        "chat_detail": """SELECT id,owner,title,head,updated,
+                    EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head) AS studio
+                    FROM active_chats c WHERE id=? AND owner=?""",
+        "chats": """SELECT id,owner,title,head,updated FROM active_chats c WHERE id=? AND owner=?
+                    AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)""",
         "turns": "select * from turns where id=? and owner=? and status<>'trashed'",
         "sources": "select * from sources where id=? and owner=?",
         "memories": "select * from active_memories where id=? and owner=?",
@@ -243,7 +249,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         with store.db() as db:
             rows = db.execute(
                 "select id,owner,title,head,updated, (select status from turns where id=c.head and owner=c.owner) as head_status "
-                "from active_chats c where owner=? and (title<>'' or head is not null) order by updated desc,rowid desc",
+                "from active_chats c where owner=? and (title<>'' or head is not null) "
+                "and not exists(select 1 from settings where name='studio.turn.'||c.head) "
+                "order by updated desc,rowid desc",
                 (o,),
             )
             ordered = [dict(r) for r in rows]
@@ -285,7 +293,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
              limit: Annotated[int | None, Query(ge=1,le=100)] = None):
         with store.db() as db:
             db.execute("BEGIN")
-            c = one(db, "chats", cid, o)
+            c = one(db, "chat_detail", cid, o)
             head = c["head"]
             if before:
                 if not limit or after or snapshot != head or before not in store.reachable(db,o,[head]):
@@ -312,6 +320,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 t["attachments"] = json.loads(t["attachments"])
                 t["receipts"] = json.loads(t["receipts"])
             result = dict(c) | {"turns": turns}
+            if result.pop("studio"):
+                result["studio"] = True
             if child:
                 result["after"] = after
             elif limit:
@@ -441,7 +451,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             c = one(db, "chats", cid, o)
             turns = store.history(db, o, c["head"])
             pos = next((i for i, t in enumerate(turns) if t["id"] == f.before), None)
-            if pos is None:
+            if pos is None or studio_turn(db, f.before) or studio_turn(db, turns[pos]["parent"]):
                 raise HTTPException(404)
             row = turns[pos]
             work = getattr(app.state, "work", None)
@@ -530,7 +540,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if retry_of:
                 turns = store.history(db, o, c["head"])
                 pos = next((i for i, t in enumerate(turns) if t["id"] == retry_of), None)
-                if pos is None or turns[pos]["question"] != p.text:
+                if pos is None or turns[pos]["question"] != p.text or studio_turn(db, retry_of):
                     raise HTTPException(409, "retry_unavailable")
                 work = getattr(app.state, "work", None)
                 if isinstance(p, DirectSend) and any(
@@ -597,6 +607,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
                 if studio:
                     turn_store.auto_memory = False
+                    turn_store.studio = True
             elif work:
                 turn_store = work.view(store, db, o, p, epoch, key, workspace)
             if p.target and (
@@ -633,7 +644,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 (rid, o, p.parent, p.text, dump(p.files), epoch, key, now(), workspace),
             )
             runs.start(db, rid, worker)
-            if common:
+            if studio:
+                db.execute("INSERT INTO settings VALUES(?,?)", ("studio.turn." + rid, cid))
+            elif common:
                 runs.watch(db, o, cid, rid, p.onedit)
             db.execute(
                 "update chats set head=?,title=?,updated=? where id=?",

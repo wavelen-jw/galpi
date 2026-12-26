@@ -44,6 +44,7 @@ export const Body = memo(function Body({text,source,count}:{text:string;source?:
 
 type Props = {
   earlier: boolean;
+  studio?: boolean;
   noteClient?:TeamClient;
   noteReview?:{turn:string;revision:string};
   documentActions?: React.ReactNode;
@@ -55,7 +56,7 @@ type Props = {
   save: (answer: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
 };
 
-type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
+type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
   label: string;
   documents?: ReturnType<typeof useDocumentActions>;
@@ -79,7 +80,7 @@ export function Transcript(p: TranscriptProps) {
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
   return p.turns.map((t,index)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
-    author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
+    studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
     copied={p.copied===t.id} blocked={p.blocked}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
@@ -103,6 +104,9 @@ function Message(p: Props) {
   }, [ready,p.earlier]);
   const full=ready || !p.earlier;
   const t = p.turn;
+  // Studio results keep source links and document actions, including on older mixed threads.
+  const canRepeat = !p.readOnly && !p.studio && !t.receipts?.some(r=>
+    (r.writingSkill ?? r.requestedWriting)?.kind==="studio");
   const [selection,select]=useState("");
   const [noteStatus,notify]=useState("");
   function selectedText(){
@@ -158,7 +162,7 @@ function Message(p: Props) {
             <Icon name="file" size={17}/>{doc.name} · {doc.workspace || "기본"} · v{doc.version}<Icon name="download" size={16}/>
           </button>;
         })}
-        {!p.readOnly && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
+        {canRepeat && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
@@ -218,7 +222,7 @@ function Message(p: Props) {
             <Icon name="download" size={18}/>
           </button>
         </>}
-        {!p.readOnly && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
+        {canRepeat && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
           <Icon name="refresh" size={17}/>
         </button>}
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}

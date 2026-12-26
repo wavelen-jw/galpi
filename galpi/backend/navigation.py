@@ -1,5 +1,7 @@
 """Materialized per-owner list keys; no transcript or user data in cursors."""
 
+import json
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_nav(
  chat TEXT PRIMARY KEY, owner TEXT NOT NULL, section TEXT NOT NULL DEFAULT 'recent',
@@ -39,6 +41,18 @@ CREATE TRIGGER IF NOT EXISTS nav_departed AFTER UPDATE OF owner ON chat_nav WHEN
 """
 
 
+def _legacy_studio(receipts):
+    try:
+        data = json.loads(receipts)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(data, list) and any(
+        isinstance(method, dict) and method.get("kind") == "studio"
+        for receipt in data if isinstance(receipt, dict)
+        for method in (receipt.get("writingSkill"), receipt.get("requestedWriting"))
+    )
+
+
 def initialize(db):
     db.executescript(SCHEMA)
     db.execute("BEGIN IMMEDIATE")
@@ -46,3 +60,15 @@ def initialize(db):
         db.execute("""INSERT OR IGNORE INTO chat_nav(chat,owner,recent,tie)
             SELECT id,owner,-coalesce(updated,0),-rowid FROM chats""")
         db.execute("INSERT INTO settings VALUES('navigation.v1','1')")
+    if not db.execute("SELECT 1 FROM settings WHERE name='navigation.studio.v1'").fetchone():
+        # Older studio runs already have immutable server-issued receipts.
+        # Never infer a studio run from a title, question or assistant text.
+        # Keep mixed conversations listed by their ordinary head. Exclude only
+        # the original studio turn from future personalization.
+        for tid, receipts, cid in db.execute("""
+                SELECT t.id,t.receipts,c.id FROM turns t
+                LEFT JOIN chats c ON c.head=t.id AND c.owner=t.owner
+                WHERE t.parent IS NULL AND instr(t.receipts,'"studio"')>0"""):
+            if _legacy_studio(receipts):
+                db.execute("INSERT OR IGNORE INTO settings VALUES(?,?)", ("studio.turn." + tid, cid or ""))
+        db.execute("INSERT INTO settings VALUES('navigation.studio.v1','1')")

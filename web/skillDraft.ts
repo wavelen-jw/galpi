@@ -5,8 +5,8 @@ export type Origin =
   | {type:"direct";text:string}
   | {type:"turn";chat:string;id:string;role:SelectedTurn["role"]}
   | {type:"file";id:string;name:string}
-  | {type:"skill";key:string;sha256:string;title:string};
-export type Rule = {text:string;refs:string[];bullet?:boolean};
+  | {type:"skill";key:string;sha256:string;title:string;prior?:Fields};
+export type Rule = {text:string;refs:string[];bullet?:boolean;quotes?:Record<string,string>;status?:"pending"|"confirmed"};
 export type Draft = {title:string;description:string;rules:Rule[];sources:Record<string,Origin>};
 export const ruleText=(r:Rule)=>(r.bullet && r.text.trim()?"- ":"")+r.text;
 export const rule=(text=""):Rule=>({text,refs:[]});
@@ -65,15 +65,76 @@ export function differences(before:string,after:string) {
   return parts;
 }
 
-// Resolve only the model's trailing source tokens against the generation-time
-// snapshot. A later change of source order must never retarget an old rule.
+// Tags are private review hints. Never concatenate them to the reusable prompt.
+// Keep a source without a usable quotation visible for manual review.
+export const cleanQuote=(s:string)=>s.replace(/\s+/g," ").trim();
 export function parseDraft(answer:string,sources:Draft["sources"],original?:Skill):Draft {
-  const {title,description,prompt}=draftFields(answer,original);
-  const rules=prompt.split(/\r?\n/).filter(t=>t.trim()).map(line=>{
-    const tail=line.match(/(?:\s*\[\s*[TDPS]\d+(?:[\s,，·]+[TDPS]\d+)*\s*\])+\s*$/i);
-    const ids=tail?.[0].toUpperCase().match(/[TDPS]\d+/g)??[];
-    const text=line.slice(0,tail?.index??line.length).replace(/^\s*[-*•]\s+/,"").trim();
-    return {text,bullet:!!text && /^\s*[-*•]\s+/.test(line),refs:[...new Set(ids.filter(id=>Object.hasOwn(sources,id)))]};
-  });
-  return {title,description,rules,sources};
+  // Keep line breaks inside quotation hints out of the rule list.
+  const joined=answer.replace(/«\s*[a-z]\d+\s*[|｜:：][^«»]*»/gi,cleanQuote);
+  const fields=draftFields(joined,original);
+  const rules:Rule[]=[];
+  const strip=(t:string)=>t.split(/«\s*[A-Z]\d+\s*[|｜:：]/i)[0]
+    .replace(/(?:\s*\[\s*[TDPS]\d+(?:[\s,，·]+[TDPS]\d+)*\s*\])+\s*$/i,"").trim();
+  for(const line of fields.prompt.replace(/\r?\n\s*(?=«\s*[A-Z]\d+\s*[|｜:：])/gi," ").split(/\r?\n/)){
+    const plain=strip(line);
+    const text=plain.replace(/^[-*•]\s+/,"").trim();
+    if(!text)continue;
+    const tail=line.trim().slice(plain.length);
+    const refs=new Set<string>();
+    const quotes:Record<string,string>={};
+    for(const id of tail.split("«")[0].toUpperCase().match(/[TDPS]\d+/g)??[]){
+      if(Object.hasOwn(sources,id))refs.add(id);
+    }
+    for(const m of tail.matchAll(/«\s*([TDPS]\d+)\s*[|｜:：]([^«»]*)»/gi)){
+      const id=m[1].toUpperCase(), q=cleanQuote(m[2]);
+      if(!Object.hasOwn(sources,id))continue;
+      refs.add(id);
+      if(q && q.length<=200 && !quotes[id])quotes[id]=q;
+    }
+    rules.push({text,bullet:/^[-*•]\s+/.test(plain),refs:[...refs],quotes});
+  }
+  return {title:strip(fields.title),description:strip(fields.description),rules,sources};
+}
+
+// Match verbatim except for whitespace, preserving the exact span in the
+// original text. A model paraphrase must not be presented as a matched quote.
+export function exactSpan(body:string,quote:string){
+  const q=cleanQuote(quote);
+  if(!q || q.length>200)return;
+  const term=q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&").replaceAll(" ","\\s+");
+  const match=new RegExp(term).exec(body);
+  if(match)return {start:match.index,end:match.index+match[0].length};
+}
+
+export function sameOrigin(a:Origin,b:Origin) {
+  switch(a.type) {
+    case "direct":return b.type==="direct" && a.text===b.text;
+    case "file":return b.type==="file" && a.id===b.id;
+    case "skill":return b.type==="skill" && a.key===b.key && a.sha256===b.sha256;
+    case "turn":return b.type==="turn" && a.chat===b.chat && a.id===b.id && a.role===b.role;
+  }
+}
+
+// A selection reorder, or a subsequent edit to the direct request, must not
+// redirect links in an already generated draft.
+export function withAvailable(sources:Draft["sources"],available:Draft["sources"]){
+  const pool={...sources};
+  for(const [key,origin] of Object.entries(available)){
+    if((pool[key] && sameOrigin(pool[key],origin)) || Object.values(pool).some(item=>sameOrigin(item,origin)))continue;
+    let alias=key;
+    for(let n=1;Object.hasOwn(pool,alias);n++)alias=key[0]+n;
+    pool[alias]=origin;
+  }
+  return pool;
+}
+
+export function setEvidence(r:Rule,previous?:string,id?:string,quote?:string):Rule {
+  const refs=r.refs.filter(ref=>ref!==previous);
+  const quotes={...r.quotes};
+  if(previous)delete quotes[previous];
+  if(id && quote){
+    refs.splice(previous?r.refs.indexOf(previous):refs.length,0,id);
+    quotes[id]=cleanQuote(quote);
+  }
+  return {...r,refs,quotes,status:refs.length?"pending":undefined};
 }

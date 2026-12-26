@@ -209,6 +209,7 @@ class Evidence:
     def history_records(self, db, source=None):
         sql = """select id, question, case when epoch=? then answer end as answer, created
         from turns where owner=? and status='completed'
+        and not exists (select 1 from settings where name='studio.turn.'||turns.id)
         and workspace=? and substr(provider,1,length(?))=? and id not in (select turn from withheld where owner=?)"""
         args = (
             self.epoch,

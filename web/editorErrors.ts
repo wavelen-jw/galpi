@@ -4,6 +4,7 @@ export const friendly: Record<string, string> = {
   DRAFT_CONFLICT: "임시본이 충돌했습니다. 새 파일명으로 저장하거나 다운로드하세요.",
   editor_writing_changed: "작성 스킬이 바뀌었습니다. 최신 내용을 확인하고 다시 선택하세요.",
   editor_writing_selection: "지정한 자료를 확인하세요. 서식과 제출본은 서로 다른 파일이어야 합니다.",
+  editor_studio_conflict: "다른 창에서 초안이 바뀌었습니다. 변경한 내용을 복사한 뒤 다시 열어 주세요.",
   editor_skill_access: "스킬을 사용할 수 없습니다. 공유 범위나 삭제 여부를 확인하세요.",
   editor_skill_recipient: "공유 대상을 확인하세요. 가입한 계정이나 참여 중인 공유 업무공간만 선택할 수 있습니다.",
   editor_skill_attachment: "자료를 읽을 수 없습니다. 파일의 추출 상태와 사용 권한을 확인해 주세요.",

@@ -41,8 +41,9 @@ def trial_prompt(markdown):
         markdown.strip(), re.S)
     if not match:
         raise ValueError("manual_review_needed")
+    body = re.sub(r"«[^»]*»", "", match.group(1))
     prompt = re.sub(r"(?:[ \t]*\[\s*[PT]\d+(?:\s*[,，·]\s*[PT]\d+)*\s*\])+[ \t]*$",
-                    "", match.group(1), flags=re.M).strip()
+                    "", body, flags=re.M).strip()
     if not prompt or len(prompt) > 4000 or re.search(r"\[\s*[PT]\d+", prompt):
         raise ValueError("manual_review_needed")
     return prompt
@@ -103,6 +104,7 @@ def main():
     parser.add_argument("--live", action="store_true", required=True)
     parser.add_argument("model", choices=["luna", "solar"])
     parser.add_argument("name", type=str)
+    parser.add_argument("--workflow", choices=["reply", "stock"])
     args = parser.parse_args()
     if not args.name.isalnum():
         parser.error("Invalid run name")
@@ -118,7 +120,11 @@ def main():
         with TestClient(site, base_url=HOST, headers={"Origin": HOST}) as c:
             post(c, "/work/account/register", name="가상 사용자", email="author@example.org", code=invite)
             c.headers["X-Galpi-Workspace"] = c.get("/work/session").json()["workspace"]
-            run(c, args.model, save)
+            if args.workflow:
+                from scripts.galpi_studio_eval import run as workflow
+                workflow(c, args.model, save, args.workflow)
+            else:
+                run(c, args.model, save)
 
 
 if __name__ == "__main__":

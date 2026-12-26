@@ -13,6 +13,10 @@ def search_text(value):
     return unicodedata.normalize("NFC", value).casefold()
 
 
+def studio_turn(db, turn):
+    return bool(turn and db.execute("SELECT 1 FROM settings WHERE name=?", ("studio.turn." + turn,)).fetchone())
+
+
 def uid(prefix=""):
     return prefix + uuid4().hex[:16]
 
@@ -218,6 +222,7 @@ class Store:
                 for tid in removed:
                     db.execute("DELETE FROM items WHERE turn=?",(tid,))
                     db.execute("DELETE FROM turns WHERE id=? AND owner=?",(tid,c["owner"]))
+                    db.execute("DELETE FROM settings WHERE name=?", ("studio.turn." + tid,))
                     db.execute("DELETE FROM memories WHERE source=? AND owner=?",(tid,c["owner"]))
                     db.execute("DELETE FROM withheld WHERE turn=? AND owner=?",(tid,c["owner"]))
                     db.execute("DELETE FROM record_vectors WHERE owner=? AND (record=? OR record GLOB ?)",
@@ -240,7 +245,8 @@ class Store:
                   WHERE t.owner=? AND t.parent IS NOT NULL
                )
                SELECT t.id,t.parent,t.question,t.answer
-               FROM branch b JOIN turns t ON t.id=b.id WHERE t.owner=?""",
+               FROM branch b JOIN turns t ON t.id=b.id WHERE t.owner=?
+               AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||t.id)""",
             (dump(heads), owner, owner),
         )
         parents, matched = {}, set()
@@ -276,7 +282,7 @@ class Store:
         )
 
     def admitted(self, db, owner, head, epoch, provider, workspace=None, *, share_with=(), visible_policies=(),
-                 remainder=None):
+                 remainder=None, studio_sources=()):
         hidden = {
             r[0]
             for r in db.execute("select turn from withheld where owner=?", (owner,))
@@ -287,6 +293,7 @@ class Store:
             origin, _, flags = r["provider"].partition("/history=")
             if (
                 r["status"] != "completed"
+                or (r["parent"] is None and r["id"] not in studio_sources and studio_turn(db, r["id"]))
                 or (workspace is not None and r["workspace"] != workspace)
             ):
                 continue

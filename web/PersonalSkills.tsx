@@ -27,10 +27,10 @@ export function skillChoice(item:PersonalSummary):WritingChoice {
 
 export type MaterialFiles = Pick<WritingFiles,"library"|"spaces"|"pending"|"permit"|"keep"|"loadLibrary">;
 
-export function saveSkill(auth:HostAccess, fields:Fields, attachments:Attachment[], existing?:Skill, emails:string[]=[]) {
+export function saveSkill(auth:HostAccess, fields:Fields, attachments:Attachment[], existing?:Skill, emails:string[]=[], studioRevision?:string) {
   const audience=existing?.audience ?? "private";
   const payload={
-    ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
+    studioRevision, ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
     team:audience==="workspace"?existing?.team:"", emails:audience==="people"?emails:[],
     attachments:attachments.map(({id,source,role,share})=>({id,source,role,share:audience!=="private" && share})),
   };

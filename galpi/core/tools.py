@@ -373,6 +373,7 @@ class Sources(Evidence):
                          then {answer} end as answer, created from turns where """
                 args = [self.epoch, dump(policies), *args]
         sql += """owner=? and status='completed'
+                  and not exists (select 1 from settings where name='studio.turn.'||turns.id)
                   and workspace in (select value from json_each(?))
                   and id not in (select turn from withheld where owner=?)"""
         spaces = getattr(self.store, "search_spaces", (self.workspace,))

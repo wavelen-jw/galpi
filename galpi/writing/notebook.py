@@ -1,0 +1,131 @@
+"""Private author state. Never part of the skill catalog, grants or model frames."""
+import json
+
+from fastapi import HTTPException
+
+from ..backend.store import dump, now, uid
+from ..onedit.policy import check, exact, ident, record
+from . import personal
+
+
+def _name(owner, key):
+    return f"studio.work.{owner}.{key}"
+
+
+def _load(db, owner, key) -> dict:
+    if key != "new":
+        check(personal._read(db, owner, key)["owned"], "editor_skill_access", 403)
+    row = db.execute("SELECT value FROM settings WHERE name=?", (_name(owner, key),)).fetchone()
+    return json.loads(row[0]) if row else {"revision": ""}
+
+
+def _put(db, owner, key, work):
+    work.update(revision=uid(), updated=now())
+    db.execute("""INSERT INTO settings(name,value) VALUES(?,?)
+        ON CONFLICT(name) DO UPDATE SET value=excluded.value""", (_name(owner, key), dump(work)))
+    return dict(revision=work["revision"], updated=work["updated"])
+
+
+def _checkpoint(db, owner, data):
+    exact(data, "key revision snapshot")
+    key = ident(data["key"])
+    work = _load(db, owner, key)
+    check(data["revision"] == work["revision"], "editor_studio_conflict", 409)
+    state = data["snapshot"]
+    # A checkpoint keeps selections, reviewed text and input settings. Chat
+    # bodies, model items and test answers are re-read under current grants.
+    check(isinstance(state, dict) and isinstance(state["draft"]["rules"], list)
+          and isinstance(state["draft"]["sources"], dict), "editor_input", 422)
+    for part in state["turns"]:
+        exact(part, "chat id role")
+    for entry in (state.get("result"), state.get("previous")):
+        if entry:
+            for side in ("answer", "control"):
+                if entry.get(side):
+                    exact(entry[side], "chat id")
+    check("result" not in state["trial"] and "previous" not in state["trial"], "editor_input", 422)
+    if key != "new":
+        personal._read(db, owner, key, state["base"])
+    work["snapshot"] = state
+    return _put(db, owner, key, work)
+
+
+def _publish(db, owner, data):
+    # Both checks and both writes are in the personal-save transaction. Only
+    # the public fields go through the skill service. A copy has no notebook.
+    fields = dict(data)
+    revision = fields.pop("studioRevision")
+    key = fields.get("key", "new")
+    work = _load(db, owner, key)
+    check(revision and revision == work["revision"] and "snapshot" in work, "editor_studio_conflict", 409)
+    state = work["snapshot"]
+    draft = state["draft"]
+    prompt = "\n".join(("- " if r.get("bullet") and r["text"].strip() else "") + r["text"]
+                       for r in draft["rules"]).strip()
+    check(prompt == fields["prompt"].strip(), "editor_studio_conflict", 409)
+    if key != "new":
+        # Self-references would otherwise break the moment saving rotates
+        # this skill's pin. Retain only the author's own replaced fields.
+        current = personal._read(db, owner, key, fields["sha256"])
+        check(state["base"] == current["sha256"], "editor_studio_conflict", 409)
+        for origin in draft["sources"].values():
+            if (origin.get("type") == "skill" and origin.get("key") == key
+                    and origin.get("sha256") == current["sha256"]):
+                origin["prior"] = dict(title=current["title"], description=current["description"],
+                                       prompt=personal._content(db, current)["prompt"])
+    result = personal.action(db, owner, "personal-save", fields)
+    if key == "new":
+        db.execute("DELETE FROM settings WHERE name=?", (_name(owner, key),))
+    _put(db, owner, result["key"], dict(saved=state))
+    return result
+
+
+def _excerpt(db, owner, data):
+    exact(data, "id quote")
+    source = ident(data["id"])
+    record(db, owner, source)
+    raw = data["quote"]
+    check(isinstance(raw, str) and 0 < len(raw.strip()) <= 200, "editor_input", 422)
+    quote = " ".join(raw.split())
+    # Scan owner-visible text only. Return the matching passage, not
+    # all preceding pages, and don't silently substitute a merely similar one.
+    for row in db.execute("SELECT n,loc,body FROM blocks WHERE source=? ORDER BY n", (source,)):
+        if quote in " ".join(row["body"].split()):
+            return dict(rows=[dict(row)], matched=True)
+    return dict(rows=[], matched=False)
+
+
+def _history(db, owner, data):
+    exact(data, "offset")
+    offset = data["offset"]
+    check(type(offset) is int and 0 <= offset < 2**31, "editor_input", 422)
+    # Include older standalone runs, even ones without a surviving browser
+    # checkpoint. Only open the full turn on an explicit selection.
+    rows = db.execute("""SELECT c.id AS chat, c.title, t.id, t.created, t.status
+        FROM active_chats c JOIN turns t ON t.id=c.head AND t.owner=c.owner
+        JOIN settings m ON m.name='studio.turn.'||t.id AND m.value=c.id
+        WHERE c.owner=? AND NOT EXISTS (SELECT 1 FROM withheld w WHERE w.owner=c.owner AND w.turn=t.id)
+        ORDER BY t.created DESC,c.id DESC LIMIT 21 OFFSET ?""", (owner, offset)).fetchall()
+    return dict(items=[dict(r) for r in rows[:20]], more=len(rows)>20)
+
+
+def action(db, owner, name, data):
+    if name == "personal-delete":
+        result = personal.action(db, owner, name, data)
+        db.execute("DELETE FROM settings WHERE name=?", (_name(owner, data["key"]),))
+        return result
+    check(personal._account(owner), "editor_skill_access", 403)
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE" if name in ("personal-save", "studio-checkpoint") else "BEGIN")
+    if name == "studio-load":
+        exact(data, "key")
+        return _load(db, owner, ident(data["key"]))
+    if name == "studio-checkpoint":
+        return _checkpoint(db, owner, data)
+    if name == "personal-save":
+        return _publish(db, owner, data)
+    if name == "studio-excerpt":
+        return _excerpt(db, owner, data)
+    if name == "studio-history":
+        return _history(db, owner, data)
+    raise HTTPException(404, "editor_input")

@@ -37,7 +37,8 @@ def link(db,owner,op):
     if bool(op.chat)==bool(op.source):
         raise HTTPException(422)
     if op.chat:
-        if not db.execute("SELECT 1 FROM active_chats WHERE owner=? AND id=? AND head IS NOT NULL",
+        if not db.execute("""SELECT 1 FROM active_chats c WHERE owner=? AND id=? AND head IS NOT NULL
+                          AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)""",
                           (owner,op.chat)).fetchone():
             raise HTTPException(404)
         items,ident=prefs["chats"],op.chat
@@ -59,7 +60,8 @@ def overview(db,owner,space):
     args=dict(o=owner,w=space,folder=workspace.bucket(space),manual=dump(prefs["chats"]),pins=dump(prefs["pins"]))
     chats=db.execute("""SELECT c.id,c.title,c.updated,t.workspace FROM active_chats c
         JOIN turns t ON t.id=c.head AND t.owner=c.owner
-        WHERE c.owner=:o AND (t.workspace=:w OR c.id IN (SELECT chat FROM chat_nav WHERE owner=:o AND section=:folder) OR c.id IN (SELECT value FROM json_each(:manual))
+        WHERE c.owner=:o AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)
+        AND (t.workspace=:w OR c.id IN (SELECT chat FROM chat_nav WHERE owner=:o AND section=:folder) OR c.id IN (SELECT value FROM json_each(:manual))
         OR c.id IN (SELECT l.chat FROM galpi_file_keys k JOIN galpi_file_links l ON k.source=l.source
                     WHERE k.owner=:o AND k.space=:w)
         OR c.id IN (SELECT d.chat FROM galpi_desk d JOIN galpi_file_keys k ON k.source=d.source

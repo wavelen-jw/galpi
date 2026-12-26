@@ -107,12 +107,14 @@ export async function checkResponse(r: Response) {
 // another model answers a question about the same working copy.
 export type HostAccess = { memoAuthor?:string; apiRoot: string; headers: Record<string, string> };
 export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: string, p: unknown): Promise<T> {
+  const body=JSON.stringify(p);
   return (
     await checkResponse(
       await fetch(apiRoot + "/onedit/" + method, {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(p),
+        body,
+        keepalive: method==="studio-checkpoint" && new TextEncoder().encode(body).length<=60_000,
         cache: "no-store",
         redirect: "error",
       }),

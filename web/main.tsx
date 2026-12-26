@@ -143,7 +143,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   useEffect(()=>setFailedFiles([]),[storage,chat?.id,demo?.workspace,token]);
   const drafts=useRef(new Map<string,{text:string; files:string[]; correction:boolean; workspace:string}>());
   function stashDraft() {
-    if (!directChat) return;
+    if (!directChat || chat?.studio) return;
     if (acceptedChat) {
       // The submitted attachments belong to the running turn, not the next draft.
       draftStore.write(acceptedChat,input);
@@ -367,7 +367,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     const pages=sidebarPages.current+(next?1:0);
     const response=await fetch("/work/sidebar", {method:change?"POST":"GET", cache:"no-store",
       headers:{...auth,"Content-Type":"application/json","X-Sidebar-Pages":String(pages),
-        ...(chat?.id?{"X-Sidebar-Focus":chat.id}:{}),
+        ...(chat?.id && !chat.studio?{"X-Sidebar-Focus":chat.id}:{}),
         ...(next && navigation.cursor?{"X-Sidebar-Cursor":navigation.cursor}:{})},
       body:change?JSON.stringify({...change,version:sidebarVersion.current}):undefined});
     if(change && (response.status===409 || response.status===404)){
@@ -508,7 +508,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setNewProject(undefined);
     if (readHome !== storage) await refresh(readHome);
     if (hosted) choose(info(got.turns.at(-1)?.model)?.id ?? home);
-    const prior=directChat && !expected && id!==chat?.id ? drafts.current.get(id) : undefined;
+    const prior=directChat && !got.studio && !expected && id!==chat?.id ? drafts.current.get(id) : undefined;
+    if(got.studio){
+      // Old tabs can still have this run in cached sidebar pages or search results.
+      setList(rows=>rows.filter(row=>row.id!==id));
+      setFound(rows=>rows?.filter(row=>row.id!==id)??null);
+    }
     if (prior) drafts.current.delete(id);
     // Rejoin only the exact running turn confirmed by the account's transcript.
     const head=got.turns.at(-1);
@@ -526,7 +531,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setMobileOpen(false);
     setWorkspace(prior?.workspace ?? "");
     select(prior?.files ?? []);
-    if(!expected || !directChat) I(prior?.text ?? draftStore.read(id));
+    if(!expected || !directChat) I(got.studio ? "" : prior?.text ?? draftStore.read(id));
     C(prior?.correction ?? false);
     W(false);
     A(false);
@@ -707,6 +712,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }, [query, !!me, list, searchRetry]);
 
   const visible = example || chat;
+  const studio = !example && !!chat?.studio;
   const chatScope = chat?.turns.at(-1)?.workspace;
   // A skill can refer to editions that were never attached to this chat.
   // Reopen the full picker after an account refresh replaces the hot set.
@@ -939,12 +945,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         const rows=await pollChatList();
         if (!alive || !id || !turn) return;
         const row=rows.find(r=>r.id===id);
-        if (!row) {
+        if (!row && !studio) {
           setChat(old=>old?.id===id && old.head===turn ? null : old);
           E("다른 기기에서 이 대화가 삭제되었습니다. 입력 중인 내용은 남아 있습니다.");
           return;
         }
-        if (row.head===turn && row.head_status==="running") return;
+        if (row?.head===turn && row.head_status==="running") return;
         const [update,memories,files]=await Promise.all([
           req(recentChatPath(id)),req("/memories").catch(()=>null),currentFiles().catch(()=>null),
         ]);
@@ -957,7 +963,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     }
     timer=setTimeout(check,1000);
     return ()=>{alive=false;clearTimeout(timer);};
-  },[directChat,session,hasBackground,busy,navigating,gate,example,chat?.id,backgroundTurn?.id,req,pollChatList]);
+  },[directChat,session,hasBackground,busy,navigating,gate,example,studio,chat?.id,backgroundTurn?.id,req,pollChatList]);
   // Returning to this device can reveal a later turn from another browser.
   // Refresh data only. Never replay a send or reset the open editor/composer,
   // file chips, unsent draft or chosen model.
@@ -972,7 +978,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         if(!valid() || libraryEpoch.current!==epoch) return;
         refreshPages(n=>n+1);setMe(user); setDocs(old=>sameFiles(old,files) ? old : files); setMem(memories); setLibraryState("ready");
         const remote=rows.find((r:Chat)=>r.id===chat?.id);
-        if(!chat) return;
+        // Studio transcripts are intentionally absent from ordinary navigation.
+        if(!chat || chat.studio) return;
         if(!remote && !chat.head && !chat.title)return;
         if(!remote){
           if(!work.editor)setChat(old=>old?.id===chat.id?null:old);
@@ -989,7 +996,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     });
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate,work.editor]);
-  const canPickSkill=work.enabled && !web && !correction && work.canPick;
+  const canPickSkill=!studio && work.enabled && !web && !correction && work.canPick;
   // Keep only the actual conversation, editor and personal decision references
   // hot. Other workspace pages must not replace an attachment in the composer.
   const activeKey=JSON.stringify([...new Set([
@@ -1139,7 +1146,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     scope = workspace,
     retry?: Turn,
   ) {
-    if (!approvedForSend || !me || !text.trim() || busy || navigating || backgroundTurn) return;
+    if (studio || !approvedForSend || !me || !text.trim() || busy || navigating || backgroundTurn) return;
     if(!retry&&questionTarget.current&&questionTarget.current!==selectedEditor){
       if(!confirm("문서 또는 선택한 글의 연결이 변경됐습니다. 취소하면 질문이 남습니다. 원래 대상 없이 현재 상태로 전송할까요?"))return;
       questionTarget.current=undefined;
@@ -1319,7 +1326,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     }
   }
   async function repeatQuestion(t: Turn, regen: boolean) {
-    if (!chat) return;
+    if (!chat || chat.studio) return;
     const doc = t.receipts?.find(r => r.documentMode)?.documentMode;
     const pinned = doc === "edit" || doc === "ask" || doc === "working";
     if (regen && !pinned && !approvedForSend) {
@@ -1636,7 +1643,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
-      demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
+      demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked||studio?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
       navigation={navigation} more={moreChats} listState={listState} reload={fetchList}
       change={change=>void changeSidebar(change)} remove={removeChat}
@@ -1699,12 +1706,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <Icon name="file" size={16}/>{doc.name} · 원문 보기
                 </button>)}
             </div>}
-            {savedTurns && <Transcript noteReview={noteReview} noteClient={!example?teams:undefined} turns={savedTurns} files={filesById}
+            {savedTurns && <Transcript noteReview={noteReview} noteClient={!example&&!studio?teams:undefined} turns={savedTurns} files={filesById}
               label={label}
-              readOnly={!!example} archiveFiles={example?.kind==="reference"}
+              readOnly={!!example} studio={studio} archiveFiles={example?.kind==="reference"}
               copied={copied} blocked={blocked || !!backgroundTurn} web={web}
               documents={work.enabled && !example ? documentActions : undefined}
-              personal={directChat && !example && !threadOnly} memories={()=>openSettings("memories")}
+              personal={directChat && !example && !studio && !threadOnly} memories={()=>openSettings("memories")}
               download={(d,archive)=>act(()=>fileDownload(d, archive))}
               source={(t,i)=>{
                 const r = t.refs[i];
@@ -1742,6 +1749,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         {notice}
         {reader ? <a className="to-summary" href="/model-assessment/">모델 종합평가로 돌아가기</a>:
           <button className="primary" onClick={()=>startChat()}><Icon name="compose" size={17}/>새 대화 시작</button>}
+      </div> : studio ? <div className="example-footer column">
+        {notice}
+        <div className="studio-buttons">
+          <button className="secondary" disabled={navigationBlocked} onClick={()=>startChat()}><Icon name="compose" size={17}/>새 대화</button>
+          <button className="primary" disabled={blocked} aria-haspopup="dialog" onClick={work.pickSkill}><Icon name="book" size={17}/>스킬 만들기</button>
+        </div>
       </div> : <div className="composer-area">
         <div className="column">
           {empty && <div className="welcome">
@@ -1906,7 +1919,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           </div>}
         </div>
       </div>}
-      {!example && <footer className="bottom-note">
+      {!example && !studio && <footer className="bottom-note">
         {demo.enabled ? <><Icon name="shield" size={15}/>공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.</>
           : "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."}
       </footer>}
@@ -1967,7 +1980,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
-        : settings === "library" ? <FileLibrary currentChat={chat?.head?chat.id:undefined}
+        : settings === "library" ? <FileLibrary currentChat={chat?.head&&!studio?chat.id:undefined}
           sharingChanged={()=>{notifyLibraryChanged();void refresh().catch(()=>E("공유 상태를 다시 불러와 주세요."));}}
           createDocument={common&&work.enabled?space=>{showSettings(null);void work.openWorkspace("blank",undefined,space);}:undefined}
           ask={(space,note)=>{if(!input.trim()&&!selected.length||confirm("입력 중인 내용을 두고 업무공간에서 새 대화를 시작할까요?"))void startChat(undefined,{space,note});}}
@@ -1992,7 +2005,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             notifyLibraryChanged();
             await refresh();
           }}>
-          {me.workspaces && !web && <details className="file-options scope-options"><summary>현재 대화의 업무공간 · {workspaceTitle(me.workspaces,chat?.turns.at(-1)?.workspace??workspace)}</summary>
+          {me.workspaces && !web && !studio && <details className="file-options scope-options"><summary>현재 대화의 업무공간 · {workspaceTitle(me.workspaces,chat?.turns.at(-1)?.workspace??workspace)}</summary>
             {!chat?.head ? <label className="current-workspace">검색할 업무공간
               <select disabled={blocked} value={workspace} onChange={e=>setWorkspace(e.currentTarget.value)}>
                 <WorkspaceOptions spaces={me.workspaces}/>
@@ -2110,7 +2123,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               }}>삭제</button>
             </div>
           </div>)}
-          {me.workspaces&&<Decisions chat={chat} account={!!common} items={mem.filter((m):m is Decision=>m.kind==="decision")}
+          {me.workspaces&&<Decisions chat={studio?null:chat} account={!!common} items={mem.filter((m):m is Decision=>m.kind==="decision")}
             docs={docs} spaces={me.workspaces} home={common ? undefined : storage} origin={returnToSource} save={saveLink} enabled={!!me.personalize} disabled={blocked}/>}
         </section>}
       </div>

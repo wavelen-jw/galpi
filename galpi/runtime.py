@@ -483,7 +483,12 @@ class Run(engine.Run):
             if context.get("writing", {}).get("kind") == "personal" and "guide" not in context:
                 from .writing.personal import manual
                 context["guide"], context["writing"] = manual(self.evidence, context["writing"], self.row["question"])
-            frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
+            if "_trial" in context:
+                from .writing.personal import trial
+                context["guide"], context["_review"] = trial(
+                    self.evidence, context["_trial"], context["_check_selection"], self.row["question"])
+            if context.get("writing", {}).get("studio") != "control":
+                frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
         if self.writing and self.writing.methods:
             self.writing.annotate(frames, document=bool(context))
         self.context_seconds += time.monotonic() - start
@@ -839,6 +844,11 @@ class Run(engine.Run):
         if getattr(self.store, "common",False) and self.store.auto_memory:
             from .daily import enqueue
             enqueue(db, self)
+        # Only a successfully committed private trial may display its excerpts.
+        # Cancelled runs (including permission changes) never retain review text.
+        context = getattr(self.params, "onedit", None)
+        if context and "_review" in context:
+            context["writing"].update(materials=context["_review"], deliveredSha256=digest(context["guide"].encode()))
 
     async def finish(self):
         post_start = time.monotonic()

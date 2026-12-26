@@ -43,6 +43,8 @@ export type Memory = {
 };
 export type Ref = { article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
+  materials?:{name:string;role:"example"|"knowledge"|"template";location:string;excerpt:string}[];
+  deliveredSha256?:string;
   kind:"builtin" | "studio" | "draft" | "reference" | "personal"; key?:string; title?:string; sha256?:string;
   studio?:"create"|"control"|"test"; reference?:string;
   selection?:"manual"|"auto"; style?:string; styleTitle?:string; version?:number;
@@ -69,7 +71,7 @@ export type Turn = {
   attachments: string[];
   archive_files?: { id: string; name: string; provenance: string }[];
 };
-export type Chat = { id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
+export type Chat = { studio?:boolean; id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
 export type Example = Chat & {
   subtitle: string;
   documents: { name: string; text: string }[];

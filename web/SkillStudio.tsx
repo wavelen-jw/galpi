@@ -1,14 +1,15 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useEffectEvent, useRef, useState} from "react";
 import type {Chat} from "./chatTypes";
 import {composerDrafts} from "./composerDraft";
-import {explain, type HostAccess} from "./onedit";
-import {audiences, blockedFiles, roles, saveSkill, SkillMaterials, validFields,
+import {explain, hostApi, type HostAccess} from "./onedit";
+import {audiences, blockedFiles, MAX_MATERIALS, roles, saveSkill, SkillMaterials, validFields,
   type Attachment, type PersonalSummary, type Skill} from "./PersonalSkills";
 import {initial, parseDraft, ruleText, type Draft} from "./skillDraft";
 import {selectedPart, SkillReview, type TurnPin} from "./SkillReview";
 import {SkillSources, type SelectedTurn} from "./SkillSources";
 import {SkillTrial, blankTrial, type Trial, type TrialAnswer} from "./SkillTrial";
 import type {ModelInfo} from "./site";
+import {StudioHistory} from "./StudioHistory";
 import {studioRun, getStudioData} from "./studioRun";
 import {Icon, Modal} from "./ui";
 import type {WritingFiles} from "./WritingSkills";
@@ -25,7 +26,10 @@ type SavedResult=Omit<NonNullable<Trial["result"]>,"answer"|"control"> & {answer
 const link=(a?:TrialAnswer)=>a && {chat:a.chat,id:a.turn.id};
 type Material=Attachment & {linked?:boolean};
 type Snapshot={base?:string;model:string;trialModel:string;request:string;materials:Material[];skills:SkillPin[];
-  turns:TurnPin[];draft:Draft;trial:Omit<Trial,"result">;result?:SavedResult};
+  turns:TurnPin[];draft:Draft;trial:Omit<Trial,"result"|"previous">;result?:SavedResult;previous?:SavedResult};
+type Book={revision:string;snapshot?:Snapshot;saved?:Snapshot};
+const reference=(r:Trial["result"]):SavedResult|undefined=>r && {...r,answer:link(r.answer),control:link(r.control)};
+const body=(d:Draft)=>d.rules.map(ruleText).join("\n").trim();
 type Task="create"|"trial"|"saving"|"loading";
 
 export function SkillStudio({auth,files,options,catalog,original,back,saved,openTrial}:Props) {
@@ -41,26 +45,37 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const [task,working]=useState<Task>();
   const [error,issue]=useState("");
   const [notice,notify]=useState("");
-  const [dirty,touched]=useState(false);
+  const [baseline,setBaseline]=useState<Draft>();
+  const [ready,setReady]=useState(false);
+  const [dirty,touched]=useState(0);
+  const edits=useRef(0);
+  const revision=useRef("");
+  const queue=useRef(Promise.resolve());
+  const recorded=useRef(-1);
+  const published=useRef(false);
   const [expand,setExpand]=useState(!original);
   const review=useRef<HTMLHeadingElement>(null);
   const active=useRef<AbortController|null>(null);
   useEffect(()=>()=>active.current?.abort(),[]);
   const storage=composerDrafts(account);
-  const slot="skill:"+(original?.key??"new");
-  const [pending,setPending]=useState(()=>!!storage.read(slot));
-  const checkpointOpen=useRef(false);
-  const locked=!!task || files.pending;
+  const key=original?.key??"new",slot="skill:"+key;
+  const locked=!ready || !!task || files.pending;
   const allowed={...files,library:files.library.filter(d=>!d.workspace || d.workspace===files.workspace.trim().toLowerCase())};
   const initialPrompt=original?.prompt??"";
   const fields={title:draft.title,description:draft.description,
     prompt:draft.rules.map(ruleText).join("\n").trim()};
-  const linked=original?.attachments??materials.filter(m=>m.linked);
-  const blocked=blockedFiles(allowed,linked);
+  const retained=original?.attachments??[];
+  const additions=materials.filter(m=>!retained.some(a=>a.original===m.source));
+  const linked=[...retained,...additions.filter(m=>m.linked)];
+  const blocked=linked.length>MAX_MATERIALS || blockedFiles(allowed,linked) || linked.some(a=>a.available===false);
   const canGenerate=!!(request.trim() || materials.length || turns.length || skills.length)
     && !!model && !blockedFiles(allowed,materials);
-  const changed=()=>{touched(true);notify("");issue("");};
-  const leave=()=>{if(!locked && (!dirty || confirm("임시저장하지 않은 변경 사항을 버리고 나갈까요?")))back();};
+  const changed=()=>{touched(++edits.current);notify("");issue("");};
+  function leave(){
+    if(task || files.pending)return;
+    if(!dirty || (error && confirm("임시저장하지 못한 편집 내용을 버리고 나갈까요?")))back();
+    else void perform("loading",async()=>{await checkpoint();back();});
+  }
   async function perform(kind:Task,work:()=>Promise<void>) {
     if(locked)return;
     working(kind);issue("");notify("");
@@ -73,15 +88,15 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     try{return await studioRun(auth,spec.studio==="create"?model:trialModel,files.workspace,text,ids,spec,controller.signal);}
     finally{active.current=null;working(undefined);}
   }
+  const sources:Draft["sources"]={};
+  if(request.trim())sources.P1={type:"direct",text:request.trim()};
+  turns.forEach((t,i)=>{sources["T"+(i+1)]={type:"turn",...turnPin(t)};});
+  materials.forEach((d,i)=>{sources["D"+(i+1)]={type:"file",id:d.source!,name:d.name};});
+  skills.forEach((s,i)=>{sources["S"+(i+1)]={type:"skill",...pin(s)};});
   function generate(){
     if((fields.prompt!==initialPrompt || fields.title!==(original?.title??"") || fields.description!==(original?.description??""))
-      && !confirm("현재 편집 내용을 새 초안으로 바꿀까요? 임시저장한 내용은 유지됩니다."))return;
+      && !confirm("현재 편집 내용을 새 초안으로 바꿀까요?"))return;
     void perform("create",async()=>{
-      const sources:Draft["sources"]={};
-      if(request.trim())sources.P1={type:"direct",text:request.trim()};
-      turns.forEach((t,i)=>{sources["T"+(i+1)]={type:"turn",...turnPin(t)};});
-      materials.forEach((d,i)=>{sources["D"+(i+1)]={type:"file",id:d.source!,name:d.name};});
-      skills.forEach((s,i)=>{sources["S"+(i+1)]={type:"skill",...pin(s)};});
       const spec={studio:"create",turns:turns.map(turnPin),skills:skills.map(({key,sha256})=>({key,sha256})),
         roles:materials.map(d=>d.role)};
       const result=await run(request.trim()||"선택한 자료로 스킬 초안을 작성해 주세요.",materials.map(d=>d.source!),spec);
@@ -91,25 +106,55 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     });
   }
 
-  // Account-scoped, tab-only checkpoints use the same logout cleanup as the
-  // composer. Re-read source messages under current grants, never cache a chat.
+  // Serialize writes per mounted editor. The server rejects a stale revision
+  // from any other tab, including one that was opened before publication.
   function checkpoint(){
-    if(pending && !checkpointOpen.current && !confirm("이 탭에 남아 있는 다른 임시저장본을 덮어쓸까요?"))return false;
-    const {question,attachments,compare,result}=trial;
+    const {result,previous,...input}=trial;
     const snapshot:Snapshot={base:original?.sha256,model,trialModel,request,materials,skills,turns:turns.map(turnPin),
-      draft,trial:{question,attachments,compare},
-      result:result && {...result,answer:link(result.answer),control:link(result.control)}};
-    const json=JSON.stringify(snapshot);
-    storage.write(slot,json);
-    if(storage.read(slot)!==json){issue("이 탭에 임시저장하지 못했습니다. 브라우저 저장 공간을 확인하세요.");return false;}
-    checkpointOpen.current=true;
-    setPending(true);touched(false);issue("");notify("이 탭에 임시저장했습니다.");
-    return true;
+      draft,trial:input,result:reference(result),previous:reference(previous)};
+    const seq=edits.current;
+    const write=queue.current.then(async()=>{
+      if(published.current || recorded.current>=seq)return;
+      const res=await hostApi<Book>(auth,"studio-checkpoint",{key,revision:revision.current,snapshot});
+      revision.current=res.revision;
+      recorded.current=seq;
+      storage.write(slot,"");
+      if(edits.current===seq){touched(0);notify("임시저장했습니다.");}
+    });
+    queue.current=write.catch(()=>{});
+    return write;
   }
+  const persist=useEffectEvent(()=>{void checkpoint().catch(e=>issue(explain(e)));});
+  useEffect(()=>{
+    if(!dirty || !ready || task==="saving")return;
+    const timer=window.setTimeout(persist,450);
+    const flush=()=>{if(document.hidden)persist();};
+    document.addEventListener("visibilitychange",flush);
+    window.addEventListener("pagehide",persist);
+    return ()=>{
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange",flush);
+      window.removeEventListener("pagehide",persist);
+    };
+  },[dirty,ready,task]);
+
   async function restore(){
-    if(dirty && !confirm("지금 편집한 내용을 임시저장본으로 바꿀까요?"))return;
-    const s:Snapshot=JSON.parse(storage.read(slot));
-    if(s.base!==original?.sha256)throw Error("임시저장한 뒤 원본이 바뀌었습니다. 최신 스킬을 확인하세요.");
+    const book=await hostApi<Book>(auth,"studio-load",{key});
+    revision.current=book.revision;
+    const legacy=!book.snapshot && storage.read(slot);
+    const pending=book.snapshot ?? (legacy?JSON.parse(legacy) as Snapshot:undefined);
+    const savedDraft=book.saved?.draft;
+    let base=initial(original);
+    if(original && savedDraft){
+      // An edit in the simple sharing form can rotate the pin or edit a
+      // line. Preserve proof only for unchanged instructions in that case.
+      base=body(savedDraft)===original.prompt?{...savedDraft,title:original.title,description:original.description}:
+        {...base,sources:savedDraft.sources,rules:base.rules.map(r=>savedDraft.rules.find(b=>ruleText(b)===ruleText(r))??r)};
+      setBaseline(base);
+    }
+    const s=pending??book.saved;
+    if(!s)return;
+    const stale=pending && pending.base!==original?.sha256;
     const chats=new Map<string,Chat>();
     const parts:SelectedTurn[]=[];
     for(const t of s.turns){
@@ -126,25 +171,43 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         if(turn)return {chat:chat.id,turn};
       }catch{ /* A removed result must not prevent recovery of the editable text. */ }
     }
-    const answer=await readAnswer(s.result?.answer),control=await readAnswer(s.result?.control);
-    test({...s.trial,result:s.result && (answer || control)?{...s.result,answer,control}:undefined});
-    checkpointOpen.current=true;
+    let missing=parts.length!==s.turns.length;
+    async function readResult(r?:SavedResult){
+      if(!r)return;
+      const [answer,control]=await Promise.all([readAnswer(r.answer),readAnswer(r.control)]);
+      if((r.answer && !answer) || (r.control && !control))missing=true;
+      if(answer || control)return {...r,answer,control};
+    }
+    const [result,previous]=await Promise.all([readResult(s.result),readResult(s.previous)]);
+    test({...s.trial,result,previous});
     if(models.some(m=>m.id===s.model))choose(s.model);
     if(models.some(m=>m.id===s.trialModel))chooseTrial(s.trialModel);
-    select(parts);include(s.skills);attach(s.materials);describe(s.request);edit(s.draft);
-    touched(false);setExpand(false);
-    const missing=parts.length!==s.turns.length || (s.result?.answer && !answer) || (s.result?.control && !control);
-    notify(missing?"열 수 없는 원본 대화나 시험 결과는 제외했습니다.":"임시저장본을 불러왔습니다.");
+    select(parts);
+    include(original?[pin(original),...s.skills.filter(v=>v.key!==original.key)]:s.skills);
+    attach(pending?s.materials:s.materials.map(m=>({...m,linked:false})));describe(s.request);edit(pending?s.draft:base);
+    setExpand(!body(s.draft));
+    if(legacy && !stale)changed();
+    notify(missing?"열 수 없는 원본 대화나 시험 결과는 제외했습니다.":pending?"임시저장본을 불러왔습니다.":"저장한 지침의 근거와 제작 기록을 불러왔습니다.");
+    if(stale)issue("임시저장한 뒤 원본이 바뀌었습니다. 저장하기 전에 변경 사항을 비교하세요.");
   }
+  const load=useEffectEvent(()=>{void restore().then(()=>setReady(true)).catch(e=>issue(explain(e)));});
+  useEffect(()=>{load();},[]);
   async function save(){
-    const skill=await saveSkill(auth,fields,linked,original,original?.emails);
-    if(checkpointOpen.current)storage.write(slot,"");
+    await checkpoint();
+    const skill=await saveSkill(auth,fields,linked,original,original?.emails,revision.current);
+    published.current=true;
     saved(skill);
+  }
+  function reset(){
+    if(!confirm("이 임시저장본을 비울까요? 이전 실행 기록과 저장한 스킬은 유지됩니다."))return;
+    describe("");select([]);include(original?[pin(original)]:[]);attach([]);edit(baseline??initial(original));
+    test(blankTrial);setExpand(true);changed();
   }
   const cancel=()=>active.current?.abort();
   return <Modal title={original?"스킬 만들기 · 내 스킬 편집":"스킬 만들기"} variant="skill-studio" close={leave}>
     <div className="studio-columns">
       <div className="studio-edit">
+        <StudioHistory auth={auth}/>
         <details open={expand} onToggle={e=>setExpand(e.currentTarget.open)} className="studio-setup">
           <summary>초안 자료{turns.length+skills.length+materials.length>0 && " · "+(turns.length+skills.length+materials.length)+"개 항목"}</summary>
           <fieldset disabled={locked} className="skill-form">
@@ -175,7 +238,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
               </select>
               <button className="primary" disabled={!canGenerate} onClick={generate}>AI 초안 작성</button>
             </div>
-            <small>선택한 모델에 위 자료와 설명을 보냅니다. 초안과 시험 답변은 각각 별도 대화로 남습니다.</small>
+            <small>선택한 모델에 위 자료와 설명을 보냅니다. 초안과 시험 답변은 제작 기록에만 남습니다.</small>
           </fieldset>
         </details>
         {task==="create" && <div className="studio-line"><span role="status">초안을 작성하고 있습니다…</span>
@@ -183,37 +246,39 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         <h3 ref={review} tabIndex={-1}>지침 검토와 편집</h3>
         <p>근거를 확인하고 일회성 조건, 실명, 수치와 철회한 요청은 지워 주세요.</p>
         <fieldset className="skill-form" disabled={locked}>
-          <SkillReview draft={draft} fields={fields} original={original} auth={auth}
+          <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
             change={patch=>{edit({...draft,...patch});changed();}}/>
-          {!original && materials.length>0 && <div className="studio-links">
+          {additions.length>0 && <div className="studio-links">
             <b>저장 후에도 참고할 자료</b>
-            <small>체크한 파일만 내 스킬에 연결합니다. 시험 자료는 따로 고르세요.</small>
-            {materials.map((d,i)=><label key={d.source}>
-              <input type="checkbox" checked={!!d.linked} aria-label={d.name+" 연결"} onChange={e=>{
-                attach(materials.map((m,n)=>n===i?{...m,linked:e.target.checked}:m));changed();
+            <small>선택한 파일은 초안 시험과 저장 후 사용에 함께 적용됩니다.</small>
+            {original && <small>기존 자료는 유지합니다. 추가하는 자료는 나만 사용하며 공유 여부는 저장 후 수정에서 정합니다.</small>}
+            {additions.map(d=><label key={d.source}>
+              <input type="checkbox" checked={!!d.linked} disabled={!d.linked && linked.length>=MAX_MATERIALS} aria-label={d.name+" 연결"} onChange={e=>{
+                attach(materials.map(m=>m===d?{...m,linked:e.target.checked}:m));changed();
               }}/>{d.name} · {roles[d.role]}</label>)}
+            {linked.length>=MAX_MATERIALS && <small>기존 자료를 포함해 최대 {MAX_MATERIALS}개까지 연결할 수 있습니다.</small>}
             {blocked && <small role="alert">연결할 자료의 모델 전송을 허용하거나 선택을 해제하세요.</small>}
           </div>}
         </fieldset>
       </div>
       <div className="studio-test">
         <SkillTrial model={trialModel} models={models} setModel={v=>{chooseTrial(v);changed();}} turns={turns}
-          fields={fields} files={allowed} trial={trial} update={v=>{test(v);changed();}}
-          run={run} open={answer=>{if(checkpoint())openTrial(answer);}} locked={!!task && task!=="trial"} cancel={cancel} busy={task==="trial"}/>
+          fields={fields} linked={linked} original={original} materialsBlocked={blocked} files={allowed} trial={trial} update={v=>{test(v);changed();}}
+          run={run} open={answer=>void perform("loading",async()=>{await checkpoint();openTrial(answer);})} locked={!ready || (!!task && task!=="trial")} cancel={cancel} busy={task==="trial"}/>
       </div>
     </div>
     <footer className="studio-actions">
       <div className="studio-line">
-        <small>{original?audiences[original.audience]+" · 참고 자료 "+original.attachments.length+"개 유지"+
+        <small>{original?audiences[original.audience]+" · 참고 자료 "+linked.length+"개 연결"+
           (original.audience!=="private"?" · 저장하면 공유 대상에게 변경 내용이 보입니다.":""):
           "나만 사용 · 참고 자료 "+linked.length+"개 연결 · 저장 후 수정에서 공유 대상을 선택하세요."}</small>
         {error?<span role="alert">{error}</span>:notice?<span role="status">{notice}</span>:null}
       </div>
       <div className="studio-line">
-        <button className="writing-back" disabled={locked} onClick={leave}><Icon name="arrow" size={14}/>스킬 목록</button>
+        <button className="writing-back" disabled={!!task} onClick={leave}><Icon name="arrow" size={14}/>스킬 목록</button>
         <div className="studio-buttons">
-          {pending && <button className="secondary" disabled={locked} onClick={()=>void perform("loading",restore)}>임시저장 불러오기</button>}
-          <button className="secondary" disabled={locked} onClick={checkpoint}>임시저장</button>
+          {(request || turns.length>0 || materials.length>0 || fields.prompt || trial.question) && <button className="secondary" disabled={locked} onClick={reset}>{original?"편집 초기화":"새 초안"}</button>}
+          <button className="secondary" disabled={locked} onClick={()=>void perform("loading",checkpoint)}>임시저장</button>
           <button className="primary" disabled={locked || blocked || !validFields(fields)} onClick={()=>void perform("saving",save)}>
             {original?"변경 사항 저장":"내 스킬로 저장"}</button>
         </div>

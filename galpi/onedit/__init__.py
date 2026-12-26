@@ -112,6 +112,9 @@ class Bridge(Policy):
     def action(self,db,owner,name,d):
         if name in ("templates","template-add","template-remove"):
             return templates.action(self.store,db,owner,name,d)
+        if name.startswith("studio-") or name == "personal-delete" or (name == "personal-save" and "studioRevision" in d):
+            from ..writing import notebook
+            return notebook.action(db, owner, name, d)
         if name.startswith("personal-"):
             return personal_skills.action(db, owner, name, d)
         if name == "writing-skills":
@@ -482,7 +485,8 @@ def install(app):
                 from ..ops_log import emit
                 emit("editor.saved", data={"version":result.get("version"), "bytes":len(raw)})
                 return result
-            d=await payload(request,forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536)
+            limit = forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536
+            d=await payload(request,1_048_576 if action == "studio-checkpoint" else limit)
             if action == "weekly-compile":
                 from .weekly import compile_weekly
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))

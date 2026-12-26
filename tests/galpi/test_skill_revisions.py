@@ -5,6 +5,7 @@ from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import EMAIL, SECOND, browsers, register
 from tests.galpi.test_personal_skills import act, pin, upload
 from tests.galpi.test_skill_creation import RUN, completed, request
+from tests.galpi.test_studio_isolation import history
 from tests.galpi.test_website import LUNA, _thread, site
 from tests.galpi.test_writing import compose
 
@@ -92,14 +93,14 @@ def test_attachment_revocation_also_invalidates_derived_draft_sources(browsers, 
     luna.replies = [FIRST]
     first = completed(c, request(files=[doc], roles=["example"]))
     assert "SOURCE_ONLY" in dump(luna.inputs[-1])
-    chat = next(x["id"] for x in c.get(LUNA + "/chats").json() if x["head"] == first["id"])
+    chat = next(cid for cid, tid in history(c).items() if tid == first["id"])
     payload = request(text="순서 변경", model="solar",
                       turns=[dict(chat=chat, id=first["id"], role="final")])
     second = completed(c, payload)
     assert "DRAFT_V1" in dump(solar.inputs[-1]) and "SOURCE_ONLY" not in dump(solar.inputs[-1])
     c.put(LUNA + "/files/" + doc + "/permission", json={"enabled": False}).raise_for_status()
     for turn in (first, second):
-        chat = next(x["id"] for x in c.get(LUNA + "/chats").json() if x["head"] == turn["id"])
+        chat = next(cid for cid, tid in history(c).items() if tid == turn["id"])
         stale = request(text="수정", model="solar", turns=[dict(chat=chat, id=turn["id"], role="both")])
         assert c.post(RUN, json=stale).status_code == 409
     assert len(solar.inputs) == 1

@@ -245,6 +245,7 @@ class HistoryIndex:
                 """SELECT t.rowid,t.owner,t.id,t.epoch
                     FROM turns t JOIN users u ON u.id=t.owner AND u.epoch=t.epoch
                     WHERE t.rowid>? AND t.status='completed' AND t.provider LIKE '%/web=0'
+                    AND NOT EXISTS (SELECT 1 FROM settings WHERE name='studio.turn.'||t.id)
                     AND NOT EXISTS (SELECT 1 FROM withheld w WHERE w.owner=t.owner AND w.turn=t.id)
                     ORDER BY t.rowid LIMIT 64""",
                 (),
@@ -320,6 +321,7 @@ class HistoryIndex:
         owner, turn, epoch = job.owner, job.key, job.epoch
         where = """ from turns t join users u on t.owner=u.id
                     where t.owner=? and t.id=? and t.epoch=? and t.epoch=u.epoch
+                    and not exists (select 1 from settings where name='studio.turn.'||t.id)
                     and t.status='completed' and not exists (
                       select 1 from withheld w where w.owner=t.owner and w.turn=t.id)"""
         args = (owner, turn, epoch)

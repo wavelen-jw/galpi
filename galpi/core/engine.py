@@ -498,7 +498,7 @@ class Run:
                        (self.answer, self.status, dump(self.evidence.refs), dump(self.receipts),
                         self.turn, self.owner))
         index = getattr(self.store, "history_index", None)
-        if index and self.status == "completed" and not self.params.web:
+        if index and self.status == "completed" and not self.params.web and not getattr(self.store, "studio", False):
             index.submit(self.owner, self.turn, self.row["epoch"])
             if getattr(self.access, "changes", None):
                 index.submit_memories(self.owner)
