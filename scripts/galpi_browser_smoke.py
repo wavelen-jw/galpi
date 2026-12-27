@@ -304,6 +304,155 @@ def check_delivery(page, model, directory):
     page.context.close()
 
 
+def check_saved_selection(page, model):
+    """Exercise the hosted-account path, including the scoped model retrieval view."""
+    from xml.etree import ElementTree
+
+    status = page.locator(".editor-status")
+    input_box = page.get_by_label("메시지", exact=True)
+    glyphs = page.frame_locator("iframe:visible").locator("#pages svg text")
+    name = "가상_민원상담"
+    original = "다음 달 미달 원인 분석"
+    replacement = "다음 달 전화상담 미달 원인을 분석하고 보완책을 마련"
+    report = """# 민원 상담 시범운영 결과보고
+
+## 운영 실적
+
+○ 전화 상담은 **90%**를, 방문 상담은 **105%**를 달성
+
+| 구분 | 목표 | 실적 | 달성률 |
+| --- | --- | --- | --- |
+| 전화 | 80건 | 72건 | 90% |
+| 방문 | 40건 | 42건 | 105% |
+| 합계 | 120건 | 114건 | 95% |
+
+## 후속 조치
+
+○ **(미달 원인 분석)** 다음 달 미달 원인 분석"""
+
+    def request(question, answer):
+        model.replies = [answer]
+        input_box.fill(question)
+        btn(page, "전송").click()
+
+    def snapshot():
+        with page.expect_download() as download:
+            btn(page, "한글 파일 받기").click()
+        with ZipFile(download.value.path()) as archive:
+            assert archive.testzip() is None
+            section = ElementTree.fromstring(archive.read("Contents/section0.xml"))
+        assert len(section.findall(".//{*}tbl")) == 1
+        return [(el.tag, el.text, el.attrib) for el in section.iter()
+                if el.tag.endswith(("}t", "}run", "}p", "}cellSpan", "}cellAddr"))]
+
+    def close():
+        btn(page, "문서 닫기").click()
+        expect(page.locator("iframe:visible")).to_have_count(0)
+
+    def reopen(version):
+        close()
+        btn(page, "업무공간").click()
+        page.locator("#library .file-line").filter(has_text=name).first.locator(".file-open").click()
+        expect(page.locator(".doc-selection strong")).to_contain_text(f"{name}.hwpx · v{version}")
+        expect(status).to_contain_text("저장한 원본을 열었습니다")
+        expect(glyphs.first).to_be_visible()
+
+    def select(text, mode):
+        # Use the actual glyphs and mouse. Capturing the selection moves focus
+        # out of the iframe before the user types the question.
+        letters = glyphs.all_text_contents()
+        start = "".join(letters).index(text)
+        offsets = [0]
+        for part in letters:
+            offsets.append(offsets[-1] + len(part))
+        left = glyphs.nth(offsets.index(start))
+        right = glyphs.nth(offsets.index(start + len(text)) - 1)
+        left.scroll_into_view_if_needed()
+        # Width fitting replaces SVG nodes. Wait for both glyphs to keep
+        # the same screen coordinates across two browser paints.
+        previous = None
+        for _ in range(30):
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+            a, b = left.bounding_box(), right.bounding_box()
+            if a and b and (a, b) == previous:
+                break
+            previous = a, b
+        else:
+            raise AssertionError("Unstable selection coordinates")
+        page.mouse.move(a["x"] + 1, a["y"] + a["height"]/2)
+        page.mouse.down()
+        page.mouse.move(b["x"] + b["width"] - 1, b["y"] + b["height"]/2, steps=12)
+        page.mouse.up()
+        btn(page, "선택한 글로 대화").click()
+        expect(page.locator(".doc-selection p")).to_have_text(text)
+        btn(page.locator(".doc-selection"), mode).click()
+
+    page.get_by_role("combobox", name="대화 모델").select_option("luna")
+    request("민원 상담 시범운영 결과보고를 표 포함 한글 문서로 작성해 줘", report)
+    percentages = page.locator("article .markdown strong").filter(has_text="%")
+    expect(percentages).to_have_text(["90%", "105%"])
+    btn(page, "한글 문서로 열기").last.click()
+    expect(status).to_contain_text("저장 전", timeout=60000)
+    save_doc(page, name)
+    expect(status).to_contain_text("v1 저장됨")
+    glyphs.filter(has_text="민").first.click(force=True)
+    page.keyboard.press("Control+Home")
+    page.keyboard.insert_text("[검토용] ")
+    expect(status).to_contain_text("임시 저장됨")
+    save_doc(page)
+    expect(status).to_contain_text("v2 저장됨")
+    saved = snapshot()
+    close()
+    btn(page, "새 대화").click()
+    page.locator("#chat-sidebar .thread-item").filter(has_text="시범운영").first.locator("button").first.click()
+    expect(percentages).to_have_text(["90%", "105%"])
+    btn(page, "이 대화의 저장본 v1 열기").click()
+    expect(page.locator(".doc-selection strong")).to_have_text(f"편집 중 · {name}.hwpx · v1")
+    expect(glyphs.first).to_be_visible()
+    assert "[검토용]" not in "".join(glyphs.all_text_contents())
+    reopen(2)
+    select("[검토용]", "질문")
+    request("선택한 다섯 글자 그대로 답해 줘", "[검토용]")
+    expect(page.locator("article .markdown").last).to_have_text("[검토용]")
+    assert "[검토용]" in str(model.inputs[-1])
+    if btn(page, "선택 영역 해제").count():
+        btn(page, "선택 영역 해제").click()
+    select(original, "수정")
+    request(f"‘{replacement}’으로 교체해 줘", replacement)
+    expect(page.locator(".edit-compare.after p")).to_have_text(replacement)
+    btn(page.get_by_role("dialog", name="선택한 부분 수정"), "취소").click()
+    assert snapshot() == saved
+    reopen(2)
+    request(f"표 뒤 후속 조치에서 “{original}”을 “{replacement}”으로 교체해 줘.", replacement)
+    expect(page.locator(".edit-compare.after p")).to_have_text(replacement)
+    btn(page, "문서에 반영").click()
+    expect(page.get_by_text("문서에 반영했습니다", exact=True)).to_be_visible()
+    save_doc(page)
+    expect(status).to_contain_text("v3 저장됨")
+    reopen(3)
+    assert replacement in "".join(glyphs.all_text_contents())
+    assert any(original in (t or "") for _, t, _ in saved)
+    assert snapshot() == [(k, t.replace(original, replacement) if t else t, a) for k, t, a in saved]
+    calls = len(model.inputs)
+    request("표 뒤 후속 조치에서 “미달 원인”을 “점검 사항”으로 교체해 줘.", "점검 사항")
+    expect(page.get_by_text("수정할 위치를 한 곳으로 확인하지 못해", exact=False).first).to_be_visible()
+    assert len(model.inputs) == calls
+    assert "점검 사항" not in "".join(glyphs.all_text_contents())
+    reopen(3)
+    current = snapshot()
+    select("[검토용]", "수정")
+    request("선택한 부분을 [시범용]으로 바꿔 줘", "[시범용]")
+    expect(page.locator(".edit-compare.after p")).to_have_text("[시범용]")
+    btn(page, "문서에 반영").click()
+    expect(page.get_by_text("문서에 반영했습니다", exact=True)).to_be_visible()
+    save_doc(page)
+    expect(status).to_contain_text("v4 저장됨")
+    reopen(4)
+    assert "[시범용]" in "".join(glyphs.all_text_contents())
+    assert snapshot() == [(k, t.replace("[검토용]", "[시범용]") if t else t, a) for k, t, a in current]
+    print("PASS member v2 selection, cancellation, exact phrase, ambiguity, title approval and v3/v4 reopen", flush=True)
+
+
 def check_original(page, model, directory):
     """Synthetic model output, actual editor, private account and downloaded HWPX."""
     from xml.etree import ElementTree as ET
@@ -1156,6 +1305,11 @@ def run(root, browser):
         if dest:=os.getenv("CHECK_DELIVERY_FLOW"):
             p.get_by_role("combobox",name="대화 모델").select_option("solar")
             return check_delivery(p,solar,Path(dest))
+        if os.getenv("CHECK_SAVED_SELECTION"):
+            check_saved_selection(p, luna)
+            close_profile(p)
+            assert not issues, issues
+            return
         if dest:=os.getenv("CHECK_ORIGINAL_FLOW"):
             p.get_by_role("combobox",name="대화 모델").select_option("solar")
             return check_original(p, solar, Path(dest))

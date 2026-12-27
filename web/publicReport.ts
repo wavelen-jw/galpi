@@ -1,6 +1,7 @@
 import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
 import { answerView, documentBody, citedNumbers } from "./citations";
+import { strongBoundaries } from "./literalMarkdown";
 import { fencedMarkdown } from "./referenceMarkdown";
 
 // Only the user's document copy is projected. The turn, sources and follow-up
@@ -252,16 +253,7 @@ export function reportSource(markdown:string) {
     "## " + (bare ? name.replace(/^(\d+) /, "$1. ") : name));
   const literal = sections.replace(/`[^`\n]*`|https?:\/\/[^\s|]+|(?<![\\~])~(?!~)/g,
     text => text==="~" ? "\\~" : text);
-  // GFM punctuation boundaries: **25%**임 can otherwise paint the stars.
-  // Represent the adjacent letter by its exact GFM character reference.
-  // No added whitespace, invisible characters, or change in emphasis span.
-  const escapes = new Set<number>();
-  for (const m of literal.matchAll(/\x60[^\x60\n]*\x60|https?:\/\/[^\s|]+|(?<![\\*])\*\*([^*\n]+)\*\*(?!\*)/g)) {
-    if (!m[1]) continue;
-    if (/^[\p{P}\p{S}]/u.test(m[1])) escapes.add(m.index! - 1);
-    if (/[\p{P}\p{S}]$/u.test(m[1])) escapes.add(m.index! + m[0].length);
-  }
-  return literal.replace(/[가-힣A-Za-z0-9]/g, (c,i) => escapes.has(i) ? "&#"+c.charCodeAt(0)+";" : c);
+  return strongBoundaries(literal, /[가-힣A-Za-z0-9]/g);
 }
 
 export function reportProblem(markdown:string) {

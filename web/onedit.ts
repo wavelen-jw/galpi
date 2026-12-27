@@ -53,7 +53,7 @@ type Recovery=Pick<DeskItem,"version"|"slot"|"source"|"turn"|"touched"|"original
   edition?:number|null;
   location:{place:string|null;scope:string|null};
 };
-type OpenPlan = Plan & { versionBase?:boolean; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string };
+type OpenPlan = Plan & { versionBase?:boolean; sourceEdition?:number; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string };
 type Grant = { plugin?:string; operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
@@ -417,6 +417,13 @@ export class Editor {
   createdPages?: number;
   templateCopy = false;
   name = "";
+  // name is the save destination. An earlier edition opens with its own
+  // original title, even when the destination must be a separate copy.
+  private openedFile?: {name:string;version?:number};
+  get displayName() { return this.openedFile?.name ?? this.name; }
+  get displayLabel() {
+    return this.openedFile?.version ? this.displayName+" · v"+this.openedFile.version : this.displayName;
+  }
   versionBase = false;
   message = "";
   invalid = "";
@@ -1588,6 +1595,8 @@ export class Editor {
       this.sourceHash=item.kind==="open" && item.plan.versionBase ? item.plan.file.sha256 : undefined;
       this.source = item.kind === "open" && !this.templateCopy ?
         (item.plan.recovered ? item.plan.recovered.source ?? undefined : dest.hostVersion) : undefined;
+      this.openedFile = item.kind==="open" && !this.templateCopy && !item.plan.recovered ?
+        {name:item.plan.file.fileName ?? this.name,version:item.plan.sourceEdition} : undefined;
       if (item.kind==="open" && item.plan.file.scope==="readonly") {
         if (!newest.readonly) throw Error("제출본을 읽기 전용으로 열지 못했습니다.");
       } else await this.watch();
@@ -1833,6 +1842,7 @@ export class Editor {
       this.draftConfirmedAt="";
       this.templateCopy = false;
       this.name = saved.name;
+      this.openedFile = {name:saved.name,version:saved.version};
       this.versionBase = !!this.session.checkpoints;
       this.clearSelection();
       this.message = after.dirty

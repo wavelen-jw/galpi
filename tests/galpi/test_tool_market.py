@@ -1,6 +1,7 @@
 """Exercise real signed-in routes, with synthetic documents and local model doubles."""
 import pytest
 
+from galpi import writing
 from tests.core.test_app import send
 from tests.galpi.test_accounts import EMAIL, SECOND, LUNA, browsers, register
 from tests.galpi.test_connector_admin import FIRST, operator
@@ -55,6 +56,20 @@ def find(c, source, **kw):
 def publish(c, item, **kw):
     args = dict(confirm=True, scope="org", field="예산·회계", tags=["재정"], example="비목을 대조합니다.")
     return market(c, "publish", item, **{**args, **kw})
+
+
+def test_builtin_market_copy_is_separate_from_instructions_and_pins(four):
+    catalog = {s["key"]: s for s in writing.catalog()}
+    cards = {s["id"]: s for s in market(four[0])["items"] if s.get("builtin")}
+    for key, card in cards.items():
+        method = catalog[key]
+        assert card["version"] == method["sha256"]
+        assert card["description"] and card["description"] != method["description"]
+        assert card["example"] and card["example"] != method["inputs"]
+        assert "document" not in card["description"] + card["example"]
+    report = cards["policy-report"]
+    assert "추진일정" in report["description"]
+    assert "민원 상담" in report["example"] and "작성해 줘" in report["example"]
 
 
 def test_asset_grants_independent_of_direct_and_owner(four, site):

@@ -143,6 +143,7 @@ class ThreadView:
             self.references = references(params, workspace, self.rows)
         self.files = set(params.files)
         self.editor_origins = set()
+        self.editor_checkpoint: str | None = None
         for t in self.rows:
             if t["access"] in ("raw", "shared", "remainder"):
                 self.files.update(json.loads(t["attachments"]))

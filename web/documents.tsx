@@ -1205,7 +1205,7 @@ export type Control = ReturnType<typeof useDocuments>;
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
   const {auth, unapplied, dismissed, composed, links, desk, checking, show, saveMarkdown} = d;
-  const {source, sourceTurn, name:editorName} = d.editor?.connected ? d.editor : {};
+  const {source, sourceTurn, displayName:editorName} = d.editor?.connected ? d.editor : {};
   const topic=d.topic;
   const {current, layoutSource} = d.shelf;
   const open = useAction(d.open);
@@ -1246,7 +1246,7 @@ export function SelectionCard({
 }) {
   const pin = d.editor?.pin;
   if (!d.attached) return d.editor?.canLink && d.editor.name && !d.shared && !d.editor.state?.readonly ?
-    <div className="doc-selection"><div><strong>편집 중 · {d.editor.name}</strong>
+    <div className="doc-selection"><div><strong>편집 중 · {d.editor.displayLabel}</strong>
       <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>현재 문서에 연결</button>
     </div></div> : null;
   const multiple=(d.shared?.pin??pin)?.memoBatch;
@@ -1298,8 +1298,8 @@ export function SelectionCard({
           </small>
         </> : <>
           <Icon name="file" size={16} />
-          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? "편집 중 · "+d.editor?.name :
-            d.intent === "form" ? "서식 채우기 · "+d.editor?.name : d.intent === "file" ? "현재 저장본 참조" : "한글 문서 작성"}</strong>
+          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? "편집 중 · "+d.editor?.displayLabel :
+            d.intent === "form" ? "서식 채우기 · "+d.editor?.displayLabel : d.intent === "file" ? "현재 저장본 참조" : "한글 문서 작성"}</strong>
         </>}
         <button className="icon-btn" disabled={disabled} aria-label={d.writing?"작성 스킬 해제":pin?"선택 영역 해제":"문서 연결 해제"} onClick={d.unpin}>
           <Icon name="cross" size={16} />
@@ -1326,7 +1326,7 @@ export function SelectionCard({
         <p>구역 번호만 쓰면 해당 구역 전체를 모델이 읽습니다. 다른 첨부는 참고자료로만 사용합니다.</p>
       </> : <p>
         {pin?.read.text ??
-          (d.intent === "file" ? d.current?.name : d.intent === "report" ? "온편집 미리보기에서 항목별 줄 수를 확인할 수 있습니다." : "원하는 내용을 설명하면 문서 초안을 작성합니다.")}
+          (d.intent === "file" ? d.editor?.displayLabel : d.intent === "report" ? "온편집 미리보기에서 항목별 줄 수를 확인할 수 있습니다." : "원하는 내용을 설명하면 문서 초안을 작성합니다.")}
       </p>}
       {d.needsGrant && (
         <button className="grant" onClick={settings}>

@@ -179,7 +179,7 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember,s
   return <article className="tm-stack">
     <div className="tm-title">
       <Badge kind={kind}/>
-      <div><h3>{item.name}</h3><small>{labels[kind]} · {item.author} · {version(item)}</small></div>
+      <div><h3>{item.name}</h3><small>{labels[kind]} · {item.author}{!item.builtin&&" · "+version(item)}</small></div>
     </div>
     <div className="tm-social">
       <Tags item={item} continued={continued}/>
@@ -207,6 +207,7 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember,s
         <div><dt>최근 30일</dt><dd>{item.users.toLocaleString("ko-KR")}명 사용 · {item.uses.toLocaleString("ko-KR")}회 이용</dd></div>}
       {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
     </dl>
+    {item.builtin&&catalog.admin&&<details><summary>관리 정보</summary>{version(item)}</details>}
     {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
       {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
     {kind==="plugin"&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}

@@ -32,6 +32,22 @@ test("one exact quoted phrase in the current document, preserving spaces and Uni
       "지난 보고서에서 ‘가’를 ‘나’로 바꿔줘","‘’를 ‘나’로 수정","‘가’를 ‘ ’로 수정"])
     assert.equal(quotedChange(q),undefined);
 });
+test("exact edit after a table stays in body, with literal replacement and no inferred target",()=>{
+  const before="다음 달 미달 원인 분석", after="다음 달 전화상담 미달 원인을 분석하고 보완책을 마련";
+  const change=`“${before}”을 “${after}”으로 교체해 줘.`;
+  for (const p of ["표 뒤 후속 조치에서", "표 아래에 있는 문단의", "실적표 다음 본문에서", "후속 조치 문단의",
+    "현재 열린 문서에서 표 뒤 후속 조치의 원문", "추진 일정 항목 중", "현재 본문에서"])
+    assert.deepEqual(quotedChange(p+" "+change),{before,after,kind:"body"},p);
+  assert.deepEqual(quotedChange(`현재 표 안에서 “${before}” 부분만 “${after}”으로 고쳐 주세요.`),{before,after,kind:"cell"});
+  assert.deepEqual(quotedChange("현재 열린 문서에서 "+change),{before,after});
+  assert.deepEqual(quotedChange(`원문: ${before}\n교체 문구: ${after}`),{before,after});
+  assert.deepEqual(quotedChange(`원문: ‘${before}’\n변경 문구: ‘${after}’`),{before,after});
+  for(const p of ["어제 첨부한 문서에서", "이전 답변의", "다른 파일에서 표 뒤", "표 안과 본문에서", "지난 보고서의 후속 조치 문단에서"])
+    assert.equal(quotedChange(p+" "+change),undefined,p);
+  for(const q of [change+" "+change,`원문: ${before}\n교체 문구: ${after}\n비교해 줘`,
+    `표 뒤에서 “${before}”을 “${after}”으로 교체하지 마.`,`표 뒤에서 “${before}”을 “${after}”으로 교체할까요?`])
+    assert.equal(quotedChange(q),undefined);
+});
 test("only remove supplied trailing citations and padding, preserve code",()=>{
   const input="첫 줄 [S1] [S2]  \n두 줄 [S1–S2].  \n[S2](link) [S3]\n```\n[S1]  \n```";
   assert.equal(reportCopy(input,2),"첫 줄\n두 줄.\n[S2](link) [S3]\n```\n[S1]  \n```");

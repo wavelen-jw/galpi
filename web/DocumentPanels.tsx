@@ -133,7 +133,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
       <span>
         <b>{(active && d.editorName) || pending?.name || saved?.name || title+".hwpx"}</b>
         <small>
-          {active ? "편집 중인 문서" : pending ? "임시본 이어서 편집" : saved ? (linked?.latest?"최신본 · v":"한글 문서 · v") + saved.version + (linked?.latest?.final?" · 확정본":"") :
+          {active ? "편집 중인 문서"+(saved ? " · v"+saved.version : "") : pending ? "임시본 이어서 편집" : saved ? (linked?.latest?"최신본 · v":"한글 문서 · v") + saved.version + (linked?.latest?.final?" · 확정본":"") :
             ["제안 파일명",writing?.key==="press-release" && !press ? "" : writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
         </small>
       </span>
@@ -160,6 +160,8 @@ function locationPath(spaces:Space[],name:string) {
 export function Review({ d, e }: { d: Control; e: Editor }) {
   const r = e.review!;
   const recovery=r.kind==="open" ? r.plan.recovered : undefined;
+  const edition=r.kind==="open" && !recovery ?
+    r.plan.sourceEdition ?? d.docs.find(f=>f.id===r.plan.destination.hostVersion)?.version : undefined;
   const staged=!!recovery && d.standby===e;
   const [chosen,select]=useState<{place?:string;scope?:string}>({});
   const place=recovery?.location.place??chosen.place, scope=recovery?.location.scope??chosen.scope;
@@ -300,7 +302,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             <b className="open-name">{recovery?.originalName??r.plan.file.fileName}</b>
             <p>
               {recovery?.originalName ? "개인 복구본"+(recovery.edition?" · v"+recovery.edition+" 기준":"") :
-                recovery ? "임시본" : "v"+d.docs.find((f) => f.id === r.plan.file.destination.hostVersion)?.version} ·{" "}
+                recovery ? "임시본" : edition ? "v"+edition : "원본"} ·{" "}
               {r.plan.file.format.toUpperCase()} · {r.plan.file.byteLength.toLocaleString()}바이트
             </p>
             {recovery ? <>
@@ -332,7 +334,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
               </span>
             </div>
             <div className="edit-compare">
-              <strong>{e.name} · 아직 문서에 반영되지 않았습니다.</strong><h3>수정 전</h3>
+              <strong>{e.displayLabel} · 아직 문서에 반영되지 않았습니다.</strong><h3>수정 전</h3>
               <p>{r.proposal.before}</p>
             </div>
             <div className="edit-compare after">

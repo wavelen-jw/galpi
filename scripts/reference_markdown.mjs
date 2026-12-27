@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import Markdown from "react-markdown";
+import gfm from "remark-gfm";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "../web/referenceMarkdown.ts";
 
 function widget(fallbackMarkdown, content, kind = "writing") {
@@ -35,3 +39,17 @@ import {literalMarkdown} from "../web/literalMarkdown.ts";
 assert.equal(literalMarkdown("주민센터 **3곳**에서 **예약**을 실시"), "주민센터 **3곳**에서 **예약**을 실시");
 assert.equal(literalMarkdown("김**수 및 박**희"),"김\\*\\*수 및 박\\*\\*희");
 assert.equal(literalMarkdown("`김**수`"), "`김**수`");
+
+// Use the chat renderer's parser: paired delimiters alone do not guarantee emphasis.
+function render(text) {
+  return renderToStaticMarkup(createElement(Markdown, { remarkPlugins:[gfm], children:literalMarkdown(text) }));
+}
+assert.equal(render("목표 **90%**를 달성하고 **105%**를 넘겼습니다."),
+  "<p>목표 <strong>90%</strong>를 달성하고 <strong>105%</strong>를 넘겼습니다.</p>");
+assert.equal(render("**개선안(초안)**에는 김**수의 **12.5%**만 반영"),
+  "<p><strong>개선안(초안)</strong>에는 김**수의 <strong>12.5%</strong>만 반영</p>");
+assert.equal(render("`**90%**를` **90%**를"), "<p><code>**90%**를</code> <strong>90%</strong>를</p>");
+for (const text of ["~~~\n**90%**를\n~~~", "[예](https://example.org/**90%**를)", "https://example.org/**90%**를",
+                    "\\*\\*90%\\*\\*를", "90%**를", "**90%**abc"]) {
+  assert.equal(literalMarkdown(text), text);
+}

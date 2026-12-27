@@ -236,22 +236,36 @@ def attach(db, s, data):
     return dict(slot=doc['slot'], version=doc['head'])
 
 
-def verify(db, s, doc):
+def _verify_slot(db, s, doc):
     row = _found(db, s, doc['slot'])
     _check(_matches(row, doc) and row['head'] == doc['head'])
+    return row
+
+
+def verify(db, s, doc):
+    row = _verify_slot(db, s, doc)
     if doc['head']:
         _base(db, s, doc)
     return row
 
 
-def guard(db, s):
+def guard(db, s, *, turn_store=None):
     """Do not send or approve an obsolete device's working copy as the current one."""
     doc = s.active
     if not isinstance(s.owner, Member) or not doc or doc.get("template"):
         return
     if doc.get("slot"):
-        verify(db, s, doc)
-    if not doc.get("head"):
+        _verify_slot(db, s, doc)
+    if db.scoped and s.source:
+        from fastapi import HTTPException
+        from ..editions import editor_source_current
+        from ..workspace import check_file
+        if turn_store is None or s.source != turn_store.editor_checkpoint:
+            raise HTTPException(409, CONFLICT)
+        if turn_store.workspace_links:
+            check_file(db, s.source, turn_store.search_spaces)
+        _check(editor_source_current(db, s.owner, s.source, doc['base'], doc['name']))
+    else:
         _base(db, s, doc)
     _other(db, s, doc)
 

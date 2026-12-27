@@ -366,6 +366,27 @@ def test_named_save_preserves_existing_versions_and_rejects_collisions(api):
     assert c.get('/api/files/'+second['hostVersion']+'/download').content==second_raw
 
 
+def test_open_prior_edition_separates_display_from_save_as_name(api):
+    sid,gate,b=create(api)
+    data,_,save=fake_export(api,sid,b)
+    assert gate("exportDocument",binding=b)
+    name="민원상담 - abc1234.hwpx"
+    first=save(fileName=name).json()
+    receipt=dict(exportId=data["exportId"],binding=b,sha256=data["sha256"],
+                 newVersion=first["hostVersion"],proof=first["proof"])
+    assert gate("acknowledgeSaved",binding=b,receipt=receipt)
+    live=dict(b,hostVersion=first["hostVersion"])
+    assert gate("getState",binding=live) and gate("exportDocument",binding=live)
+    _,_,update=fake_export(api,sid,live,"second",padding=1)
+    second=update().json()
+    reader,_=start(api)
+    for edition,saved in enumerate((first,second),1):
+        plan=post(api,"plan",kind="open",sessionId=reader,binding=LOCAL,source=saved["hostVersion"]).json()
+        assert plan["file"]["fileName"]==name
+        assert (plan["name"]==name)==(edition==2)
+        assert plan["sourceEdition"]==edition
+
+
 def test_save_blank_hwpx_but_reject_unreadable_export(api):
     c = api
     sid,gate,binding = create(c)

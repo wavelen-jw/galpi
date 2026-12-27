@@ -84,6 +84,8 @@ class Bridge(Policy):
                     raise HTTPException(409, "editor_changed")
                 if origin := s.source or s.active.get("turn"):
                     turn_store.editor_origins.add(origin)
+                if resolved["mode"] in ("ask", "edit", "form", "working"):
+                    turn_store.editor_checkpoint = s.source
             if resolved["mode"] in ("ask", "edit"):
                 # Keep the pin local. Only the verified document data goes to the model.
                 if s.current is None:
@@ -93,7 +95,7 @@ class Bridge(Policy):
                 edit = s.edit if resolved["mode"] == "edit" else None
 
                 def check_selection(current_db):
-                    checkpoints.guard(current_db, s)
+                    checkpoints.guard(current_db, s, turn_store=turn_store)
                     if self.distributed:
                         from .transient import validate_selection
                         validate_selection(current_db,s)

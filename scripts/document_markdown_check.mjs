@@ -2,12 +2,19 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { test } from "node:test";
+import { literalMarkdown } from "../web/literalMarkdown.ts";
 
 const files=await build({entryPoints:["web/documentMarkdown.ts"],platform:"node",format:"esm",bundle:true,write:false});
 const {documentFallback: project, verifyFallback: verify, basicReport, verifyBasic, rowsAsText} =
   await import("data:text/javascript;base64,"+Buffer.from(files.outputFiles[0].contents).toString("base64"));
 const p=text=>({kind:"paragraph",text});
 const table="| 구분 | 단계 |\n|---|---|\n| **자료** | 계획 > 확정 |";
+test("Korean particles after emphasized percentages survive Onedit document conversion",()=>{
+  const raw="# 상담 실적\n\n| 구분 | 달성률 |\n|---|---|\n| 전화 | **90%**를 달성 |\n| 방문 | **105%**를 달성 |\n\n○ **90%**를 넘김";
+  const blocks=basicReport(literalMarkdown(raw)).blocks;
+  assert.deepEqual(blocks[1].rows,[["구분","달성률"],["전화","90%를 달성"],["방문","105%를 달성"]]);
+  assert.equal(blocks[2].text,"○ 90%를 넘김");
+});
 test("a proposed filename uses a safe title or topic, never table cells or a literal list",async()=>{
   const code=await build({entryPoints:["web/documentName.ts"],platform:"node",format:"esm",bundle:true,write:false});
   const {documentTitle:title}=await import("data:text/javascript;base64,"+Buffer.from(code.outputFiles[0].contents).toString("base64"));

@@ -142,6 +142,9 @@ def plan(store, db, s, data, plugins=None):
         elif not readonly and ext=='hwpx' and latest==row['id']:
             p['base']=row['id']
         out['file']=meta
+        # The displayed edition belongs to this source, even if saving the
+        # opened document must start a new lineage with a different name.
+        out['sourceEdition']=row['version']
         out['expiresAt']=p['expiresAt']=ms()+180_000
     title=re.sub(r'[^\w가-힣 .()_-]', '', title).strip(' .')[:55] or '한글 문서'
     if p['base']:

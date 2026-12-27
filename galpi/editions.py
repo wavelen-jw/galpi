@@ -25,6 +25,10 @@ def families(db, owner, anchor=None, *, approved=False, anchors=None):
     A pre-migration series can span workspaces. Never associate ambiguous
     branch-only files. Neither a filename nor a per-name counter identifies a family.
     """
+    return _families(db, owner, anchor, approved, anchors)
+
+
+def _families(db, owner, anchor, approved, anchors, *, editor_check=False):
     query = """
         SELECT s.id,s.name,s.version,s.created,s.approved,s.status,e.series,e.origin,
                CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END workspace,
@@ -39,12 +43,35 @@ def families(db, owner, anchor=None, *, approved=False, anchors=None):
             SELECT v.source FROM galpi_editions v WHERE v.series IN (
               SELECT a.series FROM json_each(:ids) j CROSS JOIN galpi_editions a ON a.source=j.value))"""
     query += " ORDER BY s.created DESC,s.rowid DESC"
+    if editor_check:
+        # A turn's temporary sources view is a retrieval allowlist. An open
+        # document need not be attached. Check its lineage in this transaction
+        # without granting the model a file, hash, block or search result.
+        from .pg_transfer import ident
+        query = ("WITH sources AS (SELECT rowid,id,owner,name,version,created,approved,status FROM "
+                 + ident(db.namespace) + ".sources WHERE owner=:owner) " + query)
     rows = db.execute(query, dict(owner=owner, ids=dump(anchors if anchors is not None else [anchor]), approved=approved))
     groups = defaultdict(list)
     for row in rows:
         key = row["series"] if row["workspace"] is not None else None
         groups[key or row["id"], row["workspace"]].append(row)
     return groups.values()
+
+
+def editor_source_current(db, owner, source, base, name):
+    """Validate a previously authorized source without returning its metadata."""
+    if not base:
+        # Older editions and HWP start a separate HWPX lineage.
+        from .pg_transfer import statement
+        return db.pg.execute(statement("""
+            SELECT EXISTS (SELECT 1 FROM {}.sources WHERE owner=%s AND id=%s
+                           AND (approved=1 OR approved IS NULL))
+               AND NOT EXISTS (SELECT 1 FROM {}.sources WHERE owner=%s AND name=%s)
+        """, db.namespace, db.namespace), (str(owner), source, str(owner), name)).fetchone()[0]
+    for group in _families(db, owner, source, False, None, editor_check=True):
+        if group[0]["id"] == source:
+            return source == base and group[0]["approved"] in (1, None)
+    return False
 
 
 def family(db, owner, sid, *, approved=False):

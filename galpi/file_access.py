@@ -74,7 +74,11 @@ def check_run(db, run):
     view = run.store
     if view.file_revision == revision(db,run.owner):
         return
-    used = view.files | view.editor_origins | {t["id"] for t in view.rows if t["access"] != "question"}
+    # The dedicated editor guard rechecks the saved edition on every call.
+    # Do not require an attachment grant for it on unrelated file changes.
+    # If also attached or cited, it must still pass the retrieval view below.
+    origins = view.editor_origins - {getattr(view, "editor_checkpoint", None)}
+    used = view.files | origins | {t["id"] for t in view.rows if t["access"] != "question"}
     used.update(ref["source"] for ref in run.evidence.refs)
     used.add(run.turn)
     docs = {k for k in used if k.startswith("D")}

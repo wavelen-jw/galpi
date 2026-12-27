@@ -33,23 +33,47 @@ export function literalChange(question:string) {
   return {before,after};
 }
 
-// Only one explicitly quoted edit in the linked document. Never trim or
-// normalize the two strings, or take a target from a previous assistant turn.
+// A paragraph following a table belongs to the body, not the cell list.
+// Location words only narrow the search. The editor must prove a unique match.
+function changeScope(prefix:string):{kind?:"body"|"cell"}|undefined {
+  if (prefix.length>100 || /[\r\n]/u.test(prefix)) return;
+  const location=prefix.replace(/^(?:(?:지금|현재|이)\s*)?(?:(?:열린|열려\s*있는|편집\s*중인)\s*)?(?=문서|작업본|파일|온편집|표|본문|셀)/u,"")
+    .replace(/^(?:문서|작업본|파일|온편집)(?:에서|의)?\s*/u,"");
+  if (!location) return {};
+  if (/다른|이전|예전|지난|첨부|대화|답변|보고서|문서|파일|작업본|말고|대신|제외/u.test(location)) return;
+  if (/^(?:표(?:\s*안)?|셀)(?:에서|의)?$/u.test(location)) return {kind:"cell"};
+  const section=location.replace(/^[가-힣]{0,10}표\s*(?:뒤|아래|다음|앞|위)(?:에\s*있는|쪽)?(?:에서|의)?\s*/u,"");
+  if (!section || /^(?:본문|문단)(?:에서|의|\s*중)?$/u.test(section)) return {kind:"body"};
+  // Allow a short section name, never a reference to a different file or turn.
+  if (/[표셀]/u.test(section)) return;
+  if (/^[가-힣A-Za-z0-9· ]{1,32}(?:문단|항목|부분|구절|문장|제목|절)(?:에서|의|\s*중)?$/u.test(section)
+      || /^[가-힣A-Za-z0-9· ]{1,32}(?:에서|의|\s+중)$/u.test(section)) return {kind:"body"};
+}
+
+// Only one explicit edit in the linked document. Never normalize the two
+// strings, or take a target from a previous assistant turn.
 export function quotedChange(question:string) {
+  const labelled=/^(?:원문|기존\s*문구)[:：] ?([^\r\n]+)\r?\n(?:교체|변경|수정)\s*문구[:：] ?([^\r\n]+)$/u.exec(question);
+  if (labelled && !/[“”‘’"']/u.test(question)) return changePair(labelled[1],labelled[2],{});
   const quotes = [...question.matchAll(/“([^“”\r\n]+)”|‘([^‘’\r\n]+)’|"([^"\r\n]+)"|'([^'\r\n]+)'/gu)];
   if (quotes.length !== 2) return;
   const [a,b] = quotes;
+  const [before,after] = [a,b].map(m=>m[1]??m[2]??m[3]??m[4]);
   const prefix = question.slice(0,a.index).trim();
   const middle = question.slice(a.index!+a[0].length,b.index).trim();
   const suffix = question.slice(b.index!+b[0].length).trim();
-  if (prefix && !/^(?:(?:지금|현재|이|열린|편집 중인)\s*)?(?:문서|작업본|파일|본문|표|온편집)(?:에서|의)?$/u.test(prefix)) return;
-  if (!/^(?:을|를|만|에서|→|->)$/u.test(middle)) return;
+  const scope=changeScope(prefix.replace(/(?:원문|기존\s*문구)\s*[:：]?$/u,"").trim());
+  if (!scope) return;
+  if (/^(?:원문|기존\s*문구)[:：]$/u.test(prefix) && /^(?:교체|변경|수정)\s*문구[:：]$/u.test(middle) && !suffix)
+    return changePair(before,after,scope);
+  if (!/^(?:(?:부분|문구|구절)\s*)?(?:을|를|만|에서|→|->)$/u.test(middle)) return;
   const [instruction, qualifier, ...rest] = suffix.split(/[.!]\s+/u);
   if (rest.length || !/^(?:으로|로)?\s*(?:바꿔|고쳐|(?:변경|수정|교체|정정|치환)(?:해)?)(?:\s*(?:줘|주세요|주십시오))?[.!]?$/u.test(instruction)) return;
   if (qualifier && !/^(?:(?:다른|나머지|기존)\s*)?(?:내용|문구|서식|형식)(?:과\s*서식)?(?:은|을)?\s*(?:유지|보존)(?:해)?(?:\s*(?:줘|주세요))?[.!]?$/u.test(qualifier)) return;
-  const [before,after] = [a,b].map(m=>m[1]??m[2]??m[3]??m[4]);
+  return changePair(before,after,scope);
+}
+
+function changePair(before:string,after:string,scope:{kind?:"body"|"cell"}) {
   if (before===after || [before,after].some(v=>!v.trim()||[...v].length>4000||/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(v))) return;
-  if (prefix.includes("표")) return {before,after,kind:"cell" as const};
-  if (prefix.includes("본문")) return {before,after,kind:"body" as const};
-  return {before,after};
+  return {before,after,...scope};
 }

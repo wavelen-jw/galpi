@@ -105,7 +105,7 @@ export function FormReview({editor:e,item,approve,run,source}:Props) {
       </div>}
       {pageView && <button className="secondary form-view" type="button" disabled={e.working}
         onClick={()=>setPages(true)}>온편집에서 작성 전후 보기</button>}
-      <p className="form-guide">{e.name} · 승인한 항목만 한 번에 반영합니다. 근거와 검토 메모는 문서에 들어가지 않습니다.</p>
+      <p className="form-guide">{e.displayLabel} · 승인한 항목만 한 번에 반영합니다. 근거와 검토 메모는 문서에 들어가지 않습니다.</p>
       {!changed && layout && (layout.status==="warning" || layout.warnings.length>0) &&
         <p className="form-warning">조판 주의 · {layout.warnings.map(w=>reason[w]||w).join(" · ")}</p>}
       {draft.holds.length>0 && <div className="form-holds">

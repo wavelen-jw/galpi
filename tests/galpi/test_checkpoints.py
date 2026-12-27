@@ -543,3 +543,75 @@ def test_private_recovery_is_exact_and_preserves_only_valid_settings(
     assert other.post(LUNA+"/onedit/workspace-drafts",json={}).json()==[]
     denied=_save(other,s,first)
     assert denied.status_code==403 and "recovery" not in denied.json()
+
+
+@pytest.mark.parametrize("mode", ["ask", "edit"])
+@pytest.mark.parametrize("change", ["stable", "older", "unrelated", "superseded", "revoked", "moved", "deleted"])
+def test_member_selection_checks_saved_edition_outside_retrieval(draft, site, mode, change):
+    """A saved file is a checkpoint, not an implicit whole-file attachment."""
+    from galpi.onedit import transient
+    from tests.galpi.test_application import action, result
+    from tests.galpi.test_onedit import LOCAL
+    c,bridge,s = draft
+    path = LUNA+"/chats/"+s.chat
+    name = "review.hwpx"
+
+    def upload(private):
+        raw = transport(f"<section><p><run><t>선택구절</t></run></p><p><run><t>{private}</t></run></p></section>")
+        return c.post(LUNA+"/files", headers={"x-filename":name}, content=raw).json()["id"]
+
+    earlier = upload("unselected_secret_v1")
+    current = upload("unselected_secret_v2")
+    source = earlier if change == "older" else current
+    bridge.distributed = True
+    bridge.models = c.web.models
+    s.current = dict(LOCAL, hostVersion=source)
+    s.active = dict(name="copy.hwpx" if source == earlier else name, source=source,
+                    base=None if source == earlier else source, turn=None)
+    s.observed.add("readSelection")
+    with c.web.db() as db:
+        desk.attach(db, s, dict(binding=s.current))
+        transient.track(bridge,db,s)
+
+    text = "선택구절"
+    snap = dict(snapshotId="snap", targetId="selected", binding=s.current, selectionRevision=2,
+                start=0, end=len(text), expiresAt=ms()+60000,
+                sourceSha256=digest(text.encode()), formatDigest=digest(b"style"))
+    context = dict(sessionId=s.sid, binding=s.current, mode=mode, snapshot=snap, text=text, transfer=True)
+    provider = site.models[0]
+    provider.replies = [action("read", "other", source=source, start=1, count=2), "수정구절"]
+    stream = provider.stream
+
+    async def during(*args, **kwargs):
+        async for event, value in stream(*args, **kwargs):
+            if event == "response" and len(provider.inputs) == 1:
+                if change == "superseded":
+                    assert upload("newer") != source
+                elif change == "revoked":
+                    with c.web.db() as db:
+                        db.execute("UPDATE sources SET approved=0 WHERE id=?", (source,))
+                elif change == "unrelated":
+                    from galpi.file_access import revoke
+                    with c.web.db() as db:
+                        revoke(db, s.owner, earlier)
+                elif change == "deleted":
+                    with c.web.db() as db:
+                        db.execute("DELETE FROM sources WHERE id=?", (source,))
+                elif change == "moved":
+                    folder = c.post(LUNA+"/workspaces", json={"title":"별도 업무"}).json()["name"]
+                    from galpi.workspace import connect
+                    with c.web.db() as db:
+                        connect(db, source, folder)
+            yield event, value
+
+    provider.stream = during
+    res = c.post(path+"/send", json=dict(text="선택한 글만 확인해", model="luna", approve=True,
+                                          auto_tools=True, parent=None, onedit=context))
+    res.raise_for_status()
+    done = [json.loads(line[6:]) for line in res.text.splitlines() if line.startswith("data: ")][-1]["value"]
+    assert text in str(provider.inputs) and "unselected_secret" not in str(provider.inputs)
+    if change in ("stable", "older", "unrelated"):
+        assert done["status"] == "completed" and "error" in result(provider, "other")
+    else:
+        assert len(provider.inputs) == 1
+        assert done["status"] == "cancelled" and done["error"] == "editor_changed"

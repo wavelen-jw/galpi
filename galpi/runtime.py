@@ -807,7 +807,7 @@ class Run(engine.Run):
             from .onedit import checkpoints
             try:
                 if self.form:
-                    checkpoints.guard(db, self.form["_session"])
+                    checkpoints.guard(db, self.form["_session"], turn_store=self.store)
                 elif context is not None:
                     context["_check_selection"](db)
                 else:
