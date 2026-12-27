@@ -6,6 +6,9 @@ from tests.galpi.test_accounts import EMAIL, SECOND, LUNA, browsers, register
 from tests.galpi.test_connector_admin import FIRST, operator
 from tests.galpi.test_connector_use import setup, user as query_source
 from tests.galpi.test_personal_skills import act, pin, upload
+from tests.galpi.test_plugin_bridge import bridge, command
+from tests.galpi.test_plugin_personal import personal
+from tests.galpi.test_plugin_versions import publish as release
 from tests.galpi.test_plugins import upload as app_upload, URL, FRAME
 from tests.galpi.test_website import site
 from tests.galpi.test_writing import compose
@@ -240,6 +243,149 @@ def test_connector_listing_never_grants_access_or_exposes_secrets(operator, brow
     assert find(b, skill["key"])["available"]
 
 
+def _install(client, app):
+    assert command(client, app, "add", permissions=app["permissions"]).is_success
+    ticket = command(client, app, "run").json()
+    assert client.get(ticket["src"], headers=FRAME).is_success
+    return ticket
+
+
+def test_review_preserves_grant_and_promotes_only_reviewed_version(four):
+    a, b, c, admin = four
+    v1 = app_upload(a, "create", permissions=["storage"]).json()
+    source = v1["id"]
+    market(admin, "approval", approval=True, ops=True)
+    publish(a, find(a, source))
+    assert not find(b, source)
+    market(admin, "approve", find(admin, source, ops=True), ops=True)
+    market(admin, "recommend", find(admin, source, ops=True), ops=True, recommended=True)
+    old = _install(b, v1)
+    before = find(b, source)
+    assert bridge(b, old["run"], "storage.set", action="storage", key="note", value="잔액").is_success
+    v2 = release(a, v1, confirm="true", name="심사판").json()
+
+    def request():
+        publish(a, find(a, source), example="심사 예시", tags=["심사태그"])
+        return find(admin, source, ops=True)
+
+    def unchanged():
+        item = find(b, source)
+        assert item["status"] == "public" and item["recommended"]
+        assert item["version"] == item["marketVersion"] == item["latest"] == "1"
+        assert item["installed"] and item["workKey"] == before["workKey"]
+        assert item["created"] == before["created"] and item["example"] == before["example"]
+        assert "reviewVersion" not in item and "심사" not in str(item)
+        app, = b.post(URL, json={"action":"list"}).json()["items"]
+        assert "심사" not in str(app) and [v["version"] for v in app["versions"]] == [1]
+        assert command(b, v2, "preview-release").status_code == 403
+        assert b.get(old["src"], headers=FRAME).is_success
+        assert not find(c, source)
+
+    pending = request()
+    assert pending["live"]["permissions"] == ["storage"]
+    assert pending["version"] == "2" and pending["name"] == "심사판"
+    unchanged()
+    market(b, "report", find(b, source), reason="이전 판본")
+    report, = market(admin, ops=True)["reports"]
+    assert report["version"] == "1" and report["name"] == v1["name"]
+    market(admin, "reject", pending, ops=True)
+    assert find(a, source)["status"] == "rejected"
+    unchanged()
+    new = request()
+    market(admin, "approve", pending, ops=True, status=409)
+    assert release(a, v2, confirm="true", name="비공개 후속판").is_success
+    market(admin, "approve", new, ops=True)
+    offered = find(b, source)
+    assert offered["version"] == "1" and offered["marketVersion"] == offered["latest"] == "2"
+    assert offered["workKey"] == before["workKey"] and not offered["recommended"]
+    assert offered["example"] == "심사 예시" and "비공개 후속판" not in str(offered)
+    target = dict(latest=2, target=2, permissions=v2["permissions"])
+    assert command(b, v1, "switch", **target).status_code == 409
+    assert b.get(old["src"], headers=FRAME).is_success
+    assert command(b, v1, "switch", confirm=True, **target).is_success
+    assert b.get(old["src"], headers=FRAME).status_code == 409
+    run = command(b, v2, "run").json()["run"]
+    assert "잔액" in bridge(b, run, "storage.get", action="storage", key="note").text
+
+
+def test_scope_reduction_is_immediate_and_stop_cancels_review(four):
+    a, b, c, admin = four
+    app = app_upload(a, "create", permissions=["storage"]).json()
+    source = app["id"]
+    publish(a, find(a, source), scope="all")
+    inside, outside = _install(b, app), _install(c, app)
+    assert bridge(c, outside["run"], "storage.set", action="storage", key="x", value="작업").is_success
+    market(admin, "approval", approval=True, ops=True)
+    next_app = release(a, app, confirm="true").json()
+    publish(a, find(a, source), scope="org")
+    assert b.get(inside["src"], headers=FRAME).is_success and not find(c, source)
+    assert c.get(outside["src"], headers=FRAME).status_code == 403
+    assert not personal(c).json()["items"][0]["connected"]
+    market(admin, "reject", find(admin, source, ops=True), ops=True)
+    assert not find(c, source)
+    publish(a, find(a, source), scope="all")
+    assert not find(c, source)
+    request = find(admin, source, ops=True)
+    market(a, "withdraw", find(a, source))
+    market(admin, "approve", request, ops=True, status=409)
+    assert b.get(inside["src"], headers=FRAME).is_success and not find(c, source)
+    publish(a, find(a, source), scope="all")
+    request = find(admin, source, ops=True)
+    market(admin, "stop", request, ops=True)
+    assert not find(b, source) and b.get(inside["src"], headers=FRAME).status_code == 403
+    market(admin, "approve", request, ops=True, status=409)
+    publish(a, find(a, source), scope="all")
+    market(admin, "approve", request, ops=True, status=409)
+    assert not find(b, source)
+    market(admin, "approve", find(admin, source, ops=True), ops=True)
+    assert find(b, source)["version"] == str(next_app["version"])
+    assert not find(b, source)["installed"] and not find(c, source)["installed"]
+    assert b.get(inside["src"], headers=FRAME).status_code == 409
+
+
+def test_direct_grant_is_independent_during_review_and_cannot_revive_market(four):
+    a, b, c, admin = four
+    v1 = app_upload(a, "create").json()
+    source = v1["id"]
+    publish(a, find(a, source), scope="all")
+    assert command(a, v1, "share", users=[], orgs=[OTHER]).is_success
+    old_b, old_c = _install(b, v1), _install(c, v1)
+    market(admin, "approval", approval=True, ops=True)
+    v2 = release(a, v1, confirm="true").json()
+    publish(a, find(a, source), scope="all")
+    pending = find(admin, source, ops=True)
+    assert find(c, source)["direct"] and find(c, source)["latest"] == "2"
+    assert find(b, source)["latest"] == "1"
+    market(a, "stop", find(a, source))
+    market(admin, "approve", pending, ops=True, status=409)
+    assert b.get(old_b["src"], headers=FRAME).status_code == 403
+    assert c.get(old_c["src"], headers=FRAME).is_success
+    assert not find(c, source)["published"]
+    assert command(a, v2, "share", users=[], orgs=[]).is_success
+    assert not find(c, source) and c.get(old_c["src"], headers=FRAME).status_code == 403
+    assert command(a, v2, "delete").is_success
+    assert not find(admin, source, ops=True)
+    market(admin, "approve", pending, ops=True, status=403)
+
+
+def test_changing_to_a_different_organization_never_transfers_the_old_approval(four):
+    a, b, c, admin = four
+    app = app_upload(a, "create").json()
+    source = app["id"]
+    publish(a, find(a, source))
+    old = _install(b, app)
+    market(admin, "approval", approval=True, ops=True)
+    assert release(a, app, confirm="true").is_success
+    a.web.connectors.organizations[account(a)] = OTHER
+    publish(a, find(a, source), confirmedOrg=OTHER)
+    pending = find(admin, source, ops=True)
+    assert pending["org"] == OTHER and not pending["published"] and "live" not in pending
+    assert b.get(old["src"], headers=FRAME).status_code == 403
+    assert not find(b, source) and not find(c, source)
+    market(admin, "approve", pending, ops=True)
+    assert not find(b, source) and find(c, source)["version"] == "2"
+
+
 def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
     from pathlib import Path
     import subprocess
@@ -263,3 +409,17 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
         assert result.returncode == 0, result.stderr
     assert ready(pg_session)
     assert not pg_session.execute("SELECT * FROM galpi_market").fetchall()
+    # Upgrade a populated 4-2 database. Neither an old pending request nor a
+    # stopped edition constitutes evidence of a previously approved release.
+    pg.execute("ALTER TABLE galpi_market DROP COLUMN plugin_review")
+    pg.execute("""INSERT INTO galpi_accounts
+        (email,workspace,display_name,verifier,created,signup_browser,first_login)
+        VALUES('creator@example.org',repeat('a',32),'등록자','fixture',0,'browser',1)""")
+    pg.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,
+        field,tags,example,assets,created) SELECT 'plugin',s,repeat('a',32),'1',7,s,'all','','기타',
+        '{}','사용 예','{}',1 FROM unnest(ARRAY['public','pending','rejected','stopped']) s""")
+    for _ in range(2):
+        result = upgrade(pg_session.namespace)
+        assert result.returncode == 0, result.stderr
+        assert pg.execute("""SELECT count(*) FROM galpi_market WHERE source=status AND
+            revision=7 AND version='1' AND plugin_review IS NULL""").fetchone()[0] == 4

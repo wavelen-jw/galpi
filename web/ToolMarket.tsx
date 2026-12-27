@@ -10,7 +10,8 @@ export type MarketItem={
   kind:Kind;id:string;name:string;description:string;author:string;version:string;
   owned:boolean;installed:boolean;direct:boolean;published:boolean;builtin?:boolean;available:boolean;
   tags:string[];field:string;example:string;permissions:string[];conditions:string[];materials:string[];
-  scope?:Scope;status?:"private"|"public"|"pending"|"stopped"|"rejected"|"outdated";
+  scope?:Scope;org?:string;status?:"private"|"public"|"pending"|"stopped"|"rejected"|"outdated";
+  live?:{version:string;scope:Scope;org:string};reviewVersion?:string;
   latest?:string;workKey?:string;revision:number;
   uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
   updatedEdition?:boolean;automatic?:boolean;
@@ -34,7 +35,8 @@ const identity=(it:MarketItem)=>it.kind+"/"+it.id;
 const mine=(it:MarketItem)=>it.owned||it.installed||it.builtin;
 const newer=(it:MarketItem)=>it.latest && it.latest!==it.version;
 const version=(it:MarketItem,v=it.version)=>it.kind==="plugin"?"v"+v:"판본 "+(/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v);
-const audience=(it:MarketItem)=>it.scope==="org"?"기관 마켓":"전체 마켓";
+const audience=(it:MarketItem)=>(it.live??it).scope==="org"?"기관 마켓":"전체 마켓";
+const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"갈피 전체";
 function matches(item:MarketItem,words:string[]){
   if(!words.length)return true;
   const text=[item.name,item.description,item.author,...item.tags,item.example||"",item.field||"",labels[item.kind]]
@@ -54,6 +56,7 @@ function Tags({item,continued}:{item:MarketItem;continued:boolean}){
       {item.published?<span>{audience(item)}{item.marketVersion&&item.version!==item.marketVersion?" · "+version(item,item.marketVersion):""}</span>:
         item.owned&&<span>{item.status?statuses[item.status]:"미게시"}</span>}
     </>}
+    {item.live&&item.status&&<strong>v{item.reviewVersion} {statuses[item.status]}</strong>}
     {newer(item)&&<strong>업데이트</strong>}
     {item.updatedEdition&&<strong>새 판본 확인</strong>}
     {continued&&<strong>이어서 작업</strong>}
@@ -64,7 +67,7 @@ function Tags({item,continued}:{item:MarketItem;continued:boolean}){
 function Permissions({item,publish=false}:{item:MarketItem;publish?:boolean}){
   const {permissions,materials}=item;
   return <>
-    <div><dt>필요 권한</dt><dd>{permissions.length?permissions.map((key,i)=>
+    <div><dt>{!publish&&item.kind==="plugin"?version(item)+" 권한":"필요 권한"}</dt><dd>{permissions.length?permissions.map((key,i)=>
       <div key={i}>{item.kind==="plugin"&&Object.hasOwn(pluginPermissions,key)?
         <><b>{pluginPermissions[key]}</b> · {permissionHelp[key]}</>:key}</div>):"별도 권한 없음"}</dd></div>
     <div><dt>이용 조건</dt><dd>{item.conditions.length?item.conditions.map((text,i)=>
@@ -85,13 +88,15 @@ function Publish({catalog,item,submit,busy}:FormProps){
   const [assets,setAssets]=useState(()=>item.assetChoices?.filter(a=>a.selected).map(a=>a.id)??[]);
   const tags=[...new Set(keywords.split(",").map(t=>t.trim()).filter(Boolean))];
   const invalid=tags.length>8||tags.some(t=>Array.from(t).length>24);
+  const live=item.live??item;
+  const narrow=scope==="org"&&(live.scope==="all"||live.org!==catalog.org);
   return <form className="tm-stack" onSubmit={e=>{
     e.preventDefault();
     if(!busy&&checked&&scope&&field&&example.trim()&&!invalid)submit({action:"market.publish",scope,approval:catalog.approval,confirmedOrg:catalog.org,field,tags,...(item.kind==="skill"?{assets}:{}),example:example.trim(),confirm:true});
   }}>
     <dl className="tm-facts">
       <div><dt>공개 판본</dt><dd><span><b>{item.name}</b> · {version(item)}</span></dd></div>
-      {item.published&&item.marketVersion&&<div><dt>현재 게시</dt><dd>{audience(item)} · {version(item,item.marketVersion)}</dd></div>}
+      {item.published&&item.marketVersion&&<div><dt>현재 게시</dt><dd>{scopeName(live)} · {version(item,item.marketVersion)}</dd></div>}
       <Permissions item={item} publish/>
     </dl>
     {item.kind==="skill"&&<fieldset className="tm-assets"><legend>포함 자료</legend>
@@ -128,7 +133,12 @@ function Publish({catalog,item,submit,busy}:FormProps){
     </label>
     <label className="tm-check"><input type="checkbox" required checked={checked} onChange={e=>check(e.target.checked)}/>
       공개 판본과 포함 자료, 게시 범위를 확인했습니다.</label>
-    {item.published&&<p>기존 게시를 교체합니다. 이전 게시로만 이용 권한을 받은 사용자는 접근이 중단될 수 있습니다.</p>}
+    {item.published&&item.kind==="plugin"&&<>
+      {narrow&&<p role="alert">신청 즉시 새 범위 밖의 마켓 접근 권한이 회수됩니다. 반려하거나 요청을 취소해도 공개 범위는 복원되지 않습니다.</p>}
+      {catalog.approval&&<p>{narrow?"새 범위 안에 남는 사용자는":"기존 마켓 사용자는"} 심사 대기 중이거나 반려된 경우에도 기존 승인본을 계속 이용합니다.</p>}
+      <p>기존 사용자는 업데이트를 선택할 때까지 설치한 판본으로 계속 작업할 수 있습니다.</p>
+    </>}
+    {item.published&&item.kind!=="plugin"&&<p>기존 게시를 교체합니다. 이전 게시로만 이용 권한을 받은 사용자는 접근이 중단될 수 있습니다.</p>}
     {catalog.approval&&<p>관리자가 승인하면 마켓에 공개됩니다.</p>}
     <div className="tm-actions"><button className="primary" disabled={busy||!checked||!scope||!field||!example.trim()||invalid}>
       {catalog.approval?"게시 승인 요청":"게시하기"}</button></div>
@@ -157,6 +167,7 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit}:Omit<FormPr
   const manage=kind==="connector"?catalog.admin:kind==="plugin"||skills;
   const usable=item.available&&(kind!=="skill"||skills);
   const canPublish=item.owned&&!item.builtin&&kind!=="connector";
+  const exampleVersion=item.reviewVersion||item.marketVersion;
   return <article className="tm-stack">
     <div className="tm-title">
       <Badge kind={kind}/>
@@ -171,14 +182,15 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit}:Omit<FormPr
     </div>
     <p className="tm-full">{item.description||empty[kind]}</p>
     <dl className="tm-facts">
-      <div><dt>사용 예</dt><dd className="tm-full">{item.example||empty[kind]}</dd></div>
+      <div><dt>{exampleVersion&&exampleVersion!==item.version?"v"+exampleVersion+" 사용 예":"사용 예"}</dt><dd className="tm-full">{item.example||empty[kind]}</dd></div>
       {!!item.tags.length&&<div><dt>키워드</dt><dd>{item.tags.join(" · ")}</dd></div>}
       <Permissions item={item}/>
       <div><dt>최근 30일</dt><dd>{item.users.toLocaleString("ko-KR")}명 사용 · {item.uses.toLocaleString("ko-KR")}회 이용</dd></div>
       {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
     </dl>
-    {newer(item)&&<p className="tm-help">{version(item,item.latest)}으로 업데이트할 수 있습니다. 변경 사항과 권한을 확인하세요.</p>}
-    {kind==="plugin"&&continued&&<p className="tm-help">이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요.</p>}
+    {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
+      {continued&&" 이전 작업은 현재 판본에서 복원하세요. 업데이트하면 임시 작업이 이어지지 않습니다."}</p>}
+    {kind==="plugin"&&continued&&!newer(item)&&<p className="tm-help">이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요.</p>}
     {kind==="skill"&&!item.builtin&&(item.updatedEdition?
       <p className="tm-help">원본이 바뀌어 자동 선택이 중지됐습니다. 스킬 관리에서 지침과 자료를 확인한 뒤 새 판본으로 다시 추가하세요.</p>:
       !mine(item)?<p>추가하면 관련 질문에서 이 판본을 자동으로 사용할 수 있습니다.</p>:
@@ -195,15 +207,20 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit}:Omit<FormPr
       {kind==="connector"&&<button className="primary" disabled={!usable} onClick={()=>act("query",kind,item)}>자료 조회</button>}
     </div>
     {item.published&&!item.owned&&<div className="tm-report-link"><button disabled={busy} className="tm-link" onClick={()=>open("report")}>신고</button></div>}
-    {item.owned&&item.status==="pending"&&<p className="tm-help">승인 대기 중입니다. 관리자가 승인한 뒤 마켓에 공개됩니다.</p>}
-    {item.owned&&item.status==="rejected"&&<p className="tm-help">게시 요청이 반려됐습니다. 판본과 공개 범위를 검토한 뒤 다시 요청하세요.</p>}
+    {item.live?<p className="tm-help">v{item.live.version}은 {scopeName(item.live)}에 계속 게시 중입니다.
+      {" "}v{item.reviewVersion} 신청({scopeName(item)})은 {item.status==="pending"?"승인 대기 중입니다.":"반려됐습니다."}</p>:
+      item.owned&&<>
+        {item.status==="pending"&&<p className="tm-help">승인 대기 중입니다. 관리자가 승인한 뒤 마켓에 공개됩니다.</p>}
+        {item.status==="rejected"&&<p className="tm-help">게시 요청이 반려됐습니다. 판본과 공개 범위를 검토한 뒤 다시 요청하세요.</p>}
+      </>}
     {canPublish&&<div className="tm-owner" inert={busy}>
       <div><strong>마켓 게시</strong><p>개인·조직에 직접 공유하는 범위는 {labels[kind]} 관리에서 변경하세요.</p></div>
       <div className="tm-actions">
         {(item.published||item.status==="pending"||item.status==="outdated")&&<button className="tm-link" onClick={()=>open("stop")}>
-          {item.status==="pending"?"요청 취소":"게시 중지"}</button>}
+          {item.status==="pending"&&!item.published?"요청 취소":"게시 중지"}</button>}
+        {item.live&&item.status==="pending"&&<button className="tm-link" onClick={()=>submit({action:"market.withdraw"})}>요청 취소</button>}
         <button className="secondary" disabled={!item.available} onClick={()=>open("publish")}>
-          {item.published?"게시 변경":item.status==="pending"?"요청 변경":"마켓에 게시"}</button>
+          {item.status==="pending"?"요청 변경":item.published?"게시 변경":"마켓에 게시"}</button>
       </div>
     </div>}
   </article>;
@@ -294,6 +311,7 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
       if(data.action==="market.pin")notify(data.pinned?"내 도구의 즐겨찾기에 고정했습니다.":"즐겨찾기에서 고정을 해제했습니다.");
       if(data.action==="market.report")notify("신고를 접수했습니다. 관리자가 검토합니다.");
       if(data.action==="market.stop")notify("마켓 게시를 중지했습니다. 직접 공유 설정은 유지됩니다.");
+      if(data.action==="market.withdraw")notify("신청을 취소했습니다. 현재 게시 중인 판본과 범위가 유지됩니다.");
     }catch{
       if(!controller.signal.aborted)fail("업무도구에 연결할 수 없습니다. 다시 시도하세요.");
     }finally{
@@ -390,6 +408,7 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
       {catalog&&item&&page==="publish"&&<Publish {...{catalog,item,busy}} submit={mutate}/>}
       {item&&page==="stop"&&<section className="tm-stack">
         <h3>{item.name}</h3>
+        {item.live&&item.status==="pending"&&<p>v{item.live.version} 게시를 중지하면 v{item.reviewVersion} 신청도 함께 취소됩니다.</p>}
         <p>마켓에서 이 도구를 내릴까요? 마켓을 통해서만 권한을 받은 사용자는 더 이상 이용할 수 없습니다. 직접 공유와 개인 저장값은 유지됩니다.</p>
         <div className="tm-actions">
           <button className="secondary" disabled={busy} onClick={()=>go("detail")}>취소</button>

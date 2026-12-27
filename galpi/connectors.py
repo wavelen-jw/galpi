@@ -516,8 +516,7 @@ class Registry:
         if isinstance(action, str) and action.startswith("market."):
             from . import tool_market
             with self.store.db() as db:
-                if action != "market.list":
-                    db.execute("BEGIN IMMEDIATE")
+                db.execute("BEGIN" if action == "market.list" else "BEGIN IMMEDIATE")
                 self._admin(db, name, uid)
                 return tool_market.admin(self, db, uid, data)
         if action == "discover":

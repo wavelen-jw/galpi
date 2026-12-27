@@ -1,4 +1,4 @@
--- One decision per source. Payloads, secrets, prompts and attachments stay in
+-- One publication per source. Payloads, secrets, prompts and attachments stay in
 -- the authoritative skill, versioned app or connector stores.
 CREATE TABLE IF NOT EXISTS galpi_market (
     kind text NOT NULL CHECK(kind IN ('skill','plugin','connector')),
@@ -18,6 +18,17 @@ CREATE TABLE IF NOT EXISTS galpi_market (
     PRIMARY KEY(kind,source)
 );
 CREATE INDEX IF NOT EXISTS galpi_market_status ON galpi_market(status,kind,org);
+
+-- Only a live app can have a second, unapproved submission. Access checks
+-- continue to read the ordinary typed publication columns exclusively.
+ALTER TABLE galpi_market ADD COLUMN IF NOT EXISTS plugin_review jsonb
+    CHECK (plugin_review IS NULL OR (
+        kind='plugin' AND status='public'
+        AND (plugin_review->>'status' IN ('pending','rejected')
+         AND plugin_review->>'version' ~ '^[1-9][0-9]*$'
+         AND plugin_review->>'scope' IN ('org','all')
+         AND ((plugin_review->>'scope'='all')=(plugin_review->>'org'=''))) IS TRUE
+    ));
 
 -- Only aggregate counters for a person/day. No query text or session contents.
 CREATE TABLE IF NOT EXISTS galpi_market_activity (

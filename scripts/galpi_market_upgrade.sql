@@ -1,4 +1,6 @@
 -- Run as the member schema owner after backup, before starting the new web build.
+-- Re-run for existing markets. This also installs galpi_market.plugin_review
+-- without promoting pending submissions or recreating withdrawn installations.
 -- psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_market_upgrade.sql
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
@@ -26,4 +28,12 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(target,0));
 END $scope$;
 \ir ../galpi/tool_market.sql
+DO $verify$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute
+          WHERE attrelid='galpi_market'::regclass AND attname='plugin_review'
+            AND atttypid='jsonb'::regtype AND NOT attisdropped AND NOT attnotnull) THEN
+        RAISE EXCEPTION 'galpi_market_review_column_required';
+    END IF;
+END $verify$;
 COMMIT;

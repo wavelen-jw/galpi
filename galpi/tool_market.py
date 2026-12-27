@@ -2,7 +2,7 @@
 from . import shared, writing, plugin_store, tool_market_store as store
 from secrets import token_hex
 from time import time_ns
-from .backend.store import now
+from .backend.store import dump, now
 from .connectors import Problem, _all
 from .plugins import _Directory
 from .writing import personal
@@ -50,6 +50,14 @@ def _decorate(item, row, org, *, admin=False):
                 example=row["example"], tags=row["tags"], org=row["org"])
     item["published"] = item["status"] == "public"
     item["recommended"] = item["published"] and row["recommended"]
+    # Only the author and the reviewer see the requested edition. Everyone
+    # else gets the live metadata, including its original recommendation.
+    if (admin or item["owned"]) and (review := row["plugin_review"]):
+        item.update(published=True, recommended=row["recommended"],
+                    live=dict(version=row["version"], scope=row["scope"], org=row["org"]),
+                    reviewVersion=review["version"], status=review["status"],
+                    scope=review["scope"], org=review["org"], field=review["field"],
+                    tags=review["tags"], example=review["example"])
     return item
 
 
@@ -120,22 +128,29 @@ def _plugins(registry, db, uid):
         if mode == "url":
             conditions.append("내부 서비스 접근 권한과 필요한 경우 본인 로그인이 필요합니다.")
             conditions.append(app["url"])
+        latest = app["latest"] if any(v["version"] == app["latest"] for v in app["versions"]) else app["version"]
         yield _entry("plugin", app["id"], app["version"], app["name"], app["description"], app["author"],
                      available=directory.allowed(uid, app.get("url")), installed=app["installed"], owned=app["owned"],
                      direct=app["direct"], permissions=app["permissions"], materials=[included[mode]],
-                     marketVersion=str(app.get("marketVersion", "")), latest=str(app["latest"]),
+                     marketVersion=str(app.get("marketVersion", "")), latest=str(latest),
                      workKey=app.get("workKey"), conditions=conditions,
                      example="미리보기 후 내 도구에 추가하고 @" + app["name"] + "으로 실행하세요.")
 
 
-def _records(db):
-    if not store.ready(db) or not db.execute("SELECT to_regclass('galpi_market_pins') IS NOT NULL").fetchone()[0]:
+def _records(db, uid=None):
+    if not store.ready(db) or not db.execute("""SELECT 1 FROM pg_attribute
+            WHERE attrelid='galpi_market'::regclass AND attname='plugin_review'
+              AND atttypid='jsonb'::regtype AND NOT attisdropped AND NOT attnotnull
+              AND to_regclass('galpi_market_pins') IS NOT NULL""").fetchone():
         raise Problem("업무도구 마켓 DB 업그레이드가 필요합니다.", 503)
-    return {(r["kind"], r["source"]): r for r in db.execute("SELECT * FROM galpi_market")}
+    return {(r["kind"], r["source"]): r for r in db.execute("""SELECT kind,source,owner,version,
+        revision,status,scope,org,field,tags,example,assets,created,recommended,
+        CASE WHEN ?=1 OR owner=? THEN plugin_review END AS plugin_review FROM galpi_market""",
+        (int(uid is None), uid))}
 
 
 def _catalog(registry, db, uid, model):
-    rows = _records(db)
+    rows = _records(db, uid)
     org = registry.organizations.get(uid, "")
     owner = shared.principal(uid, model, registry.site.models.allowed)
     owner.organization = org
@@ -171,6 +186,23 @@ def _strings(values, maximum, length):
     return list(dict.fromkeys(v.strip() for v in values))
 
 
+def _queue_plugin_update(registry, db, uid, key, review):
+    # BEGIN IMMEDIATE serializes requests, moderation, releases and stops.
+    # Keep the intersection of approved and requested audiences. A reduction
+    # takes effect now and is never undone by rejection or withdrawal.
+    live = db.execute("""SELECT scope,org FROM galpi_market
+        WHERE kind='plugin' AND source=? AND owner=? AND status='public'""", (key, uid)).fetchone()
+    if not live or (live["scope"] == review["scope"] == "org" and live["org"] != review["org"]):
+        return False
+    narrow = live["scope"] == "all" and review["scope"] == "org"
+    db.execute("""UPDATE galpi_market SET plugin_review=?::jsonb, revision=revision+1, scope=?, org=?
+        WHERE kind='plugin' AND source=?""", (dump(review), "org" if narrow else live["scope"],
+                                             review["org"] if narrow else live["org"], key))
+    if narrow:
+        plugin_store.revoke_market(db, key, registry.organizations)
+    return True
+
+
 def _publish(registry, db, uid, data, item, *, admin=False):
     scope = data.get("scope")
     org = (data.get("org") if admin else registry.organizations.get(uid)) if scope == "org" else ""
@@ -190,12 +222,17 @@ def _publish(registry, db, uid, data, item, *, admin=False):
     if not admin and scope == "org" and data.get("confirmedOrg", org) != org:
         raise Problem("소속 기관이 변경되었습니다. 다시 열어 확인하세요.", 409)
     status = "pending" if approval else "public"
+    if kind == "plugin" and approval:
+        review = dict(status=status, version=item["version"], scope=scope, org=org,
+                      field=field, tags=tags, example=example.strip())
+        if _queue_plugin_update(registry, db, uid, key, review):
+            return
     db.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,
         example,assets,created) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?)
         ON CONFLICT(kind,source) DO UPDATE SET version=excluded.version,owner=excluded.owner,
         revision=galpi_market.revision+1,status=excluded.status,scope=excluded.scope,org=excluded.org,
         field=excluded.field,tags=excluded.tags,example=excluded.example,assets=excluded.assets,
-        created=excluded.created,recommended=false""",
+        created=excluded.created,recommended=false,plugin_review=NULL""",
         (kind, key, uid, item["version"], status, scope, org, field, tags, example.strip(), assets, time_ns() // 1_000_000))
     if kind == "plugin":
         plugin_store.revoke_market(db, key, registry.organizations)
@@ -204,7 +241,7 @@ def _publish(registry, db, uid, data, item, *, admin=False):
 def _stop(registry, db, item):
     if not item["revision"] or item["status"] == "stopped":
         raise Problem(STALE, 409)
-    db.execute("""UPDATE galpi_market SET status='stopped',revision=revision+1,recommended=false
+    db.execute("""UPDATE galpi_market SET status='stopped',revision=revision+1,recommended=false,plugin_review=NULL
         WHERE kind=? AND source=?""", (item["kind"], item["id"]))
     if item["kind"] == "plugin":
         plugin_store.revoke_market(db, item["id"], registry.organizations)
@@ -235,6 +272,11 @@ def user(registry, db, uid, model, data):
         raise Problem("제작자만 게시할 수 있습니다.", 403)
     elif action == "market.publish":
         _publish(registry, db, uid, data, item)
+    elif action == "market.withdraw":
+        if not item.get("live") or item["status"] != "pending":
+            raise Problem(STALE, 409)
+        db.execute("""UPDATE galpi_market SET plugin_review=NULL,revision=revision+1
+            WHERE kind='plugin' AND source=?""", (item["id"],))
     elif action == "market.stop":
         _stop(registry, db, item)
     else:
@@ -257,9 +299,12 @@ def _submitted(registry, db, rows):
             JOIN galpi_writing_skills p ON p.id=f.skill AND p.pin=m.version AND p.owner='@account-'||m.owner
             WHERE m.kind='skill' ORDER BY f.skill,f.position"""):
         attachments.setdefault(a["skill"], []).append(a)
-    apps = {r[0]: r for r in db.execute("""SELECT v.plugin,v.name,v.description,v.kind,v.permissions,v.address
+    apps = {r[0]: r for r in db.execute("""SELECT v.plugin,v.name,v.description,v.kind,v.permissions,v.address,
+            active.name AS live_name,active.permissions AS live_permissions
         FROM galpi_market m JOIN galpi_plugins p ON p.id=m.source AND m.owner=p.owner
-        JOIN galpi_plugin_versions v ON v.plugin=p.id AND v.version::text=m.version WHERE m.kind='plugin'""")}
+        JOIN galpi_plugin_versions active ON active.plugin=p.id AND active.version::text=m.version
+        JOIN galpi_plugin_versions v ON v.plugin=p.id
+            AND v.version::text=coalesce(m.plugin_review->>'version',m.version) WHERE m.kind='plugin'""")}
     directory = _Directory(registry.site.plugins, db)
     for (kind, key), row in rows.items():
         if kind == "connector":
@@ -270,6 +315,10 @@ def _submitted(registry, db, rows):
                       if source else "판본 변경으로 게시 종료", source["description"] if source else "",
                       authors.get(author, "사용 불가"), available=bool(source and author in authors))
         _decorate(item, row, "", admin=True)
+        if item.get("live"):
+            item["version"] = item["reviewVersion"]
+            if source:
+                item["live"].update(name=source["live_name"], permissions=source["live_permissions"])
         if not source:
             if item["status"] in ("public", "pending"):
                 item.update(status="outdated", published=False, recommended=False)
@@ -294,6 +343,9 @@ def _dashboard(registry, db):
              for c in _all(db) if not c.get("_retired")]
     items.extend(_submitted(registry, db, rows))
     names = {(i["kind"], i["id"], i["version"]):i["name"] for i in items}
+    for i in items:
+        if (live := i.get("live")) and live.get("name"):
+            names[i["kind"], i["id"], live["version"]] = live["name"]
     reports = [dict(r, name=names.get((r["kind"],r["source"],r["version"]), "삭제되었거나 변경된 판본"))
                for r in db.execute("""SELECT id,kind,source,version,created,reason,resolved IS NOT NULL AS resolved
                    FROM galpi_market_reports ORDER BY resolved NULLS FIRST, created DESC""")]
@@ -311,8 +363,23 @@ def _moderate(registry, db, uid, data, item):
         approve = action == "market.approve"
         if kind == "connector" or item["status"] != "pending" or (approve and not item["available"]):
             raise Problem(STALE, 409)
-        db.execute("""UPDATE galpi_market SET status=?,revision=revision+1,created=?
-                   WHERE kind=? AND source=?""", ("public" if approve else "rejected", time_ns() // 1_000_000, kind, key))
+        if item.get("live"):
+            if not approve:
+                db.execute("""UPDATE galpi_market SET revision=revision+1,
+                    plugin_review=jsonb_set(plugin_review,'{status}','"rejected"')
+                    WHERE kind='plugin' AND source=?""", (key,))
+                return
+            # Promote exactly what the operator reviewed, never the author's
+            # latest upload. The database transaction also reconciles grants.
+            db.execute("""UPDATE galpi_market SET revision=revision+1, plugin_review=NULL,
+                    version=?,scope=?,org=?,field=?,tags=?,example=?,created=?,recommended=false
+                    WHERE kind='plugin' AND source=?""",
+                (item["version"], item["scope"], item["org"], item["field"], item["tags"],
+                 item["example"], time_ns() // 1_000_000, key))
+        else:
+            db.execute("""UPDATE galpi_market SET status=?,revision=revision+1,created=?
+                       WHERE kind=? AND source=?""",
+                       ("public" if approve else "rejected", time_ns() // 1_000_000, kind, key))
         if kind == "plugin":
             plugin_store.revoke_market(db, key, registry.organizations)
     elif action == "market.recommend":

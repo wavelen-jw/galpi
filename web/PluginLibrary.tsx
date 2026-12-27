@@ -232,7 +232,7 @@ function Register({account,item,services=[],run,created}:{
           {item?"새 버전 게시":"등록하기"}
         </button>
       </div>
-      <small>{item?"공유 대상은 그대로 유지됩니다. 동료는 업데이트 여부를 직접 선택합니다.":"미리보기에서 호환성을 자동으로 점검합니다. 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요."}</small>
+      <small>{item?"직접 공유한 동료는 등록 후 업데이트를 선택할 수 있습니다. 마켓에 공개하려면 업무도구에서 게시 변경을 신청하세요.":"미리보기에서 호환성을 자동으로 점검합니다. 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요."}</small>
     </section>
     {connection.dialog}
     <section className="pl-preview" aria-label="미리보기">

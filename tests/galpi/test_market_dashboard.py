@@ -146,3 +146,55 @@ def test_market_operator_reviews_pinned_version_and_report_separately():
         assert page.text_content("#market-report-reason") == removed["reason"]
         assert page.is_hidden("#market-review-current")
         assert page.is_visible("#market-resolve")
+
+
+def test_plugin_update_review_keeps_current_scope_and_stop_visible():
+    live = dict(version="1", name="지출 관리", scope="org", org="가상 기관", permissions=["storage"])
+    plugin = entry(kind="plugin", id="app", version="2", revision=4, name="회계 지원", status="pending",
+                   published=True, live=live, permissions=["storage", "chat.read"])
+    report = dict(id="case", kind="plugin", source=plugin["id"], name=live["name"], reason="확인 요청",
+                  version="1", created=1700000000, resolved=False)
+
+    def update(state, body):
+        if body["action"] == "market.reject":
+            plugin.update(status="rejected", revision=5)
+        if body["action"] == "market.stop":
+            plugin.pop("live")
+            plugin.update(live, status="stopped", published=False, revision=7)
+
+    with market_screen([plugin], update, [report]) as (page, requests):
+        prompts = []
+
+        def accept(dialog):
+            prompts.append(dialog.message)
+            dialog.accept()
+
+        page.on("dialog", accept)
+        page.click("#market-tab")
+        page.wait_for_selector("#market-approve")
+        page.fill("#market-search", live["name"])
+        page.select_option("#market-filter", "public")
+        summary = page.inner_text("#market-summary")
+        assert "v1 · 지출 관리 · 가상 기관" in summary and "개인 저장소" in summary
+        assert "v2 · 승인 대기" in summary and "갈피 전체" in summary
+        assert page.inner_text("#market-summary dt:text-is('추가 권한') + dd") == "대화 읽기"
+        assert page.is_visible("#market-stop") and page.is_hidden("#market-recommend")
+        page.click("#market-reports-tab")
+        assert "v1이 현재 게시 중" in page.text_content("#market-report-note")
+        page.click("#market-review-current")
+        page.select_option("#market-filter", "pending")
+        page.click("#market-reject")
+        page.wait_for_selector("#market-approve", state="hidden")
+        assert requests[-1] == dict(action="market.reject", kind="plugin", id="app", version="2", revision=4)
+        assert "v1" in prompts[-1] and "유지" in prompts[-1]
+        page.select_option("#market-filter", "public")
+        assert "v2 · 반려" in page.inner_text("#market-summary")
+        assert page.is_visible("#market-stop") and page.is_hidden("#market-approve")
+        plugin.update(status="pending", revision=6)
+        page.click("#market-refresh")
+        page.wait_for_selector("#market-approve")
+        page.click("#market-stop")
+        page.wait_for_selector("#market-stop", state="hidden")
+        assert "v1" in prompts[-1] and "v2" in prompts[-1] and "취소" in prompts[-1]
+        assert requests[-1] == dict(action="market.stop", kind="plugin", id="app", version="2", revision=6)
+        assert not page.locator("#market-list button").count()

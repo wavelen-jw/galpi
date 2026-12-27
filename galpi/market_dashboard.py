@@ -96,7 +96,8 @@ MARKET_SCRIPT = r"""
   let catalogue, currentItem, requested;
 
   function badge(item) {
-    return node('span',states[item.status] || '미게시','badge'+(item.status==='public' ? ' ok' : ''));
+    const label = (item.live?'v'+item.version+' ':'')+(states[item.status] || '미게시');
+    return node('span',label,'badge'+(item.status==='public' ? ' ok' : ''));
   }
   function reference(item) {
     const {kind,id,version,revision} = item;
@@ -118,6 +119,12 @@ MARKET_SCRIPT = r"""
   const kinds = {skill:'스킬', plugin:'플러그인', connector:'커넥터'};
   const permissions = {ai:'AI 호출','chat.read':'대화 읽기','files.read':'첨부 읽기','chat.write':'대화에 전달',
     'sources.read':'자료원 조회','document.propose':'온편집 제안',storage:'개인 저장소'};
+  function pluginPermissions(values) {
+    return values.length ? values.map(p=>Object.hasOwn(permissions,p)?permissions[p]:p).join(' · ') : '없음';
+  }
+  function scopeLabel(item) {
+    return item.scope==='org' ? item.org : '갈피 전체';
+  }
   const reportStates = {open:'미처리',resolved:'처리 완료'};
   let reports = false;
   function filters(reportMode) {
@@ -139,8 +146,10 @@ MARKET_SCRIPT = r"""
     return (reports ? catalogue.reports : catalogue.items).filter(item=>{
       if (kind && item.kind!==kind) return false;
       const state = reports ? (item.resolved?'resolved':'open') : item.status;
-      if (filter==='recommended' ? !item.recommended : filter && filter!==state) return false;
-      const values = reports ? [item.name,item.reason] : [item.name,item.author,item.description,item.field,...item.tags];
+      if (filter==='recommended' ? !item.recommended : filter && filter!==state && !(filter==='public' && item.published))
+        return false;
+      const values = reports ? [item.name,item.reason] :
+        [item.name,item.live?.name,item.author,item.description,item.field,...item.tags];
       return values.join(' ').toLocaleLowerCase().includes(query);
     });
   }
@@ -155,7 +164,7 @@ MARKET_SCRIPT = r"""
       const tag = reports ? node('span',item.resolved?'처리 완료':'미처리',item.resolved?'badge':'badge bad') : badge(item);
       row.append(node('b',item.name || '삭제된 도구'), tag);
       const summary = reports ? [kinds[item.kind],when(item.created)] :
-        [kinds[item.kind],item.author,item.recommended?'추천':''];
+        [kinds[item.kind],item.author,item.live?'v'+item.live.version+' 게시 중':'',item.recommended?'추천':''];
       button.append(row,node('small',summary.filter(Boolean).join(' · ')));
       if (item===currentItem) button.setAttribute('aria-current','true');
       list.append(button);
@@ -177,7 +186,8 @@ MARKET_SCRIPT = r"""
     get('report-reason').textContent = item.reason;
     const found = catalogue.items.find(row=>row.kind===item.kind && row.id===item.source);
     get('report-note').textContent = !found ? '현재 마켓에 등록되어 있지 않습니다.' :
-      found.version!==item.version ? '신고 판본과 현재 판본이 다릅니다. 처리 전에 변경 내용을 확인하세요.' :
+      (found.live || found).version!==item.version ? '신고 판본과 현재 판본이 다릅니다. 처리 전에 변경 내용을 확인하세요.' :
+      found.live ? '신고된 v'+found.live.version+'이 현재 게시 중입니다. 게시를 중지하면 변경 신청도 함께 종료됩니다.' :
       '게시 중지는 게시 관리에서 별도로 선택하세요. 신고 처리 상태만 변경됩니다.';
     get('review-current').hidden = !found;
     get('review-current').onclick = () => {filters(false); view(found,true);};
@@ -203,11 +213,20 @@ MARKET_SCRIPT = r"""
     get('summary').replaceChildren();
     line('유형',kinds[item.kind]);
     line('등록자',item.author);
-    line('판본',item.version);
+    if (item.live) {
+      const live = item.live;
+      line('현재 게시','v'+live.version+' · '+live.name+' · '+scopeLabel(live));
+      line('현재 권한',pluginPermissions(live.permissions));
+      line('신청 판본','v'+item.version+' · '+states[item.status]);
+    } else line('판본',item.version);
     line('이용 조건',item.conditions);
-    line('필요 권한',item.permissions.map(p=>item.kind==='plugin' && Object.hasOwn(permissions,p)?permissions[p]:p));
+    line('필요 권한',item.kind==='plugin' ? pluginPermissions(item.permissions) : item.permissions);
+    if (item.live) {
+      const added = item.permissions.filter(p=>!item.live.permissions.includes(p));
+      if (added.length) line('추가 권한',pluginPermissions(added));
+    }
     line('포함 자료',item.materials);
-    if (item.status!=='private') line('게시 범위',item.scope==='org' ? item.org : '갈피 전체');
+    if (item.status!=='private') line(item.live?'신청 범위':'게시 범위',scopeLabel(item));
     if (!connector) {
       line('업무 분야',item.field);
       line('키워드',item.tags.join(' · '));
@@ -215,7 +234,7 @@ MARKET_SCRIPT = r"""
     }
     line('최근 30일','이용자 '+item.users.toLocaleString('ko-KR')+'명 · 이용 '+item.uses.toLocaleString('ko-KR')+'회'+
       (Number.isInteger(item.repeaters) ? ' · 이틀 이상 이용한 사람 '+item.repeaters.toLocaleString('ko-KR')+'명' : ''));
-    get('stop').hidden = !['public','outdated'].includes(item.status);
+    get('stop').hidden = !item.published && !['public','outdated'].includes(item.status);
     get('approve').hidden = get('reject').hidden = !pending;
     get('approve').disabled = !item.available;
     get('recommend').hidden = !published;
@@ -283,12 +302,17 @@ MARKET_SCRIPT = r"""
     request('approval',{approval},approval?'게시 승인제를 켰습니다.':'게시 승인제를 껐습니다.');
   };
   get('approve').onclick = () => {
-    if (confirm('확인한 판본과 범위로 마켓에 게시할까요?'))
+    const question = currentItem.live ?
+      'v'+currentItem.version+'을 신청 범위로 게시할까요? 기존 사용자는 업데이트할 때까지 설치한 판본으로 작업할 수 있습니다.' :
+      '확인한 판본과 범위로 마켓에 게시할까요?';
+    if (confirm(question))
       request('approve',reference(currentItem),'게시를 승인했습니다.');
   };
   get('reject').onclick = () => {
-    if (confirm('이 게시 신청을 반려할까요?'))
-      request('reject',reference(currentItem),'게시 신청을 반려했습니다.');
+    const live = currentItem.live;
+    const kept = live ? ' 현재 게시 중인 v'+live.version+'은 유지됩니다.' : '';
+    if (confirm('이 게시 신청을 반려할까요?'+kept))
+      request('reject',reference(currentItem),'게시 신청을 반려했습니다.'+kept);
   };
   get('recommend').onclick = () => change(() => {
     const recommended = !currentItem.recommended;
@@ -314,7 +338,10 @@ MARKET_SCRIPT = r"""
       ...(scope==='org'?{org:get('org').value}:{}),confirm:get('confirm').checked},'마켓에 게시했습니다.');
   };
   get('stop').onclick = () => {
-    if (confirm('이 도구의 마켓 게시를 중지할까요? 직접 공유는 유지됩니다.'))
+    const question = currentItem.live && currentItem.status==='pending' ?
+      '현재 게시 중인 v'+currentItem.live.version+'의 마켓 게시를 중지하고 v'+currentItem.version+' 신청도 취소할까요?' :
+      '이 도구의 마켓 게시를 중지할까요?';
+    if (confirm(question+' 직접 공유는 유지됩니다.'))
       request('stop',reference(currentItem),'마켓 게시를 중지했습니다.');
   };
   registerPanel('market','업무도구 마켓', () => {
