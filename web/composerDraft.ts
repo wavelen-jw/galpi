@@ -1,18 +1,20 @@
 // Per-tab hints only. Never store a grant, document body, editor selection or send action.
 export type DraftFile={id:string; name:string; version:number};
 export type DraftSkill="off"|"reselect"|{key:string;sha256:string};
-export type DraftContext={files:DraftFile[];skill?:DraftSkill;workspace:string};
+export type DraftGap={name:string;at:number};
+export type DraftContext={files:DraftFile[];gaps?:DraftGap[];skill?:DraftSkill;workspace:string};
 
 export function parseDraft(raw:string):DraftContext|undefined {
   if(!raw)return;
   try{
-    const {files,skill,workspace}=JSON.parse(raw);
+    const {files,gaps,skill,workspace}=JSON.parse(raw);
     if(Array.isArray(files) && files.every(f=>typeof f?.id==="string" && /^D[a-f0-9]{16}$/.test(f.id)
       && typeof f.name==="string" && Number.isSafeInteger(f.version) && f.version>0) &&
       new Set(files.map(f=>f.id)).size===files.length && typeof workspace==="string" &&
+      (gaps===undefined || (Array.isArray(gaps) && gaps.every(g=>typeof g?.name==="string" && Number.isSafeInteger(g.at) && g.at>=0))) &&
       (!skill || skill==="off" || skill==="reselect" ||
         (typeof skill.key==="string" && typeof skill.sha256==="string" && /^[a-f0-9]{64}$/.test(skill.sha256))))
-      return {files,skill,workspace};
+      return {files,...(gaps?{gaps}:{}),skill,workspace};
   }catch{ /* Never silently drop an unreadable selection. */ }
   return {files:[],skill:"reselect",workspace:""};
 }

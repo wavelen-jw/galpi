@@ -2,7 +2,7 @@ import type {NoteTask} from "./WorkspaceNote";
 import {traceId,measureOps,enableOps} from "./operations";
 import { cellText } from "./citationDisplay";
 import {collectionDrafts} from "./collectionDraft";
-import { composerDrafts, fileScopeIssue, parseDraft, type DraftContext, type DraftFile, type DraftSkill } from "./composerDraft";
+import { composerDrafts, fileScopeIssue, parseDraft, type DraftContext, type DraftFile, type DraftGap, type DraftSkill } from "./composerDraft";
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
@@ -147,6 +147,8 @@ function exclusionNotice(doc:Doc) {
     : "업무공간에 보관되며 현재 자동 참조되지 않습니다.");
 }
 
+type FailedAttachment=DraftGap & {file?:File;error?:string};
+
 function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   // A new visit, sign-in or invitation always has its own destination.
   const [reloadTab]=useState(()=>hosted && !reader && !invitationDoc && !location.hash && !location.search &&
@@ -176,7 +178,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [collapsed, setCollapsed] = useState(false);
   const [showDown, setShowDown] = useState(false);
   const [transfers, setTransfers] = useState<UploadItem[]>([]);
-  const [failedFiles, setFailedFiles] = useState<UploadItem[]>([]);
+  const [failedFiles, setFailedFiles] = useState<FailedAttachment[]>([]);
   const uploading = transfers.length > 0;
   const [example, setExample] = useState<Example | null>(null);
   const [archiveItems, setArchiveItems] = useState<Example[] | null>(null);
@@ -192,7 +194,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [list, setList] = useState<Chat[]>([]),
     [chat, setChat] = useState<Chat | null>(null),
     [query, Q] = useState("");
-  useEffect(()=>setFailedFiles([]),[storage,chat?.id,demo?.workspace,token]);
   const [restoredFiles,setRestoredFiles]=useState<DraftFile[]>([]);
   const [checkingFiles,setCheckingFiles]=useState(false);
   const [lostSkill,setLostSkill]=useState(false);
@@ -205,7 +206,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       return;
     }
     const id=chat?.id ?? "";
-    if (input || selected.length || draftSkill) drafts.current.set(id,{text:input,context:draftContext,correction});
+    if (input || selected.length || failedFiles.length || draftSkill) drafts.current.set(id,{text:input,context:draftContext,correction});
     else drafts.current.delete(id);
   }
   const [searchOpen, setSearchOpen] = useState(false);
@@ -605,6 +606,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         setWorkspace("");
         select([]);
         setRestoredFiles([]);
+        setFailedFiles([]);
         setLostSkill(false);
       }
       if(got.studio || !expected || !directChat) I(got.studio ? "" : prior?.text ?? draftStore.read(id));
@@ -986,13 +988,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const draftSkill:DraftSkill|undefined=work.off?"off":work.writing?
     ("key" in work.writing.spec && !work.writing.files.length && !work.writing.layoutPin
       ? {key:work.writing.spec.key,sha256:work.writing.spec.sha256}:"reselect"):lostSkill?"reselect":undefined;
-  const draftContext:DraftContext={files:selected.map(id=>{
+  // Interrupted transfers must be explicitly retried or dismissed. Only keep
+  // names and order in the tab, never File objects, bytes or upload grants.
+  const gaps:DraftGap[]=[
+    ...failedFiles.map(({name,at})=>({name,at})),
+    ...transfers.flatMap(({file},i)=>failedFiles.some(f=>f.file===file)?[]:[{name:file.name,at:selected.length+i}]),
+  ];
+  const draftContext:DraftContext={gaps:gaps.length?gaps:undefined,files:selected.map(id=>{
     const file=restoredById.get(id)??filesById.get(id);
     return {id,name:file?.name??"첨부 자료",version:file?.version??0};
   }),skill:draftSkill,workspace};
-  const draftRecord=selected.length || draftSkill || (input && workspace) ? JSON.stringify(draftContext) : "";
+  const draftRecord=selected.length || gaps.length || draftSkill || (input && workspace) ? JSON.stringify(draftContext) : "";
   useLayoutEffect(()=>{
-    if(!directChat || studio || busy || navigating || signingOut || example)return;
+    if(!directChat || studio || busy || (navigating&&!uploading) || signingOut || example)return;
     draftStore.write("context/"+(chat?.id??""),draftRecord);
   },[directChat,studio,busy,navigating,signingOut,example,draftStore,chat?.id,draftRecord]);
   async function restoreChoices(context:DraftContext|undefined,home=storage,enabled=work.enabled) {
@@ -1007,6 +1015,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setLostSkill(!!skill && skill!=="off" && !choice);
     setWorkspace(scope);
     setRestoredFiles(files);
+    setFailedFiles(context?.gaps??[]);
     setCheckingFiles(!!files.length);
     select(files.map(f=>f.id));
   }
@@ -1283,7 +1292,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   };
   const wrongSource = !!skillSource && selectedSources.some(item=>item.id!==skillSource.id);
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
-  const awaitingPermission = checkingFiles || lostSkill || outgoing.some(unavailable);
+  const awaitingPermission = gaps.length>0 || checkingFiles || lostSkill || outgoing.some(unavailable);
   const summaryMissing=input.trim()===weeklyRequest && !!weekly.summaryIds?.some(id=>!selected.includes(id));
   const canSend = !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
 
@@ -1403,7 +1412,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     scope = workspace,
     retry?: Turn,
   ) {
-    if(!retry && (checkingFiles || lostSkill))return;
+    if(!retry && awaitingPermission)return;
     if (!retry && text===input && plugins.select()) return;
     if (studio || !approvedForSend || !me || !text.trim() || foreground.current || busy || navigating || backgroundTurn) return;
     if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSources.length))) {
@@ -1649,13 +1658,18 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     await registered([{...receipt,file}]);
     return receipt.id;
   }
-  async function uploadBatch(files: File[]) {
+  async function uploadBatch(files: File[], retry?:FailedAttachment) {
     try {
       const results = await uploadFiles(files,transmit,setTransfers);
       const added = results.flatMap(item=>item.id ? [item.id] : []);
-      setFailedFiles(old=>[...old,...results.filter(item=>item.error)]);
+      const errors=results.flatMap(({file,error},i)=>error?[{name:file.name,file,error,at:retry?.at??selected.length+i}]:[]);
+      setFailedFiles(old=>[...old.filter(item=>item!==retry),...errors]);
       if (added.length) {
-        select(old=>[...new Set([...old,...added])]);
+        select(old=>{
+          const next=old.slice();
+          next.splice(retry?.at??next.length,0,...added);
+          return [...new Set(next)];
+        });
         await registered(results);
       }
     } finally {
@@ -1710,7 +1724,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       return value;
     } finally { NV(false); }
   }
-  function dismissFailure(item:UploadItem) {
+  function dismissFailure(item:FailedAttachment) {
     setFailedFiles(old=>old.filter(f=>f!==item));
   }
   async function fileDownload(d: Pick<Doc,"id" | "name">, archive = false) {
@@ -1855,7 +1869,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask},resumeStudio=false,starter?:{question:string;bundle:string}) {
     const question=starter?.question;
     const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
-    const needsChoice=selected.length>0 || selectedSources.length>0 || !!input.trim() || !!draftSkill;
+    const needsChoice=failedFiles.length>0 || selected.length>0 || selectedSources.length>0 || !!input.trim() || !!draftSkill;
     if(question){
       const other=drafts.current.get("");
       if(((clearing&&(input||needsChoice))||(!clearing&&(other||draftStore.read("")||draftStore.read("context/"))))&&
@@ -1899,8 +1913,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             I(task.note?.prompt??"");C(false);W(false);A(false);requestComposerFocus(true);return;
           }
           if(chat && !project)await restoreChoices(draft?.context??parseDraft(draftStore.read("context/")));
-          else {setWorkspace(project?.space??"");select([]);}
-          setChat(null);setFailedFiles([]);setNewProject(project?.id);
+          else {setWorkspace(project?.space??"");select([]);setFailedFiles([]);}
+          setChat(null);setNewProject(project?.id);
           if(draft)drafts.current.delete("");
           I(draft?.text ?? (chat && !project ? draftStore.read("") : "")); C(draft?.correction ?? false); W(false); A(false);
           if(resumeStudio)work.choose(work.trialOrigin?.chat===chat?.id?"studio":"skill");
@@ -2252,13 +2266,21 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               {transfers.map((item,i)=>item.progress!==undefined &&
                 <div className="upload" key={i}><span>{item.file.name}</span>
                   <small>{item.progress===100 ? "본문 처리 중" : item.progress+"%"}</small></div>)}
+              {!!failedFiles.length && <small className="sheet-notice" role="alert">첨부하지 못한 파일을 다시 선택하거나 제외한 뒤 전송하세요.</small>}
               {failedFiles.map((item,i)=><div className="upload" key={"failed-"+i}>
-                <span className="failed" title={item.file.name}>{item.file.name} · {item.error}</span>
-                <button type="button" disabled={blocked || web} onClick={()=>{
-                  dismissFailure(item);
-                  void navigate(()=>uploadBatch([item.file]));
-                }}>다시 시도</button>
-                <button type="button" className="icon-btn" aria-label="실패한 첨부 제외" disabled={blocked}
+                <span className="failed" title={item.name}>{item.name} · {item.error||"다시 선택 필요"}</span>
+                {item.file?<button type="button" disabled={blocked || web} aria-description={item.name} onClick={()=>{
+                  const file=item.file;
+                  if(file)void navigate(()=>uploadBatch([file],item));
+                }}>다시 시도</button>:<><button type="button" disabled={blocked || web} aria-label={item.name+" 다시 선택"}
+                  onClick={e=>e.currentTarget.parentElement?.querySelector("input")?.click()}>다시 선택</button>
+                  <input hidden type="file" onChange={e=>{
+                    const file=e.currentTarget.files?.[0];
+                    e.currentTarget.value="";
+                    if(file)void navigate(()=>uploadBatch([file],item));
+                  }}/>
+                </>}
+                <button type="button" className="icon-btn" aria-label={item.name+" 실패한 첨부 제외"} disabled={blocked}
                   onClick={()=>dismissFailure(item)}><Icon name="cross" size={17}/></button>
               </div>)}
             </div>}
