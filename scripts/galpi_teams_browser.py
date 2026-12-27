@@ -1915,7 +1915,7 @@ def run(kit, host, code, site, browser):
                 btn(b,"온편집에서 열기 · 편집창공유.hwpx v1").click()
                 expect(b.locator(".shared-pane")).to_have_count(0,timeout=24000)
                 expect(b.get_by_text("읽던 위치를 이어받았습니다.",exact=False)).to_be_visible()
-                expect(btn(b,"선택한 글로 대화")).to_be_visible()
+                expect(btn(b,"AI로 수정")).to_be_visible()
                 b.screenshot(path=OUT/"return.png")
                 print("returned to personal checked open")
                 btn(b,"파일 공유").click()

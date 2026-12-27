@@ -425,7 +425,13 @@ export class Editor {
     return this.openedFile?.version ? this.displayName+" · v"+this.openedFile.version : this.displayName;
   }
   versionBase = false;
-  message = "";
+  private notice = "";
+  noticeInDetails = false;
+  get message() { return this.notice; }
+  set message(text:string) {
+    this.notice = text;
+    this.noticeInDetails = false;
+  }
   invalid = "";
   // Save failures have a longer lifetime than selection/toolbar feedback.
   // A concurrent save is rejected by run(), so at most one writer can finish.
@@ -1240,7 +1246,7 @@ export class Editor {
       }
     }
     if (!matches.length) {
-      this.message="바꿀 위치를 찾지 못했습니다. 문장을 직접 선택한 뒤 ‘선택한 글로 대화’를 누르세요.";
+      this.message="바꿀 위치를 찾지 못했습니다. 문장을 직접 선택한 뒤 ‘AI로 수정’을 누르세요.";
       return;
     }
     this.candidates={binding:doc.binding,change,matches,partial};
@@ -1614,6 +1620,8 @@ export class Editor {
         : item.kind === "open"
           ? this.needsSave ? "" : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : item.plan.file.format==="hwp" ? "HWP 원본은 유지됩니다. 저장하면 새 HWPX 파일이 생깁니다." : "저장한 원본을 열었습니다."
           : this.createdPages ? `새 문서를 만들었습니다 · ${this.createdPages}쪽` : "새 문서를 만들었습니다.";
+    this.noticeInDetails = item.kind==="create" || item.kind==="edit" ||
+      (item.kind==="open" && !this.templateCopy && item.plan.file.format==="hwpx");
   }
   async recover() {
     const unknown = this.operation;
@@ -1848,6 +1856,7 @@ export class Editor {
       this.message = after.dirty
         ? "저장 중 추가한 변경은 아직 저장되지 않았습니다."
         : "업무공간에 “" + saved.name + "” 파일을 저장했습니다.";
+      this.noticeInDetails = !after.dirty;
     } catch {
       throw Error(
         "업무공간에 저장됐으나 편집기 확인에 실패했습니다. 현재 변경 내용을 보관하고 저장본을 확인하세요.",

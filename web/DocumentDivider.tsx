@@ -1,41 +1,68 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState } from "react";
 
 // Share of the space remaining after both panes reach their minimum widths.
-const defaultPosition = 0.28;
-const preference = "galpi-document-split";
+type Layout = "document" | "equal" | "chat";
+export type SplitControl = { choose(layout: Layout): void };
+const preference = "galpi-document-split-v2";
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-function initialPosition() {
+function initialPosition(): Layout | number {
   try {
     const saved = localStorage.getItem(preference);
-    const value = Number(saved);
-    if (saved !== null && Number.isFinite(value)) return clamp(value);
-  } catch {
-    // Resizing also works when browser storage is unavailable.
-  }
-  return defaultPosition;
+    if (saved === "document" || saved === "equal" || saved === "chat") return saved;
+    if (saved && Number.isFinite(Number(saved))) return clamp(Number(saved));
+    // Preserve intentional custom splits, except old settings that open a
+    // minimum-width document. New manual adjustments always take precedence.
+    const old = localStorage.getItem("galpi-document-split");
+    if (!saved && old && Number(old) >= 0 && Number(old) < .8) return Number(old);
+  } catch { /* Browser storage is optional. */ }
+  return "document";
 }
 
-export function DocumentDivider() {
+export function DocumentDivider({ref}:{ref:Ref<SplitControl>}) {
   const divider = useRef<HTMLDivElement>(null);
   const active = useRef<{ pointer: number; offset: number } | null>(null);
-  const [position, setPosition] = useState(initialPosition);
-  const current = useRef(position);
-
+  const [initial] = useState(initialPosition);
+  const [layout,setLayout] = useState<Layout | "manual">(typeof initial==="number"?"manual":initial);
+  const [position, setPosition] = useState(0);
+  const current = useRef(typeof initial==="number"?initial:0);
   useLayoutEffect(() => {
-    const panes = divider.current!.parentElement!;
-    panes.style.setProperty("--chat-split", String(current.current));
+    const handle = divider.current!;
+    const panes = handle.parentElement!;
+    function update(){
+      const css=getComputedStyle(panes);
+      const space=panes.clientWidth-handle.offsetWidth;
+      const min=parseFloat(css.getPropertyValue("--chat-min"));
+      const travel=space-min-parseFloat(css.getPropertyValue("--editor-min"));
+      if (!(travel>0)) return;
+      const chat=layout==="document" ? Math.max(min+8,space-window.innerWidth*.57) :
+        space*(layout==="equal" ? .5 : .6);
+      const next=layout==="manual"?current.current:clamp((chat-min)/travel);
+      current.current=next;
+      panes.style.setProperty("--chat-split",String(next));
+      setPosition(next);
+    }
+    update();
+    const observer=new ResizeObserver(update);
+    observer.observe(panes);
     return () => {
+      observer.disconnect();
       panes.style.removeProperty("--chat-split");
-      delete panes.dataset.resizing;
+      if(!active.current)delete panes.dataset.resizing;
     };
-  }, []);
+  }, [layout]);
 
-  function store() {
-    try { localStorage.setItem(preference, String(current.current)); } catch { /* Optional preference. */ }
+  function store(value:Layout|number=current.current) {
+    try { localStorage.setItem(preference, String(value)); } catch { /* Optional preference. */ }
   }
+  function choose(value: Layout) {
+    setLayout(value);
+    store(value);
+  }
+  useImperativeHandle(ref,()=>({choose}));
 
   function resize(value: number) {
+    setLayout("manual");
     const next = clamp(value);
     current.current = next;
     divider.current?.parentElement?.style.setProperty("--chat-split", String(next));
@@ -79,7 +106,7 @@ export function DocumentDivider() {
     onPointerUp={event => finish(event.pointerId)}
     onPointerCancel={event => finish(event.pointerId)}
     onLostPointerCapture={event => finish(event.pointerId)}
-    onDoubleClick={() => { resize(defaultPosition); store(); }}
+    onDoubleClick={() => { choose("document"); }}
     onKeyDown={event => {
       const value = current.current;
       switch (event.key) {

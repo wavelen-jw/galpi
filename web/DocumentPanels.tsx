@@ -94,7 +94,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
         onClick={()=>d.open({...sources[0],change:{...change,turn:turn.id},openDirect:true})}>수정본 만들기 · {change.before} → {change.after}</button>}
       {sources.map(f=><button key={f.id} disabled={disabled} className="to-document"
         onClick={()=>d.open({...f,openDirect:true})}>{d.source===f.id?"편집 중 · 돌아가기":"원본 열기"} · {f.name} v{f.version}</button>)}
-      <small>원본은 그대로 둡니다. {change?"적용 전 수정안을 확인하세요.":"고칠 문장을 선택하고 ‘선택한 글로 대화’에서 수정안을 확인하세요."}</small>
+      <small>원본은 그대로 둡니다. {change?"적용 전 수정안을 확인하세요.":"고칠 문장을 선택하고 ‘AI로 수정’에서 수정안을 확인하세요."}</small>
     </>;
     if (!card && /(?:어느|무엇|어떤|어떻게|다시 첨부|알려)[^\n]{0,65}(?:주세요|주시겠어요|할까요|인가요|겠습니까|어떤가요)[.?!]?\s*$/.test(turn.answer) &&
       !/\n(?:#|□|○|\|)/.test(turn.answer) && turn.answer.trim().length<300) return null;

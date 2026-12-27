@@ -28,7 +28,7 @@ import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
-import { DocumentDivider } from "./DocumentDivider";
+import { DocumentDivider, type SplitControl } from "./DocumentDivider";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
@@ -163,6 +163,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [signingIn, setSigningIn] = useState(false);
   const [dark, setDark] = useState(initialDark);
   const [mobile, setMobile] = useState(mobileWidth.matches);
+  const splitControl=useRef<SplitControl>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [showDown, setShowDown] = useState(false);
   const [transfers, setTransfers] = useState<UploadItem[]>([]);
@@ -1924,6 +1925,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           {!!linkedFiles?.length&&<LinkedFiles key={focusChat} files={linkedFiles} blocked={navigationBlocked}
             open={d=>void visitDocument({...d,chat:focusChat})}/>}
           {!example&&tasks.length>0&&<TaskUpdates tasks={tasks} load={openChat} blocked={blocked}/>}
+          {work.visible && !mobile && (work.shared||work.editor) &&
+            <select aria-label="화면 배치" className="pane-layout" value="" onChange={e=>{
+              const value=e.currentTarget.value;
+              if(value==="document"||value==="equal"||value==="chat")splitControl.current?.choose(value);
+            }}>
+              <option value="" disabled hidden>배치</option>
+              <option value="document">문서 중심</option>
+              <option value="equal">균등 분할</option>
+              <option value="chat">대화 중심</option>
+            </select>}
           {work.visible && !mobile && (work.shared||work.editor) && <button className="icon-btn"
             onClick={()=>work.setSolo(true)} title="문서만 보기" aria-label="문서만 보기"><Icon name="expand"/></button>}
           {work.enabled&&<button className="icon-btn editor-toggle" disabled={blocked||web}
@@ -2230,7 +2241,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           : "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."}
       </footer>}
     </main>
-    {work.visible && (work.frame||work.shared) && <DocumentDivider/>}
+    {work.visible && (work.frame||work.shared) && <DocumentDivider ref={splitControl}/>}
     <Documents d={work} busy={busy||navigating} share={teams?link=>{openSettings("library",true);setSharedVersion(link);}:undefined}/>
     </div>
       {work.otherTab&&<Modal title="다른 탭에서 편집 중" close={work.dismissOther} variant="organize">

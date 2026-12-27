@@ -312,6 +312,8 @@ def check_saved_selection(page, model):
     input_box = page.get_by_label("메시지", exact=True)
     glyphs = page.frame_locator("iframe:visible").locator("#pages svg text")
     name = "가상_민원상담"
+    page.set_viewport_size({"width":1363, "height":936})
+    page.evaluate("localStorage.setItem('galpi-document-split','1')")
     original = "다음 달 미달 원인 분석"
     replacement = "다음 달 전화상담 미달 원인을 분석하고 보완책을 마련"
     report = """# 민원 상담 시범운영 결과보고
@@ -328,7 +330,9 @@ def check_saved_selection(page, model):
 
 ## 후속 조치
 
-○ **(미달 원인 분석)** 다음 달 미달 원인 분석"""
+○ **(미달 원인 분석)** 다음 달 미달 원인 분석
+
+○ 교육 장소는 미정이며, 일정은 추후 안내."""
 
     def request(question, answer):
         model.replies = [answer]
@@ -383,9 +387,9 @@ def check_saved_selection(page, model):
         page.mouse.down()
         page.mouse.move(b["x"] + b["width"] - 1, b["y"] + b["height"]/2, steps=12)
         page.mouse.up()
-        btn(page, "선택한 글로 대화").click()
+        btn(page, "AI로 수정" if mode=="수정" else "질문하기").click()
         expect(page.locator(".doc-selection p")).to_have_text(text)
-        btn(page.locator(".doc-selection"), mode).click()
+        expect(btn(page.locator(".doc-selection"), mode)).to_have_attribute("aria-pressed","true")
 
     page.get_by_role("combobox", name="대화 모델").select_option("luna")
     request("민원 상담 시범운영 결과보고를 표 포함 한글 문서로 작성해 줘", report)
@@ -411,6 +415,26 @@ def check_saved_selection(page, model):
     expect(glyphs.first).to_be_visible()
     assert "[검토용]" not in "".join(glyphs.all_text_contents())
     reopen(2)
+    pane = page.locator(".onedit-pane:visible")
+    expect(status.locator(".save-summary")).to_have_text("저장 완료")
+    info = status.locator(".editor-info")
+    info.click()
+    expect(info).to_contain_text("v2", use_inner_text=True)
+    info.click()
+    layout = page.get_by_label("화면 배치", exact=True)
+    original_width = pane.bounding_box()["width"]
+    assert 1363*.55 <= original_width <= 1363*.65
+    for mode in ("chat", "equal", "document"):
+        layout.select_option(mode)
+        page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
+        width = pane.bounding_box()["width"]
+        chat_width = page.locator("#chat-workspace").bounding_box()["width"]
+        if mode == "chat":
+            assert width < chat_width
+        elif mode == "equal":
+            assert abs(width - chat_width) < 2
+        else:
+            assert abs(width - original_width) < 2
     select("[검토용]", "질문")
     request("선택한 다섯 글자 그대로 답해 줘", "[검토용]")
     expect(page.locator("article .markdown").last).to_have_text("[검토용]")
@@ -450,7 +474,20 @@ def check_saved_selection(page, model):
     reopen(4)
     assert "[시범용]" in "".join(glyphs.all_text_contents())
     assert snapshot() == [(k, t.replace("[검토용]", "[시범용]") if t else t, a) for k, t, a in current]
-    print("PASS member v2 selection, cancellation, exact phrase, ambiguity, title approval and v3/v4 reopen", flush=True)
+    sentence = "교육 장소는 미정이며, 일정은 추후 안내."
+    before = snapshot()
+    select(sentence, "수정")
+    updated = sentence.replace("미정", "제1교육장")
+    request("미정만 제1교육장으로 바꿔 줘. 나머지 글자와 기호는 그대로 둬.", updated)
+    expect(page.locator(".edit-compare.after p")).to_have_text(updated)
+    btn(page, "문서에 반영").click()
+    expect(status.locator(".save-summary")).to_have_text("저장되지 않은 변경사항")
+    save_doc(page)
+    expect(status).to_contain_text("v5 저장됨")
+    reopen(5)
+    assert updated in "".join(glyphs.all_text_contents())
+    assert snapshot() == [(k, t.replace(sentence, updated) if t else t, a) for k, t, a in before]
+    print("PASS layouts, both selection actions, cancellation, ambiguity, precise edit and v3/v4/v5 reopen", flush=True)
 
 
 def check_original(page, model, directory):
@@ -643,7 +680,7 @@ def check_original(page, model, directory):
     frame.locator("#pages svg text").filter(has_text="40명").first.click(force=True)
     page.keyboard.press("Home")
     page.keyboard.press("Shift+End")
-    btn(page,"선택한 글로 대화").click()
+    btn(page,"AI로 수정").click()
     expect(page.locator(".doc-selection")).to_contain_text("40명")
     btn(page.locator(".doc-selection"),"수정").click()
     request("정원만 48명으로 수정해줘","모집 정원은 48명입니다.")
@@ -1496,7 +1533,7 @@ def run(root, browser):
         sentence.click(force=True)
         p.keyboard.press("Home")
         p.keyboard.press("Shift+End")
-        btn(p, "선택한 글로 대화").click()
+        btn(p, "AI로 수정").click()
         expect(p.locator(".doc-selection p")).to_contain_text("토요일")
         combo.select_option("solar")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)

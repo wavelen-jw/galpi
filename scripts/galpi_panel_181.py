@@ -282,7 +282,7 @@ def personal_save(p, out, site):
     expect(p.locator("#chat-workspace")).to_be_visible()
     title(p, f)
     p.keyboard.press("Shift+End")
-    btn(p, "선택한 글로 대화").click()
+    btn(p, "AI로 수정").click()
     expect(p.locator(".doc-selection p")).to_contain_text("Galpi First Document Draft")
     site.recorders[0].replies.append("Edited Document")
     p.get_by_label("메시지", exact=True).fill("이 문장만 줄여줘")

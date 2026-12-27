@@ -795,10 +795,10 @@ export function useDocuments(o: Options) {
     o.issue("");
     o.focus();
   }
-  function capture(ordinal?: number,memo?:MemoChoice) {
+  function capture(ordinal?: number,memo?:MemoChoice,mode?:Pin["mode"]) {
     if (!e) return;
     void work(async () => {
-      const selection=await (ordinal===undefined?e.capture(undefined,memo,requestedMode.current):e.captureEntry(ordinal));
+      const selection=await (ordinal===undefined?e.capture(undefined,memo,mode??requestedMode.current):e.captureEntry(ordinal));
       if(memo)o.suggestMemo(!!memo.batch);
       if(ordinal!==undefined&&requestedMode.current) selection.mode=requestedMode.current;
       requestedMode.current=undefined;
@@ -1058,7 +1058,7 @@ export function useDocuments(o: Options) {
         })).filter(p=>refs.has(p.ref));
         e.reference={turn:turn.id,binding:doc.binding,positions};
         if (!proposal && [doc.body,doc.cell].some(lane=>lane.entries.some(row=>row.text===null)))
-          e.message="자동으로 읽을 수 없는 문단이 있습니다. 문서에 반영하려면 바꿀 부분만 선택하고 ‘선택한 글로 대화 → 수정’을 누르세요.";
+          e.message="자동으로 읽을 수 없는 문단이 있습니다. 문서에 반영하려면 바꿀 부분만 선택하고 ‘AI로 수정’을 누르세요.";
         redraw();
       }
       if (proposal?.turn===turn.id && e && s.editor===e && !e.closed) {
@@ -1636,6 +1636,10 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
     : stored ? destination+" · v"+stored.version+" 저장됨"+(d.current?.final?" · 확정본":"") : "";
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
+  const saveSummary = e.name && !e.working && (!selected || !e.selection?.hint) &&
+    (!notice || e.noticeInDetails) && !state?.source?.conversionRequired
+    ? e.unsaved && !e.unchanged ? "저장되지 않은 변경사항" : e.source ? "저장 완료" : "새 문서"
+    : undefined;
   const warning=e.saving?"":e.invalid||e.saveError;
   return (
     <>
@@ -1662,17 +1666,18 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           {active&&supportsMemos(e.caps)&&!state?.readonly&&!e.review&&!e.pin&&
             (e.batch?<BatchDialog batch={e.batch} disabled={locked||!!e.operation||!!e.pendingSave} check={i=>void d.work(()=>e.reviewMemo(i))}
               finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
-          {selected && (
-            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title={e.selection?.hint||"수정하려면 한 문단이나 한 셀에서 서식이 같은 글을 선택하세요."} disabled={locked||e.selection?.disabled}
-              onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>
-              <Icon name="quote" size={15} />선택한 글로 대화
-            </button>
-          )}
+          {selected && (["edit","ask"] as const).map(mode=>
+            <button key={mode} className="use-selection direct-selection" title={e.selection?.hint}
+              disabled={locked||e.selection?.disabled||e.selection?.status?.[mode==="edit"?"canEdit":"canAsk"]===false}
+              onPointerDown={ev=>ev.preventDefault()} onClick={()=>d.capture(undefined,undefined,mode)}>
+              {mode==="edit"?"AI로 수정":"질문하기"}
+            </button>)}
           {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
-          <EditorStatus alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.needsSave||e.operation||e.pendingSave)}>
+          <EditorStatus summary={saveSummary}
+            alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.needsSave||e.operation||e.pendingSave)}>
             {newer&&<strong className="new-edition">새 저장본 v{latest.version} · </strong>}
-            {e.saving?e.saving:warning ? <>{warning} {e.invalid&&e.trace && <small>작업번호 {e.trace}</small>}</> : <>
+            {e.saving?<span title={e.saving}>저장 중</span>:warning ? <>{warning} {e.invalid&&e.trace && <small>작업번호 {e.trace}</small>}</> : <>
               {selected&&e.selection?.hint&&<small>{e.selection.hint} </small>}
               {versionLabel && <span className="stored-version" data-short={e.unchanged?"변경 없음":e.unsaved?"미저장":"v"+stored?.version}>
                 {versionLabel}{(e.draftLabel||(!newer && notice))?" · ":""}</span>}
