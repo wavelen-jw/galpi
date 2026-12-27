@@ -6,7 +6,7 @@ import {useLibraryPages} from "./libraryPages";
 import {workspaceTitle} from "./workspace";
 import type {Board,Props} from "./Collections";
 import {MailPicker,Recipients,agency,attachmentName,failure,mappings,staleSelection,type Sent} from "./CollectionMail";
-import {MailStart,type Mailbox,type Provider} from "./WorksMail";
+import {MailStart,WorksButton,type Mailbox,type Provider} from "./WorksMail";
 import "./CollectionCreate.css";
 
 export function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
@@ -39,7 +39,7 @@ function nextFriday(){
   return today.toISOString().slice(0,10);
 }
 
-export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer}:Props & {
+export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer,start}:Props & {
   mailbox:Mailbox;initialProvider?:Provider;
   home:()=>void;done:(result:Board,openAi:boolean)=>void;busy:boolean;lock:(pending:boolean)=>void;
 }){
@@ -96,7 +96,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   }
   const names=[...unique];
   const expected=plan?.count??(requested.length?new Set(requested).size:undefined);
-  const withoutMail=plan?.mail&&!mail;
+  const withoutMail=(plan?.mail||start==="mail")&&!mail;
   const startMailbox=withoutMail?{...mailbox,connect:()=>{
     resume(mailbox.works?.generation);return mailbox.connect();
   }}:mailbox;
@@ -156,6 +156,17 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     <textarea required={!recipients.length} aria-label="대상 기관" value={text} onChange={e=>write(e.target.value)}
       rows={mail?2:4} placeholder="기관명을 한 줄에 하나씩 붙여 넣으세요."/>
   </label>;
+  if(start==="mail"&&!mail&&!connected&&!mailbox.imap&&mailbox.works?.available){
+    return <div className="panel-body collection-first-mail">
+      <Back home={home} disabled={busy}/>
+      <Icon name="mail" size={32}/>
+      <h2>보낸 요청 메일로 시작하세요</h2>
+      <p>네이버웍스에 연결하고 보낸 메일을 고르면<br/>한글 서식과 대상 기관, 기한을 불러옵니다.</p>
+      <WorksButton mailbox={startMailbox} busy={busy}/>
+      {mailbox.error&&<div role="alert">{mailbox.error}</div>}
+      <small>메일은 읽기 전용으로 연결합니다. 취합을 시작하면 기존 회신부터 확인합니다.</small>
+    </div>;
+  }
   const unnamed=recipients.filter(r=>r.name===r.email).length;
   return <>
     <form className={"collection-create collection-setup"+(plan?" from-chat":"")} onSubmit={e=>{e.preventDefault();void submit();}}>
@@ -166,7 +177,8 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
         </div>
         <fieldset disabled={busy} onChange={()=>{requestId.current="";}}>
           {withoutMail&&<div className="collection-plan-note" role="status">
-            {mailbox.enabled?"보낸 요청 메일을 고르면 받는 사람을 채우고, 취합을 시작할 때 기존 회신도 확인합니다.":
+            {mailbox.enabled&&!connected&&!mailbox.imap?"네이버웍스에 연결한 뒤 보낸 요청 메일을 고르면 서식과 대상 기관을 채웁니다.":
+              mailbox.enabled?"보낸 요청 메일을 고르면 받는 사람을 채우고, 취합을 시작할 때 기존 회신도 확인합니다.":
               mailbox.error?<>{mailbox.error} <button type="button" className="collection-more" onClick={mailbox.refresh}>다시 확인</button></>:
               "현재 메일을 연결할 수 없습니다. 작성 링크로 먼저 취합할 수 있습니다."}
           </div>}

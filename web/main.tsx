@@ -254,7 +254,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState(false);
-  const [collections,showCollections]=useState<boolean|CollectionEntry>(false);
+  const [collections,showCollections]=useState<boolean|CollectionEntry|"hwpx"|"mail">(false);
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
@@ -2146,6 +2146,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
                 work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" :
                 work.visible && work.editor && !work.editor.source && !work.editor.sourceTurn ? "문서 작성을 요청하거나 편집할 내용을 선택하세요" :
+                empty && directory && attachedForms.length && !work.visible ? "예) 이 서식으로 금요일까지 기관별 자료를 취합해 줘" :
                 empty ? "무엇을 물어보고 싶으세요?" : "이어서 질문하세요"}
               maxLength={demo.enabled ? 8000 : undefined}
               onKeyDown={e => {
@@ -2218,7 +2219,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             </div>
           </div>
           {(empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !adding && !web && !work.visible && !work.attached &&
-            <QuickStart collections={openCollections} key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
+            <QuickStart launch={directory?{client:directory,start:mode=>{setMobileOpen(false);showSettings(null);showCollections(mode);}}:undefined}
+              collections={openCollections} key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
               draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
               upload={()=>filePicker.current?.click()} open={work.enabled?()=>work.choose("open"):undefined}
               join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
@@ -2281,7 +2283,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </div>
     </Modal>}
     {collections && directory && <Collections key={demo.workspace} client={directory} close={()=>showCollections(false)}
-      composer={collections===true?{text:input,files:attachedForms}:collections}
+      start={typeof collections==="string"?collections:undefined}
+      composer={typeof collections==="object"?collections:{text:input,files:attachedForms}}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
