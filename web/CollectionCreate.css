@@ -5,6 +5,10 @@
 .collection-setup .collection-request {gap:3px 8px;margin-bottom:12px;padding:8px 12px 11px}
 .collection-setup .collection-source :is(select,small) {width:100%;margin:0}
 .collection-setup .collection-source b {overflow-wrap:anywhere}
+.collection-plan-note,.collection-plan-count {color:var(--strong);font-size:13px;word-break:keep-all}
+.collection-plan-note {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 6px;padding:8px 12px;margin-bottom:12px;border-radius:10px;background:var(--tint)}
+.collection-plan-note .collection-more {color:inherit;padding:2px 0;text-decoration:underline;text-underline-offset:3px}
+.collection-setup .collection-plan-count {font-weight:600}
 .collection-draft {margin-top:12px;color:var(--sub);font-size:13px}
 .collection-draft p {padding:10px;margin:8px 0 0;max-height:20dvh;overflow:auto;background:var(--well);border-radius:10px;color:var(--body);white-space:pre-wrap;overflow-wrap:anywhere}
 .collection-setup .collection-fields {grid-template-columns:minmax(0,1fr) minmax(195px,36%);margin:14px 0}
@@ -53,4 +57,24 @@
 }
 @media(max-height:420px){
   .collection-create.collection-setup {display:block;overflow:auto}
+}
+
+/* Leave the selected report mode in view on a laptop after picking a letter. */
+@media(min-width:650px) {
+  .collection-setup.from-chat .collection-source {display:grid;grid-template-columns:minmax(0,1fr) auto auto}
+  .collection-setup.from-chat .collection-source :is(select,b) {min-width:0}
+  .collection-setup.from-chat .collection-source small {grid-column:1/-1;order:1}
+  .collection-setup.from-chat .collection-source button {font-size:13px;padding:6px 9px}
+  .collection-setup.from-chat .collection-source:not(:has(:is(select,b))) {display:flex}
+}
+@media(min-width:650px) and (max-height:850px) {
+  .panel.collection:has(.from-chat),.collection:has(.from-chat)>.panel-inner {max-height:96dvh}
+  .collection-setup.from-chat>.panel-body {padding-block:4px}
+  .collection-setup.from-chat .collection-tools {margin-bottom:4px}
+  .collection-setup.from-chat .collection-fields {margin:8px 0}
+  .collection-setup.from-chat .collection-request {padding:5px 10px;margin-bottom:7px}
+  .collection-setup.from-chat .collection-mode {margin-top:9px}
+  .collection-setup.from-chat .collection-mode label {padding:7px 9px}
+  .collection-setup.from-chat .collection-source {padding-top:4px}
+  .collection-setup.from-chat .collection-plan-note {padding:4px 8px;margin-bottom:7px}
 }

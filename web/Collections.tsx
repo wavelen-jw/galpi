@@ -3,6 +3,7 @@ import {Icon,Modal} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
 import {Back,Create} from "./CollectionCreate";
+import type {CollectionEntry} from "./CollectionCard";
 import type {Doc} from "./chatTypes";
 import type {Space} from "./workspace";
 import {DiffSummary,type Difference} from "./Versions";
@@ -22,7 +23,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-export type Props={client:TeamClient;composer?:{text:string;files:Doc[]};close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={client:TeamClient;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -40,28 +41,43 @@ export function Collections(props:Props){
   const [jobs,list]=useState<Job[]>();
   const mailbox=useMailbox(props.client);
   const [screen,open]=useState<{board:Board;entry:Entry}>();
+  const entry=props.composer?.plan?props.composer:undefined;
+  const [chatStep,enter]=useState<"opening"|"form"|null>(entry?"opening":null);
   const [creating,create]=useState<Start>();
   const [error,fail]=useState("");
   const [loading,lock]=useState(false);
   const [retry,reload]=useState(0);
-  const home=()=>{list(undefined);open(undefined);create(undefined);fail("");};
+  const fromChat=chatStep==="opening";
+  const home=()=>{enter(null);list(undefined);open(undefined);create(undefined);fail("");};
   useEffect(()=>{
+    if(fromChat&&entry&&!entry.job){
+      if(entry.plan.mail&&!mailbox.works&&!mailbox.error)return;
+      const provider=mailbox.works?.connected&&!mailbox.works.reauth?"works":mailbox.imap?"imap":undefined;
+      create(entry.plan.mail&&provider?provider:"hwpx");
+      enter("form");
+      return;
+    }
     if(creating||screen)return;
     let active=true,fetching=false;
     async function refresh(){
       if(fetching||document.hidden)return;
       fetching=true;
       try{
+        if(fromChat&&entry?.job){
+          const board=await request(props.client,"/collections/"+entry.job);
+          if(active){open({board,entry:entry.report?"report":"board"});enter(null);}
+          return;
+        }
         const items=await request(props.client,"/collections");
         if(active){list(items);fail("");}
-      }catch(e){if(active)fail(message(e));}
+      }catch(e){if(active){fail(message(e));enter(null);}}
       finally{fetching=false;}
     }
     void refresh();
     const timer=window.setInterval(refresh,5000);
     document.addEventListener("visibilitychange",refresh);
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
-  },[props.client,creating,screen,retry]);
+  },[props.client,creating,screen,retry,fromChat,entry,mailbox.works,mailbox.imap,mailbox.error]);
 
   async function visit(id:string,entry:Entry){
     resume(undefined);lock(true);fail("");
@@ -71,7 +87,7 @@ export function Collections(props:Props){
   }
   const works=mailbox.works?.connected&&!mailbox.works.reauth;
   const [connecting,resume]=useState<string>();
-  const attached=props.composer?.files??[];
+  const attached=entry&&chatStep!=="form"?[]:props.composer?.files??[];
   // Resume only the explicit start action, after this login's grant changes on the server.
   useEffect(()=>{
     if(connecting===undefined)return;
@@ -88,8 +104,8 @@ export function Collections(props:Props){
     }
   }
   return <Modal title="자료 취합" variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
-    {screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
-      creating?<Create {...props} initialProvider={creating==="hwpx"?undefined:creating} mailbox={mailbox}
+    {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
+      creating?<Create {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} initialProvider={creating==="hwpx"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       <div className="panel-body collection-jobs">
         <div className="collection-starts">

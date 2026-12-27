@@ -45,17 +45,24 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
 }){
   const picker=useRef<HTMLInputElement>(null);
   const [selecting,select]=useState(false);
+  const plan=composer?.plan;
   const files=composer?.files??[];
-  const defaultForm=files.length===1?"chat:"+files[0].id:"";
+  const defaultForm=files.length===1&&(!plan||plan.files.length===1)?"chat:"+files[0].id:"";
   const [manual,pick]=useState<File|Doc>();
-  const [choice,chooseSource]=useState(initialProvider?"":defaultForm);
-  const [provider,browse]=useState<Provider|null>();
-  const mailPicker=provider===undefined?initialProvider:provider;
+  const [choice,chooseSource]=useState(initialProvider&&!plan?"":defaultForm);
+  const [provider,setProvider]=useState<Provider|null>();
+  const [connecting,resume]=useState<string>();
+  // Reopen the sent list only after the server confirms the grant initiated here.
+  const connected=mailbox.works?.connected&&!mailbox.works.reauth;
+  const mailPicker=connecting!==undefined&&connected&&!mailbox.busy&&!mailbox.error&&mailbox.works?.generation!==connecting?
+    "works":provider===undefined?initialProvider:provider;
+  function browse(next:Provider|null){resume(undefined);setProvider(next);}
   const [mail,setMail]=useState<Sent>();
-  const [editedTitle,rename]=useState<string>();
-  const [editedDeadline,due]=useState<string>();
-  const [openAi,configure]=useState(false);
-  const [text,write]=useState("");
+  const [editedRecipients,revise]=useState<Sent["recipients"]>();
+  const [editedTitle,rename]=useState(plan?.title||undefined);
+  const [editedDeadline,due]=useState(plan?.deadline||undefined);
+  const [openAi,configure]=useState(!!plan?.report);
+  const [editedNames,write]=useState<string>();
   const [error,fail]=useState("");
   const requestId=useRef("");
   // Resolve the exact selected edition against the active account. A missing
@@ -72,7 +79,15 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const title=editedTitle??(mail?.title||(selected??source)?.name.replace(/\.hwpx$/i,"")||"");
   const deadline=editedDeadline??mail?.deadline??"";
   const friday=nextFriday();
-  const recipients=mappings(mail?.recipients??[]);
+  const excluded=new Set(plan?.excluded?.map(agency));
+  const matched=mail?.recipients.filter(r=>excluded.has(agency(r.name)))??[];
+  const listed=editedRecipients??mail?.recipients.map(r=>excluded.has(agency(r.name))?{...r,name:""}:r)??[];
+  const recipients=mappings(listed);
+  // Match against the original recipients so renaming a recipient doesn't
+  // put their old name back into the additional agencies field.
+  const inMail=new Set(mail?.recipients.map(r=>agency(r.name)));
+  const requested=plan?.names.map(agency)??[];
+  const text=editedNames??requested.filter(n=>!inMail.has(n)).join("\n");
   const lines=[...recipients.map(r=>r.name),...text.split(/\r?\n/).map(agency).filter(Boolean)];
   const unique=new Set<string>(),duplicates=new Set<string>();
   for(const name of lines){
@@ -80,18 +95,27 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     unique.add(name);
   }
   const names=[...unique];
+  const expected=plan?.count??(requested.length?new Set(requested).size:undefined);
+  const withoutMail=plan?.mail&&!mail;
+  const startMailbox=withoutMail?{...mailbox,connect:()=>{
+    resume(mailbox.works?.generation);return mailbox.connect();
+  }}:mailbox;
   const stale=staleSelection(mailbox,mail);
   const missing=[!source&&!selected&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
   const ready=!stale&&!missing.length;
   function loadMail(item?:Sent){
-    requestId.current="";browse(null);fail("");setMail(item);
+    requestId.current="";browse(null);fail("");setMail(item);revise(undefined);
     if(!editedTitle?.trim())rename(undefined);
     if(!editedDeadline)due(undefined);
-    // Only an explicit local/library choice survives switching requests.
-    // A chat attachment is not a substitute for a missing or expired mail form.
+    // Keep a plan's exact chat edition, but never substitute it for an
+    // unavailable email form. Manual starts keep the sent attachment default.
     if(choice==="manual")return;
     if(!item){chooseSource(defaultForm);return;}
     const available=item.files.filter(f=>!f.expired);
+    if(plan&&choice.startsWith("chat:")&&available.length){
+      if(available.length>1||mail&&mail.id!==item.id)chooseSource("");
+      return;
+    }
     chooseSource(available.length===1?"mail:"+available[0].id:"");
   }
   function choose(file:File|Doc){
@@ -112,7 +136,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     if(Array.from(title.trim()).length>200){fail("취합명을 200자 이내로 입력해 주세요.");return;}
     lock(true);fail("");
     const form=new FormData();
-    form.set("requestId",requestId.current ||= crypto.randomUUID());
+    form.set("requestId",plan?.requestId||(requestId.current ||= crypto.randomUUID()));
     form.set("title",title.trim());
     form.set("deadline",deadline);
     form.set("names",JSON.stringify(names));
@@ -134,13 +158,18 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   </label>;
   const unnamed=recipients.filter(r=>r.name===r.email).length;
   return <>
-    <form className="collection-create collection-setup" onSubmit={e=>{e.preventDefault();void submit();}}>
+    <form className={"collection-create collection-setup"+(plan?" from-chat":"")} onSubmit={e=>{e.preventDefault();void submit();}}>
       <div className="panel-body">
         <div className="collection-tools">
           <Back home={home} disabled={busy}/>
-          <MailStart mailbox={mailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
+          <MailStart mailbox={startMailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
         </div>
         <fieldset disabled={busy} onChange={()=>{requestId.current="";}}>
+          {withoutMail&&<div className="collection-plan-note" role="status">
+            {mailbox.enabled?"보낸 요청 메일을 고르면 받는 사람을 채우고, 취합을 시작할 때 기존 회신도 확인합니다.":
+              mailbox.error?<>{mailbox.error} <button type="button" className="collection-more" onClick={mailbox.refresh}>다시 확인</button></>:
+              "현재 메일을 연결할 수 없습니다. 작성 링크로 먼저 취합할 수 있습니다."}
+          </div>}
           {mail&&<div className="collection-request">
             <strong>{mail.title||"제목 없는 요청 메일"}</strong>
             <button className="collection-more" type="button" onClick={()=>loadMail()}>선택 해제</button>
@@ -160,6 +189,8 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
               options.length===1?<b><Icon name="file"/>{options[0].label}</b>:null}
             {mail&&!mail.files.length&&!source&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
             {mail?.files.some(f=>f.expired)&&<small>만료된 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
+            {plan&&choice.startsWith("chat:")&&mail?.files.some(f=>!f.expired)&&
+              <small>대화에 첨부한 서식을 선택했습니다. 메일 첨부 서식으로 바꿀 수 있습니다.</small>}
             <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
             <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
           </div>
@@ -172,11 +203,22 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
               </button>}
             </div>
           </div>
+          {plan?.deadline&&mail?.deadline&&plan.deadline!==mail.deadline&&deadline===plan.deadline&&
+            <div className="collection-plan-note">대화와 메일의 기한이 달라 대화의 날짜를 적용했습니다.
+              <button type="button" className="collection-more" onClick={()=>due(mail.deadline)}>메일 기한 {mail.deadline} 적용</button>
+            </div>}
+          {matched.length>0&&!editedRecipients&&<small className="collection-plan-count" role="status">
+            대화에서 제외한 {Array.from(new Set(matched.map(r=>r.name))).join(", ")}의 기관명은 비워 뒀습니다. 대상 기관을 펼쳐 바꿀 수 있습니다.
+          </small>}
           {mail?.recipients.length?<details className="collection-roster" key={mail.id}>
             <summary>대상 기관 {count} · 확인 및 추가{merged}</summary>
-            <Recipients items={mail.recipients} duplicates={duplicates} change={recipients=>setMail({...mail,recipients})}/>
+            <Recipients items={listed} duplicates={duplicates} change={revise}/>
             {extra}
           </details>:<>{extra}{merged||<small>빈 줄과 중복된 기관명은 제외합니다.</small>}</>}
+          {expected!==undefined&&expected!==names.length&&<small className="collection-plan-count" role="status">
+            대화에서 요청한 대상은 {expected}곳, 현재 명단은 {names.length}곳입니다. {mail?.recipients.length?"대상 기관을 펼쳐 명단을 확인하세요.":
+              withoutMail&&mailbox.enabled?"요청 메일을 고르거나 명단을 입력하세요.":"명단을 확인해 주세요."}
+          </small>}
           {unnamed>0&&<small>받는 사람 {unnamed}명의 메일 주소가 기관명으로 표시됩니다. 대상 기관을 펼쳐 수정할 수 있습니다.</small>}
         </fieldset>
         <fieldset className="collection-mode" disabled={busy}>
@@ -190,9 +232,9 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
           {openAi&&<small role="status">취합 시작 후 ‘AI로 보낼 자료 확인’에서 모델과 전송 범위에 동의하면 작성을 시작합니다. 보고 지침은 선택 사항입니다.</small>}
         </fieldset>
         {composer?.text.trim()&&<details className="collection-draft">
-          <summary>입력한 요청 확인</summary>
+          <summary>{plan?"대화에서 요청한 내용":"입력한 요청 확인"}</summary>
           <p>{composer.text}</p>
-          <small>대화 입력창에 그대로 남습니다. 보고 지침으로 자동 전송되지 않습니다.</small>
+          <small>{!plan&&"대화 입력창에 그대로 남습니다. "}보고 지침으로 자동 전송되지 않습니다.</small>
         </details>}
       </div>
       <div className="collection-start">
@@ -200,11 +242,11 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
           <small>원본은 보존합니다. 작성 링크는 해당 기관에만 직접 보내세요.</small>
           {error?<div role="alert">{error}</div>:missing.length>0&&<small>시작에 필요한 항목 · {missing.join(", ")}</small>}
         </div>
-        <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":"취합 시작"}</button>
+        <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":withoutMail?"메일 없이 시작":"취합 시작"}</button>
       </div>
     </form>
     {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox}
-      choose={loadMail} close={()=>provider===undefined?home():browse(null)}/>}
+      choose={loadMail} close={()=>provider===undefined&&!plan?home():browse(null)}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
   </>;
 }

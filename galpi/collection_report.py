@@ -98,7 +98,7 @@ def summaries(db, user):
         targets[row["collection"]].append(row)
     result = []
     for row in db.execute(
-        """SELECT c.id,c.title,c.deadline,r.state,r.version AS expected_version,
+        """SELECT c.id,c.title,c.deadline,c.request_id,r.state,r.version AS expected_version,
                   r.generation AS expected_generation,r.requested AS expected_time,
                   m.job IS NOT NULL AND m.success IS NULL AS mail_pending,
                   json_extract(p.lines,'$[0].headline') AS headline,
@@ -117,6 +117,8 @@ def summaries(db, user):
         summary = dict(id=row["id"], title=row["title"], deadline=row["deadline"],
                        total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
                        reportStatus=status, reportCount=len(items), mailPending=bool(row["mail_pending"]))
+        if row["request_id"].startswith("chat-"):
+            summary["requestId"] = row["request_id"]
         if status == "ready" and row["headline"]:
             summary["headline"] = row["headline"]
         result.append(summary)

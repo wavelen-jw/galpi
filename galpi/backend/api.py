@@ -636,6 +636,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if models is None:
                     raise HTTPException(403, "model_unavailable")
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
+                # Only the member chat with an installed collection service can offer the local form.
+                turn_store.collection_enabled = bool(
+                    common and automatic and not (studio or plugin or p.target or writing_spec)
+                    and (not p.onedit or p.onedit.get("mode") == "file")
+                    and getattr(getattr(app.state, "team_link", None), "panel", None)
+                )
                 if studio:
                     turn_store.auto_memory = False
                     turn_store.studio = True
