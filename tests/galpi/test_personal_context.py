@@ -146,7 +146,7 @@ def test_writing_menu_space_only_released_for_one_complete_issued_result(store, 
     assert lookup.scoped == scoped
     method = dict(method="policy-report")
     if scoped:
-        method["scope"] = "revision"
+        lookup.local_edit = True
     call = dict(name="writing_method")
     value = dict(type="function_call_output", call_id="issued", output=dump(lookup.read(method)))
     overhead = run.overhead

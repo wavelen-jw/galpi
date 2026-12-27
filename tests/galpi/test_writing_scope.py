@@ -1,4 +1,6 @@
 """Writing guidance is local to a request and never changes the original user message."""
+import json
+
 import pytest
 
 from tests.core.test_app import Recorder, send
@@ -98,7 +100,7 @@ def test_revision_carries_native_items_but_does_not_brand_next_turn(luna):
             yield kind, value
 
     luna.model.stream = record
-    luna.model.replies = [action("writing_method", "w", method="press-release", scope="revision"), "수정 문장"]
+    luna.model.replies = [action("writing_method", "w", method="press-release"), "수정 문장"]
     tid = send(luna, luna.chat, "날짜만 고쳐 줘", writing_mode="auto")
     first, follow = luna.model.inputs
     assert follow[:len(first)] == first
@@ -106,30 +108,35 @@ def test_revision_carries_native_items_but_does_not_brand_next_turn(luna):
     assert result(luna.model, "w")["guidance"] == REVISION
     assert last(luna)["receipts"][-1]["writingSkill"]["delivery"] == "revision"
     assert last(luna)["question"] == "날짜만 고쳐 줘"
-    assert "scope" in menus[0]["parameters"]["required"]
+    assert menus[0]["parameters"]["required"] == ["method"]
+    assert "scope" not in result(luna.model, "w")
     send(luna, luna.chat, "이 문구의 뜻은?", writing_mode="auto", target=tid)
     assert "지정한 원문의 작성 이력" not in menus[-1]["description"]
     assert REVISION not in str(luna.model.inputs[-1])
     assert "writingSkill" not in last(luna)["receipts"][-1]
 
 
-def test_multiple_documents_with_one_method_do_not_set_a_single_style(luna):
-    luna.model.replies = [action("writing_method", "r", method="policy-report", scope="multiple"), "두 문안"]
-    send(luna, luna.chat, "두 문안을 별도로 작성해 줘", writing_mode="auto")
-    receipts = last(luna)["receipts"]
-    assert len(luna.model.inputs) == 2
-    assert not any(r.get("operation") == "policy_format" for r in receipts)
-    method = receipts[-1]["writingSkill"]
-    assert method["delivery"] == "multiple" and method["singlePass"]
+def test_multiple_documents_share_one_method_and_preserve_the_requested_outputs(luna):
+    question = "동항과 서항의 실적 보고서 두 편을 항구별로 따로 작성해 줘."
+    draft = "동항 운항 14회. 서항 운항 9회."
+    final = "## 동항 실적\n\n○ 운항 14회\n\n## 서항 실적\n\n○ 운항 9회"
+    luna.model.replies = [action("writing_method", "r", method="policy-report"), draft, final]
+    send(luna, luna.chat, question, writing_mode="auto")
+    selection, author, editor = luna.model.inputs
+    assert all(question in str(items) for items in (selection, author, editor))
+    assert "scope" not in json.loads(author[-1]["output"])
+    assert writing.REPORT_SHAPE not in str(author)
+    assert draft in str(editor) and writing.REPORT_SHAPE in editor[-1]["content"]
+    assert last(luna)["answer"] == final and last(luna)["initialDraft"] == draft
 
 
 def test_full_document_can_switch_method(luna):
-    luna.model.replies = [action("writing_method", "r", method="policy-report", scope="document"), "보고서 초안", "기획보고서"]
+    luna.model.replies = [action("writing_method", "r", method="policy-report"), "보고서 초안", "기획보고서"]
     tid = send(luna, luna.chat, "보고서 작성", writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
     assert writing.REPORT_SHAPE not in str(luna.model.inputs[-2])
     assert writing.REPORT_SHAPE in luna.model.inputs[-1][-1]["content"]
-    luna.model.replies = [action("writing_method", "p", method="press-release", scope="document"), "발표 초안", "보도자료"]
+    luna.model.replies = [action("writing_method", "p", method="press-release"), "발표 초안", "보도자료"]
     send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
     assert "보도자료" in str(luna.model.inputs[-1])
@@ -169,7 +176,7 @@ def test_luna_selection_has_purposes_only_and_keeps_local_edits(luna, current_on
     assert observed[0] == observed[1]
     menu = observed[0]
     fields = menu["parameters"]["properties"]
-    assert fields["scope"]["enum"] == ["document", "multiple"]
+    assert set(fields) == {"method"} and menu["parameters"]["required"] == ["method"]
     assert set(fields["method"]["enum"]) == set(PURPOSES) == set(writing.PROFILES)
     assert "policy-report 보고서 - 보고용 문서 작성·전면 재구성" in menu["description"]
     assert all(word not in menu["description"] for word in ("기획보고서", "현황 정리", "문제점 분석", "추진방안"))
@@ -182,15 +189,36 @@ def test_luna_selection_has_purposes_only_and_keeps_local_edits(luna, current_on
 
 def test_compact_menu_preserves_revision_fallback_and_other_model_contracts():
     from galpi.models import LUNA, SOLAR
-    assert Lookup.for_model(SOLAR).offer(None, {}, None) == Lookup(scoped=True).offer(None, {}, None)
+    solar = Lookup.for_model(SOLAR)
+    assert solar.offer(None, {}, None) == Lookup(scoped=True).offer(None, {}, None)
+    assert solar.read({"method": "policy-report", "scope": "multiple"})["scope"] == "multiple"
+    assert not solar.plans
     assert Lookup.for_model(None).offer(None, {}, None) == Lookup().offer(None, {}, None)
-    for scope in ("document", "revision"):
-        obj = Lookup.for_model(LUNA)
-        obj.offer(None, {}, None)
-        obj.local_edit = True
-        value = obj.read({"method": "policy-report", "scope": scope})
-        assert value["scope"] == "revision" and value["guidance"] == REVISION
-        assert not obj.plans
+    obj = Lookup.for_model(LUNA)
+    obj.offer(None, {}, None)
+    obj.local_edit = True
+    value = obj.read({"method": "policy-report"})
+    assert "scope" not in value and value["guidance"] == REVISION
+    duplicate = obj.read({"method": "policy-report"})
+    assert duplicate["already_provided"] and "scope" not in duplicate
+    assert not obj.plans
+
+
+@pytest.mark.parametrize("key", writing.PROFILES)
+def test_luna_selects_only_a_method_and_ignores_duplicate_requests(key):
+    from galpi.models import LUNA
+    obj = Lookup.for_model(LUNA)
+    menu = obj.offer(None, {}, None)
+    assert obj.read({"method": key, "scope": "multiple"}).get("error")
+    value = obj.read({"method": key})
+    assert "scope" not in value and value["guidance"] == obj.plans[key].content
+    assert obj.read({"method": key})["already_provided"]
+    obj.observe([dict(type="function_call_output", output=dump(value))])
+    assert obj.read({"method": key})["already_provided"]
+    remaining, = obj.remaining([menu])
+    assert remaining["parameters"]["required"] == ["method"]
+    assert set(remaining["parameters"]["properties"]) == {"method"}
+    assert key not in remaining["parameters"]["properties"]["method"]["enum"]
 
 
 def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
@@ -203,7 +231,7 @@ def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
     item = obj.methods["policy-report"]
     assert item["title"] == "보고서" and item["version"] == 20
     manual, proof = writing.builtin(item, "manual")
-    automatic = obj.read({"method": item["key"], "scope": "document"})
+    automatic = obj.read({"method": item["key"]})
     assert proof["sharedSha256"] == digest(item["shared"].encode()) == digest(SOURCE_RULES.encode())
     author = plan(item, manual)
     assert automatic["guidance"] == author.content

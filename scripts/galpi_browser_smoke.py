@@ -221,7 +221,7 @@ def check_press_release(p, luna):
     p.locator("#chat-sidebar .new-chat").click()
     combo.select_option("luna")
     press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
-    luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),
+    luna.replies=[action("writing_method","press-opening",method="press-release"),
                   "12월부터 누구나 참여할 수 있는 도서관 프로그램을 확대합니다.",press]
     count_before = p.locator(".doc-card").count()
     msg.fill("도서관 프로그램 확대 보도자료 작성")

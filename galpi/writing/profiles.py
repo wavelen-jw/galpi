@@ -39,10 +39,15 @@ REVISION = "이번 요청의 독자·범위·분량·형식을 우선한다. 지
 
 SHORTEN = "줄일 때는 대상·방법·조건을 남기고 중복 표현과 군더더기를 덜어 원문보다 짧게 쓴다."
 
-POLICY_FOLLOWUP = (
-    "이 보고서를 전면 보강·재구성할 때는 기존 결정과 새 방안의 구분을 유지하고 writing_method의 policy-report, document로 작성한다. "
-    "부분 수정은 전문 반환 시에도 지정한 곳만 바꾸고 나머지 문구와 서식을 그대로 둔다. 기존 내용을 보고서로 옮길 때 합의한 대상·분량을 유지한다. " + SHORTEN + " 현재 요청을 우선한다."
-)
+
+def policy_followup(*, method_only):
+    selection = "policy-report" if method_only else "policy-report, document"
+    return (
+        f"이 보고서를 전면 보강·재구성할 때는 기존 결정과 새 방안의 구분을 유지하고 writing_method의 {selection}로 작성한다. "
+        "부분 수정은 전문 반환 시에도 지정한 곳만 바꾸고 나머지 문구와 서식을 그대로 둔다. "
+        "기존 내용을 보고서로 옮길 때 합의한 대상·분량을 유지한다. " + SHORTEN + " 현재 요청을 우선한다."
+    )
+
 
 PRESS = (
     "보도시점이 있으면 온라인·지면 구분을 살려 제목 앞에 둔다. ## 제목 아래에 - 부제를 두고 빈 줄 뒤에 "

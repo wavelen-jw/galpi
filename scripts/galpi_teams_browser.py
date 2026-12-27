@@ -1600,10 +1600,12 @@ def run(kit, host, code, site, browser):
                 msg=b.get_by_label("메시지",exact=True)
                 for kind,question in (("notice","주민에게 배포할 안내문을 작성해 줘."),
                                       ("press","언론 배포용 보도자료를 작성해 줘.")):
+                    sample = OUT / "sample.md"
+                    answer = sample.read_text() if sample.exists() else "## 도서관 이용 안내\n\n정원은 40명이며 신청일은 미정입니다.\n\n문의: 문화과"
                     for recorder in site.recorders:
-                        recorder.replies=[action("writing_method",kind,method="press-release",scope="document"),
-                                          (OUT/"sample.md").read_text() if (OUT/"sample.md").exists() else
-                                          "## 도서관 이용 안내\n\n정원은 40명이며 신청일은 미정입니다.\n\n문의: 문화과"]
+                        args = {} if recorder.key == Luna.key else {"scope": "document"}
+                        recorder.replies = [action("writing_method", kind, method="press-release", **args),
+                                            "도서관 정원 40명, 신청일 미정", answer]
                     msg.fill(question)
                     msg.press("Enter")
                     card=b.locator(".doc-card").last

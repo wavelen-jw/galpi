@@ -25,7 +25,7 @@ def test_source_contrasts_reach_first_author_unchanged(luna, lookup, variants):
         source = doc(luna, "brief.txt", "운영팀 회신\n" + current)
         luna.model.replies = ["자료 초안", "회의 자료"] if lookup else ["회의 자료"]
         if lookup:
-            luna.model.replies.insert(0, action("writing_method", "guide", method="policy-report", scope="document"))
+            luna.model.replies.insert(0, action("writing_method", "guide", method="policy-report"))
         start = len(luna.model.inputs)
         send(luna, chat, question, files=[source], use_attached=True, current_only=True, writing_mode="auto")
         calls = luna.model.inputs[start:]

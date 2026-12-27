@@ -9,7 +9,7 @@ from galpi.backend.store import digest, dump
 from ..models import LUNA
 from . import builtin, catalog, PROFILES
 from . import stages
-from .profiles import EDIT_BASIS, EDIT_SCOPE, POLICY_FOLLOWUP, PURPOSES, REVISION, SHORTEN
+from .profiles import EDIT_BASIS, EDIT_SCOPE, PURPOSES, REVISION, SHORTEN, policy_followup
 
 
 # The former planning report used the same layout. Only read this pin from
@@ -82,7 +82,7 @@ class Lookup:
         previous, original = previous_method(store, row, source, self.methods) or (None, "")
         if previous == "policy-report":
             self.report_source = source
-            self.edit_guide = POLICY_FOLLOWUP
+            self.edit_guide = policy_followup(method_only=self.concise)
             first, _, body = original.strip().partition("\n")
             first = first.strip()
             if first.startswith("## "):
@@ -93,9 +93,6 @@ class Lookup:
             self.edit_guide = SHORTEN
 
         if self.concise:
-            # Keep revision handling in read() for existing calls and local-edit protection.
-            props["scope"] = {"type": "string", "enum": ["document", "multiple"],
-                              "description": "document는 문서 한 편, multiple은 여러 편."}
             description = (
                 "새 문서를 작성하거나 전면 재구성할 때 결과물에 맞는 작성법을 조회한다. "
                 "질문·검토·단순 요약·부분 수정이거나 맞는 작성법이 없으면 조회하지 않는다. "
@@ -136,8 +133,12 @@ class Lookup:
                     break
 
     def read(self, args):
+        # One Luna method can cover several pieces. Delivery controls the
+        # local author/format flow, not the number of requested documents.
         scope = None
-        if self.scoped and type(args) is dict and "scope" in args:
+        if self.concise:
+            scope = "revision" if self.local_edit else "document"
+        elif self.scoped and type(args) is dict and "scope" in args:
             args = dict(args)
             scope = args.pop("scope")
             if scope not in ("document", "revision", "multiple"):
@@ -152,7 +153,10 @@ class Lookup:
             if prior["key"] == key and prior.get("delivery") != "revision":
                 return {"writing_method": key, "already_provided": True, "not_a_source": True}
             if scope == "revision":
-                return {"scope": scope, "already_provided": True, "not_a_source": True}
+                duplicate = {"already_provided": True, "not_a_source": True}
+                if not self.concise:
+                    duplicate["scope"] = scope
+                return duplicate
         try:
             current = next(x for x in catalog() if x["key"] == key)
         except (HTTPException, StopIteration):
@@ -182,7 +186,7 @@ class Lookup:
             proof["deliveredSha256"] = digest(guide.encode())
         value = dict(writing_method=key, version=proof["version"], style=proof["style"],
                      not_a_source=True, guidance=guide)
-        if scope is not None:
+        if scope is not None and not self.concise:
             value["scope"] = scope
         self.returned[dump(value)] = proof
         return value

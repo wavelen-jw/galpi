@@ -12,9 +12,10 @@ from tests.galpi.test_onedit import api, isolated
 from tests.galpi.test_writing import compose, doc
 from tests.galpi.test_writing_lookup import last
 from tests.galpi.test_writing_scope import luna
-from galpi.writing.profiles import SHARED, REPORT_SHAPE, SOURCE_RULES
+from galpi.writing.profiles import SHARED, REPORT_SHAPE, SOURCE_RULES, policy_followup
 
 
+POLICY_FOLLOWUP = policy_followup(method_only=True)
 POLICY_CONTENT = "상위 목적과 독자가 판단할 쟁점"
 
 
@@ -55,7 +56,7 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
     options = {"onedit": selected()}
     if lookup:
         options = {"writing_mode": "auto"}
-        luna.model.replies.insert(0, action("writing_method", "report", method="policy-report", scope=mode))
+        luna.model.replies.insert(0, action("writing_method", "report", method="policy-report"))
     if mode == "target":
         options["target"] = original
     question = "보완한 내용으로 기획보고서를 써 줘." if whole else "심사 방식만 고쳐 줘."
@@ -126,11 +127,10 @@ def test_unscoped_one_pass_for_a_pinned_revision_and_other_skills(api):
     assert len(api.model.inputs)==5
 
 
-@pytest.mark.parametrize("scope", ["revision","multiple"])
-def test_partial_or_multiple_never_get_a_formatter(luna,scope):
-    luna.model.replies=[action("writing_method","call1",method="policy-report",scope=scope),"수정 결과"]
-    send(luna,luna.chat,"선택 범위 수정",writing_mode="auto")
-    assert len(luna.model.inputs)==2 and last(luna)["answer"]=="수정 결과"
+def test_partial_request_never_gets_a_formatter(luna):
+    luna.model.replies = [action("writing_method", "call1", method="policy-report"), "수정 결과"]
+    send(luna, luna.chat, "선택 범위만 수정", writing_mode="auto")
+    assert len(luna.model.inputs) == 2 and last(luna)["answer"] == "수정 결과"
     assert not last(luna)["receipts"][-1]["writingSkill"].get("formatSha256")
 
 
@@ -150,13 +150,12 @@ def test_interrupted_authoring_never_completes(api, mode):
 
 
 def test_report_convention_follows_only_the_source_turn(luna):
-    from galpi.writing.profiles import POLICY_FOLLOWUP
-
     luna.model.replies = ["초안", "## 원안\n\n○ 대면 접수", "## 보완안", "별개 답변", "지정 문단"]
     source = send(luna, luna.chat, "보고서 작성", onedit=selected())
     send(luna, luna.chat, "대책을 보강해 줘", writing_mode="auto")
     follow = luna.model.inputs[-1]
     assert POLICY_FOLLOWUP in str(follow[0])
+    assert "policy-report, document" not in str(follow[0])
     assert POLICY_FOLLOWUP not in str(follow[-1])
     assert follow[-1]["content"][-1]["text"] == "대책을 보강해 줘"
     assert POLICY_CONTENT not in str(follow)
@@ -169,7 +168,7 @@ def test_report_convention_follows_only_the_source_turn(luna):
 
 def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     from galpi.onedit.context import REPORT_STYLE
-    from galpi.writing.profiles import EDIT_BASIS, POLICY_FOLLOWUP, REPORT_SHAPE
+    from galpi.writing.profiles import EDIT_BASIS
 
     requests = []
     stream = luna.model.stream
@@ -184,7 +183,7 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     first = "## 운영 계획\n\n### 일정\n\n□ **개방**\n\n○ **(시작)** 10일"
     full = first + "\n\n  - **(안내)** 전주에 공지"
     luna.model.replies = ["첫 초안", first,
-                          action("writing_method", "f", method="policy-report", scope="document"),
+                          action("writing_method", "f", method="policy-report"),
                           "보강 초안", full,
                           full.replace("10일", "12일"), full.replace("10일", "15일"), "다른 질문의 답"]
     send(luna, luna.chat, "기획보고서 작성", onedit=selected())
@@ -195,7 +194,7 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
         _, tools = json.loads(packet)
         menu, = [tool for tool in tools if tool.get("name") == "writing_method"]
         assert EDIT_BASIS not in menu["description"]
-        assert menu["parameters"]["properties"]["scope"]["enum"] == ["document", "multiple"]
+        assert set(menu["parameters"]["properties"]) == {"method"}
         return menu
 
     original_menu = selection(requests[2])
@@ -242,7 +241,7 @@ def test_renamed_report_keeps_presentation_across_further_edits(luna):
 
 
 def test_old_report_gets_edit_guidance_without_creating_method_proof(luna):
-    from galpi.writing.profiles import POLICY_FOLLOWUP, SHORTEN
+    from galpi.writing.profiles import SHORTEN
 
     prior = "## 신청 안내\n\n### 접수\n\n○ 오전 중 방문 접수"
     luna.model.replies = [prior, prior.replace("오전 중", "오전"), "짧은 답", "다른 답"]
@@ -267,7 +266,7 @@ def test_private_draft_and_final_are_distinct(luna, key, automatic):
     luna.model.replies = [draft, final]
     options = {"onedit": selected(key)}
     if automatic:
-        luna.model.replies.insert(0, action("writing_method", "fmt", method=key, scope="document"))
+        luna.model.replies.insert(0, action("writing_method", "fmt", method=key))
         options = {"writing_mode": "auto"}
     observed = events(luna, question, files=[source], **options)
     turn = last(luna)
@@ -310,7 +309,7 @@ def test_partial_request_with_document_selection(luna, auto):
     options = {"onedit": selected()}
     luna.model.replies = [final]
     if auto:
-        luna.model.replies.insert(0, action("writing_method", "f", method="policy-report", scope="document"))
+        luna.model.replies.insert(0, action("writing_method", "f", method="policy-report"))
         options = {"writing_mode": "auto"}
     send(luna, luna.chat, "날짜만 12일로 바꾸고 전문을 돌려줘.", **options)
     assert len(luna.model.inputs) == 1 + auto
@@ -406,8 +405,8 @@ def test_external_stop_does_not_publish_buffered_text(luna, pass_number):
 
 def test_distinct_methods_together_retain_each_layout(luna):
     luna.model.replies = [
-        action("writing_method", "r", method="policy-report", scope="document"),
-        action("writing_method", "p", method="press-release", scope="document"),
+        action("writing_method", "r", method="policy-report"),
+        action("writing_method", "p", method="press-release"),
         "## 검토\n\n○ 판단\n\n## 발표\n\n- 요지",
     ]
     send(luna, luna.chat, "보고서와 보도자료 둘 다 작성", writing_mode="auto")
@@ -436,7 +435,7 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     luna.model.replies = ["운영 방식 검토 초안", "## 운영안\n\n○ **(결정)** 운영방식 결정"]
     if automatic:
         options = {"writing_mode": "auto"}
-        luna.model.replies.insert(0, action("writing_method", "r", method="policy-report", scope="document"))
+        luna.model.replies.insert(0, action("writing_method", "r", method="policy-report"))
     send(luna, luna.chat, question, **options)
     author, final = luna.model.inputs[-2:]
     assert "비용과 근거" in str(author)
@@ -473,7 +472,7 @@ def test_method_does_not_replace_provider_or_leak_to_next_turn(luna, monkeypatch
     monkeypatch.setattr(type(provider), "stream", record)
     question = "기획보고서를 써줘"
     options = {"writing_mode": "auto"}
-    lookup = action("writing_method", "get", method="policy-report", scope="document")
+    lookup = action("writing_method", "get", method="policy-report")
     if mode == "manual":
         provider.replies = ["원고", "## 결정\n\n○ **(일정)** 운영"]
         options = {"onedit": selected()}
@@ -483,7 +482,7 @@ def test_method_does_not_replace_provider_or_leak_to_next_turn(luna, monkeypatch
         expected = 3
     elif mode == "multiple":
         question = "기획보고서와 보도자료를 작성해줘"
-        provider.replies = [lookup, action("writing_method", "next", method="press-release", scope="document"),
+        provider.replies = [lookup, action("writing_method", "next", method="press-release"),
                             "두 문서"]
         expected = 3
     else:

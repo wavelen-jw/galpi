@@ -781,7 +781,7 @@ def test_auto_report_does_not_publish_text_in_notifications(browsers, site):
     login(phone, register(pc))
     model = site.models[0]
     model.replies = [
-        action("writing_method", "method1", method="policy-report", scope="document"),
+        action("writing_method", "method1", method="policy-report"),
         "가상 초안", "## 이용 계획\n\n□ **실행**\n\n○ 대안 시행",
     ]
     path = _thread(pc, LUNA)
