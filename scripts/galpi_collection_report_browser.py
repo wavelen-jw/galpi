@@ -3,6 +3,8 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import os
+from pathlib import Path
 import re
 import time
 from typing import Any
@@ -13,9 +15,10 @@ from playwright.sync_api import expect
 
 from galpi_collection_browser import _document, _editor, _rendered
 from galpi_collection_mail_browser import MANAGER, TITLE, _page, _worker
+from galpi_collection_report_probe import SyntheticReportModel
 from galpi_collection_review_browser import HEADER, LABEL, _REOPEN, _SEED, _cell, _native, _readback
 from galpi_panel_browser import btn
-from galpi_works_browser import A, AGENCIES, REQUEST, _member
+from galpi_works_browser import A, B, AGENCIES, REQUEST, _member
 
 # Read the bytes obtained via the browser in a new instance of the same verified
 # engine. Compare the legible page to the document XML, not only a UI page count.
@@ -27,9 +30,17 @@ const doc=HwpDocument.openExternalDocument(readFileSync(0),"hwpx");
 const pages=doc.pageCount();
 const svg=doc.renderPageSvg(0);
 const runs=JSON.parse(doc.getPageTextLayout(0)).runs;
-// A justified line can end with an invisible space. Its advance is rounded
-// separately from x. Measure the last printed character as well.
-const printedRight=r=>r.x+(/ $/.test(r.text) ? r.charX[Array.from(r.text.trimEnd()).length] : r.w);
+// x and w in the text layout are rounded independently. Get the end of
+// visible text directly from the same editor, without summing rounded terms.
+const printedRight=r=>{
+    const length=Array.from(r.text.trimEnd()).length;
+    if (!length) return r.x;
+    const cursor=i=>JSON.parse(doc.getCursorRect(r.secIdx,r.paraIdx,r.charStart+i));
+    const last=cursor(length-1),end=cursor(length);
+    if (last.pageIndex===0 && end.pageIndex===0 && last.y===end.y && end.x>=last.x)
+        return end.x;
+    return r.x+(length<r.charX.length ? r.charX[length] : r.w);
+};
 console.log(JSON.stringify({pages,svg,bottom:Math.max(...runs.map(r=>r.y+r.h)),
     printedRight:Math.max(...runs.map(printedRight)),
     left:Math.min(...runs.map(r=>r.x)),right:Math.max(...runs.map(r=>r.x+r.w)),top:Math.min(...runs.map(r=>r.y))}));
@@ -38,14 +49,26 @@ doc.free();
 
 
 def _samples(assets):
-    rows = [("request", "", "", False)]
-    rows.extend((str(i), name, f"교육 {20 + i}명", False) for i, (name, _) in enumerate(AGENCIES[:31]))
-    return _native(
+    rows = [("request", "", "", False), ("blank", A, "", False), ("guest-26", B, "교육 26명", False)]
+    rows.extend((str(i), name, f"교육 {20 + i}명", False) for i, (name, _) in enumerate(AGENCIES))
+    rows.extend((f"fix-{count}", A, f"교육 {count}명", False) for count in (25, 28))
+    docs = _native(
         assets,
         _SEED,
         json.dumps(dict(title=HEADER, label=LABEL, items=rows)).encode(),
         [key for key, *_ in rows],
     )
+    # Optional replay of the exact synthetic trial attachments. Never connect
+    # to an account, enumerate a mailbox, or use a live OAuth config here.
+    if trial := os.getenv("GALPI_SYNTHETIC_WORKS_FIXTURES"):
+        for key, name in (
+            ("request", "01-요청-교육실적.hwpx"),
+            ("0", "02-가람시-회신-20명.hwpx"),
+            ("fix-25", "03-가람시-정정-25명.hwpx"),
+            ("fix-28", "04-가람시-재정정-28명.hwpx"),
+        ):
+            docs[key] = (Path(trial) / name).read_bytes()
+    return docs
 
 
 def _compact(value):
@@ -91,7 +114,7 @@ def _inspect(assets, path, markers) -> dict[str, Any]:
 
 
 def _covered(assets, path, report, submissions):
-    """One page of report followed by the very same 31 tables and originals, in order."""
+    """One page of report followed by the very same tables and originals, in order."""
     raw = path.read_bytes()
     with ZipFile(path) as z:
         assert z.testzip() is None
@@ -108,7 +131,7 @@ def _covered(assets, path, report, submissions):
         actual = "".join(node.text or "" for node in ET.fromstring(page).findall(".//{*}text"))
         if i == 0:
             expected = "".join(report["text"])
-            assert "1090명" in _compact(expected)
+            assert f"{report['people']}명" in _compact(expected)
         else:
             agency, value = submissions["contents"][i - 1]
             cells = ["기관명", agency, LABEL, value, "비고 (선택)", ""]
@@ -129,7 +152,13 @@ def verify_collection_report(browser, host, code, site, out):
     expect.set_options(timeout=30000)
     assets = site.work.state.onedit.assets
     docs = _samples(assets)
+    provider = site.recorders[0]
+    live = isinstance(provider, SyntheticReportModel)
+    if live:
+        provider.allow(docs)
+    publication_timeout = 900000 if live else 180000
     (out / "교육실적-서식.hwpx").write_bytes(docs["request"])
+    _, _, [structure] = _document(out / "교육실적-서식.hwpx")
     lab = site.works_lab
     worker = site.work.state.collection_mail
     _worker(worker, worker.task.get_loop())  # Control mail batches. Leave reporting running throughout.
@@ -140,14 +169,24 @@ def verify_collection_report(browser, host, code, site, out):
     board = page.locator(".collection-board")
     tally = board.locator(".collection-total")
     card = board.locator(".collection-report")
+    aggregate = board.locator(".collection-aggregate")
     reader = page.locator(".collection-reader")
     review = page.get_by_role("dialog", name="보고서 검토", exact=True)
-    checks, files = [], {}
+    checks, files, books, retries = [], {}, {}, []
     applied = {}
+    instruction = "전체 교육 인원과 기관별 차이를 보고해 줘."
+
+    def checkpoint():
+        status = dict(
+            checks=checks, reports=files, compilations=books, retries=retries,
+            model_requests=len(provider.calls) if live else 0,
+        )
+        (out / "progress.json").write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n")
 
     def passed(label):
         print("PASS", label, flush=True)
         checks.append(label)
+        checkpoint()
 
     def shot(label, active=page):
         visible = active.evaluate("""() => JSON.stringify([document.body.innerText,
@@ -155,16 +194,19 @@ def verify_collection_report(browser, host, code, site, out):
         assert not any(value in visible for value in (lab.secret, *lab.access, *lab.refresh, *lab.files))
         active.screenshot(path=out / (label + ".png"))
 
+    def reply(key, i, doc, correction=False):
+        lab.add(
+            key,
+            start + timedelta(minutes=key),
+            "Re: " + TITLE + (" 정정" if correction else ""),
+            docs[doc],
+            author=AGENCIES[i],
+            thread=REQUEST,
+        )
+
     def deliver(begin, end):
         for i in range(begin, end):
-            lab.add(
-                100 + i,
-                start + timedelta(minutes=100 + i),
-                "Re: " + TITLE,
-                docs[str(i)],
-                author=AGENCIES[i],
-                thread=REQUEST,
-            )
+            reply(100 + i, i, str(i))
             applied[i] = 20 + i
 
     def scan():
@@ -183,8 +225,49 @@ def verify_collection_report(browser, host, code, site, out):
         captured.value.save_as(dest)
         return dest
 
-    def update_garam(url):
-        row = board.locator(".collection-row").filter(has_text=A)
+    def join(url):
+        guest = _page(browser)
+        guest.goto(url, wait_until="domcontentloaded")
+        guest.get_by_label("이름", exact=True).fill("나래")
+        btn(guest, "참여하기").click()
+        return guest, _editor(guest)
+
+    def submit(guest, label):
+        with guest.expect_response(
+            lambda r: r.url.endswith("/guest/submission") and "requestId" in r.request.post_data_json,
+            timeout=90000,
+        ) as response:
+            btn(guest, label).click()
+        assert response.value.ok and response.value.json()["current"]
+        expect(guest.locator(".submission-status")).to_contain_text("제출 완료")
+
+    def first_guest(i):
+        name = AGENCIES[i][0]
+        guest, frame = join(links[name])
+        # Fill in both cells in the blank form through the editor, including the agency name.
+        sheet = frame.locator("#pages .page").first
+        label = sheet.locator("svg text").filter(has_text=re.compile("기관명|^관$")).first
+        expect(label).to_be_visible()
+        label.scroll_into_view_if_needed()
+        box, anchor = sheet.bounding_box(), label.bounding_box()
+        assert box and anchor
+        guest.mouse.click(box["x"] + box["width"] * 0.59, anchor["y"] + anchor["height"] / 2)
+        guest.keyboard.insert_text(name)
+        _rendered(frame, name)
+        _cell(guest, frame)
+        guest.keyboard.insert_text(f"교육 {20 + i}명")
+        _rendered(frame, f"교육 {20 + i}명")
+        expect(guest.locator(".guest-editor .editor-status")).to_contain_text("동기화됨")
+        submit(guest, "제출하기")
+        shot("03-guest-first", guest)
+        guest.context.close()
+        page.bring_to_front()
+        applied[i] = 20 + i
+        expect(board.locator(".collection-row").filter(has_text=name)).to_contain_text("공동편집")
+        expect(tally).to_have_text(f"{len(applied)}/47")
+
+    def update_nuri(url, prior, generation):
+        row = board.locator(".collection-row").filter(has_text=B)
         detail = page.locator(".collection-detail")
         btn(row, "상세").click()
         btn(detail, "작성본으로 보완").click()
@@ -192,47 +275,73 @@ def verify_collection_report(browser, host, code, site, out):
         expect(page.locator(".collection-mail-draft")).not_to_be_visible()
         if detail.is_visible():
             btn(detail, "상세 닫기").click()
+        guest, frame = join(url)
+        _rendered(frame, "교육 21명")
+        submit(guest, "수정 제출")
+        page.bring_to_front()
+        expect(row).to_contain_text("공동편집")
+        expect(row).to_contain_text("메일")
+        assert ready() == prior and editions(B) == 1
         # The successful revision and background publication cannot depend on dashboard polling.
         page.goto("about:blank")
-        guest = _page(browser)
-        guest.goto(url, wait_until="domcontentloaded")
-        guest.get_by_label("이름", exact=True).fill("나래")
-        btn(guest, "참여하기").click()
-        frame = _editor(guest)
-        _rendered(frame, "교육 20명")
         _cell(guest, frame)
-        guest.keyboard.insert_text("교육 25명")
-        _rendered(frame, "교육 25명")
+        guest.keyboard.insert_text("교육 26명")
+        _rendered(frame, "교육 26명")
         expect(guest.locator(".guest-editor .editor-status")).to_contain_text("동기화됨")
-        btn(guest, "수정 제출").click()
-        expect(guest.locator(".submission-status")).to_contain_text("제출 완료")
+        submit(guest, "수정 제출")
         shot("10-guest-revision", guest)
         guest.context.close()
         page.bring_to_front()
-        applied[0] = 25
-        deadline = time.monotonic() + 120
+        applied[1] = 26
+        deadline = time.monotonic() + publication_timeout / 1000
         while time.monotonic() < deadline:
             with site.db() as db:
                 current = db.execute(
-                    """SELECT state FROM collection_report_runs WHERE job=(
+                    """SELECT state FROM collection_report_runs WHERE generation=? AND job=(
                        SELECT id FROM hwpx_collections WHERE title=?)""",
-                    (TITLE,),
+                    (generation + 1, TITLE,),
                 ).fetchone()
             if current and current[0] != "pending":
                 break
             time.sleep(0.5)
-        assert current and current[0] == "ready", current[0] if current else "no report"
+        assert current and current[0] in ("ready", "failed"), current[0] if current else "no report"
         reopen()
         expect(row).to_contain_text("공동편집")
+        assert editions(B) == 2
+
+    def editions(name):
+        with site.db() as db:
+            return db.execute(
+                """SELECT count(*) FROM hwpx_submissions h JOIN hwpx_targets t ON t.id=h.target
+                JOIN hwpx_collections j ON t.collection=j.id WHERE j.title=? AND t.name=?""", (TITLE, name)
+            ).fetchone()[0]
+
+    def settled(panel, retry, *, prior=None):
+        # A temporarily unavailable editor can leave a previous publication
+        # in place. Record the failure and exercise the actual retry control.
+        expect(panel).to_be_visible(timeout=60000)
+        if prior:
+            expect(panel.and_(page.locator(
+                f'[data-status="failed"], [data-source]:not([data-source="{prior}"])'
+            ))).to_be_visible(timeout=publication_timeout)
+        expect(panel).to_have_attribute("data-status", re.compile(r"ready|failed|review"), timeout=publication_timeout)
+        if panel.get_attribute("data-status") == "failed":
+            error = panel.get_by_role("alert").first.inner_text()
+            retries.append(dict(action=retry, error=error, count=len(applied)))
+            print("Retry", retry, error, flush=True)
+            shot(f"retry-{len(retries)}")
+            btn(panel, retry).click()
+            expect(panel).to_have_attribute("data-status", re.compile(r"ready|review"), timeout=publication_timeout)
+        if prior:
+            expect(panel).not_to_have_attribute("data-source", prior)
 
     def ready(prior=None):
-        expect(card).to_be_visible(timeout=60000)
-        if prior:
-            expect(card).not_to_have_attribute("data-source", prior, timeout=120000)
-        expect(card).to_have_attribute("data-status", re.compile(r"ready|failed|review"), timeout=120000)
+        settled(card, "다시 작성", prior=prior)
         assert card.get_attribute("data-status") == "ready", card.inner_text()
         expect(card).to_contain_text(f"{len(applied)}/47곳 반영 · 1쪽")
         expect(card).to_contain_text("기준")
+        if live:
+            expect(card).to_contain_text(f"AI 작성 · {len(applied)}/{len(applied)}곳 본문·표 전체 분석")
         return card.get_attribute("data-source")
 
     def full_sheet(frame, label):
@@ -259,14 +368,15 @@ def verify_collection_report(browser, host, code, site, out):
     def snapshot(label, prior=None, *markers, peek=False):
         source = ready(prior)
         amount = sum(applied.values())
+        title = "중간결과" if len(applied) < len(AGENCIES) else "종합결과" if not live else "조사 개요"
         if peek:
-            path = preview(btn(card, "한 쪽 보고서 열기"), label, ("중간결과", *markers))
+            path = preview(btn(card, "한 쪽 보고서 열기"), label, (title, *markers))
         else:
             path = download(btn(card, "한 쪽 보고서 다운로드"), label)
         checked = _inspect(
-            assets, path, (f"{amount}명", "중간결과", f"전체 47곳 중 {len(applied)}곳 반영", *markers)
+            assets, path, (f"{amount}명", title, f"전체 47곳 중 {len(applied)}곳 반영", *markers)
         )
-        assert checked["right"] <= checked["body_right"]
+        assert checked["printed_right"] <= checked["body_right"]
         checked["people"] = amount
         with site.db() as db:
             report = db.execute(
@@ -275,6 +385,11 @@ def verify_collection_report(browser, host, code, site, out):
                 (source,),
             ).fetchone()
             assert report and report["hash"] == checked["sha256"] and report["pages"] == 1
+            assert bool(report["ai_used"]) == live
+            if live:
+                metadata = json.loads(report["lines"])[0]
+                assert metadata["aiSources"] == len(applied) and metadata["aiFullText"]
+                checked.update(policy_method=metadata["method"], ai_sources=metadata["aiSources"])
             manifest = json.loads(report["manifest"])
             expected = [
                 dict(r)
@@ -286,16 +401,62 @@ def verify_collection_report(browser, host, code, site, out):
                 )
             ]
             assert manifest == expected and [row["name"] for row in manifest] == [
-                AGENCIES[i][0] for i in applied
+                AGENCIES[i][0] for i in sorted(applied)
             ]
         checked.update(
             agencies=len(manifest),
             version=report["version"],
+            generation=report["generation"],
             as_of=report["requested"],
             source_hashes=[entry["hash"] for entry in manifest],
         )
         files[path.name] = checked
+        checkpoint()
+        print("REPORT", label, len(applied), amount, checked["sha256"], flush=True)
         return source, path
+
+    def compilation(source, report_path, label, *, peek=False):
+        # Check the board, one-page report and book against the *current*
+        # ordered editions, including their common cut-off, not only counts.
+        count = len(applied)
+        expect(tally).to_have_text(f"{count}/47")
+        settled(aggregate, "다시 만들기")
+        expect(aggregate).to_contain_text(f"{count}/47곳 반영 · {count}쪽")
+        expect(aggregate.locator("ol li")).to_have_text([AGENCIES[i][0] for i in sorted(applied)])
+        if peek:
+            btn(aggregate, "전체취합본 열기").click()
+            expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
+            _rendered(reader.frame_locator("iframe"), f"교육 {applied[0]}명")
+            shot(label)
+            path = download(btn(reader, "HWPX 다운로드"), label)
+            btn(reader, "전체취합본 닫기").click()
+        else:
+            path = download(btn(aggregate, "전체취합본 다운로드"), label)
+        checked = _readback(assets, path, {i: f"교육 {n}명" for i, n in applied.items()}, structure)
+        with site.db() as db:
+            current = db.execute(
+                """SELECT s.hash,a.manifest,r.manifest,a.requested,a.generation
+                FROM collection_results a JOIN collection_reports r
+                ON r.job=a.job AND r.generation=a.generation AND r.requested=a.requested
+                JOIN collection_runs c ON c.job=a.job AND c.generation=a.generation
+                JOIN collection_report_runs d ON d.job=c.job AND d.generation=c.generation
+                JOIN sources s ON s.id=a.source WHERE r.source=? AND d.version=r.version""",
+                (source,),
+            ).fetchone()
+        assert current and current[0] == checked["sha256"] and json.loads(current[1]) == json.loads(current[2])
+        report = files[report_path.name]
+        assert (current[3], current[4]) == (report["as_of"], report["generation"])
+        checked.update(as_of=current[3], generation=current[4], report=report_path.name)
+        books[path.name] = checked
+        checkpoint()
+        print("BOOK", label, checked["pages"], checked["sha256"], flush=True)
+        return path
+
+    def changed_only(previous, updated, index):
+        before, after = (files[path.name] for path in (previous, updated))
+        assert after["generation"] == before["generation"] + 1
+        pairs = zip(before["source_hashes"], after["source_hashes"], strict=True)
+        assert [i for i, (x, y) in enumerate(pairs) if x != y] == [index]
 
     def line(key):
         return review.locator(f'.report-line[data-line="{key}"]')
@@ -319,34 +480,44 @@ def verify_collection_report(browser, host, code, site, out):
     btn(dialog, "취합 시작").click()
     expect(tally).to_have_text("0/47", timeout=60000)
     preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
-    for enabled in (True, False):
+    for enabled in ((True,) if live else (True, False)):
         btn(card, "보고 지침").click()
         checkbox = preferences.get_by_role("checkbox", name="AI 분석으로 보고서 전체 작성")
         expect(checkbox).to_be_checked(checked=not enabled)
         checkbox.set_checked(enabled)
+        if live:
+            preferences.get_by_label("보고 지침", exact=True).fill(instruction)
+            shot("00-consent")
         btn(preferences, "지침 저장").click()
         expect(preferences).not_to_be_visible()
         expect(card).to_contain_text("첫 제출이 반영되면 " + ("AI" if enabled else "자동 집계"))
-    assert not site.recorders[0].inputs
-    passed("Manager enabled and revoked AI writing before the first receipt. No data sent.")
+    if live:
+        assert not provider.calls
+        passed("Manager enabled full-text analysis for this synthetic collection in the UI before the first receipt.")
+    else:
+        assert not provider.inputs
+        passed("Manager enabled and revoked AI writing before the first receipt. No data sent.")
     btn(board, "전체 링크 복사").click()
     expect(board.locator(".collection-notice")).to_contain_text("링크")
     pairs = page.evaluate("navigator.clipboard.readText()").splitlines()
     links = dict(line.split("\t", 1) for line in pairs)
     assert list(links) == [x[0] for x in AGENCIES] and len(set(links.values())) == 47
     scan()
-    first, _ = snapshot("02-first-15", peek=True)
+    first, initial = snapshot("02-first-15", peek=True)
+    compilation(first, initial, "02-submissions-15")
     shot("01-board-15")
     passed("15 of 47 synthetic agencies submitted 405 people. The board and the first one-page report agree.")
 
-    instruction = "교육 인원을 중심으로 작성해 주세요."
-    btn(card, "보고 지침").click()
-    preferences.get_by_label("보고 지침", exact=True).fill(instruction)
-    btn(preferences, "지침 저장").click()
-    expect(preferences).not_to_be_visible()
-    changed = ready(first)
-    deliver(15, 30)
+    changed = first
+    if not live:
+        btn(card, "보고 지침").click()
+        preferences.get_by_label("보고 지침", exact=True).fill(instruction)
+        btn(preferences, "지침 저장").click()
+        expect(preferences).not_to_be_visible()
+        changed = ready(first)
+    deliver(15, 29)
     scan()
+    first_guest(29)
     second, _ = snapshot("04-report-30", changed, peek=True)
     shot("03-board-30")
     page.set_viewport_size({"width": 390, "height": 844})
@@ -361,74 +532,114 @@ def verify_collection_report(browser, host, code, site, out):
     passed("30 of 47 now cover 1,035 people. Report instructions persisted after reload.")
     btn(card, "보고서 검토").click()
     overview = "현장 교육 운영 현황을 파악하기 위한 기관별 실적 조사"
-    line("overview").locator("textarea").fill(overview)
-    metrics = line("metrics").locator("textarea")
-    managed = "기관별 제출 기준 " + metrics.input_value()
-    assert "1035명" in _compact(managed)
-    metrics.fill(managed)
+    overview_key = review.locator(".report-line").filter(
+        has=page.get_by_role("heading", name="조사 개요", exact=True)
+    ).get_attribute("data-line")
+    line(overview_key).locator("textarea").fill(overview)
+    edited_markers = (overview,)
+    if not live:
+        metrics = line("metrics").locator("textarea")
+        managed = "기관별 제출 기준 " + metrics.input_value()
+        assert "1035명" in _compact(managed)
+        metrics.fill(managed)
+        edited_markers += (managed,)
     shot("05-edit-30")
     btn(review, "수정 저장").click()
     expect(review).not_to_be_visible()
-    edited, signed = snapshot("06-edited-30", second, overview, managed, peek=True)
+    edited, signed = snapshot("06-edited-30", second, *edited_markers, peek=True)
     btn(card, "보고서 검토").click()
     btn(review, "현재 판본 확정").click()
     expect(review).not_to_be_visible()
     expect(card.locator("strong")).to_contain_text("확정")
     assert ready() == edited
+    compilation(edited, signed, "07-submissions-30", peek=True)
     shot("07-confirmed-30")
-    passed(
-        "Edited two sentences in the review dialog. Confirmed the revised one-page version at 30 agencies."
-    )
+    passed("Edited and confirmed the revised one-page version at 30 agencies.")
 
-    deliver(30, 31)
+    deliver(30, 47)
     scan()
-    expect(card).to_have_attribute("data-status", "review", timeout=120000)
-    expect(card.locator("strong")).to_contain_text("검토 필요")
-    btn(card, "보고서 검토").click()
-    expect(line("overview").locator("textarea")).to_have_value(overview)
-    expect(metrics).to_have_value(managed)
-    expect(review.locator(".report-proposal")).to_have_count(1)
-    proposal = line("metrics").locator(".report-proposal")
-    expect(proposal).to_contain_text(re.compile("1,?085명"))
-    expect(btn(review, "현재 판본 확정")).to_have_count(0)
-    proposal.scroll_into_view_if_needed()
-    shot("08-proposal-31")
-    pending_source = card.get_attribute("data-source")
-    btn(proposal, "변경안 채택").click()
-    expect(review).not_to_be_visible()
-    latest, _ = snapshot("09-accepted-31", pending_source, overview, peek=True)
-    passed(
-        "Only the user-edited total conflicted on arrival 31. Accepted 1,085 while the custom overview survived."
-    )
+    pending_source = edited
+    if not live:
+        settled(card, "다시 작성", prior=edited)
+        expect(card).to_have_attribute("data-status", "review")
+        expect(card.locator("strong")).to_contain_text("검토 필요")
+        btn(card, "보고서 검토").click()
+        expect(line(overview_key).locator("textarea")).to_have_value(overview)
+        expect(line("metrics").locator("textarea")).to_have_value(managed)
+        expect(review.locator(".report-proposal")).to_have_count(1)
+        proposal = line("metrics").locator(".report-proposal")
+        expect(proposal).to_contain_text(re.compile("2,?021명"))
+        expect(btn(review, "현재 판본 확정")).to_have_count(0)
+        proposal.scroll_into_view_if_needed()
+        shot("08-proposal-47")
+        pending_source = card.get_attribute("data-source")
+        btn(proposal, "변경안 채택").click()
+        expect(review).not_to_be_visible()
+        passed("Only the user-edited total conflicted on arrival 47. Accepted the proposed update.")
+    latest, closed = snapshot("09-accepted-47", pending_source, overview, peek=True)
+    shot("09-board-47")
+    initial_book = compilation(latest, closed, "09-submissions-47")
+    assert files[closed.name]["people"] == 2021
+    assert files[closed.name]["source_hashes"][0] == sha256(docs["0"]).hexdigest()
+    assert files[closed.name]["generation"] == 47
+    passed("At 47 agencies, 2,021 people appeared while the user-edited overview survived.")
 
-    update_garam(links[A])
-    revised, final = snapshot("11-current-31", latest, overview, peek=True)
-    assert files[final.name]["people"] == 1090
-    assert files[final.name]["source_hashes"][0] != files["09-accepted-31.hwpx"]["source_hashes"][0]
-    assert files[final.name]["source_hashes"][1:] == files["09-accepted-31.hwpx"]["source_hashes"][1:]
+    # The first late correction omits the required value. Retain its own
+    # submission for review without replacing either published result.
+    row = board.locator(".collection-row").filter(has_text=A)
+    reply(201, 0, "blank", correction=True)
+    scan()
+    expect(row).to_contain_text("보완 필요 · 이전본 반영 중")
+    assert editions(A) == 2 and ready() == latest
+    row.scroll_into_view_if_needed()
+    shot("09-incomplete-47")
+    assert download(btn(card, "한 쪽 보고서 다운로드"), "09-kept-47").read_bytes() == closed.read_bytes()
+    kept = compilation(latest, closed, "09-kept-submissions-47")
+    assert kept.read_bytes() == initial_book.read_bytes()
+    passed("A blank correction was recorded. The 20-person original, report and book stayed byte-identical.")
+
+    for key, count in [(202, 25), (203, 28)]:
+        reply(key, 0, f"fix-{count}", correction=True)
+        applied[0] = count
+        scan()
+        expect(row).to_contain_text("반영 완료")
+        latest, corrected = snapshot(f"10-mail-{count}", latest, overview, peek=True)
+        changed_only(closed, corrected, 0)
+        assert files[corrected.name]["source_hashes"][0] == sha256(docs[f"fix-{count}"]).hexdigest()
+        compilation(latest, corrected, f"10-submissions-{count}")
+        closed = corrected
+    reply(204, 0, "0")
+    scan()
+    assert ready() == latest and editions(A) == 4
+    passed("Only one applied edition changed for each of the 25 and 28 mail corrections. Late 20 stayed historical.")
+
+    update_nuri(links[B], latest, files[closed.name]["generation"])
+    revised, final = snapshot("11-current-47", latest, overview, peek=True)
+    assert files[final.name]["people"] == 2034
+    changed_only(closed, final, 1)
     passed(
-        "The original guest link changed 20 to 25. The total rose to 1,090 across 31 agencies with one source replacement."
+        "Mail and coauthor receipts of 21 shared one edition. A guest revision to 26 brought 47 agencies to 2,034."
     )
 
     reopen()
     assert ready() == revised
     btn(card, "보고서 검토").click()
-    expect(line("overview").locator("textarea")).to_have_value(overview)
-    review.get_by_text("반영 근거 31곳", exact=True).click()
+    expect(line(overview_key).locator("textarea")).to_have_value(overview)
+    review.get_by_text("반영 근거 47곳", exact=True).click()
     evidence = review.locator(".report-evidence:visible>li").filter(has_text=A)
     expect(evidence).to_have_count(1)
     btn(evidence, "원문 열기").click()
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
-    _rendered(reader.frame_locator("iframe"), "교육 25명")
+    _rendered(reader.frame_locator("iframe"), "교육 28명")
     shot("12-current-evidence")
     original = download(btn(reader, "HWPX 다운로드"), "12-current-evidence")
     source_hash = sha256(original.read_bytes()).hexdigest()
     assert source_hash == files[final.name]["source_hashes"][0]
     btn(reader, "제출본 닫기").click()
-    review.get_by_text("반영 근거 31곳", exact=True).click()
+    review.get_by_text("반영 근거 47곳", exact=True).click()
     review.get_by_text("확정 이력 1건", exact=True).click()
     archived = review.locator(".report-confirmed>li")
-    prior = preview(btn(archived, "확정본 열기"), "13-confirmed-as-saved", (overview, managed))
+    prior = preview(btn(archived, "확정본 열기"), "13-confirmed-as-saved", edited_markers)
     assert prior.read_bytes() == signed.read_bytes()
     files[prior.name] = files[signed.name]
     archived.get_by_text("확정 당시 근거 30곳", exact=True).click()
@@ -441,36 +652,23 @@ def verify_collection_report(browser, host, code, site, out):
     btn(reader, "제출본 닫기").click()
     btn(review, "검토 닫기").click()
     passed(
-        "Reopened the exact 25-person evidence, then retrieved the previously confirmed 30-agency file byte-for-byte."
+        "Reopened the exact 28-person source, then retrieved the confirmed 30-agency report and 20-person source byte-for-byte."
     )
 
-    aggregate = board.locator(".collection-aggregate")
-    expect(aggregate).to_have_attribute("data-status", "ready", timeout=120000)
-    book = download(btn(aggregate, "전체취합본 다운로드"), "14-submissions-31")
-    _, _, [structure] = _document(out / "교육실적-서식.hwpx")
-    checked = _readback(assets, book, {i: f"교육 {count}명" for i, count in applied.items()}, structure)
-    with site.db() as db:
-        current = db.execute(
-            """SELECT s.hash,a.manifest,r.manifest FROM collection_results a
-            JOIN collection_reports r ON r.job=a.job AND r.generation=a.generation
-            JOIN sources s ON s.id=a.source WHERE r.source=?""",
-            (revised,),
-        ).fetchone()
-        assert (
-            current and current[0] == checked["sha256"] and json.loads(current[1]) == json.loads(current[2])
-        )
+    book = compilation(revised, final, "14-submissions-47", peek=True)
+    checked = books[book.name]
     passed(
-        "The 31-page compilation contains the same exact ordered submission editions as the single-page report."
+        "Every compiled book and report shared the current ordered editions, generation and cut-off time."
     )
 
     with page.expect_response(
         lambda r: r.url.endswith(f"/report/{revised}/download"), timeout=90000
     ) as response:
-        covered_file = download(btn(board, "보고서 포함 전체취합본 받기"), "14-with-report-32")
+        covered_file = download(btn(board, "보고서 포함 전체취합본 받기"), "14-with-report-48")
     assert response.value.ok and covered_file.read_bytes() == response.value.body()
     covered = _covered(assets, covered_file, files[final.name], checked)
     passed(
-        "The report plus originals downloaded as 32 pages. The full first page, all 31 tables and the HTTPS response matched."
+        "The report plus originals downloaded as 48 pages. The full first page, all 47 tables and the HTTPS response matched."
     )
 
     # Independently reopen the file from disk in the standard editor.
@@ -484,27 +682,44 @@ def verify_collection_report(browser, host, code, site, out):
     frame = page.frame_locator('iframe[title="온편집"]')
     _rendered(frame, overview)
     expect(frame.locator("#pages .page")).to_have_count(1)
-    expect(frame.locator("#pages .page svg").first).to_contain_text(re.compile(r"1\s*,?\s*0\s*9\s*0\s*명"))
+    expect(frame.locator("#pages .page svg").first).to_contain_text(re.compile(r"2\s*,?\s*0\s*3\s*4\s*명"))
     full_sheet(frame, "15-reopened-one-page")
     passed(
-        "Opened the current browser download through Onedit's file picker. It rendered one page with the user sentence and 1,090."
+        "Opened the current download through Onedit's file picker. It rendered one page with the user sentence and 2,034."
     )
-    assert not any(model.inputs for model in site.recorders)
+    assert not site.recorders[1].inputs
+    if live:
+        completed = [r for r in provider.calls if r["status"] == "completed"]
+        assert {r["stage"] for r in completed} == {"read", "draft", "format"}
+        assert {k for r in completed if r["stage"] == "read" for k in r["documents"]} == {
+            f"A{i}" for i in range(1, 48)
+        }
+        drafts = [r for r in completed if r["stage"] == "draft"]
+        assert {15, 30, 47} <= {r["applied"] for r in drafts}
+        assert all(r["prior"] for r in drafts if r["applied"] == 47)
+    else:
+        assert not provider.inputs
     assert (site.work.state.store.root / ".galpi-primary").is_file()
     results = dict(
         browser=browser.version,
         onedit=json.loads((out / "dist/onedit.json").read_bytes())["version"],
         database="isolated PostgreSQL",
         transport="local HTTPS OAuth and Mail fixture",
-        model_requests=0,
+        trial_files=bool(os.getenv("GALPI_SYNTHETIC_WORKS_FIXTURES")),
+        fixture_sha256={key: sha256(docs[key]).hexdigest() for key in ("request", "0", "fix-25", "fix-28")},
+        model_requests=len(provider.calls) if live else 0,
+        models=sorted({call["model"] for call in provider.calls}) if live else [],
+        instruction=instruction,
         targets=len(AGENCIES),
         checks=checks,
+        retries=retries,
         reports=files,
-        downloads_sha256={name: data["sha256"] for name, data in files.items()}
+        compilations=books,
+        downloads_sha256={name: data["sha256"] for name, data in (files | books).items()}
         | {
+            "09-kept-47.hwpx": files["09-accepted-47.hwpx"]["sha256"],
             original.name: source_hash,
             old.name: old_hash,
-            book.name: checked["sha256"],
             covered_file.name: covered["sha256"],
         },
         with_report=covered,
@@ -522,6 +737,10 @@ def verify_downloads(out):
 
     _, assets = Config("https://galpi.test", "https://editor.test").assets()
     audit = json.loads((out / "checks.json").read_bytes())
+    # Legacy fixtures explicitly asked to feature one named agency. For a
+    # general instruction, full-source coverage and editorial selection are
+    # separate checks: a one-page brief need not print every condition.
+    general = (out / "instruction.txt").exists()
     coverage = out / "coverage.json"
     long = False
     if coverage.exists():
@@ -555,13 +774,18 @@ def verify_downloads(out):
                    "제출 현황", "주요 결과", "향후 조치"]
         if n < 47:
             markers.append("중간결과")
-        if long:
+        if long and not general:
             markers.extend(long_evidence(0, name == "04-corrected"))
         if name in expected[2:]:
             markers.append("민원인의 재방문과 담당자의 반복 확인을 줄인 사례를 중심으로 확대 조건 검토")
         result = _inspect(assets, out / (name + ".hwpx"), markers)
+        text = _compact("".join(result["text"]))
         if long and name == "04-corrected":
-            assert all(_compact(w) not in _compact("".join(result["text"])) for w in long_evidence(0))
+            assert all(_compact(w) not in text for w in long_evidence(0))
+        if general:
+            selected = [r for r in rows if _compact(r.name) in text]
+            print("named agencies", [r.name for r in selected],
+                  "exact project names", [r.case for r in selected if _compact(r.case) in text])
         assert name == check["name"] and check["applied"] == check["ai_sources"] == n
         assert result["sha256"] == check["sha256"] and check["method"] == "policy-report"
         assert check["count"] == count and check["hours"] == hours
@@ -570,7 +794,6 @@ def verify_downloads(out):
 
 if __name__ == "__main__":
     import argparse
-    from pathlib import Path
 
     parser = argparse.ArgumentParser(description=verify_downloads.__doc__)
     parser.add_argument("--verify-downloads", type=Path, required=True)
