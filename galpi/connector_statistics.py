@@ -172,7 +172,7 @@ def summarize(rows, group, *, pages, conditions) -> dict:
 
     columns = list(_COLUMNS)
     normalized = json.dumps([columns, evidence], ensure_ascii=False, separators=(",", ":")).encode()
-    stats = dict(count=count, pages=pages, missing=missing, columns=columns, rows=evidence,
+    stats = dict(group=group, conditions=conditions, count=count, pages=pages, missing=missing, columns=columns, rows=evidence,
                  digest=hashlib.sha256(normalized).hexdigest(), caption=caption, tables=tables)
     indicators = {key[1] for key in groups}
     prefix = next(iter(indicators))[:40] + " · " if len(indicators) == 1 else ""

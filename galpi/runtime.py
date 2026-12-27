@@ -3,6 +3,7 @@
 import asyncio
 from functools import partial
 import json
+import re
 import time
 
 from galpi.core import engine, nemotron, tools
@@ -24,6 +25,12 @@ from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup, check_selection
 from .writing.profiles import POLICY_FORMAT, policy_format
+
+
+# A selected aggregate already has an immutable source. External research
+# remains available when the user explicitly asks for it alongside the data.
+_WEB_REQUEST = re.compile(
+    r"웹|인터넷|온라인|외부\s*(?:자료|출처|검색|조사)|뉴스|검색해|찾아봐|\b(?:web|internet|online|search)\b", re.I)
 
 
 _UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batches remaining "
@@ -422,6 +429,9 @@ class Run(engine.Run):
                         tool["description"] += (
                             _UNREAD + " Distinguish cited file facts, user decisions and "
                             "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
+            if (not web and any("statistics" in r for r in getattr(self.store, "connector_records", ()))
+                    and not _WEB_REQUEST.search(self.params.text)):
+                return available
             if web or (getattr(self.store, "auto_tools", False) and model):
                 if search_web.configured():
                     # The legacy web-only mode must also stay inside the gateway.

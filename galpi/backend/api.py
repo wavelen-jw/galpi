@@ -627,7 +627,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                         or (p.connector and p.connectors)
                         or p.web or retry_of or p.correction):
                     raise HTTPException(400, "incompatible_connector")
-                registry.bind(db, turn_store, selections, selected)
+                registry.bind(db, turn_store, selections, selected, question=p.text)
             if p.target and (
                 p.correction
                 or not any(

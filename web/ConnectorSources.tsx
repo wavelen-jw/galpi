@@ -15,11 +15,11 @@ type Passage = {token:string; selection_id:string; expires:number; title:string;
   can_read:boolean; statistics?:StatisticsPreview};
 export type ConnectorPick = Binding & Passage & {name:string; host:string};
 type Props = {onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
-  {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never} |
-  {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string}
+  {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never; question?:never} |
+  {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
 const maxPicks = 20;
-type Request = {action:"list";tokens?:string[]} | (Binding & (
+type Request = {action:"list";tokens?:string[];question?:string} | (Binding & (
   {action:"aggregate";values:Values;group:Group}|
   {action:"search";query:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}));
 
@@ -133,8 +133,9 @@ export function ConnectorSources(props:Props) {
   return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace,props.onlyId])} {...props}/>;
 }
 
-function SourceDialog({account, model, workspace, close, pick, onlyId, selection=[], change, review}:Props) {
+function SourceDialog({account, model, workspace, close, pick, onlyId, selection=[], change, review, question=""}:Props) {
   const [inspecting,inspect] = useState(review!==undefined);
+  const [preview,setPreview] = useState<{question:string; bodies:Record<string,string>}>();
   const [invalid, setInvalid] = useState(new Set<string>());
   const [at,setAt] = useState(()=>Date.now()/1000);
   const [sources, setSources] = useState<Source[]>([]);
@@ -179,6 +180,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
         // Recheck the actual tokens, including expiry, workspace and model grants,
         // before showing the locally held content of a previous selection.
         setInvalid(new Set(request.tokens?.filter(t=>!data.valid?.includes(t))));
+        setPreview(request.question && data.previews ? {question:request.question,bodies:data.previews} : undefined);
         const visible:Source[] = onlyId ? data.items.filter((s:Source)=>s.id===onlyId) : data.items;
         if (source && !visible.some(item=>item.id===source.id && item.revision===source.revision)) {
           select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
@@ -202,7 +204,14 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
     }
   }, [account,model,workspace,onlyId,source]);
 
-  const refresh = useAction(()=>send({action:"list",tokens:selection.length ? selection.map(p=>p.token) : undefined}));
+  // Evaluate the draft only when the member opens the review. List is local to
+  // Galpi. Search, read and aggregate never receive the draft question.
+  const refresh = useAction((reviewing=inspecting)=>{
+    const tokens=selection.length ? selection.map(p=>p.token) : undefined;
+    const include=reviewing && selection.some(p=>p.statistics && p.expires>Date.now()/1000 && !invalid.has(p.token))
+      && question.trim() && Array.from(question).length<=12000;
+    return send({action:"list",tokens,question:include?question:undefined});
+  });
   useEffect(()=>{
     void refresh();
     return ()=>active.current?.abort();
@@ -254,7 +263,9 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
   }
 
   const notice = <small className="connector-consent">{
-    results?.[0]?.statistics && "답변의 출처 원문에서 전체 행을 확인하고 저장할 수 있습니다. "
+    results?.[0]?.statistics && (change
+      ? "질문을 입력한 뒤 입력창에서 자료 이름을 누르면 모델에 전달할 집계 내용을 미리 볼 수 있습니다. "
+      : "답변의 출처 원문에서 전체 행을 확인하고 저장할 수 있습니다. ")
   }{
     change && "다른 자료원을 검색해도 선택은 유지됩니다. "
   }조회 후 30분 동안 유효하며 이번 질문을 보낼 때 현재 모델에 전달됩니다.</small>;
@@ -282,7 +293,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
               }}>{all?"전체 집계":"개별 조회"}</button>)}
           </div>}
           <div className="connector-destination"><Icon name="shield" size={18}/>
-            <span><b>{source.host}</b>{aggregate ? "에 조회 조건을 보내고, 갈피 서버가 조건에 맞는 모든 행을 집계합니다. 모델에는 집계 결과만 전달됩니다." :
+            <span><b>{source.host}</b>{aggregate ? "에 조회 조건을 보내고, 갈피가 모든 행을 집계합니다. 질문을 보내면 갈피가 필요한 계산 결과를 골라 모델에 전달합니다." :
               source.inputs?.length ? "에 검색 조건을 보냅니다." :
               source.fixed || source.inputs ? "에서 등록된 주소의 자료를 불러옵니다." :
               source.kind==="worldbank" ? "에 연도 조건만 보냅니다." : "에 검색어만 보냅니다."} {!aggregate && source.can_read && <>
@@ -376,14 +387,23 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
           <small>전송 시 현재 모델과 업무공간의 이용 권한을 다시 확인합니다.</small>
           {selection.map(item=>{
             const unavailable=expired(item);
+            const projection=!unavailable && item.statistics && preview?.question===question && preview.bodies[item.token];
             return <section key={item.token} className="connector-review-row">
-              <details open={!unavailable && item.token===review} ref={node=>{
+              <details open={!unavailable && (item.token===review || (!review && !!projection && selection.length===1))} ref={node=>{
                 if(node && item.token===review) node.scrollIntoView({block:"start"});
               }}>
                 <summary>{item.name} · {item.title}</summary>
                 {!unavailable && <>
                   <Provenance host={item.host} row={item}/>
-                  <StatisticsSummary data={item.statistics} body={item.body}/>
+                  {item.statistics && (projection ? <>
+                    <h4>질문에 맞춘 전달 내용</h4>
+                    <div className="connector-text statistics-projection" tabIndex={0}>{projection}</div>
+                    <small>질문을 바꾸면 전송할 계산 결과도 달라질 수 있습니다. 전체 행은 답변의 출처 원문에서 확인할 수 있습니다.</small>
+                  </> : <p className="connector-description">{!question.trim()
+                    ? "질문을 입력하고 이 자료를 다시 열면 모델에 전달할 집계 내용을 볼 수 있습니다."
+                    : Array.from(question).length>12000 ? "질문이 12,000자 이내일 때 전달 내용을 미리 볼 수 있습니다."
+                    : "현재 질문의 전달 내용을 미리 볼 수 없습니다. 아래에서 전체 집계표를 확인하세요."}</p>)}
+                  <StatisticsSummary data={item.statistics} body={item.body} collapsed={!!projection}/>
                 </>}
               </details>
               <small>{unavailable?"만료되었거나 권한이 변경되었습니다. 제거 후 다시 검색하세요.":
@@ -398,7 +418,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
     {change && (inspecting || !!selection.length) && <div className="connector-footer">
       {inspecting ? <button className="secondary" type="button" disabled={!!busy} onClick={()=>inspect(false)}>
         <Icon name="search" size={16}/>검색 계속
-      </button> : <button className="secondary" type="button" disabled={!!busy} onClick={()=>{inspect(true);void refresh();}}>
+      </button> : <button className="secondary" type="button" disabled={!!busy} onClick={()=>{inspect(true);void refresh(true);}}>
         <Icon name="book" size={16}/>
         <span aria-live="polite">선택한 자료 {selection.length}건{selection.length>=maxPicks?" (최대)":""}</span>
       </button>}

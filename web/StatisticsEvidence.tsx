@@ -34,20 +34,24 @@ function Grid({label,columns,rows,summary=false}:StatisticsTable & {label:string
   </div>;
 }
 
-export function StatisticsSummary({data,body}:{data?:StatisticsPreview; body:string}) {
-  const plain=<div className="connector-text" tabIndex={0}>{body}</div>;
+export function StatisticsSummary({data,body,collapsed=false}:{data?:StatisticsPreview; body?:string; collapsed?:boolean}) {
+  const plain=body ? <div className="connector-text" tabIndex={0}>{body}</div> : null;
   if (!data?.tables?.length) return plain;
-  return <div className="statistics-preview">
+  const table=<div className="statistics-preview">
     <div>{data.caption}</div>
     {data.tables.map((table,i)=><div key={i}>
       <strong>{table.label}</strong>
       <Grid {...table} summary/>
     </div>)}
-    <details>
-      <summary>모델에 전달할 집계 원문</summary>
+    {plain && <details>
+      <summary>집계표를 텍스트로 보기</summary>
       {plain}
-    </details>
+    </details>}
   </div>;
+  return collapsed ? <details className="statistics-full">
+    <summary>전체 집계표 보기</summary>
+    {table}
+  </details> : table;
 }
 
 export function StatisticsEvidence({data,save}:{data:Statistics; save:(blob:Blob,name:string)=>void}) {

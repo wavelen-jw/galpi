@@ -16,6 +16,15 @@ _ATTACHMENTS_ONLY = re.compile(
     r"|\buse only (?:the )?(?:current )?(?:attachments|attached files)\b", re.I
 )
 
+# A connector may have a multi-word title. Honor the same explicit one-turn
+# restriction for a named selection, including a question pasted with a table.
+_CONNECTOR_ONLY = re.compile(
+    r"첨부(?:한|된|하신)?\s*(?:[가-힣A-Za-z0-9·_-]{1,24}\s+){0,4}"
+    r"(?:통계|집계표?|자료|결과|표)만(?:을|으로)?\s*"
+    r"(?!(?:이?\s*아니|이?\s*아닌|으로는|으로도|\w+지\s*(?:말|마|않)))"
+    r"(?:사용|이용|활용|참고|참조|근거|확인|보고|읽|기준|바탕|검토|분석|비교|요약|답|작성|[.!?]|$)"
+)
+
 _CURRENT_INPUT = re.compile(
     r"(?:(?:이번|이|현재)\s*(?:메시지|질문|요청|입력|프롬프트)(?:에(?:서)?)?\s*"
     r"(?:(?:적은|쓴|제시한|제공한|담긴|있는)\s*)?(?:내용|자료|정보|사실)?|"
@@ -38,7 +47,11 @@ def conversation_only(request):
 
 
 def restricted_input(request):
+    connector = getattr(request, "connector", None) or getattr(request, "connectors", None)
+    writing = (getattr(request, "onedit", None) or {}).get("writing")
     return bool(getattr(request, "current_only", False)
+                or (connector and not writing and not getattr(request, "target", None)
+                    and _CONNECTOR_ONLY.search(getattr(request, "text", "")))
                 or _ATTACHMENTS_ONLY.search(getattr(request, "text", ""))
                 or _CURRENT_INPUT.search(getattr(request, "text", "")))
 

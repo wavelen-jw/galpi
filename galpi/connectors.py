@@ -14,6 +14,7 @@ from . import shared, web_access
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
 from . import connector_aggregate as aggregate
+from .connector_projection import project
 from . import connector_operations as operations
 from .connector_adapter import fetch, request_bytes
 from .connector_config import Configuration
@@ -625,7 +626,7 @@ class Registry:
         with self.store.db() as db:
             scope = self._scope(db, name, uid, model, space)
             if action == "list":
-                result = dict(items=[
+                result: dict = dict(items=[
                     dict(id=c["id"], revision=c["revision"], name=c["name"],
                          description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
                          kind=c["kind"], can_read=self._can_read(c),
@@ -637,7 +638,16 @@ class Registry:
                     if (not isinstance(tokens, list) or len(tokens) > MAX_CONNECTOR_PICKS
                             or any(not isinstance(t, str) or not IDENT.fullmatch(t) for t in tokens)):
                         raise Problem("선택한 자료를 확인하세요.")
-                    result["valid"] = list(self._selections(db, scope, model, tokens, preview=True))
+                    question = data.get("question", "")
+                    if not isinstance(question, str) or len(question) > 12_000:
+                        raise Problem("미리 볼 질문의 길이를 확인하세요.")
+                    selected = self._selections(db, scope, model, tokens, preview=not question.strip())
+                    result["valid"] = list(selected)
+                    if question.strip():
+                        result["previews"] = {
+                            token:project(hit, question) for token, (_, payload) in selected.items()
+                            if "statistics" in (hit := json.loads(payload))
+                        }
                 return result
             item = self._source(db, data, uid, model)
             if action == "search":
@@ -743,7 +753,7 @@ class Registry:
                 allowed[token] = (item, payload)
         return {t:allowed[t] for t in tokens if t in allowed}
 
-    def bind(self, db, view, tokens, model):
+    def bind(self, db, view, tokens, model, *, question=""):
         owner, _, epoch, destination, space = view.scope
         scope = Scope(owner, space, destination, epoch, False, False)
         selected = self._selections(db, scope, model, tokens)
@@ -754,7 +764,12 @@ class Registry:
             hit = _snapshot(json.loads(payload))
             key, revision = item["id"], item["revision"]
             identity = _selection_id(key, revision, hit)
-            records.setdefault(identity, dict(hit, claim=f"C.{key}.{revision}", name=item["name"]))
+            if identity not in records:
+                # Freeze exactly what is shown in the question-specific preview.
+                # The original table and rows remain in the private citation.
+                if "statistics" in hit:
+                    hit["body"] = project(hit, question)
+                records[identity] = dict(hit, claim=f"C.{key}.{revision}", name=item["name"])
         view.connector_records = tuple(records.values())
 
 
@@ -787,7 +802,12 @@ def add_passages(run, frame, records):
         title = record["name"] + " · " + record["title"]
         ref = run.evidence.cite(source, "자료원 조회", title)
         run.evidence.refs[int(ref[1:])-1]["version"] = record["version"]
-        frame.records.append(dict(_reference(record), title=title, ref=ref))
+        passage = dict(_reference(record), title=title, ref=ref)
+        if "statistics" in record:
+            # The citation retains the complete query URL. Avoid repeating
+            # potentially hundreds of query parameters and country codes.
+            passage.pop("url", None)
+        frame.records.append(passage)
 
 
 def guard(db, run):

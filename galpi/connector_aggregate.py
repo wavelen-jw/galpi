@@ -180,6 +180,8 @@ def collect(query, transport, headers, check):
         return []
     result = summarize(rows, query.group, pages=pages, conditions=query.conditions)
     evidence = result["statistics"]
+    if query.countries:
+        evidence["country_codes"] = True
     if len(json.dumps(evidence, ensure_ascii=False).encode()) > MAX_SNAPSHOT:
         raise ValueError("statistics_size")
     version = ((revision[:90] + " · ") if revision else "") + evidence["digest"][:16]

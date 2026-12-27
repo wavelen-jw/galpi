@@ -14,7 +14,7 @@ import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
 import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from "./ConnectorSources";
-import { StatisticsEvidence, type ConnectorEvidence } from "./StatisticsEvidence";
+import { StatisticsEvidence, StatisticsSummary, type ConnectorEvidence } from "./StatisticsEvidence";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
@@ -2084,7 +2084,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </Modal>}
     {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
       model={model} workspace={sourceSpace} onlyId={skillSource?.id} close={()=>setSourceDialog(undefined)}
-      selection={selectedSources} change={changeSources} review={sourceDialog.review}/>}
+      selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">
         <label className="search-field"><Icon name="search"/>
@@ -2301,7 +2301,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           <Icon name="external" size={16}/>{connectorEvidence.url}
         </a>}
         {connectorEvidence?.statistics ? <>
+          <h3>모델에 전달한 집계 내용</h3>
           <pre className="statistics-summary" tabIndex={0}>{evidence}</pre>
+          <StatisticsSummary data={connectorEvidence.statistics} collapsed/>
           <StatisticsEvidence key={connectorEvidence.statistics.digest} data={connectorEvidence.statistics} save={saveBlob}/>
         </> : <pre>{evidence}</pre>}
         {origin?.startsWith("D")&&/\.xml(?:\/|$)/i.test(scanLocation)&&
