@@ -487,6 +487,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         retry_of = getattr(p, "retry_of", None)
         if retry_of and (p.target or p.web or p.correction):
             raise HTTPException(400, "incompatible_retry_options")
+        if isinstance(p, DirectSend) and p.web_first and (
+                not automatic or selected != "luna" or p.writing_mode != "auto" or retry_of):
+            raise HTTPException(400, "incompatible_tool_options")
         if automatic and (selected is None or p.web or p.history or p.correction):
             raise HTTPException(400, "incompatible_tool_options")
         if not p.approve:

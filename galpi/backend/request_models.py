@@ -133,6 +133,8 @@ class DirectSend(Send):
     # The authenticated site's registry validates the id before any side effects.
     model: str | None = Field(default=None, strict=True)
     auto_tools: bool = Field(default=False, strict=True)
+    # One-turn availability hint. Never changes the web-only or access policy.
+    web_first: bool = Field(default=False, strict=True)
     current_only: bool = Field(default=False, strict=True)
     # Opt in per message. Legacy callers and the unauthenticated preview have no menu.
     writing_mode: Literal["auto", "off"] | None = None

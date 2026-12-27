@@ -184,6 +184,22 @@ def test_setup_credit_cannot_repeat_or_restore_all_groups(site):
     assert all(not {"web_search", "personal_memory"}.intersection(tools) for tools, _ in seen)
 
 
+def test_web_first_is_one_turn_only_and_cannot_override_restricted_context(site):
+    p, seen = setup(site)
+    p.replies = ["웹 가능", "기본", "현재 입력"]
+    path = _thread(site)
+    send(site, path, "공식 발표 확인", web_first=True, **AUTO)
+    assert "web_search" in seen[0][0]
+    assert "web" not in seen[0][0]["request_tools"]["parameters"]["properties"]["group"]["enum"]
+    send(site, path, "다음 질문", **AUTO)
+    send(site, _thread(site), "현재 입력만", web_first=True, current_only=True, **AUTO)
+    assert all("web_search" not in tools for tools, _ in seen[1:])
+    for invalid in ({"auto_tools": False}, {"writing_mode": "off"}, {"web": True}):
+        body = dict(AUTO, text="확인", approve=True, web_first=True) | invalid
+        assert site.post(_thread(site)+"/send", json=body).status_code == 400
+    assert len(seen) == 3
+
+
 def test_custom_collections_keep_search_instructions():
     search = dict(type="function", name="search", description="live via search_in only: catalog")
     menu = ToolMenu(custom_sources=True)

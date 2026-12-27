@@ -426,6 +426,8 @@ class Run(engine.Run):
         if (self.writing and not self.limit and getattr(self.store, "auto_tools", False)
                 and features(self.store, self.provider) == LUNA):
             self.access.tool_menu = ToolMenu(custom_sources=bool(self.evidence.skills))
+            if getattr(self.params, "web_first", False):
+                self.access.tool_menu.opened.add("web")
             # Keep the full menu reserve for expansion, including the short request.
             self.overhead += MENU_RESERVE
             if type(self.provider) is Luna and self.provider.instructions == COMMON_INSTRUCTIONS:

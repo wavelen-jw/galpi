@@ -195,6 +195,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [approve, A] = useState(false),
     [history, H] = useState(false),
     [web, W] = useState(false),
+    [webFirst, setWebFirst] = useState(false),
     [correction, C] = useState(false);
   const directChat = demo?.enabled === false && me?.direct_chat === true;
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace]);
@@ -969,6 +970,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     });
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate,work.editor]);
+  const canOfferWeb = hosted && directChat && model === "luna" && !!info(model)?.web &&
+    !work.attached && !work.off && !correction;
+  useEffect(() => setWebFirst(false), [chat?.id, model, canOfferWeb, demo?.workspace]);
   const canPickSkill=work.enabled && !web && !correction && work.canPick;
   // Keep only the actual conversation, editor and personal decision references
   // hot. Other workspace pages must not replace an attachment in the composer.
@@ -1177,7 +1181,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         writing_mode:requestWeb || requestCorrection ? undefined : edit.writingMode,
         approve: approvedForSend,
         use_attached: directChat && requestFiles.length ? true : undefined,
-        ...(hosted ? {auto_tools: true} : {history: history && !requestWeb, web:requestWeb, correction:requestCorrection}),
+        ...(hosted ? {auto_tools: true,
+          web_first: (!retry && canOfferWeb && webFirst && edit.writingMode === "auto") || undefined} : {history: history && !requestWeb, web:requestWeb, correction:requestCorrection}),
         workspace: !parent && !requestWeb ? scope.trim() || null : null,
         retry_of:directChat ? retry?.id : undefined,
       }, {preview:!!demo?.enabled, common:!!common});
@@ -1195,6 +1200,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         }
         setAcceptedChat(id);
       }
+      setWebFirst(false);
       work.accepted();
       const done = await readReply(res.body, {
         start:turn=>{
@@ -1606,7 +1612,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     : currentModel;
   const scopeLabel = !chat?.head && !web && workspace.trim();
   const showHistory = history && !threadOnly && !directChat;
-  const enabledOptions = !!(showHistory || web || correction || scopeLabel);
+  const enabledOptions = !!(showHistory || web || correction || scopeLabel || (canOfferWeb && webFirst));
   const blockedWeb = work.attached || !!chat?.head || !!selected.length || showHistory || !supportsWeb;
   const notice = error && <div className="error-banner" role="alert">
     <span>{error.replace(/^Error: /,"")}</span>
@@ -1810,6 +1816,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
+              {canOfferWeb && webFirst && <button disabled={blocked} aria-label="웹 검색 우선 해제" onClick={()=>setWebFirst(false)}>웹 검색 우선<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
               {scopeLabel && <button disabled={blocked} aria-label="업무 범위 해제" onClick={() => setWorkspace("")}><span>업무공간 · {workspaceTitle(me?.workspaces,scopeLabel)}</span><Icon name="cross" size={14}/></button>}
@@ -1862,6 +1869,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
                   {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
+                  {canOfferWeb && <button type="button" aria-pressed={webFirst}
+                    title="이번 질문에서 모델이 처음부터 공개 웹을 검색할 수 있습니다."
+                    onClick={()=>{setWebFirst(!webFirst);addMenu(null);}}><Icon name="search"/>웹 검색 우선</button>}
                   <AttachmentFormats/>
                 </Popover>}
               </>}
