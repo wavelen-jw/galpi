@@ -101,6 +101,9 @@ class Site:
             if os.getenv("GALPI_OPS_ADMINS") and "," not in os.environ["GALPI_OPS_ADMINS"]:
                 self.ops.alerts = Alerts(accounts)
         work.state.store.ops = self.ops
+        from .model_usage import ModelUsage
+        self.usage = ModelUsage(work.state.store, institution) if self.ops.enabled and accounts else None
+        work.state.store.model_usage = self.usage
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
@@ -194,7 +197,7 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
-                if path == "/work/ops":
+                if path in ("/work/ops", "/work/ops/usage"):
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP
                 if self.team_link and path in ("/","/index.html"):
@@ -279,7 +282,8 @@ class Site:
                     response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 elif path == "/work/session":
                     raise HTTPException(405)
-                elif path in ("/work/ops","/work/ops/data","/work/ops/event"):
+                elif path in ("/work/ops","/work/ops/data","/work/ops/event",
+                              "/work/ops/usage","/work/ops/usage/data"):
                     response = await self.operations(req,name)
                 elif path == "/work/model-improvement":
                     if not self.accounts or not name:
@@ -407,6 +411,15 @@ class Site:
         if req.method!="GET" or not self.ops.admin(uid):
             raise HTTPException(403)
         try:
+            if req.url.path in ("/work/ops/usage", "/work/ops/usage/data"):
+                from .usage_dashboard import dashboard as usage_dashboard
+                if self.usage is None:
+                    raise RuntimeError("usage_disabled")
+                download = req.url.path == "/work/ops/usage/data"
+                usage = await asyncio.to_thread(self.usage.report, req.query_params, download=download)
+                if download:
+                    return await asyncio.to_thread(JSONResponse, usage)
+                return Response(await asyncio.to_thread(usage_dashboard, usage), media_type="text/html")
             from .ops_log import dashboard
             trace=req.query_params.get("trace","")
             hours=int(req.query_params.get("hours","24"))
@@ -604,10 +617,19 @@ def create_site(*, bindings=None, skills=()):
     try:
         root = Path(os.environ["GALPI_WORK_DATA"])
         if bindings is None:
-            # The pinned credential loader can keep its vault and budget path.
-            # Its relative Solar import must resolve to the current provider.
-            from .core import solar
-            setattr(module, "solar", solar)
+            # Preserve the pinned vault loader's call signature, without
+            # touching its retired ledger or changing the evaluation factory.
+            from types import ModuleType
+            from .core.solar import production_provider
+
+            def hosted_solar(budget_root, *, api_key, limit_usd):
+                return production_provider(api_key=api_key)
+
+            bridge = ModuleType(spec.name + ".solar")
+            setattr(bridge, "provider", hosted_solar)
+            setattr(module, "solar", bridge)
+            sys.modules[bridge.__name__] = bridge
+            sys.modules.pop(spec.name + ".web_models", None)
             web_models = importlib.import_module(".web_models", spec.name)
             from .core.inkling import optional as inkling
             work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills)

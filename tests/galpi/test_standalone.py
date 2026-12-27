@@ -41,7 +41,13 @@ def test_built_site(tmp_path, monkeypatch):
     code = initialize()["invite"]
     provision(tmp_path / "state/work")
     provision(tmp_path / "state/preview", private=True)
-    with TestClient(create_site(), base_url=host, headers={"Origin": host}) as client:
+    site = create_site()
+    assert site.models.allowed["solar"].budget is None
+    assert not (tmp_path / "state/solar-usage").exists()
+    with site.db() as db:
+        tables = db.execute("SELECT to_regclass('galpi_solar_ceiling'), to_regclass('galpi_solar_spend')")
+        assert tables.fetchone() == (None, None)
+    with TestClient(site, base_url=host, headers={"Origin": host}) as client:
         page = client.get("/")
         assert page.status_code == 200
         asset = re.search(r'src="(/work/assets/[^"]+\.js)"', page.text)
@@ -55,10 +61,15 @@ def test_built_site(tmp_path, monkeypatch):
         assert client.get("/work/solar/api/chats").json() == []
 
 
-def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("relative_import", "factory"), [
+    ("from . import solar", "solar.provider"),
+    ("from .solar import provider", "provider"),
+])
+def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypatch, relative_import, factory):
     from pathlib import Path
-    monkeypatch.delenv("GALPI_SOLAR_STORE", raising=False)
-    monkeypatch.delenv("GALPI_SOLAR_SERVICE", raising=False)
+    # Even an obsolete ledger setting must not affect a hosted launch.
+    monkeypatch.setenv("GALPI_SOLAR_STORE", str(tmp_path / "unavailable"))
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "offline")
     from fastapi.testclient import TestClient
     from galpi.website import create_site
 
@@ -71,9 +82,9 @@ def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypat
     (legacy / "__init__.py").touch()
     (legacy / "api.py").write_text("from galpi.backend.api import create_app, Luna\n")
     (legacy / "web_models.py").write_text(
-        "from pathlib import Path\nfrom . import solar\n"
+        f"from pathlib import Path\n{relative_import}\n"
         "def mini():\n"
-        "    return solar.provider(Path(__file__).parent / 'budget', api_key='fictional', limit_usd=15)\n")
+        f"    return {factory}(Path(__file__).parent / 'budget', api_key='fictional', limit_usd=15)\n")
     # Even if this file exists in the old package, the hosted loader must use
     # the current implementation and never import the retired dependency.
     (legacy / "solar.py").write_text("raise AssertionError('Loaded the old provider')\n")
@@ -91,11 +102,11 @@ def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypat
                             CHATNEXT_EMBEDDING="lexical", GALPI_ACCOUNT_DELIVERY="screen",
                             OPENAI_API_KEY=secrets.token_hex()).items():
         monkeypatch.setenv(name, value)
-    with TestClient(create_site(), base_url=host) as client:
+    site = create_site()
+    assert site.models.allowed["solar"].budget is None
+    with TestClient(site, base_url=host) as client:
         assert set(client.get("/work/session").json()["models"]) == {"solar", "luna"}
-    assert not any((legacy / "budget").iterdir())
-    with Store(tmp_path / "work").db() as db:
-        assert db.execute("SELECT micro_usd FROM galpi_solar_ceiling WHERE id=1").fetchone() == (15_000_000,)
+    assert not (legacy / "budget").exists()
 
 
 def test_existing_shared_code_keeps_one_limit_until_rotation(tmp_path):
@@ -168,3 +179,19 @@ def test_evaluation_cannot_spend_from_a_disposable_database(tmp_path, monkeypatc
     monkeypatch.setenv("GALPI_EVAL_SOLAR_STORE", str(isolated_host() / "budget"))
     with pytest.raises(RuntimeError, match="persistent_evaluation"):
         evaluation_provider(tmp_path)
+
+
+def test_evaluation_configuration_is_scoped_to_one_provider(tmp_path, monkeypatch):
+    import os
+    from galpi.core import solar
+    from scripts.galpi_eval_store import evaluation_provider
+
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "development")
+    monkeypatch.setenv("GALPI_SOLAR_STORE", str(tmp_path / "development"))
+    monkeypatch.setenv("GALPI_EVAL_SOLAR_SERVICE", "evaluation")
+    monkeypatch.setenv("GALPI_EVAL_SOLAR_STORE", str(tmp_path / "evaluation"))
+    monkeypatch.setattr(solar, "provider", lambda root, **options: options)
+    options = evaluation_provider(tmp_path / "meter", api_key="fixture", limit_usd=5)
+    assert options == dict(store=str(tmp_path / "evaluation"), service="evaluation", api_key="fixture", limit_usd=5)
+    assert os.environ["GALPI_SOLAR_SERVICE"] == "development"
+    assert os.environ["GALPI_SOLAR_STORE"] == str(tmp_path / "development")

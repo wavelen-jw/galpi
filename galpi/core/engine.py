@@ -10,6 +10,7 @@ from openai import APITimeoutError
 from galpi.backend.compaction import policy
 from galpi.backend.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, limits
 from galpi.backend.store import digest, dump
+from galpi.model_usage import record_calls
 
 from .context import assemble, fit, flatten
 from .tools import Access, available, Sources
@@ -542,4 +543,7 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
             run.receipts.append(dict(operation="provider_error", error=safe))
         run.error = safe if isinstance(safe, str) and safe.isidentifier() and len(safe) < 64 else type(exc).__name__
     finally:
-        await run.finish()
+        try:
+            await record_calls(store, owner, provider, run.receipts, run.row["created"])
+        finally:
+            await run.finish()

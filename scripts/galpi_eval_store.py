@@ -33,5 +33,4 @@ def evaluation_provider(root, **kwargs):
     store = os.getenv("GALPI_EVAL_SOLAR_STORE")
     if not service or not store or Path(store).resolve().is_relative_to(host):
         raise RuntimeError("persistent_evaluation_solar_store_and_service_required")
-    os.environ.update(GALPI_SOLAR_STORE=store, GALPI_SOLAR_SERVICE=service)
-    return provider(root, **kwargs)
+    return provider(root, store=store, service=service, **kwargs)

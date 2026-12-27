@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from galpi import pg_backup
+from galpi import model_usage, pg_backup
 from galpi.backend.store import Store
 from galpi.pg_primary import initialize
 from galpi.pg_transfer import postgres, statement
@@ -52,6 +52,8 @@ def test_restore_native_database_and_reconnect(tmp_path, monkeypatch):
         try:
             store = Store(src)
             with store.db() as db:
+                row = model_usage.Settings().row("2026-12", "a"*32, "solar", dict(input_tokens=5, output_tokens=3))
+                db.pg.execute(model_usage.UPSERT, row)
                 pid = db.execute("SELECT pg_backend_pid()").fetchone()[0]
             assert admin.execute(
                 "SELECT pg_terminate_backend(%s, 3000)", (pid,)
@@ -78,6 +80,8 @@ def test_restore_native_database_and_reconnect(tmp_path, monkeypatch):
             assert (restored.root / ".galpi-primary").is_file()
             check(restored)
             with restored.db() as db:
+                assert db.execute("SELECT month,model,calls,total_tokens FROM galpi_model_usage").fetchall() == [
+                    ("2026-12", "solar", 1, 8)]
                 assert not db.execute("SELECT 1 FROM settings WHERE name='galpi.solar.reconcile'").fetchone()
             assert (dest / "link/0/room").read_bytes() == b"one edit"
             (backup / "link/0/room").write_bytes(b"invalid")
@@ -146,13 +150,10 @@ def test_online_snapshot_keeps_saved_data_without_reactivating_rooms(
             admin.execute(statement("DROP DATABASE {} WITH (FORCE)", target))
             admin.execute(statement("DROP SCHEMA {} CASCADE", ns))
 
-def test_restoring_solar_ledger_preserves_holds_but_requires_reconciliation(tmp_path, monkeypatch):
+def test_restoring_solar_ledger_preserves_holds_but_requires_reconciliation(tmp_path, monkeypatch, solar_store):
     from galpi.core.solar import _Budget, ProviderProblem
-    from scripts.galpi_eval_store import provision
 
-    src = provision(tmp_path / "work")
-    monkeypatch.delenv("GALPI_SOLAR_SERVICE", raising=False)
-    monkeypatch.setenv("GALPI_SOLAR_STORE", str(src))
+    src = solar_store
     original = _Budget(tmp_path / "meter", 0.1)
     hold = original.reserve(200, 300, (2, 4))
     with restored_store(src, tmp_path, monkeypatch) as store:

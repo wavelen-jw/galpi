@@ -68,5 +68,7 @@ def pg_session(tmp_path):
 def solar_store(tmp_path, monkeypatch):
     monkeypatch.delenv("GALPI_SOLAR_SERVICE", raising=False)
     root = provision(tmp_path / "meter-store")
+    with Store(root).db() as db:
+        db.pg.execute((Path(__file__).resolve().parents[1] / "scripts/galpi_solar_budget_upgrade.sql").read_text())
     monkeypatch.setenv("GALPI_SOLAR_STORE", str(root))
     return root

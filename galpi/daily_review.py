@@ -117,19 +117,23 @@ class Packet:
         return False
 
 
-async def analyze(provider, packet):
+async def analyze(provider, packet, *, receipts=None):
     items = packet.input()
     caps = policy(provider)[0]
     cap = min(caps.output, 6144)
     if limits(items) + limits(getattr(provider, "instructions", GUIDE)) + cap + 1024 > caps.window:
         raise ValueError("input_budget")
     outcome = None
+    if receipts is not None:
+        receipts.append({"operation":"stream_interrupted"})
     async with aclosing(provider.stream(items, [], True, cap)) as stream:
         async for event, value in stream:
             if event == "response":
                 if outcome is not None:
                     raise ValueError("duplicate_response")
                 outcome = value
+                if receipts is not None:
+                    receipts[-1] = {"usage": value.get("usage")}
     if not outcome or outcome.get("status") != "completed":
         raise ValueError("incomplete")
     output = outcome["output"]

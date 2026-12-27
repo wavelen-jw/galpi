@@ -1,7 +1,7 @@
 """Solar Mini 4.5 text and tool streaming via the verified Upstage endpoint.
 
-The caller supplies the credential. A provisioned Galpi PostgreSQL schema
-owns the spending ceiling and ledger independently of the credential.
+Hosted Galpi reports usage like every other model. Only development and
+evaluation calls reserve funds in a dedicated PostgreSQL ledger.
 """
 import asyncio
 from collections.abc import AsyncGenerator
@@ -92,7 +92,7 @@ def check_http(status, retry_after=None):
 class _Budget:
     """Reserve the full window per request. Keep the hold on missing usage or interruption."""
 
-    def __init__(self, root, limit_usd):
+    def __init__(self, root, limit_usd, *, store=None, service=None):
         if (type(limit_usd) not in (float, int, Decimal)
                 or not math.isfinite(limit_usd) or not 0 < limit_usd <= 15):
             raise ValueError("invalid_spend_limit")
@@ -111,11 +111,13 @@ class _Budget:
         # Never silently start a fresh budget over an existing local ledger.
         if any(root.iterdir()):
             raise ValueError("dedicated_budget_directory_required")
-        self._service = os.getenv("GALPI_SOLAR_SERVICE")
+        # A missing evaluation store must never select the hosted work schema.
+        if store is None and service is None:
+            store = os.getenv("GALPI_SOLAR_STORE")
+            service = os.getenv("GALPI_SOLAR_SERVICE")
+        self._service = service
         if self._service is not None and not re.fullmatch(r"[a-zA-Z0-9_.-]+", self._service):
             raise ValueError("invalid_solar_budget_service")
-        # A separate ledger connection needs its own verified schema marker.
-        store = os.getenv("GALPI_SOLAR_STORE", None if self._service else os.getenv("GALPI_WORK_DATA"))
         if not store:
             raise ValueError("solar_budget_store_required")
         from galpi.pg_primary import MARKER, check_work_store
@@ -137,18 +139,17 @@ class _Budget:
         from galpi.pg_transfer import postgres
 
         try:
-            connection = postgres(service=self._service)
+            with postgres(service=self._service) as db:
+                # SUM must see a competing reservation committed while we waited
+                # for the ceiling row. The network request never holds this lock.
+                db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                select_schema(db, self._marker)
+                if db.execute("SELECT 1 FROM settings WHERE name='galpi.solar.reconcile'").fetchone():
+                    raise ProviderProblem("solar_budget_reconciliation_required")
+                yield db
         except import_module("psycopg").Error:
-            # Never expose connection details or retry against a different ledger.
+            # A missing ledger or connection error must stop the evaluation.
             raise ProviderProblem("solar_budget_unavailable") from None
-        with connection as db:
-            # SUM must see a competing reservation committed while we waited
-            # for the ceiling row. The network request never holds this lock.
-            db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            select_schema(db, self._marker)
-            if db.execute("SELECT 1 FROM settings WHERE name='galpi.solar.reconcile'").fetchone():
-                raise ProviderProblem("solar_budget_reconciliation_required")
-            yield db
 
     @staticmethod
     def _lock(db):
@@ -374,7 +375,10 @@ class _Provider:
         if tools and not final:
             body["tools"] = [{"type": "function", "function": {k: t[k] for k in FUN_FIELDS}} for t in tools]
             body["tool_choice"] = "auto"
-        reservation = await asyncio.to_thread(self.budget.reserve, self.profile.window, cap, self.profile.prices)
+        budget = self.budget
+        reservation = None
+        if budget is not None:
+            reservation = await asyncio.to_thread(budget.reserve, self.profile.window, cap, self.profile.prices)
         actual_provider, model, request_id, response_id, finish = None, None, None, None, None
         calls, reasoning_fragments = {}, []
         text, tokens = [], {}
@@ -434,8 +438,8 @@ class _Provider:
             raise ProviderProblem("provider_network_or_status") from None
         if not end or not finish or not model:
             raise ProviderProblem("incomplete_provider_stream")
-        if tokens:
-            await asyncio.to_thread(self.budget.settle, reservation, tokens["cost_usd"])
+        if tokens and budget is not None:
+            await asyncio.to_thread(budget.settle, reservation, tokens["cost_usd"])
         tail = gate.finish()
         if tail:
             text.append(tail)
@@ -534,8 +538,18 @@ class _Provider:
         raise ProviderProblem("summary_stream_interrupted")
 
 
-def provider(budget_root, *, api_key, limit_usd):
-    """Check the local spending policy without contacting the model provider."""
+def _check_credential(api_key):
     if not isinstance(api_key, str) or not api_key or not api_key.isascii() or not api_key.isprintable() or " " in api_key:
         raise ValueError("invalid_provider_credential")
-    return _Provider(api_key, _Budget(budget_root, limit_usd))
+
+
+def production_provider(*, api_key):
+    """Hosted application only. Usage is collected by Galpi's model metrics."""
+    _check_credential(api_key)
+    return _Provider(api_key, None)
+
+
+def provider(budget_root, *, api_key, limit_usd, store=None, service=None):
+    """Development and evaluation always require a working budget before use."""
+    _check_credential(api_key)
+    return _Provider(api_key, _Budget(budget_root, limit_usd, store=store, service=service))

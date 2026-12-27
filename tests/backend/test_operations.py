@@ -40,3 +40,9 @@ def test_verify_actual_route():
     fake.profile.provider="b"
     with pytest.raises(RuntimeError,match="route_probe_failed"):
         asyncio.run(ops.probe(fake))
+
+
+def test_report_groups_turns_with_history_policy_by_model():
+    rows = [(spec.destination + ("fixture" if spec.id == "solar" else "") + "/history=1/web=0",
+             "completed", '[{"usage":{"total_tokens":42}}]') for spec in ops.DEFAULTS]
+    assert {key: item["tokens"] for key, item in ops.metrics(rows).items()} == {"luna":42,"solar":42}

@@ -1,4 +1,4 @@
--- Apply as owner of a provisioned Galpi schema before starting Solar.
+-- Development/evaluation only. Apply in a dedicated, persistent Galpi budget schema.
 -- Do not discard outstanding reservations or reset a previously lowered ceiling.
 BEGIN;
 SET LOCAL lock_timeout = '5s';

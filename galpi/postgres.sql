@@ -524,8 +524,6 @@ CREATE FUNCTION "on_trash_turn_removed"() RETURNS trigger LANGUAGE plpgsql SET s
 CREATE TRIGGER trash_turn_removed AFTER DELETE ON turns  FOR EACH ROW EXECUTE FUNCTION "on_trash_turn_removed"();
 CREATE INDEX block_trigram ON blocks USING gin(body public.gin_trgm_ops);
 CREATE VIEW idx AS SELECT id AS rowid, body FROM blocks;
-CREATE TABLE galpi_solar_ceiling (id integer PRIMARY KEY CHECK (id=1), micro_usd bigint NOT NULL CHECK(micro_usd BETWEEN 0 AND 15000000));
-CREATE TABLE galpi_solar_spend (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, micro_usd bigint NOT NULL CHECK(micro_usd>=0), measured boolean NOT NULL DEFAULT false);
 CREATE FUNCTION json_each(text) RETURNS TABLE(key bigint,value text) LANGUAGE sql IMMUTABLE
         AS $$ SELECT ord-1,v FROM jsonb_array_elements_text($1::jsonb) WITH ORDINALITY j(v,ord) $$;
 CREATE FUNCTION instr(text,text) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT strpos($1,$2) $$;

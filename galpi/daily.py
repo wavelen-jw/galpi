@@ -13,6 +13,7 @@ from galpi.backend.history import extract_range
 from galpi.backend.materials import record_order
 from galpi.backend.store import digest, dump, now, uid
 from . import daily_review as review, personal, recurrence, shared
+from .model_usage import record_calls
 from .recall import terms
 
 ZONE = ZoneInfo("Asia/Seoul")
@@ -372,8 +373,14 @@ class Daily:
                     ids,scope,packet=page
                     items=[]
                     if packet.needed():
-                        async with asyncio.timeout(180):
-                            items=await review.analyze(self.models.get(job.owner),packet)
+                        provider = self.models.get(job.owner)
+                        receipts = []
+                        issued = now()
+                        try:
+                            async with asyncio.timeout(180):
+                                items=await review.analyze(provider, packet, receipts=receipts)
+                        finally:
+                            await record_calls(self.store, job.owner, provider, receipts, issued)
                     await asyncio.to_thread(self._commit,job,ids,scope,packet,items)
                 state="done"
             except PermissionError:
