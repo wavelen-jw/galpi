@@ -7,7 +7,7 @@ import type {TeamClient} from "./Teams";
 const Preview=lazy(()=>import("./NotePreview"));
 export type NoteTask={prompt:string;revision?:string};
 const summarize="이 업무공간의 메모와 관련 자료를 바탕으로 현재 업무 현황을 정리해 줘. 기존 결정과 일정을 유지하고, 진행 상황과 남은 할 일을 구분해서 메모에 넣을 내용만 간단한 마크다운으로 작성해 줘.";
-const report="이 업무공간의 메모와 관련 자료를 바탕으로 한글 기획보고서를 작성해 줘. 확정된 내용과 일정을 유지하고 제안 사항은 구분해 줘.";
+const report="이 업무공간의 메모와 관련 자료를 바탕으로 한글 보고서를 작성해 줘. 확정된 내용과 일정을 유지하고 제안 사항은 구분해 줘.";
 type Target={space:string}|{team:string};
 type Note={text:string;revision:string;writable:boolean;shared:boolean};
 const limit=4000;

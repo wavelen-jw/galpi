@@ -18,8 +18,9 @@ export type WritingFiles = {
 type Pick = (choice:WritingChoice)=>void;
 // Short navigation copy. Details, prerequisites and the binding hash come
 // from the same reviewed catalog used to construct the model request.
-const summary:Record<string,{icon:SymbolName;purpose:string;short:string}> = {
-  "policy-report":{icon:"report",short:"쟁점과 대안, 판단 근거",purpose:"목적과 제약을 살펴 실행할 방안과 선택 근거를 제시합니다."},
+const summary:Record<string,{icon:SymbolName;purpose:string;short:string;aliases?:string[]}> = {
+  "policy-report":{icon:"report",short:"현황 정리·분석·기획",aliases:["기획보고서"],
+    purpose:"보고 목적에 맞춰 현황을 정리하고, 필요하면 문제점을 분석하거나 추진방안을 제시합니다."},
   "press-release":{icon:"file",short:"독자가 체감할 변화",purpose:"독자가 체감할 변화와 효과를 제목과 첫 문단에 담습니다."},
   "speaking-notes":{icon:"quote",short:"행사 발언과 인사말",purpose:"화자와 청중, 발언 시간에 맞춰 낭독 원고나 현장용 요지를 씁니다."},
   "event-plan":{icon:"clock",short:"진행 순서와 역할",purpose:"행사 목적, 진행 순서, 시간과 담당자별 역할을 정리합니다."},
@@ -56,7 +57,7 @@ export function useSkillShortcuts(field:RefObject<HTMLTextAreaElement|null>, aut
   const query=command?.[1].toLowerCase() || "";
   const names=(m:Method)=>m.title.replaceAll(" ","").toLowerCase();
   const items=methods?.filter(m=> (m.styleTitle || m.operation==="compile-hwpx") &&
-    (names(m)+" "+summary[m.key]?.short+" "+m.key).toLowerCase().includes(query))
+    [names(m),m.key,summary[m.key]?.short,...(summary[m.key]?.aliases??[])].join(" ").toLowerCase().includes(query))
     .sort((a,b)=>Number(a.operation==="compile-hwpx")-Number(b.operation==="compile-hwpx") ||
       Number(names(b).startsWith(query))-Number(names(a).startsWith(query))) || [];
   const shown=!!command && (!methods || !!items.length);

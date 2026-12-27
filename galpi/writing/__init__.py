@@ -9,7 +9,7 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import ingest
 from galpi.backend.store import digest
 from ..workspace import check_file, connect
-from .profiles import PROFILES, REPORT_SHAPE, SHARED, STYLES, author_guide
+from .profiles import PROFILES, REPORT_SHAPE, SHARED, SOURCE_RULES, STYLES, author_guide
 from .profiles import REPORT as REPORT
 
 
@@ -58,7 +58,7 @@ def catalog():
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
                             methodSha256=expected, version=10 if style == "public-report" else 6)
                 if key == "policy-report":
-                    item.update(version=19)
+                    item.update(version=20, shared=SOURCE_RULES)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:
@@ -96,7 +96,7 @@ def builtin(item, selection):
     if item["key"] in PROFILES:
         proof.update(selection=selection, style=item["style"], styleTitle=item["styleTitle"],
                      version=item["version"], methodSha256=item["methodSha256"],
-                     styleSha256=digest(item["principles"].encode()), sharedSha256=digest(SHARED.encode()))
+                     styleSha256=digest(item["principles"].encode()), sharedSha256=digest(item["shared"].encode()))
     guide = _guide(item)
     if item["key"] == "policy-report":
         proof.update(deliveredSha256=digest(guide.encode()), singlePass=True)

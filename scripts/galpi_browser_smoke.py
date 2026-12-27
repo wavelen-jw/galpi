@@ -16,6 +16,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
+from galpi.writing.profiles import REPORT_SHAPE
 from galpi.models import LUNA, SOLAR, Model
 from galpi.backend import runs
 from galpi.backend.store import uid, now, dump
@@ -150,8 +151,11 @@ def check_formatted_manuscript(p, solar, manual=False):
     start = len(solar.inputs)
     solar.replies = [manuscript, report]
     if manual:
-        msg.fill("/policy-report")
-        p.get_by_role("listbox",name="스킬 바로가기").get_by_role("option").click()
+        report_option = p.get_by_role("listbox", name="스킬 바로가기").get_by_role("option", name="보고서", exact=True)
+        for shortcut in ("/policy-report", "/기획보고서", "/보고서"):
+            msg.fill(shortcut)
+            expect(report_option).to_be_visible()
+        report_option.click()
     else:
         solar.replies.insert(0, action("writing_method", "fixture-method", method="policy-report", scope="document"))
     count_before = p.locator(".doc-card").count()
@@ -161,8 +165,8 @@ def check_formatted_manuscript(p, solar, manual=False):
     expect(p.locator("article .applied-writing")).to_have_count(0)
     expect(p.locator("article .author").last).to_have_text("모행AI")
     assert len(solar.inputs)-start == (2 if manual else 3)
-    assert "‘함’·‘됨’을 반복해서 붙이지 않는다" not in str(solar.inputs[-2])
-    assert "‘함’·‘됨’을 반복해서 붙이지 않는다" in str(solar.inputs[-1])
+    assert REPORT_SHAPE.splitlines()[0] not in str(solar.inputs[-2])
+    assert REPORT_SHAPE in solar.inputs[-1][-1]["content"]
     expect(p.locator("article .markdown").last).to_contain_text("독서 모임 운영 계획")
     btn(p,"최초 원고 보기").click()
     draft = p.get_by_role("dialog",name="최초 원고",exact=True)

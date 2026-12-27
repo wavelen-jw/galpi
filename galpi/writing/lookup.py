@@ -12,6 +12,17 @@ from . import stages
 from .profiles import EDIT_BASIS, EDIT_SCOPE, POLICY_FOLLOWUP, PURPOSES, REVISION, SHORTEN
 
 
+# The former planning report used the same layout. Only read this pin from
+# admitted history; a new selection must always match the current catalog.
+_REPORT_V19 = "944cf8a44f0698ba5c5e2825f6eca29b8b39ed6e5d49671eb567cf994cc5fac9"
+
+
+def _known_guide(methods, key, pin):
+    return key in methods and (
+        pin == methods[key]["sha256"] or (key == "policy-report" and pin == _REPORT_V19)
+    )
+
+
 def previous_method(store, row, target, methods):
     """An explicit answer or an exact saved edition, never 'last skill in this chat'."""
     if not target:
@@ -25,11 +36,10 @@ def previous_method(store, row, target, methods):
             for receipt in reversed(json.loads(prior["receipts"])):
                 used = receipt.get("writingSkill") or {}
                 key = used.get("key")
-                if (used.get("kind") == "builtin" and used.get("delivery") not in ("revision", "multiple") and key in methods
-                        and used.get("sha256") == methods[key]["sha256"]):
+                if (used.get("kind") == "builtin" and used.get("delivery") not in ("revision", "multiple")
+                        and _known_guide(methods, key, used.get("sha256"))):
                     return key, prior["answer"]
-                if (receipt.get("reportMethodSha256") and "policy-report" in methods
-                        and receipt["reportMethodSha256"] == methods["policy-report"]["sha256"]):
+                if _known_guide(methods, "policy-report", receipt.get("reportMethodSha256")):
                     return "policy-report", prior["answer"]
             # An unmarked historical answer can still be edited. Its markup
             # alone is not proof that a particular method was used.

@@ -1,11 +1,12 @@
 """Reviewed styles for writing. The editor presentation is a separate user choice."""
 
-SHARED = (
-    "목적과 독자에 맞춰 핵심 쟁점과 판단 근거를 분명히 하고 실행할 방안을 구체화한다. "
+SOURCE_RULES = (
     "원자료와 최신 정정에 따라 주체·수치·단위·조건·예외와 결정 상태를 지킨다. "
     "관측 사실과 추정, 확정 사항과 새 제안을 구별한다. 부분 수정은 지정한 범위만 고친다. "
     "근거를 요청하면 해당 내용에 확인한 출처를 표시한다."
 )
+
+SHARED = "목적과 독자에 맞춰 핵심 쟁점과 판단 근거를 분명히 하고 실행할 방안을 구체화한다. " + SOURCE_RULES
 
 REPORT_SHAPE = """사용자가 지정한 서식·분량을 우선하고 나머지는 다음 공통 원칙을 따른다.
 - 첫 줄은 ## 문서 제목으로 쓰고 ### 장 제목과 □ **대제목**은 필요할 때만 별도 문단에 둔다.
@@ -19,7 +20,7 @@ REPORT = SHARED + "\n" + REPORT_SHAPE
 
 
 def author_guide(item):
-    return "\n".join(part for part in (SHARED, item["title"], item.get("inputs"), item.get("method")) if part)
+    return "\n".join(part for part in (item.get("shared", SHARED), item["title"], item.get("inputs"), item.get("method")) if part)
 
 
 EDIT_BASIS = (
@@ -69,7 +70,7 @@ PROFILES = {
 
 # Short selection labels only. They never enter the document or its style digest.
 PURPOSES = {
-    "policy-report": "문제해결을 위한 문제점 분석, 추진방안 보고",
+    "policy-report": "보고용 문서 작성·전면 재구성",
     "press-release": "언론에 배포할 소식",
     "speaking-notes": "낭독 원고나 발언 요지",
     "event-plan": "행사 진행 순서와 역할 분담",

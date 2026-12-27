@@ -37,7 +37,7 @@ def test_partial_guidance_and_same_turn_upgrade(key):
     assert obj.read(dict(args, method="event-plan"))["already_provided"]
     whole = obj.read(dict(args, scope="document"))
     guide, proof = writing.builtin(obj.methods[key], "auto")
-    assert whole["guidance"] == obj.plans[key].content and guide.startswith(writing.SHARED)
+    assert whole["guidance"] == obj.plans[key].content and guide.startswith(obj.methods[key]["shared"])
     assert obj.plans[key].method == obj.methods[key]["principles"]
     assert obj.methods[key]["method"] in whole["guidance"]
     assert obj.plans[key].method not in whole["guidance"]
@@ -171,7 +171,8 @@ def test_luna_selection_has_purposes_only_and_keeps_local_edits(luna, current_on
     fields = menu["parameters"]["properties"]
     assert fields["scope"]["enum"] == ["document", "multiple"]
     assert set(fields["method"]["enum"]) == set(PURPOSES) == set(writing.PROFILES)
-    assert "기획보고서 - 문제해결을 위한 문제점 분석, 추진방안 보고" in menu["description"]
+    assert "policy-report 보고서 - 보고용 문서 작성·전면 재구성" in menu["description"]
+    assert all(word not in menu["description"] for word in ("기획보고서", "현황 정리", "문제점 분석", "추진방안"))
     assert all(menu["description"].count(purpose) == 1 for purpose in PURPOSES.values())
     assert EDIT_SCOPE not in menu["description"] and writing.REPORT_SHAPE not in str(menu)
     turn = last(luna)
@@ -190,3 +191,56 @@ def test_compact_menu_preserves_revision_fallback_and_other_model_contracts():
         value = obj.read({"method": "policy-report", "scope": scope})
         assert value["scope"] == "revision" and value["guidance"] == REVISION
         assert not obj.plans
+
+
+def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
+    from galpi.models import LUNA
+    from galpi.writing.profiles import SHARED, SOURCE_RULES
+    from galpi.writing.stages import plan
+
+    obj = Lookup.for_model(LUNA)
+    menu = obj.offer(None, {}, None)
+    item = obj.methods["policy-report"]
+    assert item["title"] == "보고서" and item["version"] == 20
+    manual, proof = writing.builtin(item, "manual")
+    automatic = obj.read({"method": item["key"], "scope": "document"})
+    assert proof["sharedSha256"] == digest(item["shared"].encode()) == digest(SOURCE_RULES.encode())
+    author = plan(item, manual)
+    assert automatic["guidance"] == author.content
+    assert SHARED not in author.content and author.content.count(SOURCE_RULES) == 1
+    assert "현황만 요청하면" in author.content and "대책을 덧붙이지 않는다" in author.content
+    assert "분석이 필요하면" in author.content and "방안이 필요하면" in author.content
+    assert item["method"] not in str(menu) and item["method"] not in author.method
+    assert author.method == writing.REPORT_SHAPE == obj.plans[item["key"]].method
+    for key, other in obj.methods.items():
+        if key != item["key"]:
+            assert other["shared"] == SHARED
+
+
+def test_old_planning_report_is_recognized_only_as_admitted_history():
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from galpi.writing.lookup import previous_method
+
+    old = "944cf8a44f0698ba5c5e2825f6eca29b8b39ed6e5d49671eb567cf994cc5fac9"
+    methods = lookup().methods
+    row = dict(owner="owner", parent="prior", workspace="work", epoch=1, provider="luna")
+    prior = dict(id="prior", access="raw", answer="## 이전 보고서")
+    store = SimpleNamespace(db=nullcontext, admitted=lambda *args: [prior])
+
+    def history(receipt):
+        prior["receipts"] = dump([receipt])
+        return previous_method(store, row, "prior", methods)
+
+    proof = dict(kind="builtin", key="policy-report", sha256=old, delivery="document")
+    assert history(dict(writingSkill=proof)) == ("policy-report", prior["answer"])
+    assert history(dict(reportMethodSha256=old)) == ("policy-report", prior["answer"])
+    assert history(dict(reportMethodSha256="0" * 64))[0] is None
+    assert history(dict(writingSkill=dict(proof, key="event-plan")))[0] is None
+    assert history(dict(writingSkill=dict(proof, delivery="revision")))[0] is None
+    prior["access"] = "withheld"
+    assert history(dict(writingSkill=proof)) is None
+    with pytest.raises(HTTPException) as stale:
+        writing.bind(None, "owner", [], {"key": "policy-report", "sha256": old})
+    assert stale.value.status_code == 409

@@ -12,7 +12,7 @@ from tests.galpi.test_onedit import api, isolated
 from tests.galpi.test_writing import compose, doc
 from tests.galpi.test_writing_lookup import last
 from tests.galpi.test_writing_scope import luna
-from galpi.writing.profiles import SHARED, REPORT_SHAPE
+from galpi.writing.profiles import SHARED, REPORT_SHAPE, SOURCE_RULES
 
 
 POLICY_CONTENT = "상위 목적과 독자가 판단할 쟁점"
@@ -440,14 +440,15 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     send(luna, luna.chat, question, **options)
     author, final = luna.model.inputs[-2:]
     assert "비용과 근거" in str(author)
-    assert SHARED in str(author) and "60자" not in str(author)
+    assert SOURCE_RULES in str(author) and "60자" not in str(author)
+    assert (SHARED in str(author)) == (mode == "public")
     assert (POLICY_CONTENT in str(author)) == (mode != "public")
     guide = final[-1]["content"]
     assert question in str(final)
     assert "60자 이내" in guide and "90자까지" in guide
     assert "약 8줄" not in guide and "두 줄" not in guide and "한/글" not in guide
     assert guide.count(writing.REPORT_SHAPE) == 1
-    assert SHARED not in guide and POLICY_CONTENT not in guide
+    assert SOURCE_RULES not in guide and POLICY_CONTENT not in guide
     assert ("제목과 표를 포함해 한 쪽" in guide) == single
     assert last(luna)["receipts"][-1].get("onePage", False) == single
     if mode == "public":
