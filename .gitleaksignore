@@ -1,2 +1,5 @@
 # Fixed synthetic guest password in the link revocation test only
 58a4fbe7bc1a26f9b33d13c463a605f411c9bb22:tests/galpi/test_sharing.py:generic-api-key:309
+# Verified SHA-256 checksums of tokenizer.json and tokenizer_config.json in the initial import only.
+ddb3c83fe2e1291af28bbeeb299aa0e4c7dfa79d:chatnext/model_specs/kanana.json:generic-api-key:13
+ddb3c83fe2e1291af28bbeeb299aa0e4c7dfa79d:chatnext/model_specs/kanana.json:generic-api-key:14
