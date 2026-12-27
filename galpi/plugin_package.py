@@ -18,9 +18,9 @@ MAX_TOTAL = 24 * 1024**2
 MAX_ENTRIES = 512
 MAX_REMOTE = 48
 _INDEX = "index.html"
-_BAD_ZIP = "정적 웹앱 ZIP 파일과 index.html 위치를 확인하세요."
+_BAD_ZIP = "올바른 정적 웹앱 ZIP인지 확인하세요. 빌드 결과의 index.html과 필요한 파일을 한 폴더에 모아 암호 없이 압축하세요."
 _TOO_BIG = "앱은 8MB, 압축 해제 후 24MB, 파일과 폴더는 512개까지 허용합니다."
-_BAD_NAME = "앱에서 지원하지 않는 경로나 파일 형식이 있습니다."
+_BAD_NAME = "지원하지 않는 경로·형식 또는 중복 파일이 있습니다. 소스와 node_modules를 제외하고 빌드된 정적 파일만 상대 경로로 담으세요."
 _BAD_URL = "서버에서 허용한 내부 HTTPS 주소를 입력하세요. 인증값과 조회 조건은 제외하세요."
 _UNAVAILABLE = "내부 앱을 불러오지 못했습니다. 허용 주소와 HTTPS 인증서, 정적 파일 형식을 확인하세요."
 
@@ -113,7 +113,7 @@ def _static(kind, content):
             if name != _INDEX and _mime(name) in _SCRIPT:
                 raw.decode("utf-8")
         if "\0" in html or not re.search(r"<(?:!doctype\s+html|[a-z])", html, re.I):
-            raise ValueError("index.html의 HTML 내용을 확인하세요.")
+            raise ValueError("HTML을 읽을 수 없습니다. 앱의 시작 화면을 UTF-8 HTML로 저장해 주세요.")
     except UnicodeError:
         raise ValueError("앱의 HTML·JS·CSS 파일은 UTF-8로 저장해 주세요.") from None
     return data

@@ -96,7 +96,7 @@
 .pl-diff .pl-grants {margin:0}
 .pl-page-versions .pl-actions .pl-link {margin-right:auto}
 @media (min-width:761px) {
-  .pl-page-publish .pl-preview {position:sticky;top:0;height:68dvh}
+  .pl-registration .pl-preview {position:sticky;top:0;height:68dvh;align-self:start}
 }
 @media (max-width:760px) {
   .pl-registration {grid-template-columns:minmax(0,1fr);gap:16px}
@@ -113,3 +113,9 @@
   .pl-actions .pl-text-danger {font-size:13px}
   .pl-grants>div {grid-template-columns:minmax(0,1fr);gap:0}
 }
+
+.pl-compat {display:grid;gap:6px;padding:12px;background:var(--well);border-radius:12px;
+  max-height:260px;overflow:auto;overflow-wrap:anywhere;line-height:1.5;font-size:14px}
+.pl-compat details {border-top:1px solid var(--line);padding-top:6px}
+.pl-compat summary {cursor:pointer;font-weight:600;color:var(--bad)}
+.pl-compat small {color:var(--sub)}

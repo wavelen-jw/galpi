@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 from .accounts import COOKIE as ACCOUNT_COOKIE
 from .plugin_service import Session, Service
-from . import plugin_admin
+from . import plugin_admin, plugin_compat, plugin_examples
 from . import plugin_package as package, plugin_store as store, web_access
 
 PREFIX = "/work/plugin-frame/"
@@ -262,6 +262,8 @@ class PluginHost:
         item = None
         with self.site.db() as db:
             _identity(db, name, uid)
+            if action == "example":
+                return plugin_examples.example(data.get("kind"))
             if action in ("release", "check"):
                 key = data.get("run")
                 if not isinstance(key, str):
@@ -362,7 +364,12 @@ class PluginHost:
                 store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
             if directory:
                 _Directory(self, db).require(uid, url, app)
-        return self._issue(name, uid, item, files, upstream, principal)
+        # Inspect only the already isolated preview package, never a normal launch.
+        issues = plugin_compat.inspect_files(files, remote=kind == "url") if not item else None
+        ticket = self._issue(name, uid, item, files, upstream, principal)
+        if issues is not None:
+            ticket["issues"] = issues
+        return ticket
 
     async def request(self, req, name):
         uid = req.headers.get("x-galpi-workspace")

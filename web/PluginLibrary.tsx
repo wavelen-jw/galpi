@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {Icon, Modal} from "./ui";
 import {PluginData} from "./PluginData";
+import {PluginGuide} from "./PluginGuide";
 import {PluginFrame} from "./PluginFrame";
 import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {permissionHelp, pluginPermissions} from "./pluginPermissions";
@@ -61,6 +62,18 @@ function PermissionSummary({permissions,installed}:{permissions:string[];install
 
 function releasePreview(account:string,run:string) {
   if(run)void pluginRequest(account,{action:"release",run}).catch(()=>{ /* Tickets also expire on the server. */ });
+}
+
+function Compatibility({issues}:{issues:NonNullable<PluginTicket["issues"]>}) {
+  return <div className="pl-compat" role="status" aria-label="호환성 점검">
+    <b>{issues.length?"호환성 점검 · 확인할 항목 "+issues.length+"건":"호환성 점검 · 알려진 문제 없음"}</b>
+    {issues.map((issue,i)=><details key={i} open={i===0}>
+      <summary>{issue.reason}</summary>
+      <small><bdi>{issue.file}</bdi>{issue.line>0?" · "+issue.line+"행":""}</small>
+      <p>{issue.fix}</p>
+    </details>)}
+    <small>정적 검사로 확인한 범위입니다. 미리보기에서 실제 동작도 확인하세요.</small>
+  </div>;
 }
 
 function Register({account,item,services=[],run,created}:{
@@ -126,6 +139,7 @@ function Register({account,item,services=[],run,created}:{
   return <div className="pl-registration">
     <section className="pl-stack">
       {item&&<small>현재 사용 중인 v{item.version}의 설정을 불러왔습니다. 새 앱을 미리 보고 v{item.latest+1}로 게시하세요.</small>}
+      <PluginGuide account={account} remote={remote} permissions={permissions}/>
       <div className="pl-tabs" role="group" aria-label="등록 방식">
         {[false,true].map(isURL=><button type="button" key={String(isURL)} aria-pressed={remote===isURL}
           onClick={()=>{if(isURL!==remote){setRemote(isURL);resetPreview();setFile(undefined);}}}>
@@ -179,6 +193,7 @@ function Register({account,item,services=[],run,created}:{
         </div>
       </div>
       {item&&<PermissionDiff before={item.permissions} after={permissions} checked={approved} change={approve}/>}
+      {preview?.issues&&<Compatibility key={preview.run} issues={preview.issues}/>}
       <div className="pl-actions">
         <button className="secondary" disabled={!source} onClick={()=>request("preview")}>
           {preview?"미리보기 새로고침":"미리보기"}
@@ -187,7 +202,7 @@ function Register({account,item,services=[],run,created}:{
           {item?"새 버전 게시":"등록하기"}
         </button>
       </div>
-      <small>{item?"공유 대상은 그대로 유지됩니다. 동료는 업데이트 여부를 직접 선택합니다.":"미리본 뒤 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요."}</small>
+      <small>{item?"공유 대상은 그대로 유지됩니다. 동료는 업데이트 여부를 직접 선택합니다.":"미리보기에서 호환성을 자동으로 점검합니다. 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요."}</small>
     </section>
     {connection.dialog}
     <section className="pl-preview" aria-label="미리보기">

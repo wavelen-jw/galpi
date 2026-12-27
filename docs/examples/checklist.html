@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>준비물 체크리스트</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:auto;padding:22px;max-width:620px;font:16px/1.5 system-ui;color:#183345;background:#fafcfb}
+  h1{font-size:22px;margin:0}header,form,li,label{display:flex;align-items:center;gap:10px}
+  header,li{justify-content:space-between}header{flex-wrap:wrap}
+  output{color:#146450;font-weight:700}progress{width:100%;accent-color:#11745d;margin:10px 0 18px}
+  input,button{font:inherit;padding:9px;border-radius:8px;min-width:0}
+  #item{flex:1;border:1px solid #a3b8b0}button{border:none;cursor:pointer;color:#365950;background:#eff5f1}
+  form button{padding-inline:18px;color:white;background:#11745d}ul{list-style:none;padding:0}
+  li{border-bottom:1px solid #d8e6df;padding-block:10px}
+  label{flex:1;overflow-wrap:anywhere}li:has(:checked) span{text-decoration:line-through;color:#547069}
+  input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:#11745d}
+</style>
+<header><h1>준비물 체크리스트</h1><output id="count"></output></header>
+<progress aria-label="준비한 비율" value="0" max="1"></progress>
+<form><input id="item" placeholder="준비물 입력" aria-label="준비물" maxlength="80" required><button id="add" type="button">추가</button></form>
+<ul></ul>
+<script>
+  const list = document.querySelector('ul');
+  const item = document.querySelector('#item');
+  function update() {
+    const total = list.children.length;
+    const done = list.querySelectorAll(':checked').length;
+    document.querySelector('#count').textContent = done + ' / ' + total + '개 완료';
+    document.querySelector('progress').value = total ? done / total : 0;
+  }
+  function add(text) {
+    const row = document.createElement('li');
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.autocomplete = 'off'; // 목록 순서가 바뀌면 체크 대상이 달라집니다.
+    const title = document.createElement('span');
+    title.textContent = text;
+    label.append(input, title);
+    const remove = document.createElement('button');
+    remove.textContent = '삭제';
+    remove.setAttribute('aria-label', text + ' 삭제');
+    remove.onclick = () => { row.remove(); update(); };
+    row.append(label, remove);
+    list.append(row);
+    update();
+  }
+  list.onchange = update;
+  function addItem() {
+    if (item.value.trim()) add(item.value.trim());
+    item.value = '';
+    item.focus();
+  }
+  document.querySelector('#add').onclick = addItem;
+  item.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      addItem();
+    }
+  };
+  ['참석자 명단', '회의 자료', '발표 장비'].forEach(add);
+</script>
+</html>

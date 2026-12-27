@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>회의 안건 정리</title>
+<link rel="stylesheet" href="./agenda.css">
+<h1>회의 안건 정리</h1>
+<form>
+  <label>안건<input name="topic" required maxlength="120" placeholder="검토할 내용"></label>
+  <label>담당자<input name="owner" required maxlength="40" placeholder="이름 또는 부서"></label>
+  <button type="button">추가</button>
+</form>
+<ol></ol>
+<label>공유용 문안<textarea readonly rows="4"></textarea></label>
+<script src="./agenda.js"></script>
+</html>

@@ -5,7 +5,8 @@ import "./pluginService.css";
 
 type Operation={method:"GET"|"POST";endpoint:string;label:string;query?:string[]};
 type Service={name:string;url:string;login:boolean;loginUrl?:string;revision?:string;apis:Operation[]};
-export type PluginTicket={src:string;run:string;resume?:string;service?:Service};
+type Issue={code:string;file:string;line:number;reason:string;fix:string};
+export type PluginTicket={issues?:Issue[];src:string;run:string;resume?:string;service?:Service};
 type RequestData=Record<string,unknown>|FormData;
 type Challenge={login:Service};
 type Pending={service:Service;data:RequestData;finish:(ticket?:PluginTicket)=>void};
