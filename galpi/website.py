@@ -30,6 +30,7 @@ from .app import build
 from .models import Destinations, LUNA, SOLAR
 from .onedit.assets import Config
 from .sidebar import sidebar
+from .tool_market_store import bundles_enabled
 
 ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
 READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
@@ -552,6 +553,7 @@ class Site:
         allowed = await asyncio.to_thread(self.account_models,uid) if uid and self.accounts else self.models.available()
         response = JSONResponse(dict(enabled=False, archive=True, examples=[],
                                      workspace=uid, version=__version__, models=list(allowed),
+                                     toolBundles=bool(uid) and bundles_enabled(),
                                      modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],
                                      **details))
         if renew:

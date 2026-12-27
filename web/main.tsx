@@ -1949,7 +1949,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             }}>{work.recent.name} · 임시본 이어서 편집</button>}
           </div>}
           {!settings && notice}
-          {canConsult&&bundleLink.id&&demo.workspace&&<ChatBundle
+          {canConsult&&demo.toolBundles&&bundleLink.id&&demo.workspace&&<ChatBundle
             key={JSON.stringify([sourceBinding,bundleChat,bundleLink.id])}
             account={demo.workspace} workspace={sourceSpace} model={model} bundle={bundleLink.id}
             disabled={blocked||plugins.pending} paused={!!marketBinding||!!plugins.dialog}
@@ -2166,7 +2166,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </Modal>}
     {canConsult && marketBinding===sourceBinding && demo?.workspace && <ToolMarket
       account={demo.workspace} workspace={sourceSpace} model={model} skills={canPickSkill}
-      entry={marketEntry} close={()=>showMarket("")} onAction={performTool} start={(question,bundle)=>{
+      entry={demo.toolBundles?marketEntry:undefined} close={()=>showMarket("")} onAction={performTool} start={(question,bundle)=>{
         if(marketContext()!==sourceBinding)return;
         showMarket("");void startChat(undefined,undefined,false,{question,bundle});
       }}/>}

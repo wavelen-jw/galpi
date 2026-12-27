@@ -1,4 +1,6 @@
 """An account can group references, never transfer their grants, state, or identities."""
+import pytest
+
 from tests.core.test_app import send
 from tests.galpi.test_accounts import LUNA, SECOND, browsers, register
 from tests.galpi.test_connector_admin import FIRST, operator
@@ -14,6 +16,11 @@ from tests.galpi.test_writing import compose
 
 
 INFO = dict(name="예산 집행 검토", description="자료를 조회하고 검토 결과를 작성합니다.")
+
+
+@pytest.fixture(autouse=True)
+def enable_bundles(monkeypatch):
+    monkeypatch.setenv("GALPI_TOOL_BUNDLES", "1")
 
 
 def ref(kind, key):

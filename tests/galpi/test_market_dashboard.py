@@ -83,7 +83,8 @@ def test_market_connector_requires_review_and_only_sends_selected_metadata():
         assert page.is_visible("#market-open")
 
 
-def test_market_operator_reviews_pinned_version_and_report_separately():
+def test_market_operator_reviews_pinned_version_and_report_separately(monkeypatch):
+    monkeypatch.delenv("GALPI_TOOL_BUNDLES", raising=False)
     skill = entry(kind="skill", name="보고서 초안", status="pending", materials=["보고 양식"], id="guide",
                   scope="org", org="가상 기관", uses=6, users=3, repeaters=2, version="f"*64)
     plugin = entry(kind="plugin", name="일정 도우미", status="pending", id="helper", version="1",
@@ -107,6 +108,8 @@ def test_market_operator_reviews_pinned_version_and_report_separately():
             report["resolved"] = True
 
     with market_screen([skill, plugin], update, [report, removed]) as (page, requests):
+        assert not page.locator('#market-kind option[value="bundle"]').count()
+        assert "묶음" not in page.text_content("#market-nav")
         page.on("dialog", lambda dialog: dialog.accept())
         page.click("#market-tab")
         page.check("#market-approval")

@@ -7,7 +7,7 @@ from tests.galpi.test_connector_admin import operator
 from tests.galpi.test_connector_use import setup
 from tests.galpi.test_personal_skills import act
 from tests.galpi.test_plugins import upload
-from tests.galpi.test_tool_bundles import create, ref
+from tests.galpi.test_tool_bundles import create, enable_bundles, ref
 from tests.galpi.test_tool_market import ORG, SKILL, account, find, four, key, market, publish
 from tests.galpi.test_website import site
 

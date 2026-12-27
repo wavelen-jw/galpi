@@ -1,5 +1,11 @@
 """Market joins are optional on existing member schemas until the SQL upgrade."""
+import os
+
 from .backend.store import now
+
+
+def bundles_enabled() -> bool:
+    return os.getenv("GALPI_TOOL_BUNDLES") == "1"
 
 
 def ready(db):

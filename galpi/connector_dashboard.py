@@ -6,7 +6,7 @@ import json
 
 from .connector_editor import EDITOR_CSS, EDITOR_HTML, EDITOR_SCRIPT
 from .connector_operations import STATISTICS_KEYS
-from .market_dashboard import MARKET_CSS, MARKET_PANEL, MARKET_SCRIPT
+from .market_dashboard import MARKET_CSS, market_panel, MARKET_SCRIPT
 from .ops_log import STYLE
 from .plugin_dashboard import WEB_CSS, WEB_PANEL, WEB_SCRIPT
 
@@ -613,6 +613,6 @@ def dashboard(uid: str, data: dict) -> str:
 </article></form>
 </div></div>
 {WEB_PANEL}
-{MARKET_PANEL}
+{market_panel()}
 </main>
 <script>{_SCRIPT}</script></body></html>"""

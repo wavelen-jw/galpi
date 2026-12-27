@@ -1,4 +1,5 @@
 """Market administration in the same-origin connector dashboard."""
+from .tool_market_store import bundles_enabled
 
 MARKET_CSS = """
 #market-panel .connector-grid{margin-top:12px}
@@ -22,14 +23,18 @@ MARKET_CSS = """
 @media(max-width:750px){#market-list{max-height:180px}#market-panel aside h2{margin-bottom:4px}}
 """
 
-MARKET_PANEL = """
+
+def market_panel():
+    bundles = bundles_enabled()
+    option = '<option value="bundle">묶음</option>' if bundles else ""
+    return f"""
 <div id="market-panel" hidden>
 <div class="line split" id="market-nav" hidden>
 <div class="line" role="group" aria-label="마켓 관리">
 <button id="market-items-tab" class="secondary" aria-pressed="true">게시 관리</button>
 <button id="market-reports-tab" class="secondary" aria-pressed="false">신고 관리</button>
 </div>
-<div><label><input type="checkbox" id="market-approval">스킬·플러그인·묶음 게시 전 관리자 승인</label>
+<div><label><input type="checkbox" id="market-approval">스킬·플러그인{'·묶음' if bundles else ''} 게시 전 관리자 승인</label>
 <p>변경 후 접수한 신청부터 적용됩니다. 이미 대기 중인 건은 직접 처리하세요.</p></div>
 </div>
 <div class="connector-grid">
@@ -40,7 +45,7 @@ MARKET_PANEL = """
 <div class="market-filters">
 <select id="market-kind" aria-label="도구 유형">
 <option value="">전체 유형</option><option value="skill">스킬</option><option value="plugin">플러그인</option>
-<option value="connector">커넥터</option><option value="bundle">묶음</option></select>
+<option value="connector">커넥터</option>{option}</select>
 <select id="market-filter" aria-label="처리 상태"></select>
 </div>
 <div id="market-list"></div>
@@ -87,6 +92,7 @@ MARKET_PANEL = """
 </div>
 </div>
 """
+
 
 MARKET_SCRIPT = r"""
 (function marketAdmin() {

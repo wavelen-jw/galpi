@@ -21,7 +21,7 @@ export type MarketItem={
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };
-type Catalog={bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;admin:boolean};
+type Catalog={toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;admin:boolean};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin">&{permissions?:string[]};
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
@@ -389,7 +389,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
     close={close} navigation={<>
       {page!=="list"&&<button className="icon-btn tm-back" aria-label="뒤로" disabled={busy} onClick={back}><Icon name="arrow"/></button>}
       <span className="tm-head">{headings[page]}</span>
-      {page==="list"&&catalog&&<button className="tm-link" disabled={busy} onClick={()=>go("create")}>묶음 만들기</button>}
+      {page==="list"&&catalog?.toolBundles&&<button className="tm-link" disabled={busy} onClick={()=>go("create")}>묶음 만들기</button>}
       {page==="list"&&catalog&&<button className="tm-link" disabled={busy} onClick={()=>go("manage")}><Icon name="plus" size={17}/>등록·관리</button>}
     </>}>
     <div className="panel-body" ref={body} tabIndex={-1}>
@@ -412,7 +412,8 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
         <div className="tm-bar">
           <div className="tm-types" role="group" aria-label="도구 유형">
             <button aria-pressed={!type} onClick={()=>filter("")}>전체</button>
-            {kinds.map(kind=><button key={kind} aria-pressed={type===kind} onClick={()=>filter(kind)}>{labels[kind]}</button>)}
+            {kinds.filter(kind=>kind!=="bundle"||catalog.toolBundles).map(kind=>
+              <button key={kind} aria-pressed={type===kind} onClick={()=>filter(kind)}>{labels[kind]}</button>)}
           </div>
           <select aria-label="업무 분야" value={field} onChange={e=>setField(e.target.value)}>
             <option value="">모든 업무 분야</option>
@@ -447,7 +448,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
             <button className="secondary" onClick={()=>go("manage")}>도구 등록하기</button>}
         </div>}
       </>}
-      {catalog&&(page==="create"||page==="edit")&&<BundleEditor item={page==="edit"?item:undefined} items={catalog.items} busy={busy}
+      {catalog?.toolBundles&&(page==="create"||page==="edit")&&<BundleEditor item={page==="edit"?item:undefined} items={catalog.items} busy={busy}
         submit={data=>page==="edit"?mutate(data):void send(data)}/>}
       {catalog&&item&&page==="addSelected"&&<BundleAdd item={item} items={catalog.items} busy={busy} skills={skills}
         submit={selected=>mutate({action:"market.addSelected",selected})}/>}
