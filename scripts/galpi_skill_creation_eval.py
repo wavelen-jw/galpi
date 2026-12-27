@@ -10,7 +10,7 @@ from time import monotonic
 from fastapi.testclient import TestClient
 
 from galpi.backend.runtime import Luna
-from galpi.core.solar import provider
+from scripts.galpi_eval_store import evaluation_provider as provider
 from galpi.models import LUNA, SOLAR
 from scripts.galpi_skill_eval import API, HOST, fixture, post
 
@@ -110,7 +110,7 @@ def main():
         parser.error("Invalid run name")
     os.umask(0o077)
     for key in list(os.environ):
-        if key.startswith(("GALPI_", "CHATNEXT_")) and key != "CHATNEXT_APPROVED_KEY_FILE":
+        if key.startswith(("GALPI_", "CHATNEXT_")) and key not in ("GALPI_TEST_PG", "GALPI_EVAL_SOLAR_SERVICE", "GALPI_EVAL_SOLAR_STORE", "CHATNEXT_APPROVED_KEY_FILE"):
             del os.environ[key]
     out = Path("output/skills-live")
     out.mkdir(mode=0o700, parents=True, exist_ok=True)

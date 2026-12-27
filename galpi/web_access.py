@@ -203,15 +203,5 @@ class ThreadView:
                            CASE WHEN s.approved IS NULL AND """,grant,""" THEN 1
                                 ELSE s.approved END AS approved,s.status,s.warnings,s.created
                     FROM main.sources s""",join,condition))
-                if hasattr(db,"scope"):
-                    db.scope(view,self.files,self.blocked,self.search_spaces if self.workspace_links else (), linked)
-                else:
-                    db.create_function("in_thread", 1, self.files.__contains__)
-                    if linked:
-                        db.create_function("in_recall", 1, linked.__contains__)
-                    if self.blocked:
-                        db.create_function("previous_private", 1, self.blocked.__contains__)
-                    if self.workspace_links:
-                        db.create_function("in_space", 1, self.search_spaces.__contains__)
-                    db.execute(view)
+                db.scope(view,self.files,self.blocked,self.search_spaces if self.workspace_links else (), linked)
             yield db

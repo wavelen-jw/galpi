@@ -1,8 +1,7 @@
 import hashlib
-import os
 import json
 import secrets
-from .connections import Local
+from .postgres import Primary
 import time
 import unicodedata
 from pathlib import Path
@@ -57,110 +56,30 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY,value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, org TEXT NOT NULL, token TEXT UNIQUE NOT NULL, epoch INTEGER DEFAULT 0, personalize INTEGER DEFAULT 1);
-CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, owner TEXT, title TEXT, head TEXT, updated INTEGER);
-CREATE TABLE IF NOT EXISTS chat_trash(chat TEXT PRIMARY KEY, deleted INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS chat_trash_deleted ON chat_trash(deleted);
-CREATE TRIGGER IF NOT EXISTS chat_trash_removed AFTER DELETE ON chats BEGIN DELETE FROM chat_trash WHERE chat=old.id; END;
-CREATE VIEW IF NOT EXISTS active_chats AS SELECT c.*,c.rowid AS rowid FROM chats c
-    WHERE NOT EXISTS(SELECT 1 FROM chat_trash x WHERE x.chat=c.id);
-CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY, owner TEXT, parent TEXT, question TEXT, answer TEXT DEFAULT '', status TEXT,
-    attachments TEXT, epoch INTEGER, provider TEXT, created INTEGER, refs TEXT DEFAULT '[]', receipts TEXT DEFAULT '[]');
-CREATE TABLE IF NOT EXISTS trash_turns(turn TEXT PRIMARY KEY, status TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS trash_turn_removed AFTER DELETE ON turns BEGIN DELETE FROM trash_turns WHERE turn=old.id; END;
-CREATE TABLE IF NOT EXISTS items(turn TEXT, seq INTEGER, kind TEXT, body TEXT, PRIMARY KEY(turn,seq));
-CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,owner TEXT,name TEXT,hash TEXT,version INTEGER,approved INTEGER,status TEXT,warnings TEXT,created INTEGER);
-CREATE TABLE IF NOT EXISTS blocks(id INTEGER PRIMARY KEY,source TEXT,n INTEGER,loc TEXT,body TEXT,structure TEXT,vec BLOB, UNIQUE(source,n));
-CREATE VIRTUAL TABLE IF NOT EXISTS idx USING fts5(body,content='blocks',content_rowid='id',tokenize='trigram');
-CREATE TRIGGER IF NOT EXISTS block_insert AFTER INSERT ON blocks BEGIN INSERT INTO idx(rowid,body) VALUES(new.id,new.body); END;
-CREATE TRIGGER IF NOT EXISTS block_delete AFTER DELETE ON blocks BEGIN INSERT INTO idx(idx,rowid,body) VALUES('delete',old.id,old.body); END;
-CREATE TABLE IF NOT EXISTS withheld(owner TEXT,turn TEXT,PRIMARY KEY(owner,turn));
-CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY,owner TEXT,body TEXT,scope TEXT,source TEXT,confirmed INTEGER,active INTEGER,updated INTEGER);
-CREATE VIEW IF NOT EXISTS active_memories AS SELECT m.*,m.rowid AS rowid FROM memories m
-    WHERE NOT EXISTS(SELECT 1 FROM trash_turns x WHERE x.turn=m.source);
-CREATE TABLE IF NOT EXISTS record_vectors(owner TEXT,record TEXT,fingerprint TEXT,vec BLOB,PRIMARY KEY(owner,record));
-CREATE TABLE IF NOT EXISTS document_outlines(source TEXT PRIMARY KEY, hash TEXT, parser TEXT, payload TEXT);
-CREATE TABLE IF NOT EXISTS source_media(source TEXT, name TEXT, loc TEXT, mime TEXT, data BLOB, PRIMARY KEY(source,name));
-CREATE TRIGGER IF NOT EXISTS media_delete AFTER DELETE ON sources BEGIN DELETE FROM source_media WHERE source=old.id; END;
-CREATE TRIGGER IF NOT EXISTS outline_delete AFTER DELETE ON sources BEGIN DELETE FROM document_outlines WHERE source=old.id; END;
-CREATE TRIGGER IF NOT EXISTS outline_revoke AFTER UPDATE OF approved ON sources WHEN new.approved=0 BEGIN DELETE FROM document_outlines WHERE source=new.id; END;
-CREATE TABLE IF NOT EXISTS galpi_skill_vectors(
- kind TEXT NOT NULL,item TEXT NOT NULL,fingerprint TEXT NOT NULL,contract TEXT NOT NULL,
- vec BLOB, PRIMARY KEY(kind,item,fingerprint));
-CREATE TRIGGER IF NOT EXISTS skill_vectors_delete AFTER DELETE ON sources BEGIN
- DELETE FROM galpi_skill_vectors WHERE kind='source' AND item=old.id; END;
-CREATE TRIGGER IF NOT EXISTS skill_vectors_revoke AFTER UPDATE OF approved ON sources WHEN new.approved=0 BEGIN
- DELETE FROM galpi_skill_vectors WHERE kind='source' AND item=new.id; END;
-CREATE INDEX IF NOT EXISTS source_digest ON sources(hash);
-CREATE INDEX IF NOT EXISTS chat_owner_recent ON chats(owner,updated DESC);
-CREATE INDEX IF NOT EXISTS turn_running ON turns(owner,id) WHERE status='running';
-CREATE INDEX IF NOT EXISTS transient_items ON items(turn) WHERE kind='incomplete_output';
-CREATE TABLE IF NOT EXISTS retired_objects(area TEXT, key TEXT, PRIMARY KEY(area,key));
-CREATE TRIGGER IF NOT EXISTS retire_file AFTER DELETE ON sources WHEN old.hash IS NOT NULL BEGIN
- INSERT OR IGNORE INTO retired_objects VALUES('files',old.hash); END;
-CREATE INDEX IF NOT EXISTS source_owner ON sources(owner,approved);
-CREATE INDEX IF NOT EXISTS turn_owner ON turns(owner,epoch);
-"""
-
-
 class Store:
     live_sources: tuple
 
     def __init__(self, root):
         self.root = Path(root)
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         marker = self.root / ".galpi-primary"
-        if marker.is_symlink() or (os.getenv("GALPI_REQUIRE_PRIMARY") == "1" and
-                (self.root / ".galpi").exists() and not marker.is_file()):
+        if self.root.is_symlink() or marker.is_symlink() or not marker.is_file():
             raise RuntimeError("missing_or_invalid_primary")
-        if marker.exists():
-            from .postgres import Primary
-            self.connections = Primary(json.loads(marker.read_text()))
-        else:
-            self.connections = Local(self.root / "chat.sqlite")
+        self.connections = Primary(json.loads(marker.read_text(encoding="utf-8")))
         with self.db() as db:
             from .objects import root_for
-            from .runs import SCHEMA as RUN_SCHEMA
-            db.executescript(SCHEMA + RUN_SCHEMA)
             from .navigation import initialize
-            initialize(db)
+            db.require_tables("blocks", "galpi_skill_vectors", "galpi_block_windows")
             self.objects = root_for(db)
             self.file_dir = self.objects / "files"
-            if self.objects.resolve() != self.root.resolve() and not all(
-                    (self.objects / area).is_dir() for area in ("files", "drafts")):
+            if not all(path.is_dir() and not path.is_symlink()
+                       for path in (self.file_dir, self.objects / "drafts")):
                 raise RuntimeError("object_storage_unavailable")
-            for path in (self.file_dir, self.objects / "drafts"):
-                path.mkdir(mode=0o700, exist_ok=True)
-            for table, column, default in (
-                ("turns", "workspace", ""),
-                ("memories", "kind", "preference"),
-                ("blocks", "vec_contract", ""),
-                ("blocks", "vec_digest", ""),
-                ("blocks", "vec_plain", ""),
-                ("record_vectors", "contract", ""),
-            ):
-                if column not in {
-                    # Migration identifiers and defaults come from the literal tuple above.
-                    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                    r["name"] for r in db.execute(f"pragma table_info({table})")
-                }:
-                    # Migration identifiers and defaults come from the literal tuple above.
-                    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                    db.execute(
-                        f"alter table {table} add column {column} text not null default '{default}'"
-                    )
-
-            db.execute("""CREATE INDEX IF NOT EXISTS block_embedding_input ON blocks(vec_digest)
-                         WHERE vec_digest<>'' AND vec IS NOT NULL""")
+            initialize(db)
 
     def db(self):
         return self.connections.connect()
 
     def file_db(self):
-        if isinstance(self.connections, Local):
-            return self.db()
         return self.connections.connect(file_lookup=True)
 
     def bind_destination(self, destination):
@@ -395,7 +314,7 @@ class Store:
                     SELECT name FROM settings WHERE name GLOB ? AND substr(value,33,1)=':'
                     AND length(value)>33 AND substr(value,34) NOT GLOB '*[^0-9]*'
                     AND cast(substr(value,34) AS INTEGER)<=? LIMIT 512)""",("work."+kind+".*",now()))
-            if not transient or db.execute("""SELECT 1 FROM sqlite_master WHERE name='galpi_accounts'""").fetchone():
+            if not transient or db.execute("SELECT 1 FROM galpi_accounts LIMIT 1").fetchone():
                 return
         self._expire_preview(cutoff)
 
@@ -411,7 +330,7 @@ class Store:
                         WHERE t.owner=? AND t.id IN (SELECT value FROM json_each(?)))""",
                     (owner, cutoff,owner,protected_ids),
                 ).fetchall()
-                if expired and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_file_links'").fetchone():
+                if expired:
                     linked = {r[0] for r in db.execute("""SELECT l.source FROM galpi_file_links l JOIN chats c ON c.id=l.chat
                          JOIN chat_trash x ON x.chat=c.id WHERE c.owner=?""",(owner,))}
                     expired=[r for r in expired if r["id"] not in linked]

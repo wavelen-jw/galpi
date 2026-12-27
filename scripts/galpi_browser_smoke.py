@@ -7,9 +7,8 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
-TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
 for key in tuple(os.environ):
-    if key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
+    if key != "GALPI_TEST_PG" and key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
         del os.environ[key]
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -878,18 +877,16 @@ def run(root, browser):
         CHATNEXT_PREVIEW_ARCHIVE=str(root / "empty.json"),
         CHATNEXT_ARCHIVE_ACCESS_FILE=str(root / "access.json"),
         CHATNEXT_DATA=str(root / "preview"),
-        GALPI_WORK_DB="postgres" if TEST_PG else "sqlite",
+        GALPI_WORK_DB="postgres",
         GALPI_WORK_DATA=str(root / "work"),
         CHATNEXT_EMBEDDING="lexical",
         GALPI_ONEDIT_HOST_ORIGIN=SITE,
         GALPI_ONEDIT_EDITOR_ORIGIN=EDITOR,
     )
     invite_code = initialize()["invite"]
-    if TEST_PG:
-        from uuid import uuid4
-        from galpi import pg_primary
-        with pg_primary.postgres() as pg:
-            pg_primary.initialize(root / "work", pg, "galpi_smoke" + uuid4().hex)
+    from scripts.galpi_eval_store import provision
+    provision(root / "work")
+    provision(root / "preview", private=True)
     luna, solar = Recorder(), Recorder()
     luna.key, solar.key = LUNA.destination, SOLAR.destination + "fixture"
     inkling = Recorder()

@@ -13,7 +13,7 @@ import httpx2
 from fastapi.testclient import TestClient
 
 from galpi.backend.runtime import Luna
-from galpi.core.solar import provider
+from scripts.galpi_eval_store import evaluation_provider as provider
 from galpi.models import LUNA, SOLAR
 from galpi.standalone import initialize
 from galpi.website import create_site
@@ -156,7 +156,7 @@ def observe(send, keys, trace, previous):
 
 
 def fixture(root, adapters, *, dense=False):
-    os.environ.update(GALPI_HOME=str(root), GALPI_PREVIEW_DIR=str(Path.cwd()), GALPI_WORK_DB="sqlite",
+    os.environ.update(GALPI_HOME=str(root), GALPI_PREVIEW_DIR=str(Path.cwd()), GALPI_WORK_DB="postgres",
                       CHATNEXT_PREVIEW_EXAMPLES=str(root / "empty.json"), CHATNEXT_PREVIEW_ARCHIVE=str(root / "empty.json"),
                       CHATNEXT_ARCHIVE_ACCESS_FILE=str(root / "access.json"), CHATNEXT_DATA=str(root / "preview"),
                       GALPI_WORK_DATA=str(root / "work"),
@@ -165,7 +165,10 @@ def fixture(root, adapters, *, dense=False):
         os.environ.update(GALPI_INDEX_MODE="worker", GALPI_QUERY_PRELOAD="0")
     else:
         os.environ["CHATNEXT_EMBEDDING"] = "lexical"
+    from scripts.galpi_eval_store import provision
     invite = initialize()["invite"]
+    provision(root / "work")
+    provision(root / "preview", private=True)
     return create_site(bindings=adapters), invite
 
 
@@ -228,7 +231,7 @@ def main():
         p.error("Unknown case or run name")
     os.umask(0o077)
     for k in list(os.environ):
-        if k.startswith(("GALPI_", "CHATNEXT_")) and k != "CHATNEXT_APPROVED_KEY_FILE":
+        if k.startswith(("GALPI_", "CHATNEXT_")) and k not in ("GALPI_TEST_PG", "GALPI_EVAL_SOLAR_SERVICE", "GALPI_EVAL_SOLAR_STORE", "CHATNEXT_APPROVED_KEY_FILE"):
             del os.environ[k]
     out = Path("output/skills-live")
     out.mkdir(mode=0o700, parents=True, exist_ok=True)

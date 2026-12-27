@@ -3,7 +3,7 @@ import json
 import pytest
 from tests.core.test_app import send
 from tests.galpi.test_website import site, _thread, LUNA, SOLAR, login as legacy_login
-from tests.galpi.test_accounts import browsers, register, login, SIDEBAR, SECOND
+from tests.galpi.test_accounts import assert_not_stored, browsers, register, login, SIDEBAR, SECOND
 from tests.galpi.test_application import action, result
 from galpi import web_access, shared
 
@@ -502,8 +502,7 @@ def test_recover_only_by_trusted_session_or_single_use_code(browsers):
     assert login(phone,new)==workspace
     assert fresh.post(endpoint,json=who).status_code==200
     with fresh.web.db() as db:
-        text=''.join(db.iterdump())
-        assert not any(k in text for k in (a,b,password,new))
+        assert_not_stored(db, a, b, password, new)
 
 
 @pytest.mark.parametrize("mcp",[False,True])
@@ -577,7 +576,7 @@ def test_remote_scoped_connection_load_and_reopen(browsers,site,monkeypatch,tmp_
         assert len(called)==before
         assert entry["body"] not in str(current.inputs[-1])
     with host.db() as db:
-        assert not db.execute("SELECT 1 FROM blocks WHERE instr(body,?)",(entry["body"],)).fetchone()
+        assert not db.execute("SELECT 1 FROM blocks WHERE strpos(body,?) > 0",(entry["body"],)).fetchone()
 
 
 def test_private_inputs_retain_consent_on_reply_and_edit(browsers,site):
@@ -903,7 +902,7 @@ def test_legacy_section_and_same_title_workspace_stay_separate(browsers,site):
     old=pc.post(LUNA+'/workspaces',json={'title':'기획'}).json()['name']
     key=web_access.key("sidebar",pc.headers["X-Galpi-Workspace"])
     with site.web.db() as db:
-        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",(key,json.dumps(dict(
+        db.execute("INSERT INTO settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(key,json.dumps(dict(
             version=3,projects=[dict(id='Pold',title='기획',collapsed=True)],manual=['Pold']))))
         db.execute("UPDATE chat_nav SET section='Pold' WHERE chat=?",(cid,))
     result=pc.get(SIDEBAR).json()

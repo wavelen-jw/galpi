@@ -13,6 +13,7 @@ from galpi.backend.store import Store
 from galpi.core import index_resources, nemotron
 from galpi.core.worker import Jobs, Worker
 from galpi.writing import passage_index, personal
+from scripts.galpi_eval_store import provision
 from scripts.galpi_skill_search_eval import EXTRA, busy, cpu_sample, wait_idle
 
 
@@ -49,7 +50,7 @@ def samples(large):
 
 
 def exercise(root, idle, large):
-    store = Store(root)
+    store = Store(provision(root / "work"))
     with store.db() as db:
         db.executescript(personal.SCHEMA)
         db.execute("INSERT INTO users(id,org,token) VALUES('author','org','fixture')")

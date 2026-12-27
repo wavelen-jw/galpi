@@ -834,15 +834,12 @@ def test_panel_extensions_require_kit_and_capability():
         assert panel.supports({"extensions": flags}, flag)
 
 
-def test_checkpoint_binding_requires_exact_origin_and_edition():
-    import sqlite3
-    from contextlib import closing
+def test_checkpoint_binding_requires_exact_origin_and_edition(tmp_path):
     from fastapi import HTTPException
+    from galpi.backend.store import Store
     from galpi.team_panel import Panel
 
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("CREATE TABLE team_live_binding(room,source,generation,edition)")
+    with Store(tmp_path).db() as db:
         db.execute("INSERT INTO team_live_binding VALUES('room','original',1,2)")
         stamp = dict(source="original", generation=1, edition=2)
         assert Panel.bound(db, "room", stamp)["edition"] == 2

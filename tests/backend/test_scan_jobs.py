@@ -79,20 +79,19 @@ def test_postgres_worker_and_release_gate(tmp_path,monkeypatch):
     from uuid import uuid4
     from galpi import operations
     from galpi.pg_transfer import postgres, statement
-    from galpi.pg_primary import promote
+    from galpi.pg_primary import initialize
     from tests.galpi.test_storage import populate
     if os.getenv("GALPI_TEST_PG")!="1":
         pytest.skip("disposable PostgreSQL only")
     root=tmp_path/"work"
-    from galpi.backend.objects import externalize
-    externalize(populate(root))
     ns="galpi_scan"+uuid4().hex
     monkeypatch.setenv("GALPI_WORK_DATA",str(root))
     monkeypatch.delenv("GALPI_INKLING_ACCOUNTS",raising=False)
     original_read=jobs.ScanBudget.read
     monkeypatch.setattr(jobs.ScanBudget,"read",lambda self,data,warnings,page:f"인식 {page}")
     with postgres() as pg:
-        promote(root,pg,ns)
+        initialize(root,pg,ns)
+        populate(root)
         try:
             store=Store(root)
             sid=ingest(store,"user","mixed.pdf",mixed(2),initial_approval=1,defer_vectors=True,reuse_workspace="")

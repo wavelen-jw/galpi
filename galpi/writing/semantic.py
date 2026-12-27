@@ -111,20 +111,26 @@ def _spread(windows, share):
 def _sample(db, asset, contract, focus, *, long_only=False):
     # Duplicate headers/rows must not take every slot in a long document.
     # Number the distinct texts in source order, then interpolate positions
-    # including both ends. Return only those bodies to the app (also on PG).
+    # including both ends. Return only those bodies to the app.
     intervals = PENDING_LIMIT - 1
-    rows = db.execute("""WITH pending AS (
-            SELECT n,body FROM blocks WHERE source=?
-            AND ((?=0 AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?))
+    if long_only:
+        # Upload sampling only needs long blocks, regardless of indexing status.
+        pending = "SELECT n,body FROM blocks WHERE source=? AND length(body)>?"
+        params = (asset["source"], EXCERPT)
+    else:
+        pending = """SELECT n,body FROM blocks WHERE source=?
+            AND (vec IS NULL OR vec_contract IS NULL OR vec_contract<>? OR length(vec)<>?
                  OR (length(body)>? AND (?<0 OR n=?)))
-            UNION ALL SELECT n,body FROM galpi_skill_passages WHERE material=?),
+            UNION ALL SELECT n,body FROM galpi_skill_passages WHERE material=?"""
+        params = (asset["source"], contract.key, 8 * contract.dim, EXCERPT, focus, focus, asset["material"])
+    # Both CTE definitions are constant. Values stay bound.
+    rows = db.execute("WITH pending AS (" + pending + """),
         numbered AS (
             SELECT min(n) AS n,body,row_number() OVER (ORDER BY min(n))-1 AS pos,
                    count(*) OVER ()-1 AS last_pos FROM pending GROUP BY body)
         SELECT n,body FROM numbered WHERE last_pos<? OR pos=last_pos
             OR (pos * ?) % nullif(last_pos,0) < ?
-        ORDER BY n""", (asset["source"], int(long_only), contract.key, 8 * contract.dim, EXCERPT, focus, focus, asset["material"],
-                         PENDING_LIMIT, intervals, intervals))
+        ORDER BY n""", (*params, PENDING_LIMIT, intervals, intervals))
     return _spread([w for n, body in rows for w in split(n, body)], PENDING_LIMIT)
 
 

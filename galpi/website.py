@@ -15,6 +15,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
+from starlette.routing import Mount
 
 from galpi.core.nemotron import selected
 from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
@@ -578,16 +579,24 @@ def create_site(*, bindings=None, skills=()):
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    api = importlib.import_module(".api", spec.name)
+    from .backend import api
     from galpi.backend.preview import ConversationArchive
     if not os.getenv("CHATNEXT_PREVIEW_EXAMPLES") or not os.getenv("CHATNEXT_DATA") or not Config.configured():
         raise ValueError("missing_site_configuration")
-    # The legacy application only serves the archive and static pages here.
+    # Check both roots before binding either provider or pruning guest data.
+    work_root = Path(os.environ["GALPI_WORK_DATA"])
+    preview_root = Path(os.environ["CHATNEXT_DATA"])
+    check_work_store(preview_root)
+    if (work_root.resolve() == preview_root.resolve() or
+            json.loads((work_root / ".galpi-primary").read_text())["schema"] ==
+            json.loads((preview_root / ".galpi-primary").read_text())["schema"]):
+        raise ValueError("separate_guest_postgres_store_required")
+    # Use the current PostgreSQL backend for guests and preserve the pinned archive.
     # Preserve its destination marker without starting the legacy cloud pair
     # or reading their credentials on a closed-network installation.
     archive_binding = None if os.getenv("CHATNEXT_LOCAL_URL") else SimpleNamespace(key=api.Luna.key)
     preview = api.create_app(provider=archive_binding)
-    static, = (route for route in preview.router.routes if route.path == "")
+    static, = (route for route in preview.router.routes if isinstance(route, Mount) and route.path == "")
     static.app = StaticFiles(directory=legacy / "dist", html=True)
     archive = ConversationArchive(os.environ["CHATNEXT_PREVIEW_ARCHIVE"], os.environ["CHATNEXT_ARCHIVE_ACCESS_FILE"])
     # Construct the private app without using the preview environment.

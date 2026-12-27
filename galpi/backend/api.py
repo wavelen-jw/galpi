@@ -61,13 +61,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise ValueError("positive_retention_required")
         store.prune(days, transient=bool(preview))
 
-        import sqlite3
         async def expire():
             while True:
                 await asyncio.sleep(3600)
                 try:
                     await asyncio.to_thread(store.prune, days, transient=bool(preview))
-                except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+                except (ConnectionError, TimeoutError):
                     continue
 
         async def monitor():
@@ -75,7 +74,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 await asyncio.sleep(2)
                 try:
                     cancelled = await asyncio.to_thread(runs.heartbeat, store, worker)
-                except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+                except (ConnectionError, TimeoutError):
                     continue
                 for rid in cancelled:
                     if rid in active:

@@ -6,16 +6,22 @@ bin=${GALPI_TEST_PG_BIN:-/usr/lib/postgresql/16/bin}
 dir=$(mktemp -d /tmp/galpi-check.XXXXXXXX)
 cleanup() {
     if [[ -f "$dir/data/postmaster.pid" ]]; then
-        "$bin/pg_ctl" -D "$dir/data" -m fast -w stop || return 1
+        "$bin/pg_ctl" -D "$dir/data" -m fast -w stop >&2 || return 1
     fi
     python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$dir"
 }
 trap cleanup EXIT
-unset PGSERVICE PGHOSTADDR PGUSER PGOPTIONS PGPORT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+unset PGSERVICE PGHOSTADDR PGUSER PGOPTIONS PGPORT GALPI_SOLAR_SERVICE GALPI_SOLAR_STORE GALPI_WORK_DATA CHATNEXT_DATA
 export PATH="$bin:$PATH"
 export PGHOST="$dir" PGDATABASE=postgres GALPI_TEST_PG=1
-"$bin/initdb" -D "$dir/data" -A trust -E UTF8 --no-locale >/dev/null
-"$bin/pg_ctl" -D "$dir/data" -l "$dir/server.log" -o "-c listen_addresses='' -k $dir" -w start
+# Each test builds fresh schemas. Durability beyond this process is unnecessary.
+"$bin/initdb" -D "$dir/data" -A trust -E UTF8 --no-locale --no-sync >/dev/null
+"$bin/pg_ctl" -D "$dir/data" -l "$dir/server.log" -o "-F -c listen_addresses='' -k $dir" -w start >&2 || {
+    tail -20 "$dir/server.log" >&2
+    exit 1
+}
 .venv/bin/python - <<'PY'
 import psycopg
 with psycopg.connect("") as db:

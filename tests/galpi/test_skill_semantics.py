@@ -1,6 +1,5 @@
 """Synthetic local vectors only. Verification at the model input and ACL boundaries."""
 from contextlib import nullcontext
-import sqlite3
 from types import SimpleNamespace
 
 import numpy as np
@@ -109,34 +108,29 @@ def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy):
         assert "행정 상담" not in dump(recorded[size:])
 
 
-def test_plain_indexed_vector_beats_filename_and_ignores_stale_contract(monkeypatch):
+def test_plain_indexed_vector_beats_filename_and_ignores_stale_contract(pg_session, monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
-    db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
-                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
+    db = pg_session
     with nemotron.selected():
         contract = materials.contract()
         q = np.zeros(contract.dim, np.float32)
         q[0] = 1
         blank = np.zeros_like(q)
         for n, c, a, b in [(1, contract.key, q, blank), (2, contract.key, blank, q), (3, "stale", q, q)]:
-            db.execute("INSERT INTO blocks VALUES(?,?,?,?,?)", ("s", n, c, a.tobytes()+b.tobytes(), str(n)))
+            db.execute("INSERT INTO blocks(source,n,vec_contract,vec,body) VALUES(?,?,?,?,?)", ("s", n, c, a.tobytes()+b.tobytes(), str(n)))
         ranked, missing = semantic.passages(db, [dict(source="s", material=None, id="a")], q)
         assert ranked["a"] == (1., 2) and missing == [("a", 3, "3")]
-        db.executemany("INSERT INTO blocks VALUES(?,?,?,?,?)",
+        db.executemany("INSERT INTO blocks(source,n,vec_contract,vec,body) VALUES(?,?,?,?,?)",
                        (("large", i, contract.key, blank.tobytes() * 2, "") for i in range(128)))
-        db.execute("INSERT INTO blocks VALUES(?,?,?,?,?)",
+        db.execute("INSERT INTO blocks(source,n,vec_contract,vec,body) VALUES(?,?,?,?,?)",
                    ("large", 128, contract.key, blank.tobytes()+q.tobytes(), "last"))
         ranked, missing = semantic.passages(db, [dict(source="large", material=None, id="b")], q)
         assert ranked["b"] == (1., 128) and not missing
-    db.close()
 
-def test_pending_budget_is_shared_between_selected_files(monkeypatch):
+def test_pending_budget_is_shared_between_selected_files(pg_session, monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
-    db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
-                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
-    db.executemany("INSERT INTO blocks VALUES(?,?,NULL,NULL,?)", (("s", i, f"original {i}") for i in range(80)))
+    db = pg_session
+    db.executemany("INSERT INTO blocks(source,n,body) VALUES(?,?,?)", (("s", i, f"original {i}") for i in range(80)))
     db.executemany("INSERT INTO galpi_skill_passages VALUES(?,?,?)", (("m", i, f"copy {i}") for i in range(80)))
     assets = [dict(id="a", source="s", material=None), dict(id="b", source=None, material="m")]
     with nemotron.selected():
@@ -147,7 +141,6 @@ def test_pending_budget_is_shared_between_selected_files(monkeypatch):
             assert len(positions) == semantic.PENDING_LIMIT // 2
             assert positions[0] == 0 and positions[-1] == 79
             assert any(30 <= p <= 50 for p in positions)
-    db.close()
 
 
 def test_window_cache_is_bounded_and_scoped_to_asset_text_store_and_contract(monkeypatch):

@@ -1,6 +1,5 @@
 import asyncio
 import json
-import sqlite3
 import threading
 
 import numpy as np
@@ -118,7 +117,7 @@ def test_revocation_during_search_discards_late_result_and_cancels_delivery(env,
 
 
 @pytest.mark.parametrize("mode", ["interactive", "reindex", "revoke_during_reindex"])
-def test_encoder_leaves_sqlite_writer_available(tmp_path, monkeypatch, mode):
+def test_encoder_leaves_postgres_writer_available(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
     monkeypatch.setattr(materials, "encoder", lambda: True)
     monkeypatch.setattr(reindex, "encoder", lambda: True)
@@ -135,10 +134,10 @@ def test_encoder_leaves_sqlite_writer_available(tmp_path, monkeypatch, mode):
     roles = []
 
     def encode(texts, role):
-        with sqlite3.connect(tmp_path / "chat.sqlite", timeout=0) as writer:
-            writer.execute("begin immediate")
-            if mode == "revoke_during_reindex":
-                writer.execute("update users set epoch=epoch+1 where id=?", (owner,))
+        with store.db() as writer:
+            writer.pg.execute("SET lock_timeout='250ms'")
+            delta = int(mode == "revoke_during_reindex")
+            assert writer.execute("UPDATE users SET epoch=epoch+? WHERE id=?", (delta, owner)).rowcount == 1
         roles.append(role)
         return [np.ones(512, np.float32) for _ in texts]
 

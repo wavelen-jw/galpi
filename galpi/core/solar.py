@@ -1,19 +1,21 @@
 """Solar Mini 4.5 text and tool streaming via the verified Upstage endpoint.
 
-This module owns no account or service configuration. The caller supplies one
-server-side credential and a dedicated, persistent spending directory.
+The caller supplies the credential. A provisioned Galpi PostgreSQL schema
+owns the spending ceiling and ledger independently of the credential.
 """
+import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import aclosing, closing
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
 import hashlib
+from importlib import import_module
 import json
 import math
 import os
 from pathlib import Path
-import sqlite3
+import re
 import time
 
 import httpx2
@@ -106,35 +108,69 @@ class _Budget:
         info = root.stat()
         if info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("private_budget_directory_required")
-        self.path = root / "astra-solar.sqlite"
-        for existing in root.iterdir():
-            if (existing.name not in {self.path.name, self.path.name + "-journal"}
-                    or existing.is_symlink() or not existing.is_file() or existing.stat().st_nlink != 1):
-                raise ValueError("dedicated_budget_directory_required")
-        os.close(os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600))
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("begin immediate")
-            db.execute("create table if not exists spend("
-                       "id integer primary key, micro_usd integer not null, measured integer not null)")
-            db.execute("create table if not exists ceiling(id integer primary key, micro_usd integer not null)")
-            db.execute("insert or ignore into ceiling values (1,?)", (self.limit,))
-            if self.limit > db.execute("select micro_usd from ceiling where id=1").fetchone()[0]:
+        # Never silently start a fresh budget over an existing local ledger.
+        if any(root.iterdir()):
+            raise ValueError("dedicated_budget_directory_required")
+        self._service = os.getenv("GALPI_SOLAR_SERVICE")
+        if self._service is not None and not re.fullmatch(r"[a-zA-Z0-9_.-]+", self._service):
+            raise ValueError("invalid_solar_budget_service")
+        # A separate ledger connection needs its own verified schema marker.
+        store = os.getenv("GALPI_SOLAR_STORE", None if self._service else os.getenv("GALPI_WORK_DATA"))
+        if not store:
+            raise ValueError("solar_budget_store_required")
+        from galpi.pg_primary import MARKER, check_work_store
+        check_work_store(Path(store))
+        self._marker = json.loads((Path(store) / MARKER).read_text(encoding="utf-8"))
+        with self._ledger() as db:
+            db.execute("""INSERT INTO galpi_solar_ceiling(id,micro_usd)
+                SELECT 1,%s WHERE NOT EXISTS (SELECT 1 FROM galpi_solar_spend)
+                ON CONFLICT (id) DO NOTHING""", (self.limit,))
+            ceiling = self._lock(db)
+            if self.limit > ceiling:
                 raise ValueError("budget_increase_forbidden")
-            db.execute("update ceiling set micro_usd=? where id=1", (self.limit,))
+            if self.limit < ceiling:
+                db.execute("UPDATE galpi_solar_ceiling SET micro_usd=%s WHERE id=1", (self.limit,))
+
+    @contextmanager
+    def _ledger(self):
+        from galpi.backend.postgres import select_schema
+        from galpi.pg_transfer import postgres
+
+        try:
+            connection = postgres(service=self._service)
+        except import_module("psycopg").Error:
+            # Never expose connection details or retry against a different ledger.
+            raise ProviderProblem("solar_budget_unavailable") from None
+        with connection as db:
+            # SUM must see a competing reservation committed while we waited
+            # for the ceiling row. The network request never holds this lock.
+            db.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            select_schema(db, self._marker)
+            if db.execute("SELECT 1 FROM settings WHERE name='galpi.solar.reconcile'").fetchone():
+                raise ProviderProblem("solar_budget_reconciliation_required")
+            yield db
+
+    @staticmethod
+    def _lock(db):
+        row = db.execute("SELECT micro_usd FROM galpi_solar_ceiling WHERE id=1 FOR UPDATE").fetchone()
+        if not row:
+            raise ValueError("solar_budget_ceiling_missing")
+        return row[0]
 
     def reserve(self, input_tokens, output_tokens, rates):
         cost = math.ceil(input_tokens * rates[0] + output_tokens * rates[1])
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("begin immediate")
-            total = db.execute("select coalesce(sum(micro_usd),0) from spend").fetchone()[0]
-            ceiling = db.execute("select micro_usd from ceiling where id=1").fetchone()[0]
+        with self._ledger() as db:
+            ceiling = self._lock(db)
+            total = db.execute("SELECT coalesce(sum(micro_usd),0) FROM galpi_solar_spend").fetchone()[0]
             if cost + total > min(self.limit, ceiling):
                 raise ProviderProblem("evaluation_budget_limit")
-            return db.execute("insert into spend(micro_usd,measured) values(?,0)", (cost,)).lastrowid
+            return db.execute("INSERT INTO galpi_solar_spend(micro_usd) VALUES(%s) RETURNING id",
+                              (cost,)).fetchone()[0]
 
     def settle(self, rid, cost):
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("update spend set micro_usd=?, measured=1 where id=? and measured=0",
+        with self._ledger() as db:
+            self._lock(db)
+            db.execute("UPDATE galpi_solar_spend SET micro_usd=%s, measured=true WHERE id=%s AND NOT measured",
                        (math.ceil(cost * 1_000_000), rid))
 
 
@@ -338,7 +374,7 @@ class _Provider:
         if tools and not final:
             body["tools"] = [{"type": "function", "function": {k: t[k] for k in FUN_FIELDS}} for t in tools]
             body["tool_choice"] = "auto"
-        reservation = self.budget.reserve(self.profile.window, cap, self.profile.prices)
+        reservation = await asyncio.to_thread(self.budget.reserve, self.profile.window, cap, self.profile.prices)
         actual_provider, model, request_id, response_id, finish = None, None, None, None, None
         calls, reasoning_fragments = {}, []
         text, tokens = [], {}
@@ -399,7 +435,7 @@ class _Provider:
         if not end or not finish or not model:
             raise ProviderProblem("incomplete_provider_stream")
         if tokens:
-            self.budget.settle(reservation, tokens["cost_usd"])
+            await asyncio.to_thread(self.budget.settle, reservation, tokens["cost_usd"])
         tail = gate.finish()
         if tail:
             text.append(tail)
@@ -499,7 +535,7 @@ class _Provider:
 
 
 def provider(budget_root, *, api_key, limit_usd):
-    """Build a pinned provider. Never discover credentials or call the network on construction."""
+    """Check the local spending policy without contacting the model provider."""
     if not isinstance(api_key, str) or not api_key or not api_key.isascii() or not api_key.isprintable() or " " in api_key:
         raise ValueError("invalid_provider_credential")
     return _Provider(api_key, _Budget(budget_root, limit_usd))

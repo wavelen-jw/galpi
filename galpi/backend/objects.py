@@ -14,7 +14,7 @@ def root_for(db):
     ).fetchone()
     if entry:
         return Path(entry[0])
-    return Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
+    raise RuntimeError("object_storage_unavailable")
 
 
 def object_path(root, area, key):
@@ -25,7 +25,7 @@ def object_path(root, area, key):
 
 @contextmanager
 def staged(path, data):
-    """Write and flush outside SQLite. Rename on the same volume before DB commit."""
+    """Write and flush before publishing. Rename on the same volume before DB commit."""
     pending = path.parent / ".pending"
     pending.mkdir(exist_ok=True, mode=0o700)
     with NamedTemporaryFile(dir=pending, prefix="write-", delete=False) as f:
@@ -50,45 +50,10 @@ def staged(path, data):
 
 
 def draft_bytes(db, content, key):
-    raw = (
-        content
-        if isinstance(content, bytes)
-        else object_path(root_for(db), "drafts", key).read_bytes()
-    )
-    if sha256(raw).hexdigest() != key or (
-        isinstance(content, int) and len(raw) != content
-    ):
+    raw = object_path(root_for(db), "drafts", key).read_bytes()
+    if sha256(raw).hexdigest() != key or len(raw) != content:
         raise ValueError("invalid_draft")
     return raw
-
-
-def externalize(store):
-    """Idempotent, one old BLOB at a time. A newer checkpoint always wins."""
-    moved = 0
-    with store.db() as db:
-        if not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='galpi_desk'"
-        ).fetchone():
-            return moved
-        last = 0
-        while row := db.execute(
-            """SELECT rowid,head,content,sha FROM galpi_desk
-                WHERE rowid>? AND typeof(content)='blob' ORDER BY rowid LIMIT 1""",
-            (last,),
-        ).fetchone():
-            last, head, content, key = row
-            raw = draft_bytes(db, content, key)
-            with staged(object_path(store.objects, "drafts", key), raw) as publish:
-                db.execute("BEGIN IMMEDIATE")
-                if db.execute(
-                    """UPDATE galpi_desk SET content=? WHERE rowid=? AND head=? AND sha=?
-                          AND typeof(content)='blob'""",
-                    (len(raw), last, head, key),
-                ).rowcount:
-                    publish()
-                    moved += 1
-                db.commit()
-    return moved
 
 
 def collect(store):

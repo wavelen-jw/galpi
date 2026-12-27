@@ -1,7 +1,6 @@
 """Fence abandoned generations without interrupting another web process."""
 
 import json
-import sqlite3
 
 from .store import dump, now
 
@@ -59,7 +58,7 @@ def report_phase(store, owner, chat, turn, phase):
             if chat in entries and entries[chat][0] == turn and entries[chat][1] != phase:
                 entries[chat][1] = phase
                 _save(db, owner, entries)
-    except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+    except (ConnectionError, TimeoutError):
         # A transient notification failure must not abort generation.
         return
 

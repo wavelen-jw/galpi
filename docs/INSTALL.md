@@ -10,7 +10,7 @@
 | --- | --- |
 | `galpi/` | 회원 웹, 업무 검색·개인화, 작성 스킬, 온편집 연동 |
 | `galpi/core/` | 대화 실행기, 모델 입력 구성, Solar 연결, Nemotron 색인 |
-| `galpi/backend/` | 공통 문서 파서, PostgreSQL 및 SQLite 저장소, 내부 API, 검색과 모델 프로토콜 |
+| `galpi/backend/` | 공통 문서 파서, PostgreSQL 저장소, 내부 API, 검색과 모델 프로토콜 |
 | `tests/backend/`, `tests/core/`, `tests/galpi/` | 백엔드, 대화 실행기, 제품 기능의 Python 회귀검사 |
 | `web/` | 갈피 채팅과 편집 패널 |
 | `public/` | 기술 안내와 모델 종합평가 페이지 |
@@ -67,15 +67,19 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 
 신규 설치에는 빈 평가 자료 목록이 들어갑니다. 운영 DB, 기존 계정, 첨부, 비공개 평가 원문, 모델 가중치, API 키는 Git에 포함하지 않습니다. 기존 운영 환경은 기존 저장소를 연결해서 사용하세요.
 
-### 회원 데이터베이스 준비
+### 회원·게스트 데이터베이스 준비
 
 기존 PostgreSQL에서 문서 메모 기능이 포함된 개발본으로 갱신할 때는 백업 후 스키마 소유자 계정으로 대상 갈피 스키마를 확인하고 `search_path`를 해당 스키마로 지정합니다. 새 버전 기동 전에 [메모 이력 추가 SQL](../scripts/galpi_memo_upgrade.sql)을 한 번 실행합니다. 새로 초기화하는 경우 이미 포함되어 있습니다.
 
-개인 스킬 기능을 처음 도입하는 기존 PostgreSQL 설치에서는 백업 후 갈피 스키마 소유자로 대상 `search_path`를 확인하고, 새 웹 프로세스를 시작하기 전에 [개인 스킬 추가 SQL](../scripts/galpi_personal_skills_upgrade.sql)을 한 번 실행합니다. 별도 웹 계정을 사용한다면 아래 3단계에 따라 새 테이블·뷰와 시퀀스 권한도 설정하세요. 신규 PostgreSQL 설치와 SQLite에는 자동으로 포함됩니다.
+개인 스킬 기능을 처음 도입하는 기존 PostgreSQL 설치에서는 백업 후 갈피 스키마 소유자로 대상 `search_path`를 확인하고, 새 웹 프로세스를 시작하기 전에 [개인 스킬 추가 SQL](../scripts/galpi_personal_skills_upgrade.sql)을 한 번 실행합니다. 별도 웹 계정을 사용한다면 아래 3단계에 따라 새 테이블·뷰와 시퀀스 권한도 설정하세요. 신규 PostgreSQL 설치에는 자동으로 포함됩니다.
 
-기존 PostgreSQL은 웹과 색인 작업자를 갱신하기 전에 백업하고 개인 스킬 테이블이 있는지 확인하세요. 스키마 소유자로 `search_path`를 대상 갈피 스키마와 `pg_temp` 순으로 지정하고 같은 연결에서 [스킬 첨부 구간 색인 SQL](../scripts/galpi_skill_vectors_upgrade.sql)을 실행하세요. 다시 실행해도 기존 벡터와 부여한 권한이 유지됩니다. 별도 실행 계정에는 아래 3단계처럼 새 테이블과 시퀀스 권한도 부여하세요. 신규 PostgreSQL과 SQLite는 자동으로 준비됩니다. 기존 자료는 재업로드할 필요가 없습니다. 색인 작업자가 승인된 지식 자료의 누락 구간을 찾아 채웁니다. [구간 재사용 방식과 실측](SKILL-PREINDEX.md)
+기존 PostgreSQL은 웹과 색인 작업자를 갱신하기 전에 백업하고 개인 스킬 테이블이 있는지 확인하세요. 스키마 소유자로 `search_path`를 대상 갈피 스키마와 `pg_temp` 순으로 지정하고 같은 연결에서 [첨부 구간 색인 SQL](../scripts/galpi_skill_vectors_upgrade.sql)을 실행하세요. **이전에 스킬 구간 색인을 설치한 경우에도 이번 SQL을 다시 실행하세요.** 일반 첨부 검색과 스킬 검색이 구간 벡터를 함께 쓸 수 있도록 `galpi_block_windows`에 원문 위치와 구간 해시를 기록합니다. 원문이나 벡터를 이 테이블에 복사하지 않습니다.
 
-회원 웹과 색인 작업자의 기본 저장소는 PostgreSQL입니다. 백업에서 이관할 때는 아래 신규 설치 단계를 건너뛰고 [기존 회원 데이터 이관](STORAGE.md#회원용-업무-원장을-postgresql로-전환하기)을 따르세요.
+다시 실행해도 저장된 위치, 벡터와 기존 권한은 유지됩니다. 별도 실행 계정에는 아래 3단계처럼 새 테이블과 시퀀스 권한도 부여하세요. 신규 설치는 자동으로 준비됩니다. 자료를 재업로드할 필요는 없습니다. 원본의 전송 동의를 철회하거나 원본을 삭제하면 해당 원본의 구간 위치와 벡터가 정리됩니다. [구간 재사용 방식과 실측](SKILL-SHARED-INDEX.md)
+
+회원 웹과 색인 작업자, 게스트 대화, Solar 사용량 장부는 PostgreSQL이 필요합니다. 기존 자료의 복원은 [PostgreSQL 백업과 복원](STORAGE.md#postgresql-정기-백업과-복원)을 따르세요. 이전 파일 기반 DB를 읽거나 변환하는 기능은 제공하지 않습니다. 기존 폴더나 백업을 지우지 마세요. 새 설치 명령은 기존 경로를 덮어쓰지 않습니다.
+
+기존 PostgreSQL 설치는 [Solar 비용 원장 SQL](../scripts/galpi_solar_budget_upgrade.sql)도 해당 스키마에서 실행하세요. 기존 한도와 지출 내역을 확인하고, 미정산 예약을 포함한 누적 금액을 보존한 뒤에만 사용하세요. 예산 디렉터리에 예전 파일이 있으면 시작이 중단됩니다. 기존 게스트 기록이 있으면 새 저장소로 자동 전환하지 않습니다. 예전 파일을 보존하고 이관 또는 별도 보관 여부를 먼저 결정하세요.
 
 1. PostgreSQL에 갈피 전용 DB를 만들고 해당 DB에서 관리자가 `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`을 실행합니다. 선택 기능인 벡터 후보 검색에는 pgvector도 필요합니다.
 2. libpq 서비스 파일이나 `PGHOST`, `PGDATABASE`, `PGUSER`로 전용 DB에 접속합니다. 비밀번호가 필요하면 접근을 제한한 패스워드 파일을 사용합니다. 스키마 생성 권한이 있는 계정으로 한 번만 실행하세요.
@@ -83,18 +87,19 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 ```bash
 umask 077
 python -m galpi.pg_primary "$GALPI_HOME/work" --initialize galpi_work01
+python -m galpi.pg_primary "$GALPI_HOME/preview" --initialize galpi_guest01
 ```
 
-3. 별도 웹 계정을 사용한다면 DB 연결과 임시 테이블 생성 권한을 확인하고 아래 예시의 역할명을 실제 계정으로 바꿔 적용합니다. 웹과 색인 작업자 모두 같은 DB와 파일 경로를 사용해야 합니다.
+3. 별도 웹 계정을 사용한다면 DB 연결과 임시 테이블 생성 권한을 확인하고 아래 예시의 역할명을 실제 계정으로 바꿔 적용합니다. 웹과 색인 작업자 모두 같은 DB와 파일 경로를 사용해야 합니다. 회원용과 게스트용은 서로 다른 경로와 스키마를 지정하고 각각 백업하세요.
 
 ```sql
-GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA galpi_work01 TO galpi_web;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_work01 TO galpi_web;
-REVOKE INSERT, UPDATE, DELETE ON galpi_work01._galpi_primary FROM galpi_web;
+GRANT USAGE ON SCHEMA galpi_work01, galpi_guest01 TO galpi_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA galpi_work01, galpi_guest01 TO galpi_web;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_work01, galpi_guest01 TO galpi_web;
+REVOKE INSERT, UPDATE, DELETE ON galpi_work01._galpi_primary, galpi_guest01._galpi_primary FROM galpi_web;
 ```
 
-4. 웹과 작업자 실행 환경에 접속 설정을 유지하고 `GALPI_WORK_DB=postgres`, `GALPI_REQUIRE_PRIMARY=1`을 지정합니다. 표식 파일이 없거나 DB와 일치하지 않으면 시작이 중단됩니다. 격리 시험이나 복귀용 SQLite 사본을 쓰려면 강제 설정을 해제하고 `GALPI_WORK_DB=sqlite`를 명시합니다.
+4. 웹과 작업자 실행 환경에 같은 접속 설정을 유지하세요. `GALPI_WORK_DB`를 지정한다면 값은 `postgres`입니다. 표식 파일이 없거나 DB와 일치하지 않으면 시작이 중단됩니다. Solar는 기본으로 회원 DB에 비용과 예약을 기록합니다. 별도 비용 원장은 `GALPI_SOLAR_STORE`에 승인된 영속 저장소 경로를 지정하세요. 다른 서버라면 추가로 `GALPI_SOLAR_SERVICE`에 libpq 서비스 이름을 지정하세요. 연결에 실패하면 요청은 중단됩니다.
 
 ## 서빙
 
@@ -121,7 +126,7 @@ export OPENAI_API_KEY UPSTAGE_API_KEY
 |---|---|
 | `OPENAI_API_KEY` | GPT-6 Luna · `gpt-6-luna` |
 | `UPSTAGE_API_KEY` | Solar Mini 4.5 · `solar-mini-4-5-261203` |
-| `GALPI_HOME` | 가입 코드 검증값, 사용자 저장소, Solar 사용량 장부. 서비스 실행 계정만 접근 가능하도록 권한 0700 유지 |
+| `GALPI_HOME` | 가입 코드 검증값, 회원·게스트 저장소 표식 및 파일. 서비스 실행 계정만 접근 가능하도록 권한 0700 유지 |
 | `CHATNEXT_EMBEDDING` | 위 예시는 가중치 없이 키워드 검색으로 시작. 의미 검색은 아래 별도 설정 필요 |
 
 키를 명령행 인자나 프런트엔드 환경변수에 넣지 마세요. 상시 운영 시에는 서버의 비밀 관리 기능으로 주입하세요. 신규 설치용 Solar 어댑터에는 기존 누적 사용액 보호 한도 15달러가 적용됩니다. Luna 비용은 별도입니다.
@@ -323,7 +328,13 @@ make verify
 
 개별 검사는 `make build`, `make lint`, `make typecheck`, `make test`, `make test-e2e`, `make security`, `make sbom`으로 실행합니다. 웹 빌드를 먼저 준비하세요. 회귀검사는 임시 저장소와 모의 공급자를 사용합니다. 운영 데이터와 API 키가 필요 없습니다. 공개 HWP 표본을 설치하지 않은 환경에는 건너뛰는 테스트가 있습니다. 검사 결과는 `output/qa/`에 기록됩니다.
 
-파일 파싱과 검색은 `.venv/bin/python -m pytest tests/backend`, 대화 실행은 `.venv/bin/python -m pytest tests/core`, 가입·개인화·온편집 연계는 `.venv/bin/python -m pytest tests/galpi`로 따로 검사할 수 있습니다.
+PostgreSQL 16 실행 파일과 pg_trgm, pgvector가 필요합니다. `make test`와 `make test-e2e`는 테스트가 끝나면 폐기하는 PostgreSQL 서버를 직접 준비합니다. 개별 검사는 아래에서 경로를 `tests/backend`, `tests/core`, `tests/galpi` 중 하나로 바꿔 실행하세요.
+
+```bash
+bash scripts/isolated_postgres.sh .venv/bin/python -m pytest tests/galpi
+```
+
+비용이 발생하는 실모델 스킬 평가에서는 업무 자료와 별개로 누적 비용을 기록할 전용 PostgreSQL 원장 경로 `GALPI_EVAL_SOLAR_STORE`와 libpq 서비스 이름 `GALPI_EVAL_SOLAR_SERVICE`를 명시해야 합니다. 처음 실행하기 전에 비용 한도와 미정산 금액을 확인하세요. 운영 원장과 격리된 평가용 원장을 사용하세요.
 
 | 증상 | 확인할 내용 |
 | --- | --- |

@@ -33,7 +33,6 @@ def setup(store, q):
     store.history_index = Jobs(store)
     c = materials.contract()
     with store.db() as db:
-        db.executescript(personal.SCHEMA)
         db.execute("INSERT INTO users(id,org,token) VALUES('author','org','one'),('reader','org','two')")
         db.execute("INSERT INTO sources(id,owner,name,approved,status) VALUES('doc','author','file',1,'extracted')")
         for n, text in enumerate(["요약", "가"*440 + "나"*440 + "끝 조항"], 1):

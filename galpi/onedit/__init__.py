@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import secrets
-import sqlite3
+from importlib import import_module
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from galpi.backend.embeddings import EmbeddingError
@@ -279,13 +279,15 @@ class Bridge(Policy):
                 db.execute('BEGIN IMMEDIATE')
             s=self.get(db,d['sessionId'],owner)
             s.same(d['binding'])
+            # A successful save consumes the export grant. Until acknowledged,
+            # a retry must recover the pending receipt instead of saving again.
+            check(not s.receipt,'editor_save_pending',409)
             if not s.active or not s.current or 'exportDocument' not in s.observed:
                 raise HTTPException(403, 'editor_denied')
             check(type(d['exportRevision']) is int and type(d['byteLength']) is int
                   and d['exportRevision']==s.current['mutationRevision'] and len(data)==d['byteLength']
                   and digest(data)==sha(d['sha256']) and data.startswith(b'PK\x03\x04'),
                   'editor_export',422)
-            check(not s.receipt,'editor_save_pending',409)
             editor_id=s.current['documentId']
             doc=s.active.copy()
             name=doc['name']
@@ -456,7 +458,7 @@ def install(app):
             finally:
                 try:
                     bridge.suspend()
-                except sqlite3.Error:
+                except import_module("psycopg").Error:
                     logging.getLogger(__name__).warning("Editor restart handoff unavailable; existing checkpoints retained")
 
     app.router.lifespan_context=editor_lifespan
@@ -479,7 +481,7 @@ def install(app):
                     ):
                         try:
                             recovered = await asyncio.to_thread(checkpoints.recover_rejected,bridge,owner,meta,raw)
-                        except (HTTPException, OSError, sqlite3.Error, ValueError):
+                        except (HTTPException, OSError, import_module("psycopg").Error, ValueError):
                             recovered = False
                         if recovered:
                             raise HTTPException(409,"editor_private_recovery") from error
@@ -494,7 +496,7 @@ def install(app):
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))
             with bridge.store.db() as db:
                 if bridge.distributed:
-                    bridge.models=app.state.turn_models
+                    bridge.models=getattr(app.state,"turn_models",None)
                 result = bridge.action(db,owner,action,d)
                 if action == "session":
                     bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")

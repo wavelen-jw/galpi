@@ -1,4 +1,4 @@
-"""Derived excerpt vectors. Only the normal skill grant can authorize a read."""
+"""Shared excerpt vectors. Always resolve document or skill access before retrieval."""
 from itertools import islice
 
 from fastapi import HTTPException
@@ -79,7 +79,39 @@ def _earlier(db, owner, source, keys, c):
                     WHERE v.kind='source' AND v.item=s.id AND v.contract=? AND v.fingerprint<>'')
         ORDER BY CASE WHEN s.hash=cur.hash THEN 0 ELSE 1 END, s.version DESC LIMIT 1""",
         (source, owner, c.key)).fetchone()
-    return cached(db, "source", row[0], keys, c) if row else {}
+    found = cached(db, "source", row[0], keys, c) if row else {}
+    # A window may already be an entire paragraph in another approved
+    # upload. Only reuse its exact plain representation, not its file name.
+    missing = [k for k in keys if k not in found]
+    if missing:
+        rows = db.execute("""SELECT k.value,(SELECT substr(b.vec,?) FROM blocks b
+            JOIN sources s ON s.id=b.source WHERE s.owner=? AND s.approved=1
+            AND b.vec_digest<>'' AND b.vec_digest=k.value AND b.vec IS NOT NULL
+            AND b.vec_contract=? AND length(b.vec)=? LIMIT 1) FROM json_each(?) k""",
+            (4*c.dim+1, owner, c.key, 8*c.dim, dump(missing)))
+        found.update((k, v) for k, v in rows if v is not None)
+    return found
+
+
+# The budget is per upload, never per block. An explicitly linked knowledge
+# source can still fill the remainder of the original search sample.
+UPLOAD_WINDOWS = 3
+
+
+def needs_sample(store, owner, item):
+    with store.db() as db:
+        return db.execute("""SELECT 1 FROM sources s JOIN blocks b ON b.source=s.id
+            WHERE s.owner=? AND s.approved=1 AND s.id=? AND length(b.body)>? LIMIT 1""",
+            (owner, item, semantic.EXCERPT)).fetchone() is not None
+
+
+def _positions(db, item, locations, available):
+    rows = [(item, n, start, key) for (n, start), key in locations.items() if key in available]
+    if rows:
+        db.executemany("""INSERT INTO galpi_block_windows(source,n,start_pos,fingerprint)
+            VALUES(?,?,?,?) ON CONFLICT(source,n,start_pos)
+            DO UPDATE SET fingerprint=excluded.fingerprint WHERE galpi_block_windows.fingerprint<>excluded.fingerprint""",
+            rows)
 
 
 def step(index, job):
@@ -88,26 +120,43 @@ def step(index, job):
     kind, _, item = job.key.partition(":")
     if kind not in ("source", "material") or not c.dim:
         return
+    sample = job.kind == "windows"
+    partial = False
     with index.store.db() as db:
         auth = _eligible(db, job.owner, kind, item)
-        if not auth or ready(db, kind, item, c):
+        if not auth or (not sample and ready(db, kind, item, c)):
             return
         if kind == "source":
             # Short blocks are already searchable from the document index.
             # Any long block can be the focus of a future question.
             rows = db.execute("""SELECT n,body FROM blocks WHERE source=? AND n>?
                 AND length(body)>? ORDER BY n LIMIT 2""", (item, job.offset, semantic.EXCERPT)).fetchall()
-            windows = semantic._spread(list(semantic.split(*rows[0])), semantic.PENDING_LIMIT) if rows else []
-            # With several long blocks a low-scoring query can spread its slots
-            # differently. Add that sample once, on the last block. A partial
-            # upload must not change the sample of the finished document.
-            if job.offset and len(rows) == 1:
-                windows += semantic._sample(db, dict(source=item, material=None), c, -1, long_only=True)
+            if sample and len(rows) > 1:
+                windows = semantic._sample(db, dict(source=item, material=None), c, -1, long_only=True)
+                windows = semantic._spread(windows, UPLOAD_WINDOWS)
+                partial = True
+            else:
+                windows = semantic._spread(list(semantic.split(*rows[0])), semantic.PENDING_LIMIT) if rows else []
+                if sample and len(windows) > UPLOAD_WINDOWS:
+                    # Both document views already encode the opening. Spend
+                    # one CPU batch on the middle and end of a large block.
+                    windows = [windows[(len(windows) - 1) // 2], windows[-1]]
+                    partial = True
+                # Multiple long paragraphs may need a different fallback sample.
+                if job.offset and len(rows) == 1:
+                    windows += semantic._sample(db, dict(source=item, material=None), c, -1, long_only=True)
         else:
             rows = []
             windows = _snapshot(db, item, c)
-        texts = {digest(text.encode()): text for _, text in windows}
-        for key in cached(db, kind, item, texts, c):
+        texts = {}
+        locations = {}
+        for position, text in windows:
+            key = digest(text.encode())
+            texts[key] = text
+            if kind == "source" and isinstance(position, tuple):
+                locations[position] = key
+        stored = cached(db, kind, item, texts, c)
+        for key in stored:
             del texts[key]
         result = _earlier(db, job.owner, item, texts, c) if kind == "source" else {}
         for key in result:
@@ -120,7 +169,7 @@ def step(index, job):
             if vec is None or vec.shape != (c.dim,):
                 raise ValueError("invalid_excerpt_vector")
             result[key] = vec.astype("<f4", copy=False).tobytes()
-    if len(batch) == len(texts):
+    if not partial and len(batch) == len(texts):
         if len(rows) > 1:
             job.offset = rows[0][0]
         else:
@@ -138,7 +187,9 @@ def step(index, job):
                 del result[""]
                 job.offset = last
         _save(db, kind, item, c, result)
-    if "" not in result:
+        if locations:
+            _positions(db, item, locations, stored.keys() | result.keys())
+    if len(batch) < len(texts) or (not partial and "" not in result):
         from galpi.core.indexing import BACKFILL
         # Yield subsequent batches to regular uploads and interactive work.
         job.priority = BACKFILL

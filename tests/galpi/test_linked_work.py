@@ -196,14 +196,16 @@ def test_cached_semantic_batch_requires_matching_owner_text_and_encoder(store, m
     with store.db() as db:
         materials.record_vectors(db, "self", 1, records)
         monkeypatch.setattr(materials, "embed", lambda *_: pytest.fail("foreground indexing"))
-        before = db.total_changes
+        db.commit()
+        db.pg.execute("BEGIN READ ONLY")
         def cached(owner="self"):
             return set(materials.record_vectors(db, owner, 1, records, cached_only=True))
         assert cached() == {r["id"] for r in records} and not cached("other")
         records[1]["body"] = "변경"
         assert cached() == {records[0]["id"]}
         cfg.key = "qa-2"
-        assert not cached() and db.total_changes == before
+        assert not cached()
+        assert db.pg.execute("SHOW transaction_read_only").fetchone() == ("on",)
 
 
 def test_distinct_decision_spans_in_one_long_draft(browsers, site):
@@ -242,10 +244,8 @@ def test_distinct_decision_spans_in_one_long_draft(browsers, site):
 
 def test_two_independent_corrections_to_same_source(store):
     from galpi.recall import _chosen
-    from galpi.decisions import SCHEMA
 
     with store.db() as db:
-        db.executescript(SCHEMA)
         choices = []
         for i in range(2):
             old, new = f"m{i}", f"n{i}"

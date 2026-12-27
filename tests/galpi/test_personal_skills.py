@@ -75,7 +75,8 @@ def test_role_boundaries_and_excerpt_budget(api):
     with api.app.state.store.db() as db:
         owner = db.execute("SELECT id FROM users WHERE org='one'").fetchone()[0]
         # ThreadView restricts unrelated searches with a temporary view of this name.
-        db.execute("CREATE TEMP VIEW sources AS SELECT * FROM main.sources WHERE 0")
+        db.scope("CREATE TEMP VIEW sources AS SELECT * FROM main.sources WHERE false", (), (), ())
+        assert db.execute("SELECT 1 FROM sources").fetchone() is None
         guide, proof = personal.bind(db, owner, pin(item), "개막식 일정을 작성", "auto")
         assert all(x in guide for x in ("지식 자료", "개막식 시작시각 9시", "출력 서식", "부서", "모범 사례", "모범 문체 예시"))
         assert "비공개할 내용" not in guide

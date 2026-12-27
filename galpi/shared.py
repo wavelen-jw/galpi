@@ -64,7 +64,7 @@ def library(uid, model):
 
 
 class Member(str):
-    """SQLite sees one owner id. Routing still uses the authenticated URL."""
+    """The database sees one owner id. Routing still uses the authenticated URL."""
 
     panel_login: str
     model: str
@@ -260,7 +260,7 @@ def register_upload(db, owner, sid, name, workspace=None):
                  LIMIT 2""", (owner,*spellings(name),workspace or "")).fetchall()
     series=groups[0][0] if len(groups)==1 else sid
     # An unrelated chat attachment with the same name is not a share action.
-    if series!=sid and db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
+    if series!=sid and db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
         from .sharing import lookup
         share=lookup(db,owner,workspace or "",series)
         if share and not share["parent"]:

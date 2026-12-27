@@ -98,8 +98,8 @@ def test_turn_requires_live_branch_permission_at_admission_and_while_running(bro
     with c.web.db() as db:
         model_pref = "work.models." + c.headers["X-Galpi-Workspace"]
         for sql, args in (
-            ("INSERT OR REPLACE INTO settings VALUES(?,?)", (model_pref, "luna")),
-            ("INSERT OR REPLACE INTO settings VALUES(?,?)", (model_pref, "solar")),
+            ("INSERT INTO settings VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", (model_pref, "luna")),
+            ("INSERT INTO settings VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", (model_pref, "solar")),
             ("INSERT INTO galpi_originals(owner,record,model) VALUES(?,?,'luna')", (member(c), turn)),
             ("INSERT INTO galpi_live_use VALUES(?,?,'offline-source')", (member(c), turn)),
             ("INSERT INTO withheld VALUES(?,?)", (member(c), turn)),

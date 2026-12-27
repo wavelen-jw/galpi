@@ -171,7 +171,7 @@ def _summary(row, owned, added):
 
 def candidates(db, owner):
     # Auto lookup is also available on installations without Onedit.
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_writing_skills'").fetchone():
+    if not db.execute("SELECT 1 WHERE to_regclass('galpi_writing_skills') IS NOT NULL").fetchone():
         return []
     return list(_visible(db, owner, auto=True))
 

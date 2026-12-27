@@ -1,7 +1,7 @@
 """PostgreSQL execution for Galpi's existing, server-authored statement set.
 
-Only an offline-promoted work root may opt in. Server roles, secrets, TLS and
-connection addresses are libpq settings, never supplied by browser requests.
+Server roles, secrets, TLS and connection addresses are libpq settings,
+never supplied by browser requests.
 """
 
 from contextlib import contextmanager
@@ -157,12 +157,6 @@ def adapt(sql):
     sql = sql.replace("AS grantId", 'AS "grantId"')
     if "index_jobs" in sql:
         sql = re.sub(r"\boffset\b", '"offset"', sql)
-    sql = sql.replace(
-        "CASE typeof(content) WHEN 'integer' THEN content ELSE length(content) END",
-        "content",
-    )
-    sql = sql.replace("+s.owner=", "s.owner=")
-    sql = sql.replace("typeof(content)='blob'", "false")
     sql = re.sub(r"\bidx match \?", "idx.body ILIKE ANY(?)", sql, flags=re.I)
     sql = re.sub(
         r"order by rank limit", "ORDER BY idx.rowid DESC LIMIT", sql, flags=re.I
@@ -243,13 +237,18 @@ class Session:
             self.locked = True
 
     def executescript(self, ddl):
-        # Immutable schema installed at promotion, no request-time DDL.
-        for table in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", ddl, re.I):
-            if (
-                self.pg.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0]
-                is None
-            ):
-                raise RuntimeError("upgrade_schema_required:" + table)
+        # Immutable schema installed at provisioning, no request-time DDL.
+        self.require_tables(*re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", ddl, re.I))
+
+    def require_tables(self, *tables):
+        if not tables:
+            return
+        missing = self.pg.execute(
+            "SELECT t FROM unnest(%s::text[]) names(t) WHERE to_regclass(t) IS NULL LIMIT 1",
+            (list(tables),),
+        ).fetchone()
+        if missing:
+            raise RuntimeError("upgrade_schema_required:" + missing[0])
 
     def scope(self, view, files, blocked, spaces, linked=()):
         self.scoped = True
@@ -286,14 +285,6 @@ class Session:
             return self.cursor()
         if upper == "BEGIN":
             return self.pg.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
-        if upper.startswith("PRAGMA TABLE_INFO"):
-            table = s.split("(")[1].split(")")[0]
-            return self.cursor().execute(
-                "SELECT ordinal_position-1 AS cid,column_name AS name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s",
-                (self.namespace, table),
-            )
-        if upper.startswith("PRAGMA BUSY_TIMEOUT"):
-            return self.cursor()
         if upper.startswith("CREATE TABLE IF NOT EXISTS") or upper.startswith(
             "CREATE INDEX IF NOT EXISTS"
         ):

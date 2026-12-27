@@ -28,6 +28,9 @@ def draft(browsers):
     register(c)
     chat=_thread(c,LUNA).split("/")[-1]
     bridge=c.web.work.state.onedit
+    # This fixture injects live Session objects and tests the one-process
+    # shutdown handoff. Checkpoint data still goes through PostgreSQL.
+    bridge.distributed=False
     with c.web.db() as db:
         o,epoch=db.execute("SELECT owner,u.epoch FROM chats JOIN users u ON u.id=owner WHERE chats.id=?",(chat,)).fetchone()
         member=shared.Member(o,"luna",c.web.models.allowed)
@@ -125,7 +128,7 @@ def test_editor_restart_preserves_only_live_stable_bindings(draft, change):
     s.proof,s.cookie=digest(proof.encode()),digest(cookie.encode())
     s.active['destination']=edition(s.current)
     with c.web.db() as db:
-        s.web_session=db.execute("SELECT name FROM settings WHERE name GLOB 'work.account-session.*' AND value LIKE ?",
+        s.web_session=db.execute("SELECT name FROM settings WHERE starts_with(name,'work.account-session.') AND value LIKE ?",
                                  (str(s.owner).partition('-')[2]+':%',)).fetchone()[0]
     blob=transport('preserved draft')
     s.released=s.current

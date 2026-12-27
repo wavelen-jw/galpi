@@ -104,7 +104,7 @@ def test_revocation_during_replacement(store):
 
 def test_extra_cap_limited_to_final(tmp_path, transport):
     requests, responses = transport
-    p = solar.provider(tmp_path, api_key="synthetic-only", limit_usd=.3)
+    p = solar.provider(tmp_path / "meter", api_key="synthetic-only", limit_usd=.3)
     for final, cap in [(False, 32768), (True, 24576), (True, 32769)]:
         with pytest.raises(solar.ProviderProblem, match="invalid_output_cap"):
             _collect(p.stream(QUESTION, TOOLS, final, cap))

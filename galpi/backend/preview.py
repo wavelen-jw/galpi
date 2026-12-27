@@ -138,13 +138,15 @@ class Preview:
         self.archive = ConversationArchive(archive, os.environ["CHATNEXT_ARCHIVE_ACCESS_FILE"]) if archive else None
         self.examples = [] if self.archive else json.loads(Path(file).read_text(encoding="utf-8"))
         with store.db() as db:
-            db.execute("create table if not exists preview_quota(key text primary key, used integer not null)")
+            db.require_tables("preview_quota")
+            if db.execute("SELECT 1 FROM galpi_accounts LIMIT 1").fetchone():
+                raise ValueError("separate_guest_postgres_store_required")
 
     @staticmethod
     def use(db, key, limit):
         used = db.execute(
             """insert into preview_quota values(?,1) on conflict(key) do update
-            set used=used+1 where used<? returning used""",
+            set used=preview_quota.used+1 where preview_quota.used<? returning used""",
             (key, limit),
         ).fetchone()
         if not used:

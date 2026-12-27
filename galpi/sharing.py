@@ -240,7 +240,7 @@ def published(db, sid, store):
 
 def guard(db, ids):
     if not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE name='galpi_shares'"
+        "SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL"
     ).fetchone():
         return
     from .backend.store import dump

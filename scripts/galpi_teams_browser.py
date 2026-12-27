@@ -45,7 +45,7 @@ FIXTURE_SHA256 = "20c60c2b7fb844fa779d168a7658a443a4625b517a82e8067fbd66bbdabb15
 if "--presence" in sys.argv and os.environ.get("GALPI_LINK_FIXTURE"):
     FIXTURE_SHA256 = os.environ.get("GALPI_PRESENCE_FIXTURE_SHA256", FIXTURE_SHA256)
 for env_key in tuple(os.environ):
-    if env_key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
+    if env_key != "GALPI_TEST_PG" and env_key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
         del os.environ[env_key]
 
 
@@ -119,12 +119,9 @@ for await (const line of createInterface({input:process.stdin})){
                 model.replies=["## 검토안\n\n|구분|금액|\n|---|---|\n|합계|950|\n\n"+
                                "\n\n".join(f"○ 제{i}항의 시행 시기는 장소 협의 전까지 미정" for i in range(46))]
         one.key, two.key = Luna.key, "comparison/solar-mini-4-5-261203/fixture"
-        if TEST_PG:
-            from galpi.pg_primary import initialize, postgres
-            from uuid import uuid4
-
-            with postgres() as pg:
-                initialize(tmp / "work", pg, "galpi_browser" + uuid4().hex)
+        from scripts.galpi_eval_store import provision
+        provision(tmp / "work")
+        provision(tmp / "guest", private=True)
         work = private(tmp / "work", one, two)
         config, codes = new_access_codes()
         auth = tmp / "access.json"

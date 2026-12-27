@@ -1,19 +1,18 @@
 import asyncio
 import json
-import sqlite3
 from types import SimpleNamespace
 import pytest
 from galpi import operations as ops
 
 
-def test_busy_checks():
-    db=sqlite3.connect(":memory:")
-    db.executescript("create table turns(status);create table team_rooms(id);")
+def test_busy_checks(pg_session):
+    db = pg_session
     ops.idle(db)
-    db.execute("insert into turns values('running')")
+    db.execute("insert into turns(id,status) values('active','running')")
     with pytest.raises(RuntimeError,match="active_turns"):
         ops.idle(db)
-    db.executescript("delete from turns;insert into team_rooms values(1);")
+    db.execute("delete from turns")
+    db.execute("insert into team_rooms(doc,base,reservation) values('doc','source','idle')")
     with pytest.raises(RuntimeError,match="active_rooms"):
         ops.idle(db)
 

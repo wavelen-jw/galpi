@@ -384,7 +384,8 @@ class Sources(Evidence):
                        AND substr(provider,instr(provider,'/history=')+9) IN (SELECT value FROM json_each(?))"""
             args.extend((dump(list(self.store.destinations)), dump(policies)))
             if self.store.blocked:
-                sql += " AND NOT previous_private(id)"
+                sql += " AND id NOT IN (SELECT value FROM json_each(?))"
+                args.append(dump(list(self.store.blocked)))
         else:
             sql += " and (substr(provider,1,length(?))=?"
             args.extend((self.destination, self.destination))

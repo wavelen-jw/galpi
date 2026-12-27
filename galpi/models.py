@@ -133,7 +133,7 @@ class Destinations:
                 if m.accounts is None or email in m.accounts}
 
     def for_workspace(self, db, uid):
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_accounts'").fetchone():
+        if not db.execute("SELECT 1 WHERE to_regclass('galpi_accounts') IS NOT NULL").fetchone():
             return self.available()
         row = db.execute("SELECT email FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL",
                          (uid,)).fetchone()

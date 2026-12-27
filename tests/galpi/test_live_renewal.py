@@ -1,36 +1,28 @@
 """Connected editor leases are separate from the collaboration and its invitation."""
 import asyncio
 import json
-import sqlite3
-from contextlib import closing
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from starlette.exceptions import HTTPException
 
-from galpi import guest_edit, team_link, team_panel, teams
-from galpi.backend.store import digest, now
+from galpi import guest_edit, team_panel, teams
+from galpi.backend.store import Store, digest, now
 from galpi.onedit.policy import ms
 
 
 @pytest.fixture
-def live():
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.row_factory = sqlite3.Row
-        db.executescript(teams.SCHEMA + team_link.ACCESS + team_panel.SCHEMA)
-        db.executescript("""
-          CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT);
-          CREATE TABLE sources(id TEXT PRIMARY KEY, hash TEXT);
-          INSERT INTO sources VALUES('original','source');
-          INSERT INTO team_docs VALUES('doc','team','sample.hwpx','original',NULL);
-          INSERT INTO team_versions(source,doc,number) VALUES('original','doc',1);
-          INSERT INTO team_rooms(doc,base,room,owner_key,reservation)
-            VALUES('doc','original','room','host','reservation');
-          INSERT INTO team_live_binding(room,source,generation,edition)
-            VALUES('room','source',2,3);
-          INSERT INTO team_members VALUES('team','owner','owner',1,'owner-grant');
-        """)
+def live(tmp_path):
+    with Store(tmp_path).db() as db:
+        db.execute("INSERT INTO sources(id,hash) VALUES('original','source')")
+        db.execute("INSERT INTO team_docs VALUES('doc','team','sample.hwpx','original',NULL)")
+        db.execute("INSERT INTO team_versions(source,doc,number) VALUES('original','doc',1)")
+        db.execute("""INSERT INTO team_rooms(doc,base,room,owner_key,reservation)
+                      VALUES('doc','original','room','host','reservation')""")
+        db.execute("""INSERT INTO team_live_binding(room,source,generation,edition)
+                      VALUES('room','source',2,3)""")
+        db.execute("INSERT INTO team_members VALUES('team','owner','owner',1,'owner-grant')")
         account = "a" * 32
         db.execute("INSERT INTO settings VALUES('login',?)", (f"{account}:{now()+7200}",))
         db.execute("INSERT INTO team_members VALUES('team',?,'edit',1,'grant')", (account,))

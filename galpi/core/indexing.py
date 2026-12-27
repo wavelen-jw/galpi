@@ -124,6 +124,21 @@ class HistoryIndex:
                 Job(str(owner), "file", source, None, CURRENT if current else UPLOAD)
             )
 
+    def _file(self, job):
+        cursor = block_index.step(self, job.owner, job.key, (job.offset, job.epoch))
+        if cursor:
+            # Expedite the first useful page, then rotate between uploads.
+            if job.priority == CURRENT:
+                job.priority = UPLOAD
+            job.offset, job.epoch = cursor
+            self._enqueue(job)
+            return
+        # A separate low priority continuation can never displace the next
+        # document batch. The durable worker replaces its lease atomically.
+        from ..writing import passage_index
+        if passage_index.needs_sample(self.store, job.owner, job.key):
+            self._enqueue(Job(job.owner, "windows", "source:" + job.key, None, BACKFILL))
+
     def submit_skill(self, owner, kind, item):
         if self.recover and materials.contract().dim:
             self._enqueue(Job(str(owner), "skill", kind + ":" + item, None, UPLOAD))
@@ -208,17 +223,8 @@ class HistoryIndex:
                     assert backlog is not None
                     self._enqueue(next(backlog))
                 elif job.kind == "file":
-                    cursor = block_index.step(
-                        self, job.owner, job.key, (job.offset, job.epoch)
-                    )
-                    if cursor:
-                        # Expedite the first useful page. Don't let a large
-                        # current document monopolise all subsequent uploads.
-                        if job.priority == CURRENT:
-                            job.priority = UPLOAD
-                        job.offset, job.epoch = cursor
-                        self._enqueue(job)
-                elif job.kind == "skill":
+                    self._file(job)
+                elif job.kind in ("skill", "windows"):
                     from ..writing import passage_index
                     passage_index.step(self, job)
                 elif job.kind == "memory":
@@ -239,7 +245,7 @@ class HistoryIndex:
     def _recover(self):
         c = materials.contract()
         with self.store.db() as db:
-            skills = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_skill_assets'").fetchone()
+            skills = db.execute("SELECT 1 WHERE to_regclass('galpi_skill_assets') IS NOT NULL").fetchone()
         if skills:
             cursor = 0
             while not self.closed:
@@ -267,6 +273,18 @@ class HistoryIndex:
                  (b.vec_contract<>? OR b.vec IS NULL OR length(b.vec)<>?))
                  ORDER BY s.rowid LIMIT 64""",
                 (c.key, 8 * c.dim),
+            ),
+            # Populate the position map for existing, already-indexed knowledge
+            # without initiating a full re-embedding of the document library.
+            (
+                "windows",
+                """SELECT s.rowid,s.owner,'source:'||s.id,NULL FROM sources s
+                 WHERE s.rowid>? AND s.approved=1 AND s.status IN ('extracted','partial')
+                 AND EXISTS (SELECT 1 FROM galpi_skill_vectors v WHERE v.kind='source'
+                    AND v.item=s.id AND v.contract=? AND v.fingerprint<>'' AND length(v.vec)=?)
+                 AND NOT EXISTS (SELECT 1 FROM galpi_block_windows w WHERE w.source=s.id)
+                 ORDER BY s.rowid LIMIT 64""",
+                (c.key, 4 * c.dim),
             ),
             (
                 "turn",

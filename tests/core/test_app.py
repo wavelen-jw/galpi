@@ -185,7 +185,7 @@ def test_stop_while_generating(tmp_path):
 def test_unsafe_configuration_rejected_before_store_init(tmp_path, monkeypatch):
     root = tmp_path / "protected"
     root.mkdir(mode=0o700)
-    db = root / "chat.sqlite"
+    db = root / "protected-data"
     db.write_bytes(b"do not open")
     with pytest.raises(ValueError, match="unrecognized_store"):
         create_app(root, Recorder())
@@ -216,8 +216,8 @@ def test_public_or_linked_store_rejected(tmp_path, monkeypatch):
     assert not checkout.exists()
     root = tmp_path / "agent"
     create_app(root, Recorder())
-    db = root / "chat.sqlite"
-    db.rename(root / "saved.db")
-    db.symlink_to(root / "saved.db")
+    db = root / ".galpi-primary"
+    db.rename(root / "saved-marker")
+    db.symlink_to(root / "saved-marker")
     with pytest.raises(ValueError, match="linked_store"):
         create_app(root, Recorder())

@@ -103,7 +103,7 @@ def list_work(db, owner, chat):
 
 def _found(db, s, slot):
     check(isinstance(s.owner, Member))
-    return db.execute("""SELECT slot,head,name,source,base,turn,touched,write_id,sha,CASE typeof(content) WHEN 'integer' THEN content ELSE length(content) END AS size
+    return db.execute("""SELECT slot,head,name,source,base,turn,touched,write_id,sha,content AS size
                  FROM galpi_desk WHERE slot=? AND owner=? AND chat=?""",
                       (ident(slot), s.owner, s.chat)).fetchone()
 
@@ -393,7 +393,7 @@ def write(bridge, owner, data, raw):
 
 
 def personal_write(db, base):
-    if base and db.execute("SELECT 1 FROM sqlite_master WHERE name='team_rooms'").fetchone():
+    if base and db.execute("SELECT 1 WHERE to_regclass('team_rooms') IS NOT NULL").fetchone():
         check(not db.execute("""SELECT 1 FROM team_versions v JOIN team_rooms r ON r.doc=v.doc
                                 WHERE v.source=?""",(base,)).fetchone(),"editor_live_conflict",409)
 

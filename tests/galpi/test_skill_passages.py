@@ -1,7 +1,6 @@
 """Exercise chat inputs with local, deterministic query and passage vectors."""
-from contextlib import closing, nullcontext
+from contextlib import nullcontext
 import json
-import sqlite3
 from types import SimpleNamespace
 
 import numpy as np
@@ -96,41 +95,35 @@ def test_manual_revocation_between_retrieval_and_release(browsers, site, monkeyp
     assert not site.models[1].inputs
 
 
-def test_pending_deduplicates_and_reaches_last_file(monkeypatch):
+def test_pending_deduplicates_and_reaches_last_file(pg_session, monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
-    db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
-                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
-    assets = [dict(id=i, source=None, material=i) for i in range(personal.MAX_MATERIALS)]
+    db = pg_session
+    assets = [dict(id=str(i), source=None, material=str(i)) for i in range(personal.MAX_MATERIALS)]
     db.executemany("INSERT INTO galpi_skill_passages VALUES(?,?,?)",
                    ((a["id"], n, "특별 조항" if n == 180 else "반복된 안내") for a in assets for n in range(200)))
     with nemotron.selected():
         _, missing = semantic.passages(db, assets, None)
     assert len(missing) <= semantic.PENDING_LIMIT
     assert {k for k, n, text in missing if text == "특별 조항" and n == 180} == {a["id"] for a in assets}
-    db.close()
 
 
-def test_indexed_or_short_files_do_not_waste_the_pending_budget(monkeypatch):
+def test_indexed_or_short_files_do_not_waste_the_pending_budget(pg_session, monkeypatch):
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
-    db = sqlite3.connect(":memory:")
-    db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
-                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
-    db.executemany("INSERT INTO blocks VALUES('long',?,NULL,NULL,?)", ((i, str(i)) for i in range(80)))
+    db = pg_session
+    db.executemany("INSERT INTO blocks(source,n,body) VALUES('long',?,?)", ((i, str(i)) for i in range(80)))
     db.execute("INSERT INTO galpi_skill_passages VALUES('copy',1,'짧은 안내문')")
     assets = [dict(id="a", source="long", material=None), dict(id="b", source="indexed", material=None),
               dict(id="c", source=None, material="copy")]
     with nemotron.selected():
         q = np.zeros(nemotron.CONTRACT.dim, np.float32)
         q[0] = 1
-        db.execute("INSERT INTO blocks VALUES('indexed',1,?,?,'기존 색인')", (nemotron.CONTRACT.key, q.tobytes()*2))
+        db.execute("INSERT INTO blocks(source,n,vec_contract,vec,body) VALUES('indexed',1,?,?,'기존 색인')", (nemotron.CONTRACT.key, q.tobytes()*2))
         ranked, missing = semantic.passages(db, assets, q)
     assert ranked["b"] == (1., 1) and ("c", 1, "짧은 안내문") in missing
     assert sum(key == "a" for key, _, _ in missing) == semantic.PENDING_LIMIT - 1
-    db.close()
 
 
-def _passage_test(monkeypatch, rows):
+def _passage_test(monkeypatch, db, rows):
     """An idealized local index. No provider or encoder is loaded."""
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
     question = "잃어버린 물건은 어디서 찾나요?"
@@ -145,50 +138,49 @@ def _passage_test(monkeypatch, rows):
         return [vector * (.9 if "유실물" in text else .01) for text in texts]
 
     monkeypatch.setattr(materials, "embed", encode)
-    with nemotron.selected(), closing(sqlite3.connect(":memory:")) as db:
-        db.executescript("CREATE TABLE blocks(source,n,vec_contract,vec,body); CREATE TABLE galpi_skill_passages(material,n,body);"
-                     "CREATE TABLE galpi_skill_vectors(kind,item,fingerprint,contract,vec);")
+    with nemotron.selected():
+        db.execute("DELETE FROM blocks")
         for n, (body, score) in enumerate(rows):
             blob = None if score is None else (vector * score).tobytes() * 2
-            db.execute("INSERT INTO blocks VALUES('doc',?,?,?,?)", (n, nemotron.CONTRACT.key, blob, body))
+            db.execute("INSERT INTO blocks(source,n,vec_contract,vec,body) VALUES('doc',?,?,?,?)", (n, nemotron.CONTRACT.key, blob, body))
         store = SimpleNamespace(db=lambda: nullcontext(db))
         positions = personal._matches(store, lambda _: [asset], vector, question, "", None)
         return personal._excerpt(db, asset, personal.keywords(question), 16384, positions["a"]), encoded
 
 
 @pytest.mark.parametrize("score", [1., .01])
-def test_indexed_long_paragraph_delivers_the_scored_window(monkeypatch, score):
+def test_indexed_long_paragraph_delivers_the_scored_window(pg_session, monkeypatch, score):
     # The full paragraph can score higher than any excerpt, or its prefix
     # may have been truncated before the relevant line.
     long = "서문" * 4900 + "유실물은 서관에서 인계합니다."
-    text, encoded = _passage_test(monkeypatch, [(long, score)])
+    text, encoded = _passage_test(monkeypatch, pg_session, [(long, score)])
     assert "유실물은 서관" in text
     assert 0 < len(encoded) <= semantic.PENDING_LIMIT
     assert all(len(part) <= semantic.EXCERPT for part in encoded)
 
 
 @pytest.mark.parametrize("start", [0, 2 * semantic.EXCERPT])
-def test_semantic_window_is_not_moved_to_a_later_keyword(monkeypatch, start):
+def test_semantic_window_is_not_moved_to_a_later_keyword(pg_session, monkeypatch, start):
     text = "가" * start + "유실물은 서관에서 인계합니다." + "나" * 800 + "어디서 구매한 상품인가요?"
-    guide, encoded = _passage_test(monkeypatch, [(text, .8), ("다" * 1000, .5)])
+    guide, encoded = _passage_test(monkeypatch, pg_session, [(text, .8), ("다" * 1000, .5)])
     assert "유실물은 서관" in guide and "상품" not in guide
     assert encoded and not any("다다다" in part for part in encoded)
 
 
 @pytest.mark.parametrize("score", [.8, None])
-def test_one_keyword_leaves_room_for_a_stronger_semantic_hit(monkeypatch, score):
+def test_one_keyword_leaves_room_for_a_stronger_semantic_hit(pg_session, monkeypatch, score):
     article = "유실물은 서관에서 인계합니다."
     unrelated = "어디서 구매한 상품인가요?"
-    guide, encoded = _passage_test(monkeypatch, [(article, score), (unrelated, .01)])
+    guide, encoded = _passage_test(monkeypatch, pg_session, [(article, score), (unrelated, .01)])
     assert article in guide and unrelated in guide
     assert encoded == ([article] if score is None else [])
-    guide, _ = _passage_test(monkeypatch, [(article, .01), (unrelated, .01)])
+    guide, _ = _passage_test(monkeypatch, pg_session, [(article, .01), (unrelated, .01)])
     assert unrelated in guide and article not in guide
 
 
-def test_two_keyword_hits_use_both_slots_without_extra_encoding(monkeypatch):
+def test_two_keyword_hits_use_both_slots_without_extra_encoding(pg_session, monkeypatch):
     first, second = "잃어버린 우산은 1층", "물건 보관은 2층"
-    guide, encoded = _passage_test(monkeypatch, [(first, None), (second, None), ("유실물은 서관", None)])
+    guide, encoded = _passage_test(monkeypatch, pg_session, [(first, None), (second, None), ("유실물은 서관", None)])
     assert first in guide and second in guide and "서관" not in guide
     assert not encoded
 

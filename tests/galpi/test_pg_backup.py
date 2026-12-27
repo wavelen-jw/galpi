@@ -1,12 +1,12 @@
+from contextlib import contextmanager
 import os
 from uuid import uuid4
 
 import pytest
 
 from galpi import pg_backup
-from galpi.backend.objects import externalize
 from galpi.backend.store import Store
-from galpi.pg_primary import promote
+from galpi.pg_primary import initialize
 from galpi.pg_transfer import postgres, statement
 from tests.galpi.test_storage import populate, check
 
@@ -15,17 +15,38 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@contextmanager
+def restored_store(root, tmp_path, monkeypatch):
+    """Restore into a fresh test database. Retain the same isolated server."""
+    backup = tmp_path / "snapshot"
+    receipt = pg_backup.backup(root, backup, saved_only=True)
+    target = "restore_" + uuid4().hex
+    with postgres() as admin, monkeypatch.context() as patch:
+        admin.autocommit = True
+        admin.execute(statement("CREATE DATABASE {}", target))
+        try:
+            patch.setenv("PGDATABASE", target)
+            with postgres() as fresh:
+                fresh.execute("CREATE EXTENSION pg_trgm")
+            dest = tmp_path / "restored"
+            pg_backup.restore(backup, dest, receipt)
+            yield Store(dest / "work")
+        finally:
+            admin.execute(statement("DROP DATABASE {} WITH (FORCE)", target))
+
+
 def test_restore_native_database_and_reconnect(tmp_path, monkeypatch):
     src = tmp_path / "work"
-    assert externalize(populate(src)) == 1
     ns = "galpi_backup" + uuid4().hex
     target = "restore_" + uuid4().hex
     link = tmp_path / "link"
     link.mkdir()
     (link / "private.json").write_text('{"token":"fixture"}')
+    (link / "room").write_bytes(b"one edit")
     backup = tmp_path / "snapshot"
     with postgres() as admin:
-        promote(src, admin, ns)
+        initialize(src, admin, ns)
+        populate(src)
         admin.autocommit = True
         admin.execute(statement("CREATE DATABASE {}", target))
         try:
@@ -53,8 +74,16 @@ def test_restore_native_database_and_reconnect(tmp_path, monkeypatch):
             ).read_bytes()
             restored = Store(dest / "work")
             assert restored.objects == dest / "work"
-            assert not (restored.root / "chat.sqlite").exists()
+            assert restored.connections.marker["schema"] == ns
+            assert (restored.root / ".galpi-primary").is_file()
             check(restored)
+            with restored.db() as db:
+                assert not db.execute("SELECT 1 FROM settings WHERE name='galpi.solar.reconcile'").fetchone()
+            assert (dest / "link/0/room").read_bytes() == b"one edit"
+            (backup / "link/0/room").write_bytes(b"invalid")
+            with pytest.raises(ValueError, match="snapshot_mismatch"):
+                pg_backup.restore(backup, tmp_path / "invalid", digest)
+            assert not (tmp_path / "invalid").exists()
         finally:
             admin.execute(statement("DROP DATABASE {} WITH (FORCE)", target))
             admin.execute(statement("DROP SCHEMA {} CASCADE", ns))
@@ -67,12 +96,12 @@ def test_online_snapshot_keeps_saved_data_without_reactivating_rooms(
     from galpi import pg_search
 
     src = tmp_path / "work"
-    assert externalize(populate(src)) == 1
     ns = "galpi_online" + uuid4().hex
     target = "restore_" + uuid4().hex
     backup = tmp_path / "saved"
     with postgres() as admin:
-        promote(src, admin, ns)
+        initialize(src, admin, ns)
+        populate(src)
         admin.autocommit = True
         admin.execute(statement("CREATE DATABASE {}", target))
         try:
@@ -116,3 +145,22 @@ def test_online_snapshot_keeps_saved_data_without_reactivating_rooms(
         finally:
             admin.execute(statement("DROP DATABASE {} WITH (FORCE)", target))
             admin.execute(statement("DROP SCHEMA {} CASCADE", ns))
+
+def test_restoring_solar_ledger_preserves_holds_but_requires_reconciliation(tmp_path, monkeypatch):
+    from galpi.core.solar import _Budget, ProviderProblem
+    from scripts.galpi_eval_store import provision
+
+    src = provision(tmp_path / "work")
+    monkeypatch.delenv("GALPI_SOLAR_SERVICE", raising=False)
+    monkeypatch.setenv("GALPI_SOLAR_STORE", str(src))
+    original = _Budget(tmp_path / "meter", 0.1)
+    hold = original.reserve(200, 300, (2, 4))
+    with restored_store(src, tmp_path, monkeypatch) as store:
+        monkeypatch.setenv("GALPI_SOLAR_STORE", str(store.root))
+        with pytest.raises(ProviderProblem, match="solar_budget_reconciliation_required"):
+            _Budget(tmp_path / "restored-meter", 0.1)
+        with store.db() as db:
+            assert db.execute("SELECT micro_usd FROM galpi_solar_ceiling").fetchone()[0] == 100000
+            assert tuple(db.execute("SELECT id,micro_usd,measured FROM galpi_solar_spend").fetchone()) == (hold, 1600, False)
+    # The source continues to use its own current accounting.
+    assert original.reserve(1, 1, (2, 4)) > hold

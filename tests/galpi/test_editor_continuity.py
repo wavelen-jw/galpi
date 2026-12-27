@@ -7,6 +7,7 @@ from tests.core.test_app import send
 from galpi.backend.store import digest
 from galpi import writing
 from galpi.onedit.policy import ms
+from galpi.onedit.transient import load
 from tests.galpi.test_application import action
 from tests.galpi.test_onedit import api, create, isolated
 
@@ -16,7 +17,7 @@ from tests.galpi.test_onedit import api, create, isolated
 def test_recheck_selection_before_tool_followup(api, mode, change):
     sid, authorize, binding = create(api)
     editor = api.app.state.onedit
-    session = editor.sessions[sid]
+    assert editor.distributed and sid not in editor.sessions
     original = "수동 수정 후 집결 장소 3층"
     assert authorize("captureSelection", binding=binding)
     assert authorize("readSelection", binding=binding)
@@ -33,15 +34,18 @@ def test_recheck_selection_before_tool_followup(api, mode, change):
         async for event, value in stream(inputs, tools, final, cap):
             if change == "timeout":
                 raise TimeoutError
-            if event == "response" and change == "late" and len(api.model.inputs) == before + 2:
-                session.sync(dict(binding, mutationRevision=binding["mutationRevision"] + 1))
-            if event == "response" and len(api.model.inputs) == before + 1:
-                if change == "revision":
-                    session.sync(dict(binding, mutationRevision=binding["mutationRevision"] + 1))
-                elif change == "close":
-                    editor.sessions.pop(sid)
-                elif change == "expire":
-                    session.expires = ms()-1
+            # Simulate a different web process changing the live selection.
+            when = 2 if change == "late" else 1
+            if (event == "response" and change != "stable"
+                    and len(api.model.inputs) == before + when):
+                with editor.store.db() as db:
+                    session = load(editor, db, sid)
+                    if change in ("revision", "late"):
+                        session.sync(dict(binding, mutationRevision=binding["mutationRevision"] + 1))
+                    elif change == "close":
+                        editor.action(db, session.owner, "close", {"sessionId": sid})
+                    elif change == "expire":
+                        session.expires = ms() - 1
             yield event, value
 
     api.model.stream = during

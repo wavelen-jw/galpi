@@ -4,88 +4,13 @@ import argparse
 import os
 from importlib import import_module
 from pathlib import Path
-import secrets
 
 from .backend.store import Store
 from .core.nemotron import CONTRACT
-from .pg_transfer import ident, postgres, statement
 
 # pgvector 0.6 has a 2000-dimensional HNSW limit. Both original FP32
 # representations are always retained and used for exact final scoring.
 PROJECTION = "((v::real[])[1:2000]::public.vector(2000))"
-
-
-def build(store, pg, namespace):
-    import numpy as np
-
-    ns = ident(namespace)
-    token = secrets.token_hex(24)
-    with store.db() as db:
-        db.execute("BEGIN IMMEDIATE")
-        db.execute(
-            "INSERT OR REPLACE INTO settings VALUES ('search.generation',?)", (token,)
-        )
-        db.execute("""CREATE TRIGGER IF NOT EXISTS expire_search_blocks_insert AFTER insert ON blocks
-                     BEGIN DELETE FROM settings WHERE name='search.generation'; END""")
-        db.execute("""CREATE TRIGGER IF NOT EXISTS expire_search_blocks_update AFTER update ON blocks
-                     BEGIN DELETE FROM settings WHERE name='search.generation'; END""")
-        db.execute("""CREATE TRIGGER IF NOT EXISTS expire_search_blocks_delete AFTER delete ON blocks
-                     BEGIN DELETE FROM settings WHERE name='search.generation'; END""")
-        db.execute("""CREATE TRIGGER IF NOT EXISTS expire_search_sources_insert AFTER insert ON sources
-                     BEGIN DELETE FROM settings WHERE name='search.generation'; END""")
-        db.execute("""CREATE TRIGGER IF NOT EXISTS expire_search_sources_update AFTER update ON sources
-                     BEGIN DELETE FROM settings WHERE name='search.generation'; END""")
-        db.execute("""CREATE TRIGGER IF NOT EXISTS expire_search_sources_delete AFTER delete ON sources
-                     BEGIN DELETE FROM settings WHERE name='search.generation'; END""")
-        db.commit()
-        # Validated namespace and constant projection; query values are bound.
-        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-        pg.execute(f"CREATE SCHEMA {ns}")
-        # Validated namespace and constant projection; query values are bound.
-        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-        pg.execute(f"CREATE TABLE {ns}.stamp (generation text, contract text)")
-        pg.execute(
-            statement("INSERT INTO {}.stamp VALUES (%s,%s)", namespace),
-            (token, CONTRACT.key),
-        )
-        # Validated namespace and constant projection; query values are bound.
-        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-        pg.execute(f"""CREATE TABLE {ns}.candidates (owner text, block bigint, view_no smallint,
-             v public.vector(2048) NOT NULL, PRIMARY KEY(block,view_no))""")
-        count = last = 0
-        while True:
-            rows = db.execute(
-                """SELECT s.owner,b.id,b.vec FROM blocks b CROSS JOIN sources s ON s.id=b.source
-                 WHERE s.approved=1 AND b.id>? AND b.vec_contract=? AND length(b.vec)=16384
-                 ORDER BY b.id LIMIT 256""",
-                (last, CONTRACT.key),
-            ).fetchall()
-            if not rows:
-                break
-            with pg.cursor().copy(f"COPY {ns}.candidates FROM STDIN") as copy:
-                for owner, last, raw in rows:
-                    for i, v in enumerate(
-                        np.frombuffer(raw, np.float32).reshape(2, 2048)
-                    ):
-                        copy.write_row((owner, last, i, str(v.tolist())))
-                    count += 1
-        if not db.execute(
-            "SELECT 1 FROM settings WHERE name='search.generation' AND value=?",
-            (token,),
-        ).fetchone():
-            raise ValueError("changed_during_build")
-    # Validated namespace and constant projection; query values are bound.
-    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-    pg.execute(f"CREATE INDEX ON {ns}.candidates(owner,view_no)")
-    for i in (0, 1):
-        # Validated namespace and constant projection; query values are bound.
-        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-        pg.execute(f"""CREATE INDEX ON {ns}.candidates USING hnsw ({PROJECTION} public.vector_cosine_ops)
-                      WHERE view_no={i}""")
-    # Validated namespace and constant projection; query values are bound.
-    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-    pg.execute(f"ANALYZE {ns}.candidates")
-    return count
 
 
 def shortlist(pg, namespace, owner, q):
@@ -201,31 +126,10 @@ def live_candidates(db, owner, q):
 
 
 def candidates(db, owner, q):
-    namespace = os.environ.get("GALPI_PG_SEARCH")
-    if not namespace or q.size != 2048:
-        return None
-    if hasattr(db, "namespace"):
-        if namespace != "primary":
-            return None
-        try:
-            return live_candidates(db, owner, q)
-        except Exception:
-            return None
-    token = db.execute(
-        "SELECT value FROM settings WHERE name='search.generation'"
-    ).fetchone()
-    if not token:
+    if os.environ.get("GALPI_PG_SEARCH") != "primary" or q.size != 2048:
         return None
     try:
-        ident(namespace)
-        with postgres() as pg:
-            pg.execute("SET LOCAL statement_timeout='1500ms'")
-            stamp = pg.execute(
-                statement("SELECT generation,contract FROM {}.stamp", namespace)
-            ).fetchone()
-            if stamp != (token[0], CONTRACT.key):
-                return None
-            return shortlist(pg, namespace, owner, q)
+        return live_candidates(db, owner, q)
     except Exception:
         # Unavailable, stale, or not installed. Never skip existing dense search.
         return None
@@ -234,23 +138,13 @@ def candidates(db, owner, q):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("namespace", nargs="?")
-    mode.add_argument("--primary", action="store_true")
+    parser.add_argument("--primary", action="store_true", required=True)
     args = parser.parse_args()
     if not (args.root / ".galpi").is_file():
         parser.error("Galpi work store required")
     store = Store(args.root)
-    if args.primary:
-        if not (args.root / ".galpi-primary").is_file():
-            parser.error("promoted primary required")
-        install(store)
-        total = 0
-        while count := refresh(store):
-            total += count
-        print(total)
-    elif (args.root / ".galpi-primary").exists():
-        parser.error("use --primary on PostgreSQL")
-    else:
-        with postgres() as pg:
-            print(build(store, pg, args.namespace))
+    install(store)
+    total = 0
+    while count := refresh(store):
+        total += count
+    print(total)

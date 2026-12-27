@@ -1,4 +1,5 @@
 SHELL := /bin/bash
+TEST_DB ?= bash scripts/isolated_postgres.sh
 PY := .venv/bin/python
 QA := .venv-qa/bin
 SEM := .venv-semgrep/bin/semgrep

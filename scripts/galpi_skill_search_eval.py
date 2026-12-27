@@ -16,7 +16,7 @@ from galpi.backend import embeddings
 from galpi.backend.chat_timing import ChatTiming
 from galpi.backend.runtime import Luna
 from galpi.core import nemotron
-from galpi.core.solar import provider
+from scripts.galpi_eval_store import evaluation_provider as provider
 from galpi.core.worker import Worker
 from galpi.models import LUNA, SOLAR
 from galpi.writing import personal, semantic
@@ -285,7 +285,7 @@ def main():
     check_cases()
     os.umask(0o077)
     for k in list(os.environ):
-        if k.startswith(("GALPI_", "CHATNEXT_")) and k not in ("CHATNEXT_APPROVED_KEY_FILE", "CHATNEXT_EMBED_DEVICE"):
+        if k.startswith(("GALPI_", "CHATNEXT_")) and k not in ("GALPI_TEST_PG", "GALPI_EVAL_SOLAR_SERVICE", "GALPI_EVAL_SOLAR_STORE", "CHATNEXT_APPROVED_KEY_FILE", "CHATNEXT_EMBED_DEVICE"):
             del os.environ[k]
     out = Path("output/skills-live")
     out.mkdir(mode=0o700, parents=True, exist_ok=True)

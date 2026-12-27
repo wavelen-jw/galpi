@@ -102,7 +102,7 @@ def test_upgrade_keeps_originals_and_user_followups(browsers, site):
     # Recreate the previous release's records without a marker, including
     # an ordinary follow-up authored after a studio run.
     with c.web.db() as db:
-        db.execute("DELETE FROM settings WHERE name='navigation.studio.v1' OR name GLOB 'studio.turn.*'")
+        db.execute("DELETE FROM settings WHERE name='navigation.studio.v1' OR starts_with(name,'studio.turn.')")
     followup = say(c, LUNA + "/chats/" + mixed, "luna", "ordinary followup")
     regular = _thread(c)
     say(c, regular, "luna", '스킬 시험 · "studio"')

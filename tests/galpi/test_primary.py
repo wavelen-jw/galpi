@@ -1,35 +1,27 @@
-"""Local lifecycle checks and optional disposable PostgreSQL integration."""
+"""Store lifecycle on disposable PostgreSQL."""
 
 import os
-import sqlite3
 from uuid import uuid4
 import pytest
 from tests.galpi.test_accounts import browsers as browsers, site as site
 
 from galpi.backend.store import Store
 from galpi.backend import runs
-from galpi.pg_primary import promote, export_current
+from galpi.pg_primary import initialize, check_work_store
 from galpi.pg_transfer import postgres, statement
 from galpi import storage
+from tests.galpi.test_pg_backup import restored_store
 
 
-def test_reuse_does_not_retain_cursor_scope_or_partial_transaction(tmp_path):
+def test_reuse_does_not_retain_scope_or_partial_transaction(tmp_path):
     store = Store(tmp_path)
     with store.db() as db:
-        cur = db.execute("SELECT 1 UNION SELECT 2")
-        assert cur.fetchone()[0] == 1
-    with pytest.raises(sqlite3.ProgrammingError):
-        cur.fetchone()
+        scoped = db.pg
+        db.scope("CREATE TEMP VIEW scope_probe AS SELECT 1 AS id", (), (), ())
+        assert db.execute("SELECT id FROM pg_temp.scope_probe").fetchone()[0] == 1
+    assert scoped.closed
     with store.db() as db:
-        db.create_function("approved_in_session", 1, lambda _: 1)
-        db.execute("CREATE TEMP VIEW sources AS SELECT 1 AS id")
-        assert (
-            db.execute("SELECT approved_in_session(id) FROM sources").fetchone()[0] == 1
-        )
-    with store.db() as db:
-        assert not db.execute("SELECT * FROM sources").fetchone()
-        with pytest.raises(sqlite3.OperationalError):
-            db.execute("SELECT approved_in_session(1)")
+        assert db.execute("SELECT to_regclass('pg_temp.scope_probe')").fetchone()[0] is None
     with pytest.raises(LookupError), store.db() as db:
         db.execute("INSERT INTO settings VALUES('rollback','ok')")
         raise LookupError
@@ -44,23 +36,27 @@ def test_primary_writes_restart_restore(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from galpi.backend.materials import ingest, ranked
     from galpi.core import worker
-    from galpi.backend.objects import externalize
     from tests.galpi.test_storage import populate, check
 
     src = tmp_path / "work"
-    first = populate(src)
-    assert externalize(first) == 1
     ns = "galpi_round" + uuid4().hex
     with postgres() as pg:
-        promote(src, pg, ns)
+        initialize(src, pg, ns)
         try:
+            first = populate(src)
+            windows = "SELECT source,n,start_pos,fingerprint FROM galpi_block_windows ORDER BY rowid"
+            with first.db() as db:
+                db.execute("""INSERT INTO galpi_block_windows(source,n,start_pos,fingerprint)
+                           SELECT source,n,0,vec_digest FROM blocks""")
+                original = [tuple(row) for row in db.execute(windows)]
+                assert original
             a = Store(src)
             b = Store(src)
-            with pytest.raises(ValueError, match="export_current"):
-                storage.usage(src)
+            assert storage.usage(src)["postgres_bytes"] > 0
             check(a)
             a.prune(90)
             with a.db() as db:
+                assert [tuple(row) for row in db.execute(windows)] == original
                 db.execute(
                     "INSERT INTO memories(id,owner,body,active,kind) "
                     "VALUES('fixture-trigger','user','sample',1,'decision')"
@@ -71,7 +67,7 @@ def test_primary_writes_restart_restore(tmp_path, monkeypatch):
                 a,
                 "user",
                 "after.txt",
-                b"unique phrase after promotion",
+                b"unique phrase after reopening",
                 defer_vectors=True,
                 initial_approval=1,
             )
@@ -120,26 +116,25 @@ def test_primary_writes_restart_restore(tmp_path, monkeypatch):
             jobs.finish(token)
             assert work.key == sid and not peer.claim(302)
             peer.finish(newer)
-            dest = tmp_path / "out"
-            export_current(src, dest, pg)
-            back = Store(dest)
-            check(back)
-            with back.db() as db:
-                key = db.execute(
-                    "SELECT hash FROM sources WHERE id=?", (sid,)
-                ).fetchone()[0]
-                assert (
-                    back.file_dir / key
-                ).read_bytes() == b"unique phrase after promotion"
-                assert db.execute(
-                    "SELECT rowid FROM idx WHERE idx MATCH 'unique'"
-                ).fetchone()
-                assert (
-                    db.execute(
-                        "SELECT pos FROM chat_nav WHERE chat='added'"
+            with restored_store(src, tmp_path, monkeypatch) as back:
+                check(back)
+                with back.db() as db:
+                    assert [tuple(row) for row in db.execute(windows)] == original
+                    key = db.execute(
+                        "SELECT hash FROM sources WHERE id=?", (sid,)
                     ).fetchone()[0]
-                    == -321
-                )
+                    assert (
+                        back.file_dir / key
+                    ).read_bytes() == b"unique phrase after reopening"
+                    assert db.execute(
+                        "SELECT id FROM blocks WHERE body ILIKE ?", ("%unique%",)
+                    ).fetchone()
+                    assert (
+                        db.execute(
+                            "SELECT pos FROM chat_nav WHERE chat='added'"
+                        ).fetchone()[0]
+                        == -321
+                    )
         finally:
             pg.rollback()
             pg.execute(statement("DROP SCHEMA {} CASCADE", ns))
@@ -159,10 +154,9 @@ def test_two_sites_share_chat_and_editor_authorization(
 
     monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES", raising=False)
     root = tmp_path / "isolated"
-    private(root, *site.models)
     ns = "galpi_web" + uuid4().hex
     with postgres() as pg:
-        promote(root, pg, ns)
+        initialize(root, pg, ns)
         try:
             hosts = [
                 Site.members(
@@ -217,6 +211,9 @@ def test_live_vectors_update_and_revocation(tmp_path, monkeypatch):
     from galpi.backend import materials
 
     src = tmp_path / "vectors"
+    ns = "galpi_vec" + uuid4().hex
+    with postgres() as bootstrap:
+        initialize(src, bootstrap, ns)
     s = Store(src)
     from hashlib import sha256
 
@@ -236,7 +233,6 @@ def test_live_vectors_update_and_revocation(tmp_path, monkeypatch):
                 for i, v in enumerate(vec)
             ),
         )
-    ns = "galpi_vec" + uuid4().hex
     monkeypatch.setenv("GALPI_PG_SEARCH", "primary")
     monkeypatch.setattr(materials, "contract", lambda: nemotron.CONTRACT)
     monkeypatch.setattr(
@@ -247,7 +243,6 @@ def test_live_vectors_update_and_revocation(tmp_path, monkeypatch):
     monkeypatch.setattr(worker.index_resources, "configure", lambda: [])
     monkeypatch.setattr(worker.Worker, "_recover", lambda _: iter(()))
     with postgres() as pg:
-        promote(src, pg, ns)
         try:
             main = Store(src)
             q = vec[0, 0]
@@ -329,7 +324,7 @@ def test_worker_resumes_chunks_and_retries_transient_failures(tmp_path, monkeypa
             raise OSError("interrupted")
         return None
 
-    monkeypatch.setattr(worker.block_index, "step", step)
+    monkeypatch.setattr("galpi.core.block_index.step", step)
     assert node.process() and node.process() and not node.process()
     with store.db() as db:
         assert db.execute("SELECT attempts FROM index_jobs").fetchone()[0] == 1
@@ -345,12 +340,14 @@ def test_worker_resumes_chunks_and_retries_transient_failures(tmp_path, monkeypa
     assert queue.closed
 
 
-def test_block_silent_local_start(tmp_path, monkeypatch):
+def test_missing_or_linked_primary_cannot_start(tmp_path):
     (tmp_path / ".galpi").write_text("fixture")
-    monkeypatch.setenv("GALPI_REQUIRE_PRIMARY", "1")
-    with pytest.raises(RuntimeError, match="missing_or_invalid_primary"):
-        Store(tmp_path)
-    assert not (tmp_path / "chat.sqlite").exists()
+    with pytest.raises(ValueError, match="postgres_required"):
+        check_work_store(tmp_path)
+    assert list(tmp_path.iterdir()) == [tmp_path / ".galpi"]
+    (tmp_path / ".galpi-primary").symlink_to(tmp_path / ".galpi")
+    with pytest.raises(ValueError, match="postgres_required"):
+        check_work_store(tmp_path)
 
 
 def test_offline_storage_commands(tmp_path, monkeypatch, capsys):
@@ -370,38 +367,21 @@ def test_offline_storage_commands(tmp_path, monkeypatch, capsys):
                 os.umask(previous)
         return json.loads(capsys.readouterr().out)
 
-    assert run("externalize", src, "--quiesced")["externalized"] == 1
-    assert run("usage", src)
+    assert run("usage", src)["postgres_bytes"] > 0
+    with pytest.raises(SystemExit):
+        run("relocate", src, "--out", tmp_path / "shared")
     run("relocate", src, "--quiesced", "--out", tmp_path / "shared")
-    backup = tmp_path / "backup"
-    info = run("backup", src, "--quiesced", "--out", backup)
-    dest = tmp_path / "restored"
-    run(
-        "restore",
-        backup,
-        "--out",
-        dest,
-        "--quiesced",
-        "--sha256",
-        info["manifest_sha256"],
-    )
-    check(Store(dest / "work"))
+    check(Store(src))
 
 
 def test_site_requires_postgres_by_default(tmp_path, monkeypatch):
-    from galpi.pg_primary import check_work_store
     from galpi.website import create_site
 
     monkeypatch.delenv("GALPI_WORK_DB", raising=False)
     monkeypatch.setenv("GALPI_WORK_DATA", str(tmp_path))
     with pytest.raises(ValueError, match="postgres_required"):
         create_site()
-    assert not (tmp_path / "chat.sqlite").exists()
-    monkeypatch.setenv("GALPI_WORK_DB", "sqlite")
-    check_work_store(tmp_path)
-    (tmp_path / ".galpi-primary").write_text("{}")
-    with pytest.raises(ValueError, match="cannot_use_sqlite"):
-        check_work_store(tmp_path)
+    assert not (tmp_path / ".galpi-primary").exists()
     monkeypatch.setenv("GALPI_WORK_DB", "typo")
     with pytest.raises(ValueError, match="invalid_GALPI_WORK_DB"):
         check_work_store(tmp_path)
@@ -410,6 +390,10 @@ def test_site_requires_postgres_by_default(tmp_path, monkeypatch):
 def check_skill_vector_cleanup(db):
     db.execute("INSERT INTO sources(id,approved) VALUES('a',1),('b',1)")
     db.execute(
+        "INSERT INTO galpi_block_windows(source,n,start_pos,fingerprint) "
+        "VALUES('a',1,0,'head'),('a',1,440,'tail'),('b',1,440,'tail')"
+    )
+    db.execute(
         "INSERT INTO galpi_skill_vectors(kind,item,fingerprint,contract) "
         "VALUES('source','a','','v'),('source','b','','v'),('material','a','','v')"
     )
@@ -417,11 +401,15 @@ def check_skill_vector_cleanup(db):
     assert {row[0] for row in db.execute(
         "SELECT item FROM galpi_skill_vectors WHERE kind='source'"
     )} == {"b"}
+    assert [tuple(row) for row in db.execute(
+        "SELECT source,n,start_pos,fingerprint FROM galpi_block_windows"
+    )] == [("b", 1, 440, "tail")]
     db.execute("DELETE FROM sources WHERE id='b'")
     assert [row[0] for row in db.execute("SELECT kind FROM galpi_skill_vectors")] == ["material"]
+    assert not db.execute("SELECT 1 FROM galpi_block_windows").fetchone()
 
 
-def test_sqlite_skill_vector_cleanup(tmp_path):
+def test_skill_vector_cleanup(tmp_path):
     with Store(tmp_path).db() as db:
         check_skill_vector_cleanup(db)
 
@@ -430,9 +418,9 @@ def test_sqlite_skill_vector_cleanup(tmp_path):
     os.getenv("GALPI_TEST_PG") != "1", reason="disposable test server only"
 )
 def test_new_postgres_home(tmp_path, monkeypatch):
-    from galpi.pg_primary import initialize, check_work_store
     from galpi.models import Destinations
     from galpi.core.app import _private_store
+    from psycopg.errors import DuplicateSchema
 
     monkeypatch.delenv("GALPI_WORK_DB", raising=False)
     root = tmp_path / "new-work"
@@ -442,7 +430,7 @@ def test_new_postgres_home(tmp_path, monkeypatch):
         try:
             check_work_store(root)
             assert _private_store(root, Destinations.key, ".galpi") == root
-            assert not (root / "chat.sqlite").exists()
+            assert {p.name for p in root.iterdir()} == {".galpi", ".galpi-primary", "files", "drafts"}
             first = Store(root)
             assert first.objects == root
             with first.db() as db:
@@ -458,6 +446,14 @@ def test_new_postgres_home(tmp_path, monkeypatch):
                 )
             with pytest.raises(ValueError, match="new_separate_directory"):
                 initialize(root, pg, ns)
+            other = tmp_path / "unpublished"
+            with pytest.raises(ValueError, match="namespace_required"):
+                initialize(other, pg, "public")
+            with pytest.raises(DuplicateSchema):
+                initialize(other, pg, ns)
+            assert not other.exists()
+            with first.db() as db:
+                assert db.execute("SELECT value FROM settings WHERE name='test_write'").fetchone()[0] == "survived"
         finally:
             pg.rollback()
             pg.execute(statement("DROP SCHEMA {} CASCADE", ns))
@@ -487,14 +483,25 @@ def test_skill_index_upgrade_preserves_existing_sources():
                 pg.execute(upgrade.read_text())
             pg.rollback()
             pg.execute("CREATE TABLE galpi_skill_assets(id text PRIMARY KEY)")
+            pg.execute("CREATE TABLE galpi_accounts(id text PRIMARY KEY)")
+            pg.execute("INSERT INTO galpi_accounts VALUES('existing')")
             pg.commit()
             pg.execute(upgrade.read_text())
+            assert pg.execute("SELECT display_name FROM galpi_accounts").fetchone() == ("",)
+            pg.execute("UPDATE galpi_accounts SET display_name='담당자'")
+            pg.execute("INSERT INTO preview_quota VALUES('guest',3)")
             old = pg.execute("""INSERT INTO galpi_skill_vectors(kind,item,fingerprint,contract,vec)
                 VALUES('source','old','hash','model',%s) RETURNING rowid,vec""", (b"existing",)).fetchone()
+            window = pg.execute("""INSERT INTO galpi_block_windows(source,n,start_pos,fingerprint)
+                VALUES('old',3,440,'hash') RETURNING rowid,n,start_pos,fingerprint""").fetchone()
             pg.commit()
             pg.execute(upgrade.read_text())
+            assert pg.execute("SELECT display_name FROM galpi_accounts").fetchone() == ("담당자",)
+            assert pg.execute("SELECT used FROM preview_quota WHERE key='guest'").fetchone() == (3,)
             assert pg.execute("SELECT rowid,vec FROM galpi_skill_vectors").fetchone() == old
+            assert pg.execute("SELECT rowid,n,start_pos,fingerprint FROM galpi_block_windows").fetchone() == window
             pg.execute("DELETE FROM galpi_skill_vectors WHERE item='old'")
+            pg.execute("DELETE FROM galpi_block_windows WHERE source='old'")
             check_skill_vector_cleanup(pg)
             assert pg.execute("SELECT approved FROM sources WHERE id='old'").fetchone() == (1,)
         finally:
@@ -502,16 +509,15 @@ def test_skill_index_upgrade_preserves_existing_sources():
             pg.execute(statement("DROP SCHEMA IF EXISTS {} CASCADE", ns))
 
 
-def test_installation_matches_import_schema():
-    from galpi.pg_primary import installation_sql, SCHEMA_FILE
+def test_installation_matches_incremental_migration():
+    from galpi.pg_primary import SCHEMA_FILE
     schema = SCHEMA_FILE.read_text()
-    assert schema == installation_sql()
     upgrade = SCHEMA_FILE.parents[1] / "scripts/galpi_skill_vectors_upgrade.sql"
     definitions = upgrade.read_text().split("END $scope$;")[1].split("COMMIT;")[0]
     definitions = definitions.replace("CREATE OR REPLACE ", "CREATE ").replace(
         "CREATE TABLE IF NOT EXISTS ", "CREATE TABLE "
     )
-    assert definitions.count("CREATE TRIGGER ") == 2
+    assert definitions.count("CREATE TRIGGER ") == 4
     for ddl in definitions.split("\nCREATE ")[1:]:
         assert "CREATE " + ddl.strip() in schema
 

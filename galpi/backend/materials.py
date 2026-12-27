@@ -426,6 +426,35 @@ def _pending_match(db, owner, words, query, candidates, source, bounds):
     return first
 
 
+def _window_hits(db, owner, query, source, bounds, check):
+    """Score exact source excerpts once per block through the caller's scoped view."""
+    import numpy as np
+
+    c = contract()
+    lo, hi = bounds or (None, None)
+    after, best = 0, {}
+    while True:
+        # The PostgreSQL client buffers a result page. Keep each under ~1 MiB.
+        rows = db.execute("""SELECT w.rowid,b.id,w.start_pos,v.vec
+            FROM galpi_block_windows w JOIN sources s ON s.id=w.source
+            JOIN blocks b ON b.source=w.source AND b.n=w.n
+            JOIN galpi_skill_vectors v ON v.kind='source' AND v.item=w.source AND v.fingerprint=w.fingerprint
+            WHERE w.rowid>:after AND s.owner=:owner AND s.approved=1
+              AND (:specific=0 OR w.source=:source) AND (:bounded=0 OR w.n BETWEEN :lo AND :hi)
+              AND v.contract=:contract AND length(v.vec)=:size
+            ORDER BY w.rowid LIMIT 128""",
+            dict(after=after, owner=owner, specific=int(bool(source)), source=source,
+                 bounded=int(bool(bounds)), lo=lo, hi=hi, contract=c.key, size=4*query.size)).fetchall()
+        for after, k, start, blob in rows:
+            score = float(np.frombuffer(blob, "<f4") @ query)
+            if np.isfinite(score) and (score, -start) > best.get(k, (0., 0)):
+                best[k] = score, -start
+        if len(rows) < 128:
+            return best
+        if check:
+            check()
+
+
 def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, check=None,
            include_structure=False, query_vector=None, similarities=None, query_cache=None):
     import numpy as np
@@ -446,7 +475,13 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
             k = row[0]
             candidates[k] = candidates.get(k, 0) + 1 / (20 + rank)
 
-    expr = " OR ".join('"' + w + '"' for w in words)
+    # A single character inside an unrelated word is weak evidence when
+    # a natural-language question already supplies several longer terms.
+    # Preserve numbers, short standalone queries and lexical-only search.
+    terms = words
+    if dense and contract().dim and sum(len(w) > 1 for w in words) >= 2:
+        terms = [w for w in words if len(w) > 1 or w.isdigit()]
+    expr = " OR ".join('"' + w + '"' for w in terms)
     add(
         # Fixed filters and placeholders only; search terms and scope are bound.
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
@@ -459,13 +494,13 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
         )
     )
     if not candidates or similarities is not None:
-        like = " or ".join(["instr(lower(b.body),lower(?))>0"] * len(words))
+        like = " or ".join(["instr(lower(b.body),lower(?))>0"] * len(terms))
         add(
             # Fixed filters and placeholders only; search terms and scope are bound.
             # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             db.execute(
                 f"select b.id from blocks b join sources s on s.id=b.source where s.owner=? and s.approved=1 {clause} and ({like}) limit 60",
-                (owner, *scope, *words),
+                (owner, *scope, *terms),
             )
         )
     pending = None
@@ -474,13 +509,14 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
         if pending is not None:
             candidates.setdefault(pending, 0)
     body_order = []
-    semantic = {}
+    semantic, focus = {}, {}
     if dense and (query_vector is not None or encoder()):
         if check:
             check()
         q = query_vector if query_vector is not None else _query_embedding(query, query_cache)
         if q is None:
             raise EmbeddingError("missing_query_vector")
+        windows = _window_hits(db, owner, q, source, bounds, check)
         if not clause and os.environ.get("GALPI_PG_SEARCH") and similarities is None:
             from ..pg_search import candidates as shortlist
             ids = shortlist(db, owner, q)
@@ -490,7 +526,8 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
                     (owner,dump(ids))).fetchone()[0]
                 if permitted == len(ids):
                     clause = " and b.id in (select value from json_each(?))"
-                    scope = (dump(ids),)
+                    # The optional ANN projection contains only whole-block views.
+                    scope = (dump(list(set(ids).union(windows))),)
         # Fixed filters and placeholders only; search terms and scope are bound.
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         vecs = db.execute(
@@ -501,25 +538,33 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
         scores, body_scores = [], []
         for k, blob in vecs:
             views = np.frombuffer(blob, np.float32).reshape(-1, q.size)
-            scores.append((float(views[0] @ q), k))
-            if len(views) > 1:
-                body_scores.append((float(views[1] @ q), k))
-                if similarities is not None:
-                    semantic[k] = max(scores[-1][0], body_scores[-1][0])
+            named, plain = float(views[0] @ q), float(views[1] @ q)
+            # Preserve both existing rankings. A stronger window can improve
+            # this block's rank, never add a second vote for the same block.
+            hit = windows.get(k)
+            if hit and hit[0] > max(named, plain):
+                from galpi.writing.semantic import EXCERPT
+                named = plain = hit[0]
+                focus[k] = -hit[1] + EXCERPT // 2
+            scores.append((named, k))
+            body_scores.append((plain, k))
+            if similarities is not None:
+                semantic[k] = max(named, plain)
         add([(k,) for score, k in sorted(scores, reverse=True)[:60]])
         body_order = [k for score, k in sorted(body_scores, reverse=True)[:60]]
     primary = sorted(candidates, key=candidates.__getitem__, reverse=True)
     # Exact phrases can only promote existing candidates. Never scan the rest
     # of the library for a tie-break, or disturb the hybrid order within ties.
-    # SQLite otherwise picks the owner index first and iterates the JSON
-    # array for every block. Drive both joins from the small ranked ID list.
+    # Drive both joins from the small ranked ID list.
     exact: set[int] = set()
     if len(words) > 1 and primary:
         start, end = bounds or (None, None)
-        exact = {
-            r[0]
-            for r in db.execute(
-                """select b.id from json_each(:ids) k cross join blocks b on b.id=k.value
+        # An entire matching passage outranks the same phrase in a longer
+        # passage. Keep hybrid order within both groups.
+        matches = dict(
+            db.execute(
+                """select b.id,lower(trim(b.body))=lower(:phrase)
+                   from json_each(:ids) k cross join blocks b on b.id=k.value
                    cross join sources s on s.id=b.source
                    where s.owner=:owner and s.approved=1
                      and (:source is null or s.id=:source)
@@ -528,8 +573,9 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
                 dict(ids=dump(primary), owner=owner, source=source or None, bounded=int(bool(bounds)),
                      start=start, end=end, phrase=query.strip()),
             )
-        }
-        primary.sort(key=lambda k: k not in exact)
+        )
+        exact = set(matches)
+        primary.sort(key=lambda k: (k not in exact, not matches.get(k)))
     # Reserve a lexical slot for a pending all-term match. Keep all original
     # addresses and allow the edition resolver to order confirmed versions.
     if pending is not None and body_order:
@@ -555,11 +601,20 @@ def ranked(db, owner, query, limit=8, source=None, bounds=None, *, dense=True, c
         key = data.pop("block_id")
         if similarities is not None and key in semantic:
             similarities[data["source"], data["n"]] = semantic[key]
+        if include_structure and len(data["body"]) > 640:
+            # Keep the original location for citations and full reads. Prefer an
+            # exact phrase over a semantic match elsewhere in the same block.
+            phrase = query.strip()
+            offset = data["body"].find(phrase)
+            if offset >= 0:
+                data["_focus"] = offset + len(phrase) // 2
+            elif key in focus:
+                data["_focus"] = focus[key]
         passages.append(passage_row(data, include_structure=include_structure, model_view=include_structure))
     return passages
 
 
-def record_vectors(db, owner, epoch, rows, *, check=None, cached_only=False):
+def record_vectors(db, owner, epoch, rows, *, check=None, cached_only=False, written=None):
     import numpy as np
 
     vectors = {}
@@ -606,10 +661,12 @@ def record_vectors(db, owner, epoch, rows, *, check=None, cached_only=False):
         for key, signature, passage in missing:
             v = encoded[passage]
             vectors[key] = v
-            db.execute(
+            result = db.execute(
                 "insert or replace into record_vectors(owner,record,fingerprint,vec,contract) select ?,?,?,?,? where exists(select 1 from users where id=? and epoch=?)",
                 (owner, key, signature, v.tobytes(), c.key, owner, epoch),
             )
+            if written is not None and result.rowcount:
+                written.append(key)
     return vectors
 
 
@@ -636,7 +693,7 @@ def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, seman
         dense = bool(vectors)
     if dense and (query_vector is not None or encoder()):
         # Lexical hits receive the first lazy indexing slots; subsequent searches fill pending records.
-        # Inference must finish before the first derived-index write takes the SQLite writer.
+        # Inference must finish before the first derived-index write takes the write lock.
         if check:
             check()
         q = query_vector if query_vector is not None else _query_embedding(query, query_cache)
@@ -663,6 +720,7 @@ def model_passage(row, *, legacy_tables=None, preview=None, rich=True):
     identity once, reads and search hits carry it beside the per-block fields.
     """
     b = dict(row)
+    focus = b.pop("_focus", None)
     meta = json.loads(b.pop("structure"))
     cell = meta.get("cell")
     if cell:
@@ -679,10 +737,15 @@ def model_passage(row, *, legacy_tables=None, preview=None, rich=True):
     if rich and "level" in meta:
         b["level"] = meta["level"]
     body = b["body"]
+    start, end = 0, len(body)
     if preview is not None and len(body) > preview:
-        b["body"] = body[:preview]
-        b.update(mark_window(b.pop("marks", None), 0, preview))
-        b.update(span=[0, preview, len(body)], preview="Partial. Read ref for the complete block.")
+        # A smaller tool budget may reproject this same original at a new width.
+        if type(focus) is int:
+            start = max(0, min(focus - preview // 2, len(body) - preview))
+        end = start + preview
+        b["body"] = body[start:end]
+        b.update(mark_window(b.pop("marks", None), start, end))
+        b.update(span=[start, end, len(body)], preview="Partial. Read ref for the complete block.")
     elif "cells" in meta:
         b["cells"] = meta["cells"]
         if "cell_info" in meta:
@@ -690,7 +753,7 @@ def model_passage(row, *, legacy_tables=None, preview=None, rich=True):
         if rich and body == dump({"cells": b["cells"], "cell_info": b["cell_info"]} if "cell_info" in b else b["cells"]):
             del b["body"]  # Do not transmit an escaped copy of this same spreadsheet row.
     if rich and meta.get("notes"):
-        notes = note_window(meta["notes"], 0, len(b["body"])).get("notes")
+        notes = note_window(meta["notes"], start, end).get("notes")
         if notes:
             b["parts"] = _document_parts(b.pop("body"), notes)
     return b
