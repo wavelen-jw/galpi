@@ -41,6 +41,12 @@ export type Memory = {
   active: number;
   confirmed: number;
 };
+export type StatisticsTable = {columns:string[]; rows:string[][]};
+export type StatisticsPreview = {
+  count:number; pages:number; missing:number;
+  caption?:string; tables?:(StatisticsTable & {label:string})[];
+};
+export type Statistics = StatisticsPreview & StatisticsTable & {digest:string};
 export type Ref = { url?:string; updated?:number; article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
   connectionUse?:{used:boolean;name?:string;version?:string};

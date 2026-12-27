@@ -155,9 +155,9 @@ def _tool(config, operation, value, headers, transport):
     return tool_output(config["endpoint"], tool, {param:value}, headers, transport)
 
 
-def tool_output(endpoint, tool, arguments, headers, transport):
+def tool_output(endpoint, tool, arguments, headers, transport, *, parse_float=None):
     result = asyncio.run(read_tool(endpoint, tool, arguments,
-                                   transport=transport, auth_headers=headers))
+                                   transport=transport, auth_headers=headers, parse_float=parse_float))
     if not isinstance(result, dict) or result.get("isError"):
         raise _Failure("remote_tool")
     data = result.get("structuredContent")
@@ -168,7 +168,7 @@ def tool_output(endpoint, tool, arguments, headers, transport):
         raise _Failure("remote_format")
     text = "\n\n".join(parts)
     try:
-        return json.loads(text)
+        return json.loads(text, parse_float=parse_float)
     except json.JSONDecodeError:
         return text
 

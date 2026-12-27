@@ -14,7 +14,7 @@ async def docs(query, transport=None):
     return await read_tool(URL, "search_openai_docs", {"query": query}, transport=transport)
 
 
-async def _reply(response, request_id):
+async def _reply(response, request_id, parse_float=None):
     """Bound the decoded response and stop as soon as an SSE result arrives."""
     is_sse = "text/event-stream" in response.headers.get("content-type", "").lower()
     size = 0
@@ -22,7 +22,7 @@ async def _reply(response, request_id):
     parts = []
 
     def decode(data):
-        value = json.loads(data)
+        value = json.loads(data, parse_float=parse_float)
         if isinstance(value, dict) and value.get("id") == request_id:
             if "result" not in value:
                 raise ValueError("mcp_remote_error")
@@ -64,7 +64,7 @@ async def _session(endpoint, *, transport, auth_headers):
         headers=auth_headers
     ) as http:
 
-        async def rpc(payload):
+        async def rpc(payload, *, parse_float=None):
             async with http.stream(
                 "POST", endpoint, json={"jsonrpc": "2.0", **payload}, headers=headers
             ) as r:
@@ -75,7 +75,7 @@ async def _session(endpoint, *, transport, auth_headers):
                         raise ValueError("mcp_remote_error")
                     headers["Mcp-Session-Id"] = session
                 if "id" in payload:
-                    return await _reply(r, payload["id"])
+                    return await _reply(r, payload["id"], parse_float)
 
         try:
             hello = await rpc(
@@ -101,10 +101,11 @@ async def _session(endpoint, *, transport, auth_headers):
                     pass
 
 
-async def read_tool(endpoint, name, arguments, *, transport=None, auth_headers=None):
+async def read_tool(endpoint, name, arguments, *, transport=None, auth_headers=None, parse_float=None):
     """The host supplies the endpoint and read-only method, never the model."""
     async with _session(endpoint, transport=transport, auth_headers=auth_headers) as rpc:
-        return await rpc(dict(id=2, method="tools/call", params={"name": name, "arguments": arguments}))
+        return await rpc(dict(id=2, method="tools/call", params={"name": name, "arguments": arguments}),
+                         parse_float=parse_float)
 
 
 async def list_tools(endpoint, *, transport=None, auth_headers=None):

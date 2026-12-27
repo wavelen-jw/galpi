@@ -17,6 +17,8 @@ from .connector_network import operation_url
 NAME = re.compile(r"[a-zA-Z0-9_.-]{1,80}")
 PRIVATE = re.compile(r"pass(word|wd)|credential|secret|authorization|api[-_]?key|access[-_]?token|^token$|^cookie$", re.I)
 FIELDS = {"list", "id", "title", "body", "url", "version", "updated"}
+STATISTICS_KEYS = {"subject", "period", "value", "indicator", "unit", "source", "fixed_unit",
+                   "total", "pages", "page", "page_size"}
 
 
 class InvalidInput(ValueError):
@@ -108,6 +110,37 @@ def _attributes(rows):
     return attributes
 
 
+def _statistics(op, raw):
+    """Only reviewed paths and existing integer parameters can drive a full query."""
+    required = {"subject", "period", "value", "total"}
+    if (not isinstance(raw, dict) or raw.keys() - STATISTICS_KEYS or not required <= raw.keys()
+            or "list" not in op["fields"]):
+        raise InvalidInput("전체 집계에는 목록 경로와 대상·시점·값·전체 건수 경로가 필요합니다.")
+    if any(SECRET.search(part) for part in op["fields"]["list"].split(".")):
+        raise InvalidInput("인증정보를 포함하는 목록은 집계할 수 없습니다.")
+    result = {}
+    for key, value in raw.items():
+        if key == "fixed_unit":
+            if not _string(value):
+                raise InvalidInput("기본 단위는 80자 이내로 지정하세요.")
+        elif key in ("page", "page_size"):
+            arg = next((i for i in op["inputs"] if i["name"] == value), None)
+            if (not arg or arg["type"] != "integer" or raw.get("page") == raw.get("page_size")
+                    or (key == "page" and (arg.get("choices") or arg.get("default",1) < 1))
+                    or (key == "page_size" and arg.get("default",0) < 1)):
+                raise InvalidInput("페이지 번호는 선택값 제한이 없는 정수, 페이지 크기는 양수 기본값이 있는 별도 정수 입력을 선택하세요.")
+        else:
+            value = _path(value).removeprefix("$.")
+            if key in ("total", "pages"):
+                value = value.removeprefix("@.")
+            if value in ("$", "@") or any(SECRET.search(part) for part in value.split(".")):
+                raise InvalidInput("인증정보를 제외한 개별 통계 필드의 경로를 지정하세요.")
+        result[key] = value
+    if len({result[k] for k in ("subject", "period", "value")}) != 3:
+        raise InvalidInput("대상·시점·값은 서로 다른 필드를 지정하세요.")
+    return result
+
+
 def validate(config, raw, network):
     """Store only the fields we execute. The discovery document is never saved."""
     ops = raw.get("operations")
@@ -118,7 +151,7 @@ def validate(config, raw, network):
     base = network.endpoint(config["endpoint"])
     for role, op in ops.items():
         if not isinstance(op, dict) or op.keys() - {
-            "method","endpoint","name","tool","inputs","id_input","fields","attributes",
+            "method","endpoint","name","tool","inputs","id_input","fields","attributes","statistics",
         }:
             raise ValueError
         ep, method = op["endpoint"], op["method"]
@@ -155,6 +188,10 @@ def validate(config, raw, network):
             out["fields"][key] = _path(path)
         if attributes := _attributes(op.get("attributes", [])):
             out["attributes"] = attributes
+        if "statistics" in op:
+            if role != "search":
+                raise InvalidInput("전체 집계는 검색 기능에만 지정할 수 있습니다.")
+            out["statistics"] = _statistics(out, op["statistics"])
         saved[role] = out
     config.update(operations=saved, read_only=True)
 
@@ -321,19 +358,24 @@ def _scrub(data, headers):
     return result
 
 
-def execute(item, action, args, headers, transport, sample):
-    op = item["operations"][action]
+def response(op, args, headers, transport, *, parse_float=None):
+    """Run one approved operation. Statistics retain decimal literals before mapping."""
     address = httpx.URL(op["endpoint"])
     if op["method"] == "MCP":
-        data = tool_output(op["endpoint"],op["tool"],args,headers,transport)
+        data = tool_output(op["endpoint"],op["tool"],args,headers,transport,parse_float=parse_float)
     else:
         def group(place):
             return {i["name"]:args[i["name"]] for i in op["inputs"] if i["in"]==place and i["name"] in args}
         address = operation_url(op["endpoint"], group("path"), transport)
         url = address.copy_merge_params(group("query"))
         body = group("body") if op["method"]=="POST" else None
-        data = json.loads(request_bytes(url,headers,transport,method=op["method"],body=body))
-    data = _scrub(data,headers)
+        data = json.loads(request_bytes(url,headers,transport,method=op["method"],body=body),parse_float=parse_float)
+    return _scrub(data,headers), address
+
+
+def execute(item, action, args, headers, transport, sample):
+    op = item["operations"][action]
+    data, address = response(op,args,headers,transport)
     if sample is not None:
         sample["sample" if action=="search" else "read_sample"] = _sample(data,[160])
     locator = str(args[op["id_input"]]) if action=="read" else None

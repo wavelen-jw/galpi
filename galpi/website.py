@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from threading import Event
 from types import SimpleNamespace
 
 from starlette.exceptions import HTTPException
@@ -411,6 +412,18 @@ class Site:
                 raise HTTPException(400)
             if admin and len(body)>512_000 and payload.get("action") != "discover":
                 raise HTTPException(413)
+            if not admin and payload.get("action") == "aggregate":
+                cancelled = Event()
+                job = asyncio.create_task(asyncio.to_thread(
+                    self.connectors.user, name, uid, payload, cancelled=cancelled))
+                try:
+                    while not job.done():
+                        await asyncio.wait({job}, timeout=0.25)
+                        if not job.done() and await req.is_disconnected():
+                            cancelled.set()
+                    return JSONResponse(await job)
+                finally:
+                    cancelled.set()
             return JSONResponse(await asyncio.to_thread(operation, name, uid, payload))
         except Problem as error:
             return JSONResponse({"error":str(error)}, status_code=error.status)

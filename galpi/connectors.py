@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from . import shared, web_access
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
+from . import connector_aggregate as aggregate
 from . import connector_operations as operations
 from .connector_adapter import fetch, request_bytes
 from .connector_config import Configuration
@@ -23,8 +24,8 @@ from .workspace import label, require_workspace
 BANK = "https://api.worldbank.org/v2/country/KOR/indicator/SP.POP.TOTL?format=json"
 LEARN = "https://learn.microsoft.com/api/mcp"
 PRESETS = {
-    "worldbank": dict(name="세계은행 · 한국 인구", endpoint=BANK,
-                      description="대한민국 총인구를 연도별로 확인합니다. 예시 검색어 2025"),
+    "worldbank": dict(name="세계은행 · 인구 통계", endpoint=BANK,
+                      description="대한민국 연도별 총인구를 검색하거나 전체 집계에서 여러 국가와 연도를 비교합니다."),
     "learn": dict(name="Microsoft Learn", endpoint=LEARN, search_tool="microsoft_docs_search",
                   read_tool="microsoft_docs_fetch", search_param="query", read_param="url",
                   description="Microsoft 기술 문서를 검색하고 원문을 조회합니다."),
@@ -50,6 +51,10 @@ MESSAGES = {
     "secret_missing": "서버에 인증정보가 없습니다. 관리자 화면에서 다시 등록하세요.",
     "mapping": "응답 필드와 실제 자료가 다릅니다. 시험 원본을 보고 경로를 수정하세요.",
     "invalid_path_input": "경로 입력은 한 구간의 문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.",
+    "statistics_duplicate": "같은 대상·시점·지표의 중복 행이 있어 집계하지 않았습니다. 조건과 페이지 설정을 확인하세요.",
+    "statistics_incomplete": "전체 건수·페이지·판본 또는 요청 범위가 일치하지 않아 집계하지 않았습니다.",
+    "statistics_format": "대상·시점·숫자 형식과 단위 등 통계 항목을 확인하세요.",
+    "statistics_size": "집계 범위나 요약표가 너무 큽니다. 조건을 좁히거나 집계 기준을 바꿔 주세요.",
     "busy": "현재 조회 요청이 많습니다. 잠시 뒤 다시 시도하세요.",
 }
 _LIMIT = threading.BoundedSemaphore(8)
@@ -183,6 +188,15 @@ def _probe_input(item, data):
 
 def _reference(result):
     return {key:result[key] for key in ("title","body","version","updated","url") if key in result}
+
+
+def _snapshot(record):
+    # A private copy for citation resolution only. Keep _reference an explicit
+    # allowlist for the model, even when selecting multiple aggregate snapshots.
+    result = _reference(record)
+    if "statistics" in record:
+        result["statistics"] = record["statistics"]
+    return result
 
 
 def _selection_id(key, revision, record):
@@ -351,6 +365,7 @@ class Registry:
                 continue
             item = {k:v for k,v in row.items() if not k.startswith("_")}
             item.update(managed="_managed" in row, internal=self.network.internal(row["endpoint"]),
+                        supports_statistics=bool(aggregate.available(row, self.network)),
                         blocked=not self.configuration.permitted(row))
             items.append(item)
         return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
@@ -430,18 +445,22 @@ class Registry:
                 preview["read_record"] = _reference(details[0])
         return records, error
 
-    def _remote(self, item, action, value, scope=None, *, preview=None):
+    def _remote(self, item, action, value, scope=None, *, preview=None, check=None):
         if not _LIMIT.acquire(blocking=False):
             return [], MESSAGES["busy"]
         try:
             self._require_route(item)
             headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
                        else self.vault.headers(item))
+            if action == "aggregate":
+                return aggregate.collect(value, self.transport, headers, check), ""
             if "operations" in item:
                 endpoint = item["operations"][action]["endpoint"]
                 return operations.execute(item,action,value,headers,self.transport(endpoint),preview), ""
             transport = self.transport(item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
+        except Problem:
+            raise
         except Exception as exc:
             # Return only a bounded, recognized category. A remote exception
             # can contain a URL, credentials, a query or the entire response.
@@ -599,7 +618,7 @@ class Registry:
             raise Problem(EXPIRED, 409)
         return row[0], row[1], json.loads(row[2])
 
-    def user(self, name, uid, data):
+    def user(self, name, uid, data, *, cancelled=None):
         model = _text(data.get("model"), 80)
         space = label(_text(data.get("workspace", ""), 200, required=False))
         action = data.get("action")
@@ -623,6 +642,11 @@ class Registry:
             item = self._source(db, data, uid, model)
             if action == "search":
                 value = (_arguments(item,action,data.get("values",{})) if "operations" in item else _query(data, item))
+            elif action == "aggregate":
+                try:
+                    value = aggregate.plan(item, self.network, data)
+                except operations.InvalidInput as exc:
+                    raise Problem(str(exc)) from None
             elif action == "read":
                 key, revision, hit = self._result(db, data.get("token"), scope, model)
                 if (key,revision) != (item["id"],item["revision"]) or not self._can_read(item) or not hit.get("locator"):
@@ -631,8 +655,19 @@ class Registry:
                          if "operations" in item else hit["locator"])
             else:
                 raise Problem("요청을 확인하세요.")
+
+        def recheck():
+            if cancelled and cancelled.is_set():
+                raise Problem("조회가 취소되었습니다.", 409)
+            with self.store.db() as db:
+                if self._scope(db, name, uid, model, space) != scope:
+                    raise Problem(UNAVAILABLE, 403)
+                self._source(db, data, uid, model)
+
         # Never hold a database transaction open over a network call.
-        records, error = self._remote(item, action, value, scope)
+        records, error = self._remote(item, action, value, scope, check=recheck)
+        if cancelled and cancelled.is_set():
+            raise Problem("조회가 취소되었습니다.", 409)
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if self._scope(db, name, uid, model, space) != scope:
@@ -648,10 +683,13 @@ class Registry:
         raise Problem(error, 502)
 
     def _conditions(self,item):
+        info = {}
+        if spec := aggregate.available(item, self.network):
+            info["statistics"] = spec
         if "operations" not in item:
-            return {}
+            return info
         ops = item["operations"]
-        info: dict = dict(inputs=operations.public_inputs(ops["search"]))
+        info["inputs"] = operations.public_inputs(ops["search"])
         if "read" in ops:
             info.update(read_inputs=operations.public_inputs(ops["read"]),
                         read_host=self.network.endpoint(ops["read"]["endpoint"]).host)
@@ -671,7 +709,7 @@ class Registry:
         for record in records:
             token = secrets.token_hex(16)
             readable = bool(action == "search" and self._can_read(item) and record.get("locator"))
-            payload = dict(_reference(record), locator=record.get("locator") if readable else "")
+            payload = dict(_snapshot(record), locator=record.get("locator") if readable else "")
             db.execute("""INSERT INTO galpi_connector_results
                        (token,connector,revision,owner,workspace,model,epoch,expires,payload)
                        VALUES(?,?,?,?,?,?,?,?,?)""",
@@ -679,6 +717,9 @@ class Registry:
                         scope.epoch, expires, dump(payload)))
             response.append(dict(_reference(record), token=token, can_read=readable, expires=expires,
                                  selection_id=_selection_id(item["id"], item["revision"], record)))
+            if "statistics" in record:
+                response[-1]["statistics"] = {k:v for k,v in record["statistics"].items()
+                                              if k in ("count", "pages", "missing", "tables", "caption")}
         # Bound unused search previews even if a client never opens one.
         db.execute("""DELETE FROM galpi_connector_results WHERE token IN (
                       SELECT token FROM galpi_connector_results WHERE owner=?
@@ -710,7 +751,7 @@ class Registry:
             raise HTTPException(409, "connector_selection_expired")
         records = {}
         for item, payload in selected.values():
-            hit = _reference(json.loads(payload))
+            hit = _snapshot(json.loads(payload))
             key, revision = item["id"], item["revision"]
             identity = _selection_id(key, revision, hit)
             records.setdefault(identity, dict(hit, claim=f"C.{key}.{revision}", name=item["name"]))
@@ -789,18 +830,21 @@ def citation(db, store, owner, turn, ref):
         content = content.get(ref["source"])
         if not content:
             raise HTTPException(404, "reference_unavailable")
-    return dict(ref, excerpt=content["body"], url=content.get("url"), version=content["version"],
-                updated=content["updated"])
+    result = dict(ref, excerpt=content["body"], url=content.get("url"), version=content["version"],
+                  updated=content["updated"])
+    if "statistics" in content:
+        result["statistics"] = content["statistics"]
+    return result
 
 
 def persist(db, run, records):
     if len(records) == 1:
         _, key, revision = records[0]["claim"].split(".")
-        payload = _reference(records[0])
+        payload = _snapshot(records[0])
     else:
         # Non-hex tag and format version distinguish bundles from legacy rows
         # without a schema migration. Every entry carries its own grant in its key.
         key, revision = "collection", 1
-        payload = {source:_reference(record) for source, record in _sources(run.turn, records)}
+        payload = {source:_snapshot(record) for source, record in _sources(run.turn, records)}
     db.execute("INSERT INTO galpi_connector_citations VALUES(?,?,?,?)",
                (run.turn, key, int(revision), dump(payload)))

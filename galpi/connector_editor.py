@@ -80,6 +80,9 @@ EDITOR_HTML = """
 EDITOR_SCRIPT = r"""
 const roles = {search:'검색', read:'원문 조회'};
 const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'판본', updated:'갱신 시각'};
+const statLabels = {subject:'대상', period:'시점', value:'값', indicator:'지표', unit:'단위', source:'출처 기관',
+  total:'전체 건수', pages:'전체 페이지 수'};
+const statMetadata = key=>key==='total' || key==='pages';
 const typeLabels = {string:'문자', number:'숫자', integer:'정수', boolean:'참·거짓', date:'날짜'};
 const placements = {path:'주소 경로', query:'쿼리', body:'JSON 본문', argument:'도구 인수'};
 let catalog = [], lastTest, reviewedSchema;
@@ -258,9 +261,17 @@ function mapping(role) {
     label:row.querySelector('[data-key=label]').value.trim(),
     path:row.querySelector('[data-key=path]').value.trim()
   }));
-  return {fields,attributes};
+  const config={fields,attributes};
+  if (role==='search' && el('search-statistics').checked) {
+    config.statistics={};
+    for (const input of el('stat-fields').querySelectorAll('[data-stat]')) {
+      const key=input.dataset.stat, value=input.value.trim();
+      if (value) config.statistics[key]=statMetadata(key) ? value.replace(/^[@$]\./,'') : value;
+    }
+  }
+  return config;
 }
-function previewFields(target, sample, {fields,attributes}) {
+function previewFields(target, sample, {fields,attributes,statistics}) {
   const list=fields.list ? findValue(sample,fields.list.replace(/^@\./,'')) : sample;
   const record=Array.isArray(list) ? list[0] : list;
   target.replaceChildren(node('b',sample===undefined ? '선택한 표시 항목' : '직전 시험의 첫 항목 미리보기'));
@@ -279,8 +290,59 @@ function previewFields(target, sample, {fields,attributes}) {
   for (const {label,path} of attributes) show(label || '항목',path);
   if (!attributes.some(a=>a.path===fields.body)) show('본문',fields.body);
   for (const key of ['url','version','updated']) show(fieldLabels[key],fields[key]);
+  if (statistics) {
+    for (const [key,label] of Object.entries(statLabels)) {
+      const path=statistics[key];
+      if (path) show('집계 · '+label, statMetadata(key) ? '@.'+path : path);
+    }
+  }
   if (preview.childElementCount) target.append(preview);
   target.append(node('small','직접 지정한 항목만 보여 줍니다. 자동 인식 항목과 실제 전달 내용은 저장 후 연결 시험에서 확인하세요.'));
+}
+function statisticFields(area, op, members, list, destination, redraw) {
+  const check=node('input'), label=node('label'), group=node('fieldset'), grid=node('div','','fields');
+  check.id='search-statistics';
+  check.type='checkbox';
+  check.checked=!!op.statistics;
+  label.append(check,document.createTextNode('전체 집계 허용'));
+  group.id='stat-fields';
+  const params=node('datalist');
+  params.id='stat-params';
+  function refreshParams() {
+    params.replaceChildren();
+    for (const row of inputRows('search')) {
+      const name=row.querySelector('[data-key=name]').value.trim();
+      if (name && row.querySelector('[data-key=type]').value==='integer') params.append(new Option(name,name));
+    }
+  }
+  const extras={fixed_unit:'단위가 비었을 때 쓸 기본 단위', page:'페이지 번호 입력 이름', page_size:'페이지 크기 입력 이름'};
+  for (const [key,title] of Object.entries({...statLabels,...extras})) {
+    const path=Object.hasOwn(statLabels,key);
+    const input=textField(op.statistics?.[key],path?240:80,statMetadata(key)?'응답 전체 기준':'');
+    input.dataset.stat=key;
+    input.id='stat-'+key;
+    input.required=['subject','period','value','total'].includes(key);
+    if (path) input.setAttribute('list',statMetadata(key) ? 'stat-metadata' : members.id);
+    else if (key!=='fixed_unit') {
+      input.setAttribute('list',params.id);
+      input.onfocus=refreshParams;
+    }
+    grid.append(labelled(title+(input.required?' (필수)':''),input));
+  }
+  group.append(node('small','목록 경로를 지정하고 아래에서 집계할 필드를 고르세요. 전체 건수와 페이지 수는 응답 전체에서 찾습니다. '+
+    '페이지 번호는 1부터 시작하며 페이지 크기는 등록한 정수 기본값을 씁니다. 번호를 생략하면 한 번에 전체 자료가 올 때만 집계합니다.'),grid,params);
+  function activate() {
+    list.required=check.checked;
+    group.hidden=group.disabled=!check.checked;
+    for (const option of [...destination.options]) if (option.value.startsWith('stat-')) option.remove();
+    if (check.checked) {
+      for (const [key,title] of Object.entries(statLabels)) destination.add(new Option('집계 · '+title,'stat-'+key));
+    }
+  }
+  activate();
+  check.onchange=()=>{activate();redraw();};
+  group.oninput=redraw;
+  area.append(label,group);
 }
 function responseEditor(role, target, op, sample) {
   const area=node('div','','response-editor');
@@ -290,7 +352,7 @@ function responseEditor(role, target, op, sample) {
   if (op.paths?.length) area.append(inspect('반환 구조 보기',op.paths.map(p=>[p.path,p.label,p.type].filter(Boolean).join(' · ')).join('\n')));
   area.append(node('small','목록은 응답 전체에서 찾고 다른 필드는 각 항목에서 찾습니다. 중첩 경로는 점으로 구분하고 배열은 0부터 셉니다. 목록 밖의 값은 @.로 시작하세요.'));
   const grid=node('div','','fields operation-fields');
-  const picker=node('select'), members=node('datalist');
+  const picker=node('select'), members=node('datalist'), metadata=node('datalist');
   picker.id=role+'-list-picker';
   members.id=role+'-item-options';
   const controls={};
@@ -302,6 +364,10 @@ function responseEditor(role, target, op, sample) {
     if (key==='list') grid.append(labelled('목록 선택',picker));
   }
   area.append(grid,members);
+  if (role==='search') {
+    metadata.id='stat-metadata';
+    area.append(metadata);
+  }
   const choices=node('div','','field-browser'), toolbar=node('div','','fields');
   const destination=selectField({attribute:'본문에 항목 추가', ...Object.fromEntries(
     Object.entries(fieldLabels).filter(([key])=>key!=='list'))});
@@ -321,11 +387,15 @@ function responseEditor(role, target, op, sample) {
   function refresh() {
     const config=mapping(role);
     previewFields(preview,sample,config);
-    const active=new Set(destination.value==='attribute' ? config.attributes.map(a=>a.path) : [config.fields[destination.value]]);
+    const key=destination.value;
+    const active=new Set(key==='attribute' ? config.attributes.map(a=>a.path) :
+      [key.startsWith('stat-') ? el(key).value.trim() : config.fields[key]]);
+    const meta=statMetadata(key.slice(5));
     for (const row of candidates.children) {
       if (!row.dataset.path) continue;
       const button=row.querySelector('button');
-      button.disabled=active.has(row.dataset.path);
+      row.hidden=meta && !row.dataset.path.startsWith('@.');
+      button.disabled=active.has(row.dataset.path) || (meta && active.has(row.dataset.path.slice(2)));
       button.textContent=button.disabled ? '선택됨' : destination.value==='attribute' ? '추가' : '지정';
     }
     for (const row of attributes.children) {
@@ -373,7 +443,8 @@ function responseEditor(role, target, op, sample) {
       const use=actionButton('',()=>{
         if (destination.value==='attribute') {
           if (!addAttribute({label:label || path.replace(/^@\./,'').slice(0,80),path})) return;
-        } else controls[destination.value].value=path;
+        } else if (destination.value.startsWith('stat-')) el(destination.value).value=path;
+        else controls[destination.value].value=path;
         dirty=true;
         refresh();
       });
@@ -390,6 +461,8 @@ function responseEditor(role, target, op, sample) {
     if (suggestions.arrays.has(selected)) picker.value=selected;
     picker.disabled=!suggestions.arrays.size;
     members.replaceChildren(...[...suggestions.fields.keys()].map(v=>new Option(v,v)));
+    if (role==='search') metadata.replaceChildren(...[...suggestions.fields.keys()]
+      .filter(v=>v.startsWith('@.')).map(v=>new Option(v,v)));
     choices.hidden=!suggestions.fields.size;
     showCandidates();
   }
@@ -425,6 +498,7 @@ function responseEditor(role, target, op, sample) {
     copy.id='search-copy-to-read';
     header.append(copy);
   }
+  if (role==='search') statisticFields(area,op,members,controls.list,destination,refresh);
   area.append(choices,header,node('small','지표·대상·기준 시점·단위 등을 골라 표시 이름과 순서를 정하세요. 항목만 고르면 해당 항목만 본문에 들어갑니다.'),attributes,preview);
   target.append(area);
   for (const attribute of op.attributes||[]) addAttribute(attribute);
@@ -607,8 +681,9 @@ function collectOperations(c) {
     const op=selectedOp(role);
     if (!op) continue;
     const endpoint=op.method==='MCP'?c.endpoint:el(role+'-endpoint').value.trim();
-    const {fields,attributes}=mapping(role);
+    const {fields,attributes,statistics}=mapping(role);
     const saved={name:op.name,method:op.method,endpoint,fields,inputs:inputRows(role).map(getParameter)};
+    if (statistics) saved.statistics=statistics;
     if (attributes.length) {
       if (new Set(attributes.map(a=>a.label)).size!==attributes.length ||
           new Set(attributes.map(a=>a.path)).size!==attributes.length)

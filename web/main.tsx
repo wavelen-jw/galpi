@@ -14,6 +14,7 @@ import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
 import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from "./ConnectorSources";
+import { StatisticsEvidence, type ConnectorEvidence } from "./StatisticsEvidence";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
@@ -231,14 +232,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [memoryBody,MB]=useState("");
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
   const [evidence, setEvidence] = useState("");
-  const [evidenceUrl,setEvidenceUrl] = useState<string>();
+  const [connectorEvidence,setConnectorEvidence] = useState<ConnectorEvidence>();
   const [origin, setOrigin] = useState<string>();
   const [slides,setSlides]=useState<Ref["slides"]>();
   const [scanImage,setScanImage]=useState("");
   const [scanLocation,setScanLocation]=useState("");
   const evidenceId=useRef(0);
   const [markdownView,setMarkdownView]=useState(false);
-  function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false,url?:string){setEvidenceUrl(url);setMarkdownView(markdown);evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);}
+  function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false,connector?:ConnectorEvidence){
+    setConnectorEvidence(connector);setMarkdownView(markdown);evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);
+  }
   function returnToSource(tid:string){
     void navigate(async()=>{
       const row=await req("/turns/"+tid+"/origin");
@@ -1485,7 +1488,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     saveBlob(await r.blob(), d.name);
   }
   async function see(turn: string, number: number) {
-    const r: Ref = await req("/turns/" + turn + "/references/" + number);
+    const r: Ref & ConnectorEvidence = await req("/turns/" + turn + "/references/" + number);
     let doc=filesById.get(r.source);
     if(common&&r.source.startsWith("D")){
       const [latest]=await lookup([r.source]);
@@ -1501,7 +1504,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (r.source.startsWith("C.")) {
         const published = r.updated && r.updated>0 ? "갱신 "+new Date(r.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}) : "";
         const metadata = ["S"+number,r.title,r.version && "판본 "+r.version,published].filter(Boolean).join(" · ");
-        EV(metadata+"\n\n"+r.excerpt,r.source,r.location,r.slides,false,sourceUrl(r.url)?.href);
+        EV(metadata+"\n\n"+r.excerpt,r.source,r.location,r.slides,false,{url:sourceUrl(r.url)?.href,statistics:r.statistics});
       } else EV([label,position,cellText(r.location,r.excerpt)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides);
       return;
     }
@@ -2294,10 +2297,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           <small>그림은 일부만 표시될 수 있습니다. 표식이 보이지 않으면 원본 파일을 확인하세요.</small>
           <h4>추출한 텍스트</h4>
         </>}
-        {evidenceUrl && <a className="connector-evidence-link" href={evidenceUrl} target="_blank" rel="noopener noreferrer">
-          <Icon name="external" size={16}/>{evidenceUrl}
+        {connectorEvidence?.url && <a className="connector-evidence-link" href={connectorEvidence.url} target="_blank" rel="noopener noreferrer">
+          <Icon name="external" size={16}/>{connectorEvidence.url}
         </a>}
-        <pre>{evidence}</pre>
+        {connectorEvidence?.statistics ? <>
+          <pre className="statistics-summary" tabIndex={0}>{evidence}</pre>
+          <StatisticsEvidence key={connectorEvidence.statistics.digest} data={connectorEvidence.statistics} save={saveBlob}/>
+        </> : <pre>{evidence}</pre>}
         {origin?.startsWith("D")&&/\.xml(?:\/|$)/i.test(scanLocation)&&
           <details><summary>상세 위치</summary><code>{scanLocation}</code></details>}
         {scanImage && <img style={{maxWidth:"100%"}} alt="OCR 원본과 추정 셀 위치" src={"data:image/jpeg;base64,"+scanImage}/>}

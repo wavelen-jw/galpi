@@ -5,6 +5,7 @@ from html import escape
 import json
 
 from .connector_editor import EDITOR_CSS, EDITOR_HTML, EDITOR_SCRIPT
+from .connector_operations import STATISTICS_KEYS
 from .ops_log import STYLE
 
 
@@ -90,9 +91,10 @@ function status(item) {
   return node('span', item.tested ? '중지' : '시험 대기', 'badge');
 }
 function features(item) {
-  if (item.operations) return item.operations.read ? '검색 · 원문 조회' : '검색';
-  return ((item.kind === 'mcp' && !item.read_tool) || (item.kind === 'get' && !item.read_param))
-    ? '검색' : '검색 · 원문 조회';
+  const read=item.operations ? item.operations.read :
+    (item.kind!=='mcp' || item.read_tool) && (item.kind!=='get' || item.read_param);
+  const aggregate=item.operations ? item.operations.search?.statistics : item.supports_statistics;
+  return '검색'+(read?' · 원문 조회':'')+(aggregate?' · 전체 집계':'');
 }
 function list() {
   const target = el('list');
@@ -249,7 +251,7 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
   prepareDiscovery(source);
   el('methodHint').textContent = {
     openapi:'명세 파일 또는 주소를 불러오고 검색·원문 조회에 사용할 작업을 고르세요.',
-    worldbank:'연도별 값을 검색하고 선택한 연도의 지표를 조회합니다. 지표 주소에 format=json을 포함하세요.',
+    worldbank:'지표 주소에 format=json을 포함하세요. 공개 기본 주소를 인증 없이 등록하면 여러 국가와 연도를 함께 집계할 수 있습니다.',
     learn:'Microsoft Learn 문서를 검색하고 검색 결과에서 원문을 조회합니다.',
     get:'검색 변수 이름을 생략하면 등록한 주소를 그대로 조회합니다. 조회 변수를 지정하면 결과의 key 또는 id로 원문도 요청합니다.',
     json:'검색은 operation=search와 query, 원문 조회는 operation=read와 key를 JSON으로 전송합니다. 응답의 records에 key, title, body, version, updated가 필요합니다.',
@@ -462,7 +464,7 @@ CSP = ("default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'no
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
                        auth header audience users orgs models enabled has_secret tested error checked_at
-                       internal managed blocked read_only""".split())
+                       internal managed blocked read_only supports_statistics""".split())
 
 
 def dashboard(uid: str, data: dict) -> str:
@@ -480,6 +482,8 @@ def dashboard(uid: str, data: dict) -> str:
                 if "attributes" in op:
                     public["attributes"] = [{k:a[k] for k in ("label","path") if k in a}
                                             for a in op["attributes"]]
+                if role == "search" and "statistics" in op:
+                    public["statistics"] = {k:v for k,v in op["statistics"].items() if k in STATISTICS_KEYS}
                 public["inputs"] = [{k:v for k,v in i.items()
                                      if k in ("name","label","in","type","choices","required","default")}
                                     for i in op.get("inputs",[])]

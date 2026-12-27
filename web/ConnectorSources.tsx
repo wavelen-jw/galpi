@@ -1,4 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from "react";
+import type {StatisticsPreview} from "./chatTypes";
+import {StatisticsSummary} from "./StatisticsEvidence";
 import {Icon, Modal, useAction} from "./ui";
 import "./connectorSources.css";
 
@@ -6,9 +8,11 @@ type Binding = {id:string; revision:number};
 type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"|"boolean"; required:boolean;
   default?:string|number|boolean; choices?:(string|number|boolean)[]};
 type Values = Record<string,string>;
+type Group = "series" | "period";
 type Source = Binding & {name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
-  inputs?:Input[]; read_inputs?:Input[]; read_host?:string};
-type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number; can_read:boolean};
+  inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
+type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
+  can_read:boolean; statistics?:StatisticsPreview};
 export type ConnectorPick = Binding & Passage & {name:string; host:string};
 type Props = {onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
   {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never} |
@@ -16,6 +20,7 @@ type Props = {onlyId?:string; account:string; model:string; workspace:string; cl
 );
 const maxPicks = 20;
 type Request = {action:"list";tokens?:string[]} | (Binding & (
+  {action:"aggregate";values:Values;group:Group}|
   {action:"search";query:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}));
 
 function fieldValue(field:Input, initial?:Values) {
@@ -34,9 +39,9 @@ function choiceText(value:string|boolean|number) {
   return typeof value==="boolean" ? (value?"예":"아니요") : String(value);
 }
 
-function Conditions({fields,initial,busy,read=false,focus=false,changed,submit}:{
-  fields:Input[]; initial?:Values; busy:boolean; read?:boolean; focus?:boolean;
-  changed:()=>void; submit:(values:Values)=>void;
+function Conditions({fields,initial,busy,read=false,aggregate=false,focus=false,changed,submit}:{
+  fields:Input[]; initial?:Values; busy:boolean; read?:boolean; aggregate?:boolean; focus?:boolean;
+  changed:()=>void; submit:(values:Values,group:Group)=>void;
 }) {
   return <form className="connector-conditions" autoComplete="off" onChange={changed} onSubmit={e=>{
     e.preventDefault();
@@ -46,7 +51,7 @@ function Conditions({fields,initial,busy,read=false,focus=false,changed,submit}:
     submit(Object.fromEntries(fields.flatMap((field,i)=>{
       const value=String(data.get("condition-"+i)??"").trim();
       return value?[[field.name,value]]:[];
-    })));
+    })),data.get("group")==="period" ? "period" : "series");
   }}>
     {fields.map((field,i)=>{
       const label=field.label||field.name;
@@ -67,9 +72,15 @@ function Conditions({fields,initial,busy,read=false,focus=false,changed,submit}:
           maxLength={field.type==="string"?500:undefined}/>}
       </label>;
     })}
+    {aggregate && <label className="connector-label">집계 기준
+      <select name="group" aria-label="집계 기준" disabled={busy}>
+        <option value="series">대상별 추이</option>
+        <option value="period">시점별 합계·평균</option>
+      </select>
+    </label>}
     <button type="submit" className="primary" disabled={busy}>
-      <Icon name={read?"book":"search"} size={17}/>
-      {read?(busy?"조회 중":"원문 조회"):(busy?"검색 중":"검색")}
+      <Icon name={read?"book":aggregate?"report":"search"} size={17}/>
+      {read?(busy?"조회 중":"원문 조회"):aggregate?(busy?"집계 중":"집계 실행"):(busy?"검색 중":"검색")}
     </button>
   </form>;
 }
@@ -128,6 +139,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
   const [at,setAt] = useState(()=>Date.now()/1000);
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, select] = useState("");
+  const [aggregateMode,setAggregateMode] = useState(false);
   const [query, setQuery] = useState("");
   const [conditions, setConditions] = useState<Values>({});
   const [results, show] = useState<Passage[]>();
@@ -140,6 +152,8 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
   const active = useRef<AbortController|null>(null);
   const opener = useRef<HTMLButtonElement|null>(null);
   const source = sources.find(s=>s.id===selected);
+  const aggregate = aggregateMode && source?.statistics;
+  const fields = aggregate ? aggregate.inputs : source?.inputs;
   const optional = source?.kind==="worldbank" || source?.kind==="get";
 
   const send = useCallback(async (request:Request)=>{
@@ -175,7 +189,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
           if (!visible.length) warn("이 스킬의 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
         }
       }
-      else if (request.action==="search") show(data.records);
+      else if (request.action==="search" || request.action==="aggregate") show(data.records);
       else if (data.records.length) { confirmRead(undefined); open(data.records[0]); }
       else warn("선택한 자료의 원문을 찾을 수 없습니다. 다시 검색해 주세요.");
     } catch {
@@ -203,11 +217,12 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
 
   useEffect(()=>{ if (error) alert.current?.focus(); }, [error]);
   useEffect(()=>{
-    if (results && source?.inputs) count.current?.scrollIntoView({block:"nearest"});
-  }, [results,source]);
+    if (results && fields) count.current?.scrollIntoView({block:results[0]?.statistics?"start":"nearest"});
+  }, [results,fields]);
 
   function choose(id:string) {
     active.current?.abort();
+    setAggregateMode(false);
     select(id); setBusy(undefined); setQuery(""); setConditions({}); show(undefined); warn("");
   }
 
@@ -239,6 +254,8 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
   }
 
   const notice = <small className="connector-consent">{
+    results?.[0]?.statistics && "답변의 출처 원문에서 전체 행을 확인하고 저장할 수 있습니다. "
+  }{
     change && "다른 자료원을 검색해도 선택은 유지됩니다. "
   }조회 후 30분 동안 유효하며 이번 질문을 보낼 때 현재 모델에 전달됩니다.</small>;
   const issue = error && <div ref={alert} tabIndex={-1} role="alert">{error}</div>;
@@ -257,19 +274,29 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
         {!source && <p className="connector-description">자료원을 선택한 뒤 검색할 내용을 직접 입력하세요. 검색 전에는 외부에 요청을 보내지 않습니다.</p>}
         {source && <>
           <p className="connector-description">{source.description}</p>
+          {source.statistics && <div role="group" aria-label="조회 방식" className="connector-modes">
+            {[false,true].map(all=><button key={String(all)} type="button" disabled={!!busy}
+              aria-pressed={aggregateMode===all} onClick={()=>{
+                if (all===aggregateMode) return;
+                setAggregateMode(all); show(undefined); warn("");
+              }}>{all?"전체 집계":"개별 조회"}</button>)}
+          </div>}
           <div className="connector-destination"><Icon name="shield" size={18}/>
-            <span><b>{source.host}</b>{source.inputs?.length ? "에 검색 조건을 보냅니다." :
+            <span><b>{source.host}</b>{aggregate ? "에 조회 조건을 보내고, 갈피 서버가 조건에 맞는 모든 행을 집계합니다. 모델에는 집계 결과만 전달됩니다." :
+              source.inputs?.length ? "에 검색 조건을 보냅니다." :
               source.fixed || source.inputs ? "에서 등록된 주소의 자료를 불러옵니다." :
-              source.kind==="worldbank" ? "에 연도 조건만 보냅니다." : "에 검색어만 보냅니다."} {source.can_read && <>
+              source.kind==="worldbank" ? "에 연도 조건만 보냅니다." : "에 검색어만 보냅니다."} {!aggregate && source.can_read && <>
               원문 조회 시 {source.read_host && source.read_host!==source.host && <><b>{source.read_host}</b>에 </>}
               선택한 자료의 식별 정보{source.read_inputs?.length ? "와 조회 조건을" : "만"} 보냅니다. </>}
               대화 내용과 첨부파일은 보내지 않습니다.</span>
           </div>
-          {source.inputs ? <Conditions key={source.id} fields={source.inputs} focus={!!onlyId}
-            busy={!!busy} changed={()=>{show(undefined);warn("");}} submit={values=>{
+          {fields ? <Conditions key={source.id+":"+aggregateMode} fields={fields} focus={!!onlyId}
+            aggregate={!!aggregate} initial={conditions}
+            busy={!!busy} changed={()=>{show(undefined);warn("");}} submit={(values,group)=>{
               show(undefined);
               setConditions(values);
-              void send({action:"search",id:source.id,revision:source.revision,values});
+              const request={id:source.id,revision:source.revision,values};
+              void send(aggregate ? {...request,action:"aggregate",group} : {...request,action:"search"});
             }}/> : <form onSubmit={e=>{
             e.preventDefault();
             if (busy || (!optional && !query.trim())) return;
@@ -295,12 +322,13 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
           </button>
         </div>)}
       {source && results && <>
-        <div className="connector-count" ref={count} role="status">{results.length ? "검색 결과 "+results.length+"건" : "검색 결과가 없습니다."}</div>
+        <div className="connector-count" ref={count} role="status">{results[0]?.statistics ? "전체 집계 완료" :
+          results.length ? "검색 결과 "+results.length+"건" : "검색 결과가 없습니다."}</div>
         {!!results.length && notice}
         {results.map(row=><article key={row.token}>
           <h3>{row.title}</h3>
           <Provenance host={source.host} row={row}/>
-          <div className="connector-text" tabIndex={0}>{row.body}</div>
+          <StatisticsSummary data={row.statistics} body={row.body}/>
           <div className="connector-actions">
             {row.can_read && !expired(row) && <button className="secondary" type="button" disabled={!!busy} onClick={e=>{
               opener.current=e.currentTarget;
@@ -355,7 +383,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
                 <summary>{item.name} · {item.title}</summary>
                 {!unavailable && <>
                   <Provenance host={item.host} row={item}/>
-                  <div className="connector-text" tabIndex={0}>{item.body}</div>
+                  <StatisticsSummary data={item.statistics} body={item.body}/>
                 </>}
               </details>
               <small>{unavailable?"만료되었거나 권한이 변경되었습니다. 제거 후 다시 검색하세요.":
