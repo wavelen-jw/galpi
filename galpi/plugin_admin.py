@@ -51,7 +51,10 @@ def _checked(network, item):
     service, pin = _compile(network, dump(item["config"]))
     if item["_pin"] != pin:
         raise Problem(_CHANGED)
-    return replace(service, revision=f'{item["id"]}:{item["revision"]}')
+    # Admin writes use revision for optimistic concurrency. A diagnostic probe must
+    # not change the runtime identity used by tickets, login challenges and drafts.
+    revision = item.get("_activation", item["revision"]) if item["enabled"] else item["revision"]
+    return replace(service, revision=f'{item["id"]}:{revision}')
 
 
 def profiles(db, registry):
@@ -89,6 +92,7 @@ def _dashboard(registry, db, rows, result=None):
     for item in rows.values():
         visible: dict = dict(item, managed=False)
         del visible["_pin"]
+        visible.pop("_activation", None)
         try:
             _checked(registry.network, item)
         except Problem:
@@ -182,20 +186,29 @@ def admin(registry, name, uid, data):
         elif action in ("web.test", "web.enable", "web.pause", "web.delete"):
             item = _current(rows, data)
             key = item["id"]
+            if action == "web.test" and item["enabled"]:
+                # Older active rows use their current revision until their first retest.
+                item.setdefault("_activation", item["revision"])
+            else:
+                item.pop("_activation", None)
             item["revision"] += 1
             if action == "web.delete":
                 del rows[key]
                 message = "삭제했습니다."
             elif action == "web.test":
-                item.update(tested=not error, error=error)
-                if error:
-                    item["enabled"] = False
+                # An operator's trial login can fail while ordinary users are still
+                # working. The last error blocks re-enabling after a real pause.
+                if not item["enabled"]:
+                    item["tested"] = not error
+                item["error"] = error
             else:
                 if action == "web.enable":
                     _audience(registry, db, item["config"])
                     _checked(registry.network, item)
                     if not item["tested"] or item["error"]:
                         raise Problem("연결 시험에 성공한 뒤 활성화하세요.")
+                elif item["error"]:
+                    item["tested"] = False
                 item["enabled"] = action == "web.enable"
                 message = "활성화했습니다." if item["enabled"] else "사용을 중지했습니다."
         else:

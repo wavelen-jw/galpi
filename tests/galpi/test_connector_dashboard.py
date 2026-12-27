@@ -361,3 +361,31 @@ def test_internal_web_app_editor_keeps_test_secrets_separate_and_limits_probes()
         assert not page.is_visible("#web-username")
         page.click("#source-tab")
         assert page.is_visible("#modify") and page.text_content("#title")=="자료원"
+
+
+def test_retest_error_keeps_active_web_app_status():
+    app = dict(id="running", revision=4, managed=False, enabled=True, tested=True, error="",
+               config=dict(name="업무 대장", url="https://desk.internal/app"))
+    options = dict(accounts={}, orgs=[], server_hosts=[])
+
+    def serve(route):
+        if route.request.url != "https://admin.test/work/ops/connectors":
+            return route.abort()
+        if route.request.method == "GET":
+            initial = dict(example(), items=[], allow_public=False, presets={"get": dict(kind="get")})
+            return route.fulfill(body=dashboard("1"*32, initial), content_type="text/html; charset=utf-8",
+                                 headers={"Content-Security-Policy": CSP})
+        if route.request.post_data_json["action"] == "web.test":
+            app.update(revision=app["revision"]+1, error="" if app["error"] else "GET 조회에 실패했습니다.")
+        return route.fulfill(json=dict(items=[app], options=options, result=dict(id=app["id"])))
+
+    with screen(serve) as page:
+        page.click("#web-tab")
+        page.click("#web-test")
+        page.wait_for_selector("#web-status :text('활성 · 최근 시험 실패')")
+        assert "활성 상태를 유지" in page.text_content("#web-error")
+        assert "활성 · 최근 시험 실패" in page.text_content("#web-list")
+        assert page.is_visible("#web-pause") and not page.is_visible("#web-enable")
+        page.click("#web-test")
+        page.wait_for_selector("#web-status :text-is('활성')")
+        assert not page.text_content("#web-error")

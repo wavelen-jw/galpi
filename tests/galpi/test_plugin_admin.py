@@ -13,6 +13,7 @@ from tests.galpi.test_accounts import SECOND, assert_not_stored, browsers, regis
 from tests.galpi.test_connector_admin import PAGE, post
 from tests.galpi.test_pg_backup import restored_store
 from tests.galpi.test_plugin_authenticated import api, form
+from tests.galpi.test_plugin_bridge import command
 from tests.galpi.test_plugin_service import (
     APP, APP_CONFIG, HOST, IP, LOGIN, PERSON, READ, ROUTES, SCRIPT, TOKEN, WRITE, fake,
 )
@@ -116,6 +117,68 @@ def test_scope_private_login_probe_restart_revision_and_revoke(clients, monkeypa
     post(c, "web.enable", edited, status=400)
     assert not post(c, "web.delete", edited)["items"]
     assert check(c) == ({}, frozenset())
+
+
+def test_retest_keeps_live_runs_challenges_and_drafts_until_real_pause(clients, monkeypatch):
+    c, member = clients
+    remote(monkeypatch)
+    saved = change(c, "save", config=CONFIG)
+    active = change(c, "enable", change(c, "test", saved, credentials=PERSON))
+    item = form(member, "create").json()
+    revision = command(member, item, "run").json()["login"]["revision"]
+
+    def launch():
+        return command(member, item, "run", serviceUrl=APP, serviceRevision=revision, credentials=PERSON)
+
+    ticket = launch().json()
+    for bad in (False, True, False, True):
+        credentials = dict(PERSON, password="bad") if bad else PERSON
+        current = change(c, "test", active, credentials=credentials)
+        assert current["enabled"] and bool(current["error"]) is bad and "_activation" not in current
+        assert current["revision"] > active["revision"]
+        assert command(member, item, "check", run=ticket["run"]).json() is True
+        assert api(member, ticket, PROBE).is_success
+        assert launch().json()["resume"] == ticket["resume"]
+        active = current
+
+    paused = change(c, "pause", active)
+    assert not paused["enabled"] and not paused["tested"]
+    assert not command(member, item, "check", run=ticket["run"]).json()
+    post(c, "web.enable", paused, status=400)
+    change(c, "enable", change(c, "test", paused, credentials=PERSON))
+    assert api(member, ticket, PROBE).status_code == 403 and launch().status_code == 409
+    fresh = command(member, item, "run").json()["login"]["revision"]
+    assert fresh != revision
+    assert command(member, item, "run", serviceUrl=APP, serviceRevision=fresh,
+                   credentials=PERSON).json()["resume"] != ticket["resume"]
+
+
+def test_late_retest_cannot_clear_a_newer_error_or_revoke_a_running_app(clients, monkeypatch):
+    c, member = clients
+    remote(monkeypatch)
+    saved = change(c, "save", config=CONFIG)
+    active = change(c, "enable", change(c, "test", saved, credentials=PERSON))
+    revision = form(member, "preview").json()["login"]["revision"]
+    live = form(member, "preview", serviceUrl=APP, serviceRevision=revision,
+                credentials=json.dumps(PERSON)).json()
+    started, release = Event(), Event()
+
+    def wait():
+        started.set()
+        assert release.wait(10)
+
+    remote(monkeypatch, wait)
+    with ThreadPoolExecutor(1) as pool:
+        probe = pool.submit(post, c, "web.test", active, credentials=PERSON, status=409)
+        try:
+            assert started.wait(5)
+            failed = change(c, "test", active, credentials=dict(PERSON, password="bad"))
+            assert failed["error"] and failed["enabled"]
+        finally:
+            release.set()
+        assert probe.result()["error"]
+    assert post(c, "web.list")["items"] == [failed]
+    assert api(member, live, PROBE).is_success
 
 
 def test_private_addresses_audience_ca_and_file_ownership(clients, monkeypatch, tmp_path):

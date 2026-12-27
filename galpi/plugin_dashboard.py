@@ -41,7 +41,7 @@ WEB_PANEL = """
 <button id="web-modify" class="secondary">수정</button><button id="web-delete" class="delete">삭제</button>
 </div>
 <div class="block"><h3>연결 시험</h3>
-<small>앱과 정적 파일을 확인합니다. 필요하면 등록한 GET 요청을 함께 시험하세요. POST 요청은 실행하지 않습니다.</small>
+<small>앱과 정적 파일을 확인합니다. 필요하면 등록한 GET 요청을 함께 시험하세요. 업무용 POST 요청은 실행하지 않습니다. 시험 중에도 활성 앱은 계속 사용할 수 있습니다.</small>
 <form id="web-tester" autocomplete="off">
 <fieldset id="web-credentials" class="fields">
 <label>시험 계정 아이디<input id="web-username" autocomplete="off" maxlength="2048" required></label>
@@ -144,6 +144,10 @@ WEB_SCRIPT = r"""
     });
   };
 
+  function appStatus(item) {
+    return item.enabled && item.error ? node('span','활성 · 최근 시험 실패','badge bad') : status(item);
+  }
+
   function renderList() {
     const list = get('list');
     list.replaceChildren();
@@ -153,7 +157,7 @@ WEB_SCRIPT = r"""
       const c = item.config;
       const button = actionButton('', () => change(() => view(item)), 'connection');
       const row = node('div','','line split');
-      row.append(node('b',c.name), status(item));
+      row.append(node('b',c.name), appStatus(item));
       button.append(row, node('small',loginTypes[c.login?.type || 'none']+' · API '+(c.apis?.length || 0)+'개'+
         (item.managed?' · 서버 설정':'')));
       if (item.id === active?.id) button.setAttribute('aria-current','true');
@@ -181,13 +185,15 @@ WEB_SCRIPT = r"""
     display(item, false);
     const c = item.config, login = c.login, apis = c.apis || [];
     get('entry').textContent = c.url;
-    get('status').replaceChildren(status(item));
+    get('status').replaceChildren(appStatus(item));
     get('managed').hidden = !item.managed;
     get('actions').hidden = !!item.managed;
     get('enable').hidden = !!item.enabled;
     get('enable').disabled = !item.tested || !!item.error;
     get('pause').hidden = !item.enabled;
-    get('error').textContent = item.error || '';
+    get('error').textContent = item.enabled && item.error
+      ? '최근 연결 시험에 실패했습니다. 앱은 활성 상태를 유지합니다. '+item.error
+      : item.error || '';
     get('credentials').hidden = get('credentials').disabled = !login;
     probe.replaceChildren(new Option('앱과 정적 파일만 확인',''));
     for (const op of apis) if (op.method==='GET')
