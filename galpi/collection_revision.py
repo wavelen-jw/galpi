@@ -129,9 +129,14 @@ def link(rows, previous):
     """Carry paragraph identity across moves. Unmarked output remains backwards compatible."""
     old = previous["lines"] if previous else {}
     reserved = set()
+    fixed = {"조사 개요", "제출 현황", "향후 조치"}
     for row in rows:
         key = row.get("link")
-        if key in old and old[key]["section"] == row["section"] and key not in reserved:
+        # A new findings caption can still refer to the same edited observation.
+        if key in old and key not in reserved and (
+            old[key]["section"] == row["section"]
+            or (old[key]["section"] not in fixed and row["section"] not in fixed)
+        ):
             row["id"] = key
             reserved.add(key)
         else:

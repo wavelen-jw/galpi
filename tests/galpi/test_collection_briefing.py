@@ -31,6 +31,13 @@ def test_decimal_net_reconciles_same_named_agencies_and_exclusions():
         added="0.1억원 증가", revised="1.2억원 증가", removed="12.5억원 감소"
     )
     assert delta["corrections"] == [("같은 이름", "1억원", "2.2억원")]
+    assert delta["grid"] == [
+        ["구분", "직전 확정본", "현재", "증감"],
+        ["기존 2곳", "26.3억원", "27.5억원", "+1.2억원"],
+        ["추가 1곳", "—", "0.1억원", "+0.1억원"],
+        ["제외 1곳", "12.5억원", "—", "-12.5억원"],
+        ["합계", "38.8억원", "27.6억원", "-11.2억원"],
+    ]
     task["movement"] = delta
     permitted = {r["source"] for r in old + current}
     stage = brief.evidence(task, current, permitted)
@@ -74,6 +81,27 @@ def test_zero_and_multiple_rows_are_not_missing_and_matching_counts_are_not_iden
     assert delta["counts"]["revised"] == 2
     assert delta["net"] == "증감 없음"
     assert len(delta["corrections"]) == 2
+    assert "grid" not in delta
+
+
+def test_table_and_compact_rendering_share_evidence_and_omit_empty_actions():
+    from galpi.collection_report import manuscripts, overlay
+
+    facts = [item("a", "2", 2), item("b", "3")]
+    change = brief.movement(dict(baseline=[item("a", "1")], instruction=""), facts)
+    task = dict(workload=dict(missing=0, editing=0, incomplete=0, held=0), movement=change)
+    rows = [dict(id="analysis", section="집행 실적", auto="집행액 5억원", short="집행액 5억원")]
+    draft = brief.integrate(task, rows)
+    assert brief.integrate(task, draft) == draft
+    full, compact, *_ = list(manuscripts("공사", overlay(draft, {})))
+    assert "| 합계 | 1억원 | 5억원 | +4억원 |" in full[0]
+    assert "향후 조치" not in full[0] and "직전 확정본(" not in full[0]
+    assert "같은 이름 1억원 → 2억원" in full[0] and "같은 이름 1억원 → 2억원" in compact[0]
+    rows[0]["presentation"] = "{변동요약}"
+    assert "grid" not in brief.integrate(task, rows)[1]
+    edits = {"comparison": dict(text="담당자 검토 문구", base=draft[1]["auto"])}
+    changed, _ = next(manuscripts("공사", overlay(draft, edits)))
+    assert "담당자 검토 문구" in changed and "| 합계" not in changed
 
 
 def test_refreshing_local_status_does_not_duplicate_counts_or_pin_an_outdated_warning():

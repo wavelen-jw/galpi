@@ -38,6 +38,9 @@ const runs=JSON.parse(doc.getPageTextLayout(0)).runs;
 const printedRight=r=>{
     const length=Array.from(r.text.trimEnd()).length;
     if (!length) return r.x;
+    // The paragraph cursor API addresses main text. A cell's paragraph
+    // index is relative to that cell; use its own glyph advances instead.
+    if (r.cellPath?.length) return r.x+(r.charX[length] ?? r.w);
     const cursor=i=>JSON.parse(doc.getCursorRect(r.secIdx,r.paraIdx,r.charStart+i));
     const last=cursor(length-1),end=cursor(length);
     if (last.pageIndex===0 && end.pageIndex===0 && last.y===end.y && end.x>=last.x)
@@ -86,6 +89,13 @@ def _compact(value):
     return "".join(value.split()).replace(",", "")
 
 
+def _tables(paragraphs):
+    return [
+        [["".join(cell.itertext()) for cell in row.findall("{*}tc")] for row in table.findall("{*}tr")]
+        for paragraph in paragraphs for table in paragraph.findall(".//{*}tbl")
+    ]
+
+
 def _inspect(assets, path, markers) -> dict[str, Any]:
     payload = path.read_bytes()
     with ZipFile(path) as archive:
@@ -121,6 +131,7 @@ def _inspect(assets, path, markers) -> dict[str, Any]:
         body_right=right,
         overflow=False,
         text=paragraphs,
+        tables=_tables(xml.findall("{*}p")),
     )
 
 
@@ -141,6 +152,7 @@ def _covered(assets, path, report, submissions):
         xml = "".join("".join(p.itertext()) for p in groups[i])
         actual = "".join(node.text or "" for node in ET.fromstring(page).findall(".//{*}text"))
         if i == 0:
+            assert _tables(groups[0]) == report["tables"]
             expected = "".join(report["text"])
             assert f"{report['people']}명" in _compact(expected)
         else:
@@ -156,6 +168,7 @@ def _covered(assets, path, report, submissions):
         people=report["people"],
         submissions=submissions["pages"],
         tables=len(groups) - 1,
+        report_tables=len(report["tables"]),
     )
 
 
@@ -432,14 +445,16 @@ def verify_collection_report(browser, host, code, site, out):
     def snapshot(label, prior=None, *markers, peek=False):
         source = ready(prior)
         amount = sum(applied.values())
-        title = "중간결과" if len(applied) < len(AGENCIES) else "종합결과" if not live else "조사 개요"
+        scope = f"전체 47곳 중 {len(applied)}곳 반영"
         if peek:
-            path = preview(btn(card, "한 쪽 보고서 열기"), label, (title, *markers))
+            path = preview(btn(card, "한 쪽 보고서 열기"), label, (scope, *markers))
         else:
             path = download(btn(card, "한 쪽 보고서 다운로드"), label)
         checked = _inspect(
-            assets, path, (f"{amount}명", title, f"전체 47곳 중 {len(applied)}곳 반영", *markers)
+            assets, path, (f"{amount}명", scope, *markers)
         )
+        if len(applied) < len(AGENCIES):
+            assert "중간" in checked["text"][0], checked["text"][0]
         assert checked["printed_right"] <= checked["body_right"]
         checked["people"] = amount
         with site.db() as db:
@@ -678,9 +693,10 @@ def verify_collection_report(browser, host, code, site, out):
     passed("30 of 47 now cover 1,035 people. Report instructions persisted after reload.")
     btn(card, "보고서 검토").click()
     overview = "현장 교육 운영 현황을 파악하기 위한 기관별 실적 조사"
-    overview_key = review.locator(".report-line").filter(
-        has=page.get_by_role("heading", name="조사 개요", exact=True)
-    ).get_attribute("data-line")
+    # The result can lead the page. Edit the actual overview regardless of
+    # the section order or display caption selected for this assignment.
+    overview_key = review.locator('.report-line[data-line^="overview"]').first.get_attribute("data-line")
+    assert overview_key
     line(overview_key).locator("textarea").fill(overview)
     edited_markers = (overview,)
     if not live:
@@ -744,7 +760,9 @@ def verify_collection_report(browser, host, code, site, out):
     expect(row).to_contain_text("보완 필요 · 이전본 반영 중")
     assert editions(A) == 2
     prior = closed
-    latest, closed = snapshot("09-kept-47", latest, overview, "이전본 반영 중", "정정본 별도 확인", A, peek=True)
+    latest, closed = snapshot("09-kept-47", latest, overview, "이전본 반영 중", A, "20명", peek=True)
+    held = "".join(files[closed.name]["text"])
+    assert re.search("보완|확인", held) and re.search("누락|미기재|필수|공란|빈칸", held), held
     assert files[closed.name]["source_hashes"] == files[prior.name]["source_hashes"]
     assert not live or len(provider.calls) == call_count
     row.scroll_into_view_if_needed()
@@ -816,8 +834,22 @@ def verify_collection_report(browser, host, code, site, out):
     revised, final = snapshot("11-current-47", latest, overview, peek=True)
     total = 2021 + (corrections[-1] - 20) + (26 - 21)
     assert files[final.name]["people"] == total
-    text = _compact("".join(files[final.name]["text"]))
-    for value in (f"{total-1035}명 증가", "추가 제출 17곳 986명 증가", f"정정 2곳 {total-2021}명 증가"):
+    final_report = files[final.name]
+    text = _compact("".join(final_report["text"]))
+    revised_people = total - 2021
+    if final_report["tables"]:
+        table, = final_report["tables"]
+        assert [[_compact(cell) for cell in row] for row in table] == [
+            ["구분", "직전확정본", "현재", "증감"],
+            ["기존30곳", "1035명", f"{1035 + revised_people}명", f"+{revised_people}명"],
+            ["추가17곳", "—", "986명", "+986명"],
+            ["합계", "1035명", f"{total}명", f"+{total - 1035}명"],
+        ], table
+    else:
+        # A compact single-page fallback must still attribute the entire change.
+        for value in (f"{total-1035}명 증가", "추가 제출 17곳 986명 증가", f"정정 2곳 {revised_people}명 증가"):
+            assert _compact(value) in text, value
+    for value in (f"{A} 20명 → {corrections[-1]}명", f"{B} 21명 → 26명"):
         assert _compact(value) in text, value
     changed_only(closed, final, 1)
     passed(
@@ -838,6 +870,12 @@ def verify_collection_report(browser, host, code, site, out):
     passed("Compared 17 added, two replaced and zero excluded against the preceding confirmation. Opened the 1,035-person original.")
     btn(card, "보고서 검토").click()
     expect(line(overview_key).locator("textarea")).to_have_value(overview)
+    if final_report["tables"]:
+        grid = review.get_by_role("table", name="직전 확정본 대비 증감")
+        expect(grid).to_be_visible()
+        assert [tr.locator("th,td").all_text_contents() for tr in grid.locator("tr").all()] == table
+        grid.scroll_into_view_if_needed()
+        shot("11-review-table")
     review.get_by_text("반영 근거 47곳", exact=True).click()
     evidence = review.locator(".report-evidence:visible>li").filter(has_text=A)
     expect(evidence).to_have_count(1)
@@ -1009,10 +1047,9 @@ def verify_downloads(out):
         rows = cases(name == "04-corrected")[:n]
         top = max(rows, key=lambda r: r.hours)
         count, hours = sum(r.count for r in rows), sum(r.hours for r in rows)
-        markers = [f"{count}건", f"{hours}시간", top.name, f"{top.hours}시간", "조사 개요",
-                   "제출 현황", "주요 결과", "향후 조치"]
+        markers = [f"{count}건", f"{hours}시간", top.name, f"{top.hours}시간"]
         if n < 47:
-            markers.append("중간결과")
+            markers.append("중간")
         if long and not general:
             markers.extend(long_evidence(0, name == "04-corrected"))
         if name in expected[2:]:

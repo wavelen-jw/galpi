@@ -111,7 +111,8 @@ def test_resubmitting_the_applied_original_clears_a_held_notice_without_changing
     deliver(form(), 2)
     held = refresh()
     action, = (r for r in held["lines"] if r["id"] == "correction")
-    assert action["section"] == "향후 조치" and "가람시에 수정본 보완 요청" in action["text"]
+    assert action["section"] == "향후 조치"
+    assert all(word in action["text"] for word in ("가람시", "교육 실적 누락", "기존 20명 유지", "보완 요청"))
     point = manager.get(path).json()["targets"][0]
     data = Send(sessionId="editor", room="0"*36, requestId="match", previous=point["applied"],
                 generation=1, edition=1, head=1, revision=1, reviewId=point["review"])

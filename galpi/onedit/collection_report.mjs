@@ -38,6 +38,24 @@ export async function prepare({editor, credentials, markdown}) {
   return {layout, count:blocks.length, claims, destination, operationId:crypto.randomUUID()};
 }
 
+// Each GFM table occupies one body paragraph. Verify its shape and every
+// cell independently: concatenated text alone cannot detect a shifted value.
+function sameBlock(doc, block, index) {
+  if (block.kind==="paragraph")
+    return doc.getTextRange(0,index,0,doc.getParagraphLength(0,index))===block.text;
+  if (block.kind!=="table" || !block.rows?.length) return false;
+  const {rowCount,colCount,cellCount}=JSON.parse(doc.getTableDimensions(0,index,0));
+  if (rowCount!==block.rows.length || cellCount!==rowCount*colCount) return false;
+  return block.rows.every((row,r)=>row.length===colCount && row.every((text,c)=>{
+    const cell=r*colCount+c;
+    const info=JSON.parse(doc.getCellInfo(0,index,0,cell));
+    if (info.row!==r || info.col!==c || info.rowSpan!==1 || info.colSpan!==1 ||
+        doc.getCellParagraphCount(0,index,0,cell)!==1) return false;
+    const length=doc.getCellParagraphLength(0,index,0,cell,0);
+    return doc.getTextInCell(0,index,0,cell,0,0,length)===text;
+  }));
+}
+
 export async function exportDraft({approval,operationId}) {
   const {draft,binding}=candidate;
   const {state}=await client.request("commitPreparedDocument",{
@@ -56,11 +74,21 @@ export async function exportDraft({approval,operationId}) {
   try {
     if (doc.pageCount()!==1) return {error:"overflow"};
     const {blocks}=draft;
-    if (blocks.every(b=>b.kind==="paragraph") &&
-        (doc.getParagraphCount(0)!==blocks.length ||
-         blocks.some((b,i)=>doc.getTextRange(0,i,0,doc.getParagraphLength(0,i))!==b.text)))
-      return {error:"integrity"};
-    if (!doc.renderPageSvg(0).includes("<text")) return {error:"layout"};
+    if (doc.getSectionCount()!==1 || doc.getParagraphCount(0)!==blocks.length ||
+        !blocks.every((b,i)=>sameBlock(doc,b,i))) return {error:"integrity"};
+    const svg=doc.renderPageSvg(0);
+    if (!svg.includes("<text")) return {error:"layout"};
+    // Tables do not expose line counts in the SDK. Ensure no cell contents
+    // disappeared when rendering the one page, including text after a table.
+    if (blocks.some(b=>b.kind==="table")) {
+      const page=new DOMParser().parseFromString(svg,"image/svg+xml");
+      const visible=Array.from(page.querySelectorAll("text"),node=>node.textContent).join("");
+      const expected=blocks.map(b=>b.kind==="table" ? b.rows.flat().join("") : b.text).join("");
+      if (page.querySelector("parsererror") || visible.replace(/\s/g,"")!==expected.replace(/\s/g,""))
+        return {error:"integrity"};
+    }
+  } catch {
+    return {error:"integrity"};
   } finally {
     doc.free();
   }

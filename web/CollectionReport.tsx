@@ -6,7 +6,7 @@ import {compareConfirmed,isCurrentReport,type ReportFile} from "./collectionRepo
 import "./CollectionReport.css";
 
 export {isCurrentReport};
-type Line={id:string;section:string;text:string;edited:boolean;proposal:string|null};
+type Line={grid?:string[][];detail?:string;id:string;section:string;text:string;edited:boolean;proposal:string|null};
 type Recovery={
   state:"scheduled"|"running"|"stopped"|"recovered";nextAt:number|null;completedAt:number|null;
   events:{time:number;code:string;category:string;reason:string}[];
@@ -189,6 +189,28 @@ function Evidence({file,board,view,archive}:Pick<Actions,"board"|"view">&{file:R
   </details>;
 }
 
+function periodNotice(title:string,cutoff:number){
+  const period=title.trim().match(/^(\d{4})년\s*(1[0-2]|0?[1-9])월(?:\s|$)/);
+  if(!period)return null;
+  const month=Date.UTC(Number(period[1]),Number(period[2])-1);
+  if(month<=(cutoff+9*3600)*1000)return null;
+  return <p className="report-update">취합명에 적힌 {period[0].trim()}은 집계 기준일보다 뒤입니다. 계획과 실적 중 어느 수치인지 확인하세요.</p>;
+}
+
+function ComparisonTable({line}:{line:Line}){
+  if(!line.grid)return null;
+  const [head,...rows]=line.grid;
+  return <div className="report-grid">
+    <table aria-label="직전 확정본 대비 증감">
+      <thead><tr>{head.map(cell=><th scope="col" key={cell}>{cell}</th>)}</tr></thead>
+      <tbody>{rows.map(([group,...values])=><tr key={group}>
+        <th scope="row">{group}</th>{values.map((value,i)=><td key={head[i+1]}>{value}</td>)}
+      </tr>)}</tbody>
+    </table>
+    {line.detail&&<p>{line.detail}</p>}
+  </div>;
+}
+
 function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;close:()=>void}){
   const {report,mode,close,busy,act,board}=props;
   // Hold the reviewed text and immutable supporting files steady during dashboard polling.
@@ -247,6 +269,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
         {item&&<small>{draft.status==="failed"&&"이전 보고서 · "}{scope(item,board.total,draft)}</small>}
         <p>직접 고친 문장은 다음 갱신에도 유지됩니다. 새 자료와 달라진 문장은 변경안을 확인할 수 있습니다.</p>
         {draft.status==="failed"&&<div role="alert">{draft.error}</div>}
+        {item&&periodNotice(board.title,item.time)}
         {draft.lines.map((line,i)=><div key={line.id} className="report-line" data-line={line.id}>
           {draft.lines[i-1]?.section!==line.section&&<h3>{line.section}</h3>}
           {line.edited&&<div className="report-edited">
@@ -255,8 +278,13 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
               onClick={()=>void action("reset",line.id)}>자동 문장 복원</button>}
           </div>}
           {reloaded&&line.id in edits&&<div className="report-update">새 판본의 문장 · {line.text}</div>}
-          <textarea aria-label={line.section+" 문장 "+(i+1)} rows={2} disabled={busy}
-            value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>
+          {line.grid?<><ComparisonTable line={line}/>
+            <details><summary>표 대신 직접 쓴 문장 사용</summary>
+              <textarea aria-label="비교 문장" rows={2} disabled={busy}
+                value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>
+            </details></>:<textarea aria-label={line.section+" 문장 "+(i+1)} rows={2} disabled={busy}
+              placeholder={line.id==="overview"?"조사 목적이나 배경을 덧붙일 수 있습니다 (선택)":undefined}
+              value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>}
           {line.proposal&&draft.status==="review"&&<div className="report-proposal">
             <b>변경안</b>
             <p>{line.proposal}</p>

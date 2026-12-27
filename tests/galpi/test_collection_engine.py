@@ -10,7 +10,9 @@ from zipfile import ZipFile
 
 import pytest
 
+from galpi import collection_compile
 from galpi.backend.extraction import _xml
+from galpi.backend.store import digest
 from galpi.onedit import collection_report as engine
 from galpi.onedit.assets import Config
 
@@ -90,6 +92,37 @@ def test_report_export_reopens_with_manuscript_and_one_page(native):
         root = _xml(package, "Contents/section0.xml")
         text = "".join(item.text or "" for item in root.iterfind(".//{*}t"))
     assert title in text and literal in text and numbers in text
+
+
+def test_comparison_table_keeps_each_cell_and_surrounding_text_in_report_and_book(native, tmp_path):
+    if not shutil.which("node") or not shutil.which("prlimit"):
+        pytest.skip("Offline compilation needs Node and prlimit")
+    cells = [
+        ["구분", "직전 확정", "현재", "증감"],
+        ["기존 3곳", "1,035명", "1,025명", "-10명"],
+        ["추가 1곳", "—", "80명", "+80명"],
+        ["계", "1,035명", "1,105명", "+70명"],
+    ]
+    table = "\n".join("| " + " | ".join(row) + " |" for row in [cells[0], ["---"] * 4, *cells[1:]])
+    draft = f"## 교육 참여 인원\n\n□ **변동 내역**\n\n○ 전체 4곳 반영\n\n{table}\n\n○ 기존 제출분 일부 정정"
+    report = engine.render(native, draft)
+    assert report["pages"] == 1 and report["overflow"] is False
+    submission = engine.render(native, "## 신규 참여 기관\n\n○ 교육 80명")
+    bridge = SimpleNamespace(assets=native.assets, store=SimpleNamespace(file_dir=tmp_path))
+    items = []
+    for raw in (report["hwpx"], submission["hwpx"]):
+        key = digest(raw)
+        (tmp_path / key).write_bytes(raw)
+        items.append(dict(hash=key))
+    combined = collection_compile.compile_ordered(bridge, items, cover=True)
+    assert combined["pages"] == 2 and combined["files"][1]["start"] == 2
+    for output in (report, combined):
+        with ZipFile(BytesIO(output["hwpx"])) as package:
+            paragraphs = _xml(package, "Contents/section0.xml").findall("{*}p")
+        assert "전체 4곳 반영" in "".join(paragraphs[2].itertext())
+        rows = paragraphs[3].findall(".//{*}tbl/{*}tr")
+        assert [["".join(cell.itertext()) for cell in row.findall("{*}tc")] for row in rows] == cells
+        assert "기존 제출분 일부 정정" in "".join(paragraphs[4].itertext())
 
 
 def test_onedit_uniform_fit_and_overflow_do_not_return_incomplete_bytes(native):

@@ -285,7 +285,6 @@ def aggregate(records, instruction):
 
 def draft(task, records):
     n, total = len(records), task["total"]
-    left = total - n
     stamp = datetime.fromtimestamp(task["requested"], KST).strftime("%Y. %m. %d. %H:%M")
     metrics, examples = aggregate(records, task["instruction"])
     rows = []
@@ -302,12 +301,4 @@ def draft(task, records):
         add("examples", "주요 결과", " · ".join(examples[:2]), examples[0])
     if not metrics and not examples:
         add("metrics", "주요 결과", f"기관별 회신 {n}건을 반영했으며 공통 집계 항목은 확인이 필요합니다.")
-    actions = []
-    if task["reviews"]:
-        actions.append(f"보완 필요 {task['reviews']}곳의 보완 결과 확인")
-    if left:
-        actions.append(f"미반영 {left}곳의 제출 여부 확인 후 추가 회신 반영")
-    else:
-        actions.append("기관별 최종 판본 확인 및 정정 사항 반영")
-    add("actions", "향후 조치", " · ".join(actions))
     return rows

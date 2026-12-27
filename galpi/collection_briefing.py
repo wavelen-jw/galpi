@@ -13,9 +13,9 @@ def workload(db, job):
     """One category per target. A held correction does not remove the applied edition."""
     counts: dict[str, Any] = dict(missing=0, editing=0, incomplete=0, held=0)
     for r in db.execute(
-        """SELECT t.applied,t.dirty,t.name,EXISTS(
-            SELECT 1 FROM hwpx_submissions h JOIN collection_reviews q ON q.source=h.source
-            WHERE h.target=t.id AND q.state='pending') AS review
+        """SELECT t.id,t.applied,t.dirty,t.name,(
+            SELECT q.issues FROM hwpx_submissions h JOIN collection_reviews q ON q.source=h.source
+            WHERE h.target=t.id AND q.state='pending' ORDER BY h.rowid DESC LIMIT 1) AS review
            FROM hwpx_targets t WHERE t.collection=? ORDER BY t.ordinal""",
         (job,),
     ):
@@ -23,6 +23,7 @@ def workload(db, job):
             counts["held" if r["applied"] else "incomplete"] += 1
             if r["applied"]:
                 counts.setdefault("heldNames", []).append(clean(r["name"]))
+                counts.setdefault("issues", {})[r["id"]] = json.loads(r["review"])
         elif not r["applied"]:
             counts["editing" if r["dirty"] else "missing"] += 1
     return counts
@@ -151,6 +152,27 @@ def movement(task, facts):
             if before[k] != after[k]
         ],
     )
+    # Only compare like-for-like totals. A dash denotes a population outside
+    # that report's scope, not a zero response from that population.
+    continued = old.keys() & new.keys()
+    if added or removed:
+        grid = [["구분", "직전 확정본", "현재", "증감"]]
+
+        def append(label, group, original, current):
+            if group:
+                delta = (current or 0) - (original or 0)
+                grid.append([
+                    label + f" {len(group)}곳" if label else "합계",
+                    value(original) if original is not None else "—",
+                    value(current) if current is not None else "—",
+                    ("+" if delta > 0 else "") + value(delta),
+                ])
+
+        append("기존", continued, sum(before[k] for k in continued), sum(after[k] for k in continued))
+        append("추가", added, None, deltas["added"])
+        append("제외", removed, -deltas["removed"], None)
+        append("", new, start, end)
+        summary["grid"] = grid
     return summary
 
 
@@ -184,10 +206,15 @@ def comparison(change):
         if count:
             detail = change.get("parts", {}).get(key)
             pieces.append(f"{label} {count}곳" + (" " + detail if detail else ""))
-    lead = "직전 확정본 대비 "
+    short = "직전 확정본 대비 " + ", ".join(pieces)
     if "net" in change:
-        lead += f"{change['label']} {change['before']} → {change['after']}({change['net']}). "
-    short = lead + ", ".join(pieces)
+        if len(pieces) == 1 and change["counts"]["revised"]:
+            short = (f"직전 확정본 대비 {change['label']} {change['net']}"
+                     f" · 정정 기관 {change['counts']['revised']}곳")
+        elif len(pieces) == 1:
+            short = f"직전 확정본({change['before']}) 대비 " + pieces[0]
+        else:
+            short = f"직전 확정본({change['before']}) 대비 {change['net']} · " + ", ".join(pieces)
     items = [f"{clean(name)} {a} → {b}" for name, a, b in change.get("corrections", [])]
     return short + (" · " + ", ".join(items) if items else ""), short
 
@@ -210,36 +237,70 @@ def tracking(counts):
     return text
 
 
-LOCAL = {"tracking", "comparison", "correction"}
+LOCAL = {"tracking", "comparison", "correction", "followup"}
 
 
-def integrate(task, rows):
-    """Refresh facts even on a cached narrative. Never transfer these local rows as user text."""
+def _correction(counts, facts):
+    # The draft under review is not an authorised AI source. Use only the
+    # local check and the matching value in the currently applied document.
+    details = []
+    for row in facts:
+        issues = counts.get("issues", {}).get(row["target"])
+        if not issues:
+            continue
+        reasons = []
+        for issue in issues:
+            label = analysis.field(issue["location"].rsplit(" · ", 1)[-1])
+            if issue["reason"] == "필수 입력란이 비어 있습니다.":
+                values = [(v, u) for k, v, u in row["amounts"] if k == label and u]
+                kept = ""
+                if len(values) == 1:
+                    v, u = values[0]
+                    kept = f"(기존 {analysis.fmt(Decimal(v))}{u} 유지)"
+                reasons.append(f"{label} 누락{kept}")
+            else:
+                reasons.append(clean(issue["location"]) + " " + clean(issue["reason"]))
+        details.append(clean(row["name"]) + " 수정본 " + ", ".join(reasons))
+    return " · ".join(details)
+
+
+def integrate(task, rows, facts=()):
+    """Combine local facts and the narrative before measuring the page."""
     if "workload" not in task:
         return rows
     rows = [dict(r) for r in rows if r["id"] not in LOCAL]
-    rows[0]["workload"] = task["workload"]
-    status = tracking(task["workload"])
-    if status:
+    counts = task["workload"]
+    rows[0]["workload"] = counts
+    actions = []
+    if counts["missing"]:
+        late = task.get("writingDay", "") > task.get("deadline", "")
+        actions.append("미제출 기관에 " + ("제출 가능 시점 확인" if late else "제출 기한 재안내"))
+    if counts["editing"]:
+        actions.append("작성 중인 기관은 제출 완료 여부 확인")
+    if counts["incomplete"]:
+        actions.append("보완이 필요한 기관에 누락·오류 항목 확인 요청")
+    if actions:
+        note = " · ".join(actions)
+        rows.append(dict(id="followup", section="향후 조치", auto=note, short=note))
+    if status := tracking(counts):
         rows.append(dict(id="tracking", section="제출 현황", auto=status, short=status))
-    # The narrative refers to the applied editions. A later incomplete
-    # correction needs its own action even when all originals were received.
-    held = task["workload"].get("heldNames", [])
-    if held:
-        rows.append(
-            dict(
-                id="correction",
-                section="향후 조치",
-                auto="(정정본 별도 확인) " + ", ".join(held) + "에 수정본 보완 요청",
-                short=f"정정본 보완 요청 {len(held)}곳",
-            )
-        )
-    if task.get("movement"):
-        text, short = comparison(task["movement"])
-        index = next(
-            (i for i, r in enumerate(rows) if r["section"] == "주요 결과"), len(rows)
-        )
-        rows.insert(
-            index, dict(id="comparison", section="주요 결과", auto=text, short=short)
-        )
+    if held := counts.get("heldNames"):
+        detail = _correction(counts, facts)
+        action = ", ".join(held) + "에 수정본 보완 요청"
+        rows.append(dict(
+            id="correction", section="향후 조치",
+            auto=detail + " · 보완 요청" if detail else action, short=action,
+        ))
+    if change := task.get("movement"):
+        text, short = comparison(change)
+        index = next((i for i, r in enumerate(rows) if r["section"] not in
+                      ("조사 개요", "제출 현황", "향후 조치")), None)
+        if index is not None:
+            row = dict(id="comparison", section=rows[index]["section"], auto=text, short=short)
+            if "grid" in change and rows[0].get("presentation") != "{변동요약}":
+                row["grid"] = change["grid"]
+                row["detail"] = ", ".join(
+                    f"{clean(name)} {a} → {b}" for name, a, b in change["corrections"]
+                )
+            rows.insert(index + 1, row)
     return rows

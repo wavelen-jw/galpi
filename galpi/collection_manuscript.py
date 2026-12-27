@@ -17,7 +17,7 @@ SLOT = re.compile(r"\{([A-Z]+[0-9_]*|[가-힣]+)\}")
 _REASONS = {
     "structure": ("format", "보고서의 제목과 문단 구성을 확인하지 못했습니다."),
     "title": ("format", "보고서 제목을 확인하지 못했습니다."),
-    "section": ("format", "보고서 항목의 제목이나 순서가 맞지 않습니다."),
+    "section": ("format", "보고서 항목의 제목이나 구성을 확인하지 못했습니다."),
     "missing_section": ("format", "필수 항목의 본문이 빠졌습니다."),
     "paragraph": ("format", "본문 문단을 구분하지 못했습니다."),
     "number": ("number", "수치와 단위를 집계 근거에 연결하지 못했습니다."),
@@ -56,9 +56,13 @@ _HEADINGS = {
     "조사개요": 0, "보고개요": 0, "개요": 0,
     "제출현황": 1, "취합현황": 1, "접수현황": 1,
     "주요결과": 2, "주요성과": 2, "조사결과": 2,
-    "향후조치": 3, "후속조치": 3, "향후계획": 3,
+    "향후조치": 3, "후속조치": 3, "향후계획": 3, "남은조치": 3,
 }
 _BULLET = re.compile(r"^(?:[○◯◦●•]|[-*·ㅇo](?=\s))\s*")
+_PRESENTATION = re.compile(
+    r"(?:\((?:변동|변동 내역|증감|증감 내역|직전 확정본 대비|직전 확정본과 비교)\)\s*)?"
+    r"(?:직전 확정본 대비\s*)?(\{비교표\}|\{변동요약\})[.]?"
+)
 _NUMBER = re.compile(rf"([+-]?(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[0-9]+)(?:\.[0-9]+)?)\s*({analysis.UNITS})")
 _PARTICLE = (
     r"(?=(?:은|는|이|가|을|를|과|와|으로|로|에|의|에서|까지|이다|이며|으로서|만|입니다|이고|으로는|으로도|임|인)?(?![가-힣]))"
@@ -81,7 +85,9 @@ def _body(lines):
         key = re.sub(r"\s", "", heading.strip("():："))
         if key in _HEADINGS:
             yield "### " + SECTIONS[_HEADINGS[key]]
-        elif line.startswith(("#", "□")):
+        elif line.startswith("#"):
+            yield "### " + heading
+        elif line.startswith("□"):
             yield line
         else:
             yield "○ " + _BULLET.sub("", line)
@@ -100,7 +106,7 @@ def _totals(slots):
 def _bind(raw, slots, totals, section, paragraph):
     # Bind a literal survey period only to the confirmed title, never to a
     # delivery date or result. Keep every other numeric check in force.
-    if section == 0 and "기간" in slots:
+    if section in (0, 2) and "기간" in slots:
         period = r"\s*".join(map(re.escape, slots["기간"].split()))
         raw = re.sub(r"(?<![\d.\-+])" + period + r"(?!\d)", "{기간}", raw)
     if section == 0 and "대상" in slots:
@@ -174,7 +180,11 @@ def resolve(text, slots, section=None, paragraph=None):
     def render(match):
         value = slots[match[1]]
         particle = match[3] or ""
-        end = value.rstrip(")」』”’ ")
+        # A whole sentence followed by a particle needs quotation marks.
+        if (particle and match[1].startswith("Q") and value.rstrip(".").endswith("다")
+                and not match[2] and (not match.start() or text[match.start()-1] not in "「『“‘\"'")):
+            value = "“" + value + "”"
+        end = value.rstrip(".)」』”’ ")
         if particle and end and "가" <= end[-1] <= "힣":
             last = (ord(end[-1]) - ord("가")) % 28
             for consonant, vowel in (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("으로", "로")):
@@ -207,6 +217,7 @@ def resolve(text, slots, section=None, paragraph=None):
     text = re.sub(r"\{(Q\d+_\d+)\}\s+([가-힣]+)(?![가-힣])", repeated_word, text)
     text = re.sub(r"(?<=\})(?=\{)", " ", text)
     text = re.sub(r"(?<![가-힣])기관\s+(?=\{A[0-9]+\})", "", text)
+    text = re.sub(r"(\{G\d+\})\s+기관(?=[은는이가을를의도과와에으]|\s|$)", r"\1", text)
     text = re.sub(r"(?<![가-힣])(기준|현황)\s*\{\1\}", r"{\1}", text)
     text = re.sub(SLOT.pattern + rf"\s*(기준|[.,;]|{analysis.UNITS})" + _PARTICLE, strip_duplicate, text)
     return re.sub(SLOT.pattern + r"([」』”’]?)(?:(으로|로|은|는|이|가|을|를|과|와)(?![가-힣]))?", render, text)
@@ -216,6 +227,8 @@ def manuscript(text, slots, previous=None):
     """Resolve identifiers only in the finished manuscript, never in provider history."""
     lines = _lines(text)
     title = re.sub(r"^#{1,3}\s*", "", next(lines, ""))
+    if title.startswith("{기간}") and slots.get("기간"):
+        title = slots["기간"] + " " + title.removeprefix("{기간}").lstrip()
     title_words = title.removeprefix(slots.get("기간", "")).strip()
     if not title_words or re.search(r"[#{}@<>\d]|://", title_words):
         raise InvalidManuscript("title")
@@ -223,28 +236,50 @@ def manuscript(text, slots, previous=None):
     counts = [0] * len(SECTIONS)
     rows = []
     section = -1
+    caption = ""
+    paragraph = 0
+    presentation = None
     used = set()
     for line in revision.paragraphs(_body(lines), previous):
         if line.startswith("### "):
-            section += 1
-            if section >= len(SECTIONS) or line[4:].strip() != SECTIONS[section]:
+            if caption and not paragraph:
+                raise InvalidManuscript("missing_section", section)
+            caption = line[4:].strip()
+            # Task-specific headings use the same evidence rules as findings.
+            # No numbers, inline formatting or source references in captions.
+            if not re.fullmatch(r"[가-힣a-zA-Z][가-힣a-zA-Z ·ㆍ,()\-]*", caption):
                 raise InvalidManuscript("section")
+            section = SECTIONS.index(caption) if caption in SECTIONS else 2
+            paragraph = 0
             continue
         # The planning-report formatter can group several bullets under a
         # square caption. The HWPX host supplies its own section captions.
         if section >= 0 and re.fullmatch(r"□ [^{}@<>\d\[\]]+", line):
             continue
-        if section < 0 or not line.startswith("○ "):
+        if not line.startswith("○ "):
             raise InvalidManuscript("section")
-        counts[section] += 1
-        number = counts[section]
+        if section < 0:
+            # The formatter sometimes places the lead directly below the title.
+            section, caption = 2, SECTIONS[2]
         raw = line[2:].strip()
         link = revision.LINK.search(raw)
         if link:
             raw = (raw[:link.start()] + raw[link.end():]).strip()
             if revision.LINK.search(raw):
-                raise InvalidManuscript("paragraph", section, number)
+                raise InvalidManuscript("paragraph", section, paragraph + 1)
+        if section == 2 and (marker := _PRESENTATION.fullmatch(raw)):
+            presentation = marker[1]
+            paragraph += 1
+            continue
+        counts[section] += 1
+        paragraph += 1
+        number = counts[section]
         raw = _bind(raw, slots, totals, section, number)
+        # Remove only an exact duplicate caption, never an edited sentence
+        # or a parenthesis carrying scope, evidence or a separate judgement.
+        lead = re.fullmatch(r"\(([가-힣A-Za-z ·]+)\)\s+(.+)", raw)
+        if lead and (lead[1] == caption or lead[2].startswith(lead[1] + " ")):
+            raw = lead[2]
         _ownership(raw, section, number)
         refs = SLOT.findall(raw)
         used.update(refs)
@@ -252,15 +287,17 @@ def manuscript(text, slots, previous=None):
         key = KEYS[section]
         if number > 1:
             key = "examples" if section == 2 and number == 2 else f"{key}{number - 1}"
-        row: dict[str, Any] = dict(id=key, section=SECTIONS[section], auto=value, short=value, refs=refs, raw=raw)
+        row: dict[str, Any] = dict(id=key, section=caption, auto=value, short=value, refs=refs, raw=raw)
         if link:
             row.update(link=link[2], added=link[2] == "+", invalidated=bool(link[1]))
         rows.append(row)
-    if 0 in counts:
-        raise InvalidManuscript("missing_section", counts.index(0))
+    if not counts[2] or not paragraph:
+        raise InvalidManuscript("missing_section", section if caption and not paragraph else 2)
     if not {"기한", "기준", "현황"} <= used:
         raise InvalidManuscript("missing_status")
     if "M1" in slots and "M1" not in used:
         raise InvalidManuscript("missing_total")
+    if presentation:
+        rows[0]["presentation"] = presentation
     revision.link(rows, previous)
     return title, rows

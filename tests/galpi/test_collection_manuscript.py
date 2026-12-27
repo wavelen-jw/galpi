@@ -42,6 +42,11 @@ def test_exact_total_keeps_binding_for_future_corrections(literal):
     assert resolve(row["raw"], dict(SLOTS, M1="1,040명")) == "이수 인원은 1,040명으로 집계"
 
 
+def test_verbatim_decision_preserves_punctuation_and_particle():
+    assert resolve("『{Q1_1}』을", {"Q1_1": "확인한다."}) == "『확인한다.』를"
+    assert resolve("{Q1_1}를", {"Q1_1": "먼저 시험한다."}) == "“먼저 시험한다.”를"
+
+
 def test_unspaced_counter_and_different_scale():
     row = manuscript(TEXT.replace("{M1}", "총1035명임"), SLOTS)[1][2]
     assert row["refs"] == ["M1"]
@@ -107,6 +112,24 @@ def test_missing_evidence_still_blocks_publication(missing, code):
     assert error.value.code == code
 
 
+@pytest.mark.parametrize("marker", ["**(직전 확정본 대비)** **{변동요약}**", "(변동) {변동요약}.", "{비교표}"])
+def test_lead_and_issue_headings_need_no_empty_sections(marker):
+    text = f"""## 교육 현황
+○ 이수 인원은 {{M1}}
+○ [+] {marker}
+### 현장 운영 조건
+○ [examples] {{G1}} 기관은 실습 병행
+### 제출 현황
+○ {{기준}} {{현황}} {{기한}}"""
+    previous = {"lines": {"examples": {"section": "주요 결과"}}, "protected": ["examples"]}
+    _, rows = manuscript(text, dict(SLOTS, G1="2곳"), previous)
+    assert [r["section"] for r in rows] == ["주요 결과", "현장 운영 조건", "제출 현황"]
+    assert rows[0]["presentation"] == ("{비교표}" if "비교표" in marker else "{변동요약}")
+    assert rows[1]["link"] == "examples" and rows[1]["auto"] == "2곳은 실습 병행"
+    with pytest.raises(InvalidManuscript):
+        manuscript(text.replace(marker, marker + " 105명 증가"), SLOTS, previous)
+
+
 def test_only_bind_the_verified_calendar_and_status():
     slots = dict(SLOTS, 기간="2026년 4분기", 대상="51곳", 현황="전체 51곳 중 50곳 반영(98.0%)",
                  기한="2026. 12. 31.", 기준="2026. 12. 27. 12:00 기준")
@@ -114,6 +137,14 @@ def test_only_bind_the_verified_calendar_and_status():
     text = text.replace("{기준} {현황}, 기한 {기한}", "{기준} {현황}, 기한 {기한}".format(**slots))
     title, rows = manuscript(text, slots)
     assert title.startswith("2026년 4분기")
+    with_token = text.replace("2026년 4분기", "{기간}", 1)
+    assert manuscript(with_token, slots) == (title, rows)
+    with pytest.raises(InvalidManuscript):
+        manuscript(with_token, SLOTS)
+    lead = text.replace("이수 인원은", "2026년 4분기 이수 인원은")
+    assert manuscript(lead, slots)[1][2]["refs"] == ["기간", "M1"]
+    with pytest.raises(InvalidManuscript):
+        manuscript(text.replace("이수 인원은", "2026년 3분기 이수 인원은"), slots)
     assert rows[0]["refs"] == ["기간", "대상"]
     assert rows[1]["refs"] == ["기준", "현황", "기한"]
     for wrong in ("2026년 3분기", "2025년 4분기", "12026년 4분기"):
@@ -124,3 +155,12 @@ def test_only_bind_the_verified_calendar_and_status():
             manuscript(text.replace("51곳의", wrong), slots)
     with pytest.raises(InvalidManuscript):
         manuscript(text.replace("98.0%", "100.0%"), slots)
+
+
+def test_drop_only_exactly_repeated_subheads_before_typesetting():
+    revised = TEXT.replace("{기준}", "(제출 현황) {기준}").replace("이수 인원은", "(이수 인원) 이수 인원 합계는")
+    _, rows = manuscript(revised, SLOTS)
+    assert rows[1]["auto"].startswith("오늘 기준")
+    assert rows[2]["auto"] == "이수 인원 합계는 1,035명"
+    _, rows = manuscript(revised.replace("(이수 인원)", "(시범 운영)"), SLOTS)
+    assert rows[2]["auto"].startswith("(시범 운영)")

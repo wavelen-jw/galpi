@@ -189,7 +189,9 @@ def describe(store, db, job, user):
         instruction=run["instruction"],
         current=current,
         confirmed=confirmed,
-        lines=[{k: row[k] for k in ("id", "section", "text", "edited", "proposal")} for row in lines],
+        lines=[{k: row[k] for k in ("id", "section", "text", "edited", "proposal", "grid", "detail") if k in row}
+               for row in lines] + ([dict(id="overview", section="조사 개요", text="", edited=False, proposal=None)]
+                                    if lines and not any(r["id"] == "overview" for r in lines) else []),
         ai=bool(pin and run["destination"] == pin),
         aiModel=name,
         aiRequested=bool(run["destination"]),
@@ -238,6 +240,8 @@ def change(store, db, job, user, data):
                                 and data.aiBinding == binding(job, pin)), 409
             )
             destination = pin if data.ai else ""
+        if prior:
+            rows.setdefault("overview", dict(section="조사 개요", auto=""))
         for key, value in data.edits.items():
             require(key in rows and value.strip() and not re.search(r"[\x00-\x1f\u2028\u2029]", value), 422)
             row = rows[key]
@@ -270,10 +274,17 @@ def overlay(rows, edits):
     from .collection_revision import conflict as contradicts
 
     out = []
+    if "overview" in edits and not any(r["id"] == "overview" for r in rows):
+        rows = [*rows, dict(id="overview", section="조사 개요", auto="", short="")]
     for row in rows:
         edit = edits.get(row["id"])
         value = edit["text"] if edit else row["auto"]
-        conflict = edit and contradicts(edit, row)
+        # A locally supplied purpose is independent of the model's choice
+        # to include a background paragraph in any particular edition.
+        purpose = row["id"] == "overview" and edit and not row.get("invalidated") and (
+            not edit["base"] or (not row["auto"] and not re.search(r"\d", edit["text"]) and not edit.get("subjects"))
+        )
+        conflict = edit and not purpose and contradicts(edit, row)
         out.append(dict(row, text=value, edited=bool(edit), proposal=row["auto"] if conflict else None))
     # An edited observation may no longer have a source (e.g. the sole example was withdrawn).
     for key, edit in edits.items():
@@ -298,7 +309,10 @@ def manuscripts(title, rows):
     for level in range(3):
         selected = []
         body = ["## " + title]
-        for section in ("조사 개요", "제출 현황", "주요 결과", "향후 조치"):
+        sections = dict.fromkeys(r["section"] for r in rows)
+        # Keep the author's finding headings and lead with the answer.
+        trailing = ("조사 개요", "제출 현황", "향후 조치")
+        for section in [*(k for k in sections if k not in trailing), *trailing]:
             group = []
             for row in rows:
                 if row["section"] != section:
@@ -312,14 +326,37 @@ def manuscripts(title, rows):
                         and any(r["id"] in ("metrics", "analysis") for r in rows)
                     ):
                         continue
-                    if row["id"] != "metrics" or level == 2:
+                    if row["id"] not in ("metrics", "comparison", "correction") or level == 2:
                         text = row["short"]
-                group.append(dict(row, text=text, auto=text if not row["edited"] else row["auto"]))
+                item = dict(row, text=text, auto=text if not row["edited"] else row["auto"])
+                if row["edited"] or level:
+                    item.pop("grid", None)
+                    item.pop("detail", None)
+                group.append(item)
             if group:
                 body.append("□ **" + section + "**")
                 for row in group:
                     selected.append(row)
-                    body.append("○ " + row["text"])
+                    if grid := row.get("grid"):
+                        header, *values = grid
+                        body.append("\n".join(
+                            "| " + " | ".join(cells) + " |"
+                            for cells in (header, ["---"] * len(header), *values)
+                        ))
+                        if row["detail"]:
+                            body.append("○ " + row["detail"])
+                    else:
+                        body.append("○ " + row["text"])
+        # The first AI paragraph carries the consent-bound cache and reading
+        # provenance, even if a legacy manuscript placed its overview first.
+        if selected and rows[0].get("signature") and not selected[0].get("signature"):
+            for key in ("signature", "method", "aiFullText", "aiSources", "title", "snapshot", "presentation"):
+                if key in rows[0]:
+                    selected[0][key] = rows[0][key]
+                    for other in selected[1:]:
+                        other.pop(key, None)
+        if selected and "workload" in rows[0]:
+            selected[0]["workload"] = rows[0]["workload"]
         markdown = "\n\n".join(body)
         if markdown != last:
             yield markdown, selected
@@ -473,11 +510,11 @@ async def layouts(store, task, facts):
                 title = result_title(name, interim)
             elif interim:
                 title = result_title(title, interim)
-            for markdown, selected in manuscripts(title, overlay(briefing.integrate(task, draft), edits)):
+            for markdown, selected in manuscripts(title, overlay(briefing.integrate(task, draft, facts), edits)):
                 yield markdown, selected, guard
     else:
         title = result_title(analysis.clean(task["title"]), interim)
-        draft = briefing.integrate(task, analysis.draft(task, facts))
+        draft = briefing.integrate(task, analysis.draft(task, facts), facts)
         for markdown, selected in manuscripts(title, overlay(draft, edits)):
             yield markdown, selected, None
 

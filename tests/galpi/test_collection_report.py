@@ -128,7 +128,8 @@ def test_reviewed_editions_and_recontact_do_not_trigger_unnecessary_work(manager
     assert status()["waiting"] == 1
     second = refresh()
     assert "20명" in line(second, "metrics")["text"] and "10명" in line(second, "metrics")["text"]
-    assert "보완 필요 1곳" in line(second, "actions")["text"]
+    assert "보완 필요 1곳" in line(second, "tracking")["text"]
+    assert "보완 요청" in line(second, "correction")["text"]
     assert len(calls) == 2
     assert change("save", instruction="인원 우선").is_success
     assert refresh()["instruction"] == "인원 우선"
@@ -738,6 +739,39 @@ def test_value_first_comparison_checks_each_following_agency():
                   body.replace("{A1}", "{A2}"), body.replace("{A2}", "{A1}")):
         with pytest.raises(Unavailable):
             manuscript(wrong, slots)
+
+
+def test_result_leads_and_local_purpose_survives_a_changed_decision(manager, project, job):
+    provider = manager.web.models.allowed["luna"]
+    _, _, _, deliver = project
+    _, change, refresh = job
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    text = """## 실적
+### 교육 참여 현황
+○ 교육 실적 {M1}
+### 제출 현황
+○ {기준} {현황} 기한 {기한}"""
+    provider.replies.extend(["초안", text])
+    first = refresh()
+    assert first["lines"][0]["section"] == "교육 참여 현황"
+    assert first["lines"][-1]["id"] == "overview" and not first["lines"][-1]["text"]
+    purpose = "내부 검토용 사업 배경"
+    assert change("save", edits={"overview": purpose}).is_success
+    assert refresh()["status"] == "ready" and len(provider.inputs) == 2
+    assert change("confirm").is_success
+    deliver(form("교육 25명"), 2)
+    update = text.replace("○ 교육", "○ [!analysis] 교육").replace("참여 현황", "운영 현황")
+    provider.replies.extend([update, update])
+    result = refresh()
+    assert result["status"] == "ready" and len(provider.inputs) == 4
+    assert "25명" in result["lines"][0]["text"]
+    assert next(r for r in result["lines"] if r["id"] == "overview")["text"] == purpose
+    assert [r["id"] for r in result["lines"] if r["section"] == "향후 조치"] == ["followup"]
+    assert purpose not in dump_inputs(provider.inputs)
+    assert "합계가 그대로여도" in provider.inputs[-1][-1]["content"]
+    assert "초안에 있는 사실과 판단" in provider.inputs[-1][0]["content"]
+    assert "제출 자료(JSON)" not in provider.inputs[-1][0]["content"]
 
 
 def test_prior_draft_is_bound_to_approved_sources_and_only_automatic_text(manager, project, job):

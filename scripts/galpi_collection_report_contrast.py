@@ -321,11 +321,10 @@ async def run(temp, out, topic, baseline):
     async def verify(name):
         status, report = await wait_for_report()
         if report["status"] == "failed":
-            # An actual failed run only. Never retry an editorial judgement.
-            save(out / f"{name}-failure.json", dict(error=report["error"], calls=len(provider.calls)))
-            print(name, "retry after failure", report["error"], flush=True)
-            await change("retry")
-            status, report = await wait_for_report()
+            # Measure the service's own recovery. A manual retry here could
+            # conceal a broken automatic publication or a stopped generation.
+            save(out / f"{name}-failure.json", dict(error=report["error"], recovery=report["recovery"],
+                                                    calls=len(provider.calls)))
         print(name, status["applied"], report["status"], report["error"], flush=True)
         save(out / f"{name}-lines.json", report["lines"])
         n = len(topic.rows)
@@ -347,7 +346,7 @@ async def run(temp, out, topic, baseline):
         assert record["hash"] == digest(resp.body) == digest(path.read_bytes()) and record["ai_used"]
         reopen(temp, path)
         checks.append(dict(name=name, pages=1, sha256=record["hash"], version=record["version"],
-                           applied=n, xml_svg_equal=True))
+                           applied=n, xml_svg_equal=True, recovery=report["recovery"]))
         save(out / "checks.json", checks)
         return current
 
