@@ -492,7 +492,7 @@ def _hash(text):
     return base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode("ascii")
 
 
-CSP = ("default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+CSP = ("default-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
        f"style-src 'sha256-{_hash(_CSS)}'; script-src 'sha256-{_hash(_SCRIPT)}'")
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param

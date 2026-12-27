@@ -119,9 +119,45 @@ def _reference(files, file, kind, ref, remote):
     return "missing", posixpath.basename(path)
 
 
-def inspect_files(files: dict[str, bytes], *, remote=False) -> list[dict]:
+REVIEW_TEXT = (".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".csv", ".svg", ".map", ".md", ".webmanifest")
+# Advisory findings never contain matched values. Do not fetch remote dependencies.
+_CHECKS = (
+    ("인증정보", re.compile(r"""(?i)(?:api[_-]?key|access[_-]?token|password|비밀번호|secret)["']?\s*[:=]\s*["'][^"'\s]{4,}|bearer\s+[a-z0-9_.-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY""")),
+    ("개인 식별번호", re.compile(r"(?<!\d)\d{6}[- ]?[1-8]\d{6}(?!\d)")),
+    ("연락처", re.compile(r"(?<!\d)01[016789][- ]?\d{3,4}[- ]?\d{4}(?!\d)|[\w.+-]{1,64}@[\w.-]{1,120}\.[A-Za-z]{2,}")),
+)
+
+
+def signals(text):
+    for label, pattern in _CHECKS:
+        if match := pattern.search(text):
+            yield label, text.count("\n", 0, match.start()) + 1
+
+
+def _sharing_hints(files):
+    budget = _MAX_BYTES
+    hints = []
+    for path, body in sorted(files.items(), key=lambda it:it[0]!=_INDEX):
+        if not path.lower().endswith(REVIEW_TEXT):
+            continue
+        if budget <= 0:
+            break
+        raw = body[:min(131072, budget)]
+        budget -= len(raw)
+        for label, line in signals(raw.decode("utf-8", errors="replace")):
+            hints.append(dict(code="sensitive", file=path if not _REDACT.search(path) else "앱 파일",
+                              line=line, reason=label + " 포함 가능성",
+                              fix="실제 정보는 공유 전에 지우고 예시 값으로 교체하세요. 인증정보는 서버에서 관리하세요."))
+            if len(hints)>=_MAX_ISSUES:
+                return hints
+    return hints
+
+
+def inspect_files(files: dict[str, bytes], *, remote=False, sharing=False) -> list[dict]:
     """Never fetch, execute, or include URLs or source snippets in findings."""
-    findings: list[dict] = []
+    findings: list[dict] = _sharing_hints(files) if sharing else []
+    if len(findings) >= _MAX_ISSUES:
+        return findings
     seen = set()
     budget, remaining = _MAX_BYTES, _MAX_TOKENS
     source = [k for k in files if _mime(k) in _SCRIPT]

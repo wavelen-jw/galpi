@@ -17,11 +17,11 @@ export type MarketItem={
   latest?:string;workKey?:string;workUpdated?:number|null;revision:number;
   uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
   updatedEdition?:boolean;automatic?:boolean;
-  questions?:string[];requiresLogin?:boolean;serverAuth?:boolean;
+  questions?:string[];requiresLogin?:boolean;serverAuth?:boolean;blocked?:boolean;
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };
-type Catalog={toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;admin:boolean};
+type Catalog={toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;approvalAll:boolean;admin:boolean};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin">&{permissions?:string[]};
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
@@ -90,11 +90,12 @@ function Publish({catalog,item,submit,busy}:FormProps){
   const [assets,setAssets]=useState(()=>item.assetChoices?.filter(a=>a.selected).map(a=>a.id)??[]);
   const tags=[...new Set(keywords.split(",").map(t=>t.trim()).filter(Boolean))];
   const invalid=tags.length>8||tags.some(t=>Array.from(t).length>24);
+  const approval=scope==="all"?catalog.approvalAll:catalog.approval;
   const live=item.live??item;
   const narrow=scope==="org"&&(live.scope==="all"||live.org!==catalog.org);
   return <form className="tm-stack" onSubmit={e=>{
     e.preventDefault();
-    if(!busy&&checked&&scope&&field&&example.trim()&&!invalid)submit({action:"market.publish",scope,approval:catalog.approval,confirmedOrg:catalog.org,field,tags,...(item.kind==="skill"?{assets}:{}),example:example.trim(),confirm:true});
+    if(!busy&&checked&&scope&&field&&example.trim()&&!invalid)submit({action:"market.publish",scope,approval,confirmedOrg:catalog.org,field,tags,...(item.kind==="skill"?{assets}:{}),example:example.trim(),confirm:true});
   }}>
     <dl className="tm-facts">
       <div><dt>공개 판본</dt><dd><span><b>{item.name}</b> · {version(item)}</span></dd></div>
@@ -115,7 +116,8 @@ function Publish({catalog,item,submit,busy}:FormProps){
       item.kind==="skill"?
       "지침과 여기서 선택한 자료만 게시합니다. 직접 공유 설정은 그대로 유지됩니다. 개인 대화와 메모리는 제외됩니다. 복제된 사본은 회수할 수 없습니다.":
       "등록한 앱과 앱 내부의 자료가 공개됩니다. 파일에 인증정보나 개인 자료가 없는지 확인하세요. 이용자는 각자 본인 권한으로 실행합니다."}
-      {" "}원본은 도구 관리에서 수정할 수 있습니다.</p>
+      {" "}원본은 도구 관리에서 수정할 수 있습니다.
+      {(item.kind==="skill"||item.kind==="plugin")&&" 관리자가 검수를 위해 신청 판본의 공개 내용을 열람할 수 있습니다. 게시 중지 후에도 별도 직접 공유는 유지됩니다."}</p>
     <div className="tm-pair">
       <label className="tm-field">게시 범위
         <select aria-label="게시 범위" value={scope} required onChange={e=>{setScope(e.target.value as Scope);check(false);}}>
@@ -142,14 +144,14 @@ function Publish({catalog,item,submit,busy}:FormProps){
       공개 판본과 포함 자료, 게시 범위를 확인했습니다.</label>
     {item.published&&(item.kind==="plugin"||item.kind==="bundle")&&<>
       {narrow&&<p role="alert">신청 즉시 새 범위 밖의 마켓 접근 권한이 회수됩니다. 반려하거나 요청을 취소해도 공개 범위는 복원되지 않습니다.</p>}
-      {catalog.approval&&<p>{narrow?"새 범위 안에 남는 사용자는":"기존 마켓 사용자는"} 심사 대기 중이거나 반려된 경우에도 기존 승인본을 계속 이용합니다.</p>}
+      {approval&&<p>{narrow?"새 범위 안에 남는 사용자는":"기존 마켓 사용자는"} 심사 대기 중이거나 반려된 경우에도 기존 승인본을 계속 이용합니다.</p>}
       {item.kind==="plugin"?<p>기존 사용자는 업데이트를 선택할 때까지 설치한 판본으로 계속 작업할 수 있습니다.</p>:
         <p>새 판본이 게시되면 마켓의 묶음이 교체됩니다. 개별 설치와 인증은 유지됩니다.</p>}
     </>}
     {item.published&&item.kind!=="plugin"&&item.kind!=="bundle"&&<p>기존 게시를 교체합니다. 이전 게시로만 이용 권한을 받은 사용자는 접근이 중단될 수 있습니다.</p>}
-    {catalog.approval&&<p>관리자가 승인하면 마켓에 공개됩니다.</p>}
+    {approval&&<p>관리자가 승인하면 마켓에 공개됩니다.</p>}
     <div className="tm-actions"><button className="primary" disabled={busy||!checked||!scope||!field||!example.trim()||invalid}>
-      {catalog.approval?"게시 승인 요청":"게시하기"}</button></div>
+      {approval?"게시 승인 요청":"게시하기"}</button></div>
   </form>;
 }
 function Report({item,busy,submit}:Omit<FormProps,"catalog">){
@@ -209,7 +211,7 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember,s
     </dl>
     {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
       {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
-    {kind==="plugin"&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
+    {kind==="plugin"&&!item.blocked&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
     {kind==="skill"&&!item.builtin&&(item.updatedEdition?
       <p className="tm-help">원본이 바뀌어 자동 선택이 중지됐습니다. 스킬 관리에서 지침과 자료를 확인한 뒤 새 판본으로 다시 추가하세요.</p>:
       !mine(item)?<p>추가하면 관련 질문에서 이 판본을 자동으로 사용할 수 있습니다.</p>:

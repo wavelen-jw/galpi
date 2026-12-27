@@ -518,7 +518,7 @@ class Registry:
             with self.store.db() as db:
                 db.execute("BEGIN" if action == "market.list" else "BEGIN IMMEDIATE")
                 self._admin(db, name, uid)
-                return tool_market.admin(self, db, uid, data)
+                return tool_market.admin(self, db, uid, data, name)
         if action == "discover":
             with self.store.db() as db:
                 self._admin(db, name, uid)

@@ -7,7 +7,7 @@ from galpi.writing import personal
 from tests.galpi.test_accounts import SECOND, browsers, register, site
 from tests.galpi.test_connector_admin import FIRST, operator
 from tests.galpi.test_connector_use import setup
-from tests.galpi.test_personal_skills import SKILL, act, member, pin
+from tests.galpi.test_personal_skills import global_skill_sharing, SKILL, act, member, pin
 
 
 def items(c):
@@ -54,7 +54,7 @@ def test_public_metadata_requires_visibility_and_only_contains_reference(operato
     assert act(b, "get", key=copied["key"]).json() == copied
 
 
-def test_per_member_switch_survives_owner_edits_and_forces_shared_review(browsers, site):
+def test_per_member_switch_survives_owner_edits_and_forces_shared_review(browsers, site, global_skill_sharing):
     a, b = browsers(), browsers()
     register(a)
     register(b, SECOND)

@@ -17,9 +17,9 @@ export type PersonalSummary = MarketFields & {
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
 export type PersonalCatalog = {
-  items:PersonalSummary[]; teams:{id:string;title:string}[]; canShare:boolean;
+  items:PersonalSummary[]; teams:{id:string;title:string}[]; canShare:boolean; canShareAll?:boolean;
 };
-export type Skill = PersonalSummary & Fields & {attachments:Attachment[]; emails:string[]; team:string};
+export type Skill = PersonalSummary & Fields & {attachments:Attachment[]; emails:string[]; team:string; sharingPaused?:boolean};
 const version = ({key,sha256}:PersonalSummary)=>({key,sha256});
 
 export function skillChoice(item:PersonalSummary):WritingChoice {
@@ -162,11 +162,17 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
       load(next);notify("저장했습니다.");
     });
   }
-  const sharing=skill && skill.audience!=="private";
+  const allowAll=library.canShareAll && !skill?.sharingPaused;
+  const paused=skill?.owned && skill.audience==="all" && !allowAll;
+  const sharing=skill && skill.audience!=="private" && !paused;
+  const sharedFiles=skill?.attachments.filter(a=>a.share)??[];
+  const team=library.teams.find(t=>t.id===skill?.team);
+  const target=skill?.audience==="people"?`특정인 ${recipients.length}명`:
+    skill?.audience==="workspace"?(team?`${team.title} 구성원`:"업무공간 미선택"):"갈피 전체 회원";
   const unavailable=skill?.attachments.some(a=>a.available===false);
   const blocked=skill && blockedFiles(files,skill.attachments);
-  const ready=skill && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
-    && (skill.audience!=="workspace" || library.teams.some(t=>t.id===skill.team));
+  const ready=skill && !paused && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
+    && (skill.audience!=="workspace" || !!team);
   return <Modal title={edit?"스킬 수정":skill?.owned?"내 스킬":"공유 스킬"}
       variant="writing-panel" close={()=>leave(close)}>
     <div className="panel-body" key={String(edit)}>
@@ -179,9 +185,13 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
           <label>공유 범위
             <select value={skill.audience} onChange={e=>update({audience:e.target.value as Audience,
               attachments:skill.attachments.map(a=>({...a,share:false}))})}>
-              {Object.entries(audiences).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+              {paused && <option value="all" disabled>전체 공유 중지됨</option>}
+              {Object.entries(audiences).filter(([k])=>k!=="all" || allowAll).map(([k,v])=>
+                <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
+          {paused && <p className="writing-need" role="alert">전체 직접 공유가 중지되었습니다. 다른 범위를 선택하면 저장할 수 있습니다.</p>}
+          <small>직접 공유 범위만 바꾸면 기존 마켓 게시는 유지됩니다. 지침이나 자료를 바꾸면 업무도구에서 다시 게시하세요.</small>
           {skill.audience==="people" && <label>공유할 이메일
             <textarea aria-label="공유할 이메일" value={emails} onChange={e=>{addresses(e.target.value);touched(true);issue("");}}
               placeholder="갈피에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>
@@ -193,18 +203,23 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
               {library.teams.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}
             </select>
           </label>}
-          {sharing && <p className="writing-need">{skill.audience==="all"?"전체 회원에게 ":""}이름·사용 시점·지침, 업무 분류, 자료원 참조와 공유 표시한 자료를 전달합니다.
-            개인 대화와 메모리는 제외됩니다. 받은 사람이 복제한 사본은 회수할 수 없습니다.</p>}
         </>}
         <SkillMaterials files={files} attachments={skill.attachments} sharing={sharing}
           run={run} update={attachments=>update({attachments})}/>
+        {sharing && <div className="writing-need" aria-live="polite" style={{overflowWrap:"anywhere"}}>
+          <b>직접 공유 · {target}</b>
+          이름·사용 시점·지침·업무 분류{skill.connection?"·자료원 참조":""}를 전달합니다.<br/>
+          {sharedFiles.length?`함께 공유할 자료 ${sharedFiles.length}개 · ${sharedFiles.map(a=>a.name).join(", ")}`:"함께 공유할 자료 없음"}<br/>
+          개인 대화와 메모리는 제외됩니다. 수신자가 복제한 사본은 회수할 수 없습니다.
+        </div>}
       </fieldset> : <div className="skill-details">
         <h3>{skill.title}</h3><p>{skill.description}</p>
         <div className="market-meta">
-          <span>{skill.viaMarket?"업무도구 마켓":audiences[skill.audience]}</span>
+          <span>{skill.viaMarket?"업무도구 마켓":paused?"전체 공유 중지됨":audiences[skill.audience]}</span>
           {skill.outputType && <span>{skill.outputType}</span>}
           {skill.tags?.map(t=><span key={t}>#{t}</span>)}
         </div>
+        {paused && <p className="writing-need">관리자 설정으로 전체 직접 공유가 중지되었습니다. 수정에서 공유 범위를 변경할 수 있습니다. 기존 마켓 게시는 별도로 유지됩니다.</p>}
         {skill.updatedEdition && <p className="writing-need">추가한 스킬이 변경되어 자동 선택을 중지했습니다. 새 내용을 검토한 뒤 다시 추가하세요.</p>}
         {skill.connection && <section className="market-source">
           <h4>자료원 · {skill.connection.required?"필수":"선택"}</h4>

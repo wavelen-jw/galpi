@@ -98,7 +98,8 @@ class Run:
     size: int
     expires: float
     upstream: Session | None = None
-    preview: tuple[str, int] | None = None
+    preview: tuple[str, int, int] | None = None
+    review: tuple[str, int, int] | None = None
     target: plugin_saved_work.Target | None = None
     started: Event = field(default_factory=Event)
 
@@ -187,7 +188,11 @@ class PluginHost:
         self._runs: dict[str, Run] = {}
         self._lock = Lock()
 
-    def _issue(self, session, uid, item, files, upstream, preview, work):
+    def review_preview(self, name, uid, key, version: int, revision: int, files):
+        """An operator may inspect the submitted static package without installing it."""
+        return self._issue(name, uid, None, files, None, None, None, review=(key, version, revision))
+
+    def _issue(self, session, uid, item, files, upstream, preview, work, *, review=None):
         now = monotonic()
         key = secrets.token_urlsafe(32)
         size = sum(map(len, files.values()))
@@ -201,13 +206,19 @@ class PluginHost:
             if len(self._runs) >= 512 or sum(r.size for r in self._runs.values()) + size > MAX_CACHE:
                 raise HTTPException(503, "실행 중인 앱이 많습니다. 잠시 후 다시 시도하세요.")
             self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream, preview,
-                                  target=work[0] if work else None)
+                                  review=review, target=work[0] if work else None)
         ticket: dict = {"src": PREFIX + key + "/index.html", "run": key}
         if work:
             ticket.update(work[1])
         if upstream:
             ticket["service"] = _describe(upstream.service)
         return ticket
+
+    def release_review(self, name, uid, key):
+        with self._lock:
+            run = self._runs.get(key) if isinstance(key, str) else None
+            if run and run.review and run.uid == uid and run.session == name:
+                del self._runs[key]
 
     def _forget(self, key):
         with self._lock:
@@ -226,6 +237,14 @@ class PluginHost:
 
     def _authorize(self, db, run):
         _identity(db, run.session, run.uid)
+        if run.review:
+            from .connectors import Problem
+            from .market_review import check_preview
+            try:
+                self.site.connectors._admin(db, run.session, run.uid)
+                check_preview(db, *run.review)
+            except Problem as exc:
+                raise HTTPException(403, "심사 권한과 판본을 다시 확인하세요.") from exc
         if run.preview:
             edition = store.preview(db, run.uid, self.orgs, *run.preview)
             if edition["address"] and not run.upstream:
@@ -304,12 +323,15 @@ class PluginHost:
                         if valid:
                             del self._runs[key]
                         return True
-                if not valid or not run or not run.item or run.expires <= monotonic():
+                if (not valid or not run or not (run.item or run.preview or run.review)
+                        or run.expires <= monotonic()):
                     return False
                 try:
                     self._authorize(db, run)
                 except HTTPException as exc:
-                    if exc.status_code in (403, 409):
+                    if isinstance(exc, store.Blocked) and data.get("explain") is True:
+                        return dict(blocked=True)
+                    if exc.status_code in (403, 404, 409, 410):
                         return False
                     raise
                 return True
@@ -355,7 +377,7 @@ class PluginHost:
                 # A published package can be tried before installation. Keep
                 # run.item empty to withhold bridge, draft, storage and POST.
                 edition = store.preview(db, uid, self.orgs, data.get("id"), data.get("version"), content=True)
-                preview = (edition["id"], edition["version"])
+                preview = (edition["id"], edition["version"], edition["block_revision"])
                 kind, content = edition["kind"], edition["content"]
             elif action in ("preview", "create", "publish"):
                 kind = data.get("kind")
@@ -419,7 +441,7 @@ class PluginHost:
             if directory:
                 _Directory(self, db).require(uid, url, app)
         # Inspect only the already isolated preview package, never a normal launch.
-        issues = plugin_compat.inspect_files(files, remote=kind == "url") if not item else None
+        issues = plugin_compat.inspect_files(files, remote=kind == "url", sharing=kind != "url") if not item else None
         ticket = self._issue(name, uid, item, files, upstream, preview, work)
         if issues is not None:
             ticket["issues"] = issues

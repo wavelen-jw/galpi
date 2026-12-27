@@ -17,6 +17,13 @@ from tests.galpi.test_writing import compose, doc
 SKILL = dict(title="행사 준비", description="개막식 일정 작성", prompt="이벤트를 오전과 오후로 구분합니다.")
 
 
+@pytest.fixture
+def global_skill_sharing(site):
+    """Only tests of an explicitly authorized whole-member share opt in."""
+    with site.web.db() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES('market.allow_global_sharing','1')")
+
+
 def pin(item):
     return {k: item[k] for k in ("key", "sha256")}
 
@@ -93,7 +100,7 @@ def test_role_boundaries_and_excerpt_budget(api):
         assert "가" * 4000 in guide and limits(dump(guide)) <= item["reserve"] <= personal.GUIDE_LIMIT
 
 
-def test_direct_grant_published_passages_only_and_private_copy(browsers, site):
+def test_direct_grant_published_passages_only_and_private_copy(browsers, site, global_skill_sharing):
     a, b, stranger = browsers(), browsers(), browsers()
     for who, email in zip((a, b, stranger), (EMAIL, SECOND, "stranger@example.org")):
         register(who, email)
@@ -185,7 +192,7 @@ def test_workspace_membership_at_use(browsers, site):
     assert act(c, "get", key=skill["key"]).is_success
 
 
-def test_blocked_file_and_previous_private_cannot_be_published(browsers, site):
+def test_blocked_file_and_previous_private_cannot_be_published(browsers, site, global_skill_sharing):
     a = browsers()
     register(a)
     source = upload(a, "input.txt", "internal")

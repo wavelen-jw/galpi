@@ -209,7 +209,8 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   useEffect(()=>{load();},[]);
   async function save(){
     await checkpoint();
-    const skill=await saveSkill(auth,fields,linked,original,original?.emails,revision.current);
+    const existing=original?.sharingPaused?{...original,audience:"private" as const}:original;
+    const skill=await saveSkill(auth,fields,linked,existing,original?.emails,revision.current);
     published.current=true;
     saved(skill);
   }
@@ -295,9 +296,10 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     </div>
     <footer className="studio-actions">
       <div className="studio-line">
-        <small>{audiences[original?.audience??"private"]} · 참고 파일 {linked.length}개
+        <small>{original?.sharingPaused?"전체 공유 중지됨":audiences[original?.audience??"private"]} · 참고 파일 {linked.length}개
           {market.connection && (market.connection.required?" · 자료원 필수":" · 자료원 선택")}
           {!original?" · 저장 후 수정에서 공유 대상을 선택하세요.":
+            original.sharingPaused?" · 저장하면 기존 직접 공유를 해제합니다.":
             original.audience!=="private"?" · 저장하면 공유 대상에게 변경 내용이 보입니다.":""}</small>
         {error?<span role="alert">{error}</span>:notice?<span role="status">{notice}</span>:null}
       </div>
@@ -308,7 +310,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
             || market.tags?.length || market.outputType) && <button className="secondary" disabled={locked} onClick={reset}>{original?"편집 초기화":"새 초안"}</button>}
           <button className="secondary" disabled={locked} onClick={()=>void perform("loading",checkpoint)}>임시저장</button>
           <button className="primary" disabled={locked || blocked || !validFields(fields)} onClick={()=>void perform("saving",save)}>
-            {original?"변경 사항 저장":"내 스킬로 저장"}</button>
+            {original?.sharingPaused?"나만 사용으로 저장":original?"변경 사항 저장":"내 스킬로 저장"}</button>
         </div>
       </div>
     </footer>

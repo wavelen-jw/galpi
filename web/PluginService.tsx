@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef,useState,type RefObject} from "react";
+import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from "react";
 import {createPortal} from "react-dom";
 import {Icon,Modal,useAction} from "./ui";
 import "./pluginService.css";
@@ -28,6 +28,37 @@ export async function pluginRequest<T>(account:string, data:RequestData,signal?:
   if(!response.ok||body===undefined)
     throw new PluginError(response.status,body?.error||"플러그인을 사용할 수 없습니다. 로그인과 공유 상태를 확인하세요.");
   return body;
+}
+
+export const blockedNotice="관리자가 이 판본의 실행을 긴급 차단했습니다. 계정에 저장한 작업은 내 저장 데이터에서 확인할 수 있습니다.";
+
+// The server validates every request. Also close a static frame that makes
+// no requests of its own after the edition or access grant changes.
+export function usePluginWatch(account:string,run:string|undefined,expired:(run:string,blocked:boolean)=>void,epoch=0) {
+  const close=useAction(expired);
+  useEffect(()=>{
+    if(!run)return;
+    let cancelled=false,checking=false;
+    async function check(){
+      if(cancelled||checking||!run||document.hidden)return;
+      checking=true;
+      try {
+        const valid=await pluginRequest<boolean|{blocked:true}>(account,{action:"check",run,explain:true});
+        if(valid!==true&&!cancelled)close(run,!!valid&&valid.blocked);
+      } catch { /* Retry transient failures. All capabilities are checked server-side. */ }
+      finally { checking=false; }
+    }
+    void check();
+    const timer=window.setInterval(check,20000);
+    document.addEventListener("visibilitychange",check);
+    window.addEventListener("focus",check);
+    return ()=>{
+      cancelled=true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",check);
+      window.removeEventListener("focus",check);
+    };
+  },[account,run,epoch,close]);
 }
 
 function authenticated(data:RequestData,service:Service,credentials:Record<string,string>) {

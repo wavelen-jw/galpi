@@ -90,3 +90,21 @@ CREATE TABLE IF NOT EXISTS galpi_market_reports (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS galpi_market_open_report
     ON galpi_market_reports(kind,source,version,reporter) WHERE resolved IS NULL;
+
+-- Independent of publication, installations and personal storage. A release
+-- stays invalidated across an unblock, even on a different web worker.
+CREATE TABLE IF NOT EXISTS galpi_market_blocks (
+    plugin text NOT NULL, version bigint NOT NULL CHECK(version>0),
+    active boolean NOT NULL, revision bigint NOT NULL CHECK(revision>0),
+    reason text NOT NULL CHECK(length(reason) BETWEEN 1 AND 500),
+    PRIMARY KEY(plugin,version)
+);
+
+-- Append only for the web role. Never store questions, files or recipient lists.
+CREATE TABLE IF NOT EXISTS galpi_market_events (
+    id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    created bigint NOT NULL, actor text NOT NULL, action text NOT NULL,
+    kind text NOT NULL, source text NOT NULL, version text NOT NULL, revision bigint NOT NULL,
+    name text NOT NULL, scope text NOT NULL, reason text NOT NULL CHECK(length(reason)<=500)
+);
+CREATE INDEX IF NOT EXISTS galpi_market_recent_events ON galpi_market_events(created DESC,id);

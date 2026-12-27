@@ -125,6 +125,8 @@ def _people(db, owner, data):
     account = _account(owner)
     if data.audience != "private" and not account:
         raise HTTPException(403, "editor_skill_access")
+    if data.audience == "all" and not tool_market_store.allow_global_sharing(db):
+        raise HTTPException(403, "editor_skill_global_paused")
     if data.audience == "workspace" and data.team not in {t["id"] for t in _teams(db, account)}:
         raise HTTPException(422, "editor_skill_recipient")
     if data.audience != "people":
@@ -176,7 +178,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         visible AS (
         SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,p.updated,u.display_name,
         m.value AS market, disabled.name IS NULL AS automatic, x.pin AS added,
-        g.assets AS granted, (p.audience='all' OR
+        g.assets AS granted, ((p.audience='all' AND :global_share=1) OR
           (p.audience='people' AND EXISTS (
             SELECT 1 FROM galpi_skill_people WHERE skill=p.id AND account=:account)) OR
           (p.audience='workspace' AND EXISTS (
@@ -197,7 +199,8 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         AND NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=v.id AND f.available=0
             AND ((v.direct AND f.published=1) OR f.id=ANY(v.granted)))
         ORDER BY v.updated DESC,v.id""", dict(owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
-                              discover=int(discovery), market=_MARKET, manual=_MANUAL))
+                              discover=int(discovery), market=_MARKET, manual=_MANUAL,
+                              global_share=int(tool_market_store.allow_global_sharing(db))))
     for r in rows:
         summary = _summary(r, False)
         if not auto and not r["direct"]:
@@ -271,6 +274,8 @@ def _detail(db, item):
             asset["original"] = a["source"]
         assets.append(asset)
     item = {k:v for k,v in item.items() if not k.startswith("_")}
+    if item["owned"] and item["audience"] == "all":
+        item["sharingPaused"] = not tool_market_store.allow_global_sharing(db)
     return dict(item, prompt=content["prompt"], team=content["team"] if item["owned"] else "",
                 emails=emails, attachments=assets)
 
@@ -336,11 +341,17 @@ def guide_cost(prompt, attached):
     return cost
 
 
+def _log_global_share(db, owner, item, *, revoke=False):
+    tool_market_store.log_event(db, _account(owner), "전체 직접 공유 해제" if revoke else "전체 직접 공유",
+                                "skill", item["key"], item["sha256"], item["title"], scope="전체 회원")
+
+
 def _save(db, owner, data, *, copy_from=None):
     if bool(data.key) != bool(data.sha256) or "\\u0000" in data.model_dump_json():
         raise HTTPException(422, "editor_writing_selection")
     old = []
     same_content = False
+    prior = None
     key = data.key or uid("personal-")
     if data.key:
         prior = _read(db, owner, key, data.sha256)
@@ -385,7 +396,13 @@ def _save(db, owner, data, *, copy_from=None):
     if same_content and tool_market_store.ready(db):
         db.execute("""UPDATE galpi_market SET version=?,revision=revision+1
             WHERE kind='skill' AND source=? AND version=? AND owner=?""", (pin, key, data.sha256, _account(owner)))
-    return _detail(db, _read(db, owner, key))
+    result = _detail(db, _read(db, owner, key))
+    if prior and prior["audience"] == "all":
+        if data.audience != "all":
+            _log_global_share(db, owner, prior, revoke=True)
+    elif data.audience == "all":
+        _log_global_share(db, owner, result)
+    return result
 
 
 def _copy_assets(db, key, original):
@@ -410,7 +427,10 @@ def _action(db, owner, name, d):
     if name == "personal-list":
         Payload.model_validate(d)
         account = _account(owner)
-        return dict(items=list(_visible(db, owner)), teams=_teams(db, account), canShare=bool(account))
+        result = dict(items=list(_visible(db, owner)), teams=_teams(db, account), canShare=bool(account))
+        if account:
+            result["canShareAll"] = tool_market_store.allow_global_sharing(db)
+        return result
     if name == "personal-save":
         return _save(db, owner, Save.model_validate(d))
     if name == "personal-get":
@@ -436,6 +456,8 @@ def _action(db, owner, name, d):
         if request.added:
             db.execute("INSERT INTO galpi_skill_additions VALUES(?,?,?)", (owner, request.key, request.sha256))
     elif name == "personal-delete" and item["owned"]:
+        if item["audience"] == "all":
+            _log_global_share(db, owner, item, revoke=True)
         for asset in _assets(db, item):
             _remove_asset(db, asset)
         db.execute("DELETE FROM settings WHERE name=? OR name LIKE ?",

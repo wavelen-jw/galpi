@@ -9,7 +9,7 @@ from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_application import action, result
 from tests.galpi.test_onedit import api, isolated, post
-from tests.galpi.test_personal_skills import act, pin, upload
+from tests.galpi.test_personal_skills import global_skill_sharing, act, pin, upload
 from tests.galpi.test_website import site, _thread
 from tests.galpi.test_writing import compose, doc
 from tests.galpi.test_writing_lookup import last
@@ -61,7 +61,7 @@ def test_shortlist_and_live_selection(api):
         assert response.status_code == status
 
 
-def test_account_model_change_and_revision_read_fresh_guidance(browsers, site):
+def test_account_model_change_and_revision_read_fresh_guidance(browsers, site, global_skill_sharing):
     author, reader = browsers(), browsers()
     register(author)
     register(reader, SECOND)
@@ -94,7 +94,7 @@ def test_account_model_change_and_revision_read_fresh_guidance(browsers, site):
     assert "unreviewed" not in dump(solar.inputs)
 
 
-def test_revocation_while_model_chooses_prevents_delivery(browsers, site):
+def test_revocation_while_model_chooses_prevents_delivery(browsers, site, global_skill_sharing):
     author, reader = browsers(), browsers()
     register(author)
     register(reader, SECOND)
@@ -149,7 +149,7 @@ def test_end_of_pasted_text_and_compound_spacing(api):
 
 
 @pytest.mark.parametrize("explicit,repeat", [(False, False), (True, False), (False, True)])
-def test_original_passage_survives_edit_and_is_rechecked(browsers, site, explicit, repeat):
+def test_original_passage_survives_edit_and_is_rechecked(browsers, site, explicit, repeat, global_skill_sharing):
     author, reader = browsers(), browsers()
     register(author)
     register(reader, SECOND)

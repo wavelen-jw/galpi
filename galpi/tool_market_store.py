@@ -1,5 +1,6 @@
 """Market joins are optional on existing member schemas until the SQL upgrade."""
 import os
+from time import time_ns
 
 from .backend.store import now
 
@@ -49,7 +50,7 @@ def delivered_skills(db, owner, receipts):
         record_use(db, owner.removeprefix("@account-"), "skill", key)
 
 
-def enrich(db, payload, uid=None):
+def enrich(db, payload: dict, uid=None) -> dict:
     # At most five points per person, regardless of the number of button
     # presses. A return on a later day carries more weight than same-day reuse.
     ranks = {(r["kind"], r["source"]): r for r in db.execute("""
@@ -70,9 +71,30 @@ def enrich(db, payload, uid=None):
             item.update(users=r["users"], uses=r["uses"], popularity=r["popularity"])
         if not uid:
             item["repeaters"] = r["repeaters"] if r else 0
-    payload["approval"] = approval(db)
+    payload["approval"], payload["approvalAll"] = approvals(db)
     return payload
 
 
-def approval(db):
-    return bool(db.execute("SELECT 1 FROM settings WHERE name='market.approval' AND value='1'").fetchone())
+def approvals(db) -> tuple[bool, bool]:
+    # An explicitly configured legacy setting covered both audiences.
+    flags = {r[0]: r[1] for r in db.execute("""SELECT name,value FROM settings
+        WHERE name IN ('market.approval','market.approval_all')""")}
+    org = flags.get("market.approval", "1") != "0"
+    return org, flags["market.approval_all"] != "0" if "market.approval_all" in flags else org
+
+
+def allow_global_sharing(db):
+    return bool(db.execute(
+        "SELECT 1 FROM settings WHERE name='market.allow_global_sharing' AND value='1'").fetchone())
+
+
+def blocked(db, key, version):
+    return bool(db.execute("SELECT 1 FROM galpi_market_blocks WHERE plugin=? AND version=? AND active IS TRUE",
+                           (key, version)).fetchone())
+
+
+def log_event(db, uid, action, kind, key, version, name, scope="", reason="", *, revision=0):
+    return db.execute("""INSERT INTO galpi_market_events
+        (created,actor,action,kind,source,version,revision,name,scope,reason)
+        VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+        (time_ns() // 1000, uid, action, kind, key, str(version), revision, name, scope, reason)).fetchone()[0]

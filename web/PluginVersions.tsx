@@ -34,7 +34,7 @@ export type VersionChange = {target:number;permissions:string[];confirm:boolean}
 export function PluginVersions({item,keep,change}:{
   item:PluginItem;keep:()=>void;change:(action:"switch"|"restore",data:VersionChange)=>void;
 }) {
-  const [selection,select]=useState(item.versions.find(v=>v.version!==item.version)?.version);
+  const [selection,select]=useState(item.versions.find(v=>v.version!==item.version&&!v.blocked)?.version??item.version);
   const [approved,approve]=useState(false);
   const [restoring,restore]=useState(false);
   const target=item.versions.find(v=>v.version===selection);
@@ -44,11 +44,11 @@ export function PluginVersions({item,keep,change}:{
     target:target.version,permissions:target.permissions,confirm:extra&&approved,
   });
   const edition=(v:Version)=>"v"+v.version+
-    (v.version===item.version?" · 사용 중":"")+(v.version===item.latest?" · 최신":"")+" · "+
+    (v.version===item.version?" · 설치됨":"")+(v.version===item.latest?" · 최신":"")+(v.blocked?" · 긴급 차단":"")+" · "+
     new Date(v.created*1000).toLocaleDateString("ko-KR")+" · "+v.name;
   return <section className="pl-stack">
     <h3>{item.name}</h3>
-    <p>현재 v{item.version}을 사용 중입니다. 버전을 변경해도 동료의 선택은 유지됩니다.</p>
+    <p>현재 v{item.version}이 설치되어 있습니다. 버전을 변경해도 동료의 선택은 유지됩니다.</p>
     <label className="pl-field">버전 선택
       <select aria-label="버전 선택" value={target.version} onChange={e=>{
         select(Number(e.target.value));approve(false);restore(false);
@@ -64,6 +64,10 @@ export function PluginVersions({item,keep,change}:{
       <p className="pl-full-description">{target.notes||"등록된 변경 내용이 없습니다."}</p>
       {target.kind==="url"&&<small>내부 서비스는 실행할 때 해당 주소의 현재 내용을 불러옵니다.</small>}
     </div>
+    {target.blocked?<div className="pl-danger" role="status">
+      <p>긴급 차단된 판본은 실행하거나 복원할 수 없습니다.</p>
+      <button className="secondary" onClick={keep}>상세로 돌아가기</button>
+    </div>:<>
     <PermissionDiff before={item.permissions} after={target.permissions} checked={approved} change={approve}/>
     {target.version!==item.version&&<small>새 버전에서 호환되는 계정 작업과 같은 탭의 임시 작업을 복원할 수 있습니다. 저장본은 판본별로 유지됩니다.
       {(item.kind==="url"||target.kind==="url")&&" 내부 서비스 주소·설정·로그인 계정이 바뀌면 이전 작업에 접근할 수 없습니다. 변경 전 현재 앱에서 저장본을 내려받으세요."}</small>}
@@ -75,8 +79,9 @@ export function PluginVersions({item,keep,change}:{
       </div>
     </div>:<div className="pl-actions">
       {item.owned&&target.version!==item.latest&&<button className="pl-link" onClick={()=>restore(true)}>이전 버전 복원</button>}
-      <button className="secondary" onClick={keep}>현재 버전 유지</button>
+      <button className="secondary" onClick={keep}>{item.blocked?"상세로 돌아가기":"현재 버전 유지"}</button>
       {target.version!==item.version&&<button className="primary" disabled={extra&&!approved} onClick={()=>use("switch")}>이 버전 사용</button>}
     </div>}
+    </>}
   </section>;
 }

@@ -14,7 +14,7 @@ from galpi.writing.lookup import shortlist
 from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_application import action, result
-from tests.galpi.test_personal_skills import act, pin, upload
+from tests.galpi.test_personal_skills import global_skill_sharing, act, pin, upload
 from tests.galpi.test_skill_selection import capture
 from tests.galpi.test_website import site, _thread
 
@@ -60,7 +60,7 @@ def test_reuse_question_and_versioned_metadata(monkeypatch):
 
 
 @pytest.mark.parametrize("copy", [False, True])
-def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy):
+def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy, global_skill_sharing):
     a, b = browsers(), browsers()
     register(a)
     register(b, SECOND)

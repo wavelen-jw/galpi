@@ -113,6 +113,9 @@ def setup(site, invite, stack, case, dense):
         return c
 
     author, user = register("author"), register("reader")
+    # This temporary evaluation site exercises sharing across synthetic accounts.
+    with site.db() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES('market.allow_global_sharing','1')")
     keys = {}
     skills = ALL_SKILLS if dense or case in SYNONYMS else SKILLS
     for name, (title, description, prompt, docs) in skills.items():

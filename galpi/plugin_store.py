@@ -22,6 +22,11 @@ VALUE_LIMIT = 64 * 1024
 STORAGE_LIMIT = 512 * 1024
 
 
+class Blocked(HTTPException):
+    def __init__(self):
+        super().__init__(403, "관리자가 이 판본의 실행을 긴급 차단했습니다. 내 저장 데이터에서 저장본을 확인하세요.")
+
+
 def permissions(value):
     if (not isinstance(value, list) or len(value) > len(PERMISSIONS)
             or any(not isinstance(v, str) or v not in PERMISSIONS for v in value)
@@ -89,14 +94,20 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
     # publication and any separate direct share are checked in the same snapshot.
     scope = "NULL::bigint"
     market = ""
-    if tool_market_store.ready(db):
+    has_market, has_blocks = db.execute("""SELECT to_regclass('galpi_market') IS NOT NULL,
+        to_regclass('galpi_market_blocks') IS NOT NULL""").fetchone()
+    if has_market:
         scope = "published.version"
         market = """LEFT JOIN galpi_market m ON m.source=p.id AND m.kind='plugin'
                 AND m.owner=p.owner AND m.status='public'
                 AND (m.scope='all' OR (m.scope='org' AND m.org=:org))
             LEFT JOIN galpi_plugin_versions published ON published.plugin=p.id
                 AND published.version::text=m.version"""
-    sql = """WITH audience AS (
+    # Keep the check and the version selection in one snapshot. A blocked
+    # installation still owns its saved work and may switch to a safe edition.
+    holds = ("SELECT plugin,version,active,revision FROM galpi_market_blocks" if has_blocks else
+             "SELECT NULL::text AS plugin,0::bigint AS version,false AS active,0 AS revision WHERE false")
+    sql = """WITH holds AS NOT MATERIALIZED (""" + holds + """), audience AS (
         SELECT p.*,a.display_name,coalesce(:uid=ANY(p.recipients) OR :org=ANY(p.organizations),false) AS shared,
             """ + scope + """ AS publication
         FROM galpi_plugins p JOIN galpi_accounts a ON a.workspace=p.owner
@@ -114,6 +125,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
         FROM audience WHERE owner=:uid OR shared OR publication IS NOT NULL)
         SELECT p.id,p.owner,p.recipients,p.organizations,p.offered AS latest,p.display_name,p.shared,p.publication,
         v.version,v.name,v.description,v.kind,v.permissions,v.address,
+        coalesce(b.active,false) AS blocked,coalesce(b.revision,0) AS block_revision,
         replace(i.grant_key,'market.','') AS grant_key,i.data_key,i.work_key,
         (i.version=v.version AND i.permissions=v.permissions) AS installed"""
     if history:
@@ -121,8 +133,10 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
         # A market grantee sees just the pinned and currently offered versions.
         sql += """,(SELECT json_agg(json_build_object(
             'version',r.version,'name',r.name,'description',r.description,'kind',r.kind,
-            'address',r.address,'permissions',r.permissions,'notes',r.notes,'created',r.created)
+            'address',r.address,'permissions',r.permissions,'notes',r.notes,'created',r.created,
+            'blocked',coalesce(hb.active,false))
             ORDER BY r.version DESC) FROM galpi_plugin_versions r
+            LEFT JOIN holds hb ON hb.plugin=r.plugin AND hb.version=r.version
             WHERE r.plugin=p.id AND (p.owner=:uid OR r.version IN (p.offered,p.publication,i.version)
                 OR (p.shared AND EXISTS(SELECT 1 FROM galpi_plugin_history h WHERE h.plugin=p.id
                 AND h.account=:uid AND h.version=r.version)))) AS versions"""
@@ -133,11 +147,16 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
             AND (p.owner=:uid OR p.shared OR i.version=p.publication OR i.grant_key LIKE 'market.%')
         JOIN galpi_plugin_versions v ON v.plugin=p.id"""
     if edition is None:
-        sql += " AND v.version=coalesce(i.version,p.offered)"
+        # Keep the installed version pinned. A new recipient with both routes
+        # may still review a safe publication when the direct release is held.
+        sql += """ AND v.version=coalesce(i.version,CASE WHEN p.owner<>:uid AND p.publication IS NOT NULL
+            AND EXISTS (SELECT 1 FROM holds x WHERE x.plugin=p.id AND x.version=p.offered AND x.active IS TRUE)
+            THEN p.publication ELSE p.offered END)"""
     else:
         params["edition"] = edition
         sql += """ AND v.version=:edition AND (p.owner=:uid OR v.version IN (p.offered,p.publication,i.version))"""
-    return db.execute(sql+" ORDER BY v.name,p.id", params)
+    return db.execute(sql+""" LEFT JOIN holds b ON b.plugin=v.plugin AND b.version=v.version
+        ORDER BY v.name,p.id""", params)
 
 
 def revoke_market(db, key, orgs):
@@ -172,7 +191,7 @@ def revoke_market(db, key, orgs):
         AND NOT (account=ANY(?::text[]))""", (key, sorted(direct)))
 
 
-def preview(db, uid, orgs, key, version, *, content=False):
+def preview(db, uid, orgs, key, version, revision=None, *, content=False):
     """Look up an immutable offered edition, without issuing any app capability."""
     _ready(db)
     if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key) or type(version) is not int:
@@ -180,6 +199,10 @@ def preview(db, uid, orgs, key, version, *, content=False):
     row = _visible(db, uid, orgs, key, edition=version, history=False, content=content).fetchone()
     if not row:
         raise HTTPException(403, _UNAVAILABLE)
+    if row["blocked"]:
+        raise Blocked()
+    if revision is not None and row["block_revision"] != revision:
+        raise HTTPException(403, _CHANGED)
     return row
 
 
@@ -187,6 +210,7 @@ def _item(uid, row) -> dict:
     own = row["owner"] == uid
     item = dict(id=row["id"], name=row["name"], description=row["description"], kind=row["kind"],
                 version=row["version"], latest=row["latest"], permissions=row["permissions"], owned=own,
+                blocked=row["blocked"],
                 direct=bool(row["shared"] and not own), installed=bool(row["installed"]),
                 author=row["display_name"] or "사용자")
     if row["publication"] is not None:
@@ -253,6 +277,8 @@ def _installed(db, uid, orgs, key, version, *, content=False, history=False):
     row = _current(db, uid, orgs, key, version, content=content, history=history)
     if not row["installed"]:
         raise HTTPException(403, "권한을 확인하고 내 플러그인에 추가하세요.")
+    if row["blocked"]:
+        raise Blocked()
     return row
 
 
@@ -364,6 +390,8 @@ def _select(db, uid, orgs, row, data, allow_url):
     release = next((r for r in row["versions"] if r["version"] == target), None)
     if not release or (allow_url and not allow_url(uid, release["address"])):
         raise HTTPException(403, _UNAVAILABLE)
+    if release["blocked"]:
+        raise Blocked()
     requested = permissions(data.get("permissions"))
     if requested != release["permissions"]:
         raise HTTPException(409, _CHANGED)
@@ -423,6 +451,9 @@ def change(db, uid, orgs, data, *, allow_url=None):
         groups = _targets(data.get("orgs"))
         if not set(groups) <= set(orgs.values()):
             raise HTTPException(400, "공유할 조직을 다시 확인하세요.")
+        if (any(v["blocked"] and v["version"] == row["latest"] for v in row["versions"])
+                and (set(users) - set(row["recipients"]) or set(groups) - set(row["organizations"]))):
+            raise HTTPException(403, "최신 판본이 긴급 차단되어 직접 공유 대상을 늘릴 수 없습니다.")
         db.execute("UPDATE galpi_plugins SET recipients=?,organizations=? WHERE id=?", (users,groups,key))
         revoke_market(db, key, orgs)
     elif action == "delete":
@@ -478,7 +509,7 @@ def _datasets(db, uid, orgs, allow_url, plugin=None):
     # Access to one's own values does not depend on the original author's
     # account or sharing policy. Those checks still apply to reconnecting.
     active = {row["id"]: row for row in _visible(db, uid, orgs, plugin, history=False)
-              if row["installed"] and "storage" in row["permissions"]
+              if row["installed"] and not row["blocked"] and "storage" in row["permissions"]
               and (not allow_url or allow_url(uid, row["address"]))}
     rows = db.execute("""SELECT plugin,data_key,(array_agg(app_name ORDER BY updated DESC,name))[1],
         max(updated),count(*),sum(octet_length(name)+octet_length(payload)),

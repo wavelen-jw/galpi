@@ -12,13 +12,13 @@ from galpi.skills import BUILTINS
 from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_application import action, result
-from tests.galpi.test_personal_skills import act, pin, upload
+from tests.galpi.test_personal_skills import global_skill_sharing, act, pin, upload
 from tests.galpi.test_website import site, _thread
 from tests.galpi.test_writing_budget import trace
 
 
 @pytest.mark.parametrize("lookup", [False, True])
-def test_solar_revision_after_model_switch(browsers, site, lookup):
+def test_solar_revision_after_model_switch(browsers, site, lookup, global_skill_sharing):
     author, reader = browsers(), browsers()
     register(author)
     register(reader, SECOND)

@@ -404,6 +404,8 @@ bash scripts/isolated_postgres.sh .venv/bin/python -m pytest tests/galpi
 
 ### 업무도구 마켓
 
+기존 설치도 위 회원 스키마 갱신 단계에서 `scripts/galpi_market_upgrade.sql`을 적용하세요. `galpi_market_blocks`와 `galpi_market_events`의 별도 실행 역할 권한은 SQL 상단을 확인하세요. 서비스 재개 전에 **운영 현황 → 업무도구 마켓**에서 [기관·전체 게시 승인과 스킬 전체 직접 공유 설정](TOOL-MARKET.md#게시-심사와-신고)을 확인하세요. 기존 전체 회원 직접 공유는 허용하기 전까지 중단됩니다.
+
 스킬·플러그인·커넥터는 개별 도구로 이용합니다. **업무도구 묶음은 기본으로 꺼져 있습니다.** [마켓 DB 준비 사항](TOOL-MARKET.md#데이터베이스-적용)을 확인한 뒤 회원 웹 서비스에 `GALPI_TOOL_BUNDLES=1`을 설정하면 활성화됩니다. 설정을 지우면 다시 꺼집니다. 변경 후 회원 웹 서비스를 재시작하고 화면을 새로고침하세요. [묶음 사용 안내](TOOL-MARKET.md#업무도구-묶음)
 
 ### 폐쇄망 API·MCP 커넥터
