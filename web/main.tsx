@@ -1,6 +1,7 @@
 import type {NoteTask} from "./WorkspaceNote";
 import {traceId,measureOps,enableOps} from "./operations";
 import { cellText } from "./citationDisplay";
+import {collectionDrafts} from "./collectionDraft";
 import { composerDrafts } from "./composerDraft";
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
@@ -254,6 +255,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState(false);
+  const collectionDraft=useMemo(()=>({file:collectionDrafts(demo?.workspace),mail:collectionDrafts()}),[demo?.workspace]);
   const [collections,showCollections]=useState(false);
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
@@ -1690,7 +1692,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       } finally {
         if(!archive)notifyLogout("galpi-logout-pending",true);
       }
-      setResetDraft(""); drafts.current.clear(); draftStore.clear();
+      setResetDraft(""); drafts.current.clear(); draftStore.clear(); collectionDraft.file.save(); collectionDraft.mail.save();
       window.history.replaceState(null, "", "/");
       location.reload();
     });
@@ -2293,12 +2295,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         {trashBusy&&<p role="status">불러오는 중…</p>}
         {!trashBusy&&!trashRows.length&&!trashError&&<div className="files-empty"><Icon name="trash" size={32}/><strong>휴지통이 비어 있습니다.</strong></div>}
         {trashRows.slice().sort((a,b)=>b.deleted-a.deleted).map(row=><div className="trash-row" key={row.id}>
-          <div><b>{row.title}</b><small>{new Date(row.expires*1000).toLocaleString("ko-KR",{month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"})}까지 복구 가능</small></div>
+          <div><b>{row.title}</b><small>{new Date(row.expires*1000).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"})}까지 복구 가능</small></div>
           <button className="secondary" disabled={trashBusy} onClick={()=>void restoreChat(row)}>복구</button>
         </div>)}
       </div>
     </Modal>}
-    {collections && directory && <Collections key={demo.workspace} client={directory} close={()=>showCollections(false)}
+    {collections && directory && <Collections key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
       composer={{text:input,files:attachedForms}}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}

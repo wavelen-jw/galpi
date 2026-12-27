@@ -1,6 +1,7 @@
 """Synthetic manager, link and immutable submission boundary checks."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from galpi import guest_edit
+from galpi import collection, guest_edit
 from galpi.backend.store import digest
 from tests.galpi.test_accounts import register, SECOND, LUNA
 from tests.galpi.test_teams import API, browsers, site, panel_host
@@ -23,7 +24,7 @@ GUEST = "/work/guest/submission"
 
 
 def start(owner, key="job", names=(" 가람시 ", "", "누리군", "가람시", " 다온구 "), source=None):
-    fields = dict(requestId=key, title="상반기 / 하반기", deadline="2027-01-08", names=json.dumps(names))
+    fields = dict(requestId=key, title="상반기 / 하반기", deadline=(collection.today()+timedelta(days=7)).isoformat(), names=json.dumps(names))
     if source:
         fields["source"] = source
         return owner.post(JOBS, data=fields)
@@ -36,12 +37,28 @@ def invitation(row):
 
 @pytest.fixture
 def manager(browsers, monkeypatch):
+    # These fixtures include letters sent on 2026-12-21 with early January deadlines.
+    monkeypatch.setattr(collection, "today", lambda: date(2026, 12, 28))
     a = browsers()
     register(a)
     link = SimpleNamespace(panel={"origin": FRAME, "phase": 3}, store=a.web.work.state.store)
     monkeypatch.setattr(a.web, "team_link", link)
     monkeypatch.setattr(a.web.work.state, "team_link", link)
     return a
+
+
+def test_deadline_rejects_new_past_jobs_but_not_retries(manager, monkeypatch):
+    def submit(day):
+        return manager.post(JOBS, data=dict(requestId="same", title="자료", deadline=day, names='["가"]'),
+                            files={"file": ("교육.hwpx", FORM)})
+    past = submit("2026-12-01")
+    assert past.status_code == 422 and past.json()["detail"] == "collection_deadline"
+    assert manager.get(JOBS).json() == []
+    result = submit("2026-12-28")
+    assert result.is_success
+    monkeypatch.setattr(collection, "today", lambda: date(2026, 12, 29))
+    assert submit("2026-12-28").json()["id"] == result.json()["id"]
+    assert len(manager.get(JOBS).json()) == 1
 
 
 def test_retry_only_missing_target_and_explicit_reissue(manager, browsers, monkeypatch):

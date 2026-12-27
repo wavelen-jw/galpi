@@ -67,6 +67,10 @@ def test_builtin_market_copy_is_separate_from_instructions_and_pins(four):
         assert card["description"] and card["description"] != method["description"]
         assert card["example"] and card["example"] != method["inputs"]
         assert "document" not in card["description"] + card["example"]
+    assert {key: card["field"] for key, card in cards.items()} == {
+        "policy-report": "보고서·문서작성", "press-release": "보고서·문서작성",
+        "speaking-notes": "보고서·문서작성", "event-plan": "회의·일정", "weekly-compilation": "업무 자동화",
+    }
     report = cards["policy-report"]
     assert "추진일정" in report["description"]
     assert "민원 상담" in report["example"] and "작성해 줘" in report["example"]

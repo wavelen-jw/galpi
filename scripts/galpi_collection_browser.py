@@ -151,15 +151,20 @@ def verify_collection(browser, host, code, site, out, fixture):
             "  " + "\n".join(names) + "  \n\n" + names[0] + "  "
         )
         deadline = dialog.get_by_label("제출 기한", exact=True)
-        if workspace:
-            deadline.fill("2027-01-08")
-        else:
-            from datetime import datetime, timedelta, timezone
-            today = datetime.now(timezone(timedelta(hours=9))).date()
-            friday = today + timedelta(days=(4 - today.weekday()) % 7)
-            dialog.get_by_role("button", name=re.compile("^금요일 ")).click()
-            expect(deadline).to_have_value(friday.isoformat())
+        from datetime import date, datetime, timedelta, timezone
+        today = datetime.now(timezone(timedelta(hours=9))).date()
+        deadline.fill((today-timedelta(days=1)).isoformat())
+        expect(btn(dialog, "취합 시작")).to_be_disabled()
+        expect(dialog.locator("#due-hint")).to_contain_text("지난 날짜")
+        dialog.get_by_role("button", name=re.compile("^다음 영업일 ")).click()
+        assert date.fromisoformat(deadline.input_value()) > today
+        assert date.fromisoformat(deadline.input_value()).weekday() < 5
         chosen = deadline.input_value()
+        btn(dialog, "취합 목록").click()
+        btn(dialog, "새 한글 서식으로 요청하기").click()
+        expect(field).to_have_value(name)
+        expect(deadline).to_have_value(chosen)
+        expect(btn(dialog, "취합 시작")).to_be_enabled()
         expect(dialog).to_contain_text(f"{len(names)}곳 · 중복 1개 제외")
         expect(dialog.locator(".collection-duplicates")).to_contain_text(names[0])
         if not workspace:

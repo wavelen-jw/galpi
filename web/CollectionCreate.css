@@ -8,7 +8,11 @@
 .collection-draft {margin-top:12px;color:var(--sub);font-size:13px}
 .collection-draft p {padding:10px;margin:8px 0 0;max-height:20dvh;overflow:auto;background:var(--well);border-radius:10px;color:var(--body);white-space:pre-wrap;overflow-wrap:anywhere}
 .collection-setup .collection-fields {grid-template-columns:minmax(0,1fr) minmax(195px,36%);margin:14px 0}
-.collection-due {position:relative}
+.collection-setup .collection-tools {flex-wrap:wrap;gap:4px 10px}
+.collection-setup .collection-saving {display:block;margin:0 0 10px;color:var(--sub)}
+.collection-due {position:relative;min-width:0}
+.collection-due #due-hint {display:block;font-weight:500;line-height:1.5;margin:6px 0 0;word-break:keep-all}
+.collection-due [role=status] {color:var(--strong)}
 .collection-due .collection-more {position:absolute;top:-4px;right:0;color:var(--strong);font-size:13px;padding:4px}
 .collection-roster {padding:10px 14px;border-radius:10px;background:var(--well)}
 .collection-roster summary {font-weight:600}

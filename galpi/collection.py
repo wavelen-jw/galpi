@@ -1,7 +1,7 @@
 """Manager-owned HWPX collections. A target owns one independent shared series."""
 
 import asyncio
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 import re
@@ -22,6 +22,10 @@ from .backend.store import digest, dump, now, uid
 from .teams import require
 
 log = logging.getLogger(__name__)
+
+
+def today():
+    return datetime.now(timezone(timedelta(hours=9))).date()
 
 
 class Start(BaseModel):
@@ -137,6 +141,9 @@ def create(store, user, start, filename, data, spec=None):
         if prior:
             require(prior["fingerprint"] == fingerprint, 409)
             raise Existing(prior["id"])
+        # A retry of a committed job may cross midnight. Only new jobs require a current deadline.
+        if start.deadline < today():
+            raise HTTPException(422, "collection_deadline")
         db.execute(
             """INSERT INTO hwpx_collections(id,manager,title,deadline,template,request_id,fingerprint)
                VALUES(?,?,?,?,?,?,?)""",
@@ -272,6 +279,12 @@ def install(app, routes, user_auth):
             except (ValueError, RecursionError):
                 raise HTTPException(422) from None
             require("\0" not in fields.title, 422)
+            if fields.deadline < today():
+                with store.db() as db:
+                    prior = db.execute("SELECT 1 FROM hwpx_collections WHERE manager=? AND request_id=?",
+                                       (user, fields.requestId)).fetchone()
+                if not prior:
+                    raise HTTPException(422, "collection_deadline")
             file, source = form.get("file"), form.get("source")
             spec = sent_name = sent_data = None
             attachment = str(form.get("attachment",""))

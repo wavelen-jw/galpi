@@ -36,6 +36,9 @@ export function QuickStart({account,upload,open,join,collections,disabled,draft,
   </nav>;
 }
 
+const chatClock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"medium",timeStyle:"short"});
+export const chatTime=(seconds:number)=>chatClock.format(seconds*1000);
+
 export function SearchRow({row,open,disabled}:{row:Chat;open:()=>void;disabled:boolean}) {
   const m=row.match, body=m&&m.kind!=="title";
   const date=body?m.created:row.updated;
@@ -46,7 +49,7 @@ export function SearchRow({row,open,disabled}:{row:Chat;open:()=>void;disabled:b
       <b>{body||!m?row.title:snippet}</b>
       {body&&<div className="search-excerpt">{snippet}</div>}
       <small>{!m?"":body?m.kind==="question"?"내 질문 · ":"AI 답변 · ":"대화 제목 · "}
-        {!!date&&new Date(date*1000).toLocaleString("ko-KR",{dateStyle:"medium",timeStyle:"short"})}</small>
+        {!!date&&chatTime(date)}</small>
     </div>
   </button>;
 }

@@ -1,6 +1,8 @@
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {request} from "./Teams";
+import {dayOff,koreanToday,nextBusinessDay} from "./collectionDates";
+import type {Template,collectionDrafts} from "./collectionDraft";
 import type {Doc} from "./chatTypes";
 import {useLibraryPages} from "./libraryPages";
 import {workspaceTitle} from "./workspace";
@@ -32,32 +34,26 @@ function LibraryPicker({read,spaces,choose,close}:Pick<Props,"read"|"spaces"|"cl
   </Modal>;
 }
 
-// The deadline picker and "Friday" shortcut use the same Korean calendar date.
-function nextFriday(){
-  const today=new Date(Date.now()+9*60*60*1000);
-  today.setUTCDate(today.getUTCDate()+(5-today.getUTCDay()+7)%7);
-  return today.toISOString().slice(0,10);
-}
-
-export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer}:Props & {
-  mailbox:Mailbox;initialProvider?:Provider;
+export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer,draft,discard}:Props & {
+  mailbox:Mailbox;initialProvider?:Provider;discard:()=>void;draft:ReturnType<typeof collectionDrafts>;
   home:()=>void;done:(result:Board,openAi:boolean)=>void;busy:boolean;lock:(pending:boolean)=>void;
 }){
   const picker=useRef<HTMLInputElement>(null);
   const [selecting,select]=useState(false);
   const files=composer?.files??[];
   const defaultForm=files.length===1?"chat:"+files[0].id:"";
-  const [manual,pick]=useState<File|Doc>();
-  const [choice,chooseSource]=useState(initialProvider?"":defaultForm);
+  const [saved]=useState(()=>draft.current);
+  const [manual,pick]=useState<File|Template|undefined>(saved?.manual);
+  const [choice,chooseSource]=useState(saved?.choice??(initialProvider?"":defaultForm));
   const [provider,browse]=useState<Provider|null>();
-  const mailPicker=provider===undefined?initialProvider:provider;
-  const [mail,setMail]=useState<Sent>();
-  const [editedTitle,rename]=useState<string>();
-  const [editedDeadline,due]=useState<string>();
-  const [openAi,configure]=useState(false);
-  const [text,write]=useState("");
+  const mailPicker=provider===undefined&&!saved?initialProvider:provider;
+  const [mail,setMail]=useState<Sent|undefined>(saved?.mail);
+  const [editedTitle,rename]=useState(saved?.editedTitle);
+  const [editedDeadline,due]=useState(saved?.editedDeadline);
+  const [openAi,configure]=useState(saved?.openAi??false);
+  const [text,write]=useState(saved?.text??"");
   const [error,fail]=useState("");
-  const requestId=useRef("");
+  const requestId=useRef(saved?.requestId??"");
   // Resolve the exact selected edition against the active account. A missing
   // attachment must not silently fall back to another file or a newer edition.
   const selected=mail?.files.find(f=>"mail:"+f.id===choice&&!f.expired);
@@ -71,7 +67,21 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   // switching between a file and an email, including changing the attachment.
   const title=editedTitle??(mail?.title||(selected??source)?.name.replace(/\.hwpx$/i,"")||"");
   const deadline=editedDeadline??mail?.deadline??"";
-  const friday=nextFriday();
+  const reselect=choice==="manual"&&!manual?saved?.reselect:undefined;
+  const dirty=!!(manual||mail||reselect||editedTitle||editedDeadline||text||openAi||choice&&choice!==defaultForm);
+  useEffect(()=>{
+    draft.save(dirty?{choice,manual,mail,editedTitle,editedDeadline,text,openAi,reselect,requestId:requestId.current}:undefined);
+  },[draft,dirty,choice,manual,mail,editedTitle,editedDeadline,text,openAi,reselect]);
+  const [today,updateDay]=useState(()=>koreanToday());
+  useEffect(()=>{
+    const refresh=()=>updateDay(koreanToday());
+    const timer=setInterval(refresh,30000);
+    window.addEventListener("focus",refresh);
+    return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh);};
+  },[]);
+  const past=!!deadline&&deadline<today;
+  const holiday=dayOff(deadline);
+  const suggested=nextBusinessDay(!deadline||past?today:deadline);
   const recipients=mappings(mail?.recipients??[]);
   const lines=[...recipients.map(r=>r.name),...text.split(/\r?\n/).map(agency).filter(Boolean)];
   const unique=new Set<string>(),duplicates=new Set<string>();
@@ -82,7 +92,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const names=[...unique];
   const stale=staleSelection(mailbox,mail);
   const missing=[!source&&!selected&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
-  const ready=!stale&&!missing.length;
+  const ready=!stale&&!past&&!missing.length;
   function loadMail(item?:Sent){
     requestId.current="";browse(null);fail("");setMail(item);
     if(!editedTitle?.trim())rename(undefined);
@@ -109,10 +119,12 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   }
   async function submit(){
     if(!ready||busy)return;
+    if(deadline<koreanToday()){updateDay(koreanToday());return;}
     if(Array.from(title.trim()).length>200){fail("취합명을 200자 이내로 입력해 주세요.");return;}
     lock(true);fail("");
     const form=new FormData();
     form.set("requestId",requestId.current ||= crypto.randomUUID());
+    draft.save({choice,manual,mail,editedTitle,editedDeadline,text,openAi,requestId:requestId.current});
     form.set("title",title.trim());
     form.set("deadline",deadline);
     form.set("names",JSON.stringify(names));
@@ -138,9 +150,13 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
       <div className="panel-body">
         <div className="collection-tools">
           <Back home={home} disabled={busy}/>
+          {dirty&&<button type="button" className="collection-more" disabled={busy} onClick={discard}>작성 내용 지우기</button>}
           <MailStart mailbox={mailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
         </div>
         <fieldset disabled={busy} onChange={()=>{requestId.current="";}}>
+          {dirty&&<small className="collection-saving">{mail||initialProvider?"목록에 다녀와도 유지됩니다. 새로고침하면 메일 요청은 초기화됩니다.":manual instanceof File?"임시 저장됨 · 새로고침 후 기기 파일은 다시 선택하세요.":"이 탭에 임시 저장됨"}</small>}
+          {reselect&&<small role="status">기기에서 ‘{reselect}’ 파일을 다시 선택하세요.</small>}
+          {choice.startsWith("chat:")&&!source&&<small role="status">이전 대화의 첨부가 없습니다. 원본을 다시 선택하세요.</small>}
           {mail&&<div className="collection-request">
             <strong>{mail.title||"제목 없는 요청 메일"}</strong>
             <button className="collection-more" type="button" onClick={()=>loadMail()}>선택 해제</button>
@@ -166,10 +182,13 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
           <div className="collection-fields">
             <label>취합명<input required aria-label="취합명" value={title} onChange={e=>rename(e.target.value)} placeholder="파일명으로 제안합니다"/></label>
             <div className="collection-due">
-              <label>제출 기한<input type="date" required aria-label="제출 기한" value={deadline} onChange={e=>due(e.target.value)}/></label>
-              {(!mail?.deadline||!deadline)&&<button className="collection-more" type="button" onClick={()=>{requestId.current="";due(friday);}}>
-                금요일 {Number(friday.slice(5,7))}/{Number(friday.slice(8))}
+              <label>제출 기한<input type="date" required aria-label="제출 기한" min={today} max="9999-12-31" aria-invalid={past}
+                aria-describedby={past||holiday?"due-hint":undefined} value={deadline} onChange={e=>{due(e.target.value);fail("");}}/></label>
+              {suggested&&<button className="collection-more" type="button" onClick={()=>{requestId.current="";due(suggested);fail("");}}>
+                다음 영업일 {Number(suggested.slice(5,7))}/{Number(suggested.slice(8))}
               </button>}
+              {past?<small role="alert" id="due-hint">이미 지난 날짜입니다. 한국시간 기준 오늘부터 선택하세요.</small>:
+                holiday&&<small role="status" id="due-hint">{holiday}입니다. 제출 일정을 확인하세요.</small>}
             </div>
           </div>
           {mail?.recipients.length?<details className="collection-roster" key={mail.id}>
@@ -204,7 +223,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
       </div>
     </form>
     {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox}
-      choose={loadMail} close={()=>provider===undefined?home():browse(null)}/>}
+      choose={loadMail} close={()=>provider===undefined&&!saved?home():browse(null)}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
   </>;
 }

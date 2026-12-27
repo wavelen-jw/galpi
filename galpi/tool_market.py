@@ -15,22 +15,27 @@ STALE = "판본이나 게시 상태가 변경되었습니다. 다시 열어 확�
 # Public tool cards are independent of the reviewed model instructions and their pins.
 BUILTIN_USAGE = {
     "policy-report": (
-        "현황과 문제점을 바탕으로 개선방안과 추진일정을 담은 기획보고서를 작성하거나 기존 보고서를 보완합니다.",
+        "보고서·문서작성",
+        "추진배경, 현황과 문제점, 개선방안, 추진일정을 담은 기획보고서를 작성하거나 기존 보고서를 보완합니다.",
         "첨부한 민원 상담 실적을 바탕으로 부서장에게 보고할 개선안을 작성해 줘. 전화와 방문 상담 실적을 비교하고 다음 달 추진일정을 넣어 줘.",
     ),
     "weekly-compilation": (
+        "업무 자동화",
         "부서별 주간업무보고 한글 파일을 원하는 순서로 합칩니다. 첫 쪽에 요약을 추가할 수 있습니다.",
         "기획과와 운영과의 주간업무보고 파일을 차례로 올리고 첫 쪽 요약을 선택하세요.",
     ),
     "press-release": (
+        "보고서·문서작성",
         "정책 변화와 주민이 체감할 효과, 이용 방법을 보도자료로 정리합니다.",
         "첨부한 야간 민원실 운영계획으로 보도자료를 써 줘. 이용 시간과 신청 방법을 강조해 줘.",
     ),
     "speaking-notes": (
+        "보고서·문서작성",
         "발언자와 청중, 발언 시간에 맞춰 인사말과 축사, 현장 발언 요지를 작성합니다.",
         "주민 간담회에서 구청장이 전할 2분 분량의 인사말을 써 줘. 주민 제안에 대한 감사로 시작해 줘.",
     ),
     "event-plan": (
+        "회의·일정",
         "행사나 회의의 목적과 참석 대상에 맞춰 진행 순서와 역할 분담을 정리합니다.",
         "주민 30명이 참석하는 1시간 간담회 계획을 세워 줘. 질의응답에 20분을 배정하고 담당자 역할을 표로 정리해 줘.",
     ),
@@ -50,7 +55,8 @@ def _entry(kind, key, version, name, description, author, **values) -> dict:
                 conditions=[], materials=[], tags=[], example="", scope="all", status="private", revision=0,
                 created=0, uses=0, users=0, popularity=0, recommended=False, pinned=False)
     item.update(values)
-    item["field"] = _field(name, item["tags"])
+    if "field" not in item:
+        item["field"] = _field(name, item["tags"])
     return item
 
 
@@ -108,9 +114,11 @@ def _skill_material(a):
 def _skills(db, owner, uid, rows, allowed):
     for skill in writing.catalog():
         if skill.get("styleTitle") or skill.get("operation") == "compile-hwpx":
-            description, example = BUILTIN_USAGE.get(skill["key"], (f'{skill["title"]} 작성을 돕습니다.', skill["inputs"]))
+            field, description, example = BUILTIN_USAGE.get(skill["key"], (
+                "기타", f'{skill["title"]} 작성을 돕습니다.', "대화에서 작성할 내용과 형식을 알려 주세요.",
+            ))
             yield _entry("skill", skill["key"], skill["sha256"], skill["title"], description,
-                         "갈피", builtin=True, installed=True, conditions=["기본 제공 스킬"],
+                         "갈피", field=field, builtin=True, installed=True, conditions=["기본 제공 스킬"],
                          example=example, permissions=["사용자가 선택한 자료"])
     names = db.execute("SELECT display_name FROM galpi_accounts WHERE workspace=?", (uid,)).fetchone()
     visible = list(personal._visible(db, owner, discovery=True))

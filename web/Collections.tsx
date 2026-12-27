@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
+import type {collectionDrafts} from "./collectionDraft";
 import {Back,Create} from "./CollectionCreate";
 import type {Doc} from "./chatTypes";
 import type {Space} from "./workspace";
@@ -22,7 +23,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-export type Props={client:TeamClient;composer?:{text:string;files:Doc[]};close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[]};close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -41,6 +42,13 @@ export function Collections(props:Props){
   const mailbox=useMailbox(props.client);
   const [screen,open]=useState<{board:Board;entry:Entry}>();
   const [creating,create]=useState<Start>();
+  const [generation,reset]=useState(0);
+  const draft=creating==="hwpx"?props.drafts.file:props.drafts.mail;
+  function discard(){
+    if(!confirm("작성 중인 취합 요청을 지울까요? 원본 파일은 유지됩니다."))return;
+    draft.save();
+    reset(n=>n+1);
+  }
   const [error,fail]=useState("");
   const [loading,lock]=useState(false);
   const [retry,reload]=useState(0);
@@ -89,16 +97,16 @@ export function Collections(props:Props){
   }
   return <Modal title="자료 취합" variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
-      creating?<Create {...props} initialProvider={creating==="hwpx"?undefined:creating} mailbox={mailbox}
-        busy={loading} lock={lock} home={home} done={(board,ai)=>{props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
+      creating?<Create key={generation} discard={discard} draft={draft} {...props} initialProvider={creating==="hwpx"?undefined:creating} mailbox={mailbox}
+        busy={loading} lock={lock} home={home} done={(board,ai)=>{draft.save();props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       <div className="panel-body collection-jobs">
         <div className="collection-starts">
           {mailbox.enabled&&<button type="button" disabled={loading||mailbox.busy} aria-label="보낸 메일에서 회신 모으기" onClick={fromMail}>
-            <Icon name="mail" size={22}/><span>보낸 메일에서 회신 모으기<small>{works||mailbox.imap?"요청 메일을 고르면 서식과 대상, 회신까지 불러옵니다.":"네이버웍스에 연결해 요청 메일과 회신을 불러옵니다."}</small></span>
+            <Icon name="mail" size={22}/><span>보낸 메일에서 회신 모으기<small>{props.drafts.mail.current?"임시 저장한 요청 이어서 작성":works||mailbox.imap?"요청 메일을 고르면 서식과 대상, 회신까지 불러옵니다.":"네이버웍스에 연결해 요청 메일과 회신을 불러옵니다."}</small></span>
           </button>}
           <button type="button" aria-label={attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기"} aria-description="첨부, 기기 또는 업무공간의 HWPX 서식으로 시작" disabled={loading} onClick={()=>{resume(undefined);create("hwpx");}}>
             <Icon name="file" size={22}/><span>{attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기"}
-              <small>{attached.length===1?attached[0].name:attached.length?"첨부한 HWPX "+attached.length+"개 중 선택":"HWPX를 고르고 기관별 작성 링크를 직접 보냅니다."}</small>
+              <small>{props.drafts.file.current?"임시 저장한 요청 이어서 작성":attached.length===1?attached[0].name:attached.length?"첨부한 HWPX "+attached.length+"개 중 선택":"HWPX를 고르고 기관별 작성 링크를 직접 보냅니다."}</small>
             </span>
           </button>
         </div>

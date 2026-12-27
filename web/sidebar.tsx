@@ -1,3 +1,4 @@
+import {chatTime} from "./ChatDiscovery";
 import {AccountManager} from "./EmailLogin";
 import { Fragment, memo, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
@@ -459,7 +460,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button className="danger" onClick={()=>p.remove(row)}><Icon name="trash"/>대화 삭제</button>
       {row.head && !!row.updated && <div className="last-message">마지막 메시지
         <time dateTime={new Date(row.updated*1000).toISOString()}>
-          {new Date(row.updated*1000).toLocaleString("ko-KR",{dateStyle:"medium",timeStyle:"short"})}
+          {chatTime(row.updated)}
         </time>
       </div>}
     </>;
