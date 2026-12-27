@@ -868,6 +868,9 @@ class Run(engine.Run):
             self.receipts[-1]["documentOrigins"] = sorted(self.store.editor_origins)
         from .shared import inherit_turn
         inherit_turn(db, self)
+        if self.status == "completed" and self.receipts:
+            from .tool_market_store import delivered_skills
+            delivered_skills(db, self.owner, self.receipts)
         if records := getattr(self.store, "connector_records", None):
             from .connectors import persist
             persist(db, self, records)

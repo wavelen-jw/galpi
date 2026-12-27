@@ -283,9 +283,11 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   const options=(values:string[])=>[...new Set(values)].sort((a,b)=>a.localeCompare(b,"ko"));
   const tags=options(shelf.flatMap(m=>m.tags??[]));
   const outputs=options(shelf.map(m=>m.outputType??"").filter(Boolean));
-  const sharing=options(shelf.map(m=>m.audience));
+  const sharedBy=(m:PersonalSummary)=>m.viaMarket?"market":m.audience;
+  const labels={...audiences,market:"업무도구 마켓"};
+  const sharing=options(shelf.map(sharedBy));
   const visible=shelf.filter(m=>(!tag || m.tags?.includes(tag)) && (!output || m.outputType===output) &&
-    (!audience || m.audience===audience));
+    (!audience || sharedBy(m)===audience));
   const includeBuiltins=market==="전체" && !tag && !output && !audience;
   const groups=catalogMatches(includeBuiltins?methods:[],personal && {...personal,items:visible},query)
     .filter(g=>category==="전체"||category===g.label);
@@ -300,7 +302,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
     <span className="market-summary"><b>{matchText(m.title,query)}</b>{skill?.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
       <small>{matchText(summary[m.key]?.purpose??m.description,query)}</small>
       {skill && <span className="market-meta">
-        <span>{audiences[skill.audience]}</span>
+        <span>{labels[sharedBy(skill)]}</span>
         {skill.updatedEdition ? <span className="market-update">새 판본 검토</span> :
           (skill.owned || skill.added) && <span>{skill.automatic?"자동 선택":"직접 선택"}</span>}
         {skill.outputType && <span>{matchText(skill.outputType,query)}</span>}
@@ -354,7 +356,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
           </select>}
           {(sharing.length>1 || audience) && <select aria-label="공유 범위 필터" value={audience} onChange={e=>setAudience(e.target.value)}>
             <option value="">모든 공유 범위</option>
-            {Object.entries(audiences).filter(([key])=>sharing.includes(key)).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+            {Object.entries(labels).filter(([key])=>sharing.includes(key)).map(([k,v])=><option key={k} value={k}>{v}</option>)}
           </select>}
           {(tag || output || audience) && <button onClick={()=>{setTag("");setOutput("");setAudience("");}}>필터 해제</button>}
         </div>}

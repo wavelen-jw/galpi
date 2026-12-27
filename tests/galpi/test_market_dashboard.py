@@ -81,3 +81,68 @@ def test_market_connector_requires_review_and_only_sends_selected_metadata():
         assert not page.is_visible("#market-panel")
         page.click("#source-tab")
         assert page.is_visible("#market-open")
+
+
+def test_market_operator_reviews_pinned_version_and_report_separately():
+    skill = entry(kind="skill", name="보고서 초안", status="pending", materials=["보고 양식"], id="guide",
+                  scope="org", org="가상 기관", uses=6, users=3, repeaters=2, version="f"*64)
+    plugin = entry(kind="plugin", name="일정 도우미", status="pending", id="helper", version="1",
+                   permissions=["chat.read", "files.read"])
+    report = dict(id="case", kind="skill", source=skill["id"], name=skill["name"], reason="<img src=bad>",
+                  version="o"*64, created=1700000000, resolved=False)
+
+    removed = dict(report, id="removed", source="missing", name="삭제되었거나 변경된 판본", reason="이전 자료")
+
+    def update(state, body):
+        action = body["action"]
+        if action == "market.approval":
+            state["approval"] = body["approval"]
+        elif action == "market.approve":
+            skill.update(status="public", revision=1)
+        elif action == "market.recommend":
+            skill.update(recommended=body["recommended"], revision=2)
+        elif action == "market.reject":
+            plugin.update(status="rejected", revision=1)
+        elif action == "market.resolve":
+            report["resolved"] = True
+
+    with market_screen([skill, plugin], update, [report, removed]) as (page, requests):
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.click("#market-tab")
+        page.check("#market-approval")
+        page.wait_for_selector("#market-approval:checked")
+        page.wait_for_function("document.querySelector('#notice').textContent.includes('켰습니다')")
+        assert requests[-1] == dict(action="market.approval", approval=True)
+        assert "보고 양식" in page.text_content("#market-summary")
+        assert "이용자 3명 · 이용 6회 · 이틀 이상 이용한 사람 2명" in page.text_content("#market-summary")
+        assert not page.is_visible("#market-publish")
+        page.click("#market-approve")
+        page.wait_for_selector("#market-recommend")
+        assert requests[-1] == dict(action="market.approve", kind="skill", id="guide", version="f"*64, revision=0)
+        page.click("#market-recommend")
+        page.wait_for_selector('#market-recommend[aria-pressed="true"]')
+        assert requests[-1] == dict(action="market.recommend", kind="skill", id="guide", version="f"*64,
+                                    revision=1, recommended=True)
+        page.select_option("#market-filter", "pending")
+        assert "대화 읽기" in page.text_content("#market-summary")
+        page.click("#market-reject")
+        page.wait_for_selector("#market-reject", state="hidden")
+        assert requests[-1] == dict(action="market.reject", kind="plugin", id="helper", version="1", revision=0)
+        page.set_viewport_size(dict(width=390, height=844))
+        page.click("#market-reports-tab")
+        assert "판본이 다릅니다" in page.text_content("#market-report-note")
+        assert page.text_content("#market-report-reason") == "<img src=bad>"
+        assert not page.locator("#market-panel img").count()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("#market-review-current")
+        assert page.text_content("#market-title") == skill["name"]
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("#market-reports-tab")
+        page.click("#market-resolve")
+        page.wait_for_selector("#market-resolve", state="hidden")
+        assert requests[-1] == dict(action="market.resolve", report="case")
+        assert skill["status"] == "public"
+        page.select_option("#market-filter", "open")
+        assert page.text_content("#market-report-reason") == removed["reason"]
+        assert page.is_hidden("#market-review-current")
+        assert page.is_visible("#market-resolve")

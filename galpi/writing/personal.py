@@ -174,7 +174,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
                 WHERE audience IN ('all','people','workspace') AND :key='' AND :auto=0
             UNION SELECT source FROM grants WHERE :discover=1),
         visible AS (
-        SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,u.display_name,
+        SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,p.updated,u.display_name,
         m.value AS market, disabled.name IS NULL AS automatic, x.pin AS added,
         g.assets AS granted, (p.audience='all' OR
           (p.audience='people' AND EXISTS (
@@ -196,7 +196,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         FROM visible v WHERE (v.direct OR v.granted IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=v.id AND f.available=0
             AND ((v.direct AND f.published=1) OR f.id=ANY(v.granted)))
-        ORDER BY v.id""", dict(owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
+        ORDER BY v.updated DESC,v.id""", dict(owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
                               discover=int(discovery), market=_MARKET, manual=_MANUAL))
     for r in rows:
         summary = _summary(r, False)

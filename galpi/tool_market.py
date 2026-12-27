@@ -1,5 +1,7 @@
 """Permission-filtered cross-tool discovery. Never part of a model request."""
 from . import shared, writing, plugin_store, tool_market_store as store
+from secrets import token_hex
+from time import time_ns
 from .backend.store import now
 from .connectors import Problem, _all
 from .plugins import _Directory
@@ -37,10 +39,17 @@ def _decorate(item, row, org, *, admin=False):
     current = item["version"] == row["version"]
     if not current and not (admin or item["owned"] or item.get("marketVersion") == row["version"]):
         return item
-    item.update(status=row["status"] if current or item.get("marketVersion") == row["version"] else "outdated",
-                scope=row["scope"], revision=row["revision"], created=row["created"], field=row["field"],
+    status = row["status"]
+    if not current and item.get("marketVersion") != row["version"] and status in ("public", "pending"):
+        status = "outdated"
+    # Older listings used whole seconds. Break same-second ties on new submissions.
+    created = row["created"]
+    item.update(status=status,
+                scope=row["scope"], revision=row["revision"], created=created / 1000 if created >= 10**12 else created,
+                field=row["field"],
                 example=row["example"], tags=row["tags"], org=row["org"])
     item["published"] = item["status"] == "public"
+    item["recommended"] = item["published"] and row["recommended"]
     return item
 
 
@@ -82,7 +91,8 @@ def _skills(db, owner, uid, rows, allowed):
                          ((s.get("direct") and a["published"]) or a["id"] in s.get("_marketAssets", [])))]
         item = _entry("skill", key, s["sha256"], s["title"], s["description"],
                       (names[0] or "사용자") if own else s["author"], installed=own or s["added"], owned=own,
-                      direct=s.get("direct", False), available=s["available"], tags=s["tags"], materials=materials,
+                      direct=s.get("direct", False), available=s["available"],
+                      updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"], materials=materials,
                       example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.",
                       conditions=["대화에 적용하면 지침과 허용한 자료만 사용합니다."],
                       permissions=["작성 지침", *(["공유 자료의 관련 구간"] if materials else [])])
@@ -119,7 +129,7 @@ def _plugins(registry, db, uid):
 
 
 def _records(db):
-    if not store.ready(db):
+    if not store.ready(db) or not db.execute("SELECT to_regclass('galpi_market_pins') IS NOT NULL").fetchone()[0]:
         raise Problem("업무도구 마켓 DB 업그레이드가 필요합니다.", 503)
     return {(r["kind"], r["source"]): r for r in db.execute("SELECT * FROM galpi_market")}
 
@@ -141,10 +151,10 @@ def _catalog(registry, db, uid, model):
     for item in (*_skills(db, owner, uid, rows, allowed), *_plugins(registry, db, uid)):
         row = rows.get((item["kind"], item["id"]))
         items.append(_decorate(item, row, org))
-    return dict(items=items, fields=FIELDS, org=org, admin=registry.site.ops.admin(uid), approval=False)
+    return store.enrich(db, dict(items=items, fields=FIELDS, org=org, admin=registry.site.ops.admin(uid)), uid)
 
 
-def _target(payload, data):
+def _target(payload, data) -> dict:
     item = next((i for i in payload["items"] if i["id"] == data.get("id") and i["kind"] == data.get("kind")), None)
     if not item:
         raise Problem("이 도구에 접근할 수 없습니다.", 403)
@@ -166,7 +176,7 @@ def _publish(registry, db, uid, data, item, *, admin=False):
     org = (data.get("org") if admin else registry.organizations.get(uid)) if scope == "org" else ""
     field = data.get("field")
     example = data.get("example", "")
-    assets = _strings(data.get("assets", []), 16, 64)
+    assets = _strings(data.get("assets", []), personal.MAX_MATERIALS, 64)
     tags = _strings(data.get("tags", []), 8, 24)
     if (not item["available"] or scope not in ("all", "org") or field not in FIELDS
             or (scope == "org" and (not org or org not in registry.organizations.values()))
@@ -174,13 +184,19 @@ def _publish(registry, db, uid, data, item, *, admin=False):
             or not example.strip() or "\x00" in example or not set(assets) <= {x["id"] for x in item.get("assetChoices", [])}):
         raise Problem("공개할 판본, 포함 자료와 게시 범위를 확인하세요.")
     kind, key = item["kind"], item["id"]
+    approval = not admin and store.approval(db)
+    if not admin and data.get("approval", approval) is not approval:
+        raise Problem("게시 승인제 설정이 변경되었습니다. 다시 열어 확인하세요.", 409)
+    if not admin and scope == "org" and data.get("confirmedOrg", org) != org:
+        raise Problem("소속 기관이 변경되었습니다. 다시 열어 확인하세요.", 409)
+    status = "pending" if approval else "public"
     db.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,
         example,assets,created) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?)
         ON CONFLICT(kind,source) DO UPDATE SET version=excluded.version,owner=excluded.owner,
         revision=galpi_market.revision+1,status=excluded.status,scope=excluded.scope,org=excluded.org,
         field=excluded.field,tags=excluded.tags,example=excluded.example,assets=excluded.assets,
         created=excluded.created,recommended=false""",
-        (kind, key, uid, item["version"], "public", scope, org, field, tags, example.strip(), assets, now()))
+        (kind, key, uid, item["version"], status, scope, org, field, tags, example.strip(), assets, time_ns() // 1_000_000))
     if kind == "plugin":
         plugin_store.revoke_market(db, key, registry.organizations)
 
@@ -200,9 +216,24 @@ def user(registry, db, uid, model, data):
     if action == "market.list":
         return payload
     item = _target(payload, data)
-    if not item["owned"] or item["kind"] == "connector":
+    if action == "market.pin":
+        if type(data.get("pinned")) is not bool:
+            raise Problem("고정 여부를 확인하세요.")
+        values = (uid, item["kind"], item["id"])
+        if data["pinned"]:
+            db.execute("INSERT INTO galpi_market_pins VALUES(?,?,?) ON CONFLICT DO NOTHING", values)
+        else:
+            db.execute("DELETE FROM galpi_market_pins WHERE account=? AND kind=? AND source=?", values)
+    elif action == "market.report":
+        if item["owned"] or not item["published"]:
+            raise Problem("현재 게시된 도구만 신고할 수 있습니다.", 403)
+        reason, = _strings([data.get("reason")], 1, 500)
+        db.execute("""INSERT INTO galpi_market_reports(id,kind,source,version,reporter,reason,created)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""", (token_hex(16), item["kind"], item["id"],
+            item.get("marketVersion") or item["version"], uid, reason, now()))
+    elif not item["owned"] or item["kind"] == "connector":
         raise Problem("제작자만 게시할 수 있습니다.", 403)
-    if action == "market.publish":
+    elif action == "market.publish":
         _publish(registry, db, uid, data, item)
     elif action == "market.stop":
         _stop(registry, db, item)
@@ -211,11 +242,86 @@ def user(registry, db, uid, model, data):
     return _catalog(registry, db, uid, model)
 
 
+def _submitted(registry, db, rows):
+    # Join only submitted editions. If a private skill was revised, the new
+    # title, instructions and material names must not enter an operator view.
+    authors = {r[0]: r[1] or "사용자" for r in db.execute("""SELECT workspace,display_name FROM galpi_accounts
+        WHERE workspace IN (SELECT owner FROM galpi_market) AND first_login IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM settings WHERE name='work.suspended.'||workspace AND value='1')""")}
+    skills = {r[0]: r for r in db.execute("""SELECT p.id,p.title,p.description FROM galpi_market m
+        JOIN galpi_writing_skills p ON p.id=m.source AND p.pin=m.version AND p.owner='@account-'||m.owner
+        WHERE m.kind='skill'""")}
+    attachments: dict[str, list] = {}
+    for a in db.execute("""SELECT f.skill,f.name,f.role,f.available FROM galpi_market m
+            JOIN galpi_skill_files f ON f.skill=m.source AND f.id=ANY(m.assets)
+            JOIN galpi_writing_skills p ON p.id=f.skill AND p.pin=m.version AND p.owner='@account-'||m.owner
+            WHERE m.kind='skill' ORDER BY f.skill,f.position"""):
+        attachments.setdefault(a["skill"], []).append(a)
+    apps = {r[0]: r for r in db.execute("""SELECT v.plugin,v.name,v.description,v.kind,v.permissions,v.address
+        FROM galpi_market m JOIN galpi_plugins p ON p.id=m.source AND m.owner=p.owner
+        JOIN galpi_plugin_versions v ON v.plugin=p.id AND v.version::text=m.version WHERE m.kind='plugin'""")}
+    directory = _Directory(registry.site.plugins, db)
+    for (kind, key), row in rows.items():
+        if kind == "connector":
+            continue
+        author = row["owner"]
+        source = (skills if kind == "skill" else apps).get(key)
+        item = _entry(kind, key, row["version"], source["title" if kind == "skill" else "name"]
+                      if source else "판본 변경으로 게시 종료", source["description"] if source else "",
+                      authors.get(author, "사용 불가"), available=bool(source and author in authors))
+        _decorate(item, row, "", admin=True)
+        if not source:
+            if item["status"] in ("public", "pending"):
+                item.update(status="outdated", published=False, recommended=False)
+        elif kind == "skill":
+            files = attachments.get(key, [])
+            item["materials"] = [_skill_material(a) for a in files]
+            item["permissions"] = ["작성 지침"]
+            if len(files) != len(row["assets"]) or not all(f["available"] for f in files):
+                item["available"] = False
+        else:
+            item["permissions"] = source["permissions"]
+            item["materials"] = [source["kind"].upper() + " · " +
+                ("서비스별 인증·접근 권한 필요" if source["address"] else "패키지 전체")]
+            if not directory.allowed(author, source["address"]):
+                item["available"] = False
+        yield item
+
+
 def _dashboard(registry, db):
     rows = _records(db)
     items = [_decorate(_connector(registry, c), rows.get(("connector", c["id"])), "", admin=True)
              for c in _all(db) if not c.get("_retired")]
-    return dict(items=items, fields=FIELDS, orgs=registry.options(db)["orgs"], approval=False, reports=[])
+    items.extend(_submitted(registry, db, rows))
+    names = {(i["kind"], i["id"], i["version"]):i["name"] for i in items}
+    reports = [dict(r, name=names.get((r["kind"],r["source"],r["version"]), "삭제되었거나 변경된 판본"))
+               for r in db.execute("""SELECT id,kind,source,version,created,reason,resolved IS NOT NULL AS resolved
+                   FROM galpi_market_reports ORDER BY resolved NULLS FIRST, created DESC""")]
+    return store.enrich(db, dict(items=items, fields=FIELDS, orgs=registry.options(db)["orgs"], reports=reports))
+
+
+def _moderate(registry, db, uid, data, item):
+    action = data["action"]
+    kind, key = item["kind"], item["id"]
+    if action == "market.publish" and kind == "connector":
+        _publish(registry, db, uid, data, item, admin=True)
+    elif action == "market.stop":
+        _stop(registry, db, item)
+    elif action in ("market.approve", "market.reject"):
+        approve = action == "market.approve"
+        if kind == "connector" or item["status"] != "pending" or (approve and not item["available"]):
+            raise Problem(STALE, 409)
+        db.execute("""UPDATE galpi_market SET status=?,revision=revision+1,created=?
+                   WHERE kind=? AND source=?""", ("public" if approve else "rejected", time_ns() // 1_000_000, kind, key))
+        if kind == "plugin":
+            plugin_store.revoke_market(db, key, registry.organizations)
+    elif action == "market.recommend":
+        if not item["published"] or type(data.get("recommended")) is not bool:
+            raise Problem("게시 중인 도구와 추천 여부를 확인하세요.")
+        db.execute("UPDATE galpi_market SET recommended=(?=1),revision=revision+1 WHERE kind=? AND source=?",
+                   (data["recommended"], kind, key))
+    else:
+        raise Problem("지원하지 않는 요청입니다.")
 
 
 def admin(registry, db, uid, data):
@@ -223,11 +329,17 @@ def admin(registry, db, uid, data):
     action = data["action"]
     if action == "market.list":
         return payload
-    item = _target(payload, data)
-    if action == "market.publish" and item["kind"] == "connector":
-        _publish(registry, db, uid, data, item, admin=True)
-    elif action == "market.stop":
-        _stop(registry, db, item)
+    if action == "market.approval":
+        if type(data.get("approval")) is not bool:
+            raise Problem("게시 승인제 설정을 확인하세요.")
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",
+                   ("market.approval", "1" if data["approval"] else "0"))
+    elif action == "market.resolve":
+        report = data.get("report")
+        if not isinstance(report, str) or not db.execute("""UPDATE galpi_market_reports
+                SET resolved=?,moderator=? WHERE id=? AND resolved IS NULL RETURNING id""",
+                (now(), uid, report)).fetchone():
+            raise Problem("이미 처리했거나 확인할 수 없는 신고입니다.", 409)
     else:
-        raise Problem("지원하지 않는 요청입니다.")
+        _moderate(registry, db, uid, data, _target(payload, data))
     return _dashboard(registry, db)

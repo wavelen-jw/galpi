@@ -746,7 +746,11 @@ class Registry:
                 current.update(error=error, checked_at=now())
                 _save(db, current)
             else:
-                return self._remember(db, current, records, scope, model, action)
+                from .tool_market_store import record_use
+                result = self._remember(db, current, records, scope, model, action)
+                if result["records"]:
+                    record_use(db, uid, "connector", current["id"])
+                return result
         raise Problem(error, 502)
 
     def _conditions(self,item):

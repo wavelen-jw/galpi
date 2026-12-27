@@ -27,3 +27,21 @@ CREATE TABLE IF NOT EXISTS galpi_market_activity (
     PRIMARY KEY(kind,source,account,day)
 );
 CREATE INDEX IF NOT EXISTS galpi_market_day ON galpi_market_activity(day);
+
+-- A bookmark references a tool, never an authorization or a copy of the tool.
+CREATE TABLE IF NOT EXISTS galpi_market_pins (
+    account text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    kind text NOT NULL, source text NOT NULL,
+    PRIMARY KEY (account,kind,source)
+);
+CREATE TABLE IF NOT EXISTS galpi_market_reports (
+    id text PRIMARY KEY,
+    kind text NOT NULL, source text NOT NULL, version text NOT NULL,
+    reporter text REFERENCES galpi_accounts(workspace) ON DELETE SET NULL,
+    reason text NOT NULL CHECK(length(reason) BETWEEN 1 AND 500),
+    created bigint NOT NULL,
+    resolved bigint,
+    moderator text REFERENCES galpi_accounts(workspace) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS galpi_market_open_report
+    ON galpi_market_reports(kind,source,version,reporter) WHERE resolved IS NULL;

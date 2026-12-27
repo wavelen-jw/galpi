@@ -3,7 +3,7 @@
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_market,
---   galpi_work01.galpi_market_activity TO galpi_web;
+--   galpi_work01.galpi_market_activity, galpi_work01.galpi_market_reports, galpi_work01.galpi_market_pins TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL lock_timeout = '5s';

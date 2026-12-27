@@ -102,3 +102,19 @@
   .tm-detail .tm-stack>.tm-actions>.tm-link {flex-basis:100%;justify-content:flex-start}
   .tm-detail .tm-stack>.tm-actions>button:not(.tm-link) {flex:auto}
 }
+.tm-tags .tm-pin,.tm-social,.tm-order {display:flex;align-items:center;gap:3px}
+.tm-social {flex-wrap:wrap;justify-content:space-between;gap:6px 12px;margin-top:-7px}
+.tm-social .secondary {font-size:13px;min-height:34px;padding:5px 10px}
+.tm-social [aria-pressed=true] {color:var(--strong);background:var(--tint);border-color:transparent}
+.tm-report-link {text-align:right}
+.tm-report-link .tm-link {color:var(--sub);font-size:13px}
+.tm-results {flex-wrap:wrap;gap:4px 12px}
+.tm-order {gap:15px;margin-right:auto}
+.tm-order button {color:var(--sub);font-weight:500}
+.tm-order [aria-pressed=true] {color:var(--strong);font-weight:700}
+@media(max-width:470px){
+  .tm-bar {column-gap:10px}
+  .tm-bar select {min-width:0;max-width:135px;font-size:13px;padding:6px 3px;flex:1 0 112px}
+  .tm-bar label {gap:4px}
+}
+.tm-back svg {transform:rotate(180deg)}

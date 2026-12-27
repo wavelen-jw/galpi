@@ -11,16 +11,19 @@ export type MarketItem={
   owned:boolean;installed:boolean;direct:boolean;published:boolean;builtin?:boolean;available:boolean;
   tags:string[];field:string;example:string;permissions:string[];conditions:string[];materials:string[];
   scope?:Scope;status?:"private"|"public"|"pending"|"stopped"|"rejected"|"outdated";
-  latest?:string;workKey?:string;revision:number;marketVersion?:string;
+  latest?:string;workKey?:string;revision:number;
+  uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
+  updatedEdition?:boolean;automatic?:boolean;
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };
 type Catalog={items:MarketItem[];fields:string[];org:string;approval:boolean;admin:boolean};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
   onAction:(action:Action,kind:Kind,item?:MarketItem)=>void};
-type Page="list"|"detail"|"manage"|"publish"|"stop";
-const headings={list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지"};
+type Page="list"|"detail"|"manage"|"publish"|"stop"|"report";
+const headings={list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지",report:"도구 신고"};
 const tabs=["둘러보기","내 도구","공유받음"] as const;
+const orders=["인기순","관리자 추천","신규순"] as const;
 const kinds:Kind[]=["skill","plugin","connector"];
 const labels={skill:"스킬",plugin:"플러그인",connector:"커넥터"};
 const icons:Record<Kind,SymbolName>={skill:"book",plugin:"panel",connector:"report"};
@@ -30,7 +33,7 @@ const compact=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/\s/g,"");
 const identity=(it:MarketItem)=>it.kind+"/"+it.id;
 const mine=(it:MarketItem)=>it.owned||it.installed||it.builtin;
 const newer=(it:MarketItem)=>it.latest && it.latest!==it.version;
-const version=(it:MarketItem,v=it.version)=>it.kind==="plugin"?"v"+v:/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v;
+const version=(it:MarketItem,v=it.version)=>it.kind==="plugin"?"v"+v:"판본 "+(/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v);
 const audience=(it:MarketItem)=>it.scope==="org"?"기관 마켓":"전체 마켓";
 function matches(item:MarketItem,words:string[]){
   if(!words.length)return true;
@@ -43,6 +46,8 @@ function Badge({kind}:{kind:Kind}){
 }
 function Tags({item,continued}:{item:MarketItem;continued:boolean}){
   return <span className="tm-tags">
+    {item.pinned&&<strong className="tm-pin"><Icon name="pin" size={12}/>고정</strong>}
+    {item.recommended&&<strong>관리자 추천</strong>}
     {item.field&&<span>{item.field}</span>}
     {item.builtin?<span>기본 제공</span>:<>
       {item.owned?<span>내가 등록</span>:item.direct&&<span>직접 공유</span>}
@@ -50,6 +55,7 @@ function Tags({item,continued}:{item:MarketItem;continued:boolean}){
         item.owned&&<span>{item.status?statuses[item.status]:"미게시"}</span>}
     </>}
     {newer(item)&&<strong>업데이트</strong>}
+    {item.updatedEdition&&<strong>새 판본 확인</strong>}
     {continued&&<strong>이어서 작업</strong>}
     {!item.available&&<strong>이용 조건 확인</strong>}
   </span>;
@@ -81,10 +87,10 @@ function Publish({catalog,item,submit,busy}:FormProps){
   const invalid=tags.length>8||tags.some(t=>Array.from(t).length>24);
   return <form className="tm-stack" onSubmit={e=>{
     e.preventDefault();
-    if(!busy&&checked&&scope&&field&&example.trim()&&!invalid)submit({action:"market.publish",scope,field,tags,...(item.kind==="skill"?{assets}:{}),example:example.trim(),confirm:true});
+    if(!busy&&checked&&scope&&field&&example.trim()&&!invalid)submit({action:"market.publish",scope,approval:catalog.approval,confirmedOrg:catalog.org,field,tags,...(item.kind==="skill"?{assets}:{}),example:example.trim(),confirm:true});
   }}>
     <dl className="tm-facts">
-      <div><dt>공개 판본</dt><dd><b>{item.name}</b> · {version(item)}</dd></div>
+      <div><dt>공개 판본</dt><dd><span><b>{item.name}</b> · {version(item)}</span></dd></div>
       {item.published&&item.marketVersion&&<div><dt>현재 게시</dt><dd>{audience(item)} · {version(item,item.marketVersion)}</dd></div>}
       <Permissions item={item} publish/>
     </dl>
@@ -100,14 +106,14 @@ function Publish({catalog,item,submit,busy}:FormProps){
       {" "}원본은 도구 관리에서 수정할 수 있습니다.</p>
     <div className="tm-pair">
       <label className="tm-field">게시 범위
-        <select value={scope} required onChange={e=>{setScope(e.target.value as Scope);check(false);}}>
+        <select aria-label="게시 범위" value={scope} required onChange={e=>{setScope(e.target.value as Scope);check(false);}}>
           <option disabled value="">공개 대상 선택</option>
           {catalog.org&&<option value="org">우리 기관 · {catalog.org}</option>}
           <option value="all">갈피 전체 이용자</option>
         </select>
       </label>
       <label className="tm-field">업무 분야
-        <select value={field} required onChange={e=>setField(e.target.value)}>
+        <select aria-label="업무 분야" value={field} required onChange={e=>setField(e.target.value)}>
           <option disabled value="">분야 선택</option>
           {catalog.fields.map(s=><option key={s}>{s}</option>)}
         </select>
@@ -128,7 +134,23 @@ function Publish({catalog,item,submit,busy}:FormProps){
       {catalog.approval?"게시 승인 요청":"게시하기"}</button></div>
   </form>;
 }
-function Detail({item,continued,catalog,open,act,skills}:{
+function Report({item,busy,submit}:Omit<FormProps,"catalog">){
+  const [reason,setReason]=useState("");
+  return <form className="tm-stack" onSubmit={e=>{
+    e.preventDefault();
+    if(!busy&&reason.trim())submit({action:"market.report",reason:reason.trim()});
+  }}>
+    <h3>{item.name} · {version(item,item.marketVersion)}</h3>
+    <label className="tm-field">신고 사유
+      <textarea required maxLength={500} rows={5} value={reason} onChange={e=>setReason(e.target.value)}
+        placeholder="게시된 도구에서 발견한 문제를 500자 이내로 알려 주세요."/>
+    </label>
+    <p>관리자가 확인합니다. 개인정보나 내부 자료를 입력하지 마세요.</p>
+    <div className="tm-actions"><button className="primary" disabled={busy||!reason.trim()}>신고 제출</button></div>
+  </form>;
+}
+
+function Detail({item,continued,catalog,open,act,skills,busy,submit}:Omit<FormProps,"catalog"|"item">&{
   item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
 }){
   const {kind}=item;
@@ -140,34 +162,48 @@ function Detail({item,continued,catalog,open,act,skills}:{
       <Badge kind={kind}/>
       <div><h3>{item.name}</h3><small>{labels[kind]} · {item.author} · {version(item)}</small></div>
     </div>
-    <Tags item={item} continued={continued}/>
+    <div className="tm-social">
+      <Tags item={item} continued={continued}/>
+      <button className="secondary" aria-pressed={item.pinned} disabled={busy}
+        onClick={()=>submit({action:"market.pin",pinned:!item.pinned})}>
+        <Icon name="pin" size={16}/>{item.pinned?"고정 해제":"즐겨찾기 고정"}
+      </button>
+    </div>
     <p className="tm-full">{item.description||empty[kind]}</p>
     <dl className="tm-facts">
       <div><dt>사용 예</dt><dd className="tm-full">{item.example||empty[kind]}</dd></div>
       {!!item.tags.length&&<div><dt>키워드</dt><dd>{item.tags.join(" · ")}</dd></div>}
       <Permissions item={item}/>
+      <div><dt>최근 30일</dt><dd>{item.users.toLocaleString("ko-KR")}명 사용 · {item.uses.toLocaleString("ko-KR")}회 이용</dd></div>
+      {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
     </dl>
-    {newer(item)&&<p className="tm-help">새 판본 {version(item,item.latest)}을 검토하고 업데이트할 수 있습니다.</p>}
+    {newer(item)&&<p className="tm-help">{version(item,item.latest)}으로 업데이트할 수 있습니다. 변경 사항과 권한을 확인하세요.</p>}
     {kind==="plugin"&&continued&&<p className="tm-help">이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요.</p>}
-    {kind==="skill"&&!item.builtin&&!mine(item)&&<p>추가하면 관련 질문에서 이 판본을 자동으로 사용할 수 있습니다.</p>}
+    {kind==="skill"&&!item.builtin&&(item.updatedEdition?
+      <p className="tm-help">원본이 바뀌어 자동 선택이 중지됐습니다. 스킬 관리에서 지침과 자료를 확인한 뒤 새 판본으로 다시 추가하세요.</p>:
+      !mine(item)?<p>추가하면 관련 질문에서 이 판본을 자동으로 사용할 수 있습니다.</p>:
+      item.automatic!==undefined&&<p>현재 {item.automatic?"관련 요청에서 자동 선택할 수 있습니다.":"직접 선택할 때만 사용합니다."} 스킬 관리에서 변경하세요.</p>)}
     {!usable&&<p role="alert">{kind==="skill"&&!skills?"현재 대화에서는 스킬을 사용할 수 없습니다.":"현재 사용할 수 없습니다. 자료와 권한을 확인하세요."}</p>}
-    <div className="tm-actions">
+    <div className="tm-actions" inert={busy}>
       {manage&&<button className="tm-link" onClick={()=>act("manage",kind,item)}>
         {newer(item)?"업데이트 검토":labels[kind]+" 관리"}</button>}
       {kind==="plugin"&&<button className="secondary" disabled={!usable} onClick={()=>act("preview",kind,item)}>미리보기</button>}
       {kind!=="connector"&&!mine(item)&&<button className={kind==="skill"?"secondary":"primary"} disabled={!usable}
-        onClick={()=>act("add",kind,item)}>내 도구에 추가</button>}
+        onClick={()=>act("add",kind,item)}>{item.updatedEdition?"새 판본으로 다시 추가":"내 도구에 추가"}</button>}
       {kind==="skill"&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>대화에 적용</button>}
       {kind==="plugin"&&item.installed&&<button className="primary" disabled={!usable} onClick={()=>act("run",kind,item)}>대화에서 실행</button>}
       {kind==="connector"&&<button className="primary" disabled={!usable} onClick={()=>act("query",kind,item)}>자료 조회</button>}
     </div>
-    {canPublish&&<div className="tm-owner">
+    {item.published&&!item.owned&&<div className="tm-report-link"><button disabled={busy} className="tm-link" onClick={()=>open("report")}>신고</button></div>}
+    {item.owned&&item.status==="pending"&&<p className="tm-help">승인 대기 중입니다. 관리자가 승인한 뒤 마켓에 공개됩니다.</p>}
+    {item.owned&&item.status==="rejected"&&<p className="tm-help">게시 요청이 반려됐습니다. 판본과 공개 범위를 검토한 뒤 다시 요청하세요.</p>}
+    {canPublish&&<div className="tm-owner" inert={busy}>
       <div><strong>마켓 게시</strong><p>개인·조직에 직접 공유하는 범위는 {labels[kind]} 관리에서 변경하세요.</p></div>
       <div className="tm-actions">
         {(item.published||item.status==="pending"||item.status==="outdated")&&<button className="tm-link" onClick={()=>open("stop")}>
           {item.status==="pending"?"요청 취소":"게시 중지"}</button>}
         <button className="secondary" disabled={!item.available} onClick={()=>open("publish")}>
-          {item.published?"게시 변경":"마켓에 게시"}</button>
+          {item.published?"게시 변경":item.status==="pending"?"요청 변경":"마켓에 게시"}</button>
       </div>
     </div>}
   </article>;
@@ -196,6 +232,8 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
   const [tab,changeTab]=useState<typeof tabs[number]>("둘러보기");
   const [type,filter]=useState<Kind|"">("");
   const [owned,onlyMine]=useState(false);
+  const [pinned,onlyPinned]=useState(false);
+  const [order,sort]=useState<typeof orders[number]>("인기순");
   const [term,search]=useState("");
   const [field,setField]=useState("");
   const [page,open]=useState<Page>("list");
@@ -252,7 +290,9 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
         }
         select(next);go("detail");
       }
-      if(data.action==="market.publish")notify(result.approval?"관리자에게 게시 승인을 요청했습니다.":"마켓에 게시했습니다.");
+      if(data.action==="market.publish")notify(result.items.find((it:MarketItem)=>identity(it)===next)?.status==="pending"?"관리자에게 게시 승인을 요청했습니다.":"마켓에 게시했습니다.");
+      if(data.action==="market.pin")notify(data.pinned?"내 도구의 즐겨찾기에 고정했습니다.":"즐겨찾기에서 고정을 해제했습니다.");
+      if(data.action==="market.report")notify("신고를 접수했습니다. 관리자가 검토합니다.");
       if(data.action==="market.stop")notify("마켓 게시를 중지했습니다. 직접 공유 설정은 유지됩니다.");
     }catch{
       if(!controller.signal.aborted)fail("업무도구에 연결할 수 없습니다. 다시 시도하세요.");
@@ -271,17 +311,21 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
     void send({kind,id,version,revision,...data});
   }
   function reset(){
-    filter("");search("");setField("");onlyMine(false);
+    filter("");search("");setField("");onlyMine(false);onlyPinned(false);sort("인기순");
   }
   const words=term.trim().split(/\s+/).map(compact).filter(Boolean);
   const items=catalog?.items.filter(it=>
-    (tab==="공유받음"?it.direct:tab==="내 도구"?mine(it):true)&&
+    (tab==="공유받음"?it.direct:tab==="내 도구"?mine(it)||it.pinned||it.updatedEdition:true)&&
+    (!pinned||it.pinned)&&(order!=="관리자 추천"||it.recommended)&&
     (!owned||it.owned)&&(!type||type===it.kind)&&(!field||field===it.field)&&matches(it,words))??[];
-  const filtered=!!(type||field||owned||term);
+  items.sort((a,b)=>(tab==="내 도구"&&a.pinned!==b.pinned?(a.pinned?-1:1):0)||
+    (order==="신규순"?b.created-a.created:b.popularity-a.popularity)||
+    b.users-a.users||b.created-a.created||a.name.localeCompare(b.name,"ko"));
+  const filtered=!!(type||field||owned||pinned||term||order!=="인기순");
   const parent=page==="detail"||page==="manage"?"list":"detail";
   return <Modal title={headings[page]} variant={"tool-market tm-"+page}
     close={close} navigation={<>
-      {page!=="list"&&<button className="icon-btn" aria-label="뒤로" disabled={busy} onClick={()=>go(parent)}><Icon name="arrow"/></button>}
+      {page!=="list"&&<button className="icon-btn tm-back" aria-label="뒤로" disabled={busy} onClick={()=>go(parent)}><Icon name="arrow"/></button>}
       <span className="tm-head">{headings[page]}</span>
       {page==="list"&&catalog&&<button className="tm-link" disabled={busy} onClick={()=>go("manage")}><Icon name="plus" size={17}/>등록·관리</button>}
     </>}>
@@ -311,18 +355,23 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
             <option value="">모든 업무 분야</option>
             {catalog.fields.map(f=><option key={f}>{f}</option>)}
           </select>
+          <label><input type="checkbox" checked={pinned} onChange={e=>onlyPinned(e.target.checked)}/>즐겨찾기</label>
           {tab!=="공유받음"&&<label><input type="checkbox" checked={owned} onChange={e=>onlyMine(e.target.checked)}/>내가 등록한 도구</label>}
         </div>
-        <div className="tm-results"><span role="status">{busy?"권한 확인 중…":items.length+"개 도구"}</span>
+        <div className="tm-results">
+          <div className="tm-order" role="group" aria-label="도구 정렬">
+            {orders.map(label=><button key={label} aria-pressed={order===label} onClick={()=>sort(label)}>{label}</button>)}
+          </div>
+          <span role="status">{busy?"권한 확인 중…":items.length+"개 도구"}</span>
           {filtered&&<button onClick={reset}>초기화</button>}
         </div>
         <div className="tm-grid" aria-busy={busy}>
-          {items.map(it=><button className="tm-card" aria-label={it.name} key={identity(it)} data-key={identity(it)}
+          {items.map(it=><button className="tm-card" aria-label={it.name} aria-description={labels[it.kind]+" · "+it.author+" · "+it.description} key={identity(it)} data-key={identity(it)}
             disabled={busy} onClick={()=>{backTo.current=identity(it);void send(undefined,identity(it));}}>
             <Badge kind={it.kind}/>
             <span className="tm-summary">
               <b>{it.name}</b>
-              <small>{labels[it.kind]} · {it.author}</small>
+              <small>{labels[it.kind]} · {it.author}{it.users>0?" · "+it.users.toLocaleString("ko-KR")+"명 사용":""}</small>
               <span className="tm-description">{it.description||empty[it.kind]}</span>
               <Tags item={it} continued={continued(it)}/>
             </span>
@@ -336,7 +385,8 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
         </div>}
       </>}
       {catalog&&page==="manage"&&<Register admin={catalog.admin} skills={skills} act={onAction}/>}
-      {catalog&&item&&page==="detail"&&<Detail {...{catalog,item,skills}} open={go} continued={continued(item)} act={onAction}/>}
+      {item&&page==="report"&&<Report {...{item,busy}} submit={mutate}/>}
+      {catalog&&item&&page==="detail"&&<Detail {...{catalog,item,skills,busy}} submit={mutate} open={go} continued={continued(item)} act={onAction}/>}
       {catalog&&item&&page==="publish"&&<Publish {...{catalog,item,busy}} submit={mutate}/>}
       {item&&page==="stop"&&<section className="tm-stack">
         <h3>{item.name}</h3>

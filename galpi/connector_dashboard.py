@@ -542,7 +542,7 @@ def dashboard(uid: str, data: dict) -> str:
 </div>
 <p id="web-network" hidden>내부 HTTPS 서버의 주소와 IP를 지정하세요. 연결 시험 후 활성화하면 허용된 사용자가 해당 주소로 플러그인을 등록할 수 있습니다.</p>
 <p id="network"></p>
-<p id="market-network" hidden>마켓에 게시해도 원래 허용한 사용자와 모델만 이용할 수 있습니다. 게시를 중지해도 직접 공유와 커넥터 설정은 유지됩니다.</p>
+<p id="market-network" hidden>마켓에 게시해도 커넥터와 내부 서비스의 이용 권한은 그대로입니다. 게시를 중지해도 직접 공유는 유지됩니다.</p>
 <noscript>커넥터를 관리하려면 자바스크립트를 켜세요.</noscript>
 <div role="status" id="notice" aria-live="polite"></div>
 <main id="manager" data-uid="{escape(uid)}" data-initial="{initial}">
