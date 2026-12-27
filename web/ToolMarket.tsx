@@ -23,9 +23,11 @@ export type MarketItem={
 };
 type Catalog={bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;admin:boolean};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
+export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin">&{permissions?:string[]};
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
-  start:(question:string)=>void;
-  onAction:(action:Action,kind:Kind,item?:MarketItem)=>void};
+  entry?:{bundle:string;plugin?:string};
+  start:(question:string,bundle:string)=>void;
+  onAction:(action:Action,kind:Kind,item?:ToolActionItem)=>void};
 type Page="addSelected"|"create"|"edit"|"share"|"remove"|"list"|"detail"|"manage"|"publish"|"stop"|"report";
 const headings={addSelected:"도구 선택 및 권한 확인",create:"묶음 만들기",edit:"묶음 편집",share:"직접 공유",remove:"묶음 삭제",list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지",report:"도구 신고"};
 const tabs=["둘러보기","내 도구","공유받음"] as const;
@@ -167,7 +169,7 @@ function Report({item,busy,submit}:Omit<FormProps,"catalog">){
 }
 
 function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember,start}:Omit<FormProps,"catalog"|"item">&{
-  start:Props["start"];showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
+  start:(question:string)=>void;showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
 }){
   const {kind}=item;
   const manage=kind!=="bundle"&&(kind==="connector"?catalog.admin:kind==="plugin"||skills);
@@ -265,7 +267,7 @@ function Register({admin,skills,act}:{admin:boolean;skills:boolean;act:Props["on
 export function ToolMarket(props:Props){
   return <MarketSession key={JSON.stringify([props.account,props.model,props.workspace])} {...props}/>;
 }
-function MarketSession({account,model,workspace,skills,close,onAction,start}:Props){
+function MarketSession({account,model,workspace,skills,close,onAction,start,entry}:Props){
   const [catalog,load]=useState<Catalog>();
   const [tab,changeTab]=useState<typeof tabs[number]>("둘러보기");
   const [type,filter]=useState<Kind|"">("");
@@ -275,14 +277,14 @@ function MarketSession({account,model,workspace,skills,close,onAction,start}:Pro
   const [term,search]=useState("");
   const [field,setField]=useState("");
   const [page,open]=useState<Page>("list");
-  const [selection,select]=useState("");
+  const [selection,select]=useState(()=>entry?(entry.plugin?"plugin/"+entry.plugin:"bundle/"+entry.bundle):"");
   const [busy,wait]=useState(true);
   const [message,notify]=useState("");
   const [error,fail]=useState("");
   const current=useRef<AbortController|null>(null);
   const body=useRef<HTMLDivElement>(null);
   const backTo=useRef("");
-  const fromBundle=useRef("");
+  const fromBundle=useRef(entry?.plugin?"bundle/"+entry.bundle:"");
   const [drafts]=useState(()=>recentWork(account));
   const continued=(item:MarketItem)=>!!item.workKey&&(!!item.workUpdated||drafts.has(item.workKey));
   const item=catalog?.items.find(it=>identity(it)===selection);
@@ -334,7 +336,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start}:Pro
         select(next);go("detail");
         if(question){
           if(fresh.kind!=="bundle"||fresh.version!==item?.version)fail("묶음이 변경됐습니다. 질문을 다시 선택하세요.");
-          else start(question);
+          else start(question,fresh.id);
           return;
         }
       }

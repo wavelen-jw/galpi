@@ -317,8 +317,11 @@ def _add_selected(registry, db, uid, model, payload, bundle, selected):
 
 
 def user(registry, db, uid, model, data):
-    payload = _catalog(registry, db, uid, model)
     action = data["action"]
+    if action == "market.shortcuts":
+        items = _visible_tools(registry, db, uid, model, _records(db, uid))
+        return tool_bundles.shortcuts(db, uid, registry.organizations.get(uid, ""), items, data.get("id"))
+    payload = _catalog(registry, db, uid, model)
     if action == "market.list":
         return payload
     if action.startswith("market.bundle."):

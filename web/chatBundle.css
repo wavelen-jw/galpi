@@ -1,0 +1,21 @@
+.chat-bundle {margin:0 3px 10px;line-height:1.4;font-size:14px;min-width:0}
+.cb-top,.cb-name,.cb-tools,.cb-tools button {display:flex;align-items:center;gap:6px;min-width:0}
+.cb-top {margin-bottom:5px}
+.cb-top .icon-btn {margin-left:auto;width:28px;height:28px}
+.chat-bundle small,.chat-bundle [role=alert] {color:var(--sub);font-size:12px}
+.chat-bundle [role=alert] button,.cb-name:hover {color:var(--strong);text-decoration:underline}
+.cb-name strong,.cb-tools button>span:nth-child(2) {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cb-top small,.cb-name svg,.cb-tools small {flex:none}
+.cb-tools {flex-wrap:wrap;max-height:118px;overflow:auto;overscroll-behavior:contain;padding:2px}
+.cb-tools button {min-height:34px;max-width:100%;padding:3px 10px 3px 5px;border-radius:11px;
+  border:1px solid var(--line);background:var(--canvas);font-size:13px;font-weight:550}
+.cb-tools button:hover:not(:disabled) {background:var(--tint);border-color:var(--brand)}
+.cb-tools button>span:nth-child(2) {max-width:16em}
+.cb-tools .tm-icon {width:24px;height:24px;border-radius:7px}
+.cb-tools .tm-icon svg {width:16px;height:16px}
+@media(max-width:540px){
+  .chat-bundle {margin-inline:0}
+  .cb-tools {max-height:min(120px,22dvh)}
+  .cb-tools button {padding-right:6px;gap:4px}
+  .cb-tools button>span:nth-child(2) {max-width:10em}
+}

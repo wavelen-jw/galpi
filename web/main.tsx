@@ -21,6 +21,7 @@ import { StatisticsEvidence, StatisticsSummary, type ConnectorEvidence } from ".
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import {ToolMarket} from "./ToolMarket";
+import {ChatBundle,useChatBundle} from "./ChatBundle";
 import { useSkillShortcuts,marketSkill } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
@@ -744,9 +745,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     !studio && !example && !web && !correction;
   const bindingFor = (id?:string)=>JSON.stringify([demo?.workspace, id, sourceSpace, model, canConsult]);
   const sourceBinding = bindingFor(chat?.id);
+  const bundleChat=acceptedChat??chat?.id??"";
+  const bundleLink=useChatBundle(draftStore,bundleChat);
   const plugins=usePlugins(canConsult ? demo?.workspace??"" : "",sourceBinding,input,
-    value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value); I(value);},E);
+    value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value); I(value);},E,bundleLink.literal);
   const [marketBinding,showMarket]=useState("");
+  const [marketEntry,setMarketEntry]=useState<{bundle:string;plugin?:string}>();
   const [sourceDialog, setSourceDialog] = useState<{binding:string;review?:string;source?:string}>();
   const [sourcePicks, setSourcePicks] = useState<{binding:string;items:ConnectorPick[]}>();
   const selectedSources = sourcePicks?.binding===sourceBinding ? sourcePicks.items : [];
@@ -843,7 +847,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const created=await req("/chats/"+c.id);
       draftStore.write(c.id,input);
       draftStore.write("","");
-      if(!chat)plugins.bindDocument(bindingFor(c.id));
+      if(!chat){plugins.bindDocument(bindingFor(c.id));bundleLink.bind(c.id,false);}
       setChat(created);
       return c.id;
     }, download:saveBlob,
@@ -1312,6 +1316,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
       if (directChat) {
         if(!retry) {
+          if(!chat&&id)bundleLink.bind(id,true);
           draftStore.write(chat?.id ?? "","");
           setSourcePicks(undefined);
           I("");
@@ -1635,7 +1640,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       void navigate(async () => { await refresh(next); choose(next); });
     } else choose(next);
   }
-  async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask},resumeStudio=false,question?:string) {
+  async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask},resumeStudio=false,starter?:{question:string;bundle:string}) {
+    const question=starter?.question;
     const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
     const needsChoice=selected.length>0 || selectedSources.length>0 || input.trim().length>=30 || input.trim().includes("\n");
     if(question){
@@ -1661,6 +1667,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         return navigate(async () => {
           if (model !== storage && !common) await refresh(model);
           setSourcePicks(undefined);
+          // Only keep the unsent draft's shortcuts when restoring that same draft.
+          if(starter||!chat||project||task||resumeStudio||!(draft?.text||draftStore.read("")))
+            bundleLink.begin(starter?.bundle,question);
           if(question){
             drafts.current.delete("");draftStore.write("",question);setResetDraft("");
             setChat(null);setWorkspace(sourceSpace);select([]);setFailedFiles([]);setNewProject(undefined);
@@ -1727,6 +1736,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       await req("/chats/"+row.id,"DELETE",undefined,row.storage);
       drafts.current.delete(row.id);
       draftStore.write(row.id,"");
+      bundleLink.forget(row.id);
       if(current){
         setChat(null);setWorkspace("");select([]);
         I("");A(false);C(false);W(false);
@@ -1798,7 +1808,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   return <div className={docked?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar
-      market={canConsult?()=>{if(mobile)setMobileOpen(false);showMarket(sourceBinding);}:undefined}
+      market={canConsult?()=>{if(mobile)setMobileOpen(false);setMarketEntry(undefined);showMarket(sourceBinding);}:undefined}
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
@@ -1939,6 +1949,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             }}>{work.recent.name} · 임시본 이어서 편집</button>}
           </div>}
           {!settings && notice}
+          {canConsult&&bundleLink.id&&demo.workspace&&<ChatBundle
+            key={JSON.stringify([sourceBinding,bundleChat,bundleLink.id])}
+            account={demo.workspace} workspace={sourceSpace} model={model} bundle={bundleLink.id}
+            disabled={blocked||plugins.pending} paused={!!marketBinding||!!plugins.dialog}
+            skills={canPickSkill} selected={work.writing&&"key" in work.writing.spec?work.writing.spec.key:undefined} close={bundleLink.detach}
+            details={plugin=>{setMarketEntry({bundle:bundleLink.id,plugin});showMarket(sourceBinding);}}
+            use={tool=>performTool(tool.kind==="skill"?"apply":tool.kind==="plugin"?"run":"query",tool.kind,tool)}/>}
           <div className={"composer" + (dropping ? " drag-over" : "")}
             onDragOver={e => {
               if (!e.dataTransfer.types.includes("Files")) return;
@@ -2038,6 +2055,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {slash.menu}
             <textarea disabled={!me || navigating || signingIn || (busy ? !acceptedChat : work.blocked)} ref={inputEl} aria-label="메시지" rows={1} {...slash.aria}
               value={busy && !acceptedChat ? "" : input} onChange={e => {
+                bundleLink.edited(e.target.value);
                 setHint(undefined);
                 setResetDraft("");
                 slash.update(e.target.value);
@@ -2148,9 +2166,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </Modal>}
     {canConsult && marketBinding===sourceBinding && demo?.workspace && <ToolMarket
       account={demo.workspace} workspace={sourceSpace} model={model} skills={canPickSkill}
-      close={()=>showMarket("")} onAction={performTool} start={question=>{
+      entry={marketEntry} close={()=>showMarket("")} onAction={performTool} start={(question,bundle)=>{
         if(marketContext()!==sourceBinding)return;
-        showMarket("");void startChat(undefined,undefined,false,question);
+        showMarket("");void startChat(undefined,undefined,false,{question,bundle});
       }}/>}
     {plugins.dialog}
     {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}

@@ -22,21 +22,21 @@ def edition(db, uid, key, version):
     return {field: row[field] for field in ("name", "description", "members", "questions")}
 
 
-def catalog(db, uid, org, items):
+def catalog(db, uid, org, items, *, key=""):
     # Resolve in the viewer's own catalog, after organization, model, network
     # and publication checks. Never return the identity of an unavailable tool.
     allowed = _available(items)
     rows = db.execute("""WITH audience AS (
         SELECT b.*,a.display_name,(:uid=ANY(b.recipients) OR :org=ANY(b.organizations)) AS shared
         FROM galpi_market_bundles b JOIN galpi_accounts a ON a.workspace=b.owner
-        WHERE a.first_login IS NOT NULL AND NOT EXISTS (SELECT 1 FROM settings
+        WHERE (:key='' OR b.id=:key) AND a.first_login IS NOT NULL AND NOT EXISTS (SELECT 1 FROM settings
             WHERE value='1' AND name='work.suspended.'||b.owner))
         SELECT b.*,m.bundle_edition,m.version AS published_version
         FROM audience b LEFT JOIN galpi_market m ON m.kind='bundle' AND m.source=b.id
             AND m.owner=b.owner AND m.status='public' AND (m.scope='all' OR (m.scope='org' AND m.org=:org))
         WHERE b.owner=:uid OR b.shared OR m.bundle_edition IS NOT NULL
         ORDER BY CASE WHEN b.owner=:uid OR b.shared THEN b.name ELSE m.bundle_edition->>'name' END,b.id""",
-        dict(uid=uid, org=org))
+        dict(uid=uid, org=org, key=key))
     bundles = []
     recipients = set()
     for row in rows:
@@ -53,7 +53,7 @@ def catalog(db, uid, org, items):
                      direct=row["shared"] and not own, members=members,
                      permissions=["각 도구의 이용 권한·설치·인증은 별도로 확인합니다."],
                      conditions=["묶음에는 개인 작업과 저장값이 포함되지 않습니다."])
-        if own:
+        if own and not key:
             recipients.update(row["recipients"])
             entry.update(shareUsers=[plugin_store._person(uid, user) for user in row["recipients"]],
                          shareOrgs=row["organizations"], shareRevision=row["share_revision"])
@@ -64,6 +64,26 @@ def catalog(db, uid, org, items):
                 WHERE workspace=ANY(?::text[])""", (sorted(recipients),)):
             labels[plugin_store._person(uid, account)] = name or "사용자"
     return bundles, labels
+
+
+def shortcuts(db, uid, org, items, key):
+    """Resolve only the current viewer's buttons. Never return a grant or a payload."""
+    if not isinstance(key, str) or not key or len(key) > 64 or not key.isalnum():
+        raise Problem("묶음을 다시 선택하세요.")
+    bundles, _ = catalog(db, uid, org, items, key=key)
+    if not bundles:
+        raise Problem("이 묶음을 더 이상 사용할 수 없습니다.", 403)
+    bundle, = bundles
+    lookup = {(it["kind"], it["id"]): it for it in items}
+    tools = []
+    for ref in bundle["members"]:
+        if not ref:
+            continue
+        tool = lookup[ref["kind"], ref["id"]]
+        tools.append({k: tool[k] for k in ("id", "kind", "name", "version", "installed",
+                                          "requiresLogin", "builtin") if k in tool})
+    return dict(name=bundle["name"], version=str(bundle["version"]), tools=tools,
+                unavailable=len(bundle["members"])-len(tools))
 
 
 def _contents(data, items, previous=None):

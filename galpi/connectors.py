@@ -672,7 +672,7 @@ class Registry:
         with self.store.db() as db:
             market = isinstance(action, str) and action.startswith("market.")
             if market:
-                db.execute("BEGIN" if action == "market.list" else "BEGIN IMMEDIATE")
+                db.execute("BEGIN" if action in ("market.list", "market.shortcuts") else "BEGIN IMMEDIATE")
             scope = self._scope(db, name, uid, model, space)
             if market:
                 from . import tool_market

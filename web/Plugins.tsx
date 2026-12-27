@@ -27,7 +27,7 @@ export function usePluginTickets(account:string,active?:string,review?:string) {
   },[account,active,review]);
 }
 
-export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>) {
+export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>,literal=false) {
   const [library,open]=useState<boolean|LibraryEntry>(false);
   const [running,setRunning]=useState<Running>();
   const connection=usePluginLaunch(account,binding);
@@ -74,7 +74,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     };
   },[account,active,epoch,library,expired]);
 
-  const matching=!!account && /^@[^\n]{0,100}$/.test(text) && dismissed!==text;
+  const matching=!!account && !literal && /^@[^\n]{0,100}$/.test(text) && dismissed!==text;
   const term=text.slice(1).trim().toLocaleLowerCase();
   useEffect(()=>{
     let current=true;

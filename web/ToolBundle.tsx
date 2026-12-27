@@ -64,7 +64,7 @@ export function BundleMembers({item,items,show,busy,skills,add,start}:BundleProp
         </select>}
       </div>
       <p>{question}</p>
-      <div className="tm-options"><small>새 대화에 질문만 입력합니다. 검토 후 보내세요.</small>
+      <div className="tm-options"><small>새 대화에 질문과 도구 바로가기를 준비합니다. 사용할 도구는 직접 선택하세요.</small>
         <button className="primary" disabled={busy} onClick={()=>start(question)}>대화 시작</button>
       </div>
     </section>

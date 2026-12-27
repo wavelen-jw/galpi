@@ -65,6 +65,11 @@ def test_selected_connector_only_pins_it_without_queries_or_other_installations(
     group = create(owner, [ref("connector", source["id"]), app])
     publish(owner, group)
     bundle = find(member, group["id"])
+    shortcuts = market(member, "shortcuts", id=group["id"])
+    assert [it["id"] for it in shortcuts["tools"]] == [source["id"], app["id"]]
+    alternate = market(member, "shortcuts", id=group["id"], model="solar")
+    assert alternate["unavailable"] == 1 and source["id"] not in str(alternate)
+    assert not calls
     connector = find(member, source["id"])
     assert connector["serverAuth"] and not connector["pinned"]
     choice = consent(connector)
@@ -75,3 +80,39 @@ def test_selected_connector_only_pins_it_without_queries_or_other_installations(
     market(owner, "stop", find(owner, source["id"], ops=True), ops=True)
     market(member, "addSelected", bundle, selected=[choice], status=403)
     assert not calls
+
+
+def test_chat_shortcuts_follow_public_editions_and_never_carry_grants(four):
+    owner, member, other, admin = four
+    skill = offer(owner, "skill", act(owner, "save", **SKILL).json()["key"])
+    private = upload(owner, "create", permissions=["storage"]).json()
+    app = offer(owner, "plugin", upload(owner, "create", permissions=["ai"]).json()["id"])
+    group = create(owner, [skill, ref("plugin", private["id"]), app])
+    uid = group["id"]
+    market(member, "shortcuts", id=uid, status=403)
+    market(member, "shortcuts", id="", status=400)
+    publish(owner, group)
+    market(other, "shortcuts", id=uid, status=403)
+    before = market(member, "shortcuts", id=uid)
+    assert set(before) == {"name", "version", "tools", "unavailable"}
+    assert before["unavailable"] == 1 and before["version"] == "1"
+    assert [t["id"] for t in before["tools"]] == [skill["id"], app["id"]]
+    assert not any(t["installed"] for t in before["tools"])
+    assert all(t.keys() <= {"id", "name", "version", "kind", "installed", "builtin", "requiresLogin"}
+               for t in before["tools"])
+    assert not any(value in str(before) for value in (SKILL["prompt"], private["id"], group["description"]))
+    market(member, "addSelected", find(member, uid), selected=[consent(find(member, app["id"]))])
+    added = market(member, "shortcuts", id=uid)
+    assert [t["installed"] for t in added["tools"]] == [False, True]
+    market(admin, "approval", approval=True, ops=True)
+    market(owner, "bundle.update", find(owner, uid), name="묶음 수정", description="사용 안내",
+           questions=["비공개 질문"], members=[app])
+    publish(owner, find(owner, uid))
+    assert market(member, "shortcuts", id=uid) == added
+    market(admin, "approve", find(admin, uid, ops=True), ops=True)
+    current = market(member, "shortcuts", id=uid)
+    assert current["version"] == "2" and current["tools"] == added["tools"][1:]
+    market(owner, "stop", find(owner, app["id"]))
+    assert market(member, "shortcuts", id=uid)["tools"] == []
+    market(owner, "stop", find(owner, uid))
+    market(member, "shortcuts", id=uid, status=403)
