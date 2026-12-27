@@ -183,3 +183,15 @@ def test_no_return_of_echoed_credentials_and_explicit_truncation():
     assert len(row["body"]) == MAX_BODY and "일부만 표시" in row["body"]
     with pytest.raises(ValueError,match="^remote_too_large$"):
         call(GET,lambda req:httpx.Response(200,content=b"x"*(MAX_RESPONSE+1)))
+
+
+@pytest.mark.parametrize("value",[0, -17.25, "0.01", "15,340", "3%"])
+def test_old_numeric_get_and_mcp_keep_known_dimensions_only(value):
+    item=dict(body=value, year=2021, agency="공공 기관", unit="건", category="접수",
+              region="남부", target="사업장", email="private@example.invalid", token="must-not-leak",
+              source="https://example.invalid/?signature=test")
+    get, = call(GET,lambda req:httpx.Response(200,json=[item]))
+    handle,_ = mcp_calls([{"structuredContent":{"results":[item]}}])
+    mcp, = call(MCP,handle)
+    expected = f"항목 | 접수\n기관 | 공공 기관\n대상 | 사업장\n지역 | 남부\n기준시점 | 2021\n단위 | 건\n값 | {value}"
+    assert get["body"] == mcp["body"] == expected

@@ -61,7 +61,11 @@
             {"name": "phrase", "label": "검색어", "in": "argument", "type": "string", "required": true},
             {"name": "year", "label": "생산 연도", "in": "argument", "type": "integer", "required": true}
           ],
-          "fields": {"list": "data.items", "id": "ref", "title": "label", "body": "note"}
+          "fields": {"list": "data.items", "id": "ref", "title": "label", "body": "note"},
+          "attributes": [
+            {"label": "기관", "path": "@.data.agency"},
+            {"label": "자료명", "path": "label"}
+          ]
         },
         "read": {
           "method": "MCP",

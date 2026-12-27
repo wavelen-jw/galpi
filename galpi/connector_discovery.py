@@ -244,7 +244,10 @@ def _paths(root, node):
         if not s:
             return
         kind = _type(s)
-        paths.append(dict(path=path or "$", type=_text(kind, 20) or "unknown"))
+        entry = dict(path=path or "$", type=_text(kind, 20) or "unknown")
+        if label := _text(s.get("title"), 80):
+            entry["label"] = label
+        paths.append(entry)
         if kind == "array":
             s = _resolve(root, s.get("items", {}))
         for name, prop in s.get("properties",{}).items():
@@ -258,6 +261,59 @@ def _paths(root, node):
     if node:
         visit(node, "", 0)
     return paths
+
+
+# Use only conventional statistical dimensions. Never attach other columns of
+# an existing numeric mapping by dumping the entire response or a sibling row.
+DIMENSIONS = {
+    "지표": ("indicator", "indicatorname", "metric", "metricname", "series", "지표", "지표명"),
+    "항목": ("item", "itemname", "category", "항목", "항목명"),
+    "기관": ("agency", "agencyname", "organization", "organizationname", "organisation", "institution", "기관", "기관명"),
+    "대상": ("populationgroup", "target", "targetgroup", "대상", "대상명"),
+    "국가": ("country", "countryname", "국가", "국가명"),
+    "지역": ("region", "regionname", "area", "지역", "지역명"),
+    "기준시점": ("period", "referenceperiod", "referenceyear", "timeperiod", "date", "year", "기준시점", "기준일", "연도"),
+    "단위": ("unit", "unitname", "unitofmeasure", "단위"),
+    "출처": ("source", "sourcename", "publisher", "출처"),
+}
+MEASURES = ("value", "obsvalue", "amount", "count", "rate", "값", "수치")
+
+
+def dimension_label(path):
+    keys = re.sub("[_-]", "", path.lower()).split(".")
+    key = keys[-2] if len(keys) > 1 and keys[-1] in ("value","label","name") else keys[-1]
+    return next((label for label, names in DIMENSIONS.items() if key in names), "")
+
+
+def _output_fields(op, root, node):
+    paths = op["paths"] = _paths(root, node)
+    fields = op["fields"] = _suggest(paths)
+    if "body" in fields:
+        return
+    # Suggest a numeric measure and named dimensions together. An isolated
+    # count in a paginated document response is not evidence of a data series.
+    prefix = fields["list"] + "." if "list" in fields else ""
+    arrays = tuple(p["path"]+"." for p in paths if p["type"] == "array" and p["path"] != "$")
+    measure = ""
+    dimensions = {}
+    for p in paths:
+        path = p["path"]
+        if p["type"] in ("object","array") or any(
+                path.startswith(a) and a != prefix for a in arrays):
+            continue
+        if path.startswith(prefix):
+            field = path[len(prefix):]
+            if re.sub("[_-]", "", field.lower()) in MEASURES:
+                measure = measure or field
+                continue
+        else:
+            field = "@." + path
+        label = dimension_label(field)
+        if label and len(field) <= 240 and (label not in dimensions or dimensions[label].startswith("@.")):
+            dimensions[label] = field
+    if measure and dimensions:
+        fields["body"] = measure
+        op["attributes"] = [dict(label=k,path=dimensions[k]) for k in DIMENSIONS if k in dimensions]
 
 
 def _suggest(paths):
@@ -358,8 +414,7 @@ def openapi(document: str, base: str, network) -> list[dict]:
                 op["unavailable"] = INPUT_ERROR
             else:
                 try:
-                    op["paths"] = _paths(root,_response(root,operation))
-                    op["fields"] = _suggest(op["paths"])
+                    _output_fields(op,root,_response(root,operation))
                 except (ValueError, KeyError, TypeError, AttributeError, IndexError):
                     pass  # A missing or unsupported output shape can be mapped from the preview.
             size = _append(operations,op,size)
@@ -397,8 +452,7 @@ def mcp(tools: list, endpoint: str) -> list[dict]:
         else:
             try:
                 output = tool.get("outputSchema")
-                op["paths"] = _paths(output,output)
-                op["fields"] = _suggest(op["paths"])
+                _output_fields(op,output,output)
             except (ValueError, KeyError, TypeError, AttributeError, IndexError):
                 pass
         size = _append(operations,op,size)

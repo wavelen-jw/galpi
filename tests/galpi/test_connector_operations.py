@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from galpi.connector_network import NetworkPolicy, operation_url
-from galpi.connector_operations import InvalidInput, values
+from galpi.connector_operations import InvalidInput, _map, validate, values
 from galpi.connectors import Registry
 from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_website import site
@@ -235,7 +235,7 @@ def test_mapped_example_with_startup_probes_and_no_catalogue_access(operator, tm
             params=rpc["params"]
             calls.append(params)
             if params["name"]=="records_search":
-                data=dict(items=[dict(ref="r10",label="시험 기록",note="간략 본문")])
+                data=dict(agency="기관A",items=[dict(ref="r10",label="시험 기록",note="간략 본문")])
             else:
                 data=dict(name="원문",document=dict(text="자료"),version=2,link="https://records.internal/view/r10")
             result=dict(structuredContent=dict(data=data))
@@ -249,3 +249,67 @@ def test_mapped_example_with_startup_probes_and_no_catalogue_access(operator, tm
     assert len(http)==2
     assert calls==[dict(name="records_search",arguments=dict(phrase="공개 시험",year=2025)),
                    dict(name="record_get",arguments=dict(ref="r10",language="en"))]
+    source, = user(operator,"list",model="solar")["items"]
+    row, = user(operator,"search",source,model="solar",values=records["test_values"])["records"]
+    assert row["body"]=="기관 | 기관A\n자료명 | 시험 기록\n\n간략 본문"
+
+
+def test_selected_table_columns_share_the_preview_and_only_these_columns_reach_members(operator):
+    c = operator
+    def remote(req):
+        return httpx.Response(200,json=[dict(lastupdated="2024-03-27",source="공개 통계"),
+            [dict(indicator=dict(value="사업 수"),office="기관",date=2023,value=0,extra="선택하지 않음",
+                  unrelated="노출 금지",unit=None,places=["서울"],apiKey=FIRST),
+             dict(indicator=dict(value="사업 수"),office="기관",date=2022,value=5,extra="미포함",
+                  unrelated="노출 금지",unit="건",places=["부산"]) ]])
+    c.web.connectors.transport = lambda address:httpx.MockTransport(remote)
+    fields = dict(list="1", title="date", body="$.value", version="@.0.lastupdated", updated="@.0.lastupdated")
+    attrs = [dict(label=label,path=path) for label,path in (
+        ("지표","indicator.value"),("기관","office"),("지역","places.0"),("기준시점","date"),
+        ("사업 수(건)","value"),("단위","unit"),("출처","@.0.source"))]
+    search = dict(endpoint=SEARCH, method="GET", inputs=[], fields=fields, attributes=attrs)
+    item = save(c,dict(CONFIG,operations=dict(search=search)),FIRST)
+    assert item["operations"]["search"]["attributes"]==attrs
+    preview = post(c,"test",item)["result"]
+    assert "apiKey" not in preview["sample"][1][0]
+    post(c,"enable",item)
+    src, = user(c,"list")["items"]
+    hits = user(c,"search",src,values={})["records"]
+    assert len(hits)==2
+    assert [r["body"] for r in hits] == [r["body"] for r in preview["records"]]
+    assert hits[0]["body"] == ("지표 | 사업 수\n기관 | 기관\n지역 | 서울\n기준시점 | 2023\n"
+                               "사업 수(건) | 0\n단위 | 자료에 없음\n출처 | 공개 통계")
+    assert hits[0]["version"]=="2024-03-27" and hits[0]["updated"]>0
+    assert "사업 수(건) | 5" in hits[1]["body"] and "노출 금지" not in str(hits)
+    assert "선택하지 않음" not in str(hits) and "미포함" not in str(hits)
+
+
+def test_legacy_statistic_retains_dimensions_without_exposing_unmapped_siblings():
+    data = [{"source":"공개"},[dict(indicator=dict(value="가구 수"),country=dict(value="한국"),date="2023",
+                value=100,unit="가구",contact="비공개",extra=[1,2,3])]]
+    op = dict(fields=dict(list="1",title="date",body="value"))
+    def body(op):
+        row, = _map(data,op,httpx.URL(SEARCH),None,False)
+        return row["body"]
+    assert body(op)=="지표 | 가구 수\n국가 | 한국\n기준시점 | 2023\n단위 | 가구\n값 | 100"
+    selected = [dict(label="항목",path="indicator.value")]
+    assert body(dict(op,attributes=selected))=="항목 | 가구 수\n값 | 100"
+    assert body(dict(fields=dict(list="1"),attributes=selected))=="항목 | 가구 수"
+    assert body(dict(fields=dict(list="1",body="country.value"),attributes=selected))=="항목 | 가구 수\n\n한국"
+    for path in ("country","extra","missing"):
+        with pytest.raises(ValueError,match="mapping"):
+            body(dict(op,attributes=[dict(label="오류",path=path)]))
+
+
+@pytest.mark.parametrize("attrs",[
+    None, {}, [{"label":"본문","path":"$","unauthorized":1}], [{"label":"","path":"key"}],
+    [{"label":"a"*81,"path":"number"}], [{"label":"출처","path":"@.metadata.api_key"}],
+    [{"label":"항목","path":"extra..text"}], [{"label":"항목","path":"places[*]"}],
+    [{"label":"표","path":"num"},{"label":"표","path":"qty"}],
+    [{"label":"준비","path":"num"},{"label":"완료","path":"$.num"}],
+    [dict(label=str(i),path=str(i)) for i in range(33)],
+])
+def test_attribute_contract_is_checked_before_saving(attrs,tmp_path):
+    with pytest.raises(InvalidInput):
+        validate(dict(endpoint=SEARCH,kind="openapi"),dict(CONFIG,
+            operations=dict(search=dict(OPS["search"],attributes=attrs))),NetworkPolicy([],True,tmp_path))

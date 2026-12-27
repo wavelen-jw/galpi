@@ -7,7 +7,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .connector_adapter import MAX_RESULTS, _row, _safe_url, request_bytes, tool_output
+from .connector_adapter import (
+    MAX_RESULTS, _number, _row, _safe_url, format_columns, numeric_body, request_bytes, tool_output,
+)
 from .connector_discovery import SECRET, write_operation
 from .connector_network import operation_url
 
@@ -80,6 +82,32 @@ def _inputs(rows, method, url):
     return inputs
 
 
+def _path(path):
+    if (not _string(path,240) or len(path.split(".")) > 24 or "" in path.split(".")
+            or re.search(r"[\[\]*]", path)):
+        raise InvalidInput("필드 경로는 점으로 구분하세요. 배열 위치에는 0부터 시작하는 숫자를 씁니다.")
+    return path
+
+
+def _attributes(rows):
+    if not isinstance(rows,list) or len(rows) > 32:
+        raise InvalidInput("표시 항목은 작업별로 32개까지 지정할 수 있습니다.")
+    attributes = []
+    labels, paths = set(), set()
+    for row in rows:
+        if not isinstance(row,dict) or row.keys() != {"label","path"} or not _string(row["label"]):
+            raise InvalidInput("표시할 항목 이름과 경로를 확인하세요.")
+        label, path = row["label"], _path(row["path"]).removeprefix("$.")
+        if label in labels or path in paths:
+            raise InvalidInput("항목 이름과 경로를 중복 없이 지정하세요.")
+        if any(SECRET.search(key) for key in path.split(".")):
+            raise InvalidInput("인증정보는 표시 항목에 포함할 수 없습니다.")
+        labels.add(label)
+        paths.add(path)
+        attributes.append(dict(label=label,path=path))
+    return attributes
+
+
 def validate(config, raw, network):
     """Store only the fields we execute. The discovery document is never saved."""
     ops = raw.get("operations")
@@ -89,7 +117,9 @@ def validate(config, raw, network):
     saved = {}
     base = network.endpoint(config["endpoint"])
     for role, op in ops.items():
-        if not isinstance(op, dict) or op.keys() - {"method","endpoint","name","tool","inputs","id_input","fields"}:
+        if not isinstance(op, dict) or op.keys() - {
+            "method","endpoint","name","tool","inputs","id_input","fields","attributes",
+        }:
             raise ValueError
         ep, method = op["endpoint"], op["method"]
         if not _string(ep, 2048) or role == "search" and ep != config["endpoint"]:
@@ -122,10 +152,9 @@ def validate(config, raw, network):
         for key, path in fields.items():
             if path == "":
                 continue
-            if (not _string(path,240) or len(path.split(".")) > 24 or "" in path.split(".")
-                    or re.search(r"[\[\]*]", path)):
-                raise InvalidInput("필드 경로는 점으로 구분하세요. 배열 위치에는 0부터 시작하는 숫자를 씁니다.")
-            out["fields"][key] = path
+            out["fields"][key] = _path(path)
+        if attributes := _attributes(op.get("attributes", [])):
+            out["attributes"] = attributes
         saved[role] = out
     config.update(operations=saved, read_only=True)
 
@@ -177,6 +206,33 @@ def _text(value):
     return str(value) if value is not None else ""
 
 
+def _field(data, record, path):
+    # Keep "$" and "$.field" relative to each record for legacy mappings.
+    # "@." explicitly addresses shared metadata outside the results list.
+    return _find(data,path[2:]) if path.startswith("@.") else _find(record,path)
+
+
+def _body(data, record, op, value):
+    attributes = op.get("attributes")
+    if not attributes:
+        return numeric_body(record,value) if _number(value) else _text(value)
+    columns = []
+    main = op["fields"].get("body","").removeprefix("$.")
+    for item in attributes:
+        path = item["path"]
+        cell = _field(data,record,path)
+        if isinstance(cell,(dict,list)):
+            raise ValueError("mapping")
+        columns.append((item["label"],cell))
+        if path == main:
+            main = ""  # The administrator's label replaces the default.
+    if not main:
+        return format_columns(columns)
+    if _number(value) or value is None or (isinstance(value,str) and not value.strip()):
+        return format_columns([*columns, ("값",value)])
+    return format_columns(columns) + "\n\n" + _text(value)
+
+
 def _timestamp(value):
     if type(value) is int:
         return value
@@ -191,7 +247,7 @@ def _timestamp(value):
 
 def _map(data, op, address, locator, need_id):
     fields = op["fields"]
-    records = _find(data,fields.get("list"))
+    records = _field(data,data,fields.get("list",""))
     if fields.get("list") and not isinstance(records,list) and fields["list"]!="$":
         raise ValueError("mapping")
     records = records if isinstance(records,list) else [records]
@@ -201,7 +257,7 @@ def _map(data, op, address, locator, need_id):
     for record in records[:MAX_RESULTS]:
         def get(name, *keys, default=None):
             if name in fields:
-                return _find(record, fields[name])
+                return _field(data,record,fields[name])
             if isinstance(record,dict):
                 for key in keys:
                     if key in record:
@@ -217,7 +273,7 @@ def _map(data, op, address, locator, need_id):
             raise ValueError("mapping")
         raw_url = get("url","url","contentUrl")
         url = _safe_url(raw_url,host) or _safe_url(locator,host) or str(address.copy_with(query=None))
-        body = _text(get("body","body","content","text",default=record))
+        body = _body(data,record,op,get("body","body","content","text",default=record))
         if not body.strip():
             raise ValueError("mapping")
         title = _text(get("title","title","name"))

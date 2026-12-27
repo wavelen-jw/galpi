@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from "react";
-import {Icon, Modal} from "./ui";
+import {Icon, Modal, useAction} from "./ui";
 import "./connectorSources.css";
 
 type Binding = {id:string; revision:number};
@@ -8,10 +8,14 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
 type Values = Record<string,string>;
 type Source = Binding & {name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
   inputs?:Input[]; read_inputs?:Input[]; read_host?:string};
-type Passage = {token:string; title:string; body:string; version:string; url?:string; updated:number; can_read:boolean};
-export type ConnectorPick = Binding & {token:string; name:string; title:string; version:string; url?:string};
-type Props = {onlyId?:string; account:string; model:string; workspace:string; close:()=>void; pick:(p:ConnectorPick)=>void};
-type Request = {action:"list"} | (Binding & (
+type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number; can_read:boolean};
+export type ConnectorPick = Binding & Passage & {name:string; host:string};
+type Props = {onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
+  {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never} |
+  {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string}
+);
+const maxPicks = 20;
+type Request = {action:"list";tokens?:string[]} | (Binding & (
   {action:"search";query:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}));
 
 function fieldValue(field:Input, initial?:Values) {
@@ -70,7 +74,7 @@ function Conditions({fields,initial,busy,read=false,focus=false,changed,submit}:
   </form>;
 }
 
-function sourceUrl(raw?:string) {
+export function sourceUrl(raw?:string) {
   if (!raw) return;
   try {
     const url = new URL(raw);
@@ -78,14 +82,38 @@ function sourceUrl(raw?:string) {
   } catch { /* Keep the registered host visible even without a public link. */ }
 }
 
-function Provenance({source, row, original=false}:{source:Source; row:Passage; original?:boolean}) {
+function Provenance({host, row}:{host:string; row:Passage}) {
   const link = sourceUrl(row.url);
   return <div className="connector-meta">
     {link ? <a href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}>
       출처 {link.host} <Icon name="external" size={14}/>
-    </a> : <span>출처 {original && source.read_host || source.host}</span>}
+    </a> : <span>출처 {host}</span>}
     {row.version && <span>판본 {row.version}</span>}
     {row.updated>0 && <span>갱신 {new Date(row.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</span>}
+  </div>;
+}
+
+export function ConnectorPicks({items,blocked,review,remove}:{
+  items:ConnectorPick[]; blocked:boolean; review:(token:string)=>void; remove:(token:string)=>void;
+}) {
+  return <div className="source-picks" role="group" aria-label="선택한 자료원">
+    <button type="button" className="source-total" disabled={blocked} onClick={()=>review("")}>
+      <Icon name="clip" size={15}/>자료 {items.length}건
+    </button>
+    <div className="source-chips">
+      {items.map(item=>{
+        const title=item.name+" · "+item.title;
+        return <div className="source-chip" key={item.token}>
+          <button type="button" title={title+" · 판본 "+item.version} disabled={blocked}
+            aria-label={title+" 확인"} onClick={()=>review(item.token)}>
+            <span>{title}</span>
+          </button>
+          <button type="button" aria-label={title+" 첨부 해제"} disabled={blocked} onClick={()=>remove(item.token)}>
+            <Icon name="cross" size={14}/>
+          </button>
+        </div>;
+      })}
+    </div>
   </div>;
 }
 
@@ -94,7 +122,10 @@ export function ConnectorSources(props:Props) {
   return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace,props.onlyId])} {...props}/>;
 }
 
-function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
+function SourceDialog({account, model, workspace, close, pick, onlyId, selection=[], change, review}:Props) {
+  const [inspecting,inspect] = useState(review!==undefined);
+  const [invalid, setInvalid] = useState(new Set<string>());
+  const [at,setAt] = useState(()=>Date.now()/1000);
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, select] = useState("");
   const [query, setQuery] = useState("");
@@ -127,11 +158,17 @@ function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
       if (controller.signal.aborted) return;
       if (!response.ok) {
         if ([401,403,404,409,410].includes(response.status)) {
-          setSources([]); select(""); show(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
+          setSources([]); select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
         }
         warn(typeof data.error==="string" && data.error || "자료원 접근 권한과 연결 상태를 확인해 주세요.");
       } else if (request.action==="list") {
+        // Recheck the actual tokens, including expiry, workspace and model grants,
+        // before showing the locally held content of a previous selection.
+        setInvalid(new Set(request.tokens?.filter(t=>!data.valid?.includes(t))));
         const visible:Source[] = onlyId ? data.items.filter((s:Source)=>s.id===onlyId) : data.items;
+        if (source && !visible.some(item=>item.id===source.id && item.revision===source.revision)) {
+          select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
+        }
         setSources(visible);
         if (onlyId) {
           select(visible.length ? onlyId : "");
@@ -144,14 +181,25 @@ function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
     } catch {
       if (!controller.signal.aborted) warn("자료원을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } finally {
-      if (!controller.signal.aborted) setBusy(undefined);
+      if (!controller.signal.aborted) {
+        setAt(Date.now()/1000);
+        setBusy(undefined);
+      }
     }
-  }, [account,model,workspace,onlyId]);
+  }, [account,model,workspace,onlyId,source]);
 
+  const refresh = useAction(()=>send({action:"list",tokens:selection.length ? selection.map(p=>p.token) : undefined}));
   useEffect(()=>{
-    void send({action:"list"});
+    void refresh();
     return ()=>active.current?.abort();
-  }, [send]);
+  }, [refresh]);
+  const rows = [...selection,...(results??[]),detail];
+  const expires = Math.min(...rows.map(p=>p?.expires??0).filter(seconds=>seconds>at));
+  useEffect(()=>{
+    if (!Number.isFinite(expires)) return;
+    const timer=window.setTimeout(()=>setAt(Date.now()/1000),Math.max(0,expires*1000-Date.now())+10);
+    return ()=>clearTimeout(timer);
+  },[expires]);
 
   useEffect(()=>{ if (error) alert.current?.focus(); }, [error]);
   useEffect(()=>{
@@ -168,19 +216,37 @@ function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
     requestAnimationFrame(()=>opener.current?.focus());
   }
 
-  function attach(s:Source, row:Passage) {
-    pick({id:s.id, revision:s.revision, name:s.name, token:row.token,
-      title:row.title, version:row.version, url:sourceUrl(row.url)?.href});
-    close();
+  const expired = (item:Passage)=>invalid.has(item.token) || item.expires<=at;
+  const remove = (item:ConnectorPick)=>change?.(selection.filter(p=>p!==item));
+  function attachButton(s:Source,row:Passage,original=false) {
+    const existing=selection.find(p=>p.id===s.id && (row.selection_id ? p.selection_id===row.selection_id : p.token===row.token));
+    const chosen=existing && !expired(existing);
+    const limit=!existing && selection.length>=maxPicks;
+    if (!chosen && expired(row)) return <small role="status">만료된 자료입니다. 다시 검색하세요.</small>;
+    const attach=()=>{
+      const item={...row,id:s.id, revision:s.revision, name:s.name,
+        host:original && s.read_host || s.host, url:sourceUrl(row.url)?.href};
+      if (pick) { pick(item); close(); return; }
+      if (chosen) remove(existing);
+      else if (existing) change(selection.map(p=>p===existing ? item : p));
+      else if (!limit) change([...selection,item]);
+    };
+    return <button type="button" className="connector-attach" disabled={!!busy || limit}
+      aria-pressed={pick?undefined:!!chosen} onClick={attach}>
+      <Icon name={chosen?"check":"clip"} size={16}/>
+      {pick?"대화에 첨부":chosen?"선택 해제":existing?"다시 선택":"자료 선택"}
+    </button>;
   }
 
-  const notice = <small className="connector-consent">첨부는 30분간 유효합니다. 대화를 보낼 때 선택한 자료가 현재 모델에 전달됩니다.</small>;
+  const notice = <small className="connector-consent">{
+    change && "다른 자료원을 검색해도 선택은 유지됩니다. "
+  }조회 후 30분 동안 유효하며 이번 질문을 보낼 때 현재 모델에 전달됩니다.</small>;
   const issue = error && <div ref={alert} tabIndex={-1} role="alert">{error}</div>;
   const returnButton = <button type="button" autoFocus={!!detail} className="secondary" disabled={!!busy} onClick={back}>
     <Icon name="undo" size={16}/>검색 결과로
   </button>;
   return <Modal title="자료원 검색" close={close} variant="connector-sources">
-    <div className="panel-body" hidden={!!detail || !!reading}>
+    <div className="panel-body" hidden={inspecting || !!detail || !!reading}>
       {!!sources.length && <>
         <label className="connector-label">자료원
           <select disabled={!!onlyId} autoFocus={!onlyId} aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
@@ -220,11 +286,11 @@ function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
           </form>}
         </>}
       </>}
-      {!reading && issue}
+      {!inspecting && !reading && issue}
       {!sources.length && (busy ? <p role="status">이용할 수 있는 자료원을 확인하고 있습니다.</p> :
         <div className="connector-empty">
           {!error && <p role="status">현재 모델에서 이용할 수 있는 자료원이 없습니다. 관리자에게 이용 권한을 확인해 주세요.</p>}
-          <button className="secondary" type="button" onClick={()=>void send({action:"list"})}>
+          <button className="secondary" type="button" onClick={()=>void refresh()}>
             <Icon name="refresh" size={16}/>다시 불러오기
           </button>
         </div>)}
@@ -233,23 +299,21 @@ function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
         {!!results.length && notice}
         {results.map(row=><article key={row.token}>
           <h3>{row.title}</h3>
-          <Provenance source={source} row={row}/>
+          <Provenance host={source.host} row={row}/>
           <div className="connector-text" tabIndex={0}>{row.body}</div>
           <div className="connector-actions">
-            {row.can_read && <button className="secondary" type="button" disabled={!!busy} onClick={e=>{
+            {row.can_read && !expired(row) && <button className="secondary" type="button" disabled={!!busy} onClick={e=>{
               opener.current=e.currentTarget;
               if (source.read_inputs?.length) { warn(""); confirmRead(row); }
               else void send({action:"read",id:source.id,revision:source.revision,token:row.token,
                 values:source.inputs?{}:undefined});
             }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":"원문 조회"}</button>}
-            <button type="button" className="connector-attach" disabled={!!busy} onClick={()=>attach(source,row)}>
-              <Icon name="clip" size={16}/>대화에 첨부
-            </button>
+            {attachButton(source,row)}
           </div>
         </article>)}
       </>}
     </div>
-    {source && reading && source.read_inputs && <div className="panel-body connector-reading">
+    {!inspecting && source && reading && source.read_inputs && <div className="panel-body connector-reading">
       {returnButton}
       <h3>원문 조회 조건</h3>
       <b>{reading.title}</b>
@@ -263,19 +327,54 @@ function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
         }}/>
       {issue}
     </div>}
-    {source && detail && <div className="panel-body connector-detail">
+    {!inspecting && source && detail && <div className="panel-body connector-detail">
       <div className="connector-actions">
         {returnButton}
-        <button type="button" className="primary" onClick={()=>attach(source,detail)}>
-          <Icon name="clip" size={16}/>대화에 첨부
-        </button>
+        {attachButton(source,detail,true)}
       </div>
       {notice}
       <article>
         <h3>{detail.title}</h3>
-        <Provenance source={source} row={detail} original/>
+        <Provenance host={source.read_host || source.host} row={detail}/>
         <div className="connector-text">{detail.body}</div>
       </article>
+    </div>}
+    {inspecting && <div className="panel-body connector-review">
+      <h3>선택한 자료 {selection.length}건</h3>
+      {!selection.length ? <p>선택한 자료가 없습니다.</p> :
+        busy ? <p role="status">자료별 이용 권한을 확인하고 있습니다.</p> :
+        error ? <>{issue}<button className="secondary" type="button" onClick={()=>void refresh()}>다시 확인</button></> :
+        <>
+          <small>전송 시 현재 모델과 업무공간의 이용 권한을 다시 확인합니다.</small>
+          {selection.map(item=>{
+            const unavailable=expired(item);
+            return <section key={item.token} className="connector-review-row">
+              <details open={!unavailable && item.token===review} ref={node=>{
+                if(node && item.token===review) node.scrollIntoView({block:"start"});
+              }}>
+                <summary>{item.name} · {item.title}</summary>
+                {!unavailable && <>
+                  <Provenance host={item.host} row={item}/>
+                  <div className="connector-text" tabIndex={0}>{item.body}</div>
+                </>}
+              </details>
+              <small>{unavailable?"만료되었거나 권한이 변경되었습니다. 제거 후 다시 검색하세요.":
+                <>사용 가능<span className="review-version"> · 판본 {item.version}</span></>}</small>
+              <button type="button" className="icon-btn" aria-label={item.title+" 첨부 해제"} onClick={()=>remove(item)}>
+                <Icon name="cross" size={16}/>
+              </button>
+            </section>;
+          })}
+        </>}
+    </div>}
+    {change && (inspecting || !!selection.length) && <div className="connector-footer">
+      {inspecting ? <button className="secondary" type="button" disabled={!!busy} onClick={()=>inspect(false)}>
+        <Icon name="search" size={16}/>검색 계속
+      </button> : <button className="secondary" type="button" disabled={!!busy} onClick={()=>{inspect(true);void refresh();}}>
+        <Icon name="book" size={16}/>
+        <span aria-live="polite">선택한 자료 {selection.length}건{selection.length>=maxPicks?" (최대)":""}</span>
+      </button>}
+      <button type="button" className="primary" onClick={close}>선택 완료</button>
     </div>}
   </Modal>;
 }

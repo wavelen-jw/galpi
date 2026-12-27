@@ -162,7 +162,7 @@ def bind(db, owner, spec, params, store, destination, workspace):
         if request.connection:
             from ..connectors import skill_use
             receipt["connectionUse"] = skill_use(store, request.connection.model_dump())
-        elif getattr(store, "connector_record", None):
+        elif getattr(store, "connector_records", None):
             raise HTTPException(400, "incompatible_connector")
         if ("\\u0000" in request.model_dump_json()
                 or len({a.source for a in request.attachments}) != len(request.attachments)):

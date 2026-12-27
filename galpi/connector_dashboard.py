@@ -48,7 +48,7 @@ dt{color:var(--sub)}dd{margin:0}
 .test label{flex:1;min-width:130px}.test{align-items:end;margin:10px 0}
 .test input:not([type=checkbox]){margin-bottom:0}
 .results{max-height:380px;overflow:auto}.results details{margin-top:8px;padding:12px;border-radius:10px}
-.results p{white-space:pre-wrap;color:var(--text)}
+.results p{white-space:pre-wrap;color:var(--text)}.results a,.results small{display:block;overflow-wrap:anywhere}
 .error{color:var(--bad);margin-top:8px}.error:empty{display:none}
 .end{justify-content:flex-end}.empty{color:var(--sub);padding:14px 0}
 @media(max-width:750px){
@@ -130,6 +130,7 @@ function show(item, trial={}) {
   el('specFile').value='';
   for (const id of ['catalog','editor-search','editor-read']) el(id).replaceChildren();
   if (lastTest?.id!==item.id || lastTest?.revision!==item.revision) lastTest=undefined;
+  if (reviewedSchema?.id!==item.id || reviewedSchema?.revision!==item.revision) reviewedSchema=undefined;
   current = item;
   dirty = false;
   el('secret').value = '';
@@ -152,6 +153,7 @@ function show(item, trial={}) {
     for (const [role,op] of Object.entries(item.operations)) {
       line(roles[role]+' 기능',op.method==='MCP'?op.tool:op.method+' '+op.endpoint);
       line(roles[role]+' 항목',op.inputs.map(p=>(p.label || p.name)+(p.required?' (필수)':'')).join(', '));
+      if (op.attributes?.length) line(roles[role]+' 본문',op.attributes.map(a=>a.label).join(' · '));
     }
   }
   exportSettings(item);
@@ -243,7 +245,7 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
   el('secret').value = '';
   el('accountFilter').value = '';
   const mcp=current.kind==='mcp';
-  if (!item) lastTest=undefined;
+  if (!item) lastTest=reviewedSchema=undefined;
   prepareDiscovery(source);
   el('methodHint').textContent = {
     openapi:'명세 파일 또는 주소를 불러오고 검색·원문 조회에 사용할 작업을 고르세요.',
@@ -278,11 +280,13 @@ function previews(records) {
     block.open = record===records[0];
     block.append(node('summary', record.title), node('p',record.body));
     if (record.version) block.append(node('small','판본 · '+record.version));
+    if (record.updated) block.append(node('small','자료 갱신 · '+new Date(record.updated*1000)
+      .toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})+' (한국 시간)'));
     if (record.url) {
       try {
         const url = new URL(record.url);
         if (url.protocol === 'https:' && !url.username && !url.password) {
-          const link = node('a','출처 열기 ↗');
+          const link = node('a','출처 열기 ↗　'+record.url);
           link.href = url.href;
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
@@ -324,12 +328,32 @@ async function send(action, extra={}) {
     delete updated.result;
     data = updated;
     root.inert = false;
+    if (action==='save' && item?.operations) {
+      reviewedSchema={id:item.id, revision:item.revision, paths:{}};
+      for (const [role,op] of Object.entries(item.operations)) {
+        const selected=selectedOp(role);
+        if (selected?.endpoint===op.endpoint && selected?.tool===op.tool && selected?.method===op.method)
+          reviewedSchema.paths[role]=selected.paths;
+      }
+    }
+    // Reuse trial inputs only for response edits on the same connection.
+    // No samples, trial values or credentials are persisted by the editor.
+    const inputs = c => JSON.stringify(c.operations,['search','read','method','endpoint','tool','id_input',
+      'inputs','name','type','in','label','required','default','choices']);
+    const keepInputs = action==='save' && lastTest && item?.operations && item.id===lastTest.id &&
+      !extra.secret && item.auth===current.auth && (item.header||'')===(current.header||'') &&
+      inputs(item)===inputs(current);
+    const trial=keepInputs ? lastTest : extra;
     lastTest = action==='test' && item?.operations ? {
+      values:extra.values, read_values:extra.read_values,
       id:item.id, revision:item.revision, sample:result.sample, read_sample:result.read_sample
     } : undefined;
-    show(item || data.items[0], extra);
+    show(item || data.items[0], trial);
     if (action === 'test') {
-      if (item?.operations && result.records?.length) el('records').append(node('h4','검색 결과 미리보기'));
+      if (result.records?.length) {
+        el('records').append(node('h4','사용자와 모델에 보일 검색 결과 미리보기'),
+          node('small','자료원 · '+item.name+'　사용자가 고른 자료의 제목·본문·출처·판본이 전달됩니다.'));
+      }
       previews(result.records || []);
       if (result.read_record) {
         el('records').append(node('h4','원문 미리보기'));
@@ -453,6 +477,9 @@ def dashboard(uid: str, data: dict) -> str:
                 public = {k: op[k] for k in ("name", "method", "tool", "endpoint", "id_input") if k in op}
                 public["fields"] = {k:v for k,v in op.get("fields",{}).items()
                                     if k in ("list","id","title","body","url","version","updated")}
+                if "attributes" in op:
+                    public["attributes"] = [{k:a[k] for k in ("label","path") if k in a}
+                                            for a in op["attributes"]]
                 public["inputs"] = [{k:v for k,v in i.items()
                                      if k in ("name","label","in","type","choices","required","default")}
                                     for i in op.get("inputs",[])]

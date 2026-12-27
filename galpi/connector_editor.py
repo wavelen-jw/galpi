@@ -29,6 +29,27 @@ EDITOR_CSS = """
 #fieldHint{margin:10px 0}
 #discovery h3{margin-bottom:8px}
 #catalog:empty{display:none}
+.response-editor{min-width:0;scroll-margin-top:76px}
+.field-browser,.field-preview{background:var(--bg);border-radius:10px;margin-top:12px;padding:12px}
+.field-browser h4{margin:0 0 4px}
+.candidates{max-height:232px;overflow:auto;margin-top:4px}
+.candidate,.attribute{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center}
+.candidate{border-top:1px solid var(--line);font-size:13px;padding:5px 0}
+.candidate span{color:var(--sub)}
+.candidate button,.attribute .line button{min-height:34px;font-size:13px;padding:5px 10px}
+.candidate button{min-width:64px}
+.attribute{align-items:end;margin-top:8px}
+.attribute .line{margin-bottom:6px;gap:4px}
+.field-preview dl{margin:8px 0;font-size:14px;grid-template-columns:minmax(70px,30%) minmax(0,1fr)}
+.field-preview dd{white-space:pre-wrap}
+.field-preview .error{margin-top:0}
+.field-preview small{display:block;margin-top:6px}
+@media(max-width:750px){
+ .attribute{grid-template-columns:1fr 1fr}
+ .attribute .line {grid-column:1/-1}
+ .candidate{grid-template-columns:1fr auto;gap:2px 6px}
+ .candidate button{grid-row:1/3;grid-column:2}
+}
 @media(max-width:750px){
  .mapping{padding-left:8px}.parameter{padding:10px}.parameter .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
  .mapping input,.mapping select,.test .fields input,.test .fields select{font-size:16px}
@@ -61,7 +82,7 @@ const roles = {search:'검색', read:'원문 조회'};
 const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'판본', updated:'갱신 시각'};
 const typeLabels = {string:'문자', number:'숫자', integer:'정수', boolean:'참·거짓', date:'날짜'};
 const placements = {path:'주소 경로', query:'쿼리', body:'JSON 본문', argument:'도구 인수'};
-let catalog = [], lastTest;
+let catalog = [], lastTest, reviewedSchema;
 function selectField(options, value) {
   const select = node('select');
   for (const [key,text] of Object.entries(options)) select.add(new Option(text, key));
@@ -172,47 +193,244 @@ function getParameter(row) {
   }
   return param;
 }
-function samplePaths(sample) {
-  const paths = [];
-  function visit(value,path,depth) {
-    if (depth>12 || paths.length>200 || value==null) return;
-    if (Array.isArray(value)) {
-      paths.push({path:path||'$',type:'array'});
-      visit(value[0],path,depth+1);
-    } else if (typeof value==='object') {
-      for (const [key,v] of Object.entries(value)) visit(v,path ? path+'.'+key : key,depth+1);
-    } else paths.push({path:path||'$',type:typeof value});
+
+function responsePaths(sample, schema, listPath) {
+  // Expand nested arrays in the schema into concrete paths, just like the trial
+  // response. Only the selected list varies across results.
+  const selected=listPath.replace(/^[\$@](\.|$)/,'');
+  const arrays=new Set(), fields=new Map(), names=new Map();
+  const parents=new Set(schema.filter(p=>p.type==='array').map(p=>p.path));
+  function collect(path,text,label) {
+    let relative=path;
+    if (selected && !path.startsWith(selected+'.')) relative='@.'+path;
+    else if (selected || arrays.has('$')) {
+      const indexed=selected ? path.slice(selected.length+1) : path;
+      if (!/^0(\.|$)/.test(indexed)) return;
+      relative=indexed.replace(/^0(\.|$)/,'');
+    }
+    if (relative.length>240) return;
+    fields.set(relative||'$',text);
+    if (label) names.set(relative||'$',label);
   }
-  visit(sample,'',0);
-  return paths;
+  for (const {path,type,label} of schema) {
+    const parts=path.split('.'), expanded=[];
+    if (path!=='$' && parents.has('$')) expanded.push('0');
+    for (const [i,key] of parts.entries()) {
+      if (i && parents.has(parts.slice(0,i).join('.'))) expanded.push('0');
+      expanded.push(key);
+    }
+    const full=expanded.join('.');
+    if (type==='array') arrays.add(full);
+    else if (type!=='object') collect(full,'명세 · '+(Object.hasOwn(typeLabels,type)?typeLabels[type]:type),label);
+  }
+  function visit(value,path,depth) {
+    if (depth>18 || path.length>240) return;
+    if (Array.isArray(value)) arrays.add(path||'$');
+    if (value && typeof value==='object') {
+      for (const [key,child] of Object.entries(value)) {
+        if (!key || key.trim()!==key || /[.\[\]*\x00-\x1f]/.test(key)) continue;
+        visit(child,path ? path+'.'+key : key,depth+1);
+      }
+    } else collect(path,displayValue(value).slice(0,100));
+  }
+  if (sample!==undefined) visit(sample,'',0);
+  return {arrays,fields,names};
+}
+function displayValue(value) {
+  if (value==null || typeof value==='string' && !value.trim()) return '자료에 없음';
+  return typeof value==='object' ? JSON.stringify(value) : String(value);
+}
+function findValue(value, path) {
+  if (path==='$') return value;
+  for (const key of path.replace(/^\$\./,'').split('.')) {
+    if (!value || typeof value!=='object' || !Object.hasOwn(value,key)) return undefined;
+    value=value[key];
+  }
+  return value;
+}
+function mapping(role) {
+  const fields={};
+  for (const key of Object.keys(fieldLabels)) {
+    const path=el(role+'-'+key).value.trim();
+    if (path) fields[key]=path;
+  }
+  const attributes=[...el(role+'-attributes').children].map(row=>({
+    label:row.querySelector('[data-key=label]').value.trim(),
+    path:row.querySelector('[data-key=path]').value.trim()
+  }));
+  return {fields,attributes};
+}
+function previewFields(target, sample, {fields,attributes}) {
+  const list=fields.list ? findValue(sample,fields.list.replace(/^@\./,'')) : sample;
+  const record=Array.isArray(list) ? list[0] : list;
+  target.replaceChildren(node('b',sample===undefined ? '선택한 표시 항목' : '직전 시험의 첫 항목 미리보기'));
+  if (sample!==undefined && fields.list && fields.list!=='$' && !Array.isArray(list)) {
+    target.append(node('p','원본 응답 일부에서 이 목록을 찾지 못했습니다. 목록 경로를 확인하세요.','error'));
+    return;
+  }
+  const preview = node('dl');
+  function show(label,path) {
+    if (!path) return;
+    const value=path.startsWith('@.') ? findValue(sample,path.slice(2)) : findValue(record,path);
+    const text=sample===undefined ? path : value===undefined ? '응답 일부에 없는 경로' : displayValue(value).slice(0,500);
+    preview.append(node('dt',label),node('dd',text,sample!==undefined && value===undefined ? 'error' : ''));
+  }
+  show('제목',fields.title);
+  for (const {label,path} of attributes) show(label || '항목',path);
+  if (!attributes.some(a=>a.path===fields.body)) show('본문',fields.body);
+  for (const key of ['url','version','updated']) show(fieldLabels[key],fields[key]);
+  if (preview.childElementCount) target.append(preview);
+  target.append(node('small','직접 지정한 항목만 보여 줍니다. 자동 인식 항목과 실제 전달 내용은 저장 후 연결 시험에서 확인하세요.'));
 }
 function responseEditor(role, target, op, sample) {
-  target.append(node('h4','응답 필드'));
-  if (sample!==undefined) target.append(inspect('직전 시험의 '+roles[role]+' 원본 응답 일부',sample,true));
-  const paths = [...(op.paths||[]),...samplePaths(sample)];
-  if (paths.length) target.append(inspect('반환 구조 보기', paths.map(p=>p.path+' · '+p.type).join('\n')));
-  target.append(node('small','목록은 응답 전체에서 찾고 다른 값은 각 항목에서 찾습니다. 하위 필드는 점으로 구분하세요. 예시 data.items, article.title'));
-  const grid = node('div','','fields operation-fields');
-  for (const [key,text] of Object.entries(fieldLabels)) {
-    const control = textField(op.fields?.[key],240,key==='list' ? '전체 응답' : '자동 인식');
-    control.id = role+'-'+key;
-    control.setAttribute('list', role+'-'+(key==='list'?'array':'item')+'-options');
-    grid.append(labelled(text,control));
-  }
-  const arrays = node('datalist'), members = node('datalist');
-  arrays.id=role+'-array-options';
+  const area=node('div','','response-editor');
+  area.id=role+'-response';
+  area.append(node('h4','응답 필드'));
+  if (sample!==undefined) area.append(inspect('직전 시험의 '+roles[role]+' 원본 응답 일부',sample,!!current.error));
+  if (op.paths?.length) area.append(inspect('반환 구조 보기',op.paths.map(p=>[p.path,p.label,p.type].filter(Boolean).join(' · ')).join('\n')));
+  area.append(node('small','목록은 응답 전체에서 찾고 다른 필드는 각 항목에서 찾습니다. 중첩 경로는 점으로 구분하고 배열은 0부터 셉니다. 목록 밖의 값은 @.로 시작하세요.'));
+  const grid=node('div','','fields operation-fields');
+  const picker=node('select'), members=node('datalist');
+  picker.id=role+'-list-picker';
   members.id=role+'-item-options';
-  const options = (list,values)=>list.replaceChildren(...[...new Set(values)].map(v=>new Option(v,v)));
-  options(arrays,paths.filter(p=>p.type==='array').map(p=>p.path));
-  const list = grid.querySelector('#'+role+'-list');
-  const suggest = ()=>{
-    const prefix = list.value.trim();
-    const keys = paths.map(p=>p.path);
-    options(members, prefix && prefix!=='$' ? keys.filter(k=>k.startsWith(prefix+'.')).map(k=>k.slice(prefix.length+1)) : keys);
+  const controls={};
+  for (const [key,text] of Object.entries(fieldLabels)) {
+    const control=controls[key]=textField(op.fields?.[key],240,key==='list' ? '전체 응답' : '자동 인식');
+    control.id=role+'-'+key;
+    if (key!=='list') control.setAttribute('list',members.id);
+    grid.append(labelled(text,control));
+    if (key==='list') grid.append(labelled('목록 선택',picker));
+  }
+  area.append(grid,members);
+  const choices=node('div','','field-browser'), toolbar=node('div','','fields');
+  const destination=selectField({attribute:'본문에 항목 추가', ...Object.fromEntries(
+    Object.entries(fieldLabels).filter(([key])=>key!=='list'))});
+  destination.id=role+'-destination';
+  const filter=textField('',120,'경로나 값으로 찾기');
+  filter.type='search';
+  filter.onkeydown=event=>{if (event.key==='Enter') event.preventDefault();};
+  filter.id=role+'-filter';
+  toolbar.append(labelled('선택한 필드의 용도',destination),labelled('필드 찾기',filter));
+  const candidates=node('div','','candidates');
+  candidates.id=role+'-candidates';
+  choices.append(node('h4',sample===undefined?'명세에서 고르기':'시험 응답에서 고르기'),toolbar,candidates);
+  const attributes=node('div'), preview=node('div','','field-preview');
+  attributes.id=role+'-attributes';
+  preview.id=role+'-preview';
+  let suggestions;
+  function refresh() {
+    const config=mapping(role);
+    previewFields(preview,sample,config);
+    const active=new Set(destination.value==='attribute' ? config.attributes.map(a=>a.path) : [config.fields[destination.value]]);
+    for (const row of candidates.children) {
+      if (!row.dataset.path) continue;
+      const button=row.querySelector('button');
+      button.disabled=active.has(row.dataset.path);
+      button.textContent=button.disabled ? '선택됨' : destination.value==='attribute' ? '추가' : '지정';
+    }
+    for (const row of attributes.children) {
+      row.querySelector('.up').disabled=!row.previousElementSibling;
+      row.querySelector('.down').disabled=!row.nextElementSibling;
+    }
+  }
+  function addAttribute({label,path}={}) {
+    if (attributes.childElementCount>=32) {
+      notice('함께 표시할 항목은 32개까지 등록할 수 있습니다.',true);
+      return;
+    }
+    const row=node('div','','attribute'), name=textField(label,80,'예시 지표'), field=textField(path,240,'예시 indicator.value');
+    name.required=field.required=true;
+    name.dataset.key='label';
+    field.dataset.key='path';
+    field.setAttribute('list',members.id);
+    const buttons=node('div','','line');
+    const up=actionButton('↑',()=>move(true),'secondary up'), down=actionButton('↓',()=>move(false),'secondary down');
+    up.setAttribute('aria-label','항목 위로');
+    down.setAttribute('aria-label','항목 아래로');
+    function move(before) {
+      if (before) row.previousElementSibling.before(row);
+      else row.nextElementSibling.after(row);
+      dirty=true;
+      refresh();
+    }
+    buttons.append(up,down,actionButton('삭제',()=>{
+      row.remove();
+      dirty=true;
+      refresh();
+    },'delete'));
+    row.append(labelled('표시 이름',name),labelled('필드 경로',field),buttons);
+    attributes.append(row);
+    return name;
+  }
+  function showCandidates() {
+    const query=filter.value.trim().toLocaleLowerCase();
+    candidates.replaceChildren();
+    for (const [path,value] of suggestions.fields) {
+      const label=suggestions.names.get(path);
+      if (query && ![path,value,label].join(' ').toLocaleLowerCase().includes(query)) continue;
+      const row=node('div','','candidate');
+      row.dataset.path=path;
+      const use=actionButton('',()=>{
+        if (destination.value==='attribute') {
+          if (!addAttribute({label:label || path.replace(/^@\./,'').slice(0,80),path})) return;
+        } else controls[destination.value].value=path;
+        dirty=true;
+        refresh();
+      });
+      row.append(node('b',label ? label+' · '+path : path),node('span',value),use);
+      candidates.append(row);
+    }
+    if (!candidates.childElementCount) candidates.append(node('small','해당하는 항목이 없습니다.'));
+    refresh();
+  }
+  function suggest() {
+    const selected=controls.list.value.trim();
+    suggestions=responsePaths(sample,op.paths||[],selected);
+    picker.replaceChildren(new Option('직접 입력 또는 전체 응답',''),...[...suggestions.arrays].map(path=>new Option(path,path)));
+    if (suggestions.arrays.has(selected)) picker.value=selected;
+    picker.disabled=!suggestions.arrays.size;
+    members.replaceChildren(...[...suggestions.fields.keys()].map(v=>new Option(v,v)));
+    choices.hidden=!suggestions.fields.size;
+    showCandidates();
+  }
+  picker.onchange=()=>{
+    controls.list.value=picker.value;
+    dirty=true;
+    suggest();
   };
-  list.oninput = suggest;
+  controls.list.oninput=suggest;
+  destination.onchange=refresh;
+  filter.oninput=showCandidates;
+  const header=node('div','','line split');
+  const add=actionButton('＋ 항목 직접 추가',()=>{
+    const name=addAttribute();
+    if (name) {
+      dirty=true;
+      refresh();
+      name.focus();
+    }
+  });
+  add.id=role+'-add-attribute';
+  header.append(node('h4','본문에 함께 표시할 항목'),add);
+  if (role==='read') {
+    const copy=actionButton('검색 응답 설정 복사',()=>{
+      if (!el('search-attributes')) return notice('먼저 검색 기능을 선택하세요.',true);
+      const config=mapping('search');
+      for (const [key,control] of Object.entries(controls)) control.value=config.fields[key] || '';
+      attributes.replaceChildren();
+      config.attributes.forEach(addAttribute);
+      dirty=true;
+      suggest();
+    });
+    copy.id='search-copy-to-read';
+    header.append(copy);
+  }
+  area.append(choices,header,node('small','지표·대상·기준 시점·단위 등을 골라 표시 이름과 순서를 정하세요. 항목만 고르면 해당 항목만 본문에 들어갑니다.'),attributes,preview);
+  target.append(area);
+  for (const attribute of op.attributes||[]) addAttribute(attribute);
+  grid.addEventListener('input',event=>{if (event.target!==controls.list) refresh();});
+  attributes.oninput=refresh;
   suggest();
-  target.append(grid,arrays,members);
 }
 function selectedOp(role) {
   const index = el('operation-'+role).value;
@@ -315,7 +533,7 @@ function selectOperations(operations, item=null, result={}) {
       info.ontoggle = ()=>{
         if (!info.open || info.querySelector('pre')) return;
         const rows = op.inputs.map(i=>i.name+' · '+i.type+(i.required?' · 필수':''));
-        const paths=(op.paths||[]).map(p=>p.path+' · '+p.type);
+        const paths=(op.paths||[]).map(p=>[p.path,p.label,p.type].filter(Boolean).join(' · '));
         info.append(node('pre',['입력 항목',...rows,'','반환 구조',...paths].join('\n')));
       };
       summary.append(info);
@@ -338,7 +556,11 @@ function prepareDiscovery(item) {
     '파일을 선택하면 주소는 상대 경로의 기준으로만 사용합니다. 주소만 입력하면 해당 서버로 명세를 요청하며 입력한 인증값이 전달됩니다.' :
     '입력한 주소와 인증정보로 도구 목록을 요청합니다. 직접 입력한 검색·조회 설정 대신 목록에서 작업을 선택할 수 있습니다.';
   const result = lastTest?.id===item.id && lastTest?.revision===item.revision ? lastTest : null;
-  selectOperations(Object.values(item.operations || {}),item,result || {});
+  // Keep field suggestions for this review only, apart from the saved configuration.
+  const operations={};
+  for (const [role,op] of Object.entries(item.operations || {}))
+    operations[role]={...op,paths:reviewedSchema?.paths[role] || []};
+  selectOperations(Object.values(operations),{...item,operations},result || {});
 }
 async function discover() {
   if (busy) return;
@@ -385,12 +607,14 @@ function collectOperations(c) {
     const op=selectedOp(role);
     if (!op) continue;
     const endpoint=op.method==='MCP'?c.endpoint:el(role+'-endpoint').value.trim();
-    const fields={};
-    for (const key of Object.keys(fieldLabels)) {
-      const path=el(role+'-'+key).value.trim();
-      if (path) fields[key]=path;
-    }
+    const {fields,attributes}=mapping(role);
     const saved={name:op.name,method:op.method,endpoint,fields,inputs:inputRows(role).map(getParameter)};
+    if (attributes.length) {
+      if (new Set(attributes.map(a=>a.label)).size!==attributes.length ||
+          new Set(attributes.map(a=>a.path)).size!==attributes.length)
+        throw new Error(roles[role]+'에서 표시 이름이나 필드 경로가 중복되었습니다.');
+      saved.attributes=attributes;
+    }
     if (op.method==='MCP') saved.tool=el(role+'-tool').value.trim();
     if (role==='read') saved.id_input=el('read-id_input').value;
     c.operations[role]=saved;
@@ -465,6 +689,14 @@ function renderSamples(result) {
     const view=inspect(roles[role]+' 원본 응답 일부',sample,!!current.error);
     view.id='sample-'+role;
     area.append(view);
+    if (!current.managed) {
+      const button=actionButton(roles[role]+' 응답에서 항목 고르기',()=>{
+        edit(current);
+        el(role+'-response').scrollIntoView({block:'start'});
+      });
+      button.id='edit-sample-'+role;
+      area.append(button);
+    }
   }
 }
 function exportSettings(item) {

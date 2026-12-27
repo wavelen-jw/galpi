@@ -1,6 +1,6 @@
 """Request validation shared by Chat Next and the authenticated Galpi API."""
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -56,6 +56,10 @@ class Send(BaseModel):
     onedit: dict | None = None
 
 
+ConnectorToken = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+MAX_CONNECTOR_PICKS = 20
+
+
 class DirectSend(Send):
     # The authenticated Galpi composer submits the actual selected attachments.
     # Keep the old API contract for other clients and for the public preview.
@@ -69,7 +73,8 @@ class DirectSend(Send):
     writing_mode: Literal["auto", "off"] | None = None
     # Reuse a visible request in the same chat without creating a new chat.
     retry_of: str | None = Field(default=None, max_length=40)
-    connector: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
+    connector: ConnectorToken | None = None
+    connectors: list[ConnectorToken] = Field(default_factory=list, max_length=MAX_CONNECTOR_PICKS)
 
 
 class Fork(BaseModel):

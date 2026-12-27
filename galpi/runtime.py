@@ -482,9 +482,9 @@ class Run(engine.Run):
             prepare_comparison(self.evidence, frames)
         from .packing import paired_changes
         paired_changes(frames[-1].records)
-        if record := getattr(self.store, "connector_record", None):
-            from .connectors import add_passage
-            add_passage(self, frames[-1], record)
+        if records := getattr(self.store, "connector_records", None):
+            from .connectors import add_passages
+            add_passages(self, frames[-1], records)
         context = getattr(self.params, "onedit", None)
         if context:
             # One turn only, before the existing budget fit. Never replay selection handles.
@@ -820,7 +820,7 @@ class Run(engine.Run):
             if (s.form is not scan or scan.turn != self.turn or scan.bound != s.current
                     or min(s.expires, scan.expires) <= ms()):
                 raise PermissionError("form_stale")
-        if getattr(self.store, "connector_record", None) or getattr(self.store, "connector_grants", None):
+        if getattr(self.store, "connector_records", None) or getattr(self.store, "connector_grants", None):
             from .connectors import guard
             guard(db, self)
         # Revalidate before sending a follow-up and before publishing a citation.
@@ -858,9 +858,9 @@ class Run(engine.Run):
             self.receipts[-1]["documentOrigins"] = sorted(self.store.editor_origins)
         from .shared import inherit_turn
         inherit_turn(db, self)
-        if record := getattr(self.store, "connector_record", None):
+        if records := getattr(self.store, "connector_records", None):
             from .connectors import persist
-            persist(db, self, record)
+            persist(db, self, records)
         memory.commit(self, db)
         if getattr(self.store, "common",False) and self.store.auto_memory:
             from .daily import enqueue

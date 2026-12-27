@@ -1,5 +1,6 @@
 """Rendering tests for the server-only connector administration page."""
 import base64
+from contextlib import contextmanager
 import hashlib
 from html import unescape
 import json
@@ -84,6 +85,7 @@ def test_operation_editor_limits_metadata_and_does_not_embed_probes_or_credentia
     item.update(read_only=True, operations={
         "search":dict(method="GET", name="search", endpoint="https://docs.internal/search",
                       inputs=[param], fields={"list":"data.rows","title":"name","auth":"private-fixture"},
+                      attributes=[dict(label=attack,path="value.0",secret="private-fixture")],
                       sample="private-fixture", paths=["private-fixture"]),
         "read":dict(method="GET", name="read", endpoint="https://docs.internal/{doc}",
                     inputs=[], id_input="doc", fields={"body":"detail.text"}, _secret="private-fixture"),
@@ -97,6 +99,7 @@ def test_operation_editor_limits_metadata_and_does_not_embed_probes_or_credentia
     assert item["read_only"] and set(item["operations"])=={"search","read"}
     search, read = item["operations"]["search"],item["operations"]["read"]
     assert search["fields"]=={"list":"data.rows","title":"name"}
+    assert search["attributes"] == [dict(label=attack,path="value.0")]
     assert "sample" not in search and "paths" not in search
     assert search["inputs"]==[{k:v for k,v in param.items() if k!="secret"}]
     assert read["id_input"]=="doc" and read["fields"]["body"]=="detail.text"
@@ -113,9 +116,26 @@ def test_discovery_and_trial_use_same_origin_and_read_only_review():
     assert 'accept=".json,.yaml,.yml"' in page
 
 
-def test_openapi_source_change_never_pairs_new_credentials_with_old_operation():
+@contextmanager
+def screen(serve):
     """Chrome with synthetic responses only. CHROME_BIN can point to an installed browser."""
     playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p:
+        chrome = os.getenv("CHROME_BIN") or p.chromium.executable_path
+        if not Path(chrome).is_file():
+            pytest.skip("requires Chrome or CHROME_BIN")
+        browser = p.chromium.launch(executable_path=chrome)
+        page = browser.new_page()
+        page.set_default_timeout(4000)
+        page.route("**/*", serve)
+        page.goto("https://admin.test/work/ops/connectors")
+        try:
+            yield page
+        finally:
+            browser.close()
+
+
+def test_openapi_source_change_never_pairs_new_credentials_with_old_operation():
     spec = "https://second.test/openapi.json"
     target = "https://second.test/search"
 
@@ -138,18 +158,12 @@ def test_openapi_source_change_never_pairs_new_credentials_with_old_operation():
         body = route.request.post_data_json
         requests.append(body)
         if body["action"] == "discover":
-            return route.fulfill(json={"operations":[operation(target)]})
+            return route.fulfill(json={"operations":[dict(operation(target),paths=[
+                dict(type="array",path="rows"), dict(type="array",path="rows.schools"),
+                dict(type="string",path="rows.schools.name",label="학교명")])]})
         return route.fulfill(json=dict(data, items=[dict(body["config"], has_secret=True)]))
 
-    with playwright.sync_playwright() as p:
-        chrome = os.getenv("CHROME_BIN") or p.chromium.executable_path
-        if not Path(chrome).is_file():
-            pytest.skip("requires Chrome or CHROME_BIN")
-        browser = p.chromium.launch(executable_path=chrome)
-        page = browser.new_page()
-        page.set_default_timeout(4000)
-        page.route("**/*", serve)
-        page.goto("https://admin.test/work/ops/connectors")
+    with screen(serve) as page:
         page.click("#modify")
         page.fill("#secret", "first-test-value")
         page.select_option("#route", spec)
@@ -161,6 +175,8 @@ def test_openapi_source_change_never_pairs_new_credentials_with_old_operation():
         assert not requests
         page.click("#discover")
         page.select_option("#operation-search", "0")
+        page.select_option("#search-list-picker", "rows")
+        assert "schools.0.name" in page.text_content("#search-candidates")
         page.check("#readOnly")
         page.click("#editor button[type=submit]")
         page.wait_for_selector("#modify")
@@ -170,6 +186,8 @@ def test_openapi_source_change_never_pairs_new_credentials_with_old_operation():
         assert "second-test-value" not in page.text_content("#exportSettings")
 
         page.click("#modify")
+        assert "학교명" in page.text_content("#search-candidates")
+        assert "학교명" not in page.text_content("#exportSettings")
         page.fill("#secret", "different-test-value")
         page.set_input_files("#specFile", dict(name="spec.yaml", mimeType="text/yaml", buffer=b"openapi: 3.0.1"))
         assert not page.input_value("#secret") and not page.locator("#search-endpoint").count()
@@ -179,4 +197,77 @@ def test_openapi_source_change_never_pairs_new_credentials_with_old_operation():
         assert requests[-1]["auth"] == "none" and "secret" not in requests[-1]
         page.click("#clearSpec")
         assert not page.input_value("#secret") and not page.locator("#search-endpoint").count()
-        browser.close()
+
+
+def test_admin_maps_nested_sample_into_ordered_fields_and_exports_without_trial_data():
+    endpoint = "https://stats.test/observations"
+    arg = {"name":"period", "label":"기간", "type":"string", "in":"query", "required":True}
+    op = dict(name="stats", method="GET", endpoint=endpoint, inputs=[arg], fields={"body":"value"})
+    saved = dict(id="abc", revision=1, kind="openapi", name="기관 통계", endpoint=endpoint,
+                 auth="none", audience="all", models=["luna"], read_only=True,
+                 operations={"search":op, "read":dict(op, id_input="period")})
+    data = dict(example(), items=[saved], allow_public=False, routes=[endpoint])
+    sample = [{"publisher":"가상청"}, [{"indicator":{"name":"교육"}, "period":"2025", "values":[42, 0]}]]
+    requests = []
+
+    def serve(route):
+        if route.request.url != "https://admin.test/work/ops/connectors":
+            return route.abort()
+        if route.request.method == "GET":
+            return route.fulfill(body=dashboard("1"*32, data), content_type="text/html; charset=utf-8",
+                                 headers={"Content-Security-Policy":CSP})
+        body = route.request.post_data_json
+        requests.append(body)
+        if body["action"] == "test":
+            first = len(requests)==1
+            saved.update(tested=not first, error="필드 경로를 확인하세요." if first else "")
+            result = dict(id=saved["id"], sample=sample)
+            if not first:
+                result["records"] = [dict(title="2025", body="지표 | 교육\\n값 | 42", version="2026-A",
+                                          updated=1767225600, url="https://stats.test/42")]
+            return route.fulfill(json=dict(data, result=result))
+        saved.update(body["config"], revision=2, error="")
+        return route.fulfill(json=dict(data, result={"id":saved["id"]}))
+
+    with screen(serve) as page:
+        page.set_viewport_size(dict(width=390,height=840))
+        page.fill('#tester [data-name="period"]', "2024:2025")
+        page.click("#tester button[type=submit]")
+        page.click("#edit-sample-search")
+        page.select_option("#search-list-picker", "1")
+        page.fill("#search-filter", "교육")
+        candidates = page.locator("#search-candidates")
+        assert candidates.locator("button").count()==1
+        candidates.locator("button").click()
+        assert candidates.locator("button").is_disabled()
+        page.fill("#search-filter", "")
+        attributes = page.locator("#search-attributes .attribute")
+        attributes.first.locator("[data-key=label]").fill("지표")
+        candidates.locator('[data-path="@.0.publisher"] button').click()
+        attributes.last.locator("[data-key=label]").fill("기관")
+        attributes.last.locator(".up").click()
+        candidates.locator('[data-path="values.1"] button').click()
+        assert "0" in page.text_content("#search-preview")
+        attributes.last.locator(".delete").click()
+        for target,path in (("body","values.0"), ("id","period"), ("title","period")):
+            page.select_option("#search-destination",target)
+            candidates.locator(f'[data-path="{path}"] button').click()
+            assert page.input_value("#search-"+target)==path
+        preview = page.text_content("#search-preview")
+        assert preview.index("가상청") < preview.index("교육") and "42" in preview
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("#search-copy-to-read")
+        assert page.input_value("#read-body")=="values.0"
+        page.click("#editor button[type=submit]")
+        page.wait_for_selector("#modify")
+        ops = requests[-1]["config"]["operations"]
+        assert ops["search"]["attributes"]==ops["read"]["attributes"]==[
+            dict(label="기관",path="@.0.publisher"), dict(label="지표",path="indicator.name")]
+        assert "교육" not in json.dumps(ops, ensure_ascii=False)
+        exported = json.loads(page.text_content("#exportSettings pre"))
+        assert exported["operations"]==ops
+        assert page.input_value('#tester [data-name="period"]')=="2024:2025"
+        page.click("#tester button[type=submit]")
+        page.wait_for_selector("#records details")
+        for value in ("지표 | 교육", "값 | 42", "2026-A", "https://stats.test/42"):
+            assert value in page.text_content("#records")

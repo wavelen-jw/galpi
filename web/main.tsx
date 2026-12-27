@@ -13,7 +13,7 @@ import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
-import { ConnectorSources, type ConnectorPick } from "./ConnectorSources";
+import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from "./ConnectorSources";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
@@ -104,6 +104,12 @@ function Progress({step,start}:{step:string;start:number}) {
     {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}</span>;
 }
 type JoinedDocument={team:string;doc:string;account:string};
+function exclusionNotice(doc:Doc) {
+  return doc.name+" 파일을 첨부에서 제외했습니다. "+(doc.approved
+    ? "업무공간에는 남아 자동 참조될 수 있습니다."
+    : "업무공간에 보관되며 현재 자동 참조되지 않습니다.");
+}
+
 function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [demo, setDemo] = useState<Demo | null>(null);
   const [welcomeIndex, setWelcomeIndex] = useState(()=>Math.floor(Math.random()*welcomeMessages.length));
@@ -225,13 +231,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [memoryBody,MB]=useState("");
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
   const [evidence, setEvidence] = useState("");
+  const [evidenceUrl,setEvidenceUrl] = useState<string>();
   const [origin, setOrigin] = useState<string>();
   const [slides,setSlides]=useState<Ref["slides"]>();
   const [scanImage,setScanImage]=useState("");
   const [scanLocation,setScanLocation]=useState("");
   const evidenceId=useRef(0);
   const [markdownView,setMarkdownView]=useState(false);
-  function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false){setMarkdownView(markdown);evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);}
+  function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false,url?:string){setEvidenceUrl(url);setMarkdownView(markdown);evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);}
   function returnToSource(tid:string){
     void navigate(async()=>{
       const row=await req("/turns/"+tid+"/origin");
@@ -728,12 +735,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const canConsult = hosted && common && !threadOnly && !!demo?.accountLogin && !!demo.workspace &&
     !studio && !example && !web && !correction;
   const sourceBinding = JSON.stringify([demo?.workspace, chat?.id, sourceSpace, model, canConsult]);
-  const [sourceDialog, setSourceDialog] = useState("");
-  const [sourcePick, setSourcePick] = useState<(ConnectorPick & {binding:string})>();
-  const selectedSource = sourcePick?.binding === sourceBinding ? sourcePick : undefined;
+  const [sourceDialog, setSourceDialog] = useState<{binding:string;review?:string}>();
+  const [sourcePicks, setSourcePicks] = useState<{binding:string;items:ConnectorPick[]}>();
+  const selectedSources = sourcePicks?.binding===sourceBinding ? sourcePicks.items : [];
+  const showSources = (review?:string)=>setSourceDialog({binding:sourceBinding,review});
+  const changeSources = (items:ConnectorPick[])=>setSourcePicks(items.length?{binding:sourceBinding,items}:undefined);
   useEffect(()=>{
-    setSourceDialog(current=>current===sourceBinding ? current : "");
-    setSourcePick(current=>current?.binding===sourceBinding ? current : undefined);
+    setSourceDialog(current=>current?.binding===sourceBinding ? current : undefined);
+    setSourcePicks(current=>current?.binding===sourceBinding ? current : undefined);
   }, [sourceBinding]);
   // A skill can refer to editions that were never attached to this chat.
   // Reopen the full picker after an account refresh replaces the hot set.
@@ -1063,7 +1072,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   // the files the user personally attached untouched.
   const linked = work.writing?.fromLibrary;
   const skillSource = work.writing?.connection;
-  const wrongSource = !!(skillSource && selectedSource && skillSource.id!==selectedSource.id);
+  const wrongSource = !!skillSource && selectedSources.some(item=>item.id!==skillSource.id);
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
   const awaitingPermission = outgoing.some(unavailable);
   const summaryMissing=input.trim()===weeklyRequest && !!weekly.summaryIds?.some(id=>!selected.includes(id));
@@ -1186,8 +1195,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     retry?: Turn,
   ) {
     if (studio || !approvedForSend || !me || !text.trim() || foreground.current || busy || navigating || backgroundTurn) return;
-    if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSource))) {
-      if(canConsult) setSourceDialog(sourceBinding);
+    if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSources.length))) {
+      if(canConsult) showSources();
       else E("이 스킬에 필요한 자료를 조회할 수 없습니다. 모델과 사용 권한을 확인해 주세요.");
       return;
     }
@@ -1196,7 +1205,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       questionTarget.current=undefined;
     }
     if (!retry && directChat && !example && !work.editor?.pin && !work.shared?.pin) {
-      const kind=composeHint(text,!!selectedSource || !!files.length || !!(work.editor?.name && !work.editor.untouched) ||
+      const kind=composeHint(text,!!selectedSources.length || !!files.length || !!(work.editor?.name && !work.editor.untouched) ||
         !!chat?.turns.some(t=>t.status==="completed" && t.attachments.length>0));
       if (kind) {setHint({kind,text,chat:id}); return;}
     }
@@ -1243,7 +1252,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         model: hosted ? model : undefined,
         parent,
         files:requestFiles,
-        connector:retry ? undefined : selectedSource?.token,
+        connectors:!retry && selectedSources.length ? selectedSources.map(item=>item.token) : undefined,
         current_only:only || undefined,
         onedit:edit.pin?.memoBatch ? {...edit.context,memoBatch:edit.pin.memoBatch.map(memoPayload)}:edit.context,
         writing_mode:requestWeb || requestCorrection ? undefined : edit.writingMode,
@@ -1263,7 +1272,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (directChat) {
         if(!retry) {
           draftStore.write(chat?.id ?? "","");
-          setSourcePick(undefined);
+          setSourcePicks(undefined);
           I("");
         }
         setAcceptedChat(id);
@@ -1385,11 +1394,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       await send(chat.id, chat.head, t.question, t.attachments, t.workspace, t);
       return;
     }
-    if (((input && input !== t.question) || selected.length) &&
+    if (((input && input !== t.question) || selected.length || selectedSources.length) &&
         !confirm("입력 중인 내용과 첨부를 이전 질문으로 바꿀까요?")) return;
     draftStore.write(chat?.id ?? "",t.question);
     I(t.question);
     select(t.attachments);
+    setSourcePicks(undefined);
     C(false);
     W(false);
     EV("");
@@ -1488,7 +1498,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const range=/^(?:question|answer):(\d+)-(\d+)$/.exec(r.location);
       const where=range ? (Number(range[1])+1)+"~"+range[2]+"자" : sourceLocation(r.location);
       const position=[r.title,r.article,r.slideNumber ? "슬라이드 "+r.slideNumber : where].filter(Boolean).join(" · ");
-      EV([label,position,r.source.startsWith("C.") && r.url,cellText(r.location,r.excerpt)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides);
+      if (r.source.startsWith("C.")) {
+        const published = r.updated && r.updated>0 ? "갱신 "+new Date(r.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}) : "";
+        const metadata = ["S"+number,r.title,r.version && "판본 "+r.version,published].filter(Boolean).join(" · ");
+        EV(metadata+"\n\n"+r.excerpt,r.source,r.location,r.slides,false,sourceUrl(r.url)?.href);
+      } else EV([label,position,cellText(r.location,r.excerpt)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides);
       return;
     }
     if (r.source.startsWith("https://") || r.source.startsWith("http://")) {
@@ -1577,7 +1591,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
   async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask},resumeStudio=false) {
     const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
-    const needsChoice=selected.length>0 || input.trim().length>=30 || input.trim().includes("\n");
+    const needsChoice=selected.length>0 || selectedSources.length>0 || input.trim().length>=30 || input.trim().includes("\n");
     if(clearing && needsChoice && !task &&
         !confirm("작성 중인 글과 첨부 선택을 버리고 새 대화를 시작할까요? 취소하면 계속 작성할 수 있습니다."))return;
     if(!await work.departure())return;
@@ -1595,6 +1609,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         // Create the next chat on send or when a document needs a stable ID.
         return navigate(async () => {
           if (model !== storage && !common) await refresh(model);
+          setSourcePicks(undefined);
           setResetDraft(clearing && !needsChoice && !project && !task ? input : "");
           if(clearing && task)draftStore.write("","");
           if(task){
@@ -1900,8 +1915,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   </> : <span>자료를 불러올 수 없습니다.</span>}
                   <button className="icon-btn" aria-label="제외" aria-description={d && d.name+" v"+d.version} title={d ? d.name+" v"+d.version+" 제외" : "첨부에서 제외"} disabled={blocked}
                     onClick={() => { if (id===linked) work.unpin(); select(selected.filter(k => k !== id));
-                      if(d) E(d.approved ? "첨부에서 제외했습니다. 업무공간에는 남아 자동 참조될 수 있습니다." :
-                        "첨부에서 제외했습니다. 업무공간에 보관되며 현재 자동 참조되지 않습니다."); }}>
+                      if(d) E(exclusionNotice(d)); }}>
                     <Icon name="cross" size={17}/></button>
                 </div>;
               })}
@@ -1924,21 +1938,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {[...new Set(outgoing.map(id => attachmentNotice(filesById.get(id))))].map(note =>
               note && <small key={note} role="status" className="sheet-notice">{note}</small>)}
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
-            {skillSource && canConsult && (!selectedSource || wrongSource) &&
+            {skillSource && canConsult && (!selectedSources.length || wrongSource) &&
               <div className="skill-source-callout" role="group" aria-label="스킬 연결 자료원">
                 <span><b>{skillSource.required?"필수":"선택"} 자료원</b> · {skillSource.purpose}
                   {wrongSource && <small role="alert">첨부한 자료와 다릅니다. 교체하거나 첨부를 해제하세요.</small>}</span>
-                <button className="secondary" type="button" disabled={blocked} onClick={()=>setSourceDialog(sourceBinding)}>
+                <button className="secondary" type="button" disabled={blocked} onClick={()=>showSources()}>
                   <Icon name="search" size={15}/>자료원 조회
                 </button>
               </div>}
-            {selectedSource && <div className="active-tools" role="group" aria-label="선택한 자료원">
-              <button disabled={blocked} type="button" title={selectedSource.title}
-                onClick={()=>setSourcePick(undefined)} aria-label={selectedSource.title+" 첨부 해제"}>
-                <Icon name="external" size={15}/><span className="source-pick-title">{selectedSource.name} · {selectedSource.title}</span>
-                <Icon name="cross" size={14}/></button>
-              <small>이번 질문에만 첨부</small>
-            </div>}
+            {!!selectedSources.length && <ConnectorPicks items={selectedSources} blocked={blocked} review={showSources}
+              remove={token=>changeSources(selectedSources.filter(item=>item.token!==token))}/>}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
@@ -2008,7 +2017,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
                   {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
-                  {canConsult && <button onClick={()=>{addMenu(null);setSourceDialog(sourceBinding);}}>
+                  {canConsult && <button onClick={()=>{addMenu(null);showSources();}}>
                     <Icon name="external"/>자료원 검색</button>}
                   <AttachmentFormats/>
                 </Popover>}
@@ -2070,9 +2079,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           </div>
         </div>
       </Modal>}
-    {canConsult && sourceDialog===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
-      model={model} workspace={sourceSpace} onlyId={skillSource?.id} close={()=>setSourceDialog("")}
-      pick={p=>setSourcePick({...p,binding:sourceBinding})}/>}
+    {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
+      model={model} workspace={sourceSpace} onlyId={skillSource?.id} close={()=>setSourceDialog(undefined)}
+      selection={selectedSources} change={changeSources} review={sourceDialog.review}/>}
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">
         <label className="search-field"><Icon name="search"/>
@@ -2130,6 +2139,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           attach={id=>{
             showSettings(null);
             requestComposerFocus(true);
+            const doc=filesById.get(id);
+            if (doc && error===exclusionNotice(doc)) E("");
             select(old=>[...new Set([...old,id])]);
           }}
           remove={async id=>{
@@ -2283,6 +2294,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           <small>그림은 일부만 표시될 수 있습니다. 표식이 보이지 않으면 원본 파일을 확인하세요.</small>
           <h4>추출한 텍스트</h4>
         </>}
+        {evidenceUrl && <a className="connector-evidence-link" href={evidenceUrl} target="_blank" rel="noopener noreferrer">
+          <Icon name="external" size={16}/>{evidenceUrl}
+        </a>}
         <pre>{evidence}</pre>
         {origin?.startsWith("D")&&/\.xml(?:\/|$)/i.test(scanLocation)&&
           <details><summary>상세 위치</summary><code>{scanLocation}</code></details>}

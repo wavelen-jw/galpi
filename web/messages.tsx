@@ -17,6 +17,7 @@ export { sourceLocation };
 function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
   if (ref.source.startsWith("M")) return ref.title;
+  if (ref.source.startsWith("C.")) return ref.title+(ref.version ? " · 판본 "+ref.version : "");
   return ref.title + (doc ? " · v"+doc.version+(doc.final||doc.confirmed===doc.id?" · 확정본":"") : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + sourceLocation(ref.location));
 }
 
@@ -161,10 +162,15 @@ function Message(p: Props) {
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
-  const references=t.refs.flatMap((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web") ? [
+  const referenceButton = (r:Turn["refs"][number],i:number)=>
     <button className="ref" key={i} title={r.title + " · " + sourceLocation(r.location)} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
-    </button>] : []);
+    </button>;
+  const references=t.refs.map((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web")
+    ? referenceButton(r,i) : null).filter(Boolean);
+  const uncited=!p.readOnly && t.status==="completed" ? t.refs.flatMap((r,i)=>
+    r.source.startsWith("C.") && r.source.split(".")[3]?.split("~")[0]===t.id && !cited.has(i+1)
+      ? [referenceButton(r,i)] : []) : [];
   return (
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
@@ -236,6 +242,10 @@ function Message(p: Props) {
           <summary>근거 출처 · {documents.size>0 && <>파일 {documents.size}개 · </>}근거 {references.length}곳</summary>
           {references}
         </details>)}
+        {!!uncited.length && <details className="context-sources">
+          <summary>답변에 인용되지 않은 선택 자료 · {uncited.length}건</summary>
+          {uncited}
+        </details>}
       </div>
       {full ? <div className="actions">
         {answer && <>

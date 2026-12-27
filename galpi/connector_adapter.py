@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 
 from .backend.mcp import read_tool
+from .connector_discovery import DIMENSIONS, dimension_label
 from .live import LiveSource
 from .skills import KEY, Scope
 
@@ -188,6 +189,47 @@ def _learn(data, operation, value):
     return rows
 
 
+def _number(value):
+    return type(value) in (int,float) or (
+        isinstance(value,str) and len(value) < 128 and
+        bool(re.fullmatch(r"[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?%?",
+                          value.strip())))
+
+
+def _dimensions(record):
+    # Old registrations may have mapped only the measure. Keep known, short
+    # labels from that same record, never arbitrary nested data or other rows.
+    selected = {}
+    for key, value in record.items():
+        if not isinstance(key,str) or len(key)>80 or "." in key or not (label := dimension_label(key)):
+            continue
+        if isinstance(value,dict):
+            key = next((k for k in ("name","label","value") if k in value),None)
+            if key is None:
+                continue
+            value = value[key]
+        if (isinstance(value,(dict,list)) or len(str(value)) > 240 or not str(value).isprintable()
+                or "://" in str(value)):
+            continue
+        selected.setdefault(label,value)
+    return [(key,selected[key]) for key in DIMENSIONS if key in selected]
+
+
+def format_columns(columns):
+    lines = []
+    for label, value in columns:
+        text = str(value).strip() if value is not None else ""
+        if isinstance(value,bool):
+            text = text.lower()
+        lines.append(label + " | " + (text or "자료에 없음"))
+    return "\n".join(lines)
+
+
+def numeric_body(record, value):
+    columns = _dimensions(record) if isinstance(record,dict) else []
+    return format_columns([*columns, ("값",value)])
+
+
 def _generic(data, config, operation, value):
     endpoint = httpx.URL(config["endpoint"])
     base = str(endpoint.copy_with(query=None))
@@ -210,7 +252,9 @@ def _generic(data, config, operation, value):
         url = _safe_url(fields.get("url", fields.get("contentUrl")), endpoint.host) or base
         title = fields.get("title", fields.get("name"))
         body = fields.get("body", fields.get("content", fields.get("text", item)))
-        if not isinstance(body, str):
+        if _number(body):
+            body = numeric_body(item,body)
+        elif not isinstance(body, str):
             body = json.dumps(item, ensure_ascii=False, indent=2, allow_nan=False)
         rows.append(_row(title, body, url, locator=key if read else "",
                          version=fields.get("version", ""), updated=fields.get("updated", 0)))

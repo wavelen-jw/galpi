@@ -11,7 +11,8 @@ from pathlib import Path
 from starlette.exceptions import HTTPException
 
 from . import shared, web_access
-from .backend.store import dump, now
+from .backend.request_models import MAX_CONNECTOR_PICKS
+from .backend.store import digest, dump, now
 from . import connector_operations as operations
 from .connector_adapter import fetch, request_bytes
 from .connector_config import Configuration
@@ -182,6 +183,12 @@ def _probe_input(item, data):
 
 def _reference(result):
     return {key:result[key] for key in ("title","body","version","updated","url") if key in result}
+
+
+def _selection_id(key, revision, record):
+    # A query may mint many temporary tokens for the same visible edition.
+    # Never use this public comparison key to authorize a read or a send.
+    return digest(dump([key, revision, _reference(record)]).encode())
 
 
 class Credentials:
@@ -599,11 +606,20 @@ class Registry:
         with self.store.db() as db:
             scope = self._scope(db, name, uid, model, space)
             if action == "list":
-                return dict(items=[dict(id=c["id"], revision=c["revision"], name=c["name"],
-                                        description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
-                                        kind=c["kind"], can_read=self._can_read(c),
-                                        fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
-                                   for c in sorted(_all(db), key=lambda c:c.get("name", "")) if self.allowed(c, uid, model)])
+                result = dict(items=[
+                    dict(id=c["id"], revision=c["revision"], name=c["name"],
+                         description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
+                         kind=c["kind"], can_read=self._can_read(c),
+                         fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
+                    for c in sorted(_all(db), key=lambda c:c.get("name", "")) if self.allowed(c, uid, model)
+                ])
+                if "tokens" in data:
+                    tokens = data["tokens"]
+                    if (not isinstance(tokens, list) or len(tokens) > MAX_CONNECTOR_PICKS
+                            or any(not isinstance(t, str) or not IDENT.fullmatch(t) for t in tokens)):
+                        raise Problem("선택한 자료를 확인하세요.")
+                    result["valid"] = list(self._selections(db, scope, model, tokens, preview=True))
+                return result
             item = self._source(db, data, uid, model)
             if action == "search":
                 value = (_arguments(item,action,data.get("values",{})) if "operations" in item else _query(data, item))
@@ -651,6 +667,7 @@ class Registry:
     def _remember(self, db, item, records, scope, model, action):
         db.execute("DELETE FROM galpi_connector_results WHERE expires<=?", (now(),))
         response = []
+        expires = now() + MAX_AGE
         for record in records:
             token = secrets.token_hex(16)
             readable = bool(action == "search" and self._can_read(item) and record.get("locator"))
@@ -659,57 +676,84 @@ class Registry:
                        (token,connector,revision,owner,workspace,model,epoch,expires,payload)
                        VALUES(?,?,?,?,?,?,?,?,?)""",
                        (token, item["id"], item["revision"], scope.owner, scope.workspace, model,
-                        scope.epoch, now()+MAX_AGE, dump(payload)))
-            response.append(dict(_reference(record), token=token, can_read=readable))
+                        scope.epoch, expires, dump(payload)))
+            response.append(dict(_reference(record), token=token, can_read=readable, expires=expires,
+                                 selection_id=_selection_id(item["id"], item["revision"], record)))
         # Bound unused search previews even if a client never opens one.
         db.execute("""DELETE FROM galpi_connector_results WHERE token IN (
                       SELECT token FROM galpi_connector_results WHERE owner=?
                       ORDER BY expires DESC,ctid DESC OFFSET 200)""", (scope.owner,))
         return dict(records=response)
 
-    def bind(self, db, view, token, model):
+    def _selections(self, db, scope, model, tokens, *, preview=False):
+        """Check the whole set against one DB snapshot. Never refresh expired grants."""
+        if not tokens:
+            return {}
+        uid = scope.owner.rsplit("-", 1)[-1]
+        rows = db.execute("""SELECT r.token, r.revision, c.config, CASE WHEN ?=1 THEN NULL ELSE r.payload END
+                    FROM galpi_connector_results r JOIN galpi_connectors c ON c.id=r.connector
+                    WHERE r.owner=? AND r.workspace=? AND r.model=? AND r.epoch=? AND r.expires>?
+                    AND r.token IN (SELECT value FROM json_each(?))""",
+                          (preview, scope.owner, scope.workspace, model, scope.epoch, now(), dump(tokens)))
+        allowed = {}
+        for token, revision, config, payload in rows:
+            item = json.loads(config)
+            if item["revision"] == revision and self.allowed(item, uid, model):
+                allowed[token] = (item, payload)
+        return {t:allowed[t] for t in tokens if t in allowed}
+
+    def bind(self, db, view, tokens, model):
         owner, _, epoch, destination, space = view.scope
-        uid = owner.rsplit("-", 1)[-1]
         scope = Scope(owner, space, destination, epoch, False, False)
-        try:
-            key, revision, hit = self._result(db, token, scope, model)
-            item = self._source(db, dict(id=key, revision=revision), uid, model)
-        except Problem:
-            raise HTTPException(409, "connector_selection_expired") from None
-        view.connector_record = dict(_reference(hit), claim=f"C.{key}.{revision}", name=item["name"])
+        selected = self._selections(db, scope, model, tokens)
+        if any(token not in selected for token in tokens):
+            raise HTTPException(409, "connector_selection_expired")
+        records = {}
+        for item, payload in selected.values():
+            hit = _reference(json.loads(payload))
+            key, revision = item["id"], item["revision"]
+            identity = _selection_id(key, revision, hit)
+            records.setdefault(identity, dict(hit, claim=f"C.{key}.{revision}", name=item["name"]))
+        view.connector_records = tuple(records.values())
 
 
 def matches_source(view, connection):
     """A skill may constrain an explicit selection but can never initiate a search."""
-    record = getattr(view, "connector_record", None)
-    if not record:
+    records = getattr(view, "connector_records", ())
+    if not records:
         return not connection["required"]
-    return record["claim"].split(".")[1] == connection["id"]
+    return all(r["claim"].split(".")[1] == connection["id"] for r in records)
 
 
 def skill_use(view, connection):
     if not matches_source(view, connection):
         raise HTTPException(409, "skill_source_required")
-    record = getattr(view, "connector_record", None)
-    if not record:
+    records = getattr(view, "connector_records", ())
+    if not records:
         return dict(used=False)
-    return dict(used=True, name=record["name"], version=record["version"])
+    return dict(used=True, name=records[0]["name"], version=", ".join(dict.fromkeys(r["version"] for r in records)))
 
 
-def add_passage(run, frame, record):
-    source = record["claim"] + "." + run.turn
-    title = record["name"] + " · " + record["title"]
-    ref = run.evidence.cite(source, "자료원 조회", title)
-    run.evidence.refs[int(ref[1:])-1]["version"] = record["version"]
-    frame.records.append(dict(_reference(record), title=title, ref=ref))
+def _sources(turn, records):
+    # Keep C.<connector>.<revision> as the grant and retain old single-result links.
+    for slot, record in enumerate(records):
+        suffix = f"~{slot}" if len(records) > 1 else ""
+        yield record["claim"] + "." + turn + suffix, record
+
+
+def add_passages(run, frame, records):
+    for source, record in _sources(run.turn, records):
+        title = record["name"] + " · " + record["title"]
+        ref = run.evidence.cite(source, "자료원 조회", title)
+        run.evidence.refs[int(ref[1:])-1]["version"] = record["version"]
+        frame.records.append(dict(_reference(record), title=title, ref=ref))
 
 
 def guard(db, run):
     """Revocation covers material derived from earlier turns and documents too."""
     view = run.store
     claims = {ref["source"].rsplit(".", 1)[0] for ref in run.evidence.refs if ref["source"].startswith("C.")}
-    if record := getattr(view, "connector_record", None):
-        claims.add(record["claim"])
+    claims.update(r["claim"] for r in getattr(view, "connector_records", ()))
     if grants := getattr(view, "connector_grants", None):
         used = shared.used_records(run)
         claims.update(claim for claim, ids in grants.items() if not ids.isdisjoint(used))
@@ -729,19 +773,34 @@ def citation(db, store, owner, turn, ref):
         check(db, store, owner, provider, {ref["source"].rsplit(".", 1)[0]})
     except PermissionError:
         raise HTTPException(404, "reference_unavailable") from None
-    _, key, revision, original = ref["source"].split(".")
+    _, key, revision, target = ref["source"].split(".")
+    original, multiple, _ = target.partition("~")
+    # One immutable snapshot per question. Resolve only the authorized source,
+    # including its connector, revision and position, even on a copied citation.
     row = db.execute("""SELECT c.payload FROM galpi_connector_citations c JOIN turns t ON c.turn=t.id
                          WHERE c.turn=? AND c.connector=? AND c.revision=? AND t.owner=? AND t.epoch=?
                          AND t.status='completed' AND t.workspace=?""",
-                     (original, key, int(revision), owner, turn["epoch"], turn["workspace"])).fetchone()
+                     (original, "collection" if multiple else key, 1 if multiple else int(revision),
+                      owner, turn["epoch"], turn["workspace"])).fetchone()
     if not row:
         raise HTTPException(404, "reference_unavailable")
     content = json.loads(row[0])
+    if multiple:
+        content = content.get(ref["source"])
+        if not content:
+            raise HTTPException(404, "reference_unavailable")
     return dict(ref, excerpt=content["body"], url=content.get("url"), version=content["version"],
                 updated=content["updated"])
 
 
-def persist(db, run, record):
-    _, key, revision = record["claim"].split(".")
+def persist(db, run, records):
+    if len(records) == 1:
+        _, key, revision = records[0]["claim"].split(".")
+        payload = _reference(records[0])
+    else:
+        # Non-hex tag and format version distinguish bundles from legacy rows
+        # without a schema migration. Every entry carries its own grant in its key.
+        key, revision = "collection", 1
+        payload = {source:_reference(record) for source, record in _sources(run.turn, records)}
     db.execute("INSERT INTO galpi_connector_citations VALUES(?,?,?,?)",
-               (run.turn, key, int(revision), dump(_reference(record))))
+               (run.turn, key, int(revision), dump(payload)))

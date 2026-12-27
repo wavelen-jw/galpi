@@ -294,3 +294,25 @@ def test_auth_headers_are_never_inputs_and_failure_shapes_do_not_override_succes
     row, = openapi(spec(parameters=params,responses=responses),SERVER,network)
     assert not row["inputs"] and "hidden" not in str(row) and not row.get("unavailable")
     assert row["fields"]=={"title":"title"}
+
+
+def test_statistical_fields_are_suggested_from_openapi_and_mcp(network):
+    annual = {"type":"object","properties":{
+        "year":{"type":"integer","title":"기준 연도"},
+        "item":{"type":"object","properties":{"name":{"type":"string"}}},
+        "value":{"type":"number"}, "unit":{"type":"string"},"unrelated":{"type":"string"},
+        "private_token":{"type":"string"}}}
+    schema = {"properties":{"meta":{"properties":{"source":{"type":"string"},"unit":{"type":"string"}}},
+                            "observations":{"type":"array","items":annual}}}
+    api, = openapi(spec(responses={"200":{"content":{"application/json":{"schema":schema}}}}), SERVER, network)
+    tool, = mcp([dict(name="list",outputSchema=schema)],ENDPOINT)
+    for op in (api, tool):
+        assert op["fields"]["list"]=="observations" and op["fields"]["body"]=="value"
+        assert op["attributes"]==[dict(label="항목",path="item.name"),dict(label="기준시점",path="year"),
+            dict(label="단위",path="unit"),dict(label="출처",path="@.meta.source")]
+        assert dict(path="observations.year",type="integer",label="기준 연도") in op["paths"]
+        assert "private_token" not in str(op)
+    documents = {"properties":{"items":{"type":"array","items":dict(annual,
+        properties=dict(annual["properties"],content={"type":"string"}))}}}
+    text,=mcp([dict(name="search",outputSchema=documents)],ENDPOINT)
+    assert text["fields"]["body"]=="content" and not text.get("attributes")
