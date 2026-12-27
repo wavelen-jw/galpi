@@ -28,7 +28,7 @@ type Activity = Chat & { head:string; head_status:string; kind:"compose"|"edit"|
 export type Navigation = { version:number; projects:Project[]; manual:string[]; populatedCollapsed?:string[]; more?:string[]; cursor?:string; running?:boolean; activity?:Activity[] };
 
 function taskLabel(task:Activity) {
-  const subject = task.kind==="answer" ? "답변" : task.kind==="edit" ? "수정안" : "문서 초안";
+  const subject = task.kind.startsWith("policy_") ? "기획보고서" : task.kind==="answer" ? "답변" : task.kind==="edit" ? "수정안" : "문서 초안";
   switch (task.head_status) {
     case "running":
       if(task.kind==="policy_content")return "1/2 초안 작성 중";
@@ -53,7 +53,8 @@ export function TaskUpdates({tasks, load, blocked}:{
     const timer=setInterval(()=>tick(Date.now()),1000);
     return ()=>clearInterval(timer);
   },[running]);
-  const label=tasks.length===1 ? taskLabel(tasks[0]) : "작업 알림 "+tasks.length;
+  const reports=tasks.filter(t=>t.kind.startsWith("policy_")&&t.head_status==="completed").length;
+  const label=tasks.length===1 ? taskLabel(tasks[0]) : reports ? "보고서 "+reports+"건 완료" : "작업 알림 "+tasks.length;
   return <>
     <button className="task-updates" aria-expanded={!!anchor} aria-label={"작업 내역 · "+label}
       onClick={e=>setAnchor(anchor ? null : e.currentTarget)}>

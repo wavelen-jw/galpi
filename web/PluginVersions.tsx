@@ -45,7 +45,7 @@ export function PluginVersions({item,keep,change}:{
   });
   const edition=(v:Version)=>"v"+v.version+
     (v.version===item.version?" · 사용 중":"")+(v.version===item.latest?" · 최신":"")+" · "+
-    new Date(v.created*1000).toLocaleDateString("ko-KR")+" · "+v.name;
+    new Date(v.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})+" · "+v.name;
   return <section className="pl-stack">
     <h3>{item.name}</h3>
     <p>현재 v{item.version}을 사용 중입니다. 버전을 변경해도 동료의 선택은 유지됩니다.</p>

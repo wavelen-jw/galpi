@@ -80,7 +80,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
         {candidates.map(d=><label key={d.id}>
           <input type="checkbox" checked={selected.some(item=>item.id===d.id)}
             onChange={e=>setSelected(e.target.checked?[...selected,d]:selected.filter(item=>item.id!==d.id))}/>
-          <span>{d.name} <small>{d.created && new Date(d.created*1000).toLocaleString("ko-KR")}</small></span>
+          <span>{d.name} <small>{d.created && localTime(d.created*1000)}</small></span>
         </label>)}
         {(page.more||page.failed) && <button ref={page.marker} onClick={page.next}>{page.failed?"다시 시도":"문서 더 보기"}</button>}
       </div>

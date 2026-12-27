@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {useEffect, useState} from "react";
 import type {Chat, Ref, Turn} from "./chatTypes";
 import {Body} from "./messages";
@@ -66,7 +67,7 @@ export function StudioHistory({auth}:{auth:HostAccess}) {
     </section>:<div>
       {!items.length && !pending && <small>아직 제작 기록이 없습니다.</small>}
       {items.map(item=><button key={item.id} disabled={pending} onClick={()=>void load(0,item)}>
-        <small>{new Date(item.created*1000).toLocaleString("ko-KR")}</small>
+        <small>{localTime(item.created*1000)}</small>
         {item.title}{item.status!=="completed" && " · 미완료"}
       </button>)}
       {more && <button className="secondary" disabled={pending} onClick={()=>void load(items.length)}>더 보기</button>}

@@ -12,7 +12,7 @@ from . import compaction
 from .embeddings import EmbeddingError
 from .store import dump, digest, uid, now
 from .materials import ranked, excerpt, attachment, record_order, mark_window
-from .provider import OPTIONS, MODEL, client, original
+from .provider import OPTIONS, MODEL, RequestOptions, client, original
 
 TURN_SECONDS = 210
 ANSWER_RESERVE_SECONDS = 80
@@ -431,10 +431,19 @@ class Luna:
         if "CHATNEXT_LUNA_COMPACT_AT" in os.environ:
             self.compact_at = int(os.environ["CHATNEXT_LUNA_COMPACT_AT"])
 
-    async def stream(self, inputs, tools, final, cap):
+    def format_stream(self, inputs, cap):
+        # Only the isolated second pass. Research, drafting and edits keep the default effort.
+        return self.stream(inputs, [], True, cap, formatting=True)
+
+    async def stream(self, inputs, tools, final, cap, *, formatting=False):
+        options: RequestOptions = OPTIONS
+        if formatting:
+            if tools or not final:
+                raise ValueError("format_requires_tool_free_call")
+            options = {**OPTIONS, "reasoning": {**OPTIONS["reasoning"], "effort": "low"}}
         async with client(True) as api:
             stream = await api.responses.create(
-                **OPTIONS,
+                **options,
                 instructions=GUIDE,
                 input=inputs,
                 tools=tools,
@@ -459,6 +468,7 @@ class Luna:
                             "response",
                             original(e.response)
                             | {
+                                **({"reasoning_request": "low"} if formatting else {}),
                                 "request_id": stream.response.headers.get(
                                     "x-request-id"
                                 )

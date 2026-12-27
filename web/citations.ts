@@ -17,26 +17,29 @@ export function citedNumbers(answer: string, available = Number.MAX_SAFE_INTEGER
   return numbers;
 }
 
-// Keep the source copy untouched. Strip only supplied trailing citations,
-// never examples in code blocks, inline identifiers or Markdown links.
+// Project supplied source handles out of report prose and table cells. Never
+// change the saved answer, code, escaped examples, URLs or Markdown links.
 export function reportCopy(text:string, available:number) {
   let fence="";
   return text.split("\n").map(line=>{
     const marker=line.trimStart().match(/^`{3,}|^~{3,}/)?.[0];
     if (marker || fence) {
-      if (marker) fence=!fence ? marker : marker.startsWith(fence) ? "" : fence;
+      if (!fence) fence=marker!;
+      else if (marker?.startsWith(fence) && line.trim()===marker) fence="";
       return line;
     }
-    let body=line.trimEnd();
-    if (!available) return body;
-    const suffix=body.match(/[.!?。]$/)?.[0]??"";
-    if (suffix) body=body.slice(0,-1);
-    while (body.endsWith("]")) {
-      const start=body.lastIndexOf("[");
-      if (start<0 || body[start-1]==="\\" || !citedNumbers(body.slice(start),available).size) break;
-      body=body.slice(0,start).trimEnd();
+    if (!available || !line.includes("[")) return line.trimEnd();
+    const tokens=/(`+).*?\1|https?:\/\/[^\s|]+|\\.|!?\[[^\]\n]*\]\([^\n)]*\)|\[[^\]\n]+\]\[(?!S\d)[^\]\n]*\]|(?<![!\\])\[\s*S\d+[^[\]\n]{0,254}\](?!\()/gu;
+    let result="", cursor=0;
+    for(const match of line.matchAll(tokens)){
+      const token=match[0];
+      if(!/^\[\s*S\d+[^[\]]*\]$/.test(token)||!citedNumbers(token,available).size)continue;
+      result+=line.slice(cursor,match.index);
+      cursor=match.index+token.length;
+      // Keep a word boundary, but don't introduce a gap before punctuation.
+      if(cursor===line.length||/[\s.,!?。:;)]/.test(line[cursor]))result=result.trimEnd();
     }
-    return body+suffix;
+    return (result+line.slice(cursor)).trimEnd();
   }).join("\n");
 }
 

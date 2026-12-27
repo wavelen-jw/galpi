@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {useEffect,useState} from "react";
 import {Brand,Modal} from "./ui";
 
@@ -74,7 +75,7 @@ export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;init
 
 type Member={name:string;email:string;id:string;models:string[];last:string;created:number;admin:boolean;verified:boolean;suspended:boolean};
 type Listing={devices?:{label:string;expires:number;id:string;current:boolean}[];members?:Member[];models?:string[];mode:string;domains:string[]};
-const date=(t:string|number)=>new Date(Number(t)*1000).toLocaleString("ko-KR");
+const date=(t:string|number)=>localTime(Number(t)*1000);
 const policies:Record<string,string>={code:"가입코드",invite:"초대 전용",domain:"허용 도메인",open:"자유 가입"};
 const memberStatus=(m:Member)=>m.suspended?"이용 정지":m.verified?"인증 완료":"이메일 미인증";
 export function AccountManager({admin,close,workspace,operations}:{operations?:boolean;workspace:string;admin:boolean;close:()=>void}){

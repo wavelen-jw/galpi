@@ -88,3 +88,12 @@ test("separate document notice, preserve ordinary prefaces and empty delivery",(
   const preface="첨부파일 처리 기준\n한글 파일은 첨부할 수 없습니다.";
   assert.equal(documentBody(preface),preface);
 });
+
+test("report copy removes supplied citations throughout a table and narrative",()=>{
+  const marks=Array.from({length:22},(_,i)=>"[S"+(i+1)+"]").join("");
+  const input="| 1차 "+marks+" | 105[S3]만원 |\n합계 [S7, S8] 270만원[S9]. 변경[S2–S4]안";
+  assert.equal(reportCopy(input,30),"| 1차 | 105만원 |\n합계 270만원. 변경안");
+  const literal="`[S1]` [S1](help) ![S2](a.png) \\[S2] [S99] [S3][help] https://example.com/[S2]";
+  assert.equal(reportCopy(literal,3),literal);
+  assert.equal(reportCopy(input,0),input);
+});

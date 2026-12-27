@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {WorkspaceNote,type NoteTask} from "./WorkspaceNote";
 import "./workHub.css";
 import type {RecentDocument} from "./sidebar";
@@ -307,16 +308,40 @@ export function FileLibrary(p: Props) {
       if(selectedSpace===space.name){setSelectedSpace(undefined);setEditing(undefined);}
     });
   }
+  type Move = {doc:Doc;to:string;grouped:boolean;shared:boolean};
+  const [pendingMove,confirmMove]=useState<Move>();
   function moveFile(doc:Doc,to:string) {
     if(!canMove || fileWorkspace(doc)===to) return;
+    if(doc.sharedTeam){setError("공유 관리에서 공유를 종료한 후 이동하세요.");return;}
+    const grouped=(doc.editions??0)>1 || !!doc.newest && docs.some(d=>d.newest===doc.newest && d.id!==doc.id);
+    if(grouped&&!doc.historyToken){setError("버전 목록을 다시 불러온 뒤 이동하세요.");page.reload();return;}
+    const shared=!!spaces?.some(s=>s.name===to&&s.shared);
+    const next={doc,to,grouped,shared};
+    // A blocking browser dialog inside a select change can suspend the entire
+    // workspace before a request is sent. Only lock after explicit approval.
+    if(grouped||shared)confirmMove(next);
+    else commitMove(next);
+  }
+  function commitMove({doc,to,shared,grouped}:Move){
+    confirmMove(undefined);
+    if(!canMove)return;
+    const destination=spaces?.find(s=>s.name===to);
+    if(to&&(!destination||!!destination.shared!==shared)){
+      setError("대상 업무공간이 변경되었습니다. 다시 선택하세요.");return;
+    }
+    const target=workspaceTitle(spaces,to);
+    const subject=doc.name+(grouped?" · 모든 버전":"");
     void perform(async()=>{
-      const grouped=(doc.editions??0)>1 || doc.newest && docs.some(d=>d.newest===doc.newest && d.id!==doc.id);
-      if(doc.sharedTeam){setError("공유 관리에서 공유를 종료한 후 이동하세요.");return;}
-      if(spaces?.some(s=>s.name===to&&s.shared)&&!confirm(workspaceTitle(spaces,to)+" 구성원에게 최신본과 이후 버전을 공유할까요? 현재 파일의 AI 검색은 "+(doc.approved?"허용":"제한")+" 상태이며 공유 후 참여자 검색은 별도 권한을 따릅니다."))return;
-      if(grouped && !confirm("이 문서의 모든 버전을 함께 이동할까요?"))return;
-      await p.manage("/files/"+doc.id+"/workspace","PUT",{workspace:to,previous:fileWorkspace(doc),
-        historyToken:fileWorkspace(doc)===null?undefined:doc.historyToken});
-      setNotice(doc.name+" · "+workspaceTitle(spaces,to)+" 이동 완료");
+      setNotice(subject+" → "+target+" 이동 중…");
+      try{
+        await p.manage("/files/"+doc.id+"/workspace","PUT",{workspace:to,previous:fileWorkspace(doc),
+          historyToken:fileWorkspace(doc)===null?undefined:doc.historyToken});
+        setNotice(subject+" · "+target+" 이동 완료");
+      }catch(err){
+        setNotice("");
+        page.reload();
+        throw err;
+      }
     });
   }
   function invite(payload:{source:string}|{workspace:string}){
@@ -576,7 +601,7 @@ export function FileLibrary(p: Props) {
         showAlerts(false);p.switchLibrary(true,{team:e.team,doc:e.doc,source:e.source});
       })}>
         <Icon name="file"/><span>{e.unread&&<strong className="hub-state">새 알림</strong>} {e.actor} · {e.kind}
-        <small>{e.name} · v{e.number} · {new Date(e.created*1000).toLocaleString("ko-KR")}</small></span><Icon name="right"/></button>)}
+        <small>{e.name} · v{e.number} · {localTime(e.created*1000)}</small></span><Icon name="right"/></button>)}
       {error&&<p role="alert">{error}</p>}
     </div>:
     bin?<div className="workspace-files hub-bin">
@@ -588,7 +613,7 @@ export function FileLibrary(p: Props) {
       {binItems?.map(item=><div key={item.id} className="hub-line">
         <Icon name={item.folder?"folder":"file"}/><span>{item.name}
         <small>원래 위치 · {item.originalPath?.join(" › ")||workspaceTitle(spaces,item.space)}</small>
-        <small>{item.folder?"판본 "+item.count+"개 · ":""}{new Date(item.expires*1000).toLocaleDateString("ko-KR")} 삭제 예정</small></span>
+        <small>{item.folder?"판본 "+item.count+"개 · ":""}{new Date(item.expires*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})} 삭제 예정</small></span>
         <button className="secondary" disabled={blocked} onClick={()=>void perform(async()=>{
           await p.manage("/workspace-bin/"+item.id+"/restore","POST",{});
           showLocation(item.space);setNotice(item.name+" 복구 완료");
@@ -601,7 +626,7 @@ export function FileLibrary(p: Props) {
         <button className="secondary" onClick={()=>personal(undefined)}>모든 파일로 이동</button></div>}
       {recentWork.length>0&&<h4>최근 편집</h4>}
       {recentWork.map(d=><button key={d.key} className="hub-line" disabled={blocked} onClick={()=>p.visitFile(d)}>
-        <FileIcon name={d.name}/><span>{d.name}<small>{d.team?"공동편집":"내 문서"} · {new Date(d.touched).toLocaleString("ko-KR")}</small></span><Icon name="right"/></button>)}
+        <FileIcon name={d.name}/><span>{d.name}<small>{d.team?"공동편집":"내 문서"} · {localTime(d.touched)}</small></span><Icon name="right"/></button>)}
       {registered.length>0&&<><h4>최근 등록</h4>
         {registered.map(d=>{
           const edit=p.open&&/\.hwpx?$/i.test(d.name);
@@ -621,14 +646,14 @@ export function FileLibrary(p: Props) {
         {home&&<button className="secondary" disabled={blocked} onClick={()=>p.ask(home)}><Icon name="chat" size={16}/>AI 대화 시작</button>}
         {active&&p.teams&&!p.picking&&<button className="secondary" disabled={blocked} onClick={()=>active.shared?invite({workspace:active.name}):openInvitation({name:active.title||active.name,workspace:active.name})}><Icon name="people" size={16}/>{active.shared?"공유 관리":"업무공간 초대"}</button>}
       </div>}
+      {!!error && <p className="workspace-feedback" role="alert">{error}</p>}
+      {!!notice && <p className="workspace-feedback" role="status">{notice}</p>}
       {home&&p.teams&&<WorkspaceNote key={home} client={p.teams} target={{space:home}} ask={p.discover&&!blocked?task=>p.ask(home,task):undefined}/>}
       {home&&!!children.get(home)?.length&&<section className="hub-children"><h4>하위 업무공간</h4>
         <div>{children.get(home)?.map(child=>folder(child.name,child.title||child.name,total(child.name)))}</div>
       </section>}
       {active?.shared&&<p className="workspace-feedback">새로 올리는 파일도 이 업무공간 구성원에게 공유됩니다.</p>}
       {active?.discoverable&&!p.picking&&<small className="hub-discovery">일반 대화에서도 자동 참조 중</small>}
-      {!!error && <p className="workspace-feedback" role="alert">{error}</p>}
-      {!!notice && <p className="workspace-feedback" role="status">{notice}</p>}
       {home&&summary&&!term&&!filtered&&<>
         {summary.reviews.length>0&&<details className="hub-feedback">
           <summary>검토 중이거나 미해결 의견이 있는 문서 {summary.reviews.length}개</summary>
@@ -651,7 +676,7 @@ export function FileLibrary(p: Props) {
           </section>}
           {summary.decisions.length>0&&<section><h4>결정사항</h4>
             {summary.decisions.map(d=><button key={d.id} className="hub-line" onClick={()=>p.origin(d.source)}>
-              <span>{d.body}<small>{new Date(d.updated*1000).toLocaleDateString("ko-KR")} · 근거 대화 열기</small></span></button>)}
+              <span>{d.body}<small>{new Date(d.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})} · 근거 대화 열기</small></span></button>)}
           </section>}
         </div></>}
       </>}
@@ -660,7 +685,7 @@ export function FileLibrary(p: Props) {
         <p>임시본은 정식 저장 전까지 연결된 대화와 원본에 속합니다. 대화나 원본을 영구 삭제하면 함께 삭제됩니다.</p>
         {folderDrafts.map(d=><div key={d.slot}>
           <button className="doc-line" disabled={blocked} onClick={()=>p.resumeDraft?.(d)}>
-            <Icon name="editor"/><span>{d.originalName??d.name}<small>{d.originalName?"개인 복구 · ":""}{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {new Date(d.touched).toLocaleString("ko-KR")}</small></span>
+            <Icon name="editor"/><span>{d.originalName??d.name}<small>{d.originalName?"개인 복구 · ":""}{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {localTime(d.touched)}</small></span>
           </button>
           {d.originalName&&<RecoveryDetails slot={d.slot}/>}
         </div>)}
@@ -711,6 +736,20 @@ export function FileLibrary(p: Props) {
         <strong>일치하는 저장본이 없습니다. 편집 중인 변경은 저장 후 검색됩니다.</strong><button className="secondary" onClick={clearSearch}>현재 공간에서 검색어 지우기</button></div>}
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
+      {pendingMove&&<Modal variant="file-move-confirm" title="업무공간 이동" close={()=>confirmMove(undefined)}>
+        <div className="panel-body">
+          <strong>{pendingMove.doc.name}</strong>
+          <p>{workspaceTitle(spaces,fileWorkspace(pendingMove.doc))} → {workspaceTitle(spaces,pendingMove.to)}</p>
+          <p>{pendingMove.grouped?"이 문서의 모든 버전을 함께 이동합니다.":"이 파일을 이동합니다."}</p>
+          {pendingMove.shared&&<p>이 공간의 구성원에게 최신본과 이후 버전이 공유됩니다.
+            현재 파일의 AI 검색은 {pendingMove.doc.approved?"허용":"제한"} 상태이며 참여자 검색은 별도 권한을 따릅니다.</p>}
+          <div className="team-bar">
+            <button className="secondary" data-initial-focus onClick={()=>confirmMove(undefined)}>취소</button>
+            <button className="primary" disabled={!canMove} onClick={()=>commitMove(pendingMove)}>
+              {pendingMove.shared?"이동하고 공유":"모든 버전 이동"}</button>
+          </div>
+        </div>
+      </Modal>}
       {inviting&&p.teams&&<Modal variant="member-invite" title={inviting.workspace?"업무공간 초대":/\.hwpx$/i.test(inviting.name)?"공동편집 초대":"파일 공유 초대"} close={()=>{if(!blocked&&!issuing){setInviting(undefined);setError("");}}}>
         <div className="panel-body team-panel">
           <div className="invite-scope">
@@ -886,7 +925,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           {!!d.archived&&<span className="hub-state">보관</span>}
           {!d.final&&d.id===d.newest&&((!d.archived&&(d.saved||/\.hwpx?$/i.test(d.name)))||!!d.reviewing)&&<span className="hub-state">{d.reviewing?"검토 중":"작성 중"}</span>}
           {d.final && <span className="version-final">확정본</span>}
-          {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && new Date(d.created*1000).toLocaleString("ko-KR",{dateStyle:"short",timeStyle:"short"})}</small>}
+          {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && localTime(d.created*1000)}</small>}
           <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {subtitle}</small>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {answerView,documentBody} from "./citations";
 import { editingOriginal, literalChange } from "./composeHints";
 import { conversionIssue } from "./documentMarkdown";
@@ -307,7 +308,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             </p>
             {recovery ? <>
               <div className="draft-location">
-                <label><span>임시 저장</span><strong>{new Date(recovery.touched).toLocaleString("ko-KR")}</strong></label>
+                <label><span>임시 저장</span><strong>{localTime(recovery.touched)}</strong></label>
                 {field("place","저장 위치","미분류")}
                 {field("scope","AI 검색 범위","기본")}
               </div>

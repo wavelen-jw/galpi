@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {editorFeatures,editorSandbox} from "./editorFrame";
 import {canPrepareEditor} from "./editorResources";
 import {liveInAnotherTab} from "./liveTab";
@@ -1488,7 +1489,7 @@ function DocumentChooser({ d }: { d: Control }) {
           onClick={()=>void d.resume(item)}>
           <Icon name="pen"/>
           <span><b>{item.version ? "임시본 이어서 편집" : "마지막 문서 열기"}</b>
-          <small>{item.originalName?"개인 복구 · "+item.originalName:item.name} · {item.edition?"v"+item.edition+" 기준 · ":""}{new Date(item.touched).toLocaleString("ko-KR")}
+          <small>{item.originalName?"개인 복구 · "+item.originalName:item.name} · {item.edition?"v"+item.edition+" 기준 · ":""}{localTime(item.touched)}
             {i===0 && item.version ? " · 정식 저장 전" : ""}</small></span>
         </button>)}
         <button className="doc-line new-doc" onClick={()=>d.compose()}>

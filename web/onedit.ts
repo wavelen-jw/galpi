@@ -378,7 +378,7 @@ export class Editor {
             this.identicalAt=notice.result.version===null && (!this.canCompareSaved ||
               this.comparedAt && same(this.comparedAt,notice.result.binding)) ? notice.result.binding : undefined;
             this.written=notice.result.binding;
-            this.draftConfirmedAt=new Date().toLocaleTimeString("ko-KR",{hour12:false});
+            this.draftConfirmedAt=new Date().toLocaleTimeString("ko-KR",{hour12:false,timeZone:"Asia/Seoul"});
             this.draftIssue="";
             if(this.draftLocation && this.draftLocation.scope!==this.recordedScope)
               this.changeDraftScope(this.draftLocation.scope);

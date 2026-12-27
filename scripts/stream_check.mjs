@@ -54,3 +54,15 @@ test("retry replaces buffered text and done flushes the new answer", async () =>
   assert.equal(text,"정정한 문단입니다");
   assert.equal(progress,"대화 저장 확인 중");
 });
+
+test("report progress reports counts only and keeps draft text out of the final message",async()=>{
+  const payload=start+frame("phase","policy_content")+frame("writing_progress",{stage:"draft",chars:830})+
+    frame("phase","policy_format")+frame("writing_progress",{stage:"format",chars:1250})+delta+done;
+  const stages=[];
+  let output="";
+  await readReply(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode(payload));c.close();}}),
+    {start:()=>{},progress:s=>stages.push(s),text:f=>{output=typeof f==="string"?f:f(output);}});
+  assert.ok(stages.some(s=>s.includes("1/2")&&s.includes("830자")));
+  assert.ok(stages.some(s=>s.includes("2/2")&&s.includes("1,250자")));
+  assert.equal(output,"정정한 문단");
+});

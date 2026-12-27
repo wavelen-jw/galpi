@@ -89,7 +89,7 @@ function SourceChoice({chat,open}:{chat:Chat;open:()=>void}) {
       <b>{match?.kind==="title"?snippet:chat.title || "제목 없는 대화"}</b>
       {match && match.kind!=="title" && <span className="search-excerpt">{snippet}</span>}
       <small>{match && (match.kind==="title"?"대화 제목 · ":match.kind==="question"?"내 질문 · ":"AI 답변 · ")}
-        {!!time && new Date(time*1000).toLocaleDateString("ko-KR")}</small>
+        {!!time && new Date(time*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</small>
     </span>
     <Icon name="right" size={15}/>
   </button>;

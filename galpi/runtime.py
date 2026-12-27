@@ -638,9 +638,16 @@ class Run(engine.Run):
         if not (self.drafting or buffer):
             return await super().attempt(*args, **kwargs)
         send = self.emit
+        stage = "draft" if self.drafting else "format"
+        last_update = 0.0
         async def progress(event, data) -> None:
+            nonlocal last_update
             if event != "delta":
                 await send(event, data)
+            elif data and time.monotonic() - last_update >= 1:
+                # Never expose private draft text or an uncommitted replacement.
+                last_update = time.monotonic()
+                await send("writing_progress", {"stage":stage, "chars":len(self.answer)})
         self.emit = progress
         try:
             return await super().attempt(*args, **kwargs)

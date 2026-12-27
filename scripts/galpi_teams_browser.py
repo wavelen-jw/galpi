@@ -1014,11 +1014,11 @@ def run(kit, host, code, site, browser):
             row.get_by_label("첫 자료.txt 상세 정보 및 관리",exact=True).click()
             btn(row,"이동").click()
             move=row.get_by_label("첫 자료.txt 업무공간 이동",exact=True)
-            a.protect_private=True
-            with a.expect_event("dialog"):
-                move.select_option(label="정책 검토")
-            a.protect_private=False
-            assert "정책 검토" in a.private_prompt and "AI 검색" in a.private_prompt
+            move.select_option(label="정책 검토")
+            prompt=a.get_by_role("dialog",name="업무공간 이동")
+            expect(prompt).to_contain_text("정책 검토")
+            expect(prompt).to_contain_text("AI 검색")
+            btn(prompt,"취소").click()
             expect(move).to_have_value("")
             btn(side,"정책 검토").click()
             expect(panel.locator(".file-entry").filter(has_text="첫 자료.txt")).to_have_count(0)

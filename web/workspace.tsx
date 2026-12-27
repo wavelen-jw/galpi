@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import { useState } from "react";
 import type { Chat, Doc } from "./chatTypes";
 import { hosted, type Model } from "./site";
@@ -34,7 +35,7 @@ export function ChatScope({chat,spaces,save,disabled}:{chat:Chat;spaces:Space[];
 }
 
 const actionLabels:Record<string,string>={adopt:"채택",exclude:"제외",correct:"정정",restore:"재포함"};
-const stamp=(n:number)=>new Date(n*1000).toLocaleString("ko-KR",{dateStyle:"short",timeStyle:"short"});
+const stamp=(n:number)=>localTime(n*1000);
 export function Decisions({chat,items,docs,spaces,save,home,enabled,disabled,origin,account}:{
   chat:Chat|null;items:Decision[];docs:Doc[];spaces?:Space[];save:Save;home?:Model;enabled:boolean;disabled:boolean;origin:(tid:string)=>void;account:boolean
 }) {

@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {useEffect,useState} from "react";
 import {Modal} from "./ui";
 import {downloadWork,WorkContents} from "./PluginArchive";
@@ -5,7 +6,7 @@ import {workRequest,type AccountCopy,type WorkRecord} from "./pluginAccount";
 import type {Draft} from "./pluginDraft";
 
 const message=(e:unknown)=>e instanceof Error?e.message:"저장 작업을 확인하지 못했습니다.";
-const stamp=(n:number)=>new Date(n).toLocaleString("ko-KR");
+const stamp=(n:number)=>localTime(n);
 
 export function SaveWorkDialog({account,run,draft,suggestion,done,close}:{
   account:string;run:string;draft:Draft;suggestion?:string;done:(item:WorkRecord)=>void;close:()=>void;

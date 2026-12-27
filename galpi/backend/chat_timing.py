@@ -16,12 +16,19 @@ class ChatTiming:
         self.model = model if model in ("luna", "solar", "inkling") else "other"
         self.admitted = self.first_text = None
         self.finished = False
+        self.draft_started = self.format_started = None
 
     def admit(self):
         self.admitted = time.monotonic()
 
     def event(self, kind, data, listening):
         if self.finished:
+            return
+        if kind == "phase":
+            if data == "policy_content" and self.draft_started is None:
+                self.draft_started = time.monotonic()
+            if data == "policy_format" and self.format_started is None:
+                self.format_started = time.monotonic()
             return
         if kind == "delta" and self.first_text is None and data and data.strip():
             self.first_text = time.monotonic() - self.start
@@ -66,6 +73,8 @@ class ChatTiming:
         return dict(
             event="galpi.chat.timing", time=int(time.time()), model=self.model,
             status=status, detached=not listening, totalMs=_ms(end - self.start),
+            draftMs=_ms((self.format_started or end) - self.draft_started if self.draft_started is not None else None),
+            formatMs=_ms(end - self.format_started if self.format_started is not None else None),
             admissionMs=_ms(self.admitted - self.start if self.admitted is not None else None),
             firstTextMs=_ms(self.first_text),
             setupMs=_ms(r.get("setupSeconds")), contextMs=_ms(r.get("contextSeconds")),

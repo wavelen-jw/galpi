@@ -193,7 +193,9 @@ def test_luna_stops_only_on_terminal_event_and_closes(monkeypatch, status):
             yield SimpleNamespace(type=f"response.{status}", response=final)
             pytest.fail("waited for redundant trailer")
 
+    sent = []
     async def create(**kw):
+        sent.append(kw)
         return Events()
 
     @asynccontextmanager
@@ -212,6 +214,15 @@ def test_luna_stops_only_on_terminal_event_and_closes(monkeypatch, status):
     assert asyncio.run(collect()) == [
         ("delta", "검토"), ("delta", " 결과"), ("response", final | {"request_id": "test-only"})]
     assert exits == ["stream", "client"]
+
+    async def format_only():
+        return [event async for event in runtime.Luna().format_stream([], 1000)]
+
+    assert asyncio.run(format_only())[-1][1]["reasoning_request"] == "low"
+    assert sent[0]["reasoning"]["effort"] == runtime.OPTIONS["reasoning"]["effort"] == "xhigh"
+    assert sent[1]["reasoning"]["effort"] == "low"
+    assert sent[1]["tools"] == [] and sent[1]["tool_choice"] == "none"
+    assert sent[1]["max_output_tokens"] == sent[0]["max_output_tokens"]
 
 
 def test_last_call_timing_does_not_mix_tool_wait_and_answer():
@@ -324,3 +335,13 @@ def test_only_matching_notes_attached_to_same_edition_with_spare_budget(monkeypa
     recall._supporting_notes(None, doc, words, 2000)
     assert [p["n"] for p in doc["passages"]] == [1, 6, 7, 8]
     assert all(p["_address"][0] == "current" for p in doc["passages"][2:])
+
+
+def test_report_timing_separates_stages_without_counting_progress_as_answer():
+    clock = ChatTiming("luna")
+    clock.event("phase","policy_content",True)
+    clock.event("writing_progress",{"stage":"draft","chars":100},True)
+    clock.event("phase","policy_format",True)
+    row = clock.sample({"status":"completed"}, True)
+    assert row["draftMs"] >= 0 and row["formatMs"] >= 0
+    assert row["firstTextMs"] is None

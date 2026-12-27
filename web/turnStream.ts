@@ -113,6 +113,12 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
         case "tool":
           view.progress(toolLabel[value] ?? "도구 사용 중");
           break;
+        case "writing_progress":
+          if (Number.isSafeInteger(value?.chars) && value.chars>0 && ["draft","format"].includes(value.stage)) {
+            writing="기획보고서 · "+(value.stage==="draft"?"1/2 초안 작성 중":"2/2 서식 정리 중")+" · "+value.chars.toLocaleString("ko-KR")+"자 수신";
+            view.progress(writing);
+          }
+          break;
         case "phase":
           if (value==="policy_content") writing="기획보고서 · 1/2 논리 구성과 초안 작성 중";
           if (value==="policy_format") writing="기획보고서 · 2/2 구성과 서식 정리 중";

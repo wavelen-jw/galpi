@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {useState} from "react";
 import {Modal} from "./ui";
 import type {Draft,PreviousDraft} from "./pluginDraft";
@@ -42,7 +43,7 @@ export function PluginArchive({items,selected,choose,canRestore,close,download,r
           const choice=items.find(it=>it.version===Number(e.target.value));
           if(choice)choose(choice);
         }}>
-          {items.map(({version,draft})=><option key={version} value={version}>v{version} · {new Date(draft.updated).toLocaleString("ko-KR")}</option>)}
+          {items.map(({version,draft})=><option key={version} value={version}>v{version} · {localTime(draft.updated)}</option>)}
         </select>
       </label>
       <p>이 탭에 보관한 원본입니다. 이 화면을 열거나 내려받아도 앱으로 내용이 전달되지 않습니다.</p>

@@ -1,3 +1,4 @@
+import {localTime} from "./versionLabel";
 import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {pluginRequest} from "./PluginService";
@@ -12,7 +13,7 @@ type Listing={items:Dataset[]};
 type Content=Dataset & {entries:{key:string;value:unknown;updated:number}[]};
 type Choice={method:"restore"}|{method:"delete";key?:string};
 const status=(item:Dataset)=>item.connected?"앱에 연결됨":"보관 중";
-const date=(timestamp:number)=>new Date(timestamp*1000).toLocaleString("ko-KR");
+const date=(timestamp:number)=>localTime(timestamp*1000);
 const size=(bytes:number)=>bytes<1024?bytes+" B":(bytes/1024).toFixed(1)+" KiB";
 const errorText=(e:unknown)=>e instanceof Error?e.message:"데이터를 확인하지 못했습니다. 새로고침해 주세요.";
 const match=(name:string,query:string)=>name.normalize("NFKC").toLowerCase().includes(query.trim().normalize("NFKC").toLowerCase());

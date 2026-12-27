@@ -22,7 +22,7 @@ BROWSER = {"live.startup","live.sdk","editor.sdk","editor.open", "editor.closed"
            "live.enter", "live.sync", "live.drop", "live.slow", "chat.paint"}
 FIELDS = set("""totalMs admissionMs firstTextMs setupMs contextMs memoryReadMs profileMs vectorMs
 documentsMs vectorQueueMs vectorEncodeMs vectorReused vectorCold vectorMajorFaults historyMs
-searchMs prepMs calls interruptedCalls modelMs modelFirstTextMs terminalWaitMs streamCloseMs
+searchMs draftMs formatMs prepMs calls interruptedCalls modelMs modelFirstTextMs terminalWaitMs streamCloseMs
 toolsMs postMs commitMs detached inputTokens outputTokens reasoningTokens attachments skills
 reused bytes count pages failed peers pending queued awaitingAck receiving parked reviewRequired
 recoveryPending hidden dirty durationMs version assetStatus retry""".split())

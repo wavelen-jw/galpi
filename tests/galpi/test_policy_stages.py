@@ -77,6 +77,10 @@ def test_draft_and_final_are_one_turn_with_one_visible_answer(api, automatic):
     assert [m["value"] for m in observed if m["type"]=="phase"]==["policy_content","policy_format"]
     assert "".join(m["value"] for m in observed if m["type"]=="delta")==finished
     assert draft not in str(observed)
+    progress = [m["value"] for m in observed if m["type"]=="writing_progress"]
+    assert {m["stage"] for m in progress} == {"draft", "format"}
+    assert all(set(m)=={"stage","chars"} and m["chars"]>0 for m in progress)
+    assert "계속 적용" in POLICY_CONTENT and "시작·끝 문구" in POLICY_FORMAT
     assert len(api.model.inputs)==2+automatic
     draft_input, formatted_input=api.model.inputs[-2:]
     assert POLICY_CONTENT in str(draft_input) and "첨부에만 있는 낱말" in str(draft_input)

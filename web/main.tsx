@@ -129,14 +129,17 @@ type ChatStream = {
   question:string; answer:string; step:string; startedAt:number;
 };
 
-function Progress({step,start}:{step:string;start:number}) {
+function Progress({step,start,background=false}:{step:string;start:number;background?:boolean}) {
   const [seconds, tick] = useState(()=>Math.floor((performance.now()-start)/1000));
   useEffect(()=>{
     const clock=setInterval(()=>tick(Math.floor((performance.now()-start)/1000)),1000);
     return ()=>clearInterval(clock);
   },[start]);
   return <span className="progress"><span role="status">{step}</span>
-    {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}</span>;
+    {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}
+    {background&&seconds>=10&&step.startsWith("기획보고서")&&<span style={{display:"block",marginTop:4}}>
+      다른 대화로 이동해도 계속 작성합니다. 완료되면 상단 작업 알림에서 확인하세요.
+    </span>}</span>;
 }
 function exclusionNotice(doc:Doc) {
   return doc.name+" 파일을 첨부에서 제외했습니다. "+(doc.approved
@@ -327,7 +330,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     }
   };
   const req = React.useCallback(async (path: string, method = "GET", body?: unknown, home = storage) => {
+    const moving=method==="PUT"&&/^\/files\/[^/]+\/workspace$/.test(path);
     const r = await fetch(apiFor(home) + path, {
+      signal:moving?AbortSignal.timeout(20000):undefined,
       method,
       headers: {
         ...auth,
@@ -351,6 +356,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (r.status === 401) throw Error(hosted ? "로그인 시간이 지나거나 계정이 바뀌었습니다. 새로고침 후 다시 접속하세요." : "접속 정보를 확인해 주세요.");
       if (path.includes("workspace") && [404,409,422].includes(r.status)) {
         const {detail}=await r.clone().json().catch(()=>({}));
+        if(moving&&detail==="history_changed")throw Error("버전이 변경되어 이동하지 않았습니다. 최신 버전을 확인한 뒤 다시 이동하세요.");
+        if(moving&&detail==="work_link_changed")throw Error("파일 위치가 이미 변경됐습니다. 현재 위치를 확인하세요.");
         if(detail==="workspace_name_exists")throw Error("같은 이름의 업무공간이 있습니다.");
         if(detail==="history_draft")throw Error("미저장 임시본을 먼저 저장하세요.");
         if(detail==="shared_history")throw Error("공유 중인 문서입니다. 공유 관리에서 권한을 먼저 확인하세요.");
@@ -1567,6 +1574,24 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     } finally { NV(false); }
   }
   async function manageWorkspace(path:string,method:string,body?:unknown) {
+    if(method==="PUT"&&/^\/files\/[^/]+\/workspace$/.test(path)){
+      // Refresh the search independently of the chat's attachment cache.
+      // Waiting for unrelated memories and account reads must not block opening a document.
+      try{
+        const result=await req(path,method,body);
+        notifyLibraryChanged();
+        refreshPages(n=>n+1);
+        const epoch=++libraryEpoch.current;
+        void currentFiles().then(files=>{
+          if(epoch===libraryEpoch.current)setDocs(old=>sameFiles(old,files)?old:files);
+        }).catch(()=>{if(epoch===libraryEpoch.current)E("이동은 완료됐습니다. 대화에 첨부된 파일 정보는 다시 확인하세요.");});
+        return result;
+      }catch(err){
+        if(err instanceof TypeError || err instanceof DOMException)
+          throw Error("연결이 지연되어 이동 결과를 확인하지 못했습니다. 파일 위치를 확인한 뒤 다시 시도하세요.",{cause:err});
+        throw err;
+      }
+    }
     if(path==="/workspaces/order") {
       const ordered=await req(path,method,body) as Space[];
       setMe(old=>old&&old.workspaces===me?.workspaces?{...old,workspaces:ordered}:old);
@@ -2009,7 +2034,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {busy && (joined || !rid || chat?.head !== rid) && <article>
               <div className="from-user"><Question text={pending}/></div>
               <div className="author"><Brand size={22}/>{SERVICE_SHORT_NAME}
-                <Progress start={startedAt} step={live && progress==="답변 작성 중" ? "답변 수신 중" : progress}/>
+                <Progress start={startedAt} background={directChat&&streaming} step={live && progress==="답변 작성 중" ? "답변 수신 중" : progress}/>
                 {directChat && !acceptedChat && !rid && <small>접수 확인 전입니다. 접수 후 중지할 수 있습니다.</small>}
               </div>
               <Body text={live}/>
@@ -2445,7 +2470,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           {mem.filter((m):m is Memory=>m.kind!=="decision").map(m=><div key={m.id} className="data-row">
             <small className="memory-origin">{memoryKind[m.kind]} · {memoryScope(m,me.workspaces)}
               {m.dailyModel?" · 매일 기억 정리 · "+(info(m.dailyModel)?.name||m.dailyModel):!!m.basis?.length && " · 반복 요청으로 자동 저장"}
-              {m.updated ? " · "+new Date(m.updated*1000).toLocaleDateString("ko-KR"):""}
+              {m.updated ? " · "+new Date(m.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}):""}
               {!m.confirmed?" · 확인 대기":!m.active?" · 사용 중지":""}</small>
             <p>{m.body}</p>
             <div className="data-actions">

@@ -151,10 +151,10 @@ function Message(p: Props) {
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
   const {answer, clean, preview, display, cited, broken} = useMemo(() => {
     const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
-    const clean=reportCopy(answer,t.refs.length);
     const report = t.receipts?.some(r => r.reportMethodSha256 ||
       (r.operation === "policy_format" && r.result === "completed"));
     const fenced = fencedMarkdown(answer);
+    const clean=reportCopy(displayCitations(fenced??answer,t.refs),t.refs.length);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
     const display = displayCitations(preview ?? answer, t.refs);
     return {answer, clean, preview, display, broken, cited: citedNumbers(display, t.refs.length)};
@@ -263,7 +263,7 @@ function Message(p: Props) {
             }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
-          {clean!==answer && <button onClick={()=>p.copy(clean)} title="줄 끝의 출처 번호와 공백 제외">보고용 복사</button>}
+          {clean!==answer && <button onClick={()=>p.copy(clean)} title="본문과 표에서 출처 번호를 제외하고 복사">보고용 복사</button>}
           <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(answer)}>
             <Icon name="download" size={18}/>
           </button>
