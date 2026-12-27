@@ -47,6 +47,8 @@ _LOCAL = re.compile(
 
 
 def local_edit(question):
+    from galpi.backend.request_models import intent
+    question, _ = intent(question)
     if re.search(r"(?:전체|전면|처음부터)\s*(?:를\s*)?(?:다시\s*쓰|다시\s*작성|재작성|개편)", question):
         return False
     return bool(_LOCAL.search(question) or re.search(

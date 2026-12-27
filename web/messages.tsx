@@ -117,6 +117,7 @@ function Message(p: Props) {
   }
   const formatFailure = (t.status==="incomplete" || t.status==="failed") && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
+  const limit = t.receipts?.find(r=>r.currentOnly || r.sourceLimit);
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
   const {original, answer, clean, preview, cited, broken} = useMemo(() => {
@@ -146,6 +147,8 @@ function Message(p: Props) {
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
         {p.readOnly && <small>{p.index + 1}번째 질문</small>}
+        {limit && <small>자료 범위 · {limit.currentOnly ? "이번 질문과 첨부만" :
+          limit.sourceLimit==="conversation" ? "이 대화만" : "지정한 파일만"}</small>}
         <Question text={t.question}/>
         {p.archiveFiles && t.archive_files?.map(file => (
           <div className="archive-attachment" key={file.id}>

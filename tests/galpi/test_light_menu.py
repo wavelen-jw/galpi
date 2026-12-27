@@ -194,7 +194,7 @@ def test_web_first_is_one_turn_only_and_cannot_override_restricted_context(site)
     send(site, path, "다음 질문", **AUTO)
     send(site, _thread(site), "현재 입력만", web_first=True, current_only=True, **AUTO)
     assert all("web_search" not in tools for tools, _ in seen[1:])
-    for invalid in ({"auto_tools": False}, {"writing_mode": "off"}, {"web": True}):
+    for invalid in ({"auto_tools": False}, {"web": True}):
         body = dict(AUTO, text="확인", approve=True, web_first=True) | invalid
         assert site.post(_thread(site)+"/send", json=body).status_code == 400
     assert len(seen) == 3

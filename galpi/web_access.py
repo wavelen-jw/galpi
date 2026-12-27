@@ -192,6 +192,18 @@ class ThreadView:
                     if not limit:
                         break
 
+    def search_view(self):
+        """Only remove proactive relevance filters for an explicit tool search."""
+        from copy import copy
+        from dataclasses import replace
+        scope = self.references
+        if (not self.common or self.thread_only or self.input_limit or not self.auto_tools
+                or not scope or scope.fresh or (scope.history and scope.documents)):
+            return self
+        view = copy(self)
+        view.references = replace(scope, documents=True, history=True)
+        return view
+
     def recent_documents(self, db, owner):
         if self.common:
             # The enabled search tool still covers the whole authorized library.

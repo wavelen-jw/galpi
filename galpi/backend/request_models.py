@@ -22,7 +22,7 @@ def intent(text):
 # An explicit source limit on the live request only. Never inspect documents
 # or earlier messages to set a future turn's scope.
 _ATTACHMENTS_ONLY = re.compile(
-    r"첨부(?:(?:한|된|하신)\s+[가-힣]{1,16}?|(?:한|된|하신)?\s*(?:파일|자료|문서|내용|물)?)\s*만(?:을|으로)?\s*"
+    r"(?:붙임|첨부)(?:(?:한|된|하신)\s+[가-힣]{1,16}?|(?:한|된|하신)?\s*(?:파일|자료|문서|내용|물)?)\s*만(?:을|으로)?\s*"
     r"(?!(?:이?\s*아니|이?\s*아닌|으로는|으로도|\w+지\s*(?:말|마|않)))"
     r"(?:사용|활용|참고|참조|근거|확인|보고|읽|기준|바탕|검토|분석|비교|요약|답|작성|[.!?]|$)"
     r"|(?:업무\s*공간|자료함)\s*(?:의\s*)?(?:자료|파일|문서)?(?:은|는|을|를)?\s*"
@@ -33,9 +33,9 @@ _ATTACHMENTS_ONLY = re.compile(
 _CURRENT_INPUT = re.compile(
     r"(?:(?:이번|이|현재)\s*(?:메시지|질문|요청|입력|프롬프트)(?:에(?:서)?|의)?\s*"
     r"(?:(?:적은|쓴|제시한|제공한|담긴|있는)\s*)?(?:내용|자료|정보|사실)?|"
-    r"(?:가상|아래|다음)\s*(?:자료|정보|사실|내용))\s*만(?:을|으로)?"
+    r"(?:이번|현재|(?<![가-힣])이|가상|아래|다음)\s*(?:자료|정보|사실|내용))\s*만(?:을|으로)?"
     r"(?!\s*(?:이?\s*아니|이?\s*아닌|으로는|으로도|\w+지\s*(?:말|마|않)))"
-    r"(?=\s*(?:사용|활용|참고|참조|바탕|근거|작성|답|[.!?,]|$)|으로(?!는|도))"
+    r"(?=\s*(?:사용|활용|참고|참조|바탕|근거|확인|보고|읽|기준|검토|분석|비교|요약|작성|답|[.!?,]|$)|으로(?!는|도))"
 )
 
 _NO_HISTORY = re.compile(
@@ -107,7 +107,7 @@ def input_limit(request) -> InputLimit | None:
         return InputLimit("current")
     if _ATTACHMENTS_ONLY.search(q) or _NO_HISTORY.search(q):
         return InputLimit("current")
-    if excluded or _THIS_CHAT.search(q):
+    if excluded or _THIS_CHAT.search(q) or getattr(request, "conversation_only", False):
         return InputLimit("conversation")
     return None
 
@@ -136,6 +136,7 @@ class DirectSend(Send):
     # One-turn availability hint. Never changes the web-only or access policy.
     web_first: bool = Field(default=False, strict=True)
     current_only: bool = Field(default=False, strict=True)
+    conversation_only: bool = Field(default=False, strict=True)
     # Opt in per message. Legacy callers and the unauthenticated preview have no menu.
     writing_mode: Literal["auto", "off"] | None = None
     # Reuse a visible request in the same chat without creating a new chat.

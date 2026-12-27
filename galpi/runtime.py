@@ -95,6 +95,8 @@ class Access(tools.Access):
         # Called after both tool and aggregate wire limits. Never claim that
         # rejected output, a preview, or a result from another turn was seen.
         result = json.loads(item["output"])
+        if self.evidence.lookup_store:
+            self.evidence.note_sources(result)
         if self.live_connection and isinstance(result, list):
             prefix = f"G.{self.live_connection}."
             self.live_reads.update(r["source"] for r in result
@@ -281,11 +283,6 @@ class Access(tools.Access):
                 return {"error": "invalid_search_source_scope",
                         "hint": "Use an exact ID, or JSON null for the collection. Read a known memory ID."}
             source = args["source"]
-            if args["collection"] == "documents" and source and "@" not in source:
-                # A misspelled ID is not a successful empty search. Keep the internal
-                # ranker's empty-set contract and reveal no alternative source here.
-                with self.evidence.store.db() as db:
-                    self.evidence._doc(db, self.evidence._file_id(source, None))
             if (not args["query"].strip() and args["collection"] != "conversations"
                     and not (args["collection"] in {"documents","outline"} and args["source"])):
                 return {"error": "missing_query", "hint": "Use a search term or an exact file ID for its outline."}
@@ -348,6 +345,9 @@ class Run(engine.Run):
     def __init__(self, *args, skills=()):
         self.conditional_citations = False
         self.local_collections_only = False
+        self.light_menu = False
+        self.custom_sources = False
+        self.deferred_files = False
         self.native_web = False
         self.writing = None
         self.menu_saving = 0
@@ -382,13 +382,19 @@ class Run(engine.Run):
                     if option:
                         limited.append(option)
                 return limited
+            model = features(self.store, self.provider)
+            doc = getattr(self.params, "onedit", None)
+            self.light_menu = bool(not web and model == LUNA and getattr(self.store, "auto_tools", False)
+                                   and (getattr(self.params, "writing_mode", None) in ("auto", "off")
+                                        or (doc and doc.get("mode") == "compose")))
+            if self.light_menu and collections is not None:
+                collections = self.evidence.on_demand_collections(collections)
+                self.custom_sources = any(s.name in collections for s in self.evidence.skills)
             self.local_collections_only = bool(collections) and set(collections) <= {"memory", "conversations"}
             tracking = getattr(self.store, "auto_memory", True)
             available = menu(web, personal and tracking, collections)
             if getattr(self.store, "common", False) and personal and tracking and not web:
                 available = [memory.ACCOUNT_MEMORY if t is memory.MEMORY else t for t in available]
-            model = features(self.store, self.provider)
-            doc = getattr(self.params, "onedit", None)
             if (not web and getattr(self.params, "writing_mode", None) == "auto"
                     and not self.params.correction and
                     (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
@@ -423,9 +429,9 @@ class Run(engine.Run):
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
         self.access.writing = self.writing
         self.access.gateway = search_web.TOOL in self.tools
-        if (self.writing and not self.limit and getattr(self.store, "auto_tools", False)
-                and features(self.store, self.provider) == LUNA):
-            self.access.tool_menu = ToolMenu(custom_sources=bool(self.evidence.skills))
+        if self.light_menu:
+            self.access.tool_menu = ToolMenu(custom_sources=self.custom_sources,
+                                             compact=bool(self.evidence.lookup_store))
             if getattr(self.params, "web_first", False):
                 self.access.tool_menu.opened.add("web")
             # Keep the full menu reserve for expansion, including the short request.
@@ -501,6 +507,11 @@ class Run(engine.Run):
                         (doc and doc.get("writing") and doc["writing"].get("kind") != "builtin")))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
+        scope = getattr(self.store, "references", None)
+        if (self.light_menu and scope and not (scope.history or scope.documents or scope.linked)
+                and not self.params.target and not getattr(self.params, "onedit", None)):
+            from .reference_scope import defer_attachments
+            self.deferred_files = defer_attachments(frames)
         from .packing import paired_changes
         paired_changes(frames[-1].records)
         context = getattr(self.params, "onedit", None)
@@ -521,7 +532,8 @@ class Run(engine.Run):
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
         from .reference_scope import self_contained
-        if self.local_collections_only and self_contained(self.store, self.params, items):
+        if (not self.evidence.lookup_store and self.local_collections_only
+                and self_contained(self.store, self.params, items)):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
@@ -533,7 +545,9 @@ class Run(engine.Run):
             menu = self.writing.remaining(menu)
         if self.access.tool_menu:
             # A late menu request can use the same single setup allowance as an early one.
-            menu = self.access.tool_menu.select(menu, unread=bool(reading and reading.summary()),
+            if reading is None and items:
+                reading = Reading(items[-1], self.evidence.readable_files)
+            menu = self.access.tool_menu.select(menu, unread=self.deferred_files or bool(reading and reading.summary()),
                                                 last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu
 

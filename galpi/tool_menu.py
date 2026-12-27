@@ -23,7 +23,8 @@ MENU_RESERVE = limits(_request(list(_HELP))) + 1
 
 
 class ToolMenu:
-    def __init__(self, *, custom_sources=False):
+    def __init__(self, *, custom_sources=False, compact=False):
+        self.compact = compact and not custom_sources
         self.custom_sources = custom_sources
         self.opened = set()
         self.pending = ()
@@ -40,7 +41,7 @@ class ToolMenu:
                 # Use the existing, permission-scoped query executor immediately.
                 visible.append(dict(tool, description="제공된 근거가 부족할 때만 파일·과거 대화·저장 자료에서 검색한다."))
                 continue
-            if key in ("search", "search_in"):
+            if key == "search" or (key == "search_in" and not self.compact):
                 # Preserve the collection boundary, especially for live connectors.
                 visible.append(tool)
                 continue

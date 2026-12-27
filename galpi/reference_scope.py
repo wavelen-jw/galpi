@@ -107,10 +107,9 @@ def references(params, workspace, rows):
     from .recall import previous_sources
     if input_limit(params):
         return References(False, False, False, True)
-    q = params.text.strip()
+    q, pasted = intent(params.text.strip())
     if _EXCLUDE.search(q):
         return References(False, False, False, True)
-    q, pasted = intent(q)
     past = bool(_PAST.search(q))
     # A specific existing assignment may be resumed in a new conversation.
     resume = not pasted and not params.parent and not params.files and bool(_REVISE.search(q))
@@ -124,3 +123,29 @@ def references(params, workspace, rows):
         if last["access"] in ("raw", "shared"):
             linked = previous_sources(last, q)
     return References(documents, history, past and bool(_ORIGINAL.search(q)), linked=frozenset(linked))
+
+
+def defer_attachments(frames):
+    """Keep the transcript and a readable file handle, without replaying every block."""
+    from .recall import _FOLLOW, reuse_draft, terms
+    q = intent(frames[-1].question)[0]
+    if _FOLLOW.search(q.strip()) or _RECALL.search(q) or reuse_draft(q):
+        return False
+    words = tuple(w for w in terms(q) if not w.isdecimal())
+    deferred = False
+    for frame in frames[:-1]:
+        if not frame.addressable or frame.media or frame.correction or frame.selected:
+            continue
+        for i, rec in enumerate(frame.records):
+            if not rec.get("blocks") or not rec.get("passages"):
+                continue
+            # Preserve original text when the question overlaps the supplied
+            # document. No attachment is ever dropped from the live read view.
+            if any(word in rec["name"].casefold() or
+                   any(word in part.get("body", "").casefold() for part in rec["passages"])
+                   for word in words):
+                continue
+            handle = {key: rec[key] for key in ("source", "name", "version", "ref")}
+            frame.records[i] = dict(handle, deferred_blocks=rec["blocks"], access="search/read")
+            deferred = True
+    return deferred

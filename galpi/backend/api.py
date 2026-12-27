@@ -488,7 +488,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         if retry_of and (p.target or p.web or p.correction):
             raise HTTPException(400, "incompatible_retry_options")
         if isinstance(p, DirectSend) and p.web_first and (
-                not automatic or selected != "luna" or p.writing_mode != "auto" or retry_of):
+                not automatic or selected != "luna" or retry_of):
             raise HTTPException(400, "incompatible_tool_options")
         if automatic and (selected is None or p.web or p.history or p.correction):
             raise HTTPException(400, "incompatible_tool_options")
@@ -544,9 +544,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if pos is None or turns[pos]["question"] != p.text:
                     raise HTTPException(409, "retry_unavailable")
                 work = getattr(app.state, "work", None)
-                if isinstance(p, DirectSend) and any(
-                        r.get("currentOnly") for r in json.loads(turns[pos]["receipts"])):
-                    p.current_only = True
+                if isinstance(p, DirectSend):
+                    receipts = json.loads(turns[pos]["receipts"])
+                    p.current_only |= any(r.get("currentOnly") for r in receipts)
+                    p.conversation_only |= any(r.get("sourceLimit") == "conversation" for r in receipts)
                     limit = input_limit(p)
                 if limit and set(p.files) != set(json.loads(turns[pos]["attachments"])):
                     raise HTTPException(409, "retry_unavailable")
