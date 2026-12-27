@@ -1,0 +1,196 @@
+"""Member-owned plugin packages, publication audience and per-account consent."""
+import re
+import secrets
+import unicodedata
+
+from starlette.exceptions import HTTPException
+
+from .backend.store import digest, now
+from .teams import matching_people
+
+
+_UNAVAILABLE = "이 플러그인을 사용할 수 없습니다. 공유 상태를 확인하세요."
+_CHANGED = "등록 정보가 변경됐습니다. 플러그인 목록에서 다시 확인하세요."
+
+
+def _ready(db):
+    try:
+        db.require_tables("galpi_plugins", "galpi_plugin_versions", "galpi_plugin_installs")
+    except RuntimeError as exc:
+        if not str(exc).startswith("upgrade_schema_required:"):
+            raise
+        raise HTTPException(503, "플러그인 저장소를 먼저 설치하세요.") from None
+
+
+def _text(value, limit, *, multiline=False):
+    if not isinstance(value, str):
+        raise HTTPException(400, "플러그인 입력 내용을 확인하세요.")
+    text = unicodedata.normalize("NFC", value.strip()).replace("\r\n", "\n")
+    if len(text) > limit or not (text.replace("\n", "") if multiline else text).isprintable():
+        raise HTTPException(400, "글자 수와 입력 형식을 확인하세요.")
+    return text
+
+
+def _targets(values):
+    if not isinstance(values, list) or any(not isinstance(k, str) or not k.isprintable() for k in values):
+        raise HTTPException(400, "공유 대상을 확인하세요.")
+    return sorted(set(values))
+
+
+def _person(uid, account):
+    # Stable only within the viewer's directory. Never expose workspace IDs.
+    return digest(f"plugin:{uid}:{account}".encode())
+
+
+def _people(db, uid, query):
+    return {_person(uid, account): f"{person['name']} · {person['hint']}"
+            for account, person in matching_people(db, uid, _text(query, 80))}
+
+
+def _recipients(db, uid, keys):
+    if not keys:
+        return []
+    rows = db.execute("""SELECT workspace FROM galpi_accounts WHERE first_login IS NOT NULL
+        AND workspace<>? AND NOT EXISTS (SELECT 1 FROM settings
+        WHERE name='work.suspended.'||workspace AND value='1')
+        AND encode(sha256(convert_to('plugin:'||?||':'||workspace,'UTF8')),'hex')=ANY(?::text[])""",
+        (uid, uid, keys))
+    selected = sorted(row[0] for row in rows)
+    if len(selected) != len(keys):
+        raise HTTPException(400, "공유받을 사용자를 다시 선택하세요.")
+    return selected
+
+
+def _visible(db, uid, orgs, key=None, *, content=False):
+    # A single statement checks the current audience, active accounts and pinned
+    # edition. A catalog or authorization check never reads the package bytes.
+    sql = """SELECT p.id,p.owner,p.recipients,p.organizations,p.latest,a.display_name,
+        v.version,v.name,v.description,v.kind,v.permissions,v.address,
+        i.permissions=v.permissions AS installed"""
+    if content:
+        sql += ",v.content"
+    sql += """
+        FROM galpi_plugins p JOIN galpi_accounts a ON a.workspace=p.owner
+        LEFT JOIN galpi_plugin_installs i ON i.plugin=p.id AND i.account=:uid
+        JOIN galpi_plugin_versions v ON v.plugin=p.id AND v.version=coalesce(i.version,p.latest)
+        WHERE a.first_login IS NOT NULL
+        AND EXISTS (SELECT 1 FROM galpi_accounts WHERE workspace=:uid AND first_login IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM settings WHERE value='1'
+            AND name IN ('work.suspended.'||:uid,'work.suspended.'||p.owner))
+        AND (p.owner=:uid OR :uid=ANY(p.recipients) OR :org=ANY(p.organizations))"""
+    params = dict(uid=uid, org=orgs.get(uid))
+    if key is not None:
+        sql += " AND p.id=:key"
+        params["key"] = key
+    return db.execute(sql+" ORDER BY v.name,p.id", params)
+
+
+def _item(uid, row):
+    own = row["owner"] == uid
+    item = dict(id=row["id"], name=row["name"], description=row["description"], kind=row["kind"],
+                version=row["version"], permissions=row["permissions"], owned=own,
+                installed=bool(row["installed"]), author=row["display_name"] or "사용자")
+    if own:
+        item.update(users=[_person(uid, account) for account in row["recipients"]], orgs=row["organizations"])
+    if row["kind"] == "url":
+        item["url"] = row["address"]
+    return item
+
+
+def catalog(db, uid, orgs):
+    _ready(db)
+    rows = _visible(db, uid, orgs).fetchall()
+    selected = {account for r in rows if r["owner"] == uid for account in r["recipients"]}
+    labels = {}
+    if selected:
+        for account, name in db.execute("""SELECT workspace,display_name FROM galpi_accounts
+                WHERE workspace=ANY(?::text[])""", (sorted(selected),)):
+            labels[_person(uid, account)] = name or "사용자"
+    return dict(items=[_item(uid, row) for row in rows], accounts=labels, orgs=sorted(set(orgs.values())))
+
+
+def _current(db, uid, orgs, key, version, *, content=False):
+    if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key) or type(version) is not int:
+        raise HTTPException(400, "플러그인과 버전을 확인하세요.")
+    row = _visible(db, uid, orgs, key, content=content).fetchone()
+    if not row:
+        raise HTTPException(403, _UNAVAILABLE)
+    if row["version"] != version:
+        raise HTTPException(409, _CHANGED)
+    return row
+
+
+def _installed(db, uid, orgs, key, version, *, content=False):
+    _ready(db)
+    row = _current(db, uid, orgs, key, version, content=content)
+    if not row["installed"]:
+        raise HTTPException(403, "권한을 확인하고 내 플러그인에 추가하세요.")
+    return row
+
+
+def authorize(db, uid, orgs, key, version):
+    return _item(uid, _installed(db, uid, orgs, key, version))
+
+
+def resolve(db, uid, orgs, key, version):
+    row = _installed(db, uid, orgs, key, version, content=True)
+    return _item(uid, row), row["content"]
+
+
+def _install(db, uid, key, version, permissions):
+    db.execute("""INSERT INTO galpi_plugin_installs(account,plugin,version,permissions)
+        VALUES(?,?,?,?) ON CONFLICT (account,plugin) DO UPDATE
+        SET version=excluded.version,permissions=excluded.permissions""", (uid,key,version,permissions))
+
+
+def create(db, uid, orgs, meta, content):
+    _ready(db)
+    name = _text(meta.get("name"), 60)
+    description = _text(meta.get("description", ""), 500, multiline=True)
+    kind = meta.get("kind")
+    if not name or kind not in ("html", "zip", "url") or not content or meta.get("permissions", []) != []:
+        raise HTTPException(400, "이름과 등록할 앱을 확인하세요.")
+    db.execute("BEGIN IMMEDIATE")
+    key = secrets.token_hex(16)
+    db.execute("INSERT INTO galpi_plugins(id,owner,latest) VALUES(?,?,1)", (key,uid))
+    db.execute("""INSERT INTO galpi_plugin_versions
+        (plugin,version,name,description,kind,permissions,address,content,created)
+        VALUES(?,1,?,?,?,'{}',?,?,?)""",
+        (key, name, description, kind, content.decode() if kind == "url" else "", content, now()))
+    _install(db, uid, key, 1, [])
+    return authorize(db, uid, orgs, key, 1)
+
+
+def change(db, uid, orgs, data):
+    action = data.get("action")
+    if action == "people":
+        return dict(accounts=_people(db, uid, data.get("query", "")))
+    if action == "list":
+        return catalog(db, uid, orgs)
+    _ready(db)
+    db.execute("BEGIN IMMEDIATE")
+    key, version = data.get("id"), data.get("version")
+    row = _current(db, uid, orgs, key, version)
+    if action == "add":
+        if data.get("permissions", []) != row["permissions"]:
+            raise HTTPException(409, "추가할 플러그인의 권한을 다시 확인하세요.")
+        _install(db, uid, key, version, row["permissions"])
+    elif action == "remove":
+        db.execute("DELETE FROM galpi_plugin_installs WHERE account=? AND plugin=?", (uid,key))
+    elif row["owner"] != uid:
+        raise HTTPException(403, _UNAVAILABLE)
+    elif action == "share":
+        users = _recipients(db, uid, _targets(data.get("users")))
+        groups = _targets(data.get("orgs"))
+        if not set(groups) <= set(orgs.values()):
+            raise HTTPException(400, "공유할 조직을 다시 확인하세요.")
+        db.execute("UPDATE galpi_plugins SET recipients=?,organizations=? WHERE id=?", (users,groups,key))
+        # Re-sharing later must never silently reinstall a revoked app.
+        allowed = {uid, *users, *(u for u, group in orgs.items() if group in groups)}
+        db.execute("DELETE FROM galpi_plugin_installs WHERE plugin=? AND NOT (account=ANY(?::text[]))",
+                   (key, sorted(allowed)))
+    elif action == "delete":
+        db.execute("DELETE FROM galpi_plugins WHERE id=?", (key,))
+    else:
+        raise HTTPException(400, "지원하지 않는 플러그인 요청입니다.")
+    return catalog(db, uid, orgs)

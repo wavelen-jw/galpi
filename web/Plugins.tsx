@@ -1,0 +1,104 @@
+import {useState, useEffect, useRef, type KeyboardEvent} from "react";
+import {Icon} from "./ui";
+import {PluginLibrary, type PluginItem} from "./PluginLibrary";
+import {PluginFrame,pluginRequest} from "./PluginFrame";
+import "./plugins.css";
+
+type Running={item:PluginItem;binding:string;src:string;run:string};
+export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:(error:string)=>void) {
+  const [library,open]=useState(false);
+  const [running,setRunning]=useState<Running>();
+  const [dismissed,hide]=useState("");
+  const [items,setItems]=useState<PluginItem[]>();
+  const [index,move]=useState(0);
+  const [epoch,refresh]=useState(0);
+  const [pending,start]=useState(false);
+  const generation=useRef(0);
+  useEffect(()=>{
+    generation.current++;
+    setRunning(undefined); open(false); start(false); hide("");
+  },[binding,account]);
+
+  const matching=!!account && /^@[^\n]{0,100}$/.test(text) && dismissed!==text;
+  const term=text.slice(1).trim().toLocaleLowerCase();
+  useEffect(()=>{
+    let current=true;
+    setItems(undefined);
+    if(matching) pluginRequest<{items:PluginItem[]}>(account,{action:"list"}).then(data=>{
+      if(current) setItems(data.items.filter(p=>p.installed));
+    }).catch(()=>{if(current) setItems([]);});
+    return ()=>{current=false;};
+  },[account,matching,epoch]);
+  useEffect(()=>{move(0); if(!text.startsWith("@"))hide("");},[text]);
+  const choices=items?.filter(p=>p.name.toLocaleLowerCase().includes(term))
+    .sort((a,b)=>Number(b.name.toLocaleLowerCase()===term)-Number(a.name.toLocaleLowerCase()===term)).slice(0,6);
+  function close(){
+    generation.current++;
+    setRunning(undefined); start(false); open(false);
+  }
+  async function launch(item:PluginItem) {
+    if(!account||pending)return;
+    const current=++generation.current;
+    open(false); start(true);
+    try {
+      const result=await pluginRequest<{src:string;run:string}>(account,{action:"run",id:item.id,version:item.version});
+      if(current!==generation.current)return;
+      if(matching)setText("");
+      setRunning({...result,binding,item});
+    } catch(e) {
+      if(current===generation.current)fail(e instanceof Error?e.message:"앱을 열지 못했습니다.");
+    } finally {if(current===generation.current)start(false);}
+  }
+  function select(){
+    if(!matching)return false;
+    if(choices?.[index])void launch(choices[index]);
+    else if(items)open(true);
+    return true;
+  }
+  function key(e:KeyboardEvent) {
+    if(!matching)return false;
+    if(e.key==="Escape")hide(text);
+    else if(e.key==="Enter"&&!e.shiftKey)select();
+    else if(choices?.length && ["ArrowUp","ArrowDown"].includes(e.key))
+      move((index+choices.length+(e.key==="ArrowDown"?1:-1))%choices.length);
+    else return false;
+    e.preventDefault();return true;
+  }
+  const active=account && running?.binding===binding ? running : undefined;
+  return {key,select,close,open:()=>open(true),active,pending,
+    dialog:account && library && <PluginLibrary account={account} close={()=>open(false)} launch={launch}
+      changed={()=>refresh(v=>v+1)}/>,
+    menu:matching && !library && <div className="plugin-shortcuts" aria-label="플러그인 바로 실행">
+      <small>내 플러그인</small>
+      {choices?.map((item,i)=><button type="button" key={item.id} aria-current={index===i}
+        onClick={()=>launch(item)}><Icon name="panel" size={18}/><strong>{item.name}</strong>
+        <small>{item.author} · v{item.version}</small></button>)}
+      {!choices?.length && <span>{items?"일치하는 플러그인이 없습니다.":"플러그인을 찾고 있습니다."}</span>}
+      <button type="button" onClick={()=>open(true)}><Icon name="search" size={17}/>플러그인 찾아보기</button>
+    </div>,
+  };
+}
+
+export function PluginCard({app,close}:{app:Running;close:()=>void}) {
+  const [size,setSize]=useState<"inline"|"wide"|"full">("inline");
+  const card=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    card.current?.scrollIntoView({block:"nearest"});
+    function escape(e:globalThis.KeyboardEvent){if(e.key==="Escape")setSize("inline");}
+    window.addEventListener("keydown",escape);
+    return ()=>window.removeEventListener("keydown",escape);
+  },[]);
+  return <section ref={card} aria-label={app.item.name+" 플러그인"} className={"plugin-card plugin-"+size}>
+    <div className="plugin-toolbar">
+      <span className="plugin-brand"><Icon name="panel" size={18}/></span>
+      <strong>{app.item.name}</strong><small>v{app.item.version}</small>
+      {size!=="inline" && <button className="icon-btn" onClick={()=>setSize("inline")} aria-label="대화로 축소" title="대화로 축소"><Icon name="collapse"/></button>}
+      {size!=="wide" && <button className="icon-btn" onClick={()=>setSize("wide")} aria-label="앱 확대" title="확대"><Icon name="expand"/></button>}
+      <button className="icon-btn" onClick={()=>setSize(size==="full"?"inline":"full")} aria-label={size==="full"?"전체화면 종료":"앱 전체화면"} title="전체화면">
+        <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="5" width="18" height="14" rx="2"/></svg>
+      </button>
+      <button className="icon-btn" aria-label="플러그인 닫기" title="닫기" onClick={close}><Icon name="cross"/></button>
+    </div>
+    <PluginFrame src={app.src} title={app.item.name}/>
+  </section>;
+}

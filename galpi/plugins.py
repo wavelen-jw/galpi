@@ -1,0 +1,214 @@
+"""Account-bound plugin library and short-lived, opaque-origin static app frames."""
+import asyncio
+from dataclasses import dataclass
+import json
+import re
+import secrets
+from threading import Lock
+from time import monotonic
+
+from starlette.exceptions import HTTPException
+from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.datastructures import UploadFile
+from starlette.responses import JSONResponse, Response
+
+from .accounts import COOKIE as ACCOUNT_COOKIE
+from . import plugin_package as package, plugin_store as store, web_access
+
+PREFIX = "/work/plugin-frame/"
+LIFETIME = 30 * 60
+MAX_CACHE = 128 * 1024 * 1024
+
+
+@dataclass(frozen=True, repr=False)
+class Run:
+    session: str
+    uid: str
+    item: dict | None
+    files: dict[str, bytes]
+    size: int
+    expires: float
+
+
+def _identity(db, name, uid):
+    if not name or not uid or web_access.identify(db, name) != uid:
+        raise HTTPException(403, "로그인을 다시 확인하세요.")
+
+
+async def _read(req):
+    mime = req.headers.get("content-type", "").partition(";")[0].lower()
+    if mime == "application/json":
+        raw = bytearray()
+        async for chunk in req.stream():
+            if len(raw) + len(chunk) > 128 * 1024:
+                raise HTTPException(413, "요청이 너무 큽니다.")
+            raw.extend(chunk)
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("action") in ("preview", "create"):
+            raise HTTPException(400)
+        return data, b""
+    if mime != "multipart/form-data":
+        raise HTTPException(415)
+
+    async def limited():
+        size = 0
+        async for chunk in req.stream():
+            size += len(chunk)
+            if size > package.MAX_UPLOAD + 64 * 1024:
+                raise MultiPartException("upload limit")
+            yield chunk
+
+    form = await MultiPartParser(req.headers, limited(), max_files=1, max_fields=10, max_part_size=8192).parse()
+    try:
+        file = form.get("file")
+        data = {k: v for k, v in form.items() if isinstance(v, str)}
+        if data.get("action") not in ("create", "preview"):
+            raise HTTPException(400)
+        data["permissions"] = json.loads(data.get("permissions", "[]"))
+        return data, await file.read() if isinstance(file, UploadFile) else b""
+    finally:
+        await form.close()
+
+
+class PluginHost:
+    """The only public surface of a frame ticket is its own static package."""
+    def __init__(self, site):
+        self.site = site
+        self.orgs = site.connectors.organizations
+        self.network = site.connectors.network
+        self._runs: dict[str, Run] = {}
+        self._lock = Lock()
+
+    def _issue(self, session, uid, item, files):
+        now = monotonic()
+        key = secrets.token_urlsafe(32)
+        size = sum(map(len, files.values()))
+        with self._lock:
+            self._runs = {k: r for k,r in self._runs.items() if r.expires > now}
+            # Bound both abandoned previews and total memory in this worker.
+            mine = [k for k,r in self._runs.items() if r.uid == uid]
+            for old in mine[:-5]:
+                del self._runs[old]
+            if len(self._runs) >= 512 or sum(r.size for r in self._runs.values()) + size > MAX_CACHE:
+                raise HTTPException(503, "실행 중인 앱이 많습니다. 잠시 후 다시 시도하세요.")
+            self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME)
+        return {"src": PREFIX + key + "/index.html", "run": key}
+
+    def _lookup(self, key):
+        with self._lock:
+            run = self._runs.get(key) if isinstance(key, str) else None
+            if not run or run.expires <= monotonic():
+                raise HTTPException(410, "실행 시간이 지났습니다. 플러그인을 다시 여세요.")
+            return run
+
+    def _authorize(self, db, run):
+        _identity(db, run.session, run.uid)
+        if run.item:
+            store.authorize(db, run.uid, self.orgs, run.item["id"], run.item["version"])
+
+    def _dispatch(self, name, uid, data, content):
+        action = data.get("action")
+        item = None
+        with self.site.db() as db:
+            _identity(db, name, uid)
+            if action == "list":
+                return store.catalog(db, uid, self.orgs)
+            if action == "run":
+                item, content = store.resolve(db, uid, self.orgs, data.get("id"), data.get("version"))
+                kind = item["kind"]
+            elif action in ("preview", "create"):
+                kind = data.get("kind")
+            elif action in ("share", "people", "add", "remove", "delete"):
+                if action != "people":
+                    db.execute("BEGIN IMMEDIATE")
+                    _identity(db, name, uid)
+                return store.change(db, uid, self.orgs, data)
+            else:
+                raise HTTPException(400, "지원하지 않는 요청입니다.")
+
+        # Never hold a DB transaction while expanding an archive or reading a pinned site.
+        if not item:
+            content = package.prepare(self.network, kind, content, data.get("url", ""))
+        if action == "create":
+            with self.site.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                _identity(db, name, uid)
+                return store.create(db, uid, self.orgs, data, content)
+        files = package.files(self.network, kind, content)
+        with self.site.db() as db:
+            _identity(db, name, uid)
+            if item:
+                store.authorize(db, uid, self.orgs, item["id"], item["version"])
+        return self._issue(name, uid, item, files)
+
+    async def request(self, req, name):
+        uid = req.headers.get("x-galpi-workspace")
+        if not name or not uid or req.method != "POST":
+            raise HTTPException(403)
+
+        def check():
+            with self.site.db() as db:
+                _identity(db, name, uid)
+        await asyncio.to_thread(check)
+        try:
+            data, content = await _read(req)
+            return JSONResponse(await asyncio.to_thread(self._dispatch, name, uid, data, content))
+        except HTTPException as exc:
+            return JSONResponse({"error":exc.detail}, status_code=exc.status_code)
+        except MultiPartException:
+            return JSONResponse({"error":"업로드할 파일과 용량을 확인하세요."}, status_code=400)
+        except (ValueError, TypeError, RecursionError) as exc:
+            # Only controlled application messages, never a URL, storage path or parser output.
+            message = str(exc) if type(exc) is ValueError and re.match("[가-힣]", str(exc)) else "입력값과 앱 파일을 확인하세요."
+            return JSONResponse({"error":message}, status_code=400)
+
+    def frame(self, req):
+        # Subresources are credentialless from an opaque origin. The random path
+        # identifies one short-lived package, never an API or a logged-in principal.
+        key, _, path = req.url.path.removeprefix(PREFIX).partition("/")
+        dest = req.headers.get("sec-fetch-dest")
+        if (req.method != "GET" or not path or dest not in
+                ("iframe", "script", "style", "font", "image", "audio", "video", "track", "empty", "manifest")):
+            raise HTTPException(403)
+        run = self._lookup(key)
+        if dest == "iframe":
+            if path != "index.html" or req.headers.get("sec-fetch-site") != "same-origin":
+                raise HTTPException(403)
+            if not secrets.compare_digest(run.session, self.site.accounts.session(
+                    req.cookies.get(ACCOUNT_COOKIE, ""), req.cookies.get(web_access.COOKIE, ""),
+                    self._binding(req))):
+                raise HTTPException(403)
+        elif req.headers.get("origin", "null") != "null":
+            raise HTTPException(403)
+        with self.site.db() as db:
+            self._authorize(db, run)
+        prefix = PREFIX + key + "/"
+        try:
+            body, mime = package.resource(run.files, path, prefix)
+        except ValueError:
+            raise HTTPException(404) from None
+        host = self.site.config.host
+        base = host + prefix
+        policy = (
+            f"default-src 'none'; sandbox allow-scripts; frame-ancestors {host}; "
+            "base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; "
+            f"script-src 'unsafe-inline' {base}; style-src 'unsafe-inline' {base}; "
+            f"img-src data: blob: {base}; font-src data: {base}; media-src blob: data: {base}; "
+            f"connect-src {base}; manifest-src 'none'"
+        )
+        return Response(body, media_type=mime, headers={
+            "Content-Security-Policy": policy, "Cache-Control": "private, no-store",
+            "CDN-Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
+            "X-Content-Type-Options":"nosniff", "X-DNS-Prefetch-Control":"off",
+            "Access-Control-Allow-Origin":"null", "Cross-Origin-Resource-Policy":"cross-origin",
+            "Permissions-Policy":"camera=(), microphone=(), geolocation=(), payment=(), usb=(), "
+                                 "display-capture=(), clipboard-read=(), clipboard-write=(), fullscreen=()",
+        })
+
+    def _binding(self, req):
+        if not self.site.institution:
+            return ""
+        link = self.site.institution.resolve(req.scope)
+        if not link:
+            raise HTTPException(403)
+        return link[1]

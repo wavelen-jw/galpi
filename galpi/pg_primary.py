@@ -16,6 +16,7 @@ VERSION = 1
 SCHEMA_FILE = Path(__file__).with_name("postgres.sql")
 USAGE_FILE = Path(__file__).with_name("model_usage.sql")
 CONNECTORS_FILE = Path(__file__).with_name("connectors.sql")
+PLUGINS_FILE = Path(__file__).with_name("plugins.sql")
 _NAMESPACE = re.compile(r"galpi_[a-z0-9_]{1,48}")
 
 
@@ -47,6 +48,7 @@ def _provision(root, pg, namespace, objects=None):
         pg.execute(SCHEMA_FILE.read_text(encoding="utf-8"))
         pg.execute(USAGE_FILE.read_text(encoding="utf-8"))
         pg.execute(CONNECTORS_FILE.read_text(encoding="utf-8"))
+        pg.execute(PLUGINS_FILE.read_text(encoding="utf-8"))
         pg.execute("INSERT INTO _galpi_primary(token,version) VALUES(%s,%s)", (token, VERSION))
         pg.execute("INSERT INTO index_clock(tick) VALUES (1) ON CONFLICT DO NOTHING")
         pg.execute(

@@ -107,6 +107,8 @@ class Site:
         work.state.store.model_usage = self.usage
         from .connectors import Registry
         self.connectors = Registry(self) if accounts else None
+        from .plugins import PluginHost
+        self.plugins = PluginHost(self) if accounts else None
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
@@ -197,7 +199,7 @@ class Site:
                     "Content-Security-Policy": (
                         "default-src 'self'; script-src 'self'; style-src 'self'; "
                         "img-src 'self' data: blob:; frame-src " + self.config.editor +
-                        "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+                        " " + self.config.host + "/work/plugin-frame/; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
                 if path == "/work/ops/connectors":
@@ -218,6 +220,9 @@ class Site:
             await send(message)
 
         try:
+            if self.plugins and path.startswith("/work/plugin-frame/"):
+                response = await asyncio.to_thread(self.plugins.frame, req)
+                return await response(scope, receive, send)
             if req.headers.get("sec-fetch-site") not in (None, "same-origin", "none") and (
                     req.method not in ("GET","HEAD") or req.headers.get("sec-fetch-mode") != "navigate"):
                 raise HTTPException(403)
@@ -288,6 +293,8 @@ class Site:
                     response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 elif path == "/work/session":
                     raise HTTPException(405)
+                elif path == "/work/plugins" and self.plugins:
+                    response = await self.plugins.request(req, name)
                 elif path in ("/work/ops/connectors", "/work/connectors"):
                     response = await self.connector_request(req, name)
                 elif path in ("/work/ops","/work/ops/data","/work/ops/event",

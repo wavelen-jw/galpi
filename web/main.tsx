@@ -13,6 +13,7 @@ import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
+import {PluginCard,usePlugins} from "./Plugins";
 import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from "./ConnectorSources";
 import { StatisticsEvidence, StatisticsSummary, type ConnectorEvidence } from "./StatisticsEvidence";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
@@ -919,7 +920,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     const timer=window.setTimeout(idle,500);
     return ()=>window.clearTimeout(timer);
   },[session,!!me,me?.onedit,gate]);
-  const empty = !example && !visible?.turns.length && !busy;
+  const plugins=usePlugins(canConsult ? demo?.workspace??"" : "",sourceBinding,input,
+    value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value); I(value);},E);
+  const empty = !example && !visible?.turns.length && !busy && !plugins.active;
   const blocked = busy || navigating || signingIn || work.blocked;
   const navigationBlocked = navigating || signingIn || work.blocked || sidebarBusy ||
     (busy && !(directChat && acceptedChat && streaming));
@@ -1197,6 +1200,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     scope = workspace,
     retry?: Turn,
   ) {
+    if (!retry && text===input && plugins.select()) return;
     if (studio || !approvedForSend || !me || !text.trim() || foreground.current || busy || navigating || backgroundTurn) return;
     if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSources.length))) {
       if(canConsult) showSources();
@@ -1600,6 +1604,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(!await work.departure())return;
     if (!leaveStream())return;
     showSettings(null);
+    plugins.close();
     if (chat || acceptedChat) stashDraft();
     const draft=chat && !project && !task ? drafts.current.get("") : undefined;
     setWelcomeIndex(index=>(index+1)%welcomeMessages.length);
@@ -1851,6 +1856,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               </div>
               <Body text={live}/>
             </article>}
+            {plugins.active && <PluginCard key={plugins.active.run} app={plugins.active} close={plugins.close}/>}
           </div>
         </section>
         {showDown && !example && <button className="to-end icon-btn" onClick={goToEnd} title="맨 아래로" aria-label="맨 아래로">
@@ -1972,6 +1978,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 }}>초안 복구</button>
                 <button type="button" aria-label="초안 복구 닫기" onClick={()=>setResetDraft("")}><Icon name="cross" size={14}/></button>
               </div>}
+            {plugins.menu}
+            {plugins.pending && <small role="status">플러그인을 여는 중입니다…</small>}
             {slash.menu}
             <textarea disabled={!me || navigating || signingIn || (busy ? !acceptedChat : work.blocked)} ref={inputEl} aria-label="메시지" rows={1} {...slash.aria}
               value={busy && !acceptedChat ? "" : input} onChange={e => {
@@ -1987,7 +1995,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 empty ? "무엇을 물어보고 싶으세요?" : "이어서 질문하세요"}
               maxLength={demo.enabled ? 8000 : undefined}
               onKeyDown={e => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229 || slash.key(e) || e.key !== "Enter" || e.shiftKey || e.altKey) return;
+                if (e.nativeEvent.isComposing || e.keyCode === 229 || plugins.key(e) || slash.key(e) || e.key !== "Enter" || e.shiftKey || e.altKey) return;
                 if (!e.ctrlKey && !e.metaKey && window.matchMedia("(pointer: coarse)").matches) return;
                 if (canSend && !e.repeat) {e.preventDefault();send();}
               }}
@@ -2022,6 +2030,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
                   {canConsult && <button onClick={()=>{addMenu(null);showSources();}}>
                     <Icon name="external"/>자료원 검색</button>}
+                  {canConsult && <button onClick={()=>{addMenu(null);plugins.open();}}><Icon name="panel"/>플러그인</button>}
                   <AttachmentFormats/>
                 </Popover>}
               </>}
@@ -2082,6 +2091,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           </div>
         </div>
       </Modal>}
+    {plugins.dialog}
     {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
       model={model} workspace={sourceSpace} onlyId={skillSource?.id} close={()=>setSourceDialog(undefined)}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
