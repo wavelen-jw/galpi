@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 import unicodedata
+from time import time_ns
 
 from starlette.exceptions import HTTPException
 
@@ -31,7 +32,7 @@ def permissions(value):
 def _ready(db):
     try:
         db.require_tables("galpi_plugins", "galpi_plugin_versions", "galpi_plugin_installs",
-                          "galpi_plugin_data", "galpi_plugin_history")
+                          "galpi_plugin_data", "galpi_plugin_history", "galpi_plugin_data_set_pkey")
     except RuntimeError as exc:
         if not str(exc).startswith("upgrade_schema_required:"):
             raise
@@ -82,7 +83,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True):
     # edition. A catalog or authorization check never reads the package bytes.
     sql = """SELECT p.id,p.owner,p.recipients,p.organizations,p.latest,a.display_name,
         v.version,v.name,v.description,v.kind,v.permissions,v.address,
-        i.grant_key,i.permissions=v.permissions AS installed"""
+        i.grant_key,i.data_key,i.permissions=v.permissions AS installed"""
     if history:
         # Keep history inside the same snapshot as the audience. The recipient
         # may only see the current release and past choices of this installation.
@@ -322,13 +323,13 @@ def data(db, uid, orgs, plugin, version, method, args):
     if (args.keys() != fields or not isinstance(key, str) or not 1 <= len(key) <= 128
             or key.strip() != key or not key.isprintable()):
         raise HTTPException(400, "저장소 항목 이름과 입력값을 확인하세요.")
-    target = (uid, plugin, key)
+    target = (uid, plugin, row["data_key"], key)
     if method == "storage.get":
-        saved = db.execute("SELECT payload FROM galpi_plugin_data WHERE account=? AND plugin=? AND name=?",
+        saved = db.execute("SELECT payload FROM galpi_plugin_data WHERE account=? AND plugin=? AND data_key=? AND name=?",
                            target).fetchone()
         return json.loads(saved[0]) if saved else None
     if method == "storage.delete":
-        return bool(db.execute("DELETE FROM galpi_plugin_data WHERE account=? AND plugin=? AND name=?",
+        return bool(db.execute("DELETE FROM galpi_plugin_data WHERE account=? AND plugin=? AND data_key=? AND name=?",
                                target).rowcount)
     try:
         payload = json.dumps(args["value"], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
@@ -338,9 +339,91 @@ def data(db, uid, orgs, plugin, version, method, args):
     if size > VALUE_LIMIT:
         raise HTTPException(413, "항목 하나에는 64 KiB까지 저장할 수 있습니다.")
     used = db.execute("""SELECT coalesce(sum(octet_length(name)+octet_length(payload)),0)
-        FROM galpi_plugin_data WHERE account=? AND plugin=? AND name<>?""", target).fetchone()[0]
+        FROM galpi_plugin_data WHERE account=? AND plugin=? AND data_key=? AND name<>?""", target).fetchone()[0]
     if used + len(key.encode()) + size > STORAGE_LIMIT:
         raise HTTPException(413, "이 플러그인의 개인 저장 공간 512 KiB를 초과했습니다.")
-    db.execute("""INSERT INTO galpi_plugin_data(account,plugin,name,payload) VALUES(?,?,?,?)
-        ON CONFLICT (account,plugin,name) DO UPDATE SET payload=excluded.payload""", (*target, payload))
+    db.execute("""INSERT INTO galpi_plugin_data(account,plugin,data_key,name,app_name,updated,payload)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT (account,plugin,data_key,name) DO UPDATE
+        SET app_name=excluded.app_name,payload=excluded.payload,
+            updated=greatest(galpi_plugin_data.updated+1,excluded.updated)""",
+        (*target, row["name"], time_ns() // 1000, payload))
     return True
+
+
+def _datasets(db, uid, orgs, allow_url, plugin=None):
+    # Access to one's own values does not depend on the original author's
+    # account or sharing policy. Those checks still apply to reconnecting.
+    active = {row["id"]: row for row in _visible(db, uid, orgs, plugin, history=False)
+              if row["installed"] and "storage" in row["permissions"]
+              and (not allow_url or allow_url(uid, row["address"]))}
+    rows = db.execute("""SELECT plugin,data_key,(array_agg(app_name ORDER BY updated DESC,name))[1],
+        max(updated),count(*),sum(octet_length(name)+octet_length(payload)),
+        encode(sha256(convert_to(json_agg(json_build_array(name,updated) ORDER BY name)::text,'UTF8')),'hex')
+        FROM galpi_plugin_data WHERE account=? AND plugin=coalesce(?,plugin)
+        GROUP BY plugin,data_key ORDER BY max(updated) DESC,plugin,data_key""", (uid,plugin))
+    items = []
+    for key, dataset, name, stamp, count, size, revision in rows:
+        app = active.get(key)
+        connected = app is not None and app["data_key"] == dataset
+        # Confirmations must also expire on reinstall or a change of consent.
+        grant = app["grant_key"] if app is not None else ""
+        revision = digest(f"{dataset}:{revision}:{grant}".encode())
+        item = dict(id=key, dataset=dataset, name=name, updated=stamp // 1000000,
+                    count=count, bytes=size, revision=revision, connected=connected,
+                    canRestore=app is not None and not connected)
+        if app is not None:
+            item.update(app=app["name"], version=app["version"])
+        items.append(item)
+    return items
+
+
+def personal(db, uid, orgs, data, *, allow_url=None):
+    """Account controls only. A plugin run can never select its own dataset."""
+    _ready(db)
+    method = data.get("method")
+    fields = {"action", "method"}
+    if method == "list" and data.keys() <= fields:
+        return dict(items=_datasets(db, uid, orgs, allow_url))
+    fields.update(("id", "dataset"))
+    if method in ("restore", "delete"):
+        fields.update(("confirm", "revision", "version" if method == "restore" else "key"))
+    plugin, dataset = data.get("id"), data.get("dataset")
+    if (method not in ("read", "restore", "delete") or data.keys() - fields
+            or not isinstance(plugin, str) or not re.fullmatch("[0-9a-f]{32}", plugin)
+            or not isinstance(dataset, str) or not re.fullmatch("[0-9a-f-]{36}", dataset)):
+        raise HTTPException(400, "개인 저장 데이터 요청을 확인하세요.")
+    db.execute("BEGIN IMMEDIATE")
+    item = next((i for i in _datasets(db, uid, orgs, allow_url, plugin) if i["dataset"] == dataset), None)
+    if item is None:
+        raise HTTPException(404, "저장 데이터를 찾을 수 없습니다.")
+    target = (uid, plugin, dataset)
+    if method == "read":
+        rows = db.execute("""SELECT name,payload,updated FROM galpi_plugin_data
+            WHERE account=? AND plugin=? AND data_key=? ORDER BY name""", target)
+        return dict(item, entries=[dict(key=k, value=json.loads(v), updated=t // 1000000) for k,v,t in rows])
+    if data.get("confirm") is not True:
+        raise HTTPException(400, "개인 저장 데이터 변경을 확인하세요.")
+    if data.get("revision") != item["revision"]:
+        raise HTTPException(409, "저장 데이터가 변경됐습니다. 다시 확인하세요.")
+    if method == "restore":
+        if not item["canRestore"]:
+            raise HTTPException(403, "개인 저장소 권한이 있는 플러그인에만 다시 연결할 수 있습니다.")
+        if type(data.get("version")) is not int or data["version"] != item["version"]:
+            raise HTTPException(409, _CHANGED)
+        # Switch without merging or overwriting another set, even on key collisions.
+        db.execute("""UPDATE galpi_plugin_installs SET data_key=?,grant_key=gen_random_uuid()::text
+            WHERE account=? AND plugin=?""", (dataset,uid,plugin))
+    else:
+        sql = "DELETE FROM galpi_plugin_data WHERE account=? AND plugin=? AND data_key=?"
+        if "key" in data:
+            key = data["key"]
+            if not isinstance(key, str) or not 1 <= len(key) <= 128 or not key.isprintable():
+                raise HTTPException(400, "삭제할 항목을 확인하세요.")
+            if not db.execute(sql+" AND name=?", (*target,key)).rowcount:
+                raise HTTPException(404, "저장 항목을 찾을 수 없습니다.")
+        else:
+            db.execute(sql, target)
+        # A running app must not save the deleted values back in the background.
+        db.execute("""UPDATE galpi_plugin_installs SET grant_key=gen_random_uuid()::text
+            WHERE account=? AND plugin=? AND data_key=?""", target)
+    return dict(items=_datasets(db, uid, orgs, allow_url))

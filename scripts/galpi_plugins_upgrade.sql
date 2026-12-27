@@ -27,7 +27,30 @@ BEGIN
 END $scope$;
 ALTER TABLE IF EXISTS galpi_plugin_versions ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
 ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS grant_key text NOT NULL DEFAULT gen_random_uuid()::text;
+ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS data_key text NOT NULL DEFAULT gen_random_uuid()::text;
 \ir ../galpi/plugins.sql
+
+-- Previous releases tied values to an installation with ON DELETE CASCADE.
+-- Backfill in the same transaction as the key change, before accepting writes.
+DO $retain$
+BEGIN
+    IF to_regclass('galpi_plugin_data_set_pkey') IS NULL THEN
+        ALTER TABLE galpi_plugin_data
+            ADD COLUMN data_key text, ADD COLUMN app_name text, ADD COLUMN updated bigint;
+        UPDATE galpi_plugin_data d SET data_key=i.data_key, app_name=v.name,
+            updated=(extract(epoch FROM transaction_timestamp()) * 1000000)::bigint
+        FROM galpi_plugin_installs i JOIN galpi_plugin_versions v
+          ON v.plugin=i.plugin AND v.version=i.version
+        WHERE d.account=i.account AND d.plugin=i.plugin;
+        ALTER TABLE galpi_plugin_data
+            ALTER COLUMN data_key SET NOT NULL, ALTER COLUMN app_name SET NOT NULL,
+            ALTER COLUMN updated SET NOT NULL,
+            DROP CONSTRAINT galpi_plugin_data_account_plugin_fkey,
+            DROP CONSTRAINT galpi_plugin_data_pkey,
+            ADD FOREIGN KEY(account) REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+            ADD CONSTRAINT galpi_plugin_data_set_pkey PRIMARY KEY(account,plugin,data_key,name);
+    END IF;
+END $retain$;
 INSERT INTO galpi_plugin_history(account, plugin, version)
     SELECT account, plugin, version FROM galpi_plugin_installs ON CONFLICT DO NOTHING;
 COMMIT;

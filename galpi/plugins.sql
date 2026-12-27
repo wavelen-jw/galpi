@@ -27,20 +27,23 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_installs (
     version bigint NOT NULL,
     permissions text[] NOT NULL,
     grant_key text NOT NULL DEFAULT gen_random_uuid()::text,
+    data_key text NOT NULL DEFAULT gen_random_uuid()::text,
     PRIMARY KEY(account, plugin),
     FOREIGN KEY(plugin,version) REFERENCES galpi_plugin_versions(plugin,version) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS galpi_plugin_installed ON galpi_plugin_installs(plugin,version);
 
--- Only the current installation may read this account's data. Updating an
--- installation in place preserves data; revocation and removal erase it.
+-- A saved value belongs to its account even after the executable is removed.
+-- A new installation has its own data_key until the owner reconnects a set.
 CREATE TABLE IF NOT EXISTS galpi_plugin_data (
-    account text NOT NULL,
+    account text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
     plugin text NOT NULL,
+    data_key text NOT NULL,
+    app_name text NOT NULL,
+    updated bigint NOT NULL,
     name text NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
     payload text NOT NULL CHECK (octet_length(payload) <= 65536),
-    PRIMARY KEY(account,plugin,name),
-    FOREIGN KEY(account,plugin) REFERENCES galpi_plugin_installs(account,plugin) ON DELETE CASCADE
+    CONSTRAINT galpi_plugin_data_set_pkey PRIMARY KEY(account,plugin,data_key,name)
 );
 
 -- Only versions actually selected during this installation are available

@@ -252,6 +252,12 @@ class PluginHost:
             if action == "authorize":
                 self.permission(db, uid, data.get("run"), data.get("method"), name)
                 return True
+            if action == "personal":
+                if data.get("method") in ("delete", "restore"):
+                    db.execute("BEGIN IMMEDIATE")
+                    _identity(db, name, uid)
+                # Account-owned records remain accessible even without an app or a live grant.
+                return store.personal(db, uid, self.orgs, data, allow_url=self._allowed)
             if action == "storage":
                 db.execute("BEGIN IMMEDIATE")
                 item = self.permission(db, uid, data.get("run"), "storage", name)

@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {Icon, Modal} from "./ui";
+import {PluginData} from "./PluginData";
 import {PluginFrame} from "./PluginFrame";
 import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {permissionHelp, pluginPermissions} from "./pluginPermissions";
@@ -17,7 +18,7 @@ export type PluginItem = Edition & {
 type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[]};
 type LibraryProps = {account:string; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
-type Page = "list"|"register"|"detail"|"share"|"publish"|"versions";
+type Page = "list"|"register"|"detail"|"share"|"publish"|"versions"|"data";
 const updates = (item:PluginItem)=>item.installed&&item.latest>item.version&&item.versions.some(v=>v.version===item.latest);
 const sharing = (item:PluginItem)=>!!item.users?.length || !!item.orgs?.length;
 const filters = {
@@ -223,7 +224,7 @@ function Share({account,item,catalog,save}:{account:string;item:PluginItem;catal
       {orgs.map(org=><button key={org} onClick={()=>setOrgs(toggle(orgs,org))}>{org} 전체<Icon name="cross" size={14}/></button>)}
     </div>}
     {(item.users?.some(id=>!users.includes(id))||item.orgs?.some(org=>!orgs.includes(org)))&&
-      <div className="pl-danger" role="status"><p>저장하면 공유 권한을 잃는 동료의 앱 저장 데이터도 삭제됩니다.</p></div>}
+      <div className="pl-info" role="status"><p>공유 권한을 잃은 동료는 더 이상 앱을 실행할 수 없습니다. 각자 저장한 값은 본인의 ‘내 저장 데이터’에 남습니다.</p></div>}
     <div className="pl-actions"><button className="primary" onClick={()=>save(users,orgs)}>공유 저장</button></div>
   </div>;
 }
@@ -287,13 +288,14 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
     return words.every(word=>text.includes(word));
   });
   const title={list:"플러그인",register:"플러그인 등록",detail:"플러그인 상세",share:"공유 설정",
-    publish:"새 버전 등록",versions:"버전 관리"}[page];
+    publish:"새 버전 등록",versions:"버전 관리",data:"내 저장 데이터"}[page];
   const nested=page==="share"||page==="versions"||page==="publish";
   const current=item?.versions.find(v=>v.version===item.version);
   return <Modal title={title} variant={"plugin-library pl-page-"+page} close={close}>
     <div className="panel-body" ref={body}>
       <fieldset disabled={busy} aria-busy={busy}>
-        {page!=="list"&&<button className="pl-back" onClick={()=>show(nested?"detail":"list")}>
+        {page==="data"&&<PluginData account={account} back={()=>show("list")} changed={changed}/>}
+        {page!=="list"&&page!=="data"&&<button className="pl-back" onClick={()=>show(nested?"detail":"list")}>
           <Icon name="undo" size={16}/>{nested?"상세로":"목록으로"}
         </button>}
         {page==="list" && <>
@@ -302,7 +304,10 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
               {[true,false].map(tab=><button key={String(tab)} aria-pressed={tab===mine}
                 onClick={()=>{setMine(tab);setFilter("전체");say("");}}>{tab?"내 플러그인":"공유 플러그인"}</button>)}
             </div>
-            <button className="primary" onClick={()=>show("register")} disabled={!catalog}><Icon name="plus" size={16}/>플러그인 등록</button>
+            <div className="pl-library-buttons">
+              <button className="secondary" onClick={()=>show("data")}><Icon name="archive" size={16}/>내 저장 데이터</button>
+              <button className="primary" onClick={()=>show("register")} disabled={!catalog}><Icon name="plus" size={16}/>플러그인 등록</button>
+            </div>
           </div>
           <label className="search-field"><Icon name="search" size={18}/>
             <input type="search" aria-label="플러그인 검색" placeholder="이름, 설명, 등록자로 검색" value={query}
@@ -367,7 +372,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
             {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 공유 중":"나만 사용"}
           </span><button className="secondary" onClick={()=>show("share")}><Icon name="people" size={16}/>공유 설정</button></div>}
           {removing?<div className="pl-danger">
-            <p>{item.owned?"나와 공유받은 동료 모두 앱을 사용할 수 없게 되고 각자의 앱 저장 데이터도 삭제됩니다. 삭제할까요?":"제거하면 이 앱에 저장한 내 데이터도 삭제됩니다. 내 플러그인에서 제거할까요?"}</p>
+            <p>{item.owned?"삭제하면 나와 공유받은 동료 모두 이 앱을 실행할 수 없습니다. 각자 저장한 값은 본인의 ‘내 저장 데이터’에 남습니다. 삭제할까요?":"저장한 값은 ‘내 저장 데이터’에 남습니다. 이 앱을 내 플러그인에서 제거할까요?"}</p>
             <div className="pl-actions"><button className="secondary" onClick={()=>confirm(false)}>취소</button>
               <button className="primary" onClick={()=>mutate(item.owned?"delete":"remove")}>{item.owned?"삭제하기":"제거하기"}</button></div>
           </div>:<div className="pl-actions">

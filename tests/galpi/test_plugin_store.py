@@ -123,8 +123,17 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
     app = apps.create(pg_session, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
     apps.data(pg_session, OWNER, ORGS, app["id"], 1, "storage.set", dict(key="k", value=True))
     pg_session.commit()
+    pg.execute("""ALTER TABLE galpi_plugin_data
+        DROP CONSTRAINT galpi_plugin_data_account_fkey, DROP CONSTRAINT galpi_plugin_data_set_pkey,
+        DROP COLUMN data_key, DROP COLUMN app_name, DROP COLUMN updated,
+        ADD PRIMARY KEY(account,plugin,name), ADD FOREIGN KEY(account,plugin)
+        REFERENCES galpi_plugin_installs(account,plugin) ON DELETE CASCADE""")
+    # A missing retention upgrade must fail closed before any cascade.
+    with pytest.raises(HTTPException) as err:
+        edit(pg_session, OWNER, "delete", app)
+    assert err.value.status_code == 503
     pg.execute("DROP TABLE galpi_plugin_history")
-    pg.execute("ALTER TABLE galpi_plugin_installs DROP COLUMN grant_key")
+    pg.execute("ALTER TABLE galpi_plugin_installs DROP COLUMN grant_key, DROP COLUMN data_key")
     pg.execute("ALTER TABLE galpi_plugin_versions DROP COLUMN notes")
     assert upgrade(pg_session.namespace).returncode == 0
     restored, package = apps.resolve(pg_session, OWNER, ORGS, app["id"], 1)
@@ -132,6 +141,11 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
     assert upgrade(pg_session.namespace).returncode == 0
     assert apps.authorize(pg_session, OWNER, ORGS, app["id"], 1, grant=restored["_grant"])["installed"]
     assert apps.data(pg_session, OWNER, ORGS, app["id"], 1, "storage.get", dict(key="k")) is True
+    edit(pg_session, OWNER, "delete", app)
+    pg_session.commit()
+    assert upgrade(pg_session.namespace).returncode == 0
+    retained, = apps.personal(pg_session, OWNER, ORGS, dict(action="personal", method="list"))["items"]
+    assert retained["name"] == app["name"] and retained["count"] == 1 and not retained["connected"]
 
 
 @pytest.mark.parametrize("invalid", [None, "ai", [True], ["unknown"], ["storage", "storage"], [{}]])
@@ -166,17 +180,105 @@ def test_approvals_and_private_storage_follow_installation(db):
     assert call(OWNER, "get") == {"private": ["author"]}
     assert "private" not in str(apps.catalog(db, OWNER, ORGS))
     assert call(MEMBER, "delete") and not call(MEMBER, "delete")
-    call(MEMBER, "set", value="delete on uninstall")
+    call(MEMBER, "set", value="preserve on uninstall")
     edit(db, MEMBER, "remove", app)
     edit(db, MEMBER, "add", app, permissions=app["permissions"])
     assert call(MEMBER, "get") is None
-    call(MEMBER, "set", value="delete on revocation")
+    call(MEMBER, "set", value="preserve on revocation")
     edit(db, OWNER, "share", app, users=[], orgs=[])
     with pytest.raises(HTTPException):
         call(MEMBER, "get")
-    assert db.execute("SELECT account FROM galpi_plugin_data").fetchall() == [(OWNER,)]
+    retained = apps.personal(db, MEMBER, ORGS, dict(action="personal", method="list"))["items"]
+    assert len(retained) == 2 and all(not i["canRestore"] and not i["connected"] for i in retained)
+    assert "preserve" not in str(retained)
     edit(db, OWNER, "delete", app)
-    assert not db.execute("SELECT 1 FROM galpi_plugin_data").fetchone()
+    assert db.execute("SELECT account FROM galpi_plugin_data ORDER BY account").fetchall() == [
+        (OWNER,), (MEMBER,), (MEMBER,)]
+    values = {apps.personal(db, MEMBER, ORGS, dict(action="personal", method="read", id=app["id"],
+              dataset=i["dataset"]))["entries"][0]["value"] for i in retained}
+    assert values == {"preserve on uninstall", "preserve on revocation"}
+    db.execute("DELETE FROM galpi_accounts WHERE workspace=?", (MEMBER,))
+    assert db.execute("SELECT account FROM galpi_plugin_data").fetchall() == [(OWNER,)]
+
+
+def test_reconnect_is_explicit_non_destructive_and_invalidates_existing_runs(db):
+    app = apps.create(db, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
+    key = app["id"]
+    edit(db, OWNER, "share", app, users=[], orgs=["도청"])
+    edit(db, MEMBER, "add", app, permissions=["storage"])
+
+    def personal(method="list", **params):
+        return apps.personal(db, MEMBER, ORGS, dict(action="personal", method=method, **params))
+
+    def save(name, value):
+        apps.data(db, MEMBER, ORGS, key, 1, "storage.set", dict(key=name, value=value))
+
+    save("장부", [1, 2])
+    initial, = personal()["items"]
+    target = dict(id=key, dataset=initial["dataset"])
+    assert initial["connected"] and not initial["canRestore"]
+    assert "entries" not in initial and initial["bytes"] == len("장부[1,2]".encode())
+    save("장부", [3, 4])
+    with pytest.raises(HTTPException) as err:
+        personal("delete", **target, confirm=True, revision=initial["revision"])
+    assert err.value.status_code == 409
+    save("참고", None)
+    edit(db, OWNER, "share", app, users=[], orgs=[])
+    read = personal("read", **target)
+    assert "version" not in read and not read["canRestore"]
+    assert [(e["key"], e["value"]) for e in read["entries"]] == [("장부", [3, 4]), ("참고", None)]
+    edit(db, OWNER, "share", app, users=[], orgs=["도청"])
+    edit(db, MEMBER, "add", app, permissions=["storage"])
+    old, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
+    assert apps.data(db, MEMBER, ORGS, key, 1, "storage.get", dict(key="장부")) is None
+    with pytest.raises(HTTPException):
+        apps.data(db, MEMBER, ORGS, key, 1, "storage.get", dict(key="장부", dataset=target["dataset"]))
+    save("장부", [5, 6])
+    read = personal("read", **target)
+    assert read["canRestore"] and not read["connected"] and read["app"] == app["name"]
+    change = dict(**target, confirm=True, revision=read["revision"])
+    for invalid in (dict(confirm=1), dict(version=2), dict(version=True), dict(revision="stale")):
+        with pytest.raises(HTTPException):
+            personal("restore", **{**change, "version":1, **invalid})
+    with pytest.raises(HTTPException):
+        apps.personal(db, MEMBER, ORGS, dict(change, action="personal", method="restore", version=1),
+                      allow_url=lambda *_: False)
+    rows = personal("restore", **change, version=1)["items"]
+    assert len(rows) == 2
+    other, = [r for r in rows if r["canRestore"]]
+    assert personal("read", id=key, dataset=other["dataset"])["entries"][0]["value"] == [5, 6]
+    assert apps.data(db, MEMBER, ORGS, key, 1, "storage.get", dict(key="장부")) == [3, 4]
+    with pytest.raises(HTTPException):
+        apps.authorize(db, MEMBER, ORGS, key, 1, grant=old["_grant"])
+    issued, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
+    with pytest.raises(HTTPException):  # Old confirmation before switching the connected set.
+        personal("delete", **change)
+    change.update(revision=personal("read", **target)["revision"])
+    for invalid in (dict(key=None), dict(keys=["장부"])):
+        with pytest.raises(HTTPException):
+            personal("delete", **change, **invalid)
+    personal("delete", **change, key="장부")
+    with pytest.raises(HTTPException):
+        apps.authorize(db, MEMBER, ORGS, key, 1, grant=issued["_grant"])
+    current = personal("read", **target)
+    assert current["count"] == 1 and current["entries"][0]["key"] == "참고"
+    with pytest.raises(HTTPException):
+        personal("delete", **change)
+    remaining, = personal("delete", **target, revision=current["revision"], confirm=True)["items"]
+    assert remaining["dataset"] == other["dataset"] and remaining["canRestore"]
+    with pytest.raises(HTTPException):
+        personal("read", **target)
+
+
+def test_personal_reconnect_requires_a_current_storage_grant(db):
+    app = apps.create(db, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
+    apps.data(db, OWNER, ORGS, app["id"], 1, "storage.set", dict(key="업무", value=True))
+    apps.publish(db, OWNER, ORGS, dict(app, permissions=[]), APP)
+    item, = apps.personal(db, OWNER, ORGS, dict(action="personal", method="list"))["items"]
+    assert not item["connected"] and not item["canRestore"]
+    with pytest.raises(HTTPException):
+        apps.personal(db, OWNER, ORGS, dict(action="personal", method="restore", id=app["id"], version=2,
+                      dataset=item["dataset"], revision=item["revision"], confirm=True))
 
 
 def test_storage_utf8_limits_and_namespace(db):
