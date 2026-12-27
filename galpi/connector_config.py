@@ -50,6 +50,7 @@ class Declaration:
 class Configuration:
     def __init__(self):
         self.declarations: dict[str, Declaration] = {}
+        self.skipped: set[str] = set()
         section = "file"
         try:
             data: dict
@@ -61,7 +62,7 @@ class Configuration:
             closed = mode == "closed" or os.getenv("GALPI_AUTH_MODE") == "institution"
             if not self.has_file:
                 self.directory = Path(".")
-                data = {"allow_public": not closed}
+                data = {}
             else:
                 path = Path(filename or "")
                 if not path.is_absolute() or not path.is_file() or path.stat().st_mode & 0o022:
@@ -71,10 +72,12 @@ class Configuration:
             if not isinstance(data, dict) or data.keys() - {"allow_public", "routes", "connectors"}:
                 raise ValueError
             section = "routes"
-            if closed and data["allow_public"] is not False:
+            self.implicit = "allow_public" not in data
+            allow_public = data.get("allow_public", False)
+            if closed and allow_public is not False:
                 raise ValueError
             routes = data.get("routes", [])
-            self.network = NetworkPolicy(routes, data["allow_public"], self.directory)
+            self.network = NetworkPolicy(routes, allow_public, self.directory)
             self.routes = [entry["endpoint"] for entry in routes]
             section = "connectors"
             entries = data.get("connectors", [])
@@ -83,6 +86,14 @@ class Configuration:
             self.entries = entries
         except (ValueError, TypeError, OSError, KeyError, RecursionError):
             raise ValueError("invalid_GALPI_CONNECTORS_FILE:" + section) from None
+
+    def omit_public(self, address):
+        # A mixed manifest can lose the opt-in and still serve pinned sources.
+        # Explicit closed manifests remain strict about inconsistent declarations.
+        if not self.implicit or self.network.internal(address):
+            return False
+        self.network.public_endpoint(address)
+        return True
 
     def prepare(self, options):
         """Validate the entire file before making a database change or a request."""
@@ -101,8 +112,11 @@ class Configuration:
                 if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
                     raise ValueError
                 key = digest(("galpi.connector." + name).encode())[:32]
-                if key in self.declarations:
+                if key in self.declarations or key in self.skipped:
                     raise ValueError
+                if self.omit_public(raw["endpoint"]):
+                    self.skipped.add(key)
+                    continue
                 item = _validate(raw, options, self.network)
                 auto = raw.get("auto_enable", False)
                 multi = "operations" in item

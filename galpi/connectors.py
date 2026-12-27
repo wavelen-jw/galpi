@@ -1,16 +1,19 @@
 """Operator-managed read-only sources. A selection grants no general tool access."""
 import asyncio
+from contextlib import asynccontextmanager, suppress
 import json
 import httpx
 import os
 import re
 import secrets
+import socket
 import threading
 from pathlib import Path
 
 from starlette.exceptions import HTTPException
 
 from . import shared, web_access
+from .backend.postgres import StorageUnavailable
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
 from . import connector_aggregate as aggregate
@@ -39,10 +42,12 @@ IDENT = re.compile("[a-f0-9]{32}")
 FIELD = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 MAX_QUERY = 500
 MAX_AGE = 1800
+CHECK_INTERVAL = 30
 UNAVAILABLE = "이 자료원을 이용할 수 없습니다. 이용 대상과 연결 상태를 확인해 주세요."
 STALE = "설정이 변경되었습니다. 목록을 새로 열어 주세요."
 EXPIRED = "선택한 자료가 만료되었거나 이용 범위가 바뀌었습니다. 다시 검색해 주세요."
 MESSAGES = {
+    "public_offline": "외부 자료원에 연결할 수 없습니다. 복구되면 다시 이용할 수 있습니다.",
     "not_public": "공개 HTTPS 주소로 연결할 수 없습니다.",
     "remote_timeout": "자료원의 응답 시간이 초과되었습니다.",
     "remote_tool": "MCP 도구 호출에 실패했습니다. 도구 이름과 입력 변수를 확인하세요.",
@@ -276,12 +281,46 @@ class Registry:
             db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations")
             if self.configuration.entries:
                 self.configuration.prepare(self.options(db))
-        self._provision()
+        from .live import LiveSource
         sources = Sources(self.store.live_sources)
+        self._live = [address for s in sources if isinstance(s, LiveSource)
+                      and (address := s.bind_network(self.network))]
+        self._provision()
         sources.registry = self
         self.store.live_sources = sources
 
+    def _active_addresses(self):
+        with self.store.db() as db:
+            return self._live + [item["endpoint"] for item in _all(db)
+                                 if item["enabled"] and self.configuration.permitted(item)]
+
+    async def _watch(self):
+        while True:
+            try:
+                addresses = await asyncio.to_thread(self._active_addresses)
+                await self.network.check(addresses)
+            except StorageUnavailable:
+                # Retain the last state and retry after the database recovers.
+                pass
+            await asyncio.sleep(CHECK_INTERVAL)
+
+    @asynccontextmanager
+    async def monitor(self):
+        if not self.network.allow_public:
+            yield
+            return
+        task = asyncio.create_task(self._watch())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
     def _provision(self):
+        if not self.configuration.has_file:
+            # No routes are trusted. Preserve registrations for a later restart.
+            return
         # Register as paused, invalidate earlier grants and commit before a probe.
         # Keep a revision counter even when a declaration disappears, so restoring
         # its stable ID cannot accidentally revive an old citation.
@@ -290,22 +329,9 @@ class Registry:
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = {row["id"]: row for row in _all(db)}
-            marker = "galpi.connectors.closed"
-            if not self.configuration.has_file:
-                if self.network.allow_public and (
-                        db.execute("SELECT 1 FROM settings WHERE name=?", (marker,)).fetchone()
-                        or any(row.get("_route") for row in existing.values())):
-                    raise ValueError("missing_GALPI_CONNECTORS_FILE:closed")
-                if not self.network.allow_public:
-                    # Missing settings in an institution disable all connections.
-                    # Never destroy registrations while the file is unavailable.
-                    db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (marker,"1"))
-                    return
-            elif not self.network.allow_public:
-                db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (marker,"1"))
-            else:
-                db.execute("DELETE FROM settings WHERE name=?", (marker,))
             for key, item in existing.items():
+                if key in self.configuration.skipped:
+                    continue
                 if key in declared:
                     if "_managed" not in item:
                         raise ValueError("invalid_GALPI_CONNECTORS_FILE:conflict")
@@ -368,6 +394,8 @@ class Registry:
             item.update(managed="_managed" in row, internal=self.network.internal(row["endpoint"]),
                         supports_statistics=bool(aggregate.available(row, self.network)),
                         blocked=not self.configuration.permitted(row))
+            if row["enabled"] and not item["blocked"] and self.network.offline(row["endpoint"]):
+                item["offline"] = True
             items.append(item)
         return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
                     allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
@@ -466,7 +494,11 @@ class Registry:
             # Return only a bounded, recognized category. A remote exception
             # can contain a URL, credentials, a query or the entire response.
             code = str(exc) if isinstance(exc, ValueError) else ""
-            if isinstance(exc, httpx.HTTPStatusError):
+            if (item.get("enabled") and isinstance(exc, (socket.gaierror, httpx.ConnectError, httpx.ConnectTimeout))
+                    and not self.network.internal(item["endpoint"])):
+                self.network.disconnected(item["endpoint"])
+                code = "public_offline"
+            elif isinstance(exc, httpx.HTTPStatusError):
                 code = "remote_http_" + str(exc.response.status_code)
             elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
                 code = "remote_timeout"
@@ -496,8 +528,9 @@ class Registry:
                 db.execute("BEGIN IMMEDIATE")
                 self._admin(db, name, uid)
                 item = _current(db, data)
-                item.update(tested=not error, error=error, checked_at=now())
-                _save(db, item)
+                if not self.network.offline(item["endpoint"]):
+                    item.update(tested=not error, error=error, checked_at=now())
+                    _save(db, item)
                 return self.dashboard(db, dict(id=item["id"], message=error or f"연결 성공 · 검색 결과 {len(records)}건",
                                                records=[_reference(r) for r in records[:3]], **preview))
         retire_key = ""
@@ -606,6 +639,8 @@ class Registry:
         item = _current(db, data)
         if not self.allowed(item, uid, model):
             raise Problem(UNAVAILABLE, 403)
+        if self.network.offline(item["endpoint"]):
+            raise Problem(MESSAGES["public_offline"], 503)
         return item
 
     @staticmethod
@@ -626,13 +661,16 @@ class Registry:
         with self.store.db() as db:
             scope = self._scope(db, name, uid, model, space)
             if action == "list":
+                eligible = [c for c in _all(db) if self.allowed(c, uid, model)]
                 result: dict = dict(items=[
                     dict(id=c["id"], revision=c["revision"], name=c["name"],
                          description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
                          kind=c["kind"], can_read=self._can_read(c),
                          fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
-                    for c in sorted(_all(db), key=lambda c:c.get("name", "")) if self.allowed(c, uid, model)
+                    for c in sorted(eligible, key=lambda c:c["name"]) if not self.network.offline(c["endpoint"])
                 ])
+                if len(eligible) > len(result["items"]):
+                    result["offline"] = True
                 if "tokens" in data:
                     tokens = data["tokens"]
                     if (not isinstance(tokens, list) or len(tokens) > MAX_CONNECTOR_PICKS

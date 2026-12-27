@@ -124,8 +124,8 @@ class Site:
                 # the history thread as for authenticated foreground requests.
                 with selected():
                     async with work.router.lifespan_context(work), self.ops.running():
-                        if self.daily:
-                            async with self.daily.attached():
+                        if self.daily and self.connectors:
+                            async with self.daily.attached(), self.connectors.monitor():
                                 yield
                         else:
                             yield

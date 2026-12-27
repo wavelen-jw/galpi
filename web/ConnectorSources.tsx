@@ -144,6 +144,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
   const [invalid, setInvalid] = useState(new Set<string>());
   const [at,setAt] = useState(()=>Date.now()/1000);
   const [sources, setSources] = useState<Source[]>([]);
+  const [offline, setOffline] = useState(false);
   const [selected, select] = useState("");
   const [aggregateMode,setAggregateMode] = useState(false);
   const [query, setQuery] = useState("");
@@ -178,6 +179,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
       if (controller.signal.aborted) return;
       if (!response.ok) {
         if ([401,403,404,409,410].includes(response.status)) {
+          setOffline(false);
           setSources([]); select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
         }
         warn(typeof data.error==="string" && data.error || "자료원 접근 권한과 연결 상태를 확인해 주세요.");
@@ -187,13 +189,14 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
         setInvalid(new Set(request.tokens?.filter(t=>!data.valid?.includes(t))));
         setPreview(request.question && data.previews ? {question:request.question,bodies:data.previews} : undefined);
         const visible:Source[] = onlyId ? data.items.filter((s:Source)=>s.id===onlyId) : data.items;
+        setOffline(data.offline===true && (!onlyId || !visible.length));
         if (source && !visible.some(item=>item.id===source.id && item.revision===source.revision)) {
           select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
         }
         setSources(visible);
         if (onlyId) {
           select(visible.length ? onlyId : "");
-          if (!visible.length) warn("이 스킬의 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
+          if (!visible.length && !data.offline) warn("이 스킬의 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
         }
       }
       else if (request.action==="search" || request.action==="aggregate") show(data.records);
@@ -282,6 +285,12 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
   </button>;
   return <Modal title="자료원 검색" close={close} variant="connector-sources">
     <div className="panel-body" hidden={inspecting || !!detail || !!reading}>
+      {(offline || (error && !!sources.length)) && <div className="connector-actions">
+        {offline && <small role="status">연결이 끊긴 외부 자료원은 복구 후 다시 조회할 수 있습니다.</small>}
+        {!!sources.length && <button className="secondary" type="button" disabled={!!busy} onClick={()=>void refresh()}>
+          <Icon name="refresh" size={16}/>목록 새로고침
+        </button>}
+      </div>}
       {!!sources.length && <>
         <label className="connector-label">자료원
           <select disabled={!!onlyId} autoFocus={!onlyId} aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
@@ -289,7 +298,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
             {sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </label>
-        {!source && <p className="connector-description">자료원을 선택한 뒤 검색할 내용을 직접 입력하세요. 검색 전에는 외부에 요청을 보내지 않습니다.</p>}
+        {!source && <p className="connector-description">자료원을 선택한 뒤 검색할 내용을 직접 입력하세요. 검색을 실행할 때만 조회 조건을 보냅니다.</p>}
         {source && <>
           <p className="connector-description">{source.description}</p>
           {source.statistics && <div role="group" aria-label="조회 방식" className="connector-modes">
@@ -334,7 +343,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
       {!inspecting && !reading && issue}
       {!sources.length && (busy ? <p role="status">이용할 수 있는 자료원을 확인하고 있습니다.</p> :
         <div className="connector-empty">
-          {!error && <p role="status">현재 모델에서 이용할 수 있는 자료원이 없습니다. 관리자에게 이용 권한을 확인해 주세요.</p>}
+          {!error && !offline && <p role="status">현재 모델에서 이용할 수 있는 자료원이 없습니다. 관리자에게 이용 권한을 확인해 주세요.</p>}
           <button className="secondary" type="button" onClick={()=>void refresh()}>
             <Icon name="refresh" size={16}/>다시 불러오기
           </button>

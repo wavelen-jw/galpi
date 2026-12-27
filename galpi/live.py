@@ -33,6 +33,9 @@ class LiveSource:
         # Bind derivative references to this connection, never to its secret.
         from galpi.backend.store import digest, dump
         binding = [owner,workspace,name,str(url),sorted(self._tools.items())]
+        if network is None and transport is None:
+            from .connector_config import Configuration
+            network = Configuration().network
         self._network = network
         self._endpoint = endpoint
         if network and (route := network.fingerprint(endpoint)):
@@ -40,6 +43,15 @@ class LiveSource:
         self.connection_id = digest(dump(binding).encode())
         self._headers = dict(headers or {})
         self._transport = transport
+
+    def bind_network(self, policy):
+        """File bindings use the site's reachability state without changing grants."""
+        if self._network is None:
+            return None
+        if policy.fingerprint(self._endpoint) != self._network.fingerprint(self._endpoint):
+            raise ValueError("invalid_live_source_configuration")
+        self._network = policy
+        return self._endpoint
 
     def enabled(self, scope):
         owner,workspace,target=self._scope
@@ -105,10 +117,10 @@ def configured(models, *, transport=None):
     if not filename:
         return ()
     from .connector_config import Configuration
-    # Apply the same server policy to pre-existing file bindings when moving
-    # to the closed network. Only the default local mode may omit a policy.
     configuration = Configuration()
-    network = configuration.network if configuration.has_file or not configuration.network.allow_public else None
+    if not configuration.has_file:
+        return ()
+    network = configuration.network
     try:
         rows=json.loads(Path(filename).read_bytes())
         if not isinstance(rows, list):
@@ -129,6 +141,8 @@ def configured(models, *, transport=None):
             if (url.query or url.userinfo or url.fragment or
                    (url.scheme!="https" and url.host not in {"127.0.0.1","::1","localhost"})):
                 raise ValueError
+            if configuration.omit_public(row["endpoint"]):
+                continue
             headers={}
             if "bearer_file" in row:
                 path=Path(row["bearer_file"])

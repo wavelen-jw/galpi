@@ -508,7 +508,8 @@ def test_recover_only_by_trusted_session_or_single_use_code(browsers):
 @pytest.mark.parametrize("mcp",[False,True])
 def test_remote_scoped_connection_load_and_reopen(browsers,site,monkeypatch,tmp_path,mcp):
     import httpx
-    from galpi import live,website
+    from galpi import website
+    from galpi.connector_network import NetworkPolicy
     from tests.galpi.test_accounts import SESSION
     pc=browsers()
     password=register(pc)
@@ -538,8 +539,11 @@ def test_remote_scoped_connection_load_and_reopen(browsers,site,monkeypatch,tmp_
             return httpx.Response(202)
         called.append(dict(find="search",open="read")[obj["params"]["name"]])
         return httpx.Response(200,json=dict(jsonrpc="2.0",id=obj["id"],result=dict(structuredContent=payload)))
-    read=live.configured
-    monkeypatch.setattr(live,"configured",lambda m:read(m,transport=httpx.MockTransport(transport)))
+    policy=tmp_path/"public-connectors.json"
+    policy.write_text('{"allow_public":true}')
+    policy.chmod(0o600)
+    monkeypatch.setenv("GALPI_CONNECTORS_FILE",str(policy))
+    monkeypatch.setattr(NetworkPolicy,"transport",lambda self,address:httpx.MockTransport(transport))
     app=website.private(tmp_path/"work",*site.models)
     host=website.Site.members(site.web.legacy,app,site.web.archive)
     phone=browsers(host)

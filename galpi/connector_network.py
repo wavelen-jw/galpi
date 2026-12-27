@@ -1,5 +1,6 @@
 """Outbound boundary for public and explicitly pinned intranet HTTPS sources."""
 from hashlib import sha256
+import asyncio
 import ipaddress
 import os
 from pathlib import Path
@@ -135,12 +136,25 @@ def _trust(directory, name):
     return tls, ca
 
 
+def _handshake(origin: bytes) -> bool:
+    """Use the request DNS guard, IP pin and trust store. Never send HTTP data."""
+    try:
+        target = PublicTransport("https://" + origin.decode("ascii"))
+        tls = httpx.create_ssl_context(trust_env=False)
+        with socket.create_connection((target.ip, target.url.port or 443), timeout=3) as sock:
+            with tls.wrap_socket(sock, server_hostname=target.url.raw_host.decode("ascii")):
+                return True
+    except (OSError, ValueError, OverflowError):
+        return False
+
+
 class NetworkPolicy:
     """Only a server file can bind an exact URL to a private address and trust root."""
     def __init__(self, routes, allow_public: bool, directory: Path):
         if not isinstance(routes, list) or not isinstance(allow_public, bool):
             raise ValueError("invalid_route")
         self.allow_public = allow_public
+        self._offline: set[bytes] = set()
         self._routes = {}
         self._hosts = set()
         self._fingerprints = {}
@@ -175,6 +189,10 @@ class NetworkPolicy:
             return self._routes[value][0]
         if not self.allow_public:
             raise ValueError("invalid_endpoint")
+        return self.public_endpoint(value)
+
+    def public_endpoint(self, value):
+        """Validate the shape without granting permission or resolving the host."""
         url = endpoint(value)
         # Never send a mismatched path on an intranet host to public DNS.
         if url.raw_host.rstrip(b".") in self._hosts:
@@ -185,10 +203,37 @@ class NetworkPolicy:
         self.endpoint(value)
         return self._fingerprints.get(value, "")
 
+    def offline(self, address):
+        # Availability never changes route fingerprints or citation permissions.
+        return bool(self._offline and not self.internal(address)
+                    and httpx.URL(address).netloc in self._offline)
+
+    def disconnected(self, address):
+        if self.allow_public and not self.internal(address):
+            self._offline.add(self.endpoint(address).netloc)
+
+    async def check(self, addresses):
+        if not self.allow_public:
+            return
+        origins = {self.endpoint(a).netloc for a in addresses if not self.internal(a)}
+        self._offline.intersection_update(origins)
+        limit = asyncio.Semaphore(4)
+
+        async def update(origin):
+            async with limit:
+                if await asyncio.to_thread(_handshake, origin):
+                    self._offline.discard(origin)
+                else:
+                    self._offline.add(origin)
+
+        await asyncio.gather(*(update(origin) for origin in origins))
+
     def transport(self, address):
         if self.internal(address):
             return _PinnedTransport(*self._routes[address], fixed=True)
         self.endpoint(address)
+        if self.offline(address):
+            raise ValueError("public_offline")
         return PublicTransport(address)
 
 

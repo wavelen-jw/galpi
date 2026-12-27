@@ -86,6 +86,7 @@ function notice(message='', failed=false) {
 }
 function status(item) {
   if (item.blocked) return node('span','연결 차단','badge bad');
+  if (item.offline) return node('span','연결 복구 대기','badge bad');
   if (item.error) return node('span', item.enabled ? '활성 · 오류' : '중지 · 오류', 'badge bad');
   if (item.enabled) return node('span', '활성', 'badge ok');
   return node('span', item.tested ? '중지' : '시험 대기', 'badge');
@@ -150,6 +151,7 @@ function show(item, trial={}) {
   line('연결 방식', labels[item.kind]);
   line('제공 기능', features(item));
   if (!item.blocked) line('연결 대상',item.internal ? '내부망' : '공개망');
+  if (item.offline) line('연결 상태','외부 연결이 끊겨 조회를 일시 중단했습니다. 연결되면 자동으로 재개합니다. 화면을 새로고침해 상태를 확인하세요.');
   line('연결 주소', item.endpoint);
   if (item.operations) {
     for (const [role,op] of Object.entries(item.operations)) {
@@ -381,7 +383,8 @@ const routes = data.routes || [];
 el('network').textContent = data.allow_public===false ?
   (routes.length ? '폐쇄망 · 서버 설정에서 허용한 내부 HTTPS 주소로만 연결합니다.' :
     '폐쇄망 · 서버 설정에 허용할 내부 HTTPS 주소를 먼저 등록하세요.') :
-  (routes.length ? '공개 HTTPS 주소와 서버 설정에서 허용한 내부 주소에 연결합니다.' : '공개 HTTPS 주소에 연결합니다.');
+  (routes.length ? '공개 HTTPS 주소와 서버 설정에서 허용한 내부 주소에 연결합니다.' : '공개 HTTPS 주소에 연결합니다.') +
+  ' 외부 연결이 끊기면 해당 자료원만 일시 중단하고 복구되면 자동으로 재개합니다.';
 el('routeBox').hidden = !routes.length;
 for (const address of routes) {
   el('route').append(new Option(address, address));
@@ -464,7 +467,7 @@ CSP = ("default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'no
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
                        auth header audience users orgs models enabled has_secret tested error checked_at
-                       internal managed blocked read_only supports_statistics""".split())
+                       internal managed blocked offline read_only supports_statistics""".split())
 
 
 def dashboard(uid: str, data: dict) -> str:

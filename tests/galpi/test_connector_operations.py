@@ -173,8 +173,8 @@ def test_closed_provision_and_missing_settings_cannot_reopen_network(operator,tm
     after,=user(c,"list")["items"]
     assert before["id"]==after["id"] and after["revision"]>before["revision"] and len(calls)==4
     monkeypatch.delenv("GALPI_CONNECTORS_FILE")
-    with pytest.raises(ValueError,match="missing_GALPI_CONNECTORS_FILE"):
-        Registry(c.web)
+    c.web.connectors=Registry(c.web)
+    assert not user(c,"list")["items"] and not post(c,"list")["allow_public"]
     monkeypatch.setenv("GALPI_CONNECTORS_MODE","closed")
     c.web.connectors=Registry(c.web)
     assert not user(c,"list")["items"] and not post(c,"list")["allow_public"]

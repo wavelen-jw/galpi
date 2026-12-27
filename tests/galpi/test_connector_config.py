@@ -127,14 +127,12 @@ def test_startup_probe_only_once_and_tombstone_revokes_selections(operator, sett
     assert not user(c,"list")["items"] and len(remote)==4
 
 
-def test_policy_blocks_old_public_and_requires_reapproval_on_destination_change(operator, settings, remote, monkeypatch):
+def test_policy_blocks_old_public_and_requires_reapproval_on_destination_change(operator, settings, remote):
     c = operator
-    filename = os.environ["GALPI_CONNECTORS_FILE"]
-    monkeypatch.delenv("GALPI_CONNECTORS_FILE")
+    settings(public=True, routes=[])
     restart(c)
     old,_ = setup(c)
     settings()
-    monkeypatch.setenv("GALPI_CONNECTORS_FILE", filename)
     restart(c)
     blocked, = post(c,"list")["items"]
     assert blocked["id"] == old["id"] and blocked["blocked"] and not blocked["enabled"]
@@ -180,13 +178,15 @@ def test_invalid_settings_are_atomic_and_never_echo_credentials(operator, settin
 def test_invalid_policy_does_not_fall_back_to_public(tmp_path,monkeypatch):
     filename = tmp_path/"service.json"
     monkeypatch.setenv("GALPI_CONNECTORS_FILE",str(filename))
-    for bad in (None,'{"allow_public":false,"allow_public":true}', '{}', '{"allow_public":"false"}',
+    for bad in (None,'{"allow_public":false,"allow_public":true}', '{"allow_public":"false"}',
                 '{"allow_public":false,"allow_any_host":true}', '{"allow_public":true,"routes":{}}'):
         if bad:
             filename.write_text(bad)
             filename.chmod(0o600)
         with pytest.raises(ValueError,match="^invalid_GALPI_CONNECTORS_FILE"):
             Configuration()
+    filename.write_text('{}')
+    assert not Configuration().network.allow_public
     filename.write_text('{"allow_public":true}')
     filename.chmod(0o666)
     with pytest.raises(ValueError):

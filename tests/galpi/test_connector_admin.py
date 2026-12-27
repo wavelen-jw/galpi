@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from galpi.connector_dashboard import CSP
-from galpi.connectors import BANK, LEARN
+from galpi.connectors import BANK, LEARN, Registry
 from tests.galpi.test_accounts import EMAIL, SECOND, assert_not_stored, browsers, register
 from tests.galpi.test_website import site
 
@@ -17,10 +17,16 @@ NEXT = "synthetic-header-fixture"
 
 
 @pytest.fixture
-def operator(browsers, monkeypatch):
+def operator(browsers, monkeypatch, tmp_path):
     c = browsers()
     register(c)
     monkeypatch.setenv("GALPI_OPS_ADMINS", c.headers["X-Galpi-Workspace"])
+    # Only the mock public-connector scenarios opt in. The site was built before this fixture.
+    policy = tmp_path/"public-connectors.json"
+    policy.write_text('{"allow_public":true}')
+    policy.chmod(0o600)
+    monkeypatch.setenv("GALPI_CONNECTORS_FILE", str(policy))
+    c.web.connectors = Registry(c.web)
     c.web.connectors.transport = lambda address: pytest.fail("unexpected connection")
     return c
 
