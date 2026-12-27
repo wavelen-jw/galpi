@@ -12,7 +12,7 @@ import hashlib
 import threading
 import socket
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright, expect
@@ -25,6 +25,13 @@ from galpi.backend.runtime import Luna
 from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
+REPORT = "--collection-report" in sys.argv
+REVIEW = "--collection-review" in sys.argv
+WORKS = REPORT or REVIEW or "--collection-works" in sys.argv
+if WORKS:
+    from galpi_test_works import WorksLab
+if WORKS or "--collection-mail" in sys.argv:
+    COLLECTION_FILES = Path(os.getenv("GALPI_COLLECTION_FIXTURES", OUT.parent / "collection-final")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 KIT_VERSION = json.loads((OUT / "dist/onedit.json").read_bytes())["version"]
 assert KIT_VERSION in LIVE_KITS
@@ -44,13 +51,20 @@ assert (OUT / "dist" / "index.html").is_file(), "Build Galpi first"
 FIXTURE_SHA256 = "20c60c2b7fb844fa779d168a7658a443a4625b517a82e8067fbd66bbdabb15f8"
 if "--presence" in sys.argv and os.environ.get("GALPI_LINK_FIXTURE"):
     FIXTURE_SHA256 = os.environ.get("GALPI_PRESENCE_FIXTURE_SHA256", FIXTURE_SHA256)
+keep_for_report = {"GALPI_SYNTHETIC_WORKS_FIXTURES"} if REPORT else set()
+if "--live-synthetic" in sys.argv:
+    if not TEST_PG or set(sys.argv[2:]) != {"--open", "--collection-report", "--live-synthetic"}:
+        raise ValueError("Only the isolated synthetic report scenario may use the model")
+    keep_for_report.update({"GALPI_TEST_PG", "CHATNEXT_APPROVED_KEY_FILE"})
 for env_key in tuple(os.environ):
+    if env_key in keep_for_report:
+        continue
     if env_key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
         del os.environ[env_key]
 
 
 @contextmanager
-def init(tmp):
+def init(tmp, lab):
     path = KIT / "onedit-link-workspace.tar.gz"
     assert hashlib.sha256(path.read_bytes()).hexdigest() == DEV_LINKS[KIT_VERSION]
     kit = tmp / "server"
@@ -88,6 +102,8 @@ for await (const line of createInterface({input:process.stdin})){
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         host = "https://galpi.test:" + str(port)
+        if lab:
+            lab.configure(host)
         os.environ.update(
             GALPI_LINK_PRIVATE=str(private_file),
             GALPI_LINK_RUNTIME=str(kit / "runtime"),
@@ -119,7 +135,11 @@ for await (const line of createInterface({input:process.stdin})){
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if "--page-review" in sys.argv:
+        if "--live-synthetic" in sys.argv:
+            from galpi_collection_report_probe import SyntheticReportModel
+
+            one = SyntheticReportModel(OUT)
+        elif "--page-review" in sys.argv:
             for model in (one,two):
                 model.replies=["## 검토안\n\n|구분|금액|\n|---|---|\n|합계|950|\n\n"+
                                "\n\n".join(f"○ 제{i}항의 시행 시기는 장소 협의 전까지 미정" for i in range(46))]
@@ -149,6 +169,7 @@ for await (const line of createInterface({input:process.stdin})){
             ConversationArchive(data, auth),
         )
         site.recorders = (one, two)
+        site.works_lab = lab
 
         def restart():
             import select
@@ -170,7 +191,7 @@ for await (const line of createInterface({input:process.stdin})){
                 log_level="warning",
                 ssl_keyfile="k.pem",
                 ssl_certfile="c.pem",
-                lifespan="on" if "--ops" in sys.argv else "off",
+                lifespan="on" if WORKS or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
                 ws="websockets-sansio",
             )
         )
@@ -277,6 +298,36 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if REPORT:
+        from galpi_collection_report_browser import verify_collection_report
+
+        verify_collection_report(browser, host, code, site, OUT)
+        return
+
+    if REVIEW:
+        from galpi_collection_review_browser import verify_collection_review
+
+        verify_collection_review(browser, host, code, site, OUT)
+        return
+
+    if WORKS:
+        from galpi_works_browser import verify_collection_works
+
+        verify_collection_works(browser, host, code, site, OUT, FIXTURE, COLLECTION_FILES)
+        return
+
+    if "--collection-mail" in sys.argv:
+        from galpi_collection_mail_browser import verify_collection_mail
+
+        verify_collection_mail(browser, host, code, site, OUT, FIXTURE, COLLECTION_FILES)
+        return
+
+    if "--collection" in sys.argv:
+        from galpi_collection_browser import verify_collection
+
+        verify_collection(browser, host, code, site, OUT, FIXTURE)
+        return
 
     if "--persistent-link" in sys.argv:
         from galpi_persistent_browser import verify_persistent_link
@@ -2486,7 +2537,8 @@ def run(kit, host, code, site, browser):
 
 with (
     tempfile.TemporaryDirectory(prefix="galpi-test-") as tmp,
-    init(Path(tmp)) as args,
+    WorksLab() if WORKS else nullcontext() as lab,
+    init(Path(tmp), lab) as args,
     sync_playwright() as pw,
 ):
     browser = pw.chromium.launch(

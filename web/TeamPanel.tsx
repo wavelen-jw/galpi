@@ -7,6 +7,7 @@ import {traceId,measureOps,diagnostics} from "./operations";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,memoPayload,memoOptions,selectMemo,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
+import {SubmissionBar,type CollectionInfo,type LiveSync,type SavedPoint,type SubmissionSession} from "./Submission";
 import {watchSelection,type SelectionGate} from "./selectionStatus";
 import * as sdk from "onedit-live-sdk";
 import {useEditorFocus,useHostSave} from "./useHostSave";
@@ -21,10 +22,11 @@ type Live = {
   documentId:string; room:string; role:"viewer"|"editor"; actor:string;
   generation:number; edition:number; revision:number; head:number; pending:number;
   status:"connecting"|"online"|"reconnecting"|"revoked"|"ended"|"restored"|"error";
-  sync?:{queued:number;awaitingAck:number;receiving:number;reviewRequired:boolean;recoveryPending:boolean;parked:number};
+  sync?:LiveSync;
   peers:{actor:string;name:string;cursor:boolean}[];
 };
 type Admission = Pick<Live,"role"|"room"|"edition"> & {
+  collection?:CollectionInfo;
   canFinalize?:boolean; previousOperation?:string; savedPoint?:number; savedRevision?:number;
   previousApply?:"committed"|"unknown";
   generation:string;linkGeneration:number;ticket:string;sessionProof:string;
@@ -78,6 +80,11 @@ export class SharedEditor {
   private version:string;
   private savedNumber:number;
   private readingCheckpoint=false;
+  private markSaved(r:SavedPoint){
+    this.version=r.source;
+    this.savedNumber=r.number;
+    this.checkpoint={number:r.number,point:r.point,revision:r.revision};
+  }
   async refreshCheckpoint(){
     const live=this.live, saved=this.checkpoint;
     if(!live || !this.ready || this.busy || this.readingCheckpoint || document.hidden ||
@@ -88,9 +95,7 @@ export class SharedEditor {
       const r=await this.rpc("checkpoint");
       if(!r.source || this.closing || this.ended || this.busy || this.version!==base ||
          r.number<this.savedNumber || (r.number===this.savedNumber && saved))return;
-      this.version=r.source;
-      this.savedNumber=r.number;
-      this.checkpoint={number:r.number,point:r.point,revision:r.revision};
+      this.markSaved(r);
       this.redraw();
     }catch{ /* Keep the last confirmed version. A refresh never performs a write. */ }
     finally{this.readingCheckpoint=false;}
@@ -121,6 +126,7 @@ export class SharedEditor {
   get memoClient(){return this.memoEnabled&&this.canEdit?this.client:undefined;}
   hostOpen=false;
   get printAllowed(){return !!(this.target.hostOpen&&this.target.allowPrint&&!this.target.downgraded);}
+  submission?:SubmissionSession;
   canSave=false;
   canFinalize=false;
   previousOperation?:string;
@@ -349,6 +355,14 @@ export class SharedEditor {
         && caps.notes.includes("live-apply-v1") && ["captureSelection","readSelection","releaseSnapshot","previewEdits",
           "applyProposal","discardProposal","getOperation"].every(m=>caps.methods.some(x=>x===m));
       this.canSave=phase>=3 && info.role==="editor" && caps.notes.includes("live-server-export-v1");
+      if(info.collection&&this.canSave){
+        this.submission={
+          collection:info.collection,sessionId:this.sessionId,client,access:this.access,
+          url:this.access.apiRoot+"/teams"+this.path+"/submission",
+          lock:busy=>{this.busy=busy;this.redraw();},
+          saved:r=>this.markSaved(r)
+        };
+      }
       this.advance("동기화 연결 중");
       client.subscribe(event=>{if(event.state)this.update(event.state);});
       this.update(await client.request("getState",{}));
@@ -485,6 +499,8 @@ export class SharedEditor {
   }
   async save(){
     if(!this.ready||!this.canSave||!this.admission||this.unknown||this.previousOperation)return;
+    // A guest may have just submitted this working copy between peer checks.
+    if(this.submission)await this.refreshCheckpoint();
     await this.job(async()=>{
       if(!this.client)return;
       this.update(await this.client.request("getState",{}));
@@ -509,9 +525,7 @@ export class SharedEditor {
           }
           throw error;
         });
-      this.version=result.source;
-      this.savedNumber=result.number;
-      this.checkpoint={number:result.number,point:result.point,revision:result.revision};
+      this.markSaved(result);
       const current=await this.client.request("getState",{}).catch(()=>null);
       if(current)this.update(current);
       if(!this.target.extended)this.notice="정식 저장본 v"+result.number+" 저장됨"+(this.live?.head===result.point?"":" · 이후 변경 있음");
@@ -817,6 +831,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         </div>}
         {controls}
       </div>
+      {e.submission&&!e.ended&&!e.closing&&!expired&&<SubmissionBar key={e.sessionId} session={e.submission} disabled={saveDisabled||!!e.review}/>}
       <div className="frame-stage" inert={e.checkingExit||e.retiring||expired} style={e.retiring||expired?{visibility:"hidden"}:undefined}>
         {!e.closing&&(!e.ended||e.backupNeeded)&&<LiveEditorFrame key={attempt} frame={frame} retry={!!attempt}
           origin={e.target.origin} sandbox={editorSandbox(e.printAllowed,e.target.liveSync)}/>}

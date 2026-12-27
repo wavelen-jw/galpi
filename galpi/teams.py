@@ -19,7 +19,65 @@ from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
 
-SCHEMA = sharing.SCHEMA + """
+TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS collection_mail(
+ job TEXT PRIMARY KEY, spec TEXT NOT NULL, validity TEXT NOT NULL DEFAULT '', cursor_uid INTEGER NOT NULL DEFAULT 0,
+ started INTEGER, success INTEGER, checked INTEGER, ignored INTEGER NOT NULL DEFAULT 0,
+ lease TEXT, expires INTEGER, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS collection_mail_queue(
+ job TEXT NOT NULL, validity TEXT NOT NULL, message_uid INTEGER NOT NULL, subject TEXT,
+ PRIMARY KEY(job,validity,message_uid));
+CREATE TABLE IF NOT EXISTS collection_mail_items(
+ id TEXT PRIMARY KEY, job TEXT NOT NULL, origin TEXT NOT NULL, target TEXT, source TEXT NOT NULL,
+ submission TEXT, sender TEXT NOT NULL, subject TEXT NOT NULL, stamp INTEGER NOT NULL,
+ state TEXT NOT NULL, reason TEXT NOT NULL, filename TEXT NOT NULL, UNIQUE(job,origin));
+CREATE TABLE IF NOT EXISTS collection_points(
+ submission TEXT NOT NULL, target TEXT NOT NULL, request_id TEXT NOT NULL,
+ room TEXT NOT NULL, point INTEGER NOT NULL, revision INTEGER NOT NULL,
+ source TEXT NOT NULL, number INTEGER NOT NULL, submitted INTEGER NOT NULL,
+ UNIQUE(target,request_id), UNIQUE(target,room,point));
+CREATE TABLE IF NOT EXISTS collection_reviews(
+ source TEXT PRIMARY KEY, issues TEXT NOT NULL, state TEXT NOT NULL, resolved INTEGER);
+CREATE TABLE IF NOT EXISTS collection_runs(
+ job TEXT PRIMARY KEY, generation INTEGER NOT NULL, requested INTEGER NOT NULL,
+ state TEXT NOT NULL, lease TEXT, expires INTEGER, failed TEXT, problem TEXT);
+CREATE TABLE IF NOT EXISTS collection_report_runs(
+ job TEXT PRIMARY KEY, version INTEGER NOT NULL, generation INTEGER NOT NULL, requested INTEGER NOT NULL,
+ state TEXT NOT NULL, lease TEXT, expires INTEGER, problem TEXT, instruction TEXT NOT NULL DEFAULT '',
+ edits TEXT NOT NULL DEFAULT '{}', destination TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS collection_reports(
+ source TEXT PRIMARY KEY, job TEXT NOT NULL, version INTEGER NOT NULL, generation INTEGER NOT NULL,
+ manifest TEXT NOT NULL, requested INTEGER NOT NULL, created INTEGER NOT NULL, pages INTEGER NOT NULL,
+ confirmed INTEGER, lines TEXT NOT NULL, ai_used INTEGER NOT NULL, UNIQUE(job,version));
+CREATE TABLE IF NOT EXISTS collection_report_facts(
+ job TEXT NOT NULL, target TEXT NOT NULL, applied TEXT NOT NULL, hash TEXT NOT NULL, facts TEXT NOT NULL,
+ PRIMARY KEY(job,target,applied));
+CREATE TABLE IF NOT EXISTS collection_results(
+ source TEXT PRIMARY KEY, job TEXT NOT NULL, generation INTEGER NOT NULL, manifest TEXT NOT NULL,
+ requested INTEGER NOT NULL, created INTEGER NOT NULL, pages INTEGER NOT NULL, UNIQUE(job,generation));
+CREATE TABLE IF NOT EXISTS collection_works_state(
+ ticket TEXT PRIMARY KEY, workspace TEXT NOT NULL, environment TEXT NOT NULL, login TEXT NOT NULL,
+ expires INTEGER NOT NULL, pending TEXT, UNIQUE(workspace,environment));
+CREATE TABLE IF NOT EXISTS collection_works_grants(
+ workspace TEXT NOT NULL, environment TEXT NOT NULL, generation TEXT NOT NULL, sealed TEXT,
+ retry_at INTEGER NOT NULL DEFAULT 0, renewal TEXT, renew_by INTEGER,
+ PRIMARY KEY(workspace,environment));
+CREATE TABLE IF NOT EXISTS collection_works_queue(
+ job TEXT NOT NULL, mail_id TEXT NOT NULL, subject TEXT NOT NULL, stamp INTEGER NOT NULL,
+ threaded INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job,mail_id));
+CREATE TABLE IF NOT EXISTS hwpx_collections(
+ id TEXT PRIMARY KEY, manager TEXT NOT NULL, title TEXT NOT NULL, deadline TEXT NOT NULL,
+ template TEXT NOT NULL UNIQUE, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+ UNIQUE(manager,request_id));
+CREATE TABLE IF NOT EXISTS hwpx_targets(
+ id TEXT PRIMARY KEY, collection TEXT NOT NULL, ordinal INTEGER NOT NULL, name TEXT NOT NULL,
+ team TEXT UNIQUE, doc TEXT UNIQUE, link_seed TEXT, applied TEXT, dirty INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(collection,ordinal));
+CREATE TABLE IF NOT EXISTS hwpx_submissions(
+ id TEXT PRIMARY KEY, target TEXT NOT NULL, channel TEXT NOT NULL, request_id TEXT NOT NULL,
+ source TEXT NOT NULL, number INTEGER NOT NULL, submitted INTEGER NOT NULL, previous TEXT,
+ room TEXT, point INTEGER, revision INTEGER,
+ UNIQUE(target,channel,request_id), UNIQUE(target,source));
 CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY,title TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS team_members(
  team TEXT, account TEXT, role TEXT NOT NULL, joined INTEGER NOT NULL, grant_id TEXT UNIQUE,
@@ -64,6 +122,8 @@ CREATE TRIGGER IF NOT EXISTS team_seat_revoke AFTER DELETE ON team_members BEGIN
 CREATE TRIGGER IF NOT EXISTS team_seat_end AFTER DELETE ON team_rooms BEGIN
  DELETE FROM team_seats WHERE room=old.room; END;
 """
+
+SCHEMA = sharing.SCHEMA + TEAM_SCHEMA
 
 
 class Title(BaseModel):
@@ -306,6 +366,8 @@ def save(
     room=None,
     point=None,
     login=None,
+    submission=None,
+    collection_base=None,
 ):
     """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
     key = doc or uid("T")
@@ -323,7 +385,10 @@ def save(
         pass
 
     def reserve(db, sid, status):
-        if room and not restored:
+        if submission:
+            require(room and not restored and not personal, 409)
+            submission.check(db, team, doc, room)
+        elif room and not restored:
             panel_member(db, team, doc, account, ("owner", "edit"))
         else:
             member(db, team, account, ("owner",) if restored else ("owner", "edit"))
@@ -337,7 +402,8 @@ def save(
                 ).fetchone()
             )
         if room:
-            require(login and identify(db, login) == account, 403)
+            if not submission:
+                require(login and identify(db, login) == account, 403)
             existing = db.execute(
                 """SELECT source FROM team_versions
                                      WHERE room=? AND point=? AND doc=?""",
@@ -345,6 +411,10 @@ def save(
             ).fetchone()
             if existing:
                 raise Reused(existing[0])
+        if collection_base:
+            require(db.execute(
+                "UPDATE hwpx_targets SET dirty=0 WHERE id=? AND applied IS ? AND doc=? AND team=?",
+                (*collection_base,doc,team)).rowcount,409)
         check_base(db, team, doc, base, name, room)
         if link:
             from . import editions, workspace
@@ -372,6 +442,15 @@ def save(
             "INSERT INTO team_versions VALUES(?,?,?,?,?,?,?)",
             (sid, key, number, account, restored or None, room, point),
         )
+        if submission:
+            # A later status check may reject submission after a peer edit.
+            # Keep the saved draft usable by already-open member clients.
+            require(db.execute(
+                """UPDATE team_live_binding SET saved=?,head=?,revision=?
+                   WHERE room=? AND generation=? AND edition=?""",
+                (sid, point, submission.data.revision, room,
+                 submission.data.generation, submission.data.edition),
+            ).rowcount, 409)
 
     try:
         sid = ingest(
@@ -406,6 +485,8 @@ def install(app, routes):
         return o.removeprefix("@account-")
 
     user_auth = Depends(account)
+    from . import collection
+    collection.install(app, routes, user_auth)
     work_review.install(routes,store,user_auth)
 
     @routes.post("/teams/member-search")
@@ -963,6 +1044,7 @@ def install(app, routes):
                 item["canEnd"] = bool(item.pop("starter") or current["role"] == "owner")
             return dict(
                 members=members,
+                collection=bool(link and db.execute("SELECT 1 FROM hwpx_targets WHERE team=?", (team,)).fetchone()),
                 aiEnabled=bool(link and docs and sharing.permission(db,team,docs[0]["head"],o)),
                 docs=docs[:50],
                 more=len(docs) > 50,
@@ -1036,8 +1118,8 @@ def install(app, routes):
                    EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
                    EXISTS(SELECT 1 FROM galpi_file_links l WHERE l.source=v.source) AS saved,
                    (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
-                   coalesce(nullif(a.display_name,''),a.email) AS author FROM team_versions v
-                   JOIN sources s ON s.id=v.source JOIN galpi_accounts a ON a.workspace=v.author
+                   coalesce(nullif(a.display_name,''),a.email,'게스트') AS author FROM team_versions v
+                   JOIN sources s ON s.id=v.source LEFT JOIN galpi_accounts a ON a.workspace=v.author
                    WHERE v.doc=? ORDER BY v.number DESC""",
                     (doc,),
                 )

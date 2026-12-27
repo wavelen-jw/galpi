@@ -1,0 +1,21 @@
+.submission-bar {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px;
+  padding:8px 14px; background:var(--tint); border-bottom:1px solid var(--line);
+  color:var(--strong); font-size:13px; line-height:1.45; word-break:keep-all; overflow-wrap:anywhere;
+}
+.submission-target {flex:1 1 140px; min-width:0}
+.submission-target strong {color:var(--brand)}
+.submission-bar small {display:block; color:var(--sub); font-size:12px}
+.submission-status {color:var(--brand); font-variant-numeric:tabular-nums}
+.submission-status[role=alert] {color:var(--bad); flex:1 1 250px}
+.submission-status[data-review=true] {color:var(--bad)}
+.submission-status details {color:var(--strong)}
+.submission-status .collection-issues {max-height:20dvh;overflow:auto;margin:6px 0;padding-right:8px;font-size:13px}
+.submission-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
+.submission-review .collection-issues {max-height:42dvh;overflow:auto}
+.submission-review p {color:var(--sub)}
+.submission-bar button.primary {margin-left:auto; flex:none; min-height:34px; font-size:13px; padding:6px 15px}
+@media(max-width:550px) {
+  .submission-bar {gap:4px 8px; padding:6px 10px}
+  .submission-status {order:1; flex-basis:100%; font-size:12px}
+}

@@ -5,12 +5,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 GALPI_HOME=/data/galpi
 WORKDIR /app
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends poppler-utils util-linux libstdc++6 \
+ && apt-get install -y --no-install-recommends poppler-utils util-linux libstdc++6 chromium chromium-sandbox fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 # Only the executable is needed for weekly HWPX assembly.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY requirements.lock requirements-link.txt /tmp/
-RUN grep -Ev '^(pytest|playwright|iniconfig|pluggy|Pygments|greenlet)==' /tmp/requirements.lock >/tmp/runtime.txt \
+RUN grep -Ev '^(pytest|iniconfig|pluggy|Pygments)==' /tmp/requirements.lock >/tmp/runtime.txt \
  && pip install --no-cache-dir --only-binary=:all: pip==26.3 \
  && pip install --no-cache-dir --only-binary=:all: -r /tmp/runtime.txt -r /tmp/requirements-link.txt \
  && pip check && python -m pip uninstall -y pip && node --version \

@@ -197,6 +197,30 @@ def test_review_binding_scoped_replay_and_stale(api):
     assert not gate("unknown",binding=b)
 
 
+def test_readonly_open_pins_scope_and_edition_without_a_version_base(api):
+    sid,gate=start(api)
+    _,raw,_=fake_export(api,sid,LOCAL)
+    source=api.post("/api/files",headers={"x-filename":"form.hwpx"},content=raw).json()["id"]
+    other=api.post("/api/files",headers={"x-filename":"form.hwpx","Authorization":api.other},content=raw).json()["id"]
+    args=dict(kind="open",binding=LOCAL,sessionId=sid)
+    assert post(api,"plan",**args,source=other,readonly=True).status_code==404
+    editable=post(api,"plan",**args,source=source).json()
+    session=api.app.state.onedit.sessions[sid]
+    assert editable["file"]["scope"]=="edit" and session.draft["base"]==source
+    plan=post(api,"plan",**args,source=source,readonly=True).json()
+    assert session.draft["base"] is None and plan["destination"]["hostVersion"]==source
+    file=plan["file"]
+    assert file["scope"]=="readonly" and file["sha256"]==digest(raw)
+    op=plan["operationId"]
+    expiry=plan["expiresAt"]
+    preview=fingerprint(["onedit-host",2,"1.0","checked-open-v1",sid,op,LOCAL,file,expiry])
+    review=post(api,"review",**args,operationId=op,preview=dict(previewDigest=preview,expiresAt=expiry)).json()
+    approval=post(api,"approve",**review,binding=LOCAL,sessionId=sid,confirmed=True).json()
+    auth=dict(binding=LOCAL,destination=plan["destination"],operation=dict(id=op,kind="openDocument",phase="authorize-write"))
+    assert not gate("openDocument",**auth,open=dict(file=dict(file,scope="edit"),approval=approval))
+    assert gate("openDocument",**auth,open=dict(file=file,approval=approval))
+
+
 def test_save_requires_verified_bytes_and_one_receipt(api):
     c=api
     sid,gate,b=create(c)

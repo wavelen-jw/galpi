@@ -131,13 +131,14 @@ def _engine(assets, root):
     (root/"weekly.mjs").write_bytes(Path(__file__).with_suffix(".mjs").read_bytes())
 
 
-def _run(root, count, with_cover):
+def _run(root, count, with_cover, *, collection=False):
     limit, node = shutil.which("prlimit"), shutil.which("node")
     check(limit and node, "editor_weekly_runtime", 503)
+    mode = "collection-cover" if collection and with_cover else "collection" if collection else "cover" if with_cover else "originals"
     command = [limit, "--cpu=40", "--fsize="+str(EDITOR_BYTES), "--core=0", "--nofile=96", "--", node,
                "--permission", "--allow-fs-read="+str(root), "--allow-fs-write="+str(root),
                "--disable-wasm-trap-handler", "--wasm-max-mem-pages=8192", "--max-old-space-size=320",
-               "--no-experimental-fetch", "weekly.mjs", str(count), "cover" if with_cover else "originals"]
+               "--no-experimental-fetch", "weekly.mjs", str(count), mode]
     try:
         subprocess.run(command, cwd=root, check=True, timeout=50, env={"LANG": "C.UTF-8"},
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -156,34 +157,7 @@ def compile_weekly(bridge, owner, data, session=""):
     check(_SLOTS.acquire(blocking=False), "editor_weekly_busy", 429)
     try:
         snapshot = _editions(bridge.store, owner, files, scope, session, cover)
-        with TemporaryDirectory(prefix="galpi-compile-") as temp:
-            root = Path(temp)
-            _engine(bridge.assets, root)
-            size = expanded = 0
-            expected = []
-            for i, (_, fp, _, _) in enumerate(snapshot[1]):
-                path = bridge.store.file_dir/fp
-                size += path.stat().st_size
-                check(size <= MAX_UPLOAD, "editor_weekly_size", 413)
-                raw = path.read_bytes()
-                check(digest(raw) == fp, "editor_weekly_changed", 409)
-                try:
-                    used, content = _content(raw)
-                except UnsupportedPart as exc:
-                    return {"failed": i, "error": str(exc), "files": []}
-                except (ValueError, ParseError, KeyError, BadZipFile):
-                    return {"failed": i, "error": "structure", "files": []}
-                expected.extend(content)
-                expanded += used
-                check(expanded <= MAX_ARCHIVE, "editor_weekly_size", 413)
-                (root/f"{i}.hwpx").write_bytes(raw)
-            report = _run(root, len(snapshot[1]), cover is not None)
-            if not report.get("error"):
-                out = (root/"result.hwpx").read_bytes()
-                check(len(report["files"]) == len(snapshot[1]) and digest(out) == report["sha256"]
-                      and (cover is None or report["files"][0]["pages"] == 1)
-                      and _content(out)[1] == expected, "editor_weekly_integrity", 409)
-                report["hwpx"] = b64encode(out).decode("ascii")
+        report = combine_sources(bridge, [fp for _,fp,_,_ in snapshot[1]], cover=cover is not None)
         check(snapshot == _editions(bridge.store, owner, files, scope, session, cover), "editor_weekly_changed", 409)
         return report
     except (ValueError, ParseError, KeyError, BadZipFile):
@@ -192,3 +166,41 @@ def compile_weekly(bridge, owner, data, session=""):
         raise HTTPException(409, "editor_weekly_changed") from None
     finally:
         _SLOTS.release()
+
+
+def combine_sources(bridge, fingerprints, *, cover=False, collection=False):
+    """Caller owns the worker slot, authorization and immutable ordered snapshot."""
+    with TemporaryDirectory(prefix="galpi-compile-") as temp:
+        root = Path(temp)
+        _engine(bridge.assets, root)
+        size = expanded = 0
+        expected = []
+        for i, fp in enumerate(fingerprints):
+            path = bridge.store.file_dir/fp
+            size += path.stat().st_size
+            try:
+                check(size <= MAX_UPLOAD, "editor_weekly_size", 413)
+                raw = path.read_bytes()
+                check(digest(raw) == fp, "editor_weekly_changed", 409)
+                used, content = _content(raw)
+                expanded += used
+                check(expanded <= MAX_ARCHIVE, "editor_weekly_size", 413)
+            except HTTPException as exc:
+                if collection:
+                    return {"failed": i, "error": exc.detail, "files": []}
+                raise
+            except UnsupportedPart as exc:
+                return {"failed": i, "error": str(exc), "files": []}
+            except (ValueError, ParseError, KeyError, BadZipFile):
+                return {"failed": i, "error": "structure", "files": []}
+            expected.extend(content)
+            (root/f"{i}.hwpx").write_bytes(raw)
+        report = (_run(root,len(fingerprints),cover,collection=True) if collection
+                  else _run(root,len(fingerprints),cover))
+        if not report.get("error"):
+            out = (root/"result.hwpx").read_bytes()
+            check(len(report["files"]) == len(fingerprints) and digest(out) == report["sha256"]
+                  and (not cover or report["files"][0]["pages"] == 1)
+                  and _content(out)[1] == expected, "editor_weekly_integrity", 409)
+            report["hwpx"] = out if collection else b64encode(out).decode("ascii")
+    return report
