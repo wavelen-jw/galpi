@@ -4,6 +4,7 @@
 .pl-guide-body {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:0 14px 14px;line-height:1.55}
 .pl-guide-body :is(small,p) {color:var(--sub);word-break:keep-all;overflow-wrap:anywhere}
 .pl-guide-example {padding:12px;border-radius:10px;background:var(--well)}
+.pl-guide-example>small {display:block;margin-top:4px}
 .pl-guide-example .pl-link {font-size:13px;gap:5px}
 .pl-guide-buttons {display:flex;flex-wrap:wrap;gap:6px}
 .pl-guide-buttons .secondary {flex:1 0 132px;font-size:13px;gap:4px;padding-inline:6px}

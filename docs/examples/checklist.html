@@ -19,37 +19,64 @@
 <header><h1>준비물 체크리스트</h1><output id="count"></output></header>
 <progress aria-label="준비한 비율" value="0" max="1"></progress>
 <form><input id="item" placeholder="준비물 입력" aria-label="준비물" maxlength="80" required><button id="add" type="button">추가</button></form>
-<ul></ul>
+<ul data-galpi-private></ul>
 <script>
   const list = document.querySelector('ul');
   const item = document.querySelector('#item');
+  let items = ['참석자 명단', '회의 자료', '발표 장비'].map(text => ({text, done: false}));
+
   function update() {
-    const total = list.children.length;
-    const done = list.querySelectorAll(':checked').length;
+    const total = items.length;
+    const done = items.filter(row => row.done).length;
     document.querySelector('#count').textContent = done + ' / ' + total + '개 완료';
     document.querySelector('progress').value = total ? done / total : 0;
   }
-  function add(text) {
+
+  function changed() {
+    update();
+    window.galpiWork?.save({v: 1, items});
+  }
+
+  function append(entry) {
     const row = document.createElement('li');
     const label = document.createElement('label');
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.autocomplete = 'off'; // 목록 순서가 바뀌면 체크 대상이 달라집니다.
+    input.checked = entry.done;
+    input.onchange = () => {
+      entry.done = input.checked;
+      changed();
+    };
     const title = document.createElement('span');
-    title.textContent = text;
+    title.textContent = entry.text;
     label.append(input, title);
     const remove = document.createElement('button');
+    remove.type = 'button';
     remove.textContent = '삭제';
-    remove.setAttribute('aria-label', text + ' 삭제');
-    remove.onclick = () => { row.remove(); update(); };
+    remove.setAttribute('aria-label', entry.text + ' 삭제');
+    remove.onclick = () => {
+      items.splice(items.indexOf(entry), 1);
+      row.remove();
+      changed();
+    };
     row.append(label, remove);
     list.append(row);
+  }
+
+  function render() {
+    list.replaceChildren();
+    items.forEach(append);
     update();
   }
-  list.onchange = update;
+
   function addItem() {
-    if (item.value.trim()) add(item.value.trim());
+    const text = item.value.trim();
+    if (!text) return;
+    const entry = {text, done: false};
+    items.push(entry);
+    append(entry);
     item.value = '';
+    changed();
     item.focus();
   }
   document.querySelector('#add').onclick = addItem;
@@ -59,6 +86,14 @@
       addItem();
     }
   };
-  ['참석자 명단', '회의 자료', '발표 장비'].forEach(add);
+  window.galpiWork?.onRestore(state => {
+    if (state?.v !== 1 || !Array.isArray(state.items) ||
+        !state.items.every(row => typeof row?.text === 'string' && row.text.trim() &&
+          row.text.length <= 80 && typeof row.done === 'boolean')) return false;
+    items = state.items.map(({text, done}) => ({text, done}));
+    render();
+    return true;
+  });
+  render();
 </script>
 </html>

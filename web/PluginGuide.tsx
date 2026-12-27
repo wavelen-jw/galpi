@@ -6,14 +6,34 @@ import "./pluginGuide.css";
 
 const examples={
   html:{
-    label:"단일 HTML",title:"준비물 체크리스트",
+    label:"준비물 체크리스트 · HTML",title:"준비물 체크리스트",
     help:"준비물을 추가·삭제하고, 항목을 체크하면 진행률이 바뀝니다. 내려받은 HTML을 그대로 미리 보세요.",
     task:"사용자가 준비물을 추가하거나 삭제하고 완료를 표시하면 전체 진행률을 보여 주세요.",
   },
   zip:{
-    label:"정적 웹앱 ZIP",title:"회의 안건 정리",
+    label:"회의 안건 정리 · ZIP",title:"회의 안건 정리",
     help:"안건과 담당자를 입력하고 순서를 바꿔 보세요. 내려받은 ZIP을 풀지 않고 등록할 수 있습니다.",
     task:"회의 안건과 담당자를 추가하고, 순서 변경·삭제 후 결과를 복사할 수 있는 일반 텍스트로 보여 주세요.",
+  },
+  travel:{
+    label:"출장 일정·경비 정리 · HTML",title:"출장 일정·경비 정리",
+    help:"출장 일정을 작성하고 직접 입력한 경비를 합산합니다.",
+    task:"출장지와 일정, 항목별 금액을 입력·수정하고 합계를 확인할 수 있게 해 주세요. 지급 기준은 가정하지 마세요.",
+  },
+  budget:{
+    label:"예산 집행 관리 · HTML",title:"예산 집행 관리",
+    help:"집행 내역을 표로 정리하고 예산 잔액과 집행률을 확인합니다.",
+    task:"예산과 집행 내역을 입력하고 집행액·잔액·집행률을 계산해 주세요. 항목을 수정하거나 삭제하면 결과를 갱신하세요.",
+  },
+  project:{
+    label:"사업 일정 관리 · HTML",title:"사업 일정 관리",
+    help:"사업 단계별 일정과 진행 상태를 관리합니다.",
+    task:"사업 단계별 일정과 진행 상태를 기록하고 완료한 단계와 남은 업무를 한눈에 볼 수 있게 해 주세요.",
+  },
+  requests:{
+    label:"민원 처리 현황 · HTML",title:"민원 처리 현황",
+    help:"민원 처리 단계를 바꾸고 상태별 건수를 확인합니다. 가상 자료로 시험하세요.",
+    task:"가상 접수번호로 민원을 등록하고 처리 단계를 변경하거나 상태별로 필터링할 수 있게 해 주세요. 개인정보는 수집하지 마세요.",
   },
   bridge:{
     label:"갈피 연계 HTML",title:"업무 인계",
@@ -46,6 +66,20 @@ const serviceSpec=`내부 서비스 연결
 - fetch 또는 비동기 XMLHttpRequest를 사용하세요. GET은 조회 전용, POST는 사용자 확인 후 JSON 본문 64 KiB까지 가능합니다. 미리보기에서는 업무 POST가 차단됩니다. 응답은 UTF-8 JSON 또는 일반 텍스트 1 MiB 이내입니다.
 - 서비스에서 계정별 권한을 확인하고 인증이 만료되면 401을 반환하세요. 리디렉션, 팝업 로그인, WebSocket, 스트리밍, 파일 전송은 지원하지 않습니다.`;
 
+const workSpec=`작업 결과 이어가기
+- 갈피는 사용자가 직접 편집한 일반 입력란을 현재 탭에 임시저장합니다. 앱이 관리하는 목록·순서·작업 단계·계산의 원본 값은 별도로 저장하세요. window.galpiWork는 별도 권한 없이 등록 후 실행할 때만 제공되므로 미리보기와 일반 브라우저에서도 앱이 동작하도록 선택적 호출을 사용하세요.
+- 앱을 시작할 때 복원 함수를 한 번 등록하세요. 형식과 버전, 각 값의 자료형·범위를 모두 확인한 뒤 상태를 적용하고 화면과 합계를 다시 그리세요. 동기 함수에서 성공 시 true, 적용할 수 없으면 변경 없이 false를 반환하세요.
+  window.galpiWork?.onRestore(state => {
+    if (state?.v !== 1 || !validRows(state.rows)) return false;
+    rows = state.rows;
+    render();
+    return true;
+  });
+- 사용자가 추가·삭제·정렬·상태 변경을 마칠 때마다 화면과 입력란 초기화까지 마치고 window.galpiWork?.save({v:1, rows})를 호출하세요. rows, validRows, render는 앱에 맞게 구현하세요. 첫 실행이나 복원 중에는 저장하지 마세요.
+- 임시저장은 일반 입력값과 작업 상태를 합쳐 메타데이터 포함 64 KiB 이내의 JSON 객체로 구성하세요. v는 1 이상의 정수이며 일반 입력란은 최대 128개입니다. 로그인 정보·비밀번호·토큰·개인정보·파일·원문 문서·대화·HTML·전송 대기 요청은 담지 마세요. 앱 상태에서 직접 관리하는 동적 입력과 민감한 입력은 data-galpi-private 속성으로 자동 입력 저장에서 제외하세요.
+- 복원 중에는 조회·전송·제출·AI 호출·문서 생성·이벤트 재실행을 하지 마세요. 모델·대화 전환 후 앱을 다시 열어 목록과 순서, 계산 결과를 확인하고 복원한 내용에 이어서 작업할 수 있어야 합니다.
+- 탭을 닫은 뒤에도 보관해야 한다면 위에서 개인 저장소 권한을 선택한 경우에만 별도 저장·불러오기를 제공하세요.`;
+
 function materials(kind:Kind,selected:string[]){
   const example=examples[kind];
   const format=kind==="url"?"내부 HTTPS 웹앱과 관리자용 경로·인증 설정 예제":
@@ -63,7 +97,7 @@ ${kind==="url"?serviceSpec:`- 외부 통신과 서버 실행 없이 동작해야
 ${selected.map(key=>"- "+calls[key]).join("\n")}
 - 일반 브라우저와 미리보기에는 연계 객체가 없습니다. typeof window.galpi?.call === "function"을 확인하세요. 개인 저장소 외의 호출은 사용자 확인이 필요합니다. 취소·권한 거절·만료 시 입력을 유지하고 오류를 표시하세요. 자동으로 재시도하지 마세요.`:
     "- 갈피 연계가 선택되지 않았습니다. window.galpi 호출 없이 동작하도록 만드세요.";
-  const spec=rules+"\n"+integration;
+  const spec=rules+"\n"+integration+"\n\n"+workSpec;
   const prompt=`갈피에서 사용할 ‘${example.title}’ 앱을 만들어 주세요.
 ${example.task}
 좁은 대화 카드에서는 입력을 세로로 배치하고 전체화면에서도 쓸 수 있게 하세요. 가상 데이터만 사용하고 계정·인증키·실제 업무 자료를 넣지 마세요.
@@ -138,8 +172,9 @@ function GuideContent({account,remote,permissions}:Props){
       <button type="button" className="pl-link" disabled={busy} onClick={()=>void download()}>
         <Icon name="download" size={16}/>예제 내려받기
       </button>
+      {kind!=="bridge"&&kind!=="url"&&<small>등록 후 대화에서 실행하고, 같은 탭에서 다시 열어 작업 결과를 복원해 보세요.</small>}
     </div>
-    <p>지시문에 선택한 갈피 연계 권한과 개발 규격이 포함됩니다. 외부 AI에 붙여넣고 업무 내용만 바꿔 요청하세요.</p>
+    <p>지시문에는 선택한 권한과 작업 결과 복원 규격이 포함됩니다. 외부 AI에 붙여넣고 업무 내용만 바꿔 요청하세요.</p>
     <small>{selected.length?"선택한 권한 · "+selected.map(key=>pluginPermissions[key]).join(", "):
       "선택한 권한 없음 · 연계를 원하면 등록 화면에서 권한을 먼저 고르세요."}</small>
     <div className="pl-guide-buttons">

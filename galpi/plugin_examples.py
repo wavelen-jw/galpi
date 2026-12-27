@@ -7,7 +7,11 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from starlette.exceptions import HTTPException
 
 _ROOT = Path(__file__).resolve().parents[1] / "docs/examples"
-_SAMPLES = {"html": "checklist.html", "bridge": "handoff.html", "url": "web-apps.json", "zip": "agenda.zip"}
+_SAMPLES = {
+    "html": "checklist.html", "zip": "agenda.zip",
+    "travel": "travel.html", "budget": "budget.html", "project": "project.html", "requests": "requests.html",
+    "bridge": "handoff.html", "url": "web-apps.json",
+}
 
 
 def example(kind):

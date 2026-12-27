@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>출장 일정·경비 정리</title>
+<style>
+  :root{--accent:#146350;--tint:#e7f5ed}
+  *{box-sizing:border-box}
+  body{max-width:780px;margin:auto;padding:clamp(12px,4vw,24px);font:15px/1.5 system-ui,sans-serif;
+       color:#213346;background:#fff;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  h1{font-size:21px;letter-spacing:-.04em;margin:0}p{margin:4px 0 14px;font-size:13px;color:#526478}
+  label{display:grid;gap:5px;min-width:0;font-size:13px;font-weight:600}
+  input,select,button{min-width:0;max-width:100%;border-radius:9px;padding:9px;font:inherit;font-size:15px;color:inherit}
+  input,select{border:1px solid #bcc9d4;background:white;width:100%;font-weight:400}
+  button{border:0;cursor:pointer;color:var(--accent);background:var(--tint);font-weight:650}
+  button:hover{filter:brightness(.94)}
+  button.primary{padding-inline:18px;background:var(--accent);color:white}
+  button:disabled{opacity:.5;cursor:default}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-block:14px}
+  .fields label{flex:1 1 124px}.fields label.wide{flex:2 1 182px}
+  small{font-size:13px;color:#526478}
+  .empty{text-align:center;margin:18px 0;padding:16px;border:1px dashed #c4d0dd;border-radius:12px}
+  #error{color:#ab3035;font-size:14px}
+  @media(max-width:420px){input,select{font-size:16px}.fields button.primary{flex:auto}}
+  header{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;background:var(--tint);
+         padding:14px;border-radius:14px;color:var(--accent)}
+  header strong{font-size:21px}
+  summary{cursor:pointer;padding-block:8px;font-size:14px;color:var(--accent)}
+  ol{list-style:none;margin:16px 0;padding:0 0 0 9px}
+  li{border-left:2px solid #c9e7d6;display:flex;gap:12px;align-items:center;padding:10px 0 10px 18px;position:relative;flex-wrap:wrap}
+  li::before{content:"";position:absolute;width:10px;height:10px;border-radius:50%;left:-6px;top:24px;background:var(--accent)}
+  li div{display:grid;gap:3px;flex:1 1 185px}
+  li b{color:var(--accent)}li button{font-size:13px}
+</style>
+<h1>출장 일정·경비 정리</h1>
+<p>방문별로 예상 경비를 입력하세요. 직접 적은 금액만 합산합니다.</p>
+<header aria-live="polite"><span id="count"></span><strong id="total"></strong></header>
+<div class="fields">
+  <label>방문일<input id="day" type="date" required min="1000-01-01" max="9999-12-31"></label>
+  <label class="wide">방문지<input id="destination" placeholder="예) 세종청사" maxlength="48"></label>
+  <label class="wide">업무<input id="purpose" placeholder="예) 현장 점검" maxlength="60"></label>
+</div>
+<div class="fields">
+  <label>교통비(원)<input id="fare" type="number" min="0" max="999999999" step="1" placeholder="0"></label>
+  <label>숙박비(원)<input id="stay" type="number" min="0" max="999999999" step="1" placeholder="0"></label>
+  <label>기타(원)<input id="other" type="number" min="0" max="999999999" step="1" placeholder="0"></label>
+  <button type="button" class="primary" id="add">일정 추가</button>
+</div>
+<div id="error" role="alert"></div>
+<details><summary>항목별 합계</summary><div id="breakdown"></div></details>
+<ol id="itinerary" aria-label="날짜순 일정"></ol>
+<p id="empty" class="empty">첫 방문지를 추가하면 날짜순으로 정리합니다.</p>
+<script>
+  const byId = id => document.getElementById(id);
+  const textOK = (s, limit) => typeof s === 'string' && s.trim().length > 0 && s.length <= limit;
+  function error(message) { byId('error').textContent = message; }
+  const amounts = ['fare', 'stay', 'other'];
+  const won = n => n.toLocaleString('ko-KR') + '원';
+  let trips = [];
+  function validDate(s) {
+    if (typeof s !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(s)) return false;
+    const day = new Date(s + 'T00:00:00Z');
+    return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === s;
+  }
+  function valid(t) {
+    return t && validDate(t.day) && textOK(t.destination, 48) && textOK(t.purpose, 60) &&
+      amounts.every(k => Number.isSafeInteger(t[k]) && t[k] >= 0 && t[k] <= 999999999);
+  }
+  function render() {
+    const sum = k => trips.reduce((total, t) => total + t[k], 0);
+    byId('total').textContent = won(sum('fare') + sum('stay') + sum('other'));
+    byId('count').textContent = new Set(trips.map(t => t.day)).size + '일 방문 · 일정 ' + trips.length + '건';
+    byId('breakdown').textContent = '교통비 ' + won(sum('fare')) + ' · 숙박비 ' + won(sum('stay')) + ' · 기타 ' + won(sum('other'));
+    byId('empty').hidden = trips.length > 0;
+    const list = byId('itinerary');
+    list.replaceChildren();
+    trips.forEach((t, i) => {
+      const row = document.createElement('li');
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = t.day + ' · ' + t.destination;
+      const details = document.createElement('small');
+      details.textContent = t.purpose + ' · 교통 ' + won(t.fare) + ' / 숙박 ' + won(t.stay) + ' / 기타 ' + won(t.other);
+      info.append(title, details);
+      const cost = document.createElement('b');
+      cost.textContent = won(t.fare + t.stay + t.other);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '삭제';
+      remove.setAttribute('aria-label', t.destination + ' 일정 삭제');
+      remove.onclick = () => { trips.splice(i, 1); commit(); };
+      row.append(info, cost, remove);
+      list.append(row);
+    });
+  }
+  function commit() {
+    error('');
+    render();
+    window.galpiWork?.save({v:1, trips});
+  }
+  byId('add').onclick = () => {
+    if (trips.length >= 80) return error('일정은 최대 80건까지 추가할 수 있습니다.');
+    if (!['day', ...amounts].every(k => byId(k).reportValidity())) return;
+    const trip = {day:byId('day').value, destination:byId('destination').value.trim(), purpose:byId('purpose').value.trim()};
+    for (const k of amounts) trip[k] = Number(byId(k).value);
+    if (!valid(trip)) return error('방문일과 방문지, 업무 내용을 확인하세요.');
+    trips.push(trip);
+    trips.sort((a, b) => a.day.localeCompare(b.day));
+    for (const k of ['day', 'destination', 'purpose', ...amounts]) byId(k).value = '';
+    commit();
+  };
+  window.galpiWork?.onRestore(state => {
+    if (state?.v !== 1 || !Array.isArray(state.trips) || state.trips.length > 80 || !state.trips.every(valid)) return false;
+    trips = state.trips;
+    render();
+    return true;
+  });
+  render();
+</script>
+</html>
