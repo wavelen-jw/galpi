@@ -33,26 +33,30 @@ def test_first_menu_and_new_turn(site):
     assert set(seen[0][0]) == {"writing_method", "request_tools"}
     assert set(seen[0][0]["request_tools"]["parameters"]["properties"]["group"]["enum"]) == {"web", "memory"}
     send(site, _thread(site), "내 선호를 기억해", **AUTO)
-    assert set(seen[-1][0]) == {"personal_memory", "writing_method", "request_tools"}
+    assert set(seen[-2][0]) == {"search", "search_in", "writing_method", "request_tools"}
+    assert set(seen[-1][0]) == set(seen[-2][0]) | {"personal_memory"}
     assert result(p, "open") == {"enabled": "memory", "executed": False}
     send(site, _thread(site), "새 질문", **AUTO)
-    assert set(seen[-1][0]) == {"writing_method", "request_tools"}
+    assert set(seen[-1][0]) == {"search", "search_in", "writing_method", "request_tools"}
+    assert "memory" in seen[-1][0]["request_tools"]["parameters"]["properties"]["group"]["enum"]
 
 
-def test_initial_enable_preserves_three_reads_and_last_web_opportunity(site):
+def test_late_web_request_after_three_source_lookups(site):
     p, seen = setup(site)
     old = send(site, _thread(site), "LOCAL_RECORD")
     original = p.stream
     seen.clear()
-    p.replies = [action("request_tools", "enable", group="sources")] + [
-        action("read", "r"+str(i), source=old, start=1, count=1) for i in range(3)]
+    p.replies = [action("search", "lookup", query="LOCAL_RECORD"),
+                 action("read", "r0", source=old, start=1, count=1),
+                 action("read", "r1", source=old, start=1, count=1),
+                 action("request_tools", "enable", group="web")]
     async def stream(items, tools, final, cap):
         if p.replies:
             async for ev in original(items, tools, final, cap):
                 yield ev
             return
         assert not final and {"type": "web_search"} in tools
-        assert "request_tools" not in [t.get("name") for t in tools]
+        assert "personal_memory" not in [t.get("name") for t in tools]
         p.inputs.append(json.loads(json.dumps(items)))
         yield "delta", "공식 근거"
         yield "response", dict(status="completed", output=[dict(type="web_search_call"),
@@ -62,8 +66,8 @@ def test_initial_enable_preserves_three_reads_and_last_web_opportunity(site):
     path = _thread(site)
     send(site, path, "과거 답변과 공식 발표 대조", **AUTO)
     assert len(seen) == 4 and all("web_search" not in menu for menu, _ in seen)
-    assert "search" not in seen[0][0] and "read" in seen[1][0]
-    for i in range(3):
+    assert "search" in seen[0][0] and "read" in seen[1][0]
+    for i in range(2):
         assert "LOCAL_RECORD" in str(result(p, "r"+str(i)))
     assert site.get(path).json()["turns"][-1]["refs"][-1]["source"] == "https://example.org/"
 
@@ -152,3 +156,60 @@ def test_cannot_use_a_hidden_tool_in_the_same_batch(site):
     send(site, _thread(site), "다른 대화를 확인해 줘.", **AUTO)
     assert "read" not in seen[-2][0]
     assert result(p, "early")["error"] and "PRIVATE_RECORD" not in str(p.inputs[-1])
+
+
+def test_source_search_does_not_publish_unused_groups_and_final_has_no_tools(site):
+    p, seen = setup(site)
+    old = send(site, _thread(site), "LOCAL_RECORD")
+    seen.clear()
+    p.replies = [action("search", "lookup", query="LOCAL_RECORD")] + [
+        action("read", f"r{i}", source=old, start=1, count=1) for i in range(3)] + ["기록 확인"]
+    send(site, _thread(site), "다른 대화의 LOCAL_RECORD를 확인해줘", **AUTO)
+    assert len(seen) == 5 and seen[-1] == ({}, True)
+    assert "search" in seen[0][0] and "read" not in seen[0][0]
+    assert all("read" in tools for tools, _ in seen[1:4])
+    assert all(not {"web_search", "personal_memory"}.intersection(tools) for tools, _ in seen)
+    assert "LOCAL_RECORD" in str(result(p, "lookup"))
+
+
+def test_setup_credit_cannot_repeat_or_restore_all_groups(site):
+    p, seen = setup(site)
+    old = send(site, _thread(site), "LOCAL_RECORD")
+    seen.clear()
+    p.replies = [action("request_tools", "open", group="sources")] + [
+        action("read", f"r{i}", source=old, start=1, count=1) for i in range(4)] + ["기록 확인"]
+    send(site, _thread(site), "다른 대화의 LOCAL_RECORD를 확인해줘", **AUTO)
+    assert len(seen) == 6 and seen[-1] == ({}, True)
+    assert "request_tools" not in seen[-2][0] and "read" in seen[-2][0]
+    assert all(not {"web_search", "personal_memory"}.intersection(tools) for tools, _ in seen)
+
+
+def test_custom_collections_keep_search_instructions():
+    search = dict(type="function", name="search", description="live via search_in only: catalog")
+    menu = ToolMenu(custom_sources=True)
+    assert menu.select([search], unread=False, last=False) == [search]
+
+
+def test_direct_search_cannot_authorize_parallel_hidden_read(site):
+    p, seen = setup(site)
+    old = send(site, _thread(site), "LOCAL_RECORD")
+    original = p.stream
+    first = True
+
+    async def stream(items, tools, final, cap):
+        nonlocal first
+        if first:
+            first = False
+            assert "read" not in [t.get("name") for t in tools]
+            yield "response", dict(status="completed", output=[
+                action("search", "lookup", query="LOCAL_RECORD"),
+                action("read", "early", source=old, start=1, count=1)])
+            return
+        async for ev in original(items, tools, final, cap):
+            yield ev
+
+    p.stream = stream
+    p.replies = ["확인"]
+    send(site, _thread(site), "다른 대화의 LOCAL_RECORD를 확인해줘", **AUTO)
+    assert "LOCAL_RECORD" in str(result(p, "lookup"))
+    assert result(p, "early")["error"] and "read" in seen[-1][0]

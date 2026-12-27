@@ -19,6 +19,7 @@ class Run:
     refill = None
     tool_reserve = 0
     tool_round = 0
+    setup_rounds = 0
     fit = staticmethod(fit)
 
     def __init__(self, store, owner, turn, params, provider, emit, *,
@@ -75,10 +76,10 @@ class Run:
             self.guard(db)
             return assemble(db, self.row, self.params, self.provider, self.evidence)
 
-    def request_tools(self, items):
+    def request_tools(self, items, *, final=False):
         return self.tools
 
-    def initial_setup_only(self, calls):
+    def setup_only(self, calls):
         """A successful disclosure with no actual task tool run."""
         return False
 
@@ -145,7 +146,7 @@ class Run:
         with self.store.db() as db:
             self.guard(db)
         start = time.monotonic()
-        tools = [] if omit_tools else self.request_tools(items)
+        tools = [] if omit_tools else self.request_tools(items, final=final)
         try:
             formatter = getattr(self.provider, "format_stream", None) if formatting else None
             events = (formatter(items, cap) if formatter else
@@ -326,10 +327,10 @@ class Run:
         text_recovery = False
         prefix = None
         # Four tool rounds, final answer and at most one text recovery.
-        # Allow one initial menu-only exchange without consuming a tool round.
-        setup_rounds = 0
+        # Allow one menu-only exchange without consuming a tool round.
+        self.setup_rounds = 0
         for step in range(7):
-            self.tool_round = step - setup_rounds
+            self.tool_round = step - self.setup_rounds
             if self.tool_round >= 6:
                 break
             if step and not retry:
@@ -455,8 +456,8 @@ class Run:
                 self.save("tool", [value])
                 self.receipts.append(receipt)
                 items.append(value)
-            if step == 0 and self.initial_setup_only(calls):
-                setup_rounds = 1
+            if not self.setup_rounds and self.setup_only(calls):
+                self.setup_rounds = 1
 
     def commit(self, db):
         """Optional turn-local changes, committed together with a successful answer."""

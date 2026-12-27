@@ -81,7 +81,7 @@ class Access(tools.Access):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.tool_menu = None
+        self.tool_menu: ToolMenu | None = None
         self.changes = []
         self.known_reads = {}
         self.embedding_failed = False
@@ -223,7 +223,12 @@ class Access(tools.Access):
         if name not in ("search_in", "search", "read", "related"):
             raise PermissionError
         try:
-            return await self._lookup(name, args)
+            value = await self._lookup(name, args)
+            if (self.tool_menu and name in ("search", "search_in", "read")
+                    and not (isinstance(value, dict) and value.get("error"))):
+                # Expand on the next offer only. The current batch stays frozen.
+                self.tool_menu.opened.add("sources")
+            return value
         except PermissionError as exc:
             if str(exc) not in {"unavailable_document", "unavailable_reference", "reference_unavailable",
                                 "unavailable_source", "unavailable_turn", "history_disabled",
@@ -420,7 +425,7 @@ class Run(engine.Run):
         self.access.gateway = search_web.TOOL in self.tools
         if (self.writing and not self.limit and getattr(self.store, "auto_tools", False)
                 and features(self.store, self.provider) == LUNA):
-            self.access.tool_menu = ToolMenu()
+            self.access.tool_menu = ToolMenu(custom_sources=bool(self.evidence.skills))
             # Keep the full menu reserve for expansion, including the short request.
             self.overhead += MENU_RESERVE
             if type(self.provider) is Luna and self.provider.instructions == COMMON_INSTRUCTIONS:
@@ -506,7 +511,9 @@ class Run(engine.Run):
         self.context_seconds += time.monotonic() - start
         return frames
 
-    def request_tools(self, items):
+    def request_tools(self, items, *, final=False):
+        if final and self.access.tool_menu:
+            return []
         # Local evidence can precede a web search, never the reverse.
         if self.access.public_only:
             return [search_web.TOOL] if self.access.gateway else []
@@ -523,14 +530,14 @@ class Run(engine.Run):
         if self.writing and self.writing.delivered:
             menu = self.writing.remaining(menu)
         if self.access.tool_menu:
-            # Never spend the last usable tool turn asking for definitions.
+            # A late menu request can use the same single setup allowance as an early one.
             menu = self.access.tool_menu.select(menu, unread=bool(reading and reading.summary()),
-                                                last=self.tool_round >= 3)
+                                                last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu
 
-    def initial_setup_only(self, calls):
+    def setup_only(self, calls):
         menu = self.access.tool_menu
-        return bool(menu and menu.opened and all(c["name"] == "request_tools" for c in calls))
+        return bool(menu and menu.enabled_this_round and all(c["name"] == "request_tools" for c in calls))
 
     def release_tool_space(self, call, value, available):
         # Only an intact result issued by this lookup triggers remaining().
