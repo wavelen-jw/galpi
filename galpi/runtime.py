@@ -430,18 +430,25 @@ class Run(engine.Run):
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
         profile = features(self.store, self.provider)
         guide = getattr(self.provider, "instructions", None)
+        context = getattr(self.params, "onedit", None)
         automatic = (getattr(self.store, "auto_tools", False)
                      and getattr(self.params, "writing_mode", None) in ("auto", "off")
-                     and not (getattr(self.params, "onedit", None) or {}).get("writing"))
-        if profile and profile.compact_first and guide and (
-                (self.light_menu and guide == COMMON_INSTRUCTIONS)
-                or (automatic and (self.light_menu or self.limit))):
+                     and not (context or {}).get("writing"))
+        self.system_draft = bool(profile and profile.id == "luna" and guide == COMMON_INSTRUCTIONS
+                                 and (self.writing or (context or {}).get("mode") == "compose"))
+        self.draft_reserve = 0
+        compact = profile and profile.compact_first and guide and (
+            (self.light_menu and guide == COMMON_INSTRUCTIONS)
+            or (automatic and (self.light_menu or self.limit)))
+        if compact or self.system_draft:
             # The engine reserves the full author guide. Only this turn's copy changes.
             self.provider = copy(self.provider)
             if guide != COMMON_INSTRUCTIONS:
                 self.original_author_guide = guide
             self.provider.instructions = COMMON_INSTRUCTIONS
             self.conditional_citations = self.light_menu
+        if self.writing:
+            self.writing.system_draft = self.system_draft
         self.access.writing = self.writing
         self.access.gateway = search_web.TOOL in self.tools
         if self.light_menu:
@@ -460,7 +467,6 @@ class Run(engine.Run):
                 followup = self.writing.remaining(self.tools)
                 self.menu_saving = max(0, limits(self.tools) - limits(followup))
             self.tool_reserve = max(0, self.writing.reserve - self.menu_saving)
-        context = getattr(self.params, "onedit", None)
         self.evidence.document_only = self.evidence.conversation_only or bool(context and context.get("mode") in ("working", "ask", "edit"))
         from .recall import reuse_draft, terms
         scope = getattr(self.store, "references", None)
@@ -501,7 +507,7 @@ class Run(engine.Run):
             item = dict(key="reference", title="사용자가 지정한 문서")
         else:
             item = dict(key="public-report", title="공공보고서")
-        plan = stages.plan(item, context.get("guide", REPORT))
+        plan = stages.plan(item, context.get("guide", REPORT), system_draft=self.system_draft)
         if proof:
             plan.record(proof)
         context["guide"] = plan.content
@@ -577,9 +583,28 @@ class Run(engine.Run):
             return saving
         return 0
 
-    async def measure(self, items, caps, bound):
-        if self.conditional_citations:
-            self.provider.instructions = COMMON_INSTRUCTIONS if self.evidence.refs else BASE_INSTRUCTIONS
+    def author_plan(self, items):
+        if self.writing:
+            delivered = self.writing.deliveries(items)
+            if len(delivered) == 1:
+                proof = next(iter(delivered.values()))
+                if proof.get("delivery") == "document":
+                    return self.writing.plans.get(proof["key"])
+        return self.document_plan
+
+    async def measure(self, items, caps, bound, *, formatting=False):
+        # Count and stream with the same role. Only the fixed server text moves
+        # to instructions, never a skill, user-supplied example or tool output.
+        if self.conditional_citations or self.system_draft:
+            guide = BASE_INSTRUCTIONS if self.conditional_citations and not self.evidence.refs else COMMON_INSTRUCTIONS
+            if self.system_draft:
+                reserve = 0
+                if not formatting and self.author_plan(items):
+                    guide += "\n" + stages.DRAFT_ROLE
+                    reserve = limits("\n" + stages.DRAFT_ROLE)
+                self.overhead += reserve - self.draft_reserve
+                self.draft_reserve = reserve
+            self.provider.instructions = guide
         if caps.exact_count:
             return await super().measure(items, caps, bound)
         media = [p for item in items if isinstance(item.get("content"), list)
@@ -620,11 +645,7 @@ class Run(engine.Run):
             # output. A later read is neither required nor credited here.
             from .onedit.weekly import excerpted_submissions
             self.weekly_excerpts = excerpted_submissions(items, manual["submissions"])
-        plan = self.document_plan
-        if self.writing and len(self.writing.delivered) == 1:
-            proof = next(iter(self.writing.delivered.values()))
-            if proof.get("delivery") == "document":
-                plan = self.writing.plans.get(proof["key"])
+        plan = self.author_plan(items)
         if plan and not self.drafting:
             await self.emit("phase", "policy_content")
         self.drafting = bool(plan)
@@ -755,7 +776,7 @@ class Run(engine.Run):
             return
         format_started = None
         try:
-            size = await self.measure(items, caps, available)
+            size = await self.measure(items, caps, available, formatting=True)
             if size > available:
                 self.error = "token_budget"
                 info["result"] = "budget"

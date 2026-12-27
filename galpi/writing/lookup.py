@@ -55,6 +55,7 @@ class Lookup:
         self.concise = concise
         self.scoped = scoped
         self.plans = {}
+        self.system_draft = False
         self.local_edit = False
         self.methods = {}
         self.failed = False
@@ -174,7 +175,7 @@ class Lookup:
             guide += "\n다른 문서의 작성법\n" + "\n".join(builtin(self.methods[p.key], "auto")[0] for p in previous)
             proof.update(singlePass=True, deliveredSha256=digest(guide.encode()))
         if scope == "document":
-            plan = stages.plan(current, guide)
+            plan = stages.plan(current, guide, system_draft=self.system_draft)
             plan.record(proof)
             self.plans[key] = plan
             guide = plan.content
@@ -190,14 +191,20 @@ class Lookup:
         self.returned[dump(value)] = proof
         return value
 
-    def observe(self, items):
-        # A returned string can still be replaced by a context-budget error.
-        # Only credit the exact result in a subsequent successful model request.
+    def deliveries(self, items):
+        """Preview intact results for token counting without committing a delivery."""
+        if not self.returned:
+            return self.delivered
+        found = self.delivered.copy()
         for item in items:
             if item.get("type") == "function_call_output":
                 proof = self.returned.get(item["output"])
                 if proof:
-                    self.delivered[proof["key"]] = proof
+                    found[proof["key"]] = proof
+        return found
+
+    def observe(self, items):
+        self.delivered.update(self.deliveries(items))
         # Only coalesce calls in the same batch. A truncated result may be retried.
         self.returned.clear()
 

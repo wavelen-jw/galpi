@@ -524,3 +524,63 @@ def test_method_is_delivered_to_author_and_style_to_editor(key):
     assert steps.method == item["principles"] and item["method"] not in steps.method
     assert proof["deliveredSha256"] == digest(steps.content.encode())
     assert proof["formatSha256"] == digest(steps.method.encode())
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto", "multiple", "revision"])
+def test_luna_system_role_only_on_content_requests(luna, monkeypatch, mode):
+    from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+    from galpi.backend.runtime import Luna
+    from galpi.writing.stages import DRAFT_ROLE
+
+    provider = luna.model
+    monkeypatch.setattr(provider, "instructions", COMMON_INSTRUCTIONS, raising=False)
+    original = type(provider).stream
+    systems = []
+    counts = []
+
+    async def count(adapter, items, tools):
+        counts.append(adapter.instructions)
+        return 512
+
+    monkeypatch.setattr(provider, "capabilities", Luna.capabilities, raising=False)
+    monkeypatch.setattr(provider, "compact_at", 1, raising=False)
+    monkeypatch.setattr(type(provider), "count_input", count, raising=False)
+
+    async def capture(adapter, *args, **kwargs):
+        systems.append(adapter.instructions)
+        async for event in original(adapter, *args, **kwargs):
+            yield event
+
+    monkeypatch.setattr(type(provider), "stream", capture)
+    lookup = action("writing_method", "pick", method="policy-report")
+    question = "한 쪽, 비교표 하나로 보고서를 써 줘. 신청 사유는 두 문장 이내로 정했어."
+    options = {"writing_mode": "auto"}
+    final = "## 운영안\n\n○ 신청 사유는 두 문장 이내"
+    if mode == "manual":
+        options = {"onedit": selected()}
+        provider.replies = ["자료 확인 후 작성한 초안", final]
+        roles = [True, False]
+    elif mode == "auto":
+        provider.replies = [lookup, "초안", final]
+        roles = [False, True, False]
+    elif mode == "multiple":
+        question = "보고서와 보도자료를 각각 써 줘."
+        provider.replies = [lookup, action("writing_method", "next", method="press-release"), "두 문서"]
+        roles = [False, True, False]
+    else:
+        question = "다른 부분은 그대로 두고 제목만 고쳐 줘."
+        provider.replies = [lookup, "새 제목"]
+        roles = [False, False]
+    send(luna, luna.chat, question, **options)
+    assert counts == (systems[:-1] if mode in ("manual", "auto") else systems)
+    assert [guide.endswith("\n" + DRAFT_ROLE) for guide in systems] == roles
+    assert all(guide.count(DRAFT_ROLE) == active for guide, active in zip(systems, roles))
+    assert all(POLICY_CONTENT not in guide and question not in guide for guide in systems)
+    assert all(DRAFT_ROLE not in str(items) and question in str(items) for items in provider.inputs)
+    if mode in ("manual", "auto"):
+        assert POLICY_CONTENT in str(provider.inputs[-2])
+        assert REPORT_SHAPE in provider.inputs[-1][-1]["content"]
+        assert last(luna)["answer"] == final
+    send(luna, luna.chat, "2 더하기 3은?", writing_mode="off")
+    assert DRAFT_ROLE not in systems[-1]
+    assert provider.instructions == COMMON_INSTRUCTIONS

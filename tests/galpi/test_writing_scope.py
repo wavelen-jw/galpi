@@ -272,3 +272,16 @@ def test_old_planning_report_is_recognized_only_as_admitted_history():
     with pytest.raises(HTTPException) as stale:
         writing.bind(None, "owner", [], {"key": "policy-report", "sha256": old})
     assert stale.value.status_code == 409
+
+
+def test_pending_document_is_not_credited_until_sent():
+    obj = lookup()
+    obj.system_draft = True
+    result = obj.read({"method": "policy-report", "scope": "document"})
+    intact = dict(type="function_call_output", output=dump(result))
+    truncated = dict(intact, output=dump({"error": "tool_budget"}))
+    assert not obj.deliveries([truncated])
+    assert obj.deliveries([intact])["policy-report"]["delivery"] == "document"
+    assert not obj.delivered
+    obj.observe([truncated])
+    assert not obj.deliveries([intact])
