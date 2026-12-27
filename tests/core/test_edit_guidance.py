@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from galpi.backend import runtime
-from galpi.backend.edit_guidance import EDIT_GUIDANCE, EDIT_PURPOSE, INKLING_EDIT_GUIDANCE, REDESIGN_GUIDANCE
+from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, EDIT_GUIDANCE, EDIT_PURPOSE, INKLING_EDIT_GUIDANCE
 from galpi.core import inkling, solar
 
 
@@ -51,7 +51,7 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
     assert sent == [[dict(role="system", content=adapter.instructions), dict(role="user", content=question)]]
     current_inkling = type(adapter) is inkling.Inkling
     assert adapter.instructions.count(INKLING_EDIT_GUIDANCE) == int(current_inkling)
-    assert REDESIGN_GUIDANCE not in adapter.instructions
+    assert COMMON_INSTRUCTIONS not in adapter.instructions
     assert adapter.instructions.count(EDIT_PURPOSE) == int(not current_inkling)
     if isinstance(adapter, solar._Provider):
         assert "Make joint actions explicitly joint" in adapter.instructions
@@ -61,11 +61,11 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
     assert runtime.GUIDE not in adapter.instructions
     assert "원본 다운로드" not in adapter.instructions
     assert EDIT_PURPOSE not in adapter.summary_instructions
-    assert REDESIGN_GUIDANCE not in adapter.summary_instructions
+    assert COMMON_INSTRUCTIONS not in adapter.summary_instructions
     assert INKLING_EDIT_GUIDANCE not in adapter.summary_instructions
 
 
-def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
+def test_luna_counts_and_sends_the_same_common_instructions(monkeypatch):
     sent, counted, compacted = [], [], []
 
     async def count(**kwargs):
@@ -101,14 +101,15 @@ def test_luna_counts_and_sends_the_same_edit_guide(monkeypatch):
     assert sent[0]["input"] == counted[0]["input"] == compacted[0]["input"] == inputs
     guide = runtime.Luna.instructions
     assert sent[0]["instructions"] == counted[0]["instructions"] == compacted[0]["instructions"] == guide
-    assert guide.count(REDESIGN_GUIDANCE) == 1
+    assert guide == COMMON_INSTRUCTIONS
+    assert "최신 정정" in guide and "접근 권한" in guide and "[S#]" in guide
     assert EDIT_GUIDANCE not in guide
     assert INKLING_EDIT_GUIDANCE not in guide
     assert INKLING_EDIT_GUIDANCE not in runtime.GUIDE
     assert INKLING_EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
     assert runtime.GUIDE.count(EDIT_GUIDANCE) == 1
-    assert REDESIGN_GUIDANCE not in runtime.GUIDE
-    assert REDESIGN_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
+    assert COMMON_INSTRUCTIONS not in runtime.GUIDE
+    assert COMMON_INSTRUCTIONS not in runtime.compaction.SUMMARY_GUIDE
     assert EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
 
 

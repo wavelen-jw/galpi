@@ -9,7 +9,7 @@ import time
 from contextlib import aclosing
 from copy import copy
 from . import compaction
-from .edit_guidance import EDIT_GUIDANCE, REDESIGN_GUIDANCE
+from .edit_guidance import COMMON_INSTRUCTIONS, EDIT_GUIDANCE
 from .embeddings import EmbeddingError
 from .store import dump, digest, uid, now
 from .materials import ranked, excerpt, attachment, record_order, mark_window
@@ -445,7 +445,7 @@ class Evidence:
 
 
 class Luna:
-    instructions = _GUIDE_START + REDESIGN_GUIDANCE + _GUIDE_END
+    instructions = COMMON_INSTRUCTIONS
     key = "openai/" + MODEL
     native_media = True
     output_cap = 16384
