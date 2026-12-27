@@ -204,6 +204,16 @@ if (window !== parent && location.pathname === '/galpi-connect') {
   // When the host closes a modal, Chrome can restore focus to the frame's
   // body instead of the editor. Leave any newly focused controls untouched.
   addEventListener('focus', () => requestAnimationFrame(focusDocument));
+  // Extend only the failed paste notice before the runtime starts its hide
+  // timer. Never request clipboard access or retry a paste for the user.
+  document.addEventListener('rhwp:transient-notice', event=>{
+    const panel=event.detail;
+    if (!(panel instanceof HTMLElement) || panel.id!=='paste-result' ||
+        panel.firstElementChild?.textContent!=='붙여넣기 미적용') return;
+    const reason=panel.querySelector('p:last-of-type');
+    if (!reason || !reason.textContent.includes('clipboard-read') || /Ctrl|⌘/.test(reason.textContent)) return;
+    reason.append(' 문서에서 Ctrl+V(맥은 ⌘V)로 붙여넣으세요.');
+  }, true);
   addEventListener('message', event=>{
     if (event.source!==parent || event.origin!==host || event.data?.type!=='galpi-editor-focus') return;
     focusDocument();

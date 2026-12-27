@@ -1,6 +1,7 @@
 """Host-side compare-and-swap tests. Stub zip is only a transport fixture, never a generated document."""
 from io import BytesIO
 import json
+import os
 from zipfile import ZipFile
 
 import pytest
@@ -366,10 +367,14 @@ def test_document_draft_discovery_and_room_exclusion(draft,browsers):
     assert rejected.json()["detail"]=="editor_private_recovery", rejected.text
     recovery,=c.post(LUNA+"/onedit/workspace-drafts",json={"recent":True}).json()
     assert recovery["base"] is None and "개인 복구" in recovery["name"]
+    assert rejected.json()["recovery"]==recovery and recovery["workspace"]==folder
+    assert recovery["originalName"]==result["name"] and recovery["edition"]==1
     viewer=Session(s.owner,s.chat,s.epoch,"","",connected=True,current=dict(s.current,hostVersion="local"))
     with c.web.db() as db:
         desk.plan(db,viewer,dict(resume=dict(slot=recovery["slot"],version=recovery["version"])),
                   dict(destination={},operationId="restore24",binding=viewer.current),{})
+        # Old clients provide no search setting. A shared folder alone cannot grant one.
+        assert viewer.draft["location"]==dict(place=folder,scope=None)
         assert desk.download(db,viewer,dict(operationId="restore24")).body==blob
         assert db.execute("SELECT head FROM team_docs WHERE id=?",(doc,)).fetchone()[0]==sid
     blob=transport("private")
@@ -395,3 +400,152 @@ def test_document_draft_discovery_and_room_exclusion(draft,browsers):
     with c.web.db() as db:
         assert not db.execute("SELECT 1 FROM team_rooms WHERE doc=?", (doc,)).fetchone()
     assert c.post(path,json={}).json()==[row,recovery]
+
+
+def _formal(draft):
+    from tests.galpi.test_onedit import fake_export
+    c,bridge,s=draft
+    folder=c.post(LUNA+"/workspaces",json={"title":"보관"}).json()["name"]
+    s.observed.add("exportDocument")
+    m,blob,_=fake_export(c,s.sid,s.current)
+    saved=bridge.persist(s.owner,dict(m,fileName="회의안",destination=dict(workspace=folder,shared=False)),blob)
+    sid=saved["hostVersion"]
+    s.current=dict(s.current,hostVersion=sid)
+    s.active.update(source=sid,base=sid,name=saved["name"],head=None,destination=edition(s.current))
+    s.receipt=None
+    return sid,folder
+
+
+def _save(c,s,blob,**extra):
+    data=dict(sessionId=s.sid,binding=s.current,sha256=digest(blob),byteLength=len(blob),
+              exportId=uid("export"),exportRevision=s.current["mutationRevision"],**extra)
+    return c.post(LUNA+"/onedit/save",content=blob,headers={
+        "content-type":"application/octet-stream","x-onedit-export":json.dumps(data)})
+
+
+def test_retired_checkpoint_cannot_be_approved_and_latest_is_openable(draft):
+    from galpi.onedit.policy import fingerprint
+    from tests.galpi.test_onedit import LOCAL
+    c,bridge,s=draft
+    sid,folder=_formal(draft)
+    blob=transport("pending")
+    s.released=s.current
+    version=put(c,dict(meta(s,blob),context=dict(place=folder,scope="")),blob).json()["version"]
+    viewer=Session(s.owner,s.chat,s.epoch,"","",connected=True,current=LOCAL)
+    bridge.sessions[viewer.sid]=viewer
+    def post(action,**fields):
+        return c.post(LUNA+"/onedit/"+action,json=dict(sessionId=viewer.sid,binding=LOCAL,**fields))
+    plan=post("plan",kind="open",resume=dict(slot=s.active["slot"],version=version)).json()
+    op=plan["operationId"]
+    assert post("checkpoint-open",operationId=op).content==blob
+    preview=fingerprint(["onedit-host",2,"1.0","checked-open-v1",viewer.sid,op,LOCAL,plan["file"],plan["expiresAt"]])
+    review=post("review",kind="open",operationId=op,
+                preview=dict(expiresAt=plan["expiresAt"],previewDigest=preview)).json()
+    s.observed.add("exportDocument")
+    latest=transport("<section><p><run><t>newer</t></run></p></section>")
+    result=_save(c,s,latest).json()
+    assert result["version"]==2
+    for stale in (post("approve",**review,confirmed=True,context=plan["recovered"]["location"]),
+                  post("checkpoint-open",operationId=op)):
+        assert stale.status_code==409 and stale.json()["detail"]==desk.CONFLICT
+    assert viewer.active is None and viewer.permit is None
+    rows=c.post(LUNA+"/account/library/lookup",json=dict(ids=[sid],heads=True)).json()
+    assert {d["newest"] for d in rows}=={result["hostVersion"]}
+    opened=post("plan",kind="open",source=result["hostVersion"]).json()
+    assert opened["file"]["sha256"]==digest(latest) and "recovered" not in opened
+
+
+@pytest.mark.parametrize("postgres",[False,True])
+def test_private_recovery_is_exact_and_preserves_only_valid_settings(
+        browsers,site,tmp_path,monkeypatch,postgres):
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import quote
+    from galpi import pg_primary, workspace
+    from galpi.onedit import transient
+    from galpi.website import Site, private
+    from tests.galpi.test_onedit import LOCAL
+    if postgres:
+        if os.getenv("GALPI_TEST_PG")!="1":
+            pytest.skip("requires isolated PostgreSQL")
+        root=tmp_path/"isolated"
+        with pg_primary.postgres() as pg:
+            pg_primary.initialize(root,pg,uid("galpi_desk_"))
+        monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES", raising=False)
+        host=Site.members(site.web.legacy,private(root,*site.models),site.web.archive)
+        c=browsers(host)
+    else:
+        c=browsers()
+    register(c)
+    chat=_thread(c,LUNA).split("/")[-1]
+    bridge=c.web.work.state.onedit
+    assert bridge.distributed==postgres
+    bridge.models=c.web.models
+    folder,scope=[c.post(LUNA+"/workspaces",json={"title":title}).json()["name"] for title in ("보관","검색")]
+    name="회의안.hwpx"
+    def hwpx(text):
+        return transport(f"<section><p><run><t>{text}</t></run></p></section>")
+    def upload(text):
+        return c.post(LUNA+"/files",headers={"x-filename":quote(name)},params={"workspace":folder},
+                      content=hwpx(text)).json()["id"]
+    sid=upload("original")
+    with c.web.db() as db:
+        owner,epoch=db.execute("SELECT owner,u.epoch FROM chats JOIN users u ON u.id=owner WHERE chats.id=?",
+                               (chat,)).fetchone()
+        s=Session(shared.Member(owner,"luna",c.web.models.allowed),chat,epoch,"","",connected=True,
+                  current=dict(LOCAL,hostVersion=sid),active=dict(name=name,base=sid,source=sid,turn=None),
+                  observed={"exportDocument"})
+        if postgres:
+            transient.track(bridge,db,s)
+        else:
+            bridge.sessions[s.sid]=s
+    latest=upload("saved elsewhere")
+    assert latest!=sid
+    peer=browsers(c.web)
+    peer.cookies.update(c.cookies)
+    peer.headers["X-Galpi-Workspace"]=c.headers["X-Galpi-Workspace"]
+    # Same second, two writers. A repeated export returns the same exact head,
+    # a different one gets a different slot and a non-conflicting filename.
+    monkeypatch.setattr(desk,"ms",lambda:1798761600000)
+    first,second=hwpx("first private edit"),hwpx("second private edit")
+    def conflict(client,blob=first,search=scope):
+        response=_save(client,s,blob,context=dict(place="",scope=search))
+        assert response.status_code==409 and response.json()["detail"]=="editor_private_recovery"
+        assert "no-store" in response.headers["cache-control"]
+        return response.json()["recovery"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a,b=pool.map(conflict,[c,peer])
+    assert a==b and a["source"]==sid and a["base"] is None
+    assert a["originalName"]==name and a["edition"]==1 and a["workspace"]==folder
+    assert "개인 복구 v1" in a["name"] and "2027-01-01" in a["name"] and a["slot"][-12:] not in a["name"]
+    b=conflict(c,second,"not available")
+    assert b["slot"]!=a["slot"] and b["name"]!=a["name"]
+    assert conflict(c,first,"")==a
+    assert c.post(LUNA+"/onedit/workspace-drafts",json={}).json()==[b,a]
+    assert [d["originalName"] for d in c.post(LUNA+"/onedit/resume-list",json={"chat":chat}).json()]==[name,name]
+    viewer=Session(s.owner,chat,epoch,"","",connected=True,current=LOCAL)
+    def reopen(db,row,blob):
+        choice={k:row[k] for k in ("slot","version")}
+        plan=desk.plan(db,viewer,dict(resume=choice),dict(destination={},operationId="restore",binding=LOCAL),{})
+        restored=plan["recovered"]
+        assert restored["originalName"]==name and restored["edition"]==1
+        assert desk.download(db,viewer,dict(operationId="restore")).body==blob
+        return restored["location"]
+    with c.web.db() as db:
+        assert reopen(db,b,second)==dict(place=folder,scope=None)
+        assert reopen(db,a,first)==dict(place=folder,scope=scope)
+        assert shared.latest(db,s.owner,name,sid)==latest
+        assert db.execute("SELECT count(*) FROM sources WHERE owner=?",(owner,)).fetchone()[0]==2
+        assert not db.execute("SELECT 1 FROM blocks WHERE body LIKE '%private edit%'").fetchone()
+    with c.web.db() as db:
+        workspace.delete_space(db,s.owner,workspace.WorkspaceKey(workspace=scope),bridge.store)
+        workspace.create_space(db,s.owner,workspace.WorkspaceCreate(title=scope))
+    assert conflict(c)==a
+    with c.web.db() as db:
+        with pytest.raises(HTTPException,match=desk.CONFLICT):
+            desk.restore_check(db,viewer,viewer.draft)
+        assert reopen(db,a,first)==dict(place=folder,scope=None)
+    other=browsers(c.web)
+    register(other,SECOND)
+    assert other.post(LUNA+"/onedit/workspace-drafts",json={}).json()==[]
+    denied=_save(other,s,first)
+    assert denied.status_code==403 and "recovery" not in denied.json()

@@ -401,3 +401,10 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .editor-history section {padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .editor-history section>div {margin-top:6px}
 .editor-history section small {color:var(--muted)}
+.new-edition { color:var(--strong); }
+.recovery-details,.workspace-drafts>p { color:var(--sub);font-size:13px;line-height:1.6; }
+.recovery-details { margin:8px 0; }
+.recovery-details summary { cursor:pointer; }
+.recovery-details code { user-select:all; }
+.workspace-drafts .recovery-details { margin:-4px 0 8px 40px; }
+.workspace-drafts .recovery-details summary { padding:0; }

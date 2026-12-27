@@ -1878,7 +1878,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {work.recent && <button className="secondary resume-recent" disabled={blocked} onClick={()=>{
               const item=work.recent;
               if(item)void work.openWorkspace({id:item.source??item.slot,name:item.name,resume:item},item.chat);
-            }}>{work.recent.name} · 임시본 이어서 편집</button>}
+            }}>{work.recent.originalName?"개인 복구 · "+work.recent.originalName:work.recent.name} · 임시본 이어서 편집</button>}
           </div>}
           {!settings && notice}
           <div className={"composer" + (dropping ? " drag-over" : "")}

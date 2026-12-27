@@ -9,6 +9,11 @@ export function notifyLibraryChanged(){
   try{ localStorage.setItem(changedKey,String(Date.now())); }
   catch{ /* Focus and visibility events also revalidate the list. */ }
 }
+export function onLibraryChanged(refresh:()=>void){
+  const changed=(event:StorageEvent)=>{if(event.key===changedKey)refresh();};
+  window.addEventListener("storage",changed);
+  return ()=>window.removeEventListener("storage",changed);
+}
 
 type Counts = {space:string|null; total:number}[];
 type Page = {docs:Doc[];before:number[]|null;counts?:Counts};
@@ -38,13 +43,12 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
       clearTimeout(timer);
       if(document.visibilityState==="visible")timer=window.setTimeout(()=>reload(n=>n+1),100);
     };
-    const changed=(event:StorageEvent)=>{ if(event.key===changedKey)resume(); };
-    window.addEventListener("storage",changed);
+    const unsubscribe=onLibraryChanged(resume);
     window.addEventListener("focus",resume);
     document.addEventListener("visibilitychange",resume);
     return ()=>{
       clearTimeout(timer);
-      window.removeEventListener("storage",changed);
+      unsubscribe();
       window.removeEventListener("focus",resume);
       document.removeEventListener("visibilitychange",resume);
     };

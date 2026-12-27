@@ -46,9 +46,11 @@ type Session = {
   ticket: string;
 };
 type Plan = { destination: Destination; operationId: string; name: string };
-export type DeskItem = {documentId?:string;slot:string; version:string|null; name:string; touched:number; edition:number|null; turn:string|null; source:string|null; base:string|null};
+export type DeskItem = {originalName?:string;documentId?:string;slot:string; version:string|null; name:string; touched:number; edition:number|null; turn:string|null; source:string|null; base:string|null};
+export type StaleDraft=Pick<DeskItem,"slot"|"source"|"version"> & {expired:boolean};
 export type DraftLocation={place:string;scope:string};
-type Recovery=Pick<DeskItem,"version"|"slot"|"source"|"turn"|"touched"> & {
+type Recovery=Pick<DeskItem,"version"|"slot"|"source"|"turn"|"touched"|"originalName"> & {
+  edition?:number|null;
   location:{place:string|null;scope:string|null};
 };
 type OpenPlan = Plan & { versionBase?:boolean; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string };
@@ -234,6 +236,13 @@ export class Editor {
   private draftConfirmedAt = "";
   private paused = false;
   needsSave = false;
+  staleDraft?:StaleDraft;
+  saving?:string;
+  private backup?:{item:DeskItem;binding:Binding};
+  get privateRecovery(){
+    return this.backup && this.state && !this.state.composition && same(this.backup.binding,this.state.binding)
+      ? this.backup.item : undefined;
+  }
   edited = false;
   draftIssue = "";
   private emptyAt?: Binding;
@@ -284,7 +293,7 @@ export class Editor {
     if(this.unchanged)return "";
     if (this.draftIssue) return this.draftIssue;
     if (this.state && this.written && same(this.state.binding,this.written) && this.unsaved)
-      return this.needsSave && !this.edited ? "복원한 임시본" : "임시 저장됨";
+      return this.needsSave && !this.edited ? "편집기의 ‘변경 없음’은 복원 이후 기준입니다." : "임시 저장됨";
     return this.writer && this.unsaved ? "임시 저장 대기 중" : "";
   }
   get canBackUp() { return !!this.writer && !this.writer.stopped; }
@@ -385,7 +394,7 @@ export class Editor {
       this.draftIssue="";
     } catch (error) {
       this.draftIssue=(error as Error).message==="editor_draft_conflict"
-        ? friendly.editor_draft_conflict : "임시본 연결 실패 · 문서를 저장하거나 다운로드하세요.";
+        ? friendly.DRAFT_CONFLICT : "임시본 연결 실패 · 문서를 저장하거나 다운로드하세요.";
     } finally { this.changed(); }
   }
   async flushDraft() {
@@ -413,6 +422,7 @@ export class Editor {
   // A concurrent save is rejected by run(), so at most one writer can finish.
   private failedSave?: {binding:Binding; message:string};
   get saveError(){
+    if(this.saving)return undefined;
     const current=this.state?.binding, initial=this.failedSave?.binding;
     return initial && current && initial.documentInstanceId===current.documentInstanceId &&
       initial.workingCopyId===current.workingCopyId && initial.documentId===current.documentId &&
@@ -745,6 +755,25 @@ export class Editor {
       report:{...report,onePage:report.onePage ? undefined : "requested"}});
   }
   async prepare(choice: Choice, savedCopy?:Saved) {
+    this.staleDraft=undefined;
+    try { await this.prepareDocument(choice,savedCopy); }
+    catch(error){
+      if("resume" in choice && choice.resume?.version)this.rejectStale(choice.resume,error);
+      throw error;
+    }
+  }
+  private rejectStale(draft:Pick<DeskItem,"slot"|"source"|"version">,error:unknown){
+    const code=(error as Error).message;
+    const expired=code==="PREVIEW_EXPIRED" || code==="editor_preview_expired";
+    if(this.operation||this.name||this.unsaved||(!expired && code!=="editor_draft_conflict" && code!=="editor_changed"))return;
+    // No approval or bytes from the superseded plan may be reused.
+    const {slot,source,version}=draft;
+    this.staleDraft={slot,source,version,expired};
+    const review=this.review;
+    this.review=undefined;
+    if(review?.grant)void this.call("discard",{reviewId:review.grant.reviewId}).catch(()=>{});
+  }
+  private async prepareDocument(choice: Choice, savedCopy?:Saved) {
     this.openingDirect=!!choice.openDirect;
     if (this.operation) throw Error("먼저 이전 적용 결과를 확인하세요.");
     if (this.pendingSave) throw Error("editor_save_pending");
@@ -1409,11 +1438,14 @@ export class Editor {
     });
   }
   async approve(location?:DraftLocation) {
-    if (this.review?.kind==="open" && this.review.plan.recovered) {
+    const item=this.review;
+    if (item?.kind==="open" && item.plan.recovered) {
       if (!location) throw Error("저장 위치와 AI 검색 범위를 확인하세요.");
-      this.review.location=location;
+      item.location=location;
+      try { return await this.commit(item); }
+      catch(error){this.rejectStale(item.plan.recovered,error);throw error;}
     }
-    return this.commit(this.review);
+    return this.commit(item);
   }
   private creationProblem(item: Extract<Check,{kind:"create"}>) {
     if (item.press && item.prepared.layout.overflow !== false) return "press_layout";
@@ -1516,6 +1548,7 @@ export class Editor {
         throw Error("STALE_DOCUMENT");
       await this.pause();
       this.written=undefined;
+      this.backup=undefined;
       this.draftConfirmedAt="";
       this.edited=false;
       this.needsSave=item.kind==="open" && !!item.plan.recovered;
@@ -1547,7 +1580,7 @@ export class Editor {
       : item.kind === "edit"
         ? "문서에 반영했습니다. 업무공간에 저장하려면 저장을 누르세요."
         : item.kind === "open"
-          ? this.needsSave ? "저장하면 업무공간에 새 판본이 생깁니다." : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : item.plan.file.format==="hwp" ? "HWP 원본은 유지됩니다. 저장하면 새 HWPX 파일이 생깁니다." : "저장한 원본을 열었습니다."
+          ? this.needsSave ? "" : this.templateCopy ? "서식 사본을 열었습니다. 저장하면 새 HWPX로 등록됩니다." : item.plan.file.format==="hwp" ? "HWP 원본은 유지됩니다. 저장하면 새 HWPX 파일이 생깁니다." : "저장한 원본을 열었습니다."
           : this.createdPages ? `새 문서를 만들었습니다 · ${this.createdPages}쪽` : "새 문서를 만들었습니다.";
   }
   async recover() {
@@ -1633,6 +1666,12 @@ export class Editor {
     this.unusedExport = undefined;
   }
   async save(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
+    this.saving=fileName && this.versionBase && !keepHistory && fileName!==this.name ? "사본을 저장하고 있습니다." : "저장하고 있습니다.";
+    this.changed();
+    try { return await this.saveWorkingCopy(fileName,keepHistory,destination); }
+    finally { this.saving=undefined;this.changed(); }
+  }
+  private async saveWorkingCopy(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     // Do not let a background export consume the receipt for the manual save.
     await this.pause();
     const previous=this.source, name=this.name, binding=this.state?.binding;
@@ -1670,7 +1709,8 @@ export class Editor {
       throw Error("editor_size");
     }
     const meta = { sessionId: this.session.sessionId, exportId, binding, sha256, exportRevision, byteLength, fileName, destination,
-      ...(this.canName?{namedReceipt:true}:{}),keepHistory:keepHistory||undefined };
+      ...(this.canName?{namedReceipt:true}:{}),keepHistory:keepHistory||undefined,
+      context:this.session.checkpoints ? this.draftLocation : undefined };
     this.pendingSave = { exportId, binding, sha256, exportRevision };
     let response: Response;
     try {
@@ -1691,7 +1731,8 @@ export class Editor {
     if (!response.ok) {
       // Only these app errors confirm rejection before commit. A gateway can
       // return even a 4xx after persistence, so keep the ticket and look it up.
-      const detail = (await response.json().catch(() => null))?.detail;
+      const problem=await response.json().catch(() => null);
+      const detail=problem?.detail;
       const rejected =
         ([409,422].includes(response.status)&&detail==="editor_destination") ||
         (response.status === 409 && (detail === "editor_private_recovery" || detail === "editor_live_conflict" || detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed" || detail === "editor_name_exists")) ||
@@ -1699,6 +1740,10 @@ export class Editor {
         (response.status === 422 && (detail === "editor_export" || detail === "editor_filename")) ||
         (response.status === 503 && detail === "editor_index_failed");
       if (!rejected) return this.checkSave(this.pendingSave);
+      const recovery=problem?.recovery;
+      if(detail==="editor_private_recovery" && recovery?.chat===this.chat && recovery.originalName &&
+         recovery.source===this.source && recovery.slot && recovery.version && !recovery.base)
+        this.backup={item:recovery,binding};
       this.pendingSave = undefined;
       await this.releaseExport(x);
       throw Error(detail);
@@ -1759,6 +1804,8 @@ export class Editor {
       this.source = saved.hostVersion;
       this.sourceHash = saved.sha256;
       this.needsSave=false;
+      this.backup=undefined;
+      this.draftIssue="";
       this.written=undefined;
       this.draftConfirmedAt="";
       this.templateCopy = false;

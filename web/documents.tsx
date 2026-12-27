@@ -6,6 +6,8 @@ import {EditorHistory} from "./Versions";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
+import {ConflictCopy} from "./ConflictCopy";
+import {savedHead,StaleRecovery,useNewEdition} from "./DraftRecovery";
 import {restriction} from "./selectionStatus";
 import {flushSync} from "react-dom";
 import {GuestLink} from "./Coauthor";
@@ -86,7 +88,7 @@ export function useDocuments(o: Options) {
     screen.addEventListener("change",restore);
     return ()=>screen.removeEventListener("change",restore);
   },[solo]);
-  const [chooser, choose] = useState<false|"skill"|"weekly"|"open">(false);
+  const [chooser, choose] = useState<false|"skill"|"weekly"|"open"|"library">(false);
   const [off, setOff] = useState(false);
   const [starting, start] = useState(false);
   const [, redraw] = useReducer((v: number) => v + 1, 0);
@@ -389,9 +391,10 @@ export function useDocuments(o: Options) {
   });
   const drafts=useMemo<ReviewDrafts>(()=>new Map(),[o.auth.headers]);
   const teamClient=useMemo(()=>({...o.auth,drafts,openPanel:available?openPanel:undefined}),[o.auth,drafts,openPanel,available]);
-  const returning=useRef<{editor:Editor; mount:(frame:HTMLIFrameElement)=>void}|undefined>(undefined);
-  useEffect(()=>()=>{returning.current?.editor.close();},[owner,shared,available]);
-  async function switchToPersonal(live:SharedEditor|undefined,choice:Choice){
+  const returning=useRef<{editor:Editor; mount:(frame:HTMLIFrameElement)=>void;
+    decide?:(location?:import("./onedit").DraftLocation)=>void}|undefined>(undefined);
+  useEffect(()=>()=>{returning.current?.decide?.();returning.current?.editor.close();},[owner,shared,available]);
+  async function switchToPersonal(live:SharedEditor|undefined,choice:Choice,backup?:DeskItem){
     opening.current=true;
     start(true);
     let fresh:Editor|undefined;
@@ -400,8 +403,8 @@ export function useDocuments(o: Options) {
       const current=live?undefined:e;
       const binding=live?await live.lockForReturn():(await current!.sync()).binding;
       locked=!!live;
-      if(current?.unsaved||current?.state?.composition)throw Error("UNSAVED_CHANGES");
-      const chat=o.chat?.id || await o.ensureChat();
+      if((backup ? current?.privateRecovery!==backup : current?.unsaved)||current?.state?.composition)throw Error("UNSAVED_CHANGES");
+      const chat=backup?current!.chat:o.chat?.id || await o.ensureChat();
       const personal=fresh=await Editor.start(o.auth,chat,redraw);
       if(live?.closing||current?.closed)throw Error();
       await new Promise<void>((resolve,reject)=>{
@@ -409,10 +412,32 @@ export function useDocuments(o: Options) {
         setStandby(personal);
       });
       await personal.run(()=>personal.prepare(choice));
+      if(backup){
+        // Keep the original editor alive until the server and the second
+        // frame have both accepted the exact, explicitly reviewed backup.
+        const stage=returning.current;
+        if(!stage || stage.editor!==personal || personal.review?.kind!=="open" ||
+           personal.review.plan.recovered?.version!==backup.version)throw Error("editor_draft_conflict");
+        const location=await new Promise<import("./onedit").DraftLocation|undefined>(resolve=>{
+          stage.decide=resolve;
+          redraw();
+        });
+        stage.decide=undefined;
+        if(!location){
+          returning.current=undefined;
+          personal.close();
+          setStandby(null);
+          return;
+        }
+        if(!current || current.closed || current.privateRecovery!==backup)throw Error("UNSAVED_CHANGES");
+        await personal.run(()=>personal.approve(location));
+      }
       if(current){
         const state=await current.sync();
-        if(current.closed||current.unsaved||state.composition||!same(binding,state.binding)||personal.source!==choice.id)
+        if(current.closed||(backup?current.privateRecovery!==backup:current.unsaved)||state.composition||
+            !same(binding,state.binding)||personal.source!==choice.id)
           throw Error("UNSAVED_CHANGES");
+        personal.draftLocation??={place:o.docs.find(f=>f.id===choice.id)?.workspace??o.saveSpace,scope};
       }else if(live&&choice.id===live.savedSource)await live.transferView(personal,()=>{},binding);
       else if(live){
         // Keep the room mounted until checked open succeeds. No view handoff between unrelated files.
@@ -428,6 +453,7 @@ export function useDocuments(o: Options) {
         setIntent(null);
         reveal();
       });
+      if(backup&&personal.draftLocation)restoreScope(personal,personal.draftLocation.scope);
     }catch(err){
       returning.current=undefined;
       fresh?.close();
@@ -439,7 +465,7 @@ export function useDocuments(o: Options) {
     }finally{opening.current=false;start(false);}
   }
   const openPicked=useAction(async(file:{id:string;name:string},origin:SharedEditor|Editor|null)=>{
-    if((shared??e)!==origin||chooser!=="open")return;
+    if((shared??e)!==origin||(chooser!=="open"&&chooser!=="library"))return;
     if(!available||starting||opening.current||e?.working||e?.pendingSave||e?.operation||e?.review)return;
     const choice={id:file.id,name:file.name,openDirect:true};
     choose(false);
@@ -616,7 +642,7 @@ export function useDocuments(o: Options) {
           current.invalid=err instanceof TypeError ? "문서 전송이 중단되어 열지 못했습니다." :
             "문서를 열지 못했습니다. 다시 연결해 로그인과 문서 권한을 확인하세요.";
           setFailedOpen({editor:current,id:choice.id,name:choice.name});
-        }else if(narrow())o.issue(explain(err));
+        }else if(narrow()&&!current.staleDraft)o.issue(explain(err));
       }
     } finally { opening.current=false;start(false); }
   }
@@ -652,6 +678,32 @@ export function useDocuments(o: Options) {
   const restoreScope=useAction((current:Editor,scope:string)=>{
     if(e===current && !e.closed && o.chat?.id===e.chat && !o.chat.head)o.restoreScope(scope);
   });
+  async function cancelRestore(){
+    if(!e||e.working||starting)return;
+    if(e.name)return work(()=>e.cancel());
+    if(await departure())choose("library");
+  }
+  async function openNewest(file:Pick<Doc,"id">){
+    if(!e || e.working || e.closed || starting || opening.current || e.review || e.operation || e.pendingSave || e.unsaved)return;
+    const source=e.staleDraft?.source??e.source;
+    if(!source)return;
+    try {
+      const newest=await savedHead(o.read,source);
+      if(!newest||newest.id!==file.id)throw Error("저장본이 다시 변경됐습니다. 업무공간에서 최신 버전을 확인하세요.");
+      if(e.closed||e.working||e.review||e.operation||e.pendingSave||e.unsaved||opening.current||
+         (e.staleDraft?.source??e.source)!==source)return;
+      o.remember([newest]);
+      const choice={id:newest.id,name:newest.name,openDirect:true};
+      if(e.name)return switchToPersonal(undefined,choice);
+      e.draftLocation={place:newest.workspace??"",scope};
+      await work(()=>e.prepare(choice));
+    }catch(err){if(!e.closed){e.invalid=explain(err);redraw();}}
+  }
+  function openRecovery(item:DeskItem){
+    if(!e || e.closed || e.working || starting || opening.current || e.pendingSave || e.review || e.operation ||
+      !item.source || e.privateRecovery!==item)return;
+    return switchToPersonal(undefined,{id:item.source,name:item.name,resume:item},item);
+  }
   async function approve(location?:import("./onedit").DraftLocation) {
     if (!e?.review) return;
     const keep = intent==="working" && e.review.kind==="edit";
@@ -1037,7 +1089,10 @@ export function useDocuments(o: Options) {
     },
     attach,
     work,
-    approve,
+    approve,cancelRestore,openNewest,openRecovery,
+    decideRecovery:(frame:Editor,location?:import("./onedit").DraftLocation)=>{
+      if(returning.current?.editor===frame)returning.current.decide?.(location);
+    },
     toggle: () => {
       setSolo(false);
       if (visible) return show(false);
@@ -1235,7 +1290,7 @@ export function SelectionCard({
 
 function OpenDocument({d}:{d:Control}){
   const input=useRef<HTMLInputElement>(null);
-  const [library,setLibrary]=useState(false);
+  const [library,setLibrary]=useState(d.chooser==="library");
   const [query,setQuery]=useState("");
   const [uploading,setUploading]=useState(false);
   const [error,setError]=useState("");
@@ -1309,7 +1364,7 @@ function DocumentChooser({ d }: { d: Control }) {
           onClick={()=>void d.resume(item)}>
           <Icon name="pen"/>
           <span><b>{item.version ? "임시본 이어서 편집" : "마지막 문서 열기"}</b>
-          <small>{item.name} · {item.edition?"v"+item.edition+" · ":""}{new Date(item.touched).toLocaleString("ko-KR")}
+          <small>{item.originalName?"개인 복구 · "+item.originalName:item.name} · {item.edition?"v"+item.edition+" 기준 · ":""}{new Date(item.touched).toLocaleString("ko-KR")}
             {i===0 && item.version ? " · 정식 저장 전" : ""}</small></span>
         </button>)}
         <button className="doc-line new-doc" onClick={()=>d.compose()}>
@@ -1408,76 +1463,6 @@ function Find({ d, e }: { d: Control; e: Editor }) {
   );
 }
 
-function ConflictCopy({d,e,copy}:{d:Control;e:Editor;copy:(latest:boolean,text?:string)=>void}){
-  type Latest={id:string;name:string;version:number;lines:string[];partial:boolean};
-  type Snapshot=Awaited<ReturnType<Editor["workingContext"]>>;
-  const [pair,show]=useState<{latest:Latest;local:string[];cut:boolean}>();
-  const [limit,extend]=useState(64);
-  const lines=(draft:Snapshot)=>draft.body.entries.flatMap(x=>x.text?.split(/\r?\n/).filter(t=>t.trim())??[]);
-  const [chosen,chooseLine]=useState<number>();
-  const [error,fail]=useState("");
-  const close=()=>d.setConflict(undefined);
-  const [copied,report]=useState("");
-  async function copyLine(text:string,index:number){
-    try{
-      await navigator.clipboard.writeText(text);
-      report("내 작업본 "+(index+1)+"번을 복사했습니다. 최신본의 적용 위치를 확인한 뒤 붙여넣으세요.");
-    }catch{report("문구를 직접 선택하고 복사하세요.");}
-  }
-  useEffect(()=>{
-    let active=true;
-    async function compare(){
-      if(!e.source||!e.state)throw Error();
-      const latest=await d.read("/files/"+e.source+"/versions/latest-text","GET",undefined) as Latest;
-      const draft=await e.workingContext("1",e.state.binding.documentInstanceId);
-      if(active&&(draft.body.entries.some(x=>x.text===null)||draft.cell.entries.length||draft.body.more)){
-        // Unsupported rich paragraphs cannot be recovered from selection handles.
-        const {conflictText}=await import("./conflictText");
-        if(!active)return;
-        const snapshot=await e.export();
-        try{
-          if(!same(snapshot.binding,draft.binding))throw Error("STALE_DOCUMENT");
-          const {lines:local,cut}=conflictText(snapshot.bytes);
-          if(active)show({latest,local,cut});
-          return;
-        }finally{await e.releaseExport(snapshot);}
-      }
-      if(active)show({latest,local:lines(draft),
-        cut:draft.body.entries.some(x=>x.text===null)||!!draft.cell.entries.length});
-    }
-    void compare().catch(()=>{if(active)fail("본문을 비교할 수 없습니다. 현재 내용을 사본으로 보관하세요.");});
-    return ()=>{active=false;};
-  },[e,d.read]);
-  return <Modal title="저장 충돌 · 변경 비교" variant="doc-library" close={close}>
-    <div className="panel-body">
-      <p>기존 저장본을 변경하지 않았습니다. 현재 수정분을 먼저 사본으로 보관하세요.</p>
-      <div className="organize-actions" style={{flexWrap:"wrap",marginBottom:12}}>
-        <button className="primary" onClick={()=>{close();copy(false);}}>사본으로 저장</button>
-        {pair&&<button className="secondary" onClick={()=>{close();copy(true,chosen===undefined?undefined:pair.local[chosen]);}}>사본 저장 후 최신본 열기</button>}
-        <button className="secondary" onClick={close}>계속 편집</button>
-      </div>
-      {error?<p role="alert">{error}</p>:!pair?<p>비교 중…</p>:<>
-        <p>최신 저장본 v{pair.latest.version}과 현재 작업본 · 본문 순서 비교</p>
-        <small>문단 순서 기준입니다. 표·서식·빈 줄은 정확히 대응하지 않을 수 있습니다. {pair.cut||pair.latest.partial||pair.latest.lines.length>limit||pair.local.length>limit?"일부 내용은 생략됐습니다.":""}필요한 문구만 선택해 복사하세요.</small>
-        {chosen!==undefined&&<p role="status">내 작업본 {chosen+1}번을 선택했습니다. 사본 저장 후 최신본을 열고 바꿀 위치를 선택하세요.</p>}
-        {copied&&<p role="status">{copied}</p>}
-        <div className="version-diff" style={{userSelect:"text"}}>
-        {Array.from({length:Math.min(limit,Math.max(pair.local.length,pair.latest.lines.length))},(_,i)=>
-          pair.latest.lines[i]!==pair.local[i]&&<div className="diff-pair" key={i}>
-            <div className="diff-before"><small>저장본 {i+1}</small>{pair.latest.lines[i]}</div>
-            <div className="diff-after"><small>내 작업본 {i+1}</small>{pair.local[i]}
-              {pair.local[i]&&<div><button type="button" className="team-link" onClick={()=>void copyLine(pair.local[i],i)}>이 문구 복사</button>
-              {pair.local[i].length<=4000&&<button type="button" className="team-link" aria-pressed={chosen===i} onClick={()=>chooseLine(chosen===i?undefined:i)}>{chosen===i?"✓ 선택 해제":"최신본에 가져오기"}</button>}</div>}
-            </div>
-          </div>)}
-        </div>
-        {!!(pair.latest.lines.length>limit||pair.local.length>limit)&&
-          <button className="secondary" onClick={()=>extend(n=>n+64)}>다음 구간 비교</button>}
-      </>}
-    </div>
-  </Modal>;
-}
-
 function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
@@ -1524,6 +1509,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
       });
     }finally{proposing.current=false;}
   }
+  const savePlace=e.needsSave ? d.saveSpace : d.current?.workspace??d.saveSpace;
   async function confirmShare(){
     if(!shareCheck||locked||proposing.current)return;
     proposing.current=true;
@@ -1536,7 +1522,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
       if(e.source&&e.versionBase){await saveCurrent(true);return;}
       setSharingAfterSave(true);
       setSaveMode("first");
-      pickPlace(d.current?.workspace??d.saveSpace);
+      pickPlace(savePlace);
       setSaveName(e.name);
     }catch(err){if(!e.closed)await d.work(async()=>{throw err;});}
     finally{proposing.current=false;}
@@ -1568,11 +1554,11 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     setSharingAfterSave(false);
     setSaveMode("first");
     if(e.pendingSave || (e.versionBase && e.source))void saveCurrent();
-    else {pickPlace(d.current?.workspace??d.saveSpace);setSaveName(e.name);}
+    else {pickPlace(savePlace);setSaveName(e.name);}
   }
   function showNameDialog(mode:"copy"|"rename"|"first"){
     setOptions(false);setOpenAfterCopy(false);setSharingAfterSave(false);
-    setSaveMode(mode);pickPlace(d.current?.workspace??d.saveSpace);
+    setSaveMode(mode);pickPlace(savePlace);
     setSaveName(mode==="copy"?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
   }
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
@@ -1581,16 +1567,20 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     active&&!locked&&!d.chooser&&!e.pendingSave&&!state?.composition&&saveName===undefined
       ? ()=>showNameDialog(e.versionBase&&e.source?"copy":"first") : undefined);
   const stored = d.current || d.links.find(l=>l.id===e.source);
+  const latest=useNewEdition(d,e,active);
+  const newer=latest && !e.saving && !e.pendingSave && !e.review;
   useEffect(()=>{
     if (e.unchanged && d.links.some(l=>l.id===e.source && l.latest && l.latest.id!==e.source))
       e.clearSavedMatch();
   },[e,e.unchanged,e.source,d.links]);
   const destination = d.current ? d.destination : "업무공간";
   const confirmed=d.current?.final ? d.current : d.docs.find(f=>f.id===d.current?.confirmed);
-  const versionLabel = !e.name ? "" : e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
+  const versionLabel = !e.name ? "" : e.needsSave ? "복원한 임시본 · 정식 저장 전" :
+    newer ? (stored?"현재 v"+stored.version:"기존 판본")+(e.unsaved?" 편집 중":"") :
+    e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
     : stored ? destination+" · v"+stored.version+" 저장됨"+(d.current?.final?" · 확정본":"") : "";
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
-  const warning=e.invalid||e.saveError;
+  const warning=e.saving?"":e.invalid||e.saveError;
   return (
     <>
       <aside
@@ -1624,19 +1614,23 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           )}
           {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
-          <EditorStatus alert={!!(warning||e.draftIssue)} urgent={!!(e.operation||e.pendingSave)}>
-            {warning ? <>{warning} {e.invalid&&e.trace && <small>작업번호 {e.trace}</small>}</> : <>
+          <EditorStatus alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.needsSave||e.operation||e.pendingSave)}>
+            {newer&&<strong className="new-edition">새 저장본 v{latest.version} · </strong>}
+            {e.saving?e.saving:warning ? <>{warning} {e.invalid&&e.trace && <small>작업번호 {e.trace}</small>}</> : <>
               {selected&&e.selection?.hint&&<small>{e.selection.hint} </small>}
               {versionLabel && <span className="stored-version" data-short={e.unchanged?"변경 없음":e.unsaved?"미저장":"v"+stored?.version}>
-                {versionLabel}{(e.draftLabel||notice)?" · ":""}</span>}
+                {versionLabel}{(e.draftLabel||(!newer && notice))?" · ":""}</span>}
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}
-              {!e.draftIssue && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
+              {!e.draftIssue && (!newer || e.working) && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
           </EditorStatus>
           {d.retryOpen && <button className="secondary" disabled={busy||d.blocked}
             onClick={()=>void d.retryOpen?.()}>다시 연결</button>}
-          {e.draftIssue&&e.source&&!e.invalid&&!e.working&&!e.pendingSave&&
-            <button className="secondary" onClick={()=>d.setConflict(e.session.sessionId)}>변경 비교</button>}
+          {e.source&&(newer||e.draftIssue||e.privateRecovery)&&!e.working&&!e.pendingSave&&<>
+            <button className="secondary" disabled={locked} onClick={()=>d.setConflict(e.session.sessionId)}>변경 비교</button>
+            {newer&&!e.unsaved&&<button className="secondary" disabled={locked} onClick={()=>void d.openNewest(latest)}>최신본 열기</button>}
+            {e.privateRecovery&&<button className="secondary" disabled={locked} onClick={()=>void d.openRecovery(e.privateRecovery!)}>개인 복구본 열기</button>}
+          </>}
           {e.operation && !e.working && (
             <button className="secondary" onClick={() => void d.work(() => e.recover())}>
               적용 결과 확인
@@ -1776,7 +1770,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           {stored && saveMode==="rename" && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
           {separate && <small>기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
           {saveMode!=="first" && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}
-          {e.invalid && <p role="alert">{e.invalid}</p>}
+          {e.saving?<p role="status">{e.saving}</p>:e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
             <button className="secondary" type="button" disabled={e.working} onClick={()=>setSaveName(undefined)}>취소</button>
             <button className="primary" type="submit" disabled={e.working || !saveName.trim() || (saveMode!=="first" && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
@@ -1784,6 +1778,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
         </form>
       </Modal>}
       {e.review && !(e.working && e.openingDirect) && <Review key={e.review.grant?.reviewId} d={d} e={e} />}
+      {active&&e.staleDraft&&!e.working&&<StaleRecovery d={d} e={e} stale={e.staleDraft}/>}
       {e.candidates && !e.review && <Modal title="바꿀 위치 선택" close={()=>{e.clearSelection();}}>
         <div className="panel-body">
           <p>{e.candidates.change.before} → {e.candidates.change.after} · 선택한 한 곳만 수정합니다.</p>
@@ -1813,7 +1808,7 @@ export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: b
   const panel=d.shared??d.candidate;
   return (
     <>
-      {d.chooser==="open"?<OpenDocument d={d}/>:d.chooser && <DocumentChooser d={d} />}
+      {d.chooser==="open"||d.chooser==="library"?<OpenDocument d={d}/>:d.chooser && <DocumentChooser d={d} />}
       {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d}/>}
       {panel && <TeamPanel key={panel.sessionId} editor={panel}
         sharing={d.shared?.target.owner && !d.shared.ended && <GuestLink key={d.shared.target.doc.id} client={d.teamClient} target={d.shared.target}/>}

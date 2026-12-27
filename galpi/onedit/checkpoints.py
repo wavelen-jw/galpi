@@ -1,4 +1,5 @@
 """Account working copies. Never index or grant a draft by virtue of a backup."""
+from datetime import datetime, timedelta, timezone
 import io
 import zipfile
 
@@ -48,6 +49,14 @@ def _lock(db):
         db.execute('BEGIN IMMEDIATE')
 
 
+def _private(row):
+    # Opening a binary HWP or an earlier edition also has a source but no base.
+    # Recognize legacy recoveries by the exact suffix generated for their slot.
+    slot=row["slot"]
+    return row["source"] and not row["base"] and (
+        slot.startswith("recovery") or row["name"].endswith(f" (개인 복구 {slot[-12:]}).hwpx"))
+
+
 def _identities(db, rows):
     # Resolve the same canonical editor ID used by a regular open. The slot
     # identifies an unsaved document only until its first formal save.
@@ -61,22 +70,27 @@ def _identities(db, rows):
             LEFT JOIN team_versions v ON v.source=e.source
             WHERE e.source IN (SELECT value FROM json_each(?))""",(dump(bases),))}
     for row in rows:
+        original=row.pop("original",None)
+        if original and _private(row):
+            row["originalName"]=original
         if row["version"]:
             row["documentId"]=known.get(row["base"]) or "T"+(row["base"] or row["slot"])[1:]
     return rows
 
 
-def workspace_drafts(db, owner, *, recent=False, source=None):
+def workspace_drafts(db, owner, *, recent=False, source=None, slot=None):
     """Return metadata only. Recovery still requires the original chat and exact head."""
     if not isinstance(owner, Member):
         return []
     # Keep the source-specific query indexable even for a long account history.
     predicate = "AND d.base=:source" if source else ""
+    if slot:
+        predicate += " AND d.slot=:slot"
     limit = "LIMIT 1" if recent or source else ""
     # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     rows=db.execute("""
         SELECT d.chat,d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
-               s.version AS edition,CASE WHEN d.base IS NOT NULL THEN coalesce(w.workspace,'')
+               s.version AS edition,s.name AS original,CASE WHEN d.base IS NOT NULL THEN coalesce(w.workspace,'')
                    ELSE p.place END workspace
         FROM galpi_desk d
         JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner
@@ -85,7 +99,7 @@ def workspace_drafts(db, owner, *, recent=False, source=None):
         LEFT JOIN galpi_desk_places p ON p.slot=d.slot AND p.owner=d.owner AND p.head=d.head
         WHERE d.owner=:owner AND d.head IS NOT NULL AND (d.source IS NULL OR s.id IS NOT NULL)
         """ + predicate + " ORDER BY d.touched DESC,d.rowid DESC " + limit,
-        dict(owner=owner,source=source))
+        dict(owner=owner,source=source,slot=slot))
     return _identities(db,[dict(row) for row in rows])
 
 
@@ -94,7 +108,7 @@ def list_work(db, owner, chat):
         return []
     # In addition to the last open or saved file, never hide another unsaved copy.
     rows = db.execute("""SELECT d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
-               s.version AS edition FROM galpi_desk d LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
+               s.version AS edition,s.name AS original FROM galpi_desk d LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
                JOIN active_chats c ON c.id=d.chat AND c.owner=d.owner WHERE d.owner=? AND d.chat=?
                AND (d.head IS NOT NULL OR s.id IS NOT NULL) ORDER BY d.touched DESC,d.rowid DESC""",
                       (owner, ident(chat)))
@@ -109,9 +123,9 @@ def _found(db, s, slot):
 
 
 def _base(db, s, doc):
-    if doc['source']:
-        record(db, s.owner, doc['source'])
+    source=record(db,s.owner,doc['source']) if doc['source'] else None
     _check(latest(db, s.owner, doc['name'], doc['base']) == doc['base'])
+    return source
 
 
 def _matches(row, doc):
@@ -133,13 +147,17 @@ def _available(db, owner, name):
     return name
 
 
-def _location(db, s, row):
+def _location(db, s, row, *, fallback_scope=None):
     from ..workspace import linked
     saved=db.execute("""SELECT place,scope FROM galpi_desk_places WHERE slot=? AND owner=? AND head=?""",
                      (row["slot"],s.owner,row["head"])).fetchone()
-    place,scope=saved if saved else (None,None)
+    place,scope=saved if saved else (None,fallback_scope)
     if row["base"]:
         place=linked(db,row["base"])
+    elif not saved and _private(row):
+        # Pre-upgrade recoveries had no location row. A retired field in an
+        # existing row must stay null until an explicit user selection.
+        place=linked(db,row["source"])
     current=db.execute("""SELECT t.workspace FROM active_chats c JOIN turns t ON t.id=c.head AND t.owner=c.owner
                           WHERE c.id=? AND c.owner=?""",(s.chat,s.owner)).fetchone()
     if current:
@@ -243,7 +261,7 @@ def plan(db, s, data, doc, out):
     choice = exact(data["resume"], "slot version")
     row = _found(db, s, choice['slot'])
     _check(row and row['head']==ident(choice['version']))
-    _base(db, s, row)
+    source=_base(db, s, row)
     for key in ('slot','head','source','base','name','turn'):
         doc[key]=row[key]
     identity=_identities(db,[dict(base=row["base"],slot=row["slot"],version=row["head"])])[0]
@@ -259,6 +277,8 @@ def plan(db, s, data, doc, out):
     out.update(file=doc["file"], expiresAt=doc["expiresAt"], name=doc["name"],
                recovered=dict(slot=doc['slot'],version=doc['head'],source=doc['source'],turn=doc['turn'],
                               touched=row["touched"],location=doc["location"]))
+    if source is not None and _private(row):
+        out["recovered"].update(originalName=source["name"],edition=source["version"])
     s.draft=doc
     s.review=s.permit=s.incoming=None
     return out
@@ -430,6 +450,22 @@ def saved(db, s, doc, sid, name):
     _check(changed.rowcount==1)
 
 
+def _recovery_name(db, owner, original, touched):
+    stamp=datetime.fromtimestamp(touched/1000,timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H시%M분%S초")
+    stem=original["name"].rsplit(".",1)[0]
+    # A detached slot must never open as a new edition of an existing file.
+    index=1
+    while True:
+        number=f" {index}" if index>1 else ""
+        suffix=f" (개인 복구 v{original['version']} · {stamp}){number}.hwpx"
+        name=stem[:200-len(suffix)]+suffix
+        if not db.execute("""SELECT 1 FROM sources WHERE owner=? AND name=?
+                          UNION ALL SELECT 1 FROM galpi_desk WHERE owner=? AND name=? AND head IS NOT NULL LIMIT 1""",
+                          (owner,name,owner,name)).fetchone():
+            return name
+        index+=1
+
+
 def recover_rejected(bridge, owner, meta, raw):
     """Preserve a rejected export outside the shared series and its writer locks."""
     if not isinstance(owner, Member) or not _hwpx(raw):
@@ -445,15 +481,26 @@ def recover_rejected(bridge, owner, meta, raw):
         doc = s.active
         if not doc or not doc.get("base") or s.receipt or doc.get("template"):
             return False
-        record(db, owner, doc["base"])
+        _check(doc["source"]==doc["base"]==s.current["hostVersion"])
+        original=record(db, owner, doc["base"])
         if not path.exists() or digest(path.read_bytes()) != value:
             with staged(path, raw) as publish:
                 publish()
-        if not db.execute("""SELECT 1 FROM galpi_desk WHERE owner=? AND chat=?
-                AND sha=? AND source=? AND base IS NULL AND head IS NOT NULL""", (owner, s.chat, value, doc["base"])).fetchone():
-            slot = uid("draft")
-            name = doc["name"].rsplit(".", 1)[0][:155] + " (개인 복구 " + slot[-12:] + ").hwpx"
+        matches=db.execute("""SELECT slot,name,source,base FROM galpi_desk WHERE owner=? AND chat=?
+                AND sha=? AND source=? AND base IS NULL AND head IS NOT NULL ORDER BY touched DESC,rowid DESC""",
+                (owner,s.chat,value,doc["base"]))
+        slot=next((r["slot"] for r in matches if _private(r)),None)
+        if not slot:
+            slot,head,touched=uid("recovery"),uid("checkpoint"),ms()
+            name=_recovery_name(db,owner,original,touched)
+            # The file's location and an existing chat's scope are authoritative.
+            # Only an unsent chat may need the host's current search setting.
+            location=_location(db,s,{"slot":None,"head":None,**doc},
+                               fallback_scope=meta.get("context",{}).get("scope"))
             db.execute("""INSERT INTO galpi_desk(slot,owner,chat,source,name,touched,head,sha,content)
                           VALUES(?,?,?,?,?,?,?,?,?)""",
-                       (slot, owner, s.chat, doc["base"], name, ms(), uid("checkpoint"), value, len(raw)))
-    return True
+                       (slot,owner,s.chat,doc["base"],name,touched,head,value,len(raw)))
+            _remember(db,s,slot,head,location)
+        # Resolve the exact committed copy, never the account's most recent draft.
+        recovery,=workspace_drafts(db,owner,slot=slot)
+        return recovery

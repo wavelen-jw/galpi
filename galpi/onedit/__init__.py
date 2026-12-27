@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import ingest
 from galpi.backend.store import digest
@@ -256,6 +257,10 @@ class Bridge(Policy):
         named=isinstance(d,dict) and d.get('namedReceipt') is True
         if named:
             fields += ' namedReceipt'
+        if isinstance(d,dict) and 'context' in d:
+            fields += ' context'
+            # A hint for a private recovery only. It cannot move or share a save.
+            exact(d['context'],'place scope')
         if isinstance(d,dict) and 'fileName' in d:
             fields += ' fileName'
             if 'destination' in d:
@@ -482,7 +487,8 @@ def install(app):
                         except (HTTPException, OSError, sqlite3.Error, ValueError):
                             recovered = False
                         if recovered:
-                            raise HTTPException(409,"editor_private_recovery") from error
+                            return JSONResponse({"detail":"editor_private_recovery","recovery":recovered},
+                                                status_code=409,headers={"Cache-Control":"private, no-store"})
                     raise
                 from ..ops_log import emit
                 emit("editor.saved", data={"version":result.get("version"), "bytes":len(raw)})

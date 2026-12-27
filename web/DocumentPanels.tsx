@@ -11,6 +11,7 @@ import { archivedReport, publicReport, REPORT_STYLE, onePageReview, reportFit, r
 import { Icon, Modal } from "./ui";
 import { SkillDraft } from "./WritingSkills";
 import { FormReview } from "./FormReview";
+import { RecoveryDetails } from "./DraftRecovery";
 import { PressEditor } from "./PressEditor";
 import { cellsFor, layouts, pressDraft, pressLayoutRequested } from "./pressRelease";
 
@@ -162,6 +163,7 @@ function locationPath(spaces:Space[],name:string) {
 export function Review({ d, e }: { d: Control; e: Editor }) {
   const r = e.review!;
   const recovery=r.kind==="open" ? r.plan.recovered : undefined;
+  const staged=!!recovery && d.standby===e;
   const [chosen,select]=useState<{place?:string;scope?:string}>({});
   const place=recovery?.location.place??chosen.place, scope=recovery?.location.scope??chosen.scope;
   const location=place!==undefined&&scope!==undefined ? {place,scope} : undefined;
@@ -181,6 +183,13 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
       approve={d.approve} run={d.work} source={d.source}/>;
   const edit = r.kind === "edit";
   const cancel = () => {
+    if(recovery){
+      if(!e.working){
+        if(staged)d.decideRecovery(e);
+        else void d.cancelRestore();
+      }
+      return;
+    }
     if (!e.working) void d.work(async () => {
       await e.cancel();
       if (r.kind==="edit" && r.turn) d.dismissEdit(r.turn);
@@ -291,9 +300,10 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
         )}
         {r.kind === "open" && (
           <>
-            <b className="open-name">{r.plan.file.fileName}</b>
+            <b className="open-name">{recovery?.originalName??r.plan.file.fileName}</b>
             <p>
-              {r.plan.recovered ? "임시본" : "v"+d.docs.find((f) => f.id === r.plan.file.destination.hostVersion)?.version} ·{" "}
+              {recovery?.originalName ? "개인 복구본"+(recovery.edition?" · v"+recovery.edition+" 기준":"") :
+                recovery ? "임시본" : "v"+d.docs.find((f) => f.id === r.plan.file.destination.hostVersion)?.version} ·{" "}
               {r.plan.file.format.toUpperCase()} · {r.plan.file.byteLength.toLocaleString()}바이트
             </p>
             {recovery ? <>
@@ -302,8 +312,10 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
                 {field("place","저장 위치","미분류")}
                 {field("scope","AI 검색 범위","기본")}
               </div>
-              {!location && <p className="doc-warning">이전 설정을 확인할 수 없는 항목만 다시 선택하세요.</p>}
-              <p>임시본을 열어도 정식 저장본은 바뀌지 않습니다. 실행 취소 기록은 복원되지 않습니다.</p>
+              {!location && <p className="doc-warning">저장된 설정이 없거나 해당 업무공간에 접근할 수 없습니다. 빈 항목만 다시 선택하세요.</p>}
+              {recovery.originalName&&<RecoveryDetails slot={recovery.slot}/>}
+              <p>{recovery.originalName?"복원 후 저장하면 원본과 별도인 새 파일이 생깁니다.":"임시본을 열어도 정식 저장본은 바뀌지 않습니다."} 실행 취소 기록은 복원되지 않습니다.</p>
+              {staged&&<p>승인하면 보관한 개인 복구본으로 전환합니다. 취소하면 현재 작업본으로 돌아갑니다.</p>}
             </> :
               r.plan.template ? <p>등록한 HWPX의 내용을 그대로 복사합니다. 이전 문구가 남아 있는지 확인하세요.
               {r.turn && " 대화의 작성안은 왼쪽에 유지됩니다."} 처음 저장하면 원본과 분리됩니다.</p> : <p>
@@ -346,7 +358,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
         <button className="secondary" disabled={e.working} onClick={cancel}>
           취소
         </button>
-        <button className="primary" disabled={e.working || blocked} onClick={() => void d.approve(location)}>
+        <button className="primary" disabled={e.working || blocked} onClick={() => staged?d.decideRecovery(e,location):void d.approve(location)}>
           {edit ? "문서에 반영" : r.kind === "open" ? (r.plan.recovered?"승인하고 복원":"승인하고 열기") : "승인하고 새 문서 열기"}
         </button>
       </div>

@@ -2,6 +2,7 @@ import {WorkspaceNote,type NoteTask} from "./WorkspaceNote";
 import "./workHub.css";
 import type {RecentDocument} from "./sidebar";
 import { FileIcon } from "./FileIcon";
+import { RecoveryDetails } from "./DraftRecovery";
 import { attachmentNotice } from "./attachmentNotice";
 export { attachmentNotice };
 import { memo, useLayoutEffect, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
@@ -656,9 +657,13 @@ export function FileLibrary(p: Props) {
       </>}
       {recovery && folderDrafts.length>0 && <details className="workspace-drafts">
         <summary>임시본 이어서 편집 · {folderDrafts.length}개</summary>
-        {folderDrafts.map(d=><button className="doc-line" key={d.slot} disabled={blocked} onClick={()=>p.resumeDraft?.(d)}>
-          <Icon name="editor"/><span>{d.name}<small>{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {new Date(d.touched).toLocaleString("ko-KR")}</small></span>
-        </button>)}
+        <p>임시본은 정식 저장 전까지 연결된 대화와 원본에 속합니다. 대화나 원본을 영구 삭제하면 함께 삭제됩니다.</p>
+        {folderDrafts.map(d=><div key={d.slot}>
+          <button className="doc-line" disabled={blocked} onClick={()=>p.resumeDraft?.(d)}>
+            <Icon name="editor"/><span>{d.originalName??d.name}<small>{d.originalName?"개인 복구 · ":""}{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {new Date(d.touched).toLocaleString("ko-KR")}</small></span>
+          </button>
+          {d.originalName&&<RecoveryDetails slot={d.slot}/>}
+        </div>)}
       </details>}
       {home&&!empty&&<h4 className="hub-files-title">관련 파일</h4>}
       <div className={"file-toolbar"+(empty&&scope!==null?(home?" hub-empty compact-empty":" hub-empty"):"")}>
