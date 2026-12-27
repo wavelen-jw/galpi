@@ -183,3 +183,37 @@
 @media(max-width:350px){
   .collection-row .collection-state {max-width:130px}
 }
+
+.panel.collection.is-jobs {width:min(744px,95vw)}
+.collection-starts {display:flex;flex-wrap:wrap;gap:12px}
+.collection-starts>button {flex:1 1 225px;display:flex;align-items:center;justify-content:flex-start;gap:12px;text-align:left;padding:16px;color:var(--strong);border-radius:12px;border:1px solid var(--line);font-weight:650}
+.collection-starts>button:hover {border-color:var(--brand);background:var(--tint)}
+.collection-starts svg {flex:none;color:var(--brand)}
+.collection-starts small {display:block;font-size:13px;font-weight:400;line-height:1.55;color:var(--sub);margin-top:4px}
+.collection-jobs .collection-empty {margin-top:16px;padding:20px;gap:6px;word-break:keep-all}
+.collection-jobs .collection-empty b {font-size:15px}
+.collection-jobs .collection-empty p {font-size:13px;line-height:1.6}
+.collection-jobs h3 {margin:24px 0 10px}
+.collection-jobs .collection-account {margin:14px 0 0}
+.collection-task {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 20px;padding:16px 0;border-top:1px solid var(--line)}
+.collection-task>div {min-width:0;flex:1 1 250px}
+.collection-task .collection-job {padding:2px 0;border:0;overflow-wrap:anywhere;justify-content:flex-start}
+.collection-task .collection-job:hover {color:var(--strong);background:none}
+.collection-task .collection-job small {font-size:13px;margin-top:5px}
+.collection-task .collection-job span {flex:initial}
+.collection-task>button {font-size:14px;min-width:165px}
+.collection-task .collection-attention {color:var(--strong);margin-top:5px;border-radius:6px;padding:5px 8px;background:var(--tint);font-size:13px;font-weight:600}
+.collection-task .collection-attention:hover {text-decoration:underline}
+.collection-filter .collection-attention:not([aria-pressed=true]) {color:var(--strong);background:var(--tint)}
+.collection-held {display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px 14px;background:var(--bad-bg);margin-top:14px;font-size:14px;border-radius:10px}
+.collection-held b {color:var(--bad)}
+.collection-held span {flex:1 1 150px;overflow-wrap:anywhere}
+.collection-held .secondary {font-size:13px;min-height:32px;padding:4px 10px}
+.collection-reader .report-comparison {margin:0;padding:9px 20px;max-height:32dvh;overflow:auto;background:var(--well);border-bottom:1px solid var(--line)}
+.collection-reader .report-comparison summary {cursor:pointer}
+.collection-reader .collection-old-report {color:var(--bad);background:var(--bad-bg)}
+@media(max-width:540px){
+  .collection-task>button {width:100%}
+  .collection-held span {flex-basis:100%}
+  .collection-starts>button {padding:12px}
+}

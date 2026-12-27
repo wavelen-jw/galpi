@@ -15,7 +15,7 @@ from playwright.sync_api import expect
 
 from galpi.onedit import weekly
 from galpi_collection_browser import _document, _editor, _rendered
-from galpi_collection_mail_browser import MANAGER, TITLE, _page, _worker
+from galpi_collection_mail_browser import MANAGER, TITLE, _page, _ready_results, _start_from_mail, _worker
 from galpi_panel_browser import btn
 from galpi_works_browser import A, B, C, AGENCIES, REQUEST, _member
 
@@ -292,11 +292,8 @@ def verify_collection_review(browser, host, code, site, out):
     btn(dialog, "새 취합").click()
     btn(dialog, "요청 메일 선택").click()
     page.locator(".collection-sent").filter(has_text=TITLE).click()
-    btn(dialog, "취합 시작").click()
-    expect(total).to_have_text("0/47", timeout=60000)
+    _start_from_mail(page, dialog, "30/47")
     urls = roster()
-    print("Created 47 independent links, checking replies…", flush=True)
-    scan()
     ready()
     for name in ["미제출 16", "작성 중 0", "보완 필요 1", "반영 완료 30"]:
         expect(btn(filters, name)).to_be_visible()
@@ -307,6 +304,9 @@ def verify_collection_review(browser, host, code, site, out):
     report(
         "30/47 applied from reverse-order mail. Blank required held, optional blank, 0 and 해당 없음 accepted. Verified all 30 rendered pages, tables and breaks."
     )
+    btn(filters, "미반영·보완 17곳").click()
+    expect(rows).to_have_count(17)
+    expect(row(B)).to_have_count(1)
     btn(filters, "보완 필요 1").click()
     expect(rows).to_have_count(1)
     btn(row(B), "보완 확인").click()
@@ -363,8 +363,13 @@ def verify_collection_review(browser, host, code, site, out):
     ready()
     kept = save(btn(aggregate, "전체취합본 다운로드"), "05-kept-30")
     assert kept.read_bytes() == first.read_bytes()
+    btn(filters, "미반영·보완 18곳").click()
+    expect(rows).to_have_count(18)
+    expect(row(A)).to_have_count(1)
+    expect(row(B)).to_have_count(1)
     shot("05-kept-30")
-    btn(row(A), "보완 확인").click()
+    btn(filters, "전체 47").click()
+    btn(board, "보완 위치 보기").click()
     issues(review)
     for trigger, label, amount in (
         ("보완본 열기", "06-incomplete", ""),
@@ -498,6 +503,7 @@ def verify_collection_review(browser, host, code, site, out):
     btn(page, "자료 취합").click()
     dialog.locator(".collection-job").filter(has_text=TITLE).click()
     ready()
+    _ready_results(board, f"{len(applied)}/47")
     assert roster() == urls
     assert downloads[final.name] == hashlib.sha256(final.read_bytes()).hexdigest()
     report(

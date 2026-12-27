@@ -2,16 +2,15 @@ import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
-import type {Doc} from "./chatTypes";
-import {useLibraryPages} from "./libraryPages";
-import {workspaceTitle,type Space} from "./workspace";
+import {Back,Create} from "./CollectionCreate";
+import type {Space} from "./workspace";
 import {DiffSummary,type Difference} from "./Versions";
-import {MailBox,MailDraft,MailPicker,Recipients,agency,applied,attachmentName,channels,edition,failure as message,mappings,staleSelection,submitted,
-  type Candidate,type MailInfo,type Preview,type Sent} from "./CollectionMail";
-import {MailStart,WorksAccount,useMailbox,type Mailbox,type Provider} from "./WorksMail";
+import {MailBox,MailDraft,applied,channels,edition,failure as message,submitted,
+  type Candidate,type MailInfo,type Preview} from "./CollectionMail";
+import {WorksAccount,useMailbox,type Mailbox,type Provider} from "./WorksMail";
 import {Issues,type Issue} from "./CollectionIssues";
 import {Aggregate,Review,type Compilation} from "./CollectionReview";
-import {CollectionReport,type Report} from "./CollectionReport";
+import {CollectionReport,isCurrentReport,reportPreview,ReportComparison,type Report} from "./CollectionReport";
 import "./collections.css";
 
 type Summary={id:string;title:string;deadline:string;total:number;applied:number};
@@ -21,7 +20,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-type Props={client:TeamClient;close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={client:TeamClient;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -30,183 +29,98 @@ const when=(s:Submission)=>hhmm.format(s.time*1000);
 const url=(t:Target)=>t.doc&&t.token?location.origin+"/#join="+t.doc+"."+t.token:"";
 const pending=(t:Target)=>t.review?t.history.find(s=>s.id===t.review):undefined;
 
+type Job=Summary & {reportStatus:Report["status"]|null;reportCount:number;attention:number};
+type Start="hwpx"|Provider;
+type Entry="board"|"report"|"attention"|"created"|"settings";
+const reportHint={waiting:"첫 제출 대기",pending:"보고서 갱신 중",failed:"보고서 갱신 실패",review:"보고서 검토 필요",ready:"한 쪽 보고서 열기"};
+
 export function Collections(props:Props){
-  const [jobs,list]=useState<Summary[]>();
+  const [jobs,list]=useState<Job[]>();
   const mailbox=useMailbox(props.client);
-  const [board,open]=useState<Board>();
-  const [creating,create]=useState(false);
+  const [screen,open]=useState<{board:Board;entry:Entry}>();
+  const [creating,create]=useState<Start>();
   const [error,fail]=useState("");
   const [loading,lock]=useState(false);
   const [retry,reload]=useState(0);
-  const home=()=>{list(undefined);open(undefined);create(false);fail("");};
+  const home=()=>{list(undefined);open(undefined);create(undefined);fail("");};
   useEffect(()=>{
-    if(creating||board)return;
-    let active=true;
-    request(props.client,"/collections").then(items=>{if(active)list(items);})
-      .catch(e=>{if(active)fail(message(e));});
-    return ()=>{active=false;};
-  },[props.client,creating,board,retry]);
+    if(creating||screen)return;
+    let active=true,fetching=false;
+    async function refresh(){
+      if(fetching||document.hidden)return;
+      fetching=true;
+      try{
+        const items=await request(props.client,"/collections");
+        if(active){list(items);fail("");}
+      }catch(e){if(active)fail(message(e));}
+      finally{fetching=false;}
+    }
+    void refresh();
+    const timer=window.setInterval(refresh,5000);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+  },[props.client,creating,screen,retry]);
 
-  async function visit(id:string){
+  async function visit(id:string,entry:Entry){
     lock(true);fail("");
-    try{open(await request(props.client,"/collections/"+id));}
+    try{open({board:await request(props.client,"/collections/"+id),entry});}
     catch(e){fail(message(e));}
     finally{lock(false);}
   }
-  return <Modal title="자료 취합" variant={"collection"+(board?" is-board":"")} close={()=>{if(!loading)props.close();}}>
-    {board?<Dashboard {...props} mailbox={mailbox} initial={board} home={home}/>:
-      creating?<Create {...props} mailbox={mailbox} busy={loading} lock={lock} home={home} done={result=>{props.refresh();open(result);}}/>:
+  const works=mailbox.works?.connected&&!mailbox.works.reauth;
+  const fromMail=works||mailbox.imap;
+  return <Modal title="자료 취합" variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
+    {screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
+      creating?<Create {...props} initialProvider={creating==="hwpx"?undefined:creating} mailbox={mailbox}
+        busy={loading} lock={lock} home={home} done={(board,ai)=>{props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       <div className="panel-body collection-jobs">
-        <div className="collection-tools">
-          <h3>내 취합 업무</h3>
-          <button className="primary" disabled={loading} onClick={()=>{fail("");create(true);}}><Icon name="plus" size={16}/>새 취합</button>
+        <div className="collection-starts">
+          <button type="button" aria-label="새 취합" aria-description="기기나 업무공간의 HWPX 서식으로 시작" disabled={loading} onClick={()=>create("hwpx")}>
+            <Icon name="file" size={22}/><span>새 취합 · HWPX로 시작<small>기기나 업무공간에서 서식 선택</small></span>
+          </button>
+          {fromMail&&<button type="button" disabled={loading||!!works&&mailbox.busy} aria-label="보낸 메일로 시작"
+            onClick={()=>create(works?"works":"imap")}>
+            <Icon name="mail" size={22}/><span>보낸 메일로 시작<small>서식과 대상을 불러오고 회신 확인</small></span>
+          </button>}
         </div>
-        <WorksAccount mailbox={mailbox} busy={loading}/>
-        {error?<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>:
-          !jobs?<p role="status">취합 목록을 불러오는 중…</p>:
-          !jobs.length?<div className="collection-empty"><Icon name="report" size={32}/>
-            <b>한글 서식 한 개로 시작하세요</b><p>기관별 작성 링크를 만들고 제출 현황과 이전 제출본을 한곳에서 확인합니다.</p>
-          </div>:null}
-        {jobs?.map(job=><button className="collection-job" disabled={loading} key={job.id} onClick={()=>void visit(job.id)}>
-          <span><strong>{job.title}</strong><small>제출 기한 {job.deadline}</small></span>
-          <b>{job.applied}/{job.total} 반영</b><Icon name="right" size={17}/>
-        </button>)}
+        {(!jobs?.length||!fromMail)&&<WorksAccount mailbox={mailbox} busy={loading}/>}
+        {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>}
+        {!jobs&&!error?<p role="status">취합 목록을 불러오는 중…</p>:jobs?.length===0?
+          <div className="collection-empty">
+            <b>기관별 링크를 복사해 각 기관에 직접 전달하세요.</b>
+            <p>공동편집 제출과 메일 회신을 한곳에 모읍니다. 반영한 자료로 한 쪽 보고서와 전체취합본을 만듭니다.</p>
+          </div>:jobs&&<h3>내 취합 업무</h3>}
+        {jobs?.map(job=><div className="collection-task" role="group" aria-label={job.title} key={job.id}>
+          <div>
+            <button className="collection-job" disabled={loading} onClick={()=>void visit(job.id,"board")}>
+              <span><strong>{job.title}</strong><small>제출 기한 {job.deadline} · {job.applied}/{job.total}곳 반영</small></span>
+              <Icon name="right" size={17}/>
+            </button>
+            {job.attention>0&&<button className="collection-attention" disabled={loading}
+              onClick={()=>void visit(job.id,"attention")}>미반영·보완 {job.attention}곳</button>}
+          </div>
+          {job.reportStatus==="ready"&&job.applied>0&&job.reportCount===job.applied?
+            <button className="primary" disabled={loading} onClick={()=>void visit(job.id,"report")}><Icon name="report" size={16}/>한 쪽 보고서 열기</button>:
+            <button className="secondary" disabled={loading} onClick={()=>void visit(job.id,"board")}>
+              {job.reportStatus==="ready"?"보고서 갱신 중":job.reportStatus?reportHint[job.reportStatus]:"현황 보기"}<Icon name="right" size={16}/>
+            </button>}
+        </div>)}
+        {!!jobs?.length&&fromMail&&<WorksAccount mailbox={mailbox} busy={loading}/>}
       </div>}
   </Modal>;
 }
 
-function LibraryPicker({read,spaces,choose,close}:Pick<Props,"read"|"spaces"|"close"> & {choose:(f:Doc)=>void}){
-  const [query,search]=useState("");
-  const page=useLibraryPages(read,true,undefined,query.trim(),false,0,false,"latest","hancom");
-  const files=page.docs.filter(f=>/\.hwpx$/i.test(f.name));
-  return <Modal title="업무공간에서 원본 선택" variant="collection collection-picker" close={close}>
-    <div className="panel-body">
-      <input type="search" data-initial-focus aria-label="HWPX 검색" placeholder="파일명으로 검색" value={query}
-        onChange={e=>search(e.target.value)}/>
-      {files.map(f=><button key={f.id} className="collection-job" onClick={()=>choose(f)}>
-        <Icon name="file"/><span><b>{f.name}</b><small>{workspaceTitle(spaces,f.workspace)} · v{f.version}</small></span>
-      </button>)}
-      {page.failed?<button className="secondary" onClick={page.reload}>다시 불러오기</button>:
-        page.loading?<p role="status">문서를 찾고 있습니다.</p>:
-        page.more?<button className="secondary" ref={page.marker} onClick={page.next}>다음 문서 보기</button>:
-        !files.length?<p>선택할 수 있는 HWPX가 없습니다.</p>:null}
-    </div>
-  </Modal>;
-}
-
-function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
-  return <button className="collection-back" type="button" disabled={disabled} onClick={home}><Icon name="right" size={16}/>취합 목록</button>;
-}
-
-function Create({client,spaces,read,home,done,busy,lock,mailbox}:Props & {mailbox:Mailbox;
-  home:()=>void;done:(result:Board)=>void;busy:boolean;lock:(pending:boolean)=>void;
-}){
-  const picker=useRef<HTMLInputElement>(null);
-  const [selecting,select]=useState(false);
-  const [source,pick]=useState<File|Doc>();
-  const [mailPicker,browse]=useState<Provider>();
-  const [mail,setMail]=useState<Sent>();
-  const [attachment,attach]=useState("");
-  const [title,rename]=useState("");
-  const [deadline,due]=useState("");
-  const [text,write]=useState("");
-  const [error,fail]=useState("");
-  const requestId=useRef("");
-  const recipients=mappings(mail?.recipients??[]);
-  const lines=[...recipients.map(r=>r.name),...text.split(/\r?\n/).map(agency).filter(Boolean)];
-  const names=[...new Set(lines)];
-  const stale=staleSelection(mailbox,mail);
-  const ready=!stale&&(source||attachment)&&title.trim()&&deadline&&names.length>0;
-  function loadMail(item:Sent){
-    requestId.current="";browse(undefined);fail("");setMail(item);
-    if(item.title||mail?.title===title)rename(item.title);
-    if(item.deadline||mail?.deadline===deadline)due(item.deadline);
-    const available=item.files.filter(f=>!f.expired);
-    if(available.length===1){attach(available[0].id);pick(undefined);}
-    else attach("");
-  }
-  const suggest=(name:string)=>name.replace(/\.hwpx$/i,"");
-  function choose(file:File|Doc){
-    select(false);fail("");requestId.current="";
-    if(!/\.hwpx$/i.test(file.name)||(file instanceof File&&!file.size)){
-      fail("내용이 있는 HWPX 파일을 선택하세요.");pick(undefined);return;
-    }
-    if(!title.trim()||source&&title===suggest(source.name))rename(suggest(file.name));
-    attach("");pick(file);
-  }
-  async function submit(){
-    if(!ready||busy)return;
-    if(Array.from(title.trim()).length>200){fail("취합명을 200자 이내로 입력해 주세요.");return;}
-    lock(true);fail("");
-    const form=new FormData();
-    form.set("requestId",requestId.current ||= crypto.randomUUID());
-    form.set("title",title.trim());
-    form.set("deadline",deadline);
-    form.set("names",JSON.stringify(names));
-    if(mail)form.set("mail",JSON.stringify({id:mail.id,recipients}));
-    if(attachment)form.set("attachment",attachment);
-    else if(source instanceof File)form.set("file",source);
-    else if(source)form.set("source",source.id);
-    try{done(await request(client,"/collections","POST",form));}
-    catch(e){
-      const file=mail?.files.find(f=>f.id===attachment);
-      fail(file?.expires?message(e)+" 기한부 첨부의 만료 여부를 확인하거나 원본 HWPX를 직접 선택하세요.":message(e));
-    }
-    finally{lock(false);}
-  }
-  return <div className="panel-body">
-    <div className="collection-tools">
-      <Back home={home} disabled={busy}/>
-      <MailStart mailbox={mailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
-    </div>
-    <form className="collection-create" onSubmit={e=>{e.preventDefault();void submit();}} onChange={()=>{requestId.current="";}}>
-      <fieldset disabled={busy}>
-        {mail&&<div className="collection-request">
-          <strong>{mail.title}</strong>
-          <button className="collection-more" type="button" onClick={()=>{setMail(undefined);attach("");requestId.current="";}}>선택 해제</button>
-          {stale?<small role="alert">{stale}</small>:mail.files.length?<select aria-label="메일 첨부 서식" value={attachment} onChange={e=>{
-            attach(e.target.value);if(e.target.value)pick(undefined);
-          }}>
-            <option value="">메일 첨부 서식 선택</option>
-            {mail.files.map(f=><option key={f.id} disabled={f.expired} value={f.id}>{attachmentName(f)}</option>)}
-          </select>:<small>첨부된 HWPX가 없습니다. 원본을 직접 선택하세요.</small>}
-          {mail.files.some(f=>f.expired)&&<small>만료된 기한부 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
-        </div>}
-        <strong>원본 HWPX</strong>
-        <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
-          const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
-        }}/>
-        <div className="collection-source">
-          {attachment&&<b><Icon name="file"/>{mail?.files.find(f=>f.id===attachment)?.name} · 메일 첨부</b>}
-          {source&&<b><Icon name="file"/>{source.name}{!(source instanceof File)&&" · v"+source.version}</b>}
-          <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
-          <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
-        </div>
-        <div className="collection-fields">
-          <label>취합명<input required aria-label="취합명" value={title} onChange={e=>rename(e.target.value)} placeholder="파일명으로 제안합니다"/></label>
-          <label>제출 기한<input type="date" required aria-label="제출 기한" value={deadline} onChange={e=>due(e.target.value)}/></label>
-        </div>
-        {mail&&<Recipients items={mail.recipients} change={recipients=>setMail({...mail,recipients})}/>}
-        <label>{mail?"추가 기관":"대상 기관"} <span aria-live="polite">{names.length}곳{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>
-          <textarea required={!recipients.length} aria-label="대상 기관" value={text} onChange={e=>write(e.target.value)} rows={mail?2:5} placeholder="기관명을 한 줄에 하나씩 붙여 넣으세요."/>
-        </label>
-        <small>빈 줄과 중복된 기관명은 제외합니다. 원본은 보존하고 기관마다 작성본과 전용 링크를 만듭니다.</small>
-        {error&&<div role="alert">{error}</div>}
-        <button className="primary" disabled={!ready}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":"취합 시작"}</button>
-      </fieldset>
-    </form>
-    {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox} choose={loadMail} close={()=>browse(undefined)}/>}
-    {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
-  </div>;
-}
-
-function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Props & {initial:Board;home:()=>void;mailbox:Mailbox}){
+function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
-  const [filter,select]=useState<"all"|Target["status"]>("all");
+  const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":"all");
+  const [checkOnStart,check]=useState(entry==="created"&&!!initial.mail);
+  const [settings,configure]=useState(entry==="settings");
+  const first=useRef(true);
   const [detail,show]=useState("");
   const [preview,open]=useState<Preview>();
   const [repair,prepare]=useState<{target:Target;submission:Submission}>();
   const [error,fail]=useState("");
+  const [outdated,changedReport]=useState(false);
   const [stale,warn]=useState(false);
   const [busy,lock]=useState(false);
   const [notice,say]=useState("");
@@ -228,7 +142,7 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
       loading=true;
       try{
         const result=await request(client,path);
-        if(active){update(result);warn(false);}
+        if(active){update(result);warn(false);if(isCurrentReport(result))changedReport(false);}
       }catch{if(active)warn(true);}
       finally{loading=false;}
     }
@@ -237,13 +151,23 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
   },[client,path,busy]);
 
-  function clear(){fail("");say("");}
+  useEffect(()=>{
+    // Read the full board again on entry. A list count cannot identify an edition.
+    if(!first.current)return;
+    first.current=false;
+    if(entry==="report"){
+      if(initial.report?.current&&isCurrentReport(initial))view(reportPreview(initial,initial.report.current));
+      else changedReport(true);
+    }
+  },[entry,initial]);
+
+  function clear(){fail("");say("");changedReport(false);}
   async function copy(target?:Target){
     clear();
     const text=target?url(target):board.targets.filter(url).map(t=>t.name+"\t"+url(t)).join("\n");
     try{
       await navigator.clipboard.writeText(text);
-      say(target?target.name+" 링크를 복사했습니다.":"기관명과 링크 "+(board.total-missing)+"개를 복사했습니다.");
+      say(target?target.name+" 링크를 복사했습니다. 해당 기관에 직접 전달하세요.":"링크 "+(board.total-missing)+"개를 복사했습니다. 기관별로 해당 링크만 보내세요.");
     }catch{copyByHand(text);}
   }
   async function change(t:Target,action:"retry"|"reissue"){
@@ -280,6 +204,29 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
       return result;
     }finally{lock(false);}
   }
+  const scanning=useRef(false);
+  useEffect(()=>{
+    if(!checkOnStart||scanning.current)return;
+    scanning.current=true;
+    void mailAction("/check").catch(()=>fail("이전 회신을 불러오지 못했습니다. 메일 확인을 다시 눌러 주세요."))
+      .finally(()=>check(false));
+  },[checkOnStart]);
+  function settingsClosed(){
+    if(!settings)return;
+    configure(false);
+    if(initial.mail)check(true);
+  }
+  async function viewReport(item:Preview){
+    if(!isCurrentReport(board)||item.source!==board.report?.current?.source){view(item);return;}
+    lock(true);clear();
+    try{
+      const fresh:Board=await request(client,path);
+      update(fresh);warn(false);
+      if(fresh.report?.current&&isCurrentReport(fresh))view(reportPreview(fresh,fresh.report.current));
+      else changedReport(true);
+    }catch{warn(true);}
+    finally{lock(false);}
+  }
   function view(item:Preview){
     // Use a document-only owner binding. Never attach the submission to the active conversation.
     chat.current??=read("/chats?document=true","POST").then(data=>(data as {id:string}).id).catch(e=>{
@@ -306,7 +253,11 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
     return s?<button className="secondary" disabled={busy} onClick={()=>view(submitted(t,s))}>제출본 열기</button>:
       t.status==="editing"?<button className="secondary" disabled={busy} onClick={()=>void draft(t)}>작성본 보기</button>:link(t);
   }
-  const rows=board.targets.filter(t=>filter==="all"||t.status===filter);
+  const attention=board.targets.filter(t=>!t.applied||t.status==="review");
+  const rows=filter==="attention"?attention:board.targets.filter(t=>filter==="all"||t.status===filter);
+  const held=attention.filter(t=>t.applied);
+  const viewed=preview?.report&&preview.source===board.report?.current?.source;
+  const historical=preview?.report&&board.report?.confirmed.some(file=>file.source===preview.source);
   const missing=board.targets.filter(t=>!url(t)).length;
   const alerts=<>
     {error&&<div role="alert">{error}</div>}
@@ -326,15 +277,23 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
     <progress value={board.applied} max={board.total} aria-label="반영 기관 수"/>
     <div className="collection-filter" role="group" aria-label="제출 상태 필터">
       <button aria-pressed={filter==="all"} onClick={()=>{say("");select("all");}}>전체 {board.total}</button>
+      <button className="collection-attention" aria-pressed={filter==="attention"} onClick={()=>{say("");select("attention");}}>미반영·보완 {attention.length}곳</button>
       {(Object.keys(statuses) as Target["status"][]).map(status=><button key={status} aria-pressed={filter===status}
         onClick={()=>{say("");select(status);}}>{statuses[status]} {board.targets.filter(t=>t.status===status).length}</button>)}
     </div>
-    <MailBox mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
+    {held.length>0&&<div className="collection-held" role="status">
+      <b>보완 필요 · 이전본 반영 중 {held.length}곳</b>
+      <span>{held.map(t=>t.name).join(", ")}</span>
+      <button className="secondary" onClick={()=>{clear();if(held.length===1)show(held[0].id);else select("review");}}>
+        {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
+    </div>}
+    <MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
+    {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     <div className="collection-results">
-      <CollectionReport board={board} busy={busy} act={mailAction} view={view} save={save} bundle={bundle}/>
+      <CollectionReport initialSettings={settings} onSettingsClose={settingsClosed} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
       <Aggregate board={board} busy={busy} act={mailAction} view={view} save={save}/>
     </div>
-    <p className="collection-guide">링크를 받은 사람은 누구나 해당 기관의 문서를 편집하고 제출할 수 있습니다. 기관별로 해당 링크만 전달하세요.</p>
+    <p className="collection-guide">공동편집은 링크를 복사해 해당 기관에만 직접 보내세요. 누구나 링크로 작성·제출할 수 있습니다. 메일 회신도 같은 기관에 한 번만 반영됩니다.</p>
     {missing>0&&<div role="alert">{missing}곳에 작성 링크가 없습니다. 해당 기관에서 생성 재시도 또는 링크 재발급을 선택하세요.</div>}
     {!current&&alerts}
     <div className="collection-heading" aria-hidden="true"><span>기관명</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
@@ -388,7 +347,11 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
     </Modal>}
     {repair&&<MailDraft {...repair} act={mailAction} preview={view} busy={busy} live={()=>void draft(repair.target)}
       close={()=>prepare(undefined)}/>}
-    {preview&&chat.current&&<Reader item={preview} client={client} chat={chat.current} save={save} close={()=>open(undefined)}/>}
+    {preview&&chat.current&&<Reader key={preview.source} item={preview} client={client} chat={chat.current} save={save} close={()=>open(undefined)}>
+      {viewed&&<ReportComparison board={board} view={view}/>}
+      {preview.report&&!historical&&(!viewed||!isCurrentReport(board))&&
+        <div className="collection-old-report" role="status">지금 보는 문서는 이전 판본이거나 검토 중인 초안입니다. 최신 상태는 현황판에서 확인하세요.</div>}
+    </Reader>}
     {manual&&<Modal title="링크 직접 복사" variant="collection" close={()=>copyByHand("")}>
       <div className="panel-body">
         <p>브라우저가 복사를 허용하지 않았습니다. 선택된 내용을 직접 복사하세요.</p>
@@ -398,8 +361,8 @@ function Dashboard({client,home,initial,refresh,close,download,read,mailbox}:Pro
   </div>;
 }
 
-function Reader({client,chat,item,save,close}:Pick<Props,"client"|"close">&{
-  chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;
+function Reader({client,chat,item,save,close,children}:Pick<Props,"client"|"close">&{
+  children:React.ReactNode;chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;
 }){
   const {source,filename:name,title,time,issues,compilation}=item;
   const kind=item.report?"한 쪽 보고서":compilation?"전체취합본":"제출본";
@@ -436,6 +399,7 @@ function Reader({client,chat,item,save,close}:Pick<Props,"client"|"close">&{
       <span>읽기 전용{scope?" · "+scope:time?" · "+hhmm.format(time*1000)+" 제출":""}</span>
       <button className="secondary" onClick={()=>void download()}><Icon name="download" size={16}/>HWPX 다운로드</button>
     </div>
+    {children}
     {!!issues?.length&&<details className="collection-reader-issues" open>
       <summary>접수 당시 보완 위치 {issues.length}건</summary><Issues items={issues}/>
     </details>}

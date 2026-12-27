@@ -142,7 +142,16 @@ def verify_collection(browser, host, code, site, out, fixture):
         dialog.get_by_label("대상 기관", exact=True).fill(
             "  " + "\n".join(names) + "  \n\n" + names[0] + "  "
         )
-        dialog.get_by_label("제출 기한", exact=True).fill("2027-01-08")
+        deadline = dialog.get_by_label("제출 기한", exact=True)
+        if workspace:
+            deadline.fill("2027-01-08")
+        else:
+            from datetime import datetime, timedelta, timezone
+            today = datetime.now(timezone(timedelta(hours=9))).date()
+            friday = today + timedelta(days=(4 - today.weekday()) % 7)
+            dialog.get_by_role("button", name=re.compile("^금요일 ")).click()
+            expect(deadline).to_have_value(friday.isoformat())
+        chosen = deadline.input_value()
         expect(dialog).to_contain_text(f"{len(names)}곳 · 중복 1개 제외")
         if not workspace:
             manager.screenshot(path=out / "01-create.png")
@@ -150,7 +159,7 @@ def verify_collection(browser, host, code, site, out, fixture):
         btn(dialog, "취합 시작").click()
         expect(tally).to_have_text(f"0/{len(names)}", timeout=120000)
         expect(rows).to_have_count(len(names))
-        expect(board).to_contain_text("2027-01-08")
+        expect(board).to_contain_text(chosen)
         elapsed[len(names)] = round(time.monotonic() - started, 2)
         print(f"Created {len(names)} targets in {elapsed[len(names)]}s")
         return links(names)
@@ -214,6 +223,8 @@ def verify_collection(browser, host, code, site, out, fixture):
         return digest
 
     btn(manager, "자료 취합").click()
+    expect(dialog.locator(".collection-empty")).to_be_visible()
+    manager.screenshot(path=out / "00-no-mail.png")
     first = "교육 실적 취합"
     urls = create(first, small)
     originals(urls)

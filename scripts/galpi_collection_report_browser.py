@@ -1,5 +1,8 @@
 """--open --collection-report: 47 synthetic agencies and one-page reports in real Onedit."""
 
+from contextlib import contextmanager
+from threading import Event
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -156,6 +159,26 @@ def _covered(assets, path, report, submissions):
     )
 
 
+@contextmanager
+def _interrupt_layout(inject):
+    """Simulate a renderer outage in the isolated automatic-report test only."""
+    if not inject:
+        yield
+        return
+    started, release = Event(), Event()
+
+    def pause(*_):
+        started.set()
+        release.wait(90)
+        return {"error": "layout"}
+
+    with patch("galpi.collection_report.render", pause):
+        try:
+            yield started
+        finally:
+            release.set()
+
+
 def verify_collection_report(browser, host, code, site, out):
     expect.set_options(timeout=30000)
     assets = site.work.state.onedit.assets
@@ -173,7 +196,8 @@ def verify_collection_report(browser, host, code, site, out):
     _worker(worker, loop)  # Control mail batches. Leave reporting running throughout.
     start = datetime(2026, 12, 21, tzinfo=timezone.utc)
     lab.add(REQUEST, start, TITLE, docs["request"], recipients=AGENCIES)
-    page = _member(browser, host, code, *MANAGER)
+    page = _member(browser, host, code, *MANAGER, enter=False)
+    timings = []
     dialog = page.get_by_role("dialog", name="자료 취합", exact=True)
     board = page.locator(".collection-board")
     tally = board.locator(".collection-total")
@@ -183,7 +207,7 @@ def verify_collection_report(browser, host, code, site, out):
     review = page.get_by_role("dialog", name="보고서 검토", exact=True)
     checks, files, books, retries = [], {}, {}, []
     applied = {}
-    instruction = "전체 교육 인원과 기관별 차이를 보고해 줘."
+    instruction = "" if live else "전체 교육 인원과 기관별 차이를 보고해 줘."
 
     def checkpoint():
         status = dict(
@@ -197,7 +221,8 @@ def verify_collection_report(browser, host, code, site, out):
         checks.append(label)
         checkpoint()
 
-    def shot(label, active=page):
+    def shot(label, active=None):
+        active = active or page
         visible = active.evaluate("""() => JSON.stringify([document.body.innerText,
           localStorage,sessionStorage,document.cookie])""")
         assert not any(value in visible for value in (lab.secret, *lab.access, *lab.refresh, *lab.files))
@@ -250,14 +275,7 @@ def verify_collection_report(browser, host, code, site, out):
         assert response.value.ok and response.value.json()["current"]
         expect(guest.locator(".submission-status")).to_contain_text("제출 완료")
 
-    def first_guest(i):
-        name = AGENCIES[i][0]
-        row = board.locator(".collection-row").filter(has_text=name)
-        guest, frame = join(links[name])
-        peer, other = join(links[name], "다솜")
-        assert peer.context is not guest.context
-        expect(row.locator(".collection-state")).to_have_text("미제출")
-        # Each author fills one cell and sees the other author's change before submission.
+    def enter_name(guest, frame, name):
         guest.bring_to_front()
         sheet = frame.locator("#pages .page").first
         label = sheet.locator("svg text").filter(has_text=re.compile("기관명|^관$")).first
@@ -268,6 +286,18 @@ def verify_collection_report(browser, host, code, site, out):
         guest.mouse.click(box["x"] + box["width"] * 0.59, anchor["y"] + anchor["height"] / 2)
         guest.keyboard.insert_text(name)
         _rendered(frame, name)
+        expect(guest.locator(".submission-status")).to_contain_text("저장하면 작성본만")
+        expect(guest.locator(".guest-editor .editor-status")).to_contain_text("동기화됨")
+
+    def first_guest(i):
+        name = AGENCIES[i][0]
+        row = board.locator(".collection-row").filter(has_text=name)
+        guest, frame = join(links[name])
+        peer, other = join(links[name], "다솜")
+        assert peer.context is not guest.context
+        expect(row.locator(".collection-state")).to_have_text("미제출")
+        # Each author fills one cell and sees the other author's change before submission.
+        enter_name(guest, frame, name)
         peer.bring_to_front()
         _rendered(other, name)
         _cell(peer, other)
@@ -285,6 +315,7 @@ def verify_collection_report(browser, host, code, site, out):
         shot("03-board-editing")
         guest.bring_to_front()
         submit(guest, "제출하기")
+        expect(guest.locator(".submission-status")).to_contain_text("저장해도 이전 제출본은 유지")
         shot("03-guest-first", guest)
         peer.context.close()
         guest.context.close()
@@ -501,41 +532,102 @@ def verify_collection_report(browser, host, code, site, out):
         expect(tally).to_have_text(f"{len(applied)}/47")
         ready()
 
+    def close_and_reopen():
+        nonlocal page, dialog, board, tally, card, aggregate, reader, review
+        context = page.context
+        page.close()
+        page = context.new_page()
+        page.goto(host + "/", wait_until="domcontentloaded")
+        expect(page.locator("#chat-sidebar .identity")).to_contain_text(MANAGER[0])
+        start = btn(page, "자료 취합")
+        expect(start).to_be_visible()
+        before = time.perf_counter()
+        start.click()
+        job = page.locator(".collection-task").filter(has_text=TITLE)
+        btn(job, "한 쪽 보고서 열기").click()
+        reader = page.locator(".collection-reader")
+        expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
+        frame = reader.frame_locator("iframe")
+        _rendered(frame, "1,035명")
+        _rendered(frame, "30곳 반영")
+        timings.append(round(time.perf_counter() - before, 3))
+        print("TIMED", timings, flush=True)
+        (out / "timed.json").write_text(json.dumps(timings))
+        expect(frame.locator("#pages .page")).to_have_count(1)
+        shot(f"timed-{len(timings)}")
+        btn(reader, "보고서 닫기").click()
+        dialog = page.get_by_role("dialog", name="자료 취합", exact=True)
+        board = page.locator(".collection-board")
+        tally = board.locator(".collection-total")
+        card = board.locator(".collection-report")
+        aggregate = board.locator(".collection-aggregate")
+        review = page.get_by_role("dialog", name="보고서 검토", exact=True)
+        expect(tally).to_have_text("30/47")
+
+    def compare(changed, label):
+        comparison = card.locator(".report-comparison")
+        summary = comparison.locator("summary")
+        expect(summary).to_contain_text(f"추가 17곳 · 반영본 변경 {len(changed)}곳 · 제외 0곳")
+        summary.click()
+        names = [", ".join(name for name, _ in AGENCIES[30:])]
+        if changed:
+            names.append(", ".join(changed))
+        expect(comparison.locator("dd")).to_have_text(names)
+        comparison.scroll_into_view_if_needed()
+        shot(label)
+        summary.click()
+
     deliver(0, 15)
+    shot("start-login")
+    btn(page, "자료 취합").click()
+    expect(btn(dialog, "네이버웍스 연결")).to_be_visible()
+    shot("start-list")
     with page.expect_popup() as popup:
         btn(dialog, "네이버웍스 연결").click()
     if not popup.value.is_closed():
         popup.value.wait_for_event("close", timeout=30000)
     expect(btn(dialog, "네이버웍스 재인증")).to_be_enabled()
-    btn(dialog, "새 취합").click()
-    btn(dialog, "요청 메일 선택").click()
+    shot("start-connected")
+    btn(dialog, "보낸 메일로 시작").click()
     page.locator(".collection-sent").filter(has_text=TITLE).click()
+    expect(dialog.get_by_label("취합명", exact=True)).to_have_value(TITLE)
+    expect(dialog.get_by_label("제출 기한", exact=True)).to_have_value("2027-01-08")
+    expect(dialog.locator(".collection-roster summary")).to_contain_text("47곳")
+    expect(dialog.locator(".collection-source")).to_contain_text("교육실적.hwpx")
+    expect(dialog.get_by_role("radio", name="자동 집계")).to_be_checked()
+    shot("start-mail")
+    dialog.get_by_role("radio", name="AI 한 쪽 작성").check()
     btn(dialog, "취합 시작").click()
-    expect(tally).to_have_text("0/47", timeout=60000)
     preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
-    for enabled in ((True,) if live else (True, False)):
-        btn(card, "보고 지침").click()
-        checkbox = preferences.get_by_role("checkbox", name="AI 분석으로 보고서 전체 작성")
-        expect(checkbox).to_be_checked(checked=not enabled)
-        checkbox.set_checked(enabled)
-        if live:
-            preferences.get_by_label("보고 지침", exact=True).fill(instruction)
-            shot("00-consent")
-        btn(preferences, "지침 저장").click()
-        expect(preferences).not_to_be_visible()
-        expect(card).to_contain_text("첫 제출이 반영되면 " + ("AI" if enabled else "자동 집계"))
+    checkbox = preferences.get_by_role("checkbox", name="AI 분석으로 보고서 전체 작성")
+    expect(checkbox).to_be_visible(timeout=60000)
+    expect(checkbox).not_to_be_checked()
+    expect(preferences).to_contain_text("본문·표 텍스트 전체")
+    expect(preferences.get_by_label("보고 지침", exact=True)).to_have_value("")
+    shot("start-settings")
+    assert not (provider.calls if live else provider.inputs)
+    checkbox.check()
+    assert not (provider.calls if live else provider.inputs)
     if live:
-        assert not provider.calls
-        passed("Manager enabled full-text analysis for this synthetic collection in the UI before the first receipt.")
+        # The default brief must work without an extra prompt.
+        shot("00-consent")
+        btn(preferences, "동의하고 AI 작성").click()
     else:
+        # No consent is granted by selecting a mode or ticking a box without saving.
+        checkbox.uncheck()
+        btn(preferences, "자동 집계로 계속").click()
+    expect(preferences).not_to_be_visible()
+    expect(tally).to_have_text("15/47", timeout=120000)
+    expect(board.locator(".collection-mail")).to_contain_text("마지막 확인")
+    passed("Sent request supplied title, HWPX, deadline and all recipients. Existing replies loaded without a manual check.")
+    if not live:
         assert not provider.inputs
-        passed("Manager enabled and revoked AI writing before the first receipt. No data sent.")
+        passed("Opening AI settings and closing without consent sent no documents to the model.")
     btn(board, "전체 링크 복사").click()
     expect(board.locator(".collection-notice")).to_contain_text("링크")
     pairs = page.evaluate("navigator.clipboard.readText()").splitlines()
     links = dict(line.split("\t", 1) for line in pairs)
     assert list(links) == [x[0] for x in AGENCIES] and len(set(links.values())) == 47
-    scan()
     first, initial = snapshot("02-first-15", peek=True)
     compilation(first, initial, "02-submissions-15")
     shot("01-board-15")
@@ -552,13 +644,33 @@ def verify_collection_report(browser, host, code, site, out):
     scan()
     first_guest(29)
     second, _ = snapshot("04-report-30", changed, peek=True)
+    for i in (30, 31):
+        guest, frame = join(links[AGENCIES[i][0]])
+        enter_name(guest, frame, AGENCIES[i][0])
+        page.bring_to_front()
+        expect(board.locator(".collection-row").filter(has_text=AGENCIES[i][0])).to_contain_text("작성 중")
+        guest.context.close()
+    expect(btn(board, "작성 중 2")).to_be_visible()
+    expect(btn(board, "미제출 15")).to_be_visible()
+    btn(board, "미반영·보완 17곳").click()
+    expect(board.locator(".collection-row>strong")).to_have_text([n for n, _ in AGENCIES[30:]])
+    shot("03-attention-17")
+    btn(board, "전체 47").click()
     shot("03-board-30")
     page.set_viewport_size({"width": 390, "height": 844})
     card.scroll_into_view_if_needed()
     assert card.evaluate("e => e.scrollWidth<=e.clientWidth")
     shot("03-board-30-mobile")
     page.set_viewport_size({"width": 1360, "height": 980})
-    reopen()
+    btn(board, "취합 목록").click()
+    expect(btn(dialog, "한 쪽 보고서 열기")).to_be_visible()
+    shot("03-list-30")
+    btn(dialog, "미반영·보완 17곳").click()
+    expect(board.locator(".collection-row")).to_have_count(17)
+    for _ in range(3):
+        close_and_reopen()
+    passed("Two drafts and 15 missing in one filter. Closed the manager page three times and opened the one-page 1,035 report in two clicks.")
+    preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
     btn(card, "보고 지침").click()
     expect(preferences.get_by_label("보고 지침", exact=True)).to_have_value(instruction)
     btn(preferences, "지침 닫기").click()
@@ -596,6 +708,9 @@ def verify_collection_report(browser, host, code, site, out):
         settled(card, "다시 작성", prior=edited)
         expect(card).to_have_attribute("data-status", "review")
         expect(card.locator("strong")).to_contain_text("검토 필요")
+        expect(card.locator(".report-warning")).to_be_visible()
+        expect(btn(card, "한 쪽 보고서 열기")).to_have_count(0)
+        shot("08-review-needed")
         btn(card, "보고서 검토").click()
         expect(line(overview_key).locator("textarea")).to_have_value(overview)
         expect(line("metrics").locator("textarea")).to_have_value(managed)
@@ -610,6 +725,8 @@ def verify_collection_report(browser, host, code, site, out):
         expect(review).not_to_be_visible()
         passed("Only the user-edited total conflicted on arrival 47. Accepted the proposed update.")
     latest, closed = snapshot("09-accepted-47", pending_source, overview, peek=True)
+    expect(card.locator(".report-warning")).to_have_count(0)
+    compare([], "09-added")
     shot("09-board-47")
     initial_book = compilation(latest, closed, "09-submissions-47")
     assert files[closed.name]["people"] == 2021
@@ -625,7 +742,12 @@ def verify_collection_report(browser, host, code, site, out):
     expect(row).to_contain_text("보완 필요 · 이전본 반영 중")
     assert editions(A) == 2 and ready() == latest
     row.scroll_into_view_if_needed()
+    expect(board.locator(".collection-held")).to_contain_text(A)
+    btn(board, "미반영·보완 1곳").click()
+    expect(board.locator(".collection-row")).to_have_count(1)
     shot("09-incomplete-47")
+    compare([], "09-blank-comparison")
+    btn(board, "전체 47").click()
     assert download(btn(card, "한 쪽 보고서 다운로드"), "09-kept-47").read_bytes() == closed.read_bytes()
     kept = compilation(latest, closed, "09-kept-submissions-47")
     assert kept.read_bytes() == initial_book.read_bytes()
@@ -638,18 +760,40 @@ def verify_collection_report(browser, host, code, site, out):
         applied[0] = count
         # Let the real background poller discover the correction, without
         # pressing the manual check button or reloading the dashboard.
-        _worker(worker, loop, interval=2)
-        try:
-            # Consecutive valid corrections have the same visible status.
-            expect(row.locator(".collection-when")).not_to_have_text(previous_time, timeout=120000)
-            expect(row.locator(".collection-state")).to_have_text("반영 완료", timeout=120000)
-        finally:
-            _worker(worker, loop)
+        interrupt = not live and count == 25
+        with _interrupt_layout(interrupt) as rendering:
+            _worker(worker, loop, interval=2)
+            try:
+                expect(row.locator(".collection-when")).not_to_have_text(previous_time, timeout=120000)
+                expect(row.locator(".collection-state")).to_have_text("반영 완료", timeout=120000)
+            finally:
+                _worker(worker, loop)
+            if interrupt:
+                expect(card.locator(".report-update")).to_contain_text("1곳 반영 대기")
+                expect(btn(card, "한 쪽 보고서 열기")).to_have_count(0)
+                shot("10-pending")
+                btn(board, "취합 목록").click()
+                expect(btn(dialog, "보고서 갱신 중")).to_be_visible()
+                expect(btn(dialog, "한 쪽 보고서 열기")).to_have_count(0)
+                shot("10-stale-same-count")
+                btn(dialog, "보고서 갱신 중").click()
+                expect(card).to_have_attribute("data-status", "pending")
+                # The worker debounces incoming submissions. Hold the stub until
+                # this generation actually reaches layout, even on a fast UI.
+                assert rendering.wait(90), "report worker did not start layout"
+        if interrupt:
+            expect(card).to_have_attribute("data-status", "failed")
+            expect(card.get_by_role("alert")).to_be_visible()
+            expect(btn(card, "이전 보고서 열기")).to_be_visible()
+            shot("10-failed")
         assert editions(A) == 2 + number
         expect(tally).to_have_text("47/47")
         shot(f"10-auto-{count}")
         passed(f"Automatic mail check applied {count} without a manual check. Still 47 agencies.")
         latest, corrected = snapshot(f"10-mail-{count}", latest, overview, peek=True)
+        expect(card.locator(".report-update, [role=alert]")).to_have_count(0)
+        expect(board.locator(".collection-held")).to_have_count(0)
+        compare([A], f"10-compared-{count}")
         changed_only(closed, corrected, 0)
         assert files[corrected.name]["source_hashes"][0] == sha256(docs[f"fix-{count}"]).hexdigest()
         compilation(latest, corrected, f"10-submissions-{count}")
@@ -670,6 +814,16 @@ def verify_collection_report(browser, host, code, site, out):
 
     reopen()
     assert ready() == revised
+    compare([A, B], "11-comparison")
+    card.locator(".report-comparison summary").click()
+    btn(card, "직전 확정본 열기").click()
+    expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
+    _rendered(reader.frame_locator("iframe"), "1,035명")
+    expect(reader.frame_locator("iframe").locator("#pages .page")).to_have_count(1)
+    shot("11-previous")
+    btn(reader, "보고서 닫기").click()
+    card.locator(".report-comparison summary").click()
+    passed("Compared 17 added, two replaced and zero excluded against the preceding confirmation. Opened the 1,035-person original.")
     btn(card, "보고서 검토").click()
     expect(line(overview_key).locator("textarea")).to_have_value(overview)
     review.get_by_text("반영 근거 47곳", exact=True).click()
@@ -754,6 +908,7 @@ def verify_collection_report(browser, host, code, site, out):
         onedit=json.loads((out / "dist/onedit.json").read_bytes())["version"],
         database="isolated PostgreSQL",
         transport="local HTTPS OAuth and Mail fixture",
+        reopening_seconds=timings,
         trial_files=bool(os.getenv("GALPI_SYNTHETIC_WORKS_FIXTURES")),
         fixture_sha256={key: sha256(docs[key]).hexdigest() for key in TRIAL_HASHES if key in docs},
         model_requests=len(provider.calls) if live else 0,

@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime, formataddr
 import hashlib
 import json
+import re
 import time
 from threading import Event
 
@@ -56,6 +57,31 @@ def _page(browser):
     page = ctx.new_page()
     page.set_default_timeout(30000)
     return page
+
+
+def _start_from_mail(page, dialog, expected):
+    """The create button must trigger the initial check without another user action."""
+    expect(dialog.get_by_role("radio", name="자동 집계", exact=True)).to_be_checked()
+    with page.expect_response(
+        lambda r: r.request.method == "POST" and "/collections/" in r.url and r.url.endswith("/check"), timeout=120000
+    ) as result:
+        btn(dialog, "취합 시작").click()
+    assert result.value.ok, result.value.status
+    board = dialog.locator(".collection-board")
+    expect(board.locator(".collection-total")).to_have_text(expected)
+    expect(board.locator(".collection-mail [role=alert]")).to_have_count(0)
+    expect(btn(board, "메일 확인")).to_be_enabled()
+
+
+def _ready_results(board, scope):
+    # Wait for the background publishers before tearing down the test server.
+    for selector in (".collection-report", ".collection-aggregate"):
+        panel = board.locator(selector)
+        expect(panel).to_have_attribute("data-status", re.compile("ready|failed"), timeout=120000)
+        assert panel.get_attribute("data-status") == "ready", panel.inner_text()[:240]
+        expect(panel).to_contain_text(scope + "곳 반영")
+    expect(btn(board, "한 쪽 보고서 열기")).to_be_enabled()
+    expect(btn(board, "전체취합본 열기")).to_be_enabled()
 
 
 def _worker(worker, loop, interval=None):
@@ -235,21 +261,18 @@ def verify_collection_mail(browser, host, code, site, out, fixture, inputs):
         past = lab.append("inbox", _message("dec-c", requested + timedelta(hours=8), "Re: " + OLD,
                                             data[25], author=ROSTER[2], parent="dec"))
         btn(page, "자료 취합").click()
-        btn(dialog, "새 취합").click()
-        btn(dialog, "요청 메일 선택").click()
+        btn(dialog, "보낸 메일로 시작").click()
         select_sent(TITLE)
         expect(dialog.get_by_label("취합명", exact=True)).to_have_value(TITLE)
         expect(dialog.get_by_label("제출 기한", exact=True)).to_have_value("2027-01-08")
+        dialog.locator(".collection-roster summary").click()
         for name, address in ROSTER:
             expect(dialog.get_by_label(address + " 기관명", exact=True)).to_have_value(name)
         expect(dialog.locator(".collection-source")).to_contain_text("교육실적.hwpx")
         shot("02-from-mail")
-        btn(dialog, "취합 시작").click()
-        expect(tally).to_have_text("0/3")
+        _start_from_mail(page, dialog, "2/3")
         urls = links()
         assert set(urls) == {A, B, C}
-        scan()
-        expect(tally).to_have_text("2/3", timeout=15000)
         expect(row(C)).to_contain_text("미제출")
         assert ("inbox", past, True) in lab.fetches and ("inbox", past, False) not in lab.fetches
         initial = records()
@@ -258,7 +281,7 @@ def verify_collection_mail(browser, host, code, site, out, fixture, inputs):
         scan()
         assert records() == initial
         read(btn(row(A), "제출본 열기"), "04-email-original", 20, oldhash)
-        passed("Sent request populated creation fields; direct and retitled replies backfilled once, previous round excluded")
+        passed("Sent request populated creation fields; direct and retitled replies automatically backfilled once, previous round excluded")
 
         # Preserve and inspect the exact original mail attachment. Submit that
         # same checkpoint through the link before changing the real table cell.
@@ -447,11 +470,14 @@ def verify_collection_mail(browser, host, code, site, out, fixture, inputs):
         expect(tally).to_have_text("1/1")
         assert records(SECOND) == {A: (oldhash, 1)}
         assert existing == links()
+        _ready_results(board, "1/1")
         reopen()
         scan()
+        _ready_results(board, "3/3")
         assert records() == completed and urls == links()
         assert records(SECOND) == {A: (oldhash, 1)}
         passed("Existing collection linked independently to another request to the same recipient; both original links retained")
+        passed("Both automatically tallied reports and compilations were ready in their own collections")
         assert not any(model.inputs for model in site.recorders)
         assert set(lab.commands) == {"CAPABILITY", "LOGIN", "EXAMINE", "UID SEARCH", "UID FETCH", "LOGOUT"}
         result = {

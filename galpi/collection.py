@@ -210,7 +210,7 @@ async def dashboard(store, panel, user, job):
 
         mail,candidates,versions=collection_receipts.describe(db,job,rows,history)
         compilation=collection_compile.describe(db,job)
-        report=collection_report.describe(store,db,job,user,rows)
+        report=collection_report.describe(store,db,job,user)
     by_id = {h["id"]:h for entries in history.values() for h in entries}
     changes = await asyncio.gather(*(changed(panel, r, by_id.get(r["applied"]), bool(mail)) for r in rows))
     targets, dirty = [], []
@@ -249,11 +249,8 @@ def install(app, routes, user_auth):
     @routes.get("/teams/collections")
     def jobs(user: Annotated[str, user_auth]):
         with store.db() as db:
-            return [dict(row) for row in db.execute(
-                """SELECT c.id,c.title,c.deadline,count(t.id) AS total,count(t.applied) AS applied
-                   FROM hwpx_collections c JOIN hwpx_targets t ON c.id=t.collection WHERE c.manager=?
-                   GROUP BY c.id,c.title,c.deadline,c.rowid ORDER BY c.rowid DESC""", (user,)
-            )]
+            db.execute("BEGIN")
+            return collection_report.summaries(db, user)
 
     @routes.post("/teams/collections")
     async def start(user: Annotated[str, user_auth], request: Request):

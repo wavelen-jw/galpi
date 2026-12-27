@@ -132,8 +132,8 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
       {error||(busy?"동기화 및 HWPX 저장 확인 중…":review?
         <>보완 필요 · {review.number?"v"+review.number:"메일"} 접수 {clock.format(review.time*1000)}
           <small>{latest?"이전본 반영 중 · "+latest:"보완 후 수정 제출해 주세요."}</small></>:
-        current?"제출 완료 "+latest:"작성한 내용을 제출해 주세요.")}
-      {current&&!busy&&(error||!review)&&<small>{error?"최근 반영본 "+latest:"이후 편집은 수정 제출해야 반영됩니다."}</small>}
+        current?"제출 완료 "+latest:<>작성 중 · 아직 미제출<small>저장하면 작성본만 바뀝니다. 제출하기를 눌러 총괄자에게 보내세요.</small></>)}
+      {current&&!busy&&(error||!review)&&<small>{error?"최근 반영본 "+latest:"저장해도 이전 제출본은 유지됩니다. 수정 제출하면 새 내용이 반영됩니다."}</small>}
       {review&&!busy&&<details><summary>보완 위치 보기</summary><Issues items={review.issues}/></details>}
     </div>
     <button type="button" className="primary" disabled={disabled||busy} onClick={()=>void submit()}>

@@ -1,6 +1,7 @@
 """Revision-safe one-page briefing. Receipts and weekly assembly do not wait for this worker."""
 
 import asyncio
+from collections import defaultdict
 from contextlib import asynccontextmanager
 import json
 import logging
@@ -46,7 +47,74 @@ def binding(job, pin):
     return digest((job + ":" + pin).encode()) if pin else ""
 
 
-def file_info(row):
+def inputs(row):
+    """An absent or unreadable manifest cannot establish which editions were used."""
+    if not row or not row["manifest"]:
+        return []
+    try:
+        items = json.loads(row["manifest"])
+    except ValueError:
+        return []
+    keys = ("target", "name", "applied", "source", "hash")
+    if not isinstance(items, list) or not all(
+        isinstance(item, dict) and all(isinstance(item.get(k), str) and item[k] for k in keys)
+        for item in items
+    ):
+        return []
+    return items
+
+
+def publication(run, prior, records):
+    """Compare by target and immutable edition, independently of count and display name."""
+    items = inputs(prior)
+    before = {m["target"]: (m["applied"], m["source"], m["hash"]) for m in items}
+    after = {m["target"]: (m["applied"], m["source"], m["hash"]) for m in records}
+    waiting = sum(before.get(k) != after.get(k) for k in before.keys() | after.keys())
+    status = run["state"]
+    if status in ("ready", "review") and (
+        not before or len(before) != len(items) or waiting or prior["pages"] != 1
+        or any(run[key] != prior[key] for key in ("version", "generation", "requested"))
+    ):
+        status = "failed"
+    return status, waiting, items
+
+
+def summaries(db, user):
+    """One read snapshot and two queries, without opening live rooms or loading report text."""
+    targets = defaultdict(list)
+    for row in db.execute(
+        """SELECT t.collection,t.id AS target,t.applied,h.source,s.hash,
+                  t.applied IS NULL OR EXISTS(
+                      SELECT 1 FROM hwpx_submissions a JOIN collection_reviews q ON q.source=a.source
+                      WHERE a.target=t.id AND a.id<>t.applied AND q.state='pending') AS attention
+           FROM hwpx_collections c JOIN hwpx_targets t ON t.collection=c.id
+           LEFT JOIN hwpx_submissions h ON h.id=t.applied AND h.target=t.id
+           LEFT JOIN sources s ON s.id=h.source AND s.owner=('@account-' || c.manager)
+           WHERE c.manager=?""", (user,)
+    ):
+        targets[row["collection"]].append(row)
+    result = []
+    for row in db.execute(
+        """SELECT c.id,c.title,c.deadline,r.state,r.version AS expected_version,
+                  r.generation AS expected_generation,r.requested AS expected_time,
+                  p.version,p.generation,p.requested,p.pages,p.manifest
+           FROM hwpx_collections c LEFT JOIN collection_report_runs r ON r.job=c.id
+           LEFT JOIN collection_reports p ON p.job=c.id AND p.version=(
+               SELECT max(version) FROM collection_reports WHERE job=c.id)
+           WHERE c.manager=? ORDER BY c.rowid DESC""", (user,)
+    ):
+        rows = targets[row["id"]]
+        applied = [t for t in rows if t["applied"]]
+        run = dict(state=row["state"] or "waiting", version=row["expected_version"],
+                   generation=row["expected_generation"], requested=row["expected_time"])
+        status, _, items = publication(run, row, applied)
+        result.append(dict(id=row["id"], title=row["title"], deadline=row["deadline"],
+                           total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
+                           reportStatus=status, reportCount=len(items)))
+    return result
+
+
+def file_info(row, items=None):
     if not row:
         return None
     return dict(
@@ -56,7 +124,7 @@ def file_info(row):
         pages=row["pages"],
         confirmed=row["confirmed"],
         inputs=[
-            {k: r[k] for k in ("target", "name", "applied", "source")} for r in json.loads(row["manifest"])
+            {k: r[k] for k in ("target", "name", "applied", "source")} for r in (inputs(row) if items is None else items)
         ],
     )
 
@@ -79,21 +147,20 @@ def cover_inputs(db, job, source, user):
         ("@account-" + user, job, source),
     ).fetchone()
     require(row, 409)
-    items = json.loads(row["manifest"])
+    items = inputs(row)
     require(items and items == compilation.manifest(db, job), 409)
     return [dict(hash=row["hash"]), *items]
 
 
-def describe(store, db, job, user, targets):
+def describe(store, db, job, user):
     run: Any = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
     if not run:
         # Offer the same instructions before the first valid submission without
         # enqueuing a blank report or writing anything during a dashboard read.
         run = dict(state="waiting", version=1, requested=0, problem=None, instruction="", destination="")
     prior = latest(db, job)
-    current = file_info(prior)
-    previous = {i["target"]: i["applied"] for i in current["inputs"]} if current else {}
-    waiting = sum(t["applied"] != previous.get(t["id"]) for t in targets)
+    status, waiting, items = publication(run, prior, compilation.manifest(db, job))
+    current = file_info(prior, items)
     confirmed = [
         file_info(r)
         for r in db.execute(
@@ -103,15 +170,18 @@ def describe(store, db, job, user, targets):
     ]
     lines = json.loads(prior["lines"]) if prior else []
     # Even a failed layout leaves the user's text editable. Never present it as the published file.
-    if run["state"] == "failed":
+    if status == "failed":
         lines = overlay(lines, json.loads(run["edits"]))
+    error = run["problem"] or ""
+    if status != run["state"]:
+        error = "보고서가 현재 반영본과 일치하지 않습니다. 다시 작성해 주세요."
     name, pin, _ = model(store, db, user)
     return dict(
-        status=run["state"],
+        status=status,
         version=run["version"],
         requested=run["requested"],
         waiting=waiting,
-        error=run["problem"] or "",
+        error=error,
         instruction=run["instruction"],
         current=current,
         confirmed=confirmed,
@@ -135,8 +205,9 @@ def change(store, db, job, user, data):
     require(run)
     require(run["version"] == data.version and run["state"] != "pending", 409)
     prior = latest(db, job)
+    status, _, _ = publication(run, prior, compilation.manifest(db, job))
     if data.action == "confirm":
-        require(prior and run["state"] == "ready" and prior["version"] == run["version"], 409)
+        require(status == "ready", 409)
         db.execute(
             "UPDATE collection_reports SET confirmed=coalesce(confirmed,?) WHERE source=?",
             (now(), prior["source"]),
@@ -147,7 +218,7 @@ def change(store, db, job, user, data):
     destination = run["destination"]
     rows = {row["id"]: row for row in json.loads(prior["lines"])} if prior else {}
     if data.action == "retry":
-        require(run["state"] == "failed", 409)
+        require(status == "failed", 409)
     elif data.action == "save":
         if data.instruction is not None:
             instruction = data.instruction.strip()
@@ -169,7 +240,7 @@ def change(store, db, job, user, data):
         key = data.line
         require(key in rows and key in edits, 409)
         if data.action != "reset":
-            require(run["state"] == "review" and rows[key]["proposal"], 409)
+            require(status == "review" and rows[key]["proposal"], 409)
         if data.action == "keep":
             edits[key]["base"] = rows[key]["auto"]
             edits[key]["evidence"] = rows[key].get("evidence")

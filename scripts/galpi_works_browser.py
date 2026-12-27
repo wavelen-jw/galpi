@@ -8,13 +8,16 @@ screenshots of the synthetic collection are saved.
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import re
 from threading import Event
 import time
 
 from playwright.sync_api import expect
 
 from galpi_collection_browser import _cell, _document, _rendered
-from galpi_collection_mail_browser import MANAGER, OLD, ROSTER, SECOND, TITLE, _page, _worker
+from galpi_collection_mail_browser import (
+    MANAGER, OLD, ROSTER, SECOND, TITLE, _page, _ready_results, _start_from_mail, _worker,
+)
 from galpi_panel_browser import btn
 from galpi_test_works import WorksLab
 
@@ -23,7 +26,7 @@ A, B, C = (name for name, _ in ROSTER)
 REQUEST = 9007199254740993  # A valid int64, deliberately unsafe as a JS number.
 
 
-def _member(browser, host, code, name, email):
+def _member(browser, host, code, name, email, *, enter=True):
     page = _page(browser)
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)
     page.goto(host + "/")
@@ -34,7 +37,8 @@ def _member(browser, host, code, name, email):
     btn(page, "가입하고 비밀번호 받기").click()
     btn(page, "보관했어요. 시작하기").click()
     expect(page.locator("#chat-sidebar .identity")).to_contain_text(name)
-    btn(page, "자료 취합").click()
+    if enter:
+        btn(page, "자료 취합").click()
     return page
 
 
@@ -146,8 +150,7 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
 
     connect()
     shot("01-connected")
-    btn(dialog, "새 취합").click()
-    btn(dialog, "요청 메일 선택").click()
+    btn(dialog, "보낸 메일로 시작").click()
     picker = page.locator(".collection-mail-picker")
     sent = picker.locator(".collection-sent")
     expect(sent.filter(has_text=OLD)).to_be_visible()
@@ -159,19 +162,19 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
     expect(dialog.get_by_label("취합명", exact=True)).to_have_value(TITLE)
     expect(dialog.get_by_label("제출 기한", exact=True)).to_have_value("2027-01-08")
     expect(dialog.locator(".collection-source")).to_contain_text("교육실적.hwpx")
+    roster = dialog.locator(".collection-roster summary")
+    expect(roster).to_contain_text("47곳")
+    roster.click()
     for name, email in AGENCIES:
         expect(dialog.get_by_label(email + " 기관명", exact=True)).to_have_value(name)
+    roster.click()
     shot("03-create")
-    btn(dialog, "취합 시작").click()
-    expect(tally).to_have_text("0/47", timeout=60000)
+    lab.expired.update(lab.access)
+    _start_from_mail(page, dialog, "45/47")
     urls = links()
     assert len(set(urls.values())) == 47
-    passed("Member OAuth mail.read and sent search populated template, 47 recipients and deadline")
+    passed("Member OAuth mail.read and sent search populated template, 47 recipients and deadline. Automatic check applied 45.")
 
-    lab.expired.update(lab.access)
-    scan()
-    expect(tally).to_have_text("45/47", timeout=10000)
-    expect(mail.get_by_role("alert")).to_have_count(0)
     assert lab.calls["refresh_token"] == 1 and lab.calls["attachment_list"] > 0
     assert any(folder == 0 and more and 201 in ids for folder, more, ids in lab.pages)
     assert max(lab.threads) > 5 and (244, -1) in lab.downloads
@@ -402,7 +405,13 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
     upload.value.set_files(fixture)
     dialog.get_by_label("취합명", exact=True).fill(SECOND)
     dialog.get_by_label("대상 기관", exact=True).fill(A)
-    dialog.get_by_label("제출 기한", exact=True).fill("2027-01-08")
+    today = datetime.now(timezone(timedelta(hours=9))).date()
+    friday = today + timedelta(days=(4 - today.weekday()) % 7)
+    dialog.get_by_role("button", name=re.compile("^금요일 ")).click()
+    deadline = dialog.get_by_label("제출 기한", exact=True)
+    expect(deadline).to_have_value(friday.isoformat())
+    shot("17a-direct-hwpx")
+    deadline.fill("2027-01-08")
     btn(dialog, "취합 시작").click()
     expect(tally).to_have_text("0/1")
     previous = links()
@@ -416,6 +425,7 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
     btn(mapping, "메일 연결").click()
     scan()
     expect(tally).to_have_text("1/1")
+    _ready_results(board, "1/1")
     assert records(SECOND) == {A: (before, 1)} and previous == links() and previous[A] != urls[A]
     reopen()
     scan()
@@ -427,6 +437,7 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
     expect(mail.get_by_role("alert")).to_contain_text("미확인 1건")
     assert records() == completed and (308, -1) not in lab.downloads
     assert not lab.calls["leaked_authorization"]
+    _ready_results(board, "47/47")
     shot("18-expired")
     passed("Expired timed correction stayed pending, preserving the applied file; valid timed transfer received no bearer token")
 

@@ -128,7 +128,7 @@ function Connect({sent,board,busy,act,close,mailbox}:Pick<MailActions,"board"|"b
   </Modal>;
 }
 
-export function MailBox({client,mailbox,board,busy,act,preview}:MailActions & {client:TeamClient;mailbox:Mailbox}){
+export function MailBox({client,mailbox,board,busy,act,preview,initialCheck}:MailActions & {initialCheck:boolean;client:TeamClient;mailbox:Mailbox}){
   const [picker,pick]=useState<Provider>();
   const [selected,select]=useState<Sent>();
   const [review,show]=useState(false);
@@ -142,7 +142,7 @@ export function MailBox({client,mailbox,board,busy,act,preview}:MailActions & {c
   }
   const mail=board.mail;
   if(!mail&&!mailbox.enabled)return null;
-  const working=checking||!!mail?.checking;
+  const working=initialCheck||checking||!!mail?.checking;
   const works=mail?.provider==="works"?mailbox.works:undefined;
   const disconnected=works&&(!works.connected||works.reauth);
   const problem=error||(works&&mailbox.error)||(disconnected?
@@ -154,7 +154,7 @@ export function MailBox({client,mailbox,board,busy,act,preview}:MailActions & {c
     </div>:<>
       <div className="collection-tools">
         <div><strong><Icon name="mail" size={16}/>{mail.title||"제목 없음"}</strong>
-          <small>{mail.provider==="works"&&"네이버웍스 · "}{mail.last?"마지막 확인 "+stamp(mail.last):"메일 확인을 누르면 이미 도착한 회신부터 확인합니다."}
+          <small>{mail.provider==="works"&&"네이버웍스 · "}{initialCheck?"지금까지 온 회신을 확인하고 있습니다.":mail.last?"마지막 확인 "+stamp(mail.last):"메일 확인을 누르면 이미 도착한 회신부터 확인합니다."}
             {mail.ignored>0&&" · 제외 "+mail.ignored+"건"}</small>
         </div>
         <div className="collection-mail-actions">
