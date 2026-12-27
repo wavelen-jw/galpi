@@ -8,9 +8,9 @@ SOURCE_RULES = (
 
 SHARED = "목적과 독자에 맞춰 핵심 쟁점과 판단 근거를 분명히 하고 실행할 방안을 구체화한다. " + SOURCE_RULES
 
-# The compact Luna author uses this in place of the full catalog guide.
-# Selection, other adapters and formatting still use the same pinned skill.
-LUNA_REPORT_DRAFT = """보고서 본문
+# The shared first draft uses this in place of the full catalog guide.
+# Selection and formatting still use the same pinned skill.
+REPORT_DRAFT = """보고서 본문
 
 원자료의 주체·수치·단위·조건·예외와 결정 상태를 정확히 반영한다.
 제목에 이어 현황과 문제점을 분석한다.

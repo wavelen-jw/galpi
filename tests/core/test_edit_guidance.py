@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from galpi.backend import runtime
-from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, EDIT_GUIDANCE, EDIT_PURPOSE, INKLING_EDIT_GUIDANCE
+from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, EDIT_GUIDANCE, EDIT_PURPOSE
 from galpi.core import inkling, solar
 
 
@@ -49,20 +49,11 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
 
     assert asyncio.run(run()) == [("delta", "결과")]
     assert sent == [[dict(role="system", content=adapter.instructions), dict(role="user", content=question)]]
-    current_inkling = type(adapter) is inkling.Inkling
-    assert adapter.instructions.count(INKLING_EDIT_GUIDANCE) == int(current_inkling)
-    assert COMMON_INSTRUCTIONS not in adapter.instructions
-    assert adapter.instructions.count(EDIT_PURPOSE) == int(not current_inkling)
-    if isinstance(adapter, solar._Provider):
-        assert "Make joint actions explicitly joint" in adapter.instructions
-        assert EDIT_GUIDANCE not in adapter.instructions
-    elif not current_inkling:
-        assert EDIT_GUIDANCE in adapter.instructions
+    assert adapter.instructions == runtime.Luna.instructions == COMMON_INSTRUCTIONS
     assert runtime.GUIDE not in adapter.instructions
     assert "원본 다운로드" not in adapter.instructions
     assert EDIT_PURPOSE not in adapter.summary_instructions
     assert COMMON_INSTRUCTIONS not in adapter.summary_instructions
-    assert INKLING_EDIT_GUIDANCE not in adapter.summary_instructions
 
 
 def test_luna_counts_and_sends_the_same_common_instructions(monkeypatch):
@@ -104,9 +95,6 @@ def test_luna_counts_and_sends_the_same_common_instructions(monkeypatch):
     assert guide == COMMON_INSTRUCTIONS
     assert "최신 정정" in guide and "접근 권한" in guide and "[S#]" in guide
     assert EDIT_GUIDANCE not in guide
-    assert INKLING_EDIT_GUIDANCE not in guide
-    assert INKLING_EDIT_GUIDANCE not in runtime.GUIDE
-    assert INKLING_EDIT_GUIDANCE not in runtime.compaction.SUMMARY_GUIDE
     assert runtime.GUIDE.count(EDIT_GUIDANCE) == 1
     assert COMMON_INSTRUCTIONS not in runtime.GUIDE
     assert COMMON_INSTRUCTIONS not in runtime.compaction.SUMMARY_GUIDE
@@ -121,7 +109,7 @@ _SHORTEN = "운영 방법만 두 문장으로 줄여 줘. 접수 경로와 한�
     ("이용자 의견이 실제 결정으로 이어지게 운영 방법을 바꿔 줘. 승인권과 확정된 조건은 유지해.", False),
     ("운영 방법은 확정됐어. 매년 실시한다는 조건을 지키고 표현만 다듬어 줘.", False),
     (_SHORTEN, False),
-    (_SHORTEN, True),
+    ("운영 방법만 고쳐 줘. " + _SHORTEN, True),
 ], ids=["redesign", "handoff", "wording-only", "shorten", "shorten-with-revision"])
 def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_path, monkeypatch, question, use_revision):
     """A bare adapter lacks the hosted model's writing scope menu."""
@@ -151,7 +139,7 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
         if use_revision and len(sent) == 1:
             yield "response", dict(status="completed", output=[dict(
                 type="function_call", name="writing_method", call_id="revision",
-                arguments=dump(dict(method="policy-report", scope="revision")))])
+                arguments=dump(dict(method="policy-report")))])
             return
         yield "delta", "원고"
         yield "response", dict(status="completed", output=[dict(
@@ -178,7 +166,7 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     messages, tools = sent[0]
     system, user = messages
     assert system == dict(role="system", content=adapter.instructions)
-    assert system["content"].count(INKLING_EDIT_GUIDANCE) == 1
+    assert system["content"] == COMMON_INSTRUCTIONS
     assert user["role"] == "user"
     assert user["content"].startswith(BOUNDARY) and user["content"].endswith(question)
     assert user["content"].count(question) == 1
@@ -187,7 +175,7 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     for line in source.splitlines():
         _, found, remaining = remaining.partition(line)
         assert found, line
-    assert INKLING_EDIT_GUIDANCE not in user["content"]
+    assert COMMON_INSTRUCTIONS not in user["content"]
     if use_revision:
         follow, _ = sent[1]
         assert follow[:2] == messages
@@ -195,7 +183,7 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     settings = [digest(dump([batch[0]["content"], menu, adapter.key]).encode()) for batch, menu in sent]
     assert [r["settings_sha256"] for r in receipts if "settings_sha256" in r] == settings
     menu, = [tool for tool in tools if tool["name"] == "writing_method"]
-    assert "revision" in menu["parameters"]["properties"]["scope"]["enum"]
+    assert set(menu["parameters"]["properties"]) == {"method"}
 
 
 @pytest.mark.parametrize("factory", [

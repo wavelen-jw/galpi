@@ -196,7 +196,14 @@ def test_one_custom_adapter_needs_no_cloud_adapter(site, monkeypatch, tmp_path):
 
 
 def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_path):
-    from galpi.backend.edit_guidance import BASE_INSTRUCTIONS
+    import json
+    from galpi.backend.edit_guidance import BASE_INSTRUCTIONS, COMMON_INSTRUCTIONS
+    from galpi.backend.runtime import Luna
+    from galpi.core.inkling import Inkling
+    from galpi.core.solar import _Provider
+    from galpi.writing.profiles import REPORT_DRAFT, REPORT_SHAPE
+    from galpi.writing.stages import DRAFT_ROLE
+    from tests.galpi.test_policy_stages import selected
     from tests.galpi.test_accounts import EMAIL, register
     from tests.galpi.test_application import action
 
@@ -206,7 +213,6 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
                 scoped_writing=True, accounts=frozenset({EMAIL}))
 
     class Capture(Recorder):
-        instructions = "author only"
 
         async def stream(self, inputs, tools, final, cap):
             self.trace.append((self.instructions, {t.get("name", t["type"]): t for t in tools}))
@@ -216,6 +222,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
     providers = []
     for spec in (LUNA, SOLAR, ink):
         adapter = Capture()
+        adapter.instructions = {"luna": Luna, "solar": _Provider, "inkling": Inkling}[spec.id].instructions
         adapter.trace = []
         adapter.key = spec.destination + ("fixture" if spec.destination.endswith("/") else "")
         providers.append((spec, adapter))
@@ -241,7 +248,23 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert "request_tools" in first[1] and "search_web" not in first[1]
             assert "personal_memory" not in first[1]
             assert first[0] == BASE_INSTRUCTIONS
-            assert draft[0] == final[0] == adapter.instructions == "author only"
+            assert adapter.instructions == COMMON_INSTRUCTIONS
+            assert draft[0] == BASE_INSTRUCTIONS + "\n" + DRAFT_ROLE
+            assert final[0] == BASE_INSTRUCTIONS
+            result = next(i for i in author if i.get("type") == "function_call_output")
+            assert json.loads(result["output"])["guidance"] == REPORT_DRAFT
+            direct = _thread(client, f"/work/{spec.id}/api")
+            adapter.replies = ["직접 지정 초안", "## 보고\n\n○ 의견 수렴 후 결정"]
+            send(client, direct, question, model=spec.id, auto_tools=True, onedit=selected())
+            assert len(adapter.trace) == 5
+            assert adapter.trace[-2][0] == draft[0]
+            assert adapter.trace[-1][0] == final[0]
+            manual, layout = adapter.inputs[-2:]
+            assert manual[-1]["content"][-2]["text"] == REPORT_DRAFT
+            for packet in (author, manual, editor, layout):
+                assert DRAFT_ROLE not in str(packet)
+            for packet in (editor, layout):
+                assert REPORT_SHAPE in packet[-1]["content"]
             adapter.replies = ["확인", "제한됨"]
             send(client, path, "공식 발표", web_first=True, **opts)
             assert "search_web" in adapter.trace[-1][1]
@@ -254,3 +277,48 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             denied = client.post(path + "/send", json=dict(model=spec.id, auto_tools=True,
                                  writing_mode="auto", text="조회", approve=True, web_first=True))
             assert denied.status_code == 400
+
+
+@pytest.mark.parametrize("model", ["solar", "inkling"])
+def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
+    from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+    from galpi.core.inkling import Inkling
+    from galpi.core.solar import _Provider
+    from galpi.writing.stages import DRAFT_ROLE
+    from tests.galpi.test_accounts import EMAIL, register
+    from tests.galpi.test_application import action
+    from tests.galpi.test_policy_stages import selected
+
+    monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES")
+    adapter = Inkling("fixture") if model == "inkling" else _Provider("fixture", None)
+    spec = SOLAR if model == "solar" else Model(
+        model, "Inkling", "OpenRouter", adapter.key, scoped_writing=True, accounts=frozenset({EMAIL}))
+    sent = []
+    replies = iter([action("writing_method", "pick", method="policy-report"),
+                    "자동 선택 초안", "## 보고서\n\n○ 개선 방안", "직접 지정 초안", "## 보고서\n\n○ 개선 방안"])
+
+    async def capture(messages, tools, final, cap, **kwargs):
+        sent.append(messages)
+        reply = next(replies)
+        if isinstance(reply, str):
+            yield "delta", reply
+            reply = dict(type="message", role="assistant", content=[dict(type="output_text", text=reply)])
+        yield "response", dict(status="completed", output=[reply])
+
+    monkeypatch.setattr(adapter, "request", capture)
+    app = Site.members(site.web.legacy, private_models(tmp_path / "wire", [(spec, adapter)]), site.web.archive)
+    with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
+        client.invite = site.invite
+        register(client, EMAIL)
+        upload = client.post(f"/work/{model}/api/files", headers={"X-Filename": "brief.txt"},
+                             content="도서관 운영일은 화요일과 목요일이다.".encode())
+        upload.raise_for_status()
+        for opts in (dict(writing_mode="auto"), dict(onedit=selected())):
+            send(client, _thread(client, f"/work/{model}/api"), "도서관 개선 보고서 작성해 줘.",
+                 model=model, auto_tools=True, files=[upload.json()["id"]], use_attached=True, **opts)
+    base = COMMON_INSTRUCTIONS
+    draft = base + "\n" + DRAFT_ROLE
+    assert [batch[0]["content"] for batch in sent] == [base, draft, base, draft, base]
+    for batch in sent:
+        assert [m["role"] for m in batch].count("system") == 1
+        assert batch[0]["role"] == "system" and DRAFT_ROLE not in str(batch[1:])

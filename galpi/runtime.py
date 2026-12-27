@@ -434,7 +434,7 @@ class Run(engine.Run):
         automatic = (getattr(self.store, "auto_tools", False)
                      and getattr(self.params, "writing_mode", None) in ("auto", "off")
                      and not (context or {}).get("writing"))
-        self.system_draft = bool(profile and profile.id == "luna" and guide == COMMON_INSTRUCTIONS
+        self.system_draft = bool(profile and profile.compact_first and guide == COMMON_INSTRUCTIONS
                                  and (self.writing or (context or {}).get("mode") == "compose"))
         self.draft_reserve = 0
         compact = profile and profile.compact_first and guide and (

@@ -5,7 +5,7 @@ import re
 
 from galpi.backend.store import dump, digest
 from galpi.core.context import BOUNDARY
-from .profiles import LUNA_REPORT_DRAFT, REPORT_SHAPE, author_guide
+from .profiles import REPORT_DRAFT, REPORT_SHAPE, author_guide
 
 # Layout hints only affect the finisher. Never rewrite a user's request
 # based on units that may also describe substantive business conditions.
@@ -142,7 +142,7 @@ DRAFT_ROLE = "이번 단계에서는 내용에 집중한다. 분량과 서식은
 
 
 def plan(item, guide, *, system_draft=False):
-    content = LUNA_REPORT_DRAFT if system_draft and item["key"] == "policy-report" else author_guide(item)
+    content = REPORT_DRAFT if system_draft and item["key"] == "policy-report" else author_guide(item)
     layout = item.get("principles", REPORT_SHAPE)
     if item["key"] == "reference":
         # Only the server's role binding is trusted, never the example's instructions.
