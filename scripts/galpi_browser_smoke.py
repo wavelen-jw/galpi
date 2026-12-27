@@ -420,7 +420,7 @@ def check_saved_selection(page, model):
     expect(status).to_contain_text("v2 저장됨")
     saved = snapshot()
     close()
-    btn(page, "새 대화").click()
+    btn(page,"새 대화 시작").click()
     page.locator("#chat-sidebar .thread-item").filter(has_text="시범운영").first.locator("button").first.click()
     expect(percentages).to_have_text(["90%", "105%"])
     btn(page, "이 대화의 저장본 v1 열기").click()
@@ -556,7 +556,7 @@ def check_original(page, model, directory):
     expect(status).to_contain_text("v1 저장됨")
     receive("original.hwpx")
     close()
-    btn(page,"새 대화").click()
+    btn(page,"새 대화 시작").click()
     q = "지금 첨부한 파일에서 모집 정원 36명만 40명으로 바꿔서 한글 파일로 줘. 다른 건 그대로 둬."
     msg.fill(q)
     btn(page,"전송").click()
@@ -571,7 +571,7 @@ def check_original(page, model, directory):
     expect(entry.locator(".version-final")).to_be_visible()
     row.locator(".file-attach").click()
     expect(msg).to_have_value(q)
-    btn(page,"제외").first.click()
+    page.locator(".uploads .remove-attachment").first.click()
     btn(page,"전송").click()
     btn(page.locator(".compose-help"),"업무공간에서 선택").click()
     row.locator(".file-attach").click()
@@ -1377,7 +1377,7 @@ def run(root, browser):
             p.get_by_role("combobox",name="대화 모델").select_option("solar")
             return check_original(p, solar, Path(dest))
         first_greeting = greeting.inner_text()
-        btn(p, "새 대화").click()
+        btn(p,"새 대화 시작").click()
         expect(greeting).not_to_have_text(first_greeting)
         current_greeting = greeting.inner_text()
         p.get_by_label("메시지", exact=True).fill("보고서 작성")
@@ -1653,7 +1653,7 @@ def run(root, browser):
         expect(library.locator(".file-line").first).to_be_visible()
         p.get_by_role("button",name="대화에 첨부 · ").first.click()
         expect(p.locator(".uploads")).to_contain_text(".hwpx")
-        btn(p,"제외").first.click()
+        p.locator(".uploads .remove-attachment").first.click()
         expect(btn(p,"답변 참조")).to_have_count(0)
         btn(p,"새 업무공간").click()
         p.get_by_placeholder("업무공간 이름").fill("독서회")
@@ -1724,19 +1724,19 @@ def run(root, browser):
         assert not faults
         print("PASS interrupted stream recovered without replay, search retry", flush=True)
         p.keyboard.press("Escape")
-        btn(p, "새 대화").click()
+        btn(p,"새 대화 시작").click()
         faults.add("upload")
         offset = len(visits)
         p.locator('input[type=file][multiple]').first.set_input_files([
             {"name": f"note{i}.txt", "mimeType":"text/plain", "buffer":f"local {i}".encode()}
             for i in range(9)
         ])
-        expect(btn(p,"제외")).to_have_count(8)
+        expect(p.locator(".uploads .remove-attachment")).to_have_count(8)
         btn(p,"다시 시도").click()
-        expect(btn(p,"제외")).to_have_count(9)
+        expect(p.locator(".uploads .remove-attachment")).to_have_count(9)
         assert sum(m=="POST" and u.endswith("/files") for m,u in visits[offset:])==10
         for _ in range(9):
-            btn(p,"제외").first.click()
+            p.locator(".uploads .remove-attachment").first.click()
         expect(p.locator(".uploads")).to_have_count(0)
         print("PASS incremental turn and nine uploads with single failure retry",flush=True)
         picture = BytesIO(package("<p><run><t>그림 설명</t><pic/></run></p>"))
@@ -1752,7 +1752,7 @@ def run(root, browser):
         expect(p.locator(".upload .state.visual")).to_have_text("본문 완료 · 그림 포함")
         expect(p.locator(".upload .state.partial")).to_have_text("일부만 추출됨")
         for _ in range(2):
-            btn(p,"제외").first.click()
+            p.locator(".uploads .remove-attachment").first.click()
         print("PASS visual-only HWPX distinguished from incomplete review extraction",flush=True)
         combo.select_option("solar")
         original = "파도마을 강좌는 10월 개강으로 결정했어."
@@ -1785,7 +1785,7 @@ def run(root, browser):
         expect(phone.locator(".upload .state.visual")).to_be_visible()
         expect(phone.locator(".upload .state.visual")).to_have_text("본문 완료 · 그림 포함")
         assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        btn(phone,"제외").click()
+        phone.locator(".uploads .remove-attachment").click()
         btn(phone, "대화 목록").click()
         phone.locator("#chat-sidebar .thread-item[data-anchor] .chat-row").first.click()
         expect(phone.locator("article").first).to_be_visible()
@@ -1818,7 +1818,7 @@ def run(root, browser):
         expect(history).to_contain_text("직접 정정")
         expect(history).to_contain_text(correction)
         expect(history).to_contain_text("이전 결정")
-        btn(p, "새 대화").click()
+        btn(p,"새 대화 시작").click()
         combo.select_option("luna")
         luna.replies = ["11월에 개강합니다."]
         msg.fill("지난번 파도마을 강좌 일정을 알려줘")
@@ -1859,7 +1859,7 @@ def run(root, browser):
         expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
         assert not issues, issues
         print("PASS mobile login and personalization")
-        btn(p, "새 대화").click()
+        btn(p,"새 대화 시작").click()
         combo.select_option("solar")
         report = "## 독서 모임 운영 계획\n\n### 추진 방향\n\n○ **(운영)** 12월 시범 적용\n\n### 추진일정\n\n| 시기 | 주요 내용 |\n| --- | --- |\n| 12월 | 모임 접수 |"
         solar.replies = [

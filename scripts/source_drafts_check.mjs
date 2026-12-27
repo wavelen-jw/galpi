@@ -1,7 +1,7 @@
 import {attachmentNotice} from "../web/attachmentNotice.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {composerDrafts} from "../web/composerDraft.ts";
+import {composerDrafts,parseDraft,fileScopeIssue} from "../web/composerDraft.ts";
 import {sourceLocation,cellText} from "../web/citationDisplay.ts";
 
 test("unsent text is local to the tab, account and chat, and can be cleared",()=>{
@@ -55,4 +55,23 @@ test("office extraction limits are described in Korean",()=>{
   assert.match(ppt,/그림/);
   assert.doesNotMatch(ppt,/not_extracted/);
   assert.match(attachmentNotice({name:"draft.hwp",status:"partial",warnings:'["hwp_layout_and_styles_unverified"]'}),/서식/);
+});
+
+test("draft context keeps exact edition order, skill revision and account scope",()=>{
+  const files=[4,2].map(version=>({id:"D0123456789abcde"+version,name:"같은 파일.hwpx",version}));
+  const skill={key:"planning",sha256:"a".repeat(64)};
+  const data={files,skill,workspace:"w33"};
+  assert.deepEqual(parseDraft(JSON.stringify(data)),data);
+  assert.equal(parseDraft(""),undefined);
+  for(const raw of ["{",JSON.stringify({...data,files:[files[1],files[1]]}),
+    JSON.stringify({...data,skill:{key:"planning"}})])
+    assert.equal(parseDraft(raw).skill,"reselect");
+  const spaces=[{name:"w33",title:"시험 공간",discoverable:true}];
+  const file={workspace:"w33"};
+  assert.equal(fileScopeIssue(file,"w33",spaces),"");
+  assert.equal(fileScopeIssue(file,"",spaces,true),"");
+  assert.match(fileScopeIssue(file,"",spaces,false),/시험 공간/);
+  assert.match(fileScopeIssue(file,"other",spaces,true),/시험 공간/);
+  assert.equal(fileScopeIssue({workspace:""},"w33",spaces),"");
+  assert.ok(fileScopeIssue({workspace:null},"",spaces,true));
 });

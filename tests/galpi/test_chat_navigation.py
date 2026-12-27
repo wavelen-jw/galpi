@@ -29,7 +29,7 @@ def test_chat_navigation_and_copy(browsers, site):
             h = {
                 k: v
                 for k, v in q.headers.items()
-                if k in ("x-galpi-workspace", "content-type")
+                if k in ("x-galpi-workspace", "content-type", "x-filename", "x-reuse-identical", "x-library-delta")
             }
             r = c.request(
                 q.method,
@@ -175,5 +175,38 @@ def test_chat_navigation_and_copy(browsers, site):
             t.goto(HOST + "/")
             expect(msg).to_be_enabled()
             expect(t.locator("article")).to_have_count(0)
+            new_chat = t.get_by_role("button", name="새 대화 시작", exact=True)
+            for text in ["짧게", "가" * 29, "나" * 30, "첫째\n둘째"]:
+                msg.fill(text)
+                t.once("dialog", lambda dialog: dialog.dismiss())
+                new_chat.click()
+                expect(msg).to_have_value(text)
+                t.once("dialog", lambda dialog: dialog.accept())
+                new_chat.click()
+                expect(msg).to_have_value("")
+
+            attach = t.get_by_role("button", name="첨부", exact=True)
+            attach.click()
+            t.get_by_role("button", name="업무공간에서 선택", exact=True).click()
+            expect(t.locator("#library")).to_be_visible()
+            t.keyboard.press("Escape")
+            expect(attach).to_be_focused()
+            t.locator("input[type=file][multiple]").first.set_input_files([
+                {"name": name, "mimeType": "text/plain", "buffer": name.encode()}
+                for name in ["첫째.txt", "둘째.txt"]
+            ])
+            buttons = t.locator(".uploads .remove-attachment")
+            expect(buttons).to_have_count(2)
+            expect(buttons.first).to_have_accessible_name("첫째.txt v1 제외")
+            msg.fill("두 자료 비교")
+            t.reload()
+            expect(msg).to_have_value("두 자료 비교")
+            expect(buttons).to_have_count(2)
+            expect(buttons.first).to_have_accessible_name("첫째.txt v1 제외")
+            buttons.first.press("Enter")
+            expect(buttons.first).to_have_accessible_name("둘째.txt v1 제외")
+            expect(buttons.first).to_be_focused()
+            buttons.first.press("Enter")
+            expect(msg).to_be_focused()
         finally:
             b.close()

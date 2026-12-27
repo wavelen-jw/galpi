@@ -969,6 +969,10 @@ export function useDocuments(o: Options) {
     setOff(false);
     if (writing) setIntent(null);
   }
+  function restoreWriting(choice:WritingChoice|"off"|undefined){
+    setOff(choice==="off");
+    setIntent(typeof choice==="object"?choice:null);
+  }
   async function beforeSend(id: string, retry?: Turn, question=""): Promise<Send> {
     if (!available) return {};
     if (!retry && automaticPending) throw Error("선택한 글을 확인한 뒤 전송하세요.");
@@ -1168,7 +1172,7 @@ export function useDocuments(o: Options) {
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
-    writing, missingFile, writingFiles:o.writingFiles, auth:o.auth, saveMarkdown:o.download,
+    writing, restoreWriting, missingFile, writingFiles:o.writingFiles, auth:o.auth, saveMarkdown:o.download,
     changedHistory:useAction((rows:Doc[],restored?:Doc)=>{
       if(!e?.source||!rows.some(row=>row.id===e.source))return;
       o.remember(rows);

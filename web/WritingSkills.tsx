@@ -38,14 +38,14 @@ function choice(m:Entry):WritingChoice {
   if ("owned" in m) return skillChoice(m);
   return {spec:{key:m.key,sha256:m.sha256},title:"작성 스킬 · "+m.title,files:[],hint:m.inputs};
 }
-export async function marketSkill(auth:HostAccess,id:string,sha256:string,add:boolean) {
+export async function marketSkill(auth:HostAccess,id:string,sha256:string,add:boolean,signal?:AbortSignal) {
   if(id.startsWith("personal-")){
-    const item=await hostApi<Skill>(auth,"personal-get",{key:id});
-    if(item.sha256!==sha256)throw Error("editor_writing_changed");
+    const item=await hostApi<Skill>(auth,"personal-get",{key:id},signal);
+    if(item.sha256!==sha256 || item.available===false)throw Error("editor_writing_changed");
     if(add)await hostApi(auth,"personal-add",{key:id,sha256,added:true});
     return choice(item);
   }
-  const item=(await hostApi<Method[]>(auth,"writing-skills",{})).find(m=>m.key===id&&m.sha256===sha256);
+  const item=(await hostApi<Method[]>(auth,"writing-skills",{},signal)).find(m=>m.key===id&&m.sha256===sha256);
   if(!item)throw Error("editor_writing_changed");
   return item.operation==="compile-hwpx"?undefined:choice(item);
 }

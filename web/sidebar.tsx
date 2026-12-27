@@ -380,6 +380,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     const project=c.pinned && projects.find(f=>f.id===c.project);
     return <div key={c.id} className="thread-item" data-anchor={c.id} data-group={group(c)} {...dnd.row(item)}>
       <button className="chat-row" disabled={p.navigationBlocked} aria-current={c.id===p.visible?"page":undefined}
+        aria-label={c.title==="새 대화"?"새 대화 열기 · "+(c.updated?chatTime(c.updated)+" · ":"")+(p.list.indexOf(c)+1)+"번째"+(c.head_status==="running"?" 작성 중":""):undefined}
         title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
         {p.documents?<Icon name="chat" size={16}/>:!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
         {c.head_status === "running" && <small>작성 중</small>}
@@ -490,7 +491,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <Icon name={p.mobile?"cross":"panel"}/></button>
     </header>
     <div className="side-actions">
-      <button className="new-chat side-item" disabled={p.navigationBlocked} onClick={()=>p.start()} aria-label="새 대화">
+      <button className="new-chat side-item" disabled={p.navigationBlocked} onClick={()=>p.start()} aria-label="새 대화 시작">
         <Icon name="compose" size={18}/>새 대화</button>
       <button className="icon-btn search-trigger" title={"대화 검색 ("+shortcut+" K)"} aria-label="대화 검색" onClick={p.search}>
         <Icon name="search" size={19}/></button>

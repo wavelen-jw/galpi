@@ -1,3 +1,4 @@
+import {fileScopeIssue} from "./composerDraft";
 import {localTime} from "./versionLabel";
 import {WorkspaceNote,type NoteTask} from "./WorkspaceNote";
 import "./workHub.css";
@@ -721,6 +722,7 @@ export function FileLibrary(p: Props) {
         </div>}
       </div>
       {searchBoth&&filtered&&<small>필터를 해제하면 공유 문서함도 함께 검색합니다.</small>}
+      {paged && term && latest && <small>검색은 최신 버전만 대상으로 합니다. 버전 목록을 펼치면 이전 판본도 선택할 수 있습니다.</small>}
       {p.teams && searchBoth && !filtered && <SharedHits key={JSON.stringify([term,latest])}
         origin={origin} restored={()=>setOrigin(undefined)} clear={clearSearch} personal={loading||failed?undefined:visible.length+(page.more?"+":"")} client={p.teams} term={term} latest={latest} open={(target,offset)=>{setOrigin({source:target.source,offset});p.switchLibrary(true,target);}}/>}
       {!!progress.length && <p role="status">파일 등록 중 · {progress.filter(i=>i.id||i.error).length}/{progress.length}</p>}
@@ -901,7 +903,8 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
   const toggleTool=(next:typeof tool)=>selectTool(old=>old===next?undefined:next);
   const attached = p.selected.includes(d.id);
   const restricted=!d.approved && !(p.directChat && d.pending);
-  const disabled=p.blocked || p.web || attached || restricted;
+  const scopeIssue=p.paged?fileScopeIssue(d,p.conversationScope,p.spaces,p.discover):"";
+  const disabled=p.blocked || p.web || attached || restricted || !!scopeIssue;
   const attach=()=>{p.remember([d]);p.attach(d.id);};
   const label = attached ? "첨부됨" : "대화에 첨부";
   const {label:status, detail} = fileStatus(d);
@@ -926,13 +929,14 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           {!d.final&&d.id===d.newest&&((!d.archived&&(d.saved||/\.hwpx?$/i.test(d.name)))||!!d.reviewing)&&<span className="hub-state">{d.reviewing?"검토 중":"작성 중"}</span>}
           {d.final && <span className="version-final">확정본</span>}
           {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && localTime(d.created*1000)}</small>}
-          <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {subtitle}</small>
+          <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {scopeIssue?"현재 대화에 첨부 불가":subtitle}</small>
+          {scopeIssue&&p.picking&&<small>{scopeIssue}</small>}
         </div>
       </div>
       <div className={p.picking?"file-quick picking":"file-quick"}>
         {!p.picking&&quickActions(p,d)}
         {p.picking&&restricted&&p.directChat&&<button disabled={p.blocked} onClick={()=>p.permit(d.id,true)}>사용 차단 해제</button>}
-        <button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={d.name+" · "+label}
+        <button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={scopeIssue||d.name+" · "+label}
           disabled={disabled} onClick={attach}><Icon name={attached ? "check" : "clip"} size={17}/>
           <span>{label}</span></button>
       </div>
