@@ -102,5 +102,17 @@
     "coreCache": "shared-sha256-v1",
     "transport": "parallel-redeem-v1",
     "entryMetrics": "timing-v1"
+  },
+  "2.1.12": {
+    "sdk": "c97cc92fcf094da97bf2dc9e329225ec198474deb3341f85bf6312b577dfe16e",
+    "runtime": "d3ce15c159cad6b69e79c652251f3ec3feb4e8ebe3a5c7371108e9919675256d",
+    "server": "73507bcd938aa7956b02b55fce19dec261c15fb05b35f48bd3b21d56fbd0a5e6",
+    "developmentSource": "c6e48fbe0afee38676d49bfb30e1cf411f84e5f7",
+    "app": "f93ecfecc029edb5b33dd1d3dbcc5f9bc5e8158ab11d7d995f9ef409c56d80e8",
+    "inventory": "86d78b02855d9c5b172a8de2b046a08ac8dca13bd00694a2c2a4c79699b28c41",
+    "sdkManifest": "6b0833d99f570dfe4927c0c6b486777564f97da6a460969236d0085f72ccddb9",
+    "coreCache": "shared-sha256-v1",
+    "transport": "parallel-redeem-v1",
+    "entryMetrics": "timing-v1"
   }
 }

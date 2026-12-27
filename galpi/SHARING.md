@@ -101,14 +101,14 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 
 다운로드 중 입력에 대한 상태 확인 수정은 2.1.1 임베드 런타임에 포함됩니다. SDK만 바꾸면 적용되지 않습니다.
 
-공동편집의 수동 종료에는 `explicit-close-v1`을 지원하는 온편집 서버가 필요합니다. 온편집 2.1.11의 SDK·임베드 런타임·공동편집 서버를 한 세트로 사용합니다. 아래 명령은 기존 기본판을 유지하고 별도 폴더에 개발본을 빌드합니다.
+공동편집의 수동 종료에는 `explicit-close-v1`을 지원하는 온편집 서버가 필요합니다. 온편집 2.1.12의 SDK·임베드 런타임·공동편집 서버를 한 세트로 사용합니다. 아래 명령은 기존 기본판을 유지하고 별도 폴더에 개발본을 빌드합니다.
 
 ```sh
-KIT=/path/to/open2111/kit
+KIT=/path/to/open2112/kit
 (cd "$KIT" && sha256sum -c SHA256SUMS) || exit 1
-python3 scripts/stage_onedit.py --dev-2111 "$KIT" || exit 1
+python3 scripts/stage_onedit.py --dev-2112 "$KIT" || exit 1
 BUILD=$(mktemp -d) || exit 1
-GALPI_ONEDIT_DEV_KIT=2.1.11 node_modules/.bin/vite build --base /work/ --outDir "$BUILD/dist"
+GALPI_ONEDIT_DEV_KIT=2.1.12 node_modules/.bin/vite build --base /work/ --outDir "$BUILD/dist"
 ```
 
 사용자가 창을 닫거나 로그아웃해도 방과 문서는 남습니다. 개별 접속 자격은 유효 시간이 있으며 회원·게스트 권한을 확인해 갱신합니다. 같은 버전으로 재시작할 때는 기존 갈피 데이터와 온편집 작업 저장소를 함께 유지하고 같은 주소와 포트에서 `node start-workspace.mjs --resume work-XXXXXX`를 사용하세요.
