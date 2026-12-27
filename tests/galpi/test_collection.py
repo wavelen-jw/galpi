@@ -247,12 +247,12 @@ def test_regular_room_has_no_submission_permission(panel_host):
 
 @pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="requires isolated PostgreSQL")
 def test_collection_upgrade_matches_new_install():
-    from galpi.pg_primary import installation_sql, SCHEMA_FILE
+    from galpi.pg_primary import SCHEMA_FILE
     from galpi.pg_transfer import postgres, statement
 
     upgrade = (ROOT / "scripts/galpi_collections_upgrade.sql").read_text()
-    assert installation_sql() == SCHEMA_FILE.read_text()
-    assert upgrade.partition("BEGIN;\n")[2].partition("\nCOMMIT;")[0] in installation_sql()
+    ddl = upgrade.partition("BEGIN;\n")[2].partition("\nCOMMIT;")[0]
+    assert ddl and ddl in SCHEMA_FILE.read_text(encoding="utf-8")
     ns = "galpi_collection_" + uuid4().hex
     with postgres() as pg:
         pg.autocommit = True

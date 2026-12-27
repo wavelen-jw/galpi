@@ -212,10 +212,12 @@ def test_readonly_open_pins_scope_and_edition_without_a_version_base(api):
     args=dict(kind="open",binding=LOCAL,sessionId=sid)
     assert post(api,"plan",**args,source=other,readonly=True).status_code==404
     editable=post(api,"plan",**args,source=source).json()
-    session=api.app.state.onedit.sessions[sid]
-    assert editable["file"]["scope"]=="edit" and session.draft["base"]==source
+    editor=api.app.state.onedit
+    with editor.store.db() as db:
+        assert editable["file"]["scope"]=="edit" and load(editor,db,sid).draft["base"]==source
     plan=post(api,"plan",**args,source=source,readonly=True).json()
-    assert session.draft["base"] is None and plan["destination"]["hostVersion"]==source
+    with editor.store.db() as db:
+        assert load(editor,db,sid).draft["base"] is None and plan["destination"]["hostVersion"]==source
     file=plan["file"]
     assert file["scope"]=="readonly" and file["sha256"]==digest(raw)
     op=plan["operationId"]

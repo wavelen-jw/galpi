@@ -178,11 +178,10 @@ def test_restart_and_uid_reuse_do_not_skip_or_double_count(manager, inbox):
 
 @pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="requires disposable PostgreSQL")
 def test_upgrade_existing_postgres_with_active_phase_one_collection():
-    from galpi.pg_primary import installation_sql, SCHEMA_FILE
+    from galpi.pg_primary import SCHEMA_FILE
     from galpi.pg_transfer import postgres, statement
 
-    tables = installation_sql()
-    assert tables == SCHEMA_FILE.read_text()
+    tables = SCHEMA_FILE.read_text(encoding="utf-8")
     upgrades = []
     for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql", "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql", "galpi_collection_report_upgrade.sql"):
         sql = (ROOT / "scripts" / name).read_text()

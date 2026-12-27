@@ -3,7 +3,6 @@
 import asyncio
 import os
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 
@@ -196,10 +195,11 @@ def test_no_terminal_response_or_empty_text_can_retry_but_refusal_cannot(
 
 
 @pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="isolated PostgreSQL only")
-def test_retry_schedule_survives_postgres_migration_and_restart(manager, project, job, advance_report, monkeypatch):
+def test_retry_schedule_survives_postgres_restore_and_restart(
+    manager, project, job, advance_report, monkeypatch, tmp_path
+):
     from galpi.backend.store import Store
-    from galpi.pg_primary import promote
-    from galpi.pg_transfer import postgres, statement
+    from tests.galpi.test_pg_backup import restored_store
 
     _, key, _, deliver = project
     root = manager.web.work.state.store.root
@@ -207,10 +207,9 @@ def test_retry_schedule_survives_postgres_migration_and_restart(manager, project
     deliver(form("교육 20명"), 1)
     monkeypatch.setattr(report, "render", lambda *_: dict(error="layout"))
     scheduled = job[2]()
-    namespace = "galpi_recovery" + uuid4().hex
 
-    def restart():
-        store = Store(root)
+    def restart(restored_root):
+        store = Store(restored_root)
         report.backfill(store)
         with store.db() as db:
             status = report.describe(store, db, key, owner)
@@ -221,15 +220,12 @@ def test_retry_schedule_survives_postgres_migration_and_restart(manager, project
         with store.db() as db:
             return report.describe(store, db, key, owner)
 
-    with postgres() as pg:
-        promote(root, pg, namespace)
-        try:
-            scheduled = restart()
-            assert scheduled["status"] == "pending" and len(scheduled["recovery"]["events"]) == 2
-            monkeypatch.setattr(report, "render", lambda _, text: sample(text))
-            ready = restart()
-            assert ready["status"] == "ready" and ready["recovery"]["state"] == "recovered"
-            assert "20명" in line(ready, "metrics")["text"]
-        finally:
-            pg.rollback()
-            pg.execute(statement("DROP SCHEMA {} CASCADE", namespace))
+    # Reopen the restored database twice, leaving the original queue untouched.
+    with restored_store(root, tmp_path, monkeypatch) as restored:
+        scheduled = restart(restored.root)
+        assert scheduled["status"] == "pending" and len(scheduled["recovery"]["events"]) == 2
+        monkeypatch.setattr(report, "render", lambda _, text: sample(text))
+        ready = restart(restored.root)
+        assert ready["status"] == "ready" and ready["recovery"]["state"] == "recovered"
+        assert "20명" in line(ready, "metrics")["text"]
+    assert job[0]()["recovery"]["events"] == scheduled["recovery"]["events"][:1]
