@@ -320,8 +320,18 @@ def manuscript(text, slots, previous=None):
         # in a separate sentence. Reject a neighbouring agency's numbers or
         # conditions without mistaking a preceding sentence for its subject.
         for sentence in re.split(r"(?<=[.!?])\s+", raw):
+            refs_here = SLOT.findall(sentence)
+            # In a sequence of value-first pairs, each figure belongs to the
+            # following agency. Require consistent order for the whole list.
+            pairs = list(zip(refs_here[::2], refs_here[1::2]))
+            if pairs and len(refs_here) % 2 == 0 and all(
+                re.fullmatch(r"A[0-9]+_[0-9]+", value) and name in owners for value, name in pairs
+            ):
+                if any(value.split("_")[0] != name for value, name in pairs):
+                    raise Unavailable
+                continue
             current = None
-            for ref in SLOT.findall(sentence):
+            for ref in refs_here:
                 if ref in owners:
                     current = ref
                 elif "_" in ref and (owners or ref.startswith(("C", "Q"))):

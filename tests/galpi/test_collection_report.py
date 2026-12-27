@@ -683,6 +683,19 @@ def test_revision_keeps_line_identity_and_checks_joint_ownership():
             manuscript(invalid, slots, old)
 
 
+def test_value_first_comparison_checks_each_following_agency():
+    from galpi.collection_insight import manuscript, Unavailable
+
+    slots = dict(기한="내일", 기준="현재 기준", 현황="모두 반영", M1="57명",
+                 A1="여울군", A1_1="25명", A2="산들시", A2_1="32명")
+    body = OUTLINE.replace("신청 절차의 공통 애로 점검", "최소 {A1_1}({A1}), 최대 {A2_1}({A2})")
+    assert manuscript(body, slots)[1][3]["auto"] == "최소 25명(여울군), 최대 32명(산들시)"
+    for wrong in (body.replace("{A1_1}", "{A2_1}"), body.replace("{A2_1}", "{A1_1}"),
+                  body.replace("{A1}", "{A2}"), body.replace("{A2}", "{A1}")):
+        with pytest.raises(Unavailable):
+            manuscript(wrong, slots)
+
+
 def test_prior_draft_is_bound_to_approved_sources_and_only_automatic_text(manager, project, job):
     provider = manager.web.models.allowed["luna"]
     path, _, _, deliver = project
