@@ -12,7 +12,7 @@ from galpi.collection_reading import MARKER
 
 
 # The only attachments accepted from disk for a live run are the generated
-# trial request, initial 20-person response and two corrections (25 and 28).
+# trial request, initial 20-person response, 25-person correction and optional 28.
 TRIAL_HASHES = {
     "request": "9acdf5331cce3498ccd9a5451ec718a11caca76a16c5489577336372bfcfc173",
     "0": "970d9ebd4539e3b77d54438b13ed653f3c25e715f4ef8b5b5ed8028605c68871",
@@ -35,7 +35,8 @@ class SyntheticReportModel(Luna):
         # from synthetic manuscripts by the test itself, including the expected
         # contents of the new and edited submissions made through the browser.
         if os.getenv("GALPI_SYNTHETIC_WORKS_FIXTURES") and any(
-            sha256(docs[k]).hexdigest() != v for k, v in TRIAL_HASHES.items()
+            sha256(docs[k]).hexdigest() != v
+            for k, v in TRIAL_HASHES.items() if k != "fix-28" or k in docs
         ):
             raise ValueError("Only the approved synthetic WORKS attachment set can be replayed")
         for key, raw in docs.items():

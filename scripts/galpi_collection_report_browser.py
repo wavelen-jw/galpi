@@ -15,7 +15,7 @@ from playwright.sync_api import expect
 
 from galpi_collection_browser import _document, _editor, _rendered
 from galpi_collection_mail_browser import MANAGER, TITLE, _page, _worker
-from galpi_collection_report_probe import SyntheticReportModel
+from galpi_collection_report_probe import TRIAL_HASHES, SyntheticReportModel
 from galpi_collection_review_browser import HEADER, LABEL, _REOPEN, _SEED, _cell, _native, _readback
 from galpi_panel_browser import btn
 from galpi_works_browser import A, B, AGENCIES, REQUEST, _member
@@ -67,7 +67,15 @@ def _samples(assets):
             ("fix-25", "03-가람시-정정-25명.hwpx"),
             ("fix-28", "04-가람시-재정정-28명.hwpx"),
         ):
-            docs[key] = (Path(trial) / name).read_bytes()
+            attachment = Path(trial) / name
+            if key == "fix-28" and not attachment.exists():
+                # A three-file trial ends with the received 25-person edition.
+                # Do not silently substitute a generated second correction.
+                del docs[key]
+                continue
+            docs[key] = attachment.read_bytes()
+            if sha256(docs[key]).hexdigest() != TRIAL_HASHES[key]:
+                raise ValueError("Unexpected synthetic WORKS fixture")
     return docs
 
 
@@ -161,7 +169,8 @@ def verify_collection_report(browser, host, code, site, out):
     _, _, [structure] = _document(out / "교육실적-서식.hwpx")
     lab = site.works_lab
     worker = site.work.state.collection_mail
-    _worker(worker, worker.task.get_loop())  # Control mail batches. Leave reporting running throughout.
+    loop = worker.task.get_loop()
+    _worker(worker, loop)  # Control mail batches. Leave reporting running throughout.
     start = datetime(2026, 12, 21, tzinfo=timezone.utc)
     lab.add(REQUEST, start, TITLE, docs["request"], recipients=AGENCIES)
     page = _member(browser, host, code, *MANAGER)
@@ -225,10 +234,10 @@ def verify_collection_report(browser, host, code, site, out):
         captured.value.save_as(dest)
         return dest
 
-    def join(url):
+    def join(url, author="나래"):
         guest = _page(browser)
         guest.goto(url, wait_until="domcontentloaded")
-        guest.get_by_label("이름", exact=True).fill("나래")
+        guest.get_by_label("이름", exact=True).fill(author)
         btn(guest, "참여하기").click()
         return guest, _editor(guest)
 
@@ -243,8 +252,13 @@ def verify_collection_report(browser, host, code, site, out):
 
     def first_guest(i):
         name = AGENCIES[i][0]
+        row = board.locator(".collection-row").filter(has_text=name)
         guest, frame = join(links[name])
-        # Fill in both cells in the blank form through the editor, including the agency name.
+        peer, other = join(links[name], "다솜")
+        assert peer.context is not guest.context
+        expect(row.locator(".collection-state")).to_have_text("미제출")
+        # Each author fills one cell and sees the other author's change before submission.
+        guest.bring_to_front()
         sheet = frame.locator("#pages .page").first
         label = sheet.locator("svg text").filter(has_text=re.compile("기관명|^관$")).first
         expect(label).to_be_visible()
@@ -254,17 +268,33 @@ def verify_collection_report(browser, host, code, site, out):
         guest.mouse.click(box["x"] + box["width"] * 0.59, anchor["y"] + anchor["height"] / 2)
         guest.keyboard.insert_text(name)
         _rendered(frame, name)
-        _cell(guest, frame)
-        guest.keyboard.insert_text(f"교육 {20 + i}명")
+        peer.bring_to_front()
+        _rendered(other, name)
+        _cell(peer, other)
+        peer.keyboard.insert_text(f"교육 {20 + i}명")
+        _rendered(other, f"교육 {20 + i}명")
+        expect(peer.locator(".guest-editor .editor-status")).to_contain_text("동기화됨")
+        shot("03-guest-peer", peer)
+        guest.bring_to_front()
         _rendered(frame, f"교육 {20 + i}명")
         expect(guest.locator(".guest-editor .editor-status")).to_contain_text("동기화됨")
+        page.bring_to_front()
+        expect(row.locator(".collection-state")).to_have_text("작성 중")
+        expect(tally).to_have_text(f"{len(applied)}/47")
+        row.scroll_into_view_if_needed()
+        shot("03-board-editing")
+        guest.bring_to_front()
         submit(guest, "제출하기")
         shot("03-guest-first", guest)
+        peer.context.close()
         guest.context.close()
         page.bring_to_front()
         applied[i] = 20 + i
-        expect(board.locator(".collection-row").filter(has_text=name)).to_contain_text("공동편집")
+        expect(row).to_contain_text("공동편집")
+        expect(row.locator(".collection-state")).to_have_text("반영 완료")
         expect(tally).to_have_text(f"{len(applied)}/47")
+        assert editions(name) == 1
+        passed("Two guests edited separate cells on the same link, saw both changes and submitted one edition.")
 
     def update_nuri(url, prior, generation):
         row = board.locator(".collection-row").filter(has_text=B)
@@ -328,10 +358,13 @@ def verify_collection_report(browser, host, code, site, out):
         if panel.get_attribute("data-status") == "failed":
             error = panel.get_by_role("alert").first.inner_text()
             retries.append(dict(action=retry, error=error, count=len(applied)))
+            checkpoint()
             print("Retry", retry, error, flush=True)
             shot(f"retry-{len(retries)}")
             btn(panel, retry).click()
-            expect(panel).to_have_attribute("data-status", re.compile(r"ready|review"), timeout=publication_timeout)
+            expect(panel).not_to_have_attribute("data-status", "failed")
+            expect(panel).to_have_attribute("data-status", re.compile(r"ready|review|failed"), timeout=publication_timeout)
+            assert panel.get_attribute("data-status") != "failed", panel.get_by_role("alert").first.inner_text()
         if prior:
             expect(panel).not_to_have_attribute("data-source", prior)
 
@@ -598,11 +631,24 @@ def verify_collection_report(browser, host, code, site, out):
     assert kept.read_bytes() == initial_book.read_bytes()
     passed("A blank correction was recorded. The 20-person original, report and book stayed byte-identical.")
 
-    for key, count in [(202, 25), (203, 28)]:
-        reply(key, 0, f"fix-{count}", correction=True)
+    corrections = [25, 28] if "fix-28" in docs else [25]
+    for number, count in enumerate(corrections, start=1):
+        previous_time = row.locator(".collection-when").inner_text()
+        reply(201 + number, 0, f"fix-{count}", correction=True)
         applied[0] = count
-        scan()
-        expect(row).to_contain_text("반영 완료")
+        # Let the real background poller discover the correction, without
+        # pressing the manual check button or reloading the dashboard.
+        _worker(worker, loop, interval=2)
+        try:
+            # Consecutive valid corrections have the same visible status.
+            expect(row.locator(".collection-when")).not_to_have_text(previous_time, timeout=120000)
+            expect(row.locator(".collection-state")).to_have_text("반영 완료", timeout=120000)
+        finally:
+            _worker(worker, loop)
+        assert editions(A) == 2 + number
+        expect(tally).to_have_text("47/47")
+        shot(f"10-auto-{count}")
+        passed(f"Automatic mail check applied {count} without a manual check. Still 47 agencies.")
         latest, corrected = snapshot(f"10-mail-{count}", latest, overview, peek=True)
         changed_only(closed, corrected, 0)
         assert files[corrected.name]["source_hashes"][0] == sha256(docs[f"fix-{count}"]).hexdigest()
@@ -610,15 +656,16 @@ def verify_collection_report(browser, host, code, site, out):
         closed = corrected
     reply(204, 0, "0")
     scan()
-    assert ready() == latest and editions(A) == 4
-    passed("Only one applied edition changed for each of the 25 and 28 mail corrections. Late 20 stayed historical.")
+    assert ready() == latest and editions(A) == 2 + len(corrections)
+    passed("Only one applied edition changed per correction. Late 20 stayed historical.")
 
     update_nuri(links[B], latest, files[closed.name]["generation"])
     revised, final = snapshot("11-current-47", latest, overview, peek=True)
-    assert files[final.name]["people"] == 2034
+    total = 2021 + (corrections[-1] - 20) + (26 - 21)
+    assert files[final.name]["people"] == total
     changed_only(closed, final, 1)
     passed(
-        "Mail and coauthor receipts of 21 shared one edition. A guest revision to 26 brought 47 agencies to 2,034."
+        f"Mail and coauthor receipts of 21 shared one edition. A guest revision to 26 brought 47 agencies to {total:,}."
     )
 
     reopen()
@@ -630,10 +677,11 @@ def verify_collection_report(browser, host, code, site, out):
     expect(evidence).to_have_count(1)
     btn(evidence, "원문 열기").click()
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
-    _rendered(reader.frame_locator("iframe"), "교육 28명")
+    _rendered(reader.frame_locator("iframe"), f"교육 {corrections[-1]}명")
     shot("12-current-evidence")
     original = download(btn(reader, "HWPX 다운로드"), "12-current-evidence")
     source_hash = sha256(original.read_bytes()).hexdigest()
+    assert original.read_bytes() == docs[f"fix-{corrections[-1]}"]
     assert source_hash == files[final.name]["source_hashes"][0]
     btn(reader, "제출본 닫기").click()
     review.get_by_text("반영 근거 47곳", exact=True).click()
@@ -652,7 +700,7 @@ def verify_collection_report(browser, host, code, site, out):
     btn(reader, "제출본 닫기").click()
     btn(review, "검토 닫기").click()
     passed(
-        "Reopened the exact 28-person source, then retrieved the confirmed 30-agency report and 20-person source byte-for-byte."
+        f"Reopened the exact {corrections[-1]}-person source, then retrieved the confirmed 30-agency report and 20-person source byte-for-byte."
     )
 
     book = compilation(revised, final, "14-submissions-47", peek=True)
@@ -682,10 +730,11 @@ def verify_collection_report(browser, host, code, site, out):
     frame = page.frame_locator('iframe[title="온편집"]')
     _rendered(frame, overview)
     expect(frame.locator("#pages .page")).to_have_count(1)
-    expect(frame.locator("#pages .page svg").first).to_contain_text(re.compile(r"2\s*,?\s*0\s*3\s*4\s*명"))
+    displayed = frame.locator("#pages .page svg").first
+    expect(displayed).to_contain_text(re.compile(r"\s*,?\s*".join(str(total)) + r"\s*명"))
     full_sheet(frame, "15-reopened-one-page")
     passed(
-        "Opened the current download through Onedit's file picker. It rendered one page with the user sentence and 2,034."
+        f"Opened the current download through Onedit's file picker. It rendered one page with the user sentence and {total:,}."
     )
     assert not site.recorders[1].inputs
     if live:
@@ -706,7 +755,7 @@ def verify_collection_report(browser, host, code, site, out):
         database="isolated PostgreSQL",
         transport="local HTTPS OAuth and Mail fixture",
         trial_files=bool(os.getenv("GALPI_SYNTHETIC_WORKS_FIXTURES")),
-        fixture_sha256={key: sha256(docs[key]).hexdigest() for key in ("request", "0", "fix-25", "fix-28")},
+        fixture_sha256={key: sha256(docs[key]).hexdigest() for key in TRIAL_HASHES if key in docs},
         model_requests=len(provider.calls) if live else 0,
         models=sorted({call["model"] for call in provider.calls}) if live else [],
         instruction=instruction,
