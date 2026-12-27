@@ -670,6 +670,8 @@ def test_ai_reformat_only_after_onedit_overflow(manager, project, job, monkeypat
     first = refresh()
     assert first["status"] == "ready" and len(formats) == 2
     assert len(provider.inputs) == 3 and provider.inputs[2][1]["content"] == long
+    assert "한 쪽을 넘겼다" not in provider.inputs[1][-1]["content"]
+    assert "한 쪽을 넘겼다" in provider.inputs[2][-1]["content"]
     assert change("save", edits={"overview": "총괄자 긴 원고"}).is_success
     failed = refresh()
     assert len(provider.inputs) == 3 and failed["status"] == "failed"
@@ -739,6 +741,13 @@ def test_planning_formatter_groups_and_inline_addition():
     assert all("[" not in r["auto"] for r in rows)
     _, rows = manuscript(body.replace("[examples]", "[+] [!examples]"), slots, old)
     assert rows[3]["id"] == "examples" and rows[3]["invalidated"]
+
+    from galpi.collection_revision import paragraphs
+
+    combined = ["○ [analysis] [!examples] 공통 판단과 달라진 사례"]
+    assert list(paragraphs(combined, old)) == ["○ [!examples] 공통 판단과 달라진 사례"]
+    protected = dict(old, protected=["analysis"])
+    assert list(paragraphs(combined, protected)) == ["○ [analysis] 공통 판단과 달라진 사례"]
 
 
 def test_majority_flips_without_counting_duplicate_or_missing_answers():

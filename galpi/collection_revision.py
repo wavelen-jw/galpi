@@ -95,15 +95,21 @@ def previous(record, task, data, allowed):
 LINK = re.compile(r"\[(!?)((?:overview|status|analysis|examples|actions)\d*|\+)\]\s*")
 
 
-def paragraphs(lines):
-    """A formatter may join a new observation to an existing paragraph."""
+def paragraphs(lines, previous=None):
+    """Adjacent references label a single observation. Text between them starts a new one."""
+    protected = set(previous.get("protected", ())) if previous else set()
+
+    def identity(match):
+        # Keep the local edit attached if a formatter merged two observations.
+        # Without an edit prefer the changed claim, then a named continuation.
+        refs = LINK.finditer(match[0])
+        return max(refs, key=lambda m: (m[2] in protected, bool(m[1]), m[2] != "+"))[0].rstrip() + " "
+
     for line in lines:
         if not line.startswith("○ "):
             yield line
             continue
-        # A formatter can label one revised observation both an addition
-        # and a continuation. The specific reference carries the identity.
-        line = re.sub(r"\[\+\]\s*(?=\[!?[a-z])", "", line)
+        line = re.sub(rf"(?:{LINK.pattern}){{2,}}", identity, line)
         markers = list(LINK.finditer(line))
         start = 2
         for marker in markers[1:]:
