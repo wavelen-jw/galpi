@@ -34,7 +34,8 @@
 
   // Keep track of user edits, not untouched defaults or page-provided data.
   const edits = new Map();
-  let restore, applying = false;
+  let restore, versions, applying = false;
+  const versionNumber = value => Number.isSafeInteger(value) && value > 0;
   const valueOf = field => toggle(field) ? field.checked : field.type === "select-multiple"
     ? JSON.stringify(Array.from(field.selectedOptions, option => option.value)) : field.value;
   const send = message => parent.postMessage(message, "*");
@@ -78,6 +79,53 @@
   }
 
 
+  // A later edition may have rearranged its controls. Never infer a match
+  // from document order or the index of a repeated name across editions.
+  function targets(keys, version) {
+    if (version !== undefined && (!versionNumber(version) || !restore || (versions && !versions.has(version)))) return;
+    if (!Array.isArray(keys) || keys.length > 128 ||
+        keys.some(k => typeof k !== "string" || k.length > 256)) return;
+    const wanted = new Set(keys);
+    if (wanted.size !== keys.length) return;
+    const matched = new Map();
+    if (!wanted.size) return matched;
+    for (const field of document.querySelectorAll(controls)) {
+      if (!field.id && !field.name) continue;
+      const name = key(field);
+      if (!wanted.has(name)) continue;
+      if (!eligible(field) || matched.has(name)) return;
+      if (field.id) {
+        if (document.querySelectorAll("#" + CSS.escape(field.id)).length !== 1) return;
+      } else if (document.getElementsByName(field.name).length !== 1) return;
+      matched.set(name, field);
+    }
+    return matched.size === wanted.size ? matched : undefined;
+  }
+
+  function plan(fields, version) {
+    const matched = targets(Object.keys(fields), version);
+    if (!matched) return;
+    // Try each value on a detached copy first. A removed choice or a new
+    // range constraint must not silently clear or clamp an unfinished edit.
+    for (const [name, field] of matched) {
+      const copy = field.cloneNode(true);
+      const value = fields[name];
+      if (!apply(copy, value) || valueOf(copy) !== value) return;
+      // A programmatic assignment can exceed newly tightened limits without
+      // changing the value. Leave required-but-empty fields unfinished.
+      if (copy.validity.rangeUnderflow || copy.validity.rangeOverflow ||
+          (copy.maxLength >= 0 && typeof value === "string" && value.length > copy.maxLength)) return;
+      if (copy instanceof HTMLSelectElement &&
+          Array.from(copy.selectedOptions).some(option => option.matches(":disabled"))) return;
+      if (field.type === "radio" && field.name && value) {
+        for (const peer of document.getElementsByName(field.name)) {
+          if (peer !== field && peer.form === field.form && peer.type === "radio" && fields[key(peer)]) return;
+        }
+      }
+    }
+    return matched;
+  }
+
   // A row may have been committed and the form cleared in the same click.
   // Replace the old field set atomically with only the edits still on screen.
   function currentEdits() {
@@ -91,8 +139,12 @@
   }
 
   Object.defineProperty(window, "galpiWork", {value:Object.freeze({
-    onRestore(callback) {
+    onRestore(callback, options) {
       if (typeof callback !== "function") throw new TypeError("복원 함수를 확인하세요.");
+      const accepted = options?.versions;
+      if (accepted !== undefined && (!Array.isArray(accepted) || !accepted.every(versionNumber)))
+        throw new TypeError("복원 가능한 작업 형식을 확인하세요.");
+      versions = accepted === undefined ? undefined : new Set(accepted);
       restore = callback;
       send({type:"galpi.work.ready"});
     },
@@ -128,6 +180,14 @@
   }, true);
   addEventListener("message", ({source, data}) => {
     if (source !== parent) return;
+    if (data?.type === "galpi.work.probe") {
+      let compatible = false;
+      try {
+        compatible = !applying && !!targets(data.keys, data.version);
+      } catch { /* A malformed or ambiguous field is not a match. */ }
+      send({type:"galpi.work.compatible", request:data.request, compatible});
+      return;
+    }
     if (data?.type === "galpi.work.forget") {
       edits.clear();
       return;
@@ -157,6 +217,27 @@
     let count = 0, restored = false;
     applying = true;
     try {
+      if (data.upgrade === true) {
+        if (!fields || typeof fields !== "object" || Array.isArray(fields)) return;
+        const stateful = Object.hasOwn(data, "state");
+        const version = data.state?.v;
+        if (stateful && !versionNumber(version)) return;
+        let matched = plan(fields, version);
+        if (!matched) return;
+        if (stateful) {
+          if (restore(data.state) !== true) return;
+          // A successful result render can replace the form itself.
+          matched = plan(fields, version);
+          if (!matched) return;
+        }
+        for (const [name, field] of matched) {
+          apply(field, fields[name]);
+          edits.set(name, {field, value:valueOf(field)});
+        }
+        count = matched.size;
+        restored = true;
+        return;
+      }
       if (Object.hasOwn(data,"state")) {
         if (typeof restore !== "function" || restore(data.state) !== true) return;
         restored = true;

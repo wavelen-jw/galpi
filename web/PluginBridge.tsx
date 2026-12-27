@@ -69,10 +69,11 @@ const consent:Record<string,string>={
   "chat.write":"입력창에 넣기", "sources.read":"자료 선택하기", "document.propose":"온편집에서 검토",
 };
 
-export function PluginBridge({src,run,item,context,collapse,service,resume,expired}:Props) {
+export function PluginBridge({src,run,item,context,collapse,service,resume,previousWork,expired}:Props) {
   const frame=useRef<HTMLIFrameElement>(null);
   const current=useRef<Call|undefined>(undefined);
   const [ready,setReady]=useState(false);
+  const [generation,reload]=useState(0);
   const [call,show]=useState<Call>();
   const [picking,pick]=useState(false);
   const [selected,select]=useState<string[]>([]);
@@ -182,9 +183,10 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,expir
   const chosen=useRef(false);
   return <>
     {resume&&<PluginWork account={account} resume={resume} group={item.workKey}
+      previousWork={previousWork} version={item.version} restart={()=>{setReady(false);reload(n=>n+1);}}
       standalone={item.kind!=="url"&&!item.permissions.length} run={run} frame={frame} ready={ready}
       blocked={context.blocked||!!call} expired={expired}/>}
-    <PluginFrame frame={frame} src={src} title={item.name} run={run} account={account} service={service} onReady={()=>setReady(true)}
+    <PluginFrame key={generation} frame={frame} src={src} title={item.name} run={run} account={account} service={service} onReady={()=>setReady(true)}
       blocked={context.blocked||!!call}/>
     {call && picking && <ConnectorSources recipient={item.name} account={account} model={model} workspace={workspace}
       pick={p=>{chosen.current=true;pick(false);void approve(call,p);}}

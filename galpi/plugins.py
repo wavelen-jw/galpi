@@ -37,6 +37,27 @@ def _describe(service):
     return fields
 
 
+def _work_handles(uid, item, history, principal, upstream, network):
+    """Opaque tab identifiers only, never credentials or a grant for an earlier version."""
+    key, versions = history
+    binding = []
+    if upstream:
+        app = upstream.service
+        # File profiles have no activation revision. Bind them to the actual
+        # login, API and pinned routes, including trusted certificate bytes.
+        binding.append(app.revision or [app.login, app.assets, app.apis,
+            [app.network.fingerprint(url) for url in sorted(app.endpoints)]])
+    elif item["kind"] == "url":
+        binding.append(network.fingerprint(item["url"]))
+
+    def handle(version):
+        scope = [uid, item["id"], version, key, principal, *binding]
+        return sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+
+    return dict(resume=handle(item["version"]),
+                previousWork=[dict(version=v, resume=handle(v)) for v in versions])
+
+
 def _client(url):
     # Insert exactly one JSON string, never credentials or response data.
     arg = json.dumps(url).replace("<", r"\u003c").encode("ascii")
@@ -160,7 +181,7 @@ class PluginHost:
         self._runs: dict[str, Run] = {}
         self._lock = Lock()
 
-    def _issue(self, session, uid, item, files, upstream=None, principal="", preview=None):
+    def _issue(self, session, uid, item, files, upstream, preview, work):
         now = monotonic()
         key = secrets.token_urlsafe(32)
         size = sum(map(len, files.values()))
@@ -175,13 +196,8 @@ class PluginHost:
                 raise HTTPException(503, "실행 중인 앱이 많습니다. 잠시 후 다시 시도하세요.")
             self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream, preview)
         ticket: dict = {"src": PREFIX + key + "/index.html", "run": key}
-        if item:
-            # An opaque draft namespace, never accepted as a credential. Reinstalling,
-            # switching grants or signing in to a different service account rotates it.
-            scope = [uid, item["id"], item["version"], item["_grant"], principal]
-            if upstream:
-                scope.append(upstream.service.revision)
-            ticket["resume"] = sha256(json.dumps(scope).encode()).hexdigest()
+        if work:
+            ticket.update(work)
         if upstream:
             ticket["service"] = _describe(upstream.service)
         return ticket
@@ -370,17 +386,19 @@ class PluginHost:
                 _SERVICE_SLOTS.release()
         else:
             files = package.files(self.network, kind, content, reserved=directory.reserved if directory else frozenset())
+        work = None
         with self.site.db() as db:
             _identity(db, name, uid)
             if item:
                 store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
+                work = _work_handles(uid, item, store.work_history(db, uid, item), principal, upstream, self.network)
             if preview:
                 store.preview(db, uid, self.orgs, *preview)
             if directory:
                 _Directory(self, db).require(uid, url, app)
         # Inspect only the already isolated preview package, never a normal launch.
         issues = plugin_compat.inspect_files(files, remote=kind == "url") if not item else None
-        ticket = self._issue(name, uid, item, files, upstream, principal, preview)
+        ticket = self._issue(name, uid, item, files, upstream, preview, work)
         if issues is not None:
             ticket["issues"] = issues
         return ticket

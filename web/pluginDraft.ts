@@ -39,11 +39,24 @@ export function validState(state:unknown):state is WorkState {
   return check(state,0);
 }
 export const workPrefix=(account:string)=>prefix+encodeURIComponent(account)+":";
+export type PreviousDraft={version:number;key:string;draft:Draft};
+// Only the current authenticated launch supplies handles. Do not infer access
+// by scanning for similar app names, version numbers or library work groups.
+export function previousDrafts(account:string,handles:{version:number;resume:string}[],current:string){
+  const records:PreviousDraft[]=[];
+  for(const {version,resume} of handles){
+    if(!/^[a-f0-9]{64}$/.test(resume)||resume===current)continue;
+    const key=workPrefix(account)+resume;
+    const draft=readDraft(key);
+    if(draft)records.push({key,version,draft});
+  }
+  return records.sort((a,b)=>b.draft.updated-a.draft.updated);
+}
 export function readDraft(key:string):Draft|null|undefined{
   try{
     const raw=sessionStorage.getItem(key);
     if(raw===null)return null;
-    if(raw.length>limit)return;
+    if(new TextEncoder().encode(raw).length>limit)return;
     const {fields,updated,state,excerpt,group}=JSON.parse(raw);
     if(!validFields(fields)||!Number.isFinite(updated)||(state!==undefined&&!validState(state))
       ||(excerpt!==undefined&&typeof excerpt!=="string")||(group!==undefined&&typeof group!=="string"))return;
@@ -57,12 +70,7 @@ export function writeDraft(key:string,draft:Draft):string{
     if(new TextEncoder().encode(raw).length>limit)return tooLarge;
     if(sessionStorage.getItem(key)===null){
       const keys=Object.keys(sessionStorage).filter(k=>k.startsWith(prefix));
-      if(keys.length>=slots){
-        const oldest=keys.map(k=>({k,t:readDraft(k)?.updated??0})).sort((a,b)=>a.t-b.t);
-        sessionStorage.setItem(key,raw);
-        for(const {k} of oldest.slice(0,keys.length-slots+1))sessionStorage.removeItem(k);
-        return "";
-      }
+      if(keys.length>=slots)return "이 탭의 임시저장 16개가 가득 찼습니다. 기존 작업을 보관한 뒤 불필요한 임시저장을 삭제하세요.";
     }
     sessionStorage.setItem(key,raw);
     return "";

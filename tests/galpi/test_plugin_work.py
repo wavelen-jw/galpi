@@ -157,3 +157,94 @@ def test_failed_state_restore_leaves_inputs_untouched(sandbox):
     assert not page.evaluate("ack.restored")
     assert page.evaluate("ack.count") == 0
     assert frame.locator("#current").input_value() == "unchanged"
+
+
+def exchange(page, action, **payload):
+    return page.evaluate("""message => new Promise((resolve,reject) => {
+      const host = document.querySelector('iframe').contentWindow;
+      const request = String(Math.random());
+      const timer = setTimeout(() => reject(new Error("Missing work response")), 3000);
+      function receive({source,data}) {
+        if (source !== host || data?.request !== request) return;
+        clearTimeout(timer);
+        removeEventListener("message", receive);
+        resolve(data);
+      }
+      addEventListener("message", receive);
+      host.postMessage({...message, request}, "*");
+    })""", dict(type=action, **payload))
+
+
+def test_update_probes_only_stable_controls_and_declared_versions(sandbox):
+    page, open_files = sandbox
+    frame = open_files({"index.html": b"""
+      <input id="item"><textarea name="note"></textarea><input>
+      <input id="dup"><input id="dup"><input name="group"><input name="group">
+      <input id="token"><input id="hidden" hidden><input type="password" id="pwd">
+      <output>untouched</output>
+      <script>galpiWork.onRestore(s => {
+        document.querySelector("output").textContent = "called";
+        return true;
+      }, {versions:[1,2]});</script>"""})
+    assert frame.locator("output").inner_text() == "untouched"
+
+    def probe(keys, **values):
+        result = exchange(page, "galpi.work.probe", keys=keys, **values)
+        assert result["type"] == "galpi.work.compatible"
+        return result["compatible"]
+
+    keys = ["text:id:item", "textarea:name:note:0"]
+    assert probe(keys) and probe(keys, version=1) and probe([], version=2)
+    assert not probe(keys, version=3) and not probe(keys, version="1")
+    for key in ["text:id:item", "text:position:2", "text:id:dup", "text:name:group:0", "text:id:token",
+                "text:id:hidden", "password:id:pwd", "text:id:renamed", "number:id:item"]:
+        assert not probe([*keys, key], version=1)
+    assert frame.locator("output").inner_text() == "untouched"
+    assert frame.locator("#item").input_value() == ""
+
+
+def test_update_validates_entire_draft_before_touching_inputs(sandbox):
+    page, open_files = sandbox
+    frame = open_files({"index.html": b"""
+      <input id="item" value="initial"><select id="category"><option>new</option></select>
+      <input id="limit" type="range" max="100"><input type="number" id="amount" min="1" max="100">
+      <textarea id="title" maxlength="3" required></textarea><output>initial</output>
+      <script>
+        for (const event of ["input","change"]) document.addEventListener(event, () => {
+          document.querySelector("output").textContent = "event";
+        });
+        galpiWork.onRestore(s => {
+          if (!s.valid) return false;
+          document.querySelector("output").textContent = s.result;
+          document.querySelector("#item").replaceWith(document.createElement("input"));
+          document.querySelector("input").id = "item";
+          return true;
+        }, {versions:[1]});
+      </script>"""})
+    item = frame.locator("#item")
+    assert item.input_value() == "initial"
+    fields = {"text:id:item": "working", "textarea:id:title": ""}
+    good = dict(v=1, valid=True, result="123")
+    for state, extra in [(good, {"select-one:id:category":"removed"}), (good, {"range:id:limit":"101"}),
+                         (good, {"number:id:amount":"101"}), (good, {"number:id:amount":"0"}),
+                         (good, {"textarea:id:title":"too long"}),
+                         (dict(good, v=2), {}), (dict(good, valid=False), {})]:
+        result = exchange(page, "galpi.restore.v1", fields={**fields, **extra}, state=state, upgrade=True)
+        assert result["type"] == "galpi.restored.v1" and not result["restored"] and result["count"] == 0
+        assert frame.locator("output").inner_text() == item.input_value() == "initial"
+    result = exchange(page, "galpi.restore.v1", fields=fields, state=good, upgrade=True)
+    assert result["restored"] and result["count"] == 2
+    assert frame.locator("output").inner_text() == "123" and item.input_value() == "working"
+
+
+def test_update_native_inputs_do_not_accept_structured_work(sandbox):
+    page, open_files = sandbox
+    frame = open_files({"index.html": b'<input id="text" value="initial">'})
+    assert frame.locator("#text").input_value() == "initial"
+    fields = {"text:id:text":"draft"}
+    assert not exchange(page, "galpi.work.probe", keys=list(fields), version=1)["compatible"]
+    assert not exchange(page, "galpi.restore.v1", fields=fields, state={"v":1}, upgrade=True)["restored"]
+    assert frame.locator("#text").input_value() == "initial"
+    assert exchange(page, "galpi.work.probe", keys=list(fields))["compatible"]
+    ack = exchange(page, "galpi.restore.v1", fields=fields, upgrade=True)
+    assert ack["restored"] and ack["count"] == 1 and frame.locator("#text").input_value() == "draft"

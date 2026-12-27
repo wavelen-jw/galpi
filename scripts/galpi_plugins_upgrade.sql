@@ -30,6 +30,14 @@ ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS grant_key t
 ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS data_key text NOT NULL DEFAULT gen_random_uuid()::text;
 \ir ../galpi/plugins.sql
 
+-- A pre-upgrade tab used the unprefixed grant for its local work namespace.
+-- Seed it once, never reset it to the latest run grant on subsequent upgrades.
+ALTER TABLE galpi_plugin_installs ADD COLUMN IF NOT EXISTS work_key text;
+UPDATE galpi_plugin_installs SET work_key=replace(grant_key,'market.','') WHERE work_key IS NULL;
+ALTER TABLE galpi_plugin_installs
+    ALTER COLUMN work_key SET DEFAULT gen_random_uuid()::text,
+    ALTER COLUMN work_key SET NOT NULL;
+
 -- Previous releases tied values to an installation with ON DELETE CASCADE.
 -- Backfill in the same transaction as the key change, before accepting writes.
 DO $retain$

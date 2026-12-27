@@ -27,6 +27,9 @@ iframe.plugin-loading {visibility:hidden;}
 .plugin-options input {flex:none;accent-color:var(--brand)}
 .plugin-options b {display:block;font-size:13px;margin-bottom:3px;color:var(--strong)}
 .plugin-actions {display:flex;justify-content:flex-end;gap:10px}
+.plugin-archive .plugin-actions {flex-wrap:wrap}
+.plugin-archive p {margin:0;color:var(--sub)}
+.plugin-archive textarea {overflow-wrap:anywhere}
 
 .plugin-work {display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;color:var(--sub);font-size:12px;padding:4px 12px;
   border-bottom:1px solid var(--line);background:var(--well)}

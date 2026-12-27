@@ -193,3 +193,13 @@ def test_draft_scope_after_reauthentication(service):
     other = start(a, item, username="employee")
     assert first["run"] != again["run"] and first["resume"] == again["resume"] != other["resume"]
     assert first["resume"] not in a.get(again["src"], headers=FRAME).text
+    second = form(a, "publish", id=item["id"], version="1", latest="1").json()
+    assert "previousWork" not in command(a, second, "run").json()
+    updated = start(a, second)
+    assert updated["previousWork"] == [dict(version=1, resume=first["resume"])]
+    assert start(a, second, username="employee")["previousWork"] == [dict(version=1, resume=other["resume"])]
+    assert first["resume"] not in a.get(updated["src"], headers=FRAME).text
+    # A different service configuration at the same URL cannot read the earlier draft.
+    host.apps.update(parse_apps([dict(APP_CONFIG, apis=APP_CONFIG["apis"][:1])], host.network))
+    changed = start(a, second)
+    assert changed["resume"] != updated["resume"] and first["resume"] not in str(changed)

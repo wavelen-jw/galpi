@@ -123,6 +123,18 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
     app = apps.create(pg_session, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
     apps.data(pg_session, OWNER, ORGS, app["id"], 1, "storage.set", dict(key="k", value=True))
     pg_session.commit()
+    # Upgrade a pre-existing market grant without invalidating an open tab.
+    pg.execute("ALTER TABLE galpi_plugin_installs DROP COLUMN work_key")
+    grant, = pg.execute("SELECT grant_key FROM galpi_plugin_installs").fetchone()
+    pg.execute("UPDATE galpi_plugin_installs SET grant_key='market.'||grant_key")
+    with pytest.raises(HTTPException) as err:
+        edit(pg_session, OWNER, "delete", app)
+    assert err.value.status_code == 503
+    assert upgrade(pg_session.namespace).returncode == 0
+    assert pg.execute("SELECT work_key FROM galpi_plugin_installs").fetchone()[0] == grant
+    pg.execute("UPDATE galpi_plugin_installs SET grant_key=gen_random_uuid()::text")
+    assert upgrade(pg_session.namespace).returncode == 0
+    assert pg.execute("SELECT work_key FROM galpi_plugin_installs").fetchone()[0] == grant
     pg.execute("""ALTER TABLE galpi_plugin_data
         DROP CONSTRAINT galpi_plugin_data_account_fkey, DROP CONSTRAINT galpi_plugin_data_set_pkey,
         DROP COLUMN data_key, DROP COLUMN app_name, DROP COLUMN updated,
@@ -133,7 +145,7 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
         edit(pg_session, OWNER, "delete", app)
     assert err.value.status_code == 503
     pg.execute("DROP TABLE galpi_plugin_history")
-    pg.execute("ALTER TABLE galpi_plugin_installs DROP COLUMN grant_key, DROP COLUMN data_key")
+    pg.execute("ALTER TABLE galpi_plugin_installs DROP COLUMN grant_key, DROP COLUMN data_key, DROP COLUMN work_key")
     pg.execute("ALTER TABLE galpi_plugin_versions DROP COLUMN notes")
     assert upgrade(pg_session.namespace).returncode == 0
     restored, package = apps.resolve(pg_session, OWNER, ORGS, app["id"], 1)
@@ -251,6 +263,7 @@ def test_reconnect_is_explicit_non_destructive_and_invalidates_existing_runs(db)
     with pytest.raises(HTTPException):
         apps.authorize(db, MEMBER, ORGS, key, 1, grant=old["_grant"])
     issued, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
+    assert issued["workKey"] != old["workKey"]
     with pytest.raises(HTTPException):  # Old confirmation before switching the connected set.
         personal("delete", **change)
     change.update(revision=personal("read", **target)["revision"])
@@ -258,6 +271,7 @@ def test_reconnect_is_explicit_non_destructive_and_invalidates_existing_runs(db)
         with pytest.raises(HTTPException):
             personal("delete", **change, **invalid)
     personal("delete", **change, key="장부")
+    assert apps.authorize(db, MEMBER, ORGS, key, 1)["workKey"] != issued["workKey"]
     with pytest.raises(HTTPException):
         apps.authorize(db, MEMBER, ORGS, key, 1, grant=issued["_grant"])
     current = personal("read", **target)
@@ -390,4 +404,21 @@ def test_reinstall_and_reshare_cannot_reactivate_old_tickets(db):
         with pytest.raises(HTTPException):
             apps.authorize(db, MEMBER, ORGS, key, 1, grant=old["_grant"])
         new, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
+        assert new["workKey"] != old["workKey"]
+        with pytest.raises(HTTPException):
+            apps.work_history(db, MEMBER, old)
         assert apps.authorize(db, MEMBER, ORGS, key, 1, grant=new["_grant"])["installed"]
+
+
+def test_work_history_groups_only_static_packages_or_matching_url_and_login_mode(db):
+    initial = apps.create(db, OWNER, ORGS, META, APP)
+    url = b"https://app.internal/"
+    item = initial
+    for kind, content, previous in [
+        ("url", url, []), ("url", b"login:" + url, []), ("url", b"login:" + url + b"other", []),
+        ("zip", b"static-package", [1]), ("url", b"login:" + url, [3]), ("html", APP, [5, 1]),
+    ]:
+        item = apps.publish(db, OWNER, ORGS, dict(item, kind=kind), content)
+        issued, _ = apps.resolve(db, OWNER, ORGS, item["id"], item["version"])
+        assert apps.work_history(db, OWNER, issued)[1] == previous
+        assert item["workKey"] == initial["workKey"]

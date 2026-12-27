@@ -65,7 +65,8 @@ export function PluginVersions({item,keep,change}:{
       {target.kind==="url"&&<small>내부 서비스는 실행할 때 해당 주소의 현재 내용을 불러옵니다.</small>}
     </div>
     <PermissionDiff before={item.permissions} after={target.permissions} checked={approved} change={approve}/>
-    {target.version!==item.version&&<small>버전을 바꾸면 이전 판본의 임시 작업을 복원할 수 없습니다. 필요한 결과를 먼저 보관하세요. 개인 저장 데이터는 유지됩니다.</small>}
+    {target.version!==item.version&&<small>같은 탭에서 새 버전을 실행하면 호환되는 이전 작업을 복원할 수 있습니다. 저장본은 판본별로 유지됩니다.
+      {(item.kind==="url"||target.kind==="url")&&" 내부 서비스 주소·설정·로그인 계정이 바뀌면 이전 작업에 접근할 수 없습니다. 변경 전 현재 앱에서 저장본을 내려받으세요."}</small>}
     {restoring?<div className="pl-restore">
       <p>v{target.version}을 복사해 새 버전 v{item.latest+1}로 등록합니다. 직접 공유받은 동료는 업데이트를 선택할 수 있습니다. 마켓에는 별도로 게시하세요.</p>
       <div className="pl-actions">

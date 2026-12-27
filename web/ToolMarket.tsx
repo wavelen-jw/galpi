@@ -189,7 +189,7 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit}:Omit<FormPr
       {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
     </dl>
     {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
-      {continued&&" 이전 작업은 현재 판본에서 복원하세요. 업데이트하면 임시 작업이 이어지지 않습니다."}</p>}
+      {continued&&" 이 탭에서 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
     {kind==="plugin"&&continued&&!newer(item)&&<p className="tm-help">이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요.</p>}
     {kind==="skill"&&!item.builtin&&(item.updatedEdition?
       <p className="tm-help">원본이 바뀌어 자동 선택이 중지됐습니다. 스킬 관리에서 지침과 자료를 확인한 뒤 새 판본으로 다시 추가하세요.</p>:

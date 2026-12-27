@@ -38,6 +38,9 @@ def _ready(db):
         if not str(exc).startswith("upgrade_schema_required:"):
             raise
         raise HTTPException(503, "플러그인 저장소를 먼저 설치하세요.") from None
+    if not db.execute("""SELECT 1 FROM pg_attribute WHERE attrelid='galpi_plugin_installs'::regclass
+            AND attname='work_key' AND atttypid='text'::regtype AND attnotnull AND NOT attisdropped""").fetchone():
+        raise HTTPException(503, "플러그인 저장소 업그레이드가 필요합니다.")
 
 
 def _text(value, limit, *, multiline=False):
@@ -109,7 +112,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
         FROM audience WHERE owner=:uid OR shared OR publication IS NOT NULL)
         SELECT p.id,p.owner,p.recipients,p.organizations,p.offered AS latest,p.display_name,p.shared,p.publication,
         v.version,v.name,v.description,v.kind,v.permissions,v.address,
-        replace(i.grant_key,'market.','') AS grant_key,i.data_key,
+        replace(i.grant_key,'market.','') AS grant_key,i.data_key,i.work_key,
         (i.version=v.version AND i.permissions=v.permissions) AS installed"""
     if history:
         # A direct grantee can also roll back releases they previously used.
@@ -148,7 +151,7 @@ def revoke_market(db, key, orgs):
         release = db.execute("""SELECT version,scope,org FROM galpi_market
             WHERE kind='plugin' AND source=? AND owner=? AND status='public'""", (key,owner)).fetchone()
     # Keep market pins across a public update, never across withdrawal.
-    # The rotating UUID (used for tickets, drafts and data) is unchanged
+    # The rotating run grant is unchanged
     # while another route, e.g. a direct share, still grants this edition.
     audience = [u for u, group in orgs.items() if release and release["scope"] == "org" and group == release["org"]]
     args = dict(key=key, owner=owner, everyone=int(bool(release and release["scope"] == "all")),
@@ -189,7 +192,7 @@ def _item(uid, row) -> dict:
     if item["installed"]:
         # The library can identify local drafts for this installation without
         # learning the grant itself or the authenticated service principal.
-        item["workKey"] = digest(("tab-work:" + row["grant_key"]).encode())
+        item["workKey"] = digest(("tab-work:" + row["work_key"]).encode())
     if "versions" in row.keys():
         item["versions"] = row["versions"]
         for release in item["versions"]:
@@ -256,6 +259,28 @@ def resolve(db, uid, orgs, key, version):
     # This grant stays in the server-side run. Reinstalling the same edition
     # or returning to it later must never revive a previous execution ticket.
     return dict(_item(uid, row), _grant=row["grant_key"]), row["content"]
+
+
+def work_history(db, uid, item):
+    """Return only installation-local work identifiers, never old code or grants.
+
+    A previously installed market edition can supply a draft even when that
+    edition can no longer be launched. URL references include the login mode.
+    """
+    row = db.execute("""SELECT i.work_key, ARRAY(
+            SELECT h.version FROM galpi_plugin_history h
+            JOIN galpi_plugin_versions prior ON prior.plugin=h.plugin AND prior.version=h.version
+            WHERE h.account=i.account AND h.plugin=i.plugin AND h.version<>i.version
+              AND CASE WHEN v.kind='url' THEN prior.kind='url' AND prior.address=v.address
+                       AND prior.content=v.content ELSE prior.kind IN ('html','zip') END
+            ORDER BY h.version DESC)
+        FROM galpi_plugin_installs i JOIN galpi_plugin_versions v
+          ON v.plugin=i.plugin AND v.version=i.version
+        WHERE i.account=? AND i.plugin=? AND i.version=? AND replace(i.grant_key,'market.','')=?""",
+        (uid, item["id"], item["version"], item["_grant"])).fetchone()
+    if not row:
+        raise HTTPException(403, _UNAVAILABLE)
+    return row
 
 
 def _install(db, uid, key, version, requested, *, market=False):
@@ -491,7 +516,7 @@ def personal(db, uid, orgs, data, *, allow_url=None):
         if type(data.get("version")) is not int or data["version"] != item["version"]:
             raise HTTPException(409, _CHANGED)
         # Switch without merging or overwriting another set, even on key collisions.
-        db.execute("""UPDATE galpi_plugin_installs SET data_key=?,grant_key=
+        db.execute("""UPDATE galpi_plugin_installs SET data_key=?,work_key=gen_random_uuid()::text,grant_key=
             (CASE WHEN grant_key LIKE 'market.%' THEN 'market.' ELSE '' END)||gen_random_uuid()::text
             WHERE account=? AND plugin=?""", (dataset,uid,plugin))
     else:
@@ -505,7 +530,7 @@ def personal(db, uid, orgs, data, *, allow_url=None):
         else:
             db.execute(sql, target)
         # A running app must not save the deleted values back in the background.
-        db.execute("""UPDATE galpi_plugin_installs SET grant_key=
+        db.execute("""UPDATE galpi_plugin_installs SET work_key=gen_random_uuid()::text,grant_key=
             (CASE WHEN grant_key LIKE 'market.%' THEN 'market.' ELSE '' END)||gen_random_uuid()::text
             WHERE account=? AND plugin=? AND data_key=?""", target)
     return dict(items=_datasets(db, uid, orgs, allow_url))

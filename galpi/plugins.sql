@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_installs (
     version bigint NOT NULL,
     permissions text[] NOT NULL,
     grant_key text NOT NULL DEFAULT gen_random_uuid()::text,
+    -- Stable across edition changes, independent of the short-lived run grant.
+    work_key text NOT NULL DEFAULT gen_random_uuid()::text,
     data_key text NOT NULL DEFAULT gen_random_uuid()::text,
     PRIMARY KEY(account, plugin),
     FOREIGN KEY(plugin,version) REFERENCES galpi_plugin_versions(plugin,version) ON DELETE CASCADE
