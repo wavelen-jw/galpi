@@ -24,7 +24,7 @@ type Actions={
   save:(file:Preview)=>Promise<void>;
   bundle:(source:string)=>Promise<void>;
 };
-type Dialog="review"|"instruction";
+export type ReportMode="start"|"review"|"instruction";
 function scope(file:ReportFile,total:number,report?:Report|null){
   const details=[];
   if(report?.current?.source===file.source){
@@ -103,10 +103,9 @@ function RecoveryNotice({progress}:{progress:Recovery}){
   </div>;
 }
 
-export function CollectionReport(props:Actions & {initialSettings?:boolean;onSettingsClose?:()=>void}){
-  const {board,busy,act}=props;
+export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?:ReportMode)=>void}){
+  const {board,busy,act,dialog,show}=props;
   const report=board.report;
-  const [dialog,show]=useState<Dialog|undefined>(props.initialSettings?"instruction":undefined);
   const [combining,wait]=useState(false);
   const [error,fail]=useState("");
   if(!report)return null;
@@ -120,7 +119,7 @@ export function CollectionReport(props:Actions & {initialSettings?:boolean;onSet
   async function combine(source:string){
     wait(true);fail("");
     try{await props.bundle(source);}
-    catch{fail("판본이 바뀌었거나 병합하지 못했습니다. 갱신 후 다시 시도하세요. 개별 파일은 그대로 유지됩니다.");}
+    catch{fail("판본이 바뀌었거나 제출 서식에 보고서를 한 쪽으로 합칠 수 없습니다. 최신 판본을 확인하고 보고서와 전체취합본을 따로 받을 수 있습니다.");}
     finally{wait(false);}
   }
   async function retry(version:number){
@@ -174,10 +173,7 @@ export function CollectionReport(props:Actions & {initialSettings?:boolean;onSet
     </details>}
     {latest&&<ReportComparison board={board} view={props.view}/>}
     {error&&<div role="alert">{error}</div>}
-    {dialog&&<ReportDialog {...props} start={props.initialSettings} report={report} mode={dialog} close={()=>{
-      show(undefined);
-      if(dialog==="instruction")props.onSettingsClose?.();
-    }}/>}
+    {dialog&&<ReportDialog {...props} report={report} mode={dialog} close={()=>show()}/>}
   </section>;
 }
 
@@ -199,12 +195,12 @@ function Evidence({file,board,view,archive}:Pick<Actions,"board"|"view">&{file:R
   </details>;
 }
 
-function periodNotice(title:string,cutoff:number){
+export function periodNotice(title:string,cutoff:number){
   const period=title.trim().match(/^(\d{4})년\s*(1[0-2]|0?[1-9])월(?:\s|$)/);
   if(!period)return null;
   const month=Date.UTC(Number(period[1]),Number(period[2])-1);
   if(month<=(cutoff+9*3600)*1000)return null;
-  return <p className="report-update">취합명에 적힌 {period[0].trim()}은 집계 기준일보다 뒤입니다. 계획과 실적 중 어느 수치인지 확인하세요.</p>;
+  return `취합명의 ${period[0].trim()}은 집계 기준일보다 뒤입니다. 계획과 실적 중 어느 수치인지 확인하세요.`;
 }
 
 function ComparisonTable({line}:{line:Line}){
@@ -221,7 +217,7 @@ function ComparisonTable({line}:{line:Line}){
   </div>;
 }
 
-function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;close:()=>void}){
+function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>void}){
   const {report,mode,close,busy,act,board}=props;
   // Hold the reviewed text and immutable supporting files steady during dashboard polling.
   const [draft,load]=useState(report);
@@ -234,7 +230,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
   const editing=mode==="review";
   // Choosing AI in the creation form is intent, not authorization. Only the
   // explicit consent button below can enable a new model in this dialog.
-  const starting=props.start&&!editing&&!draft.aiRequested;
+  const starting=mode==="start"&&!draft.aiRequested;
   const staleModel=!editing&&draft.aiRequested&&!draft.ai;
   const providerChanged=draft.aiBinding!==report.aiBinding||draft.aiModel!==report.aiModel;
   const changed=draft.version!==report.version||draft.current?.source!==report.current?.source||providerChanged;
@@ -274,6 +270,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
     }catch(e){fail(failure(e));}
   }
   const item=draft.current;
+  const dateWarning=item&&periodNotice(board.title,item.time);
   const activating=!editing&&ai&&!draft.ai;
   return <Modal title={editing?"보고서 검토":starting?"AI로 보낼 자료 확인":"보고 지침"}
     variant={"collection "+(editing?"collection-report-review":"collection-report-instruction")}
@@ -284,7 +281,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
         {item&&<small>{draft.status==="failed"&&"이전 보고서 · "}{scope(item,board.total,draft)}</small>}
         <p>직접 고친 문장은 다음 갱신에도 유지됩니다. 새 자료와 달라진 문장은 변경안을 확인할 수 있습니다.</p>
         {draft.status==="failed"&&<div role="alert">{draft.error}</div>}
-        {item&&periodNotice(board.title,item.time)}
+        {dateWarning&&<p className="report-update">{dateWarning}</p>}
         {draft.lines.map((line,i)=><div key={line.id} className="report-line" data-line={line.id}>
           {draft.lines[i-1]?.section!==line.section&&<h3>{line.section}</h3>}
           {line.edited&&<div className="report-edited">

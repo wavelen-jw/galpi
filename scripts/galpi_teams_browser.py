@@ -55,7 +55,7 @@ if "--presence" in sys.argv and os.environ.get("GALPI_LINK_FIXTURE"):
     FIXTURE_SHA256 = os.environ.get("GALPI_PRESENCE_FIXTURE_SHA256", FIXTURE_SHA256)
 keep_for_report = {"GALPI_SYNTHETIC_WORKS_FIXTURES"} if REPORT else set()
 if "--live-synthetic" in sys.argv:
-    if not TEST_PG or set(sys.argv[2:]) != {"--open", "--collection-report", "--live-synthetic"}:
+    if not TEST_PG or set(sys.argv[2:]) - {"--field-notes"} != {"--open", "--collection-report", "--live-synthetic"}:
         raise ValueError("Only the isolated synthetic report scenario may use the model")
     keep_for_report.update({"GALPI_TEST_PG", "CHATNEXT_APPROVED_KEY_FILE"})
 for env_key in tuple(os.environ):

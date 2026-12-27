@@ -42,9 +42,61 @@ def test_exact_total_keeps_binding_for_future_corrections(literal):
     assert resolve(row["raw"], dict(SLOTS, M1="1,040명")) == "이수 인원은 1,040명으로 집계"
 
 
+def test_short_submission_heading_preserves_status_but_not_deadline_as_a_result():
+    source = TEXT.replace("### 제출 현황", "### 제출").replace(
+        "○ {기준} {현황}, 기한 {기한}", "○ **(현황)** [status] {기준} · {현황} · 제출 기한 {기한}"
+    )
+    _, rows = manuscript(source, SLOTS)
+    assert rows[1]["section"] == "제출 현황" and rows[1]["id"] == "status"
+    assert rows[1]["auto"].endswith("제출 기한 내일")
+    with pytest.raises(InvalidManuscript) as exc:
+        manuscript(source.replace("○ 이수 명단", "○ {기한}까지 이수 명단"), SLOTS)
+    assert exc.value.code == "deadline"
+
+
 def test_verbatim_decision_preserves_punctuation_and_particle():
     assert resolve("『{Q1_1}』을", {"Q1_1": "확인한다."}) == "『확인한다.』를"
     assert resolve("{Q1_1}를", {"Q1_1": "먼저 시험한다."}) == "“먼저 시험한다.”를"
+
+
+def test_only_independent_supplements_can_be_left_out_after_overflow():
+    from galpi.collection_report import manuscripts, overlay
+
+    draft = TEXT.replace("○ 이수 인원은 {M1}", (
+        "○ (부연) 이수 인원은 {M1}\n"
+        "○ (부연) 별도 시범 교육 운영\n"
+        "○ [!analysis2] (부연) 지원 대상에서 제외"
+    ))
+    previous = {"lines": {"analysis2": {"section": "주요 결과"}}}
+    title, rows = manuscript(draft, SLOTS, previous)
+    assert rows[2]["auto"] == "이수 인원은 1,035명" and not rows[2].get("supplement")
+    assert rows[3]["supplement"] and rows[4]["invalidated"]
+    full, short = [text for text, _ in manuscripts(title, overlay(rows, {}))]
+    assert "(부연)" not in full and "별도 시범 교육" in full and "별도 시범 교육" not in short
+    assert "이수 인원은 1,035명" in short and "지원 대상에서 제외" in short
+    edited = overlay(rows, {})
+    edited[3].update(edited=True, text="확정한 추가 문장")
+    assert all("확정한 추가 문장" in text for text, _ in manuscripts(title, edited))
+
+
+def test_edited_response_count_tracks_the_answer_when_group_order_changes():
+    from galpi.collection_revision import conflict
+
+    slots = dict(SLOTS, G1="5곳", G2="3곳", G3="2곳")
+
+    def findings(left, right):
+        data = dict(agencies={}, instruction="", responses={
+            "G1": dict(field="단계", answers={"G2": left, "G3": right}),
+        })
+        text = TEXT.replace("{M1}", "{M1}, " + left + " {G2}, " + right + " {G3}")
+        return describe(text, slots, data, {}, [], None, "", {"sha256": "proof"})[1][2]
+
+    old = findings("시범", "정식")
+    current = findings("정식", "시범")
+    current.update(link="analysis", claim=old["claim"])
+    edit = dict(base=old["auto"], subjects=old["subjects"], claim=old["claim"], evidence=old["evidence"])
+    assert conflict(dict(edit, text="시범 3곳 우선 지원"), current)
+    assert not conflict(dict(edit, text="시범 기관 우선 지원"), current)
 
 
 def test_unspaced_counter_and_different_scale():
@@ -164,3 +216,11 @@ def test_drop_only_exactly_repeated_subheads_before_typesetting():
     assert rows[2]["auto"] == "이수 인원 합계는 1,035명"
     _, rows = manuscript(revised.replace("(이수 인원)", "(시범 운영)"), SLOTS)
     assert rows[2]["auto"].startswith("(시범 운영)")
+
+
+def test_verbatim_gloss_and_quote_print_once_without_removing_qualifications():
+    slots = {"Q2_1": "협의 후 변경 가능.", "A2": "가상군"}
+    assert resolve("{A2}은 협의 후 변경 가능 {Q2_1}", slots) == "가상군은 협의 후 변경 가능."
+    assert resolve("{A2}은 {Q2_1} 협의 후 변경 가능.", slots) == "가상군은 협의 후 변경 가능."
+    assert resolve("재협의 후 변경 가능 {Q2_1}", slots) == "재협의 후 변경 가능 협의 후 변경 가능."
+    assert resolve("{Q2_1} 협의 후 변경 가능성 검토", slots) == "협의 후 변경 가능. 협의 후 변경 가능성 검토"

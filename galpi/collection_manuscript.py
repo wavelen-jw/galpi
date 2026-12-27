@@ -54,7 +54,7 @@ class InvalidManuscript(Unavailable):
 # standard section and line identities used for prior edits and HWPX layout.
 _HEADINGS = {
     "조사개요": 0, "보고개요": 0, "개요": 0,
-    "제출현황": 1, "취합현황": 1, "접수현황": 1,
+    "제출현황": 1, "취합현황": 1, "접수현황": 1, "제출": 1,
     "주요결과": 2, "주요성과": 2, "조사결과": 2,
     "향후조치": 3, "후속조치": 3, "향후계획": 3, "남은조치": 3,
 }
@@ -177,6 +177,16 @@ def _ownership(raw, section, paragraph):
 def resolve(text, slots, section=None, paragraph=None):
     """Korean particles depend on the local value, which may be hidden from the model."""
 
+    # A formatter can leave a verbatim gloss immediately beside its quote
+    # token. Keep the verified token, never rewrite a paraphrase or an edit.
+    for key in set(SLOT.findall(text)):
+        if not key.startswith("Q") or not (quote := slots[key].rstrip(".").strip()):
+            continue
+        literal = r"\s+".join(map(re.escape, quote.split()))
+        token = re.escape("{" + key + "}")
+        text = re.sub(rf"(?<!\S){literal}\s+(?={token})", "", text)
+        text = re.sub(rf"({token})\s+{literal}(?=\s|[.,;]|$)", r"\1", text)
+
     def render(match):
         value = slots[match[1]]
         particle = match[3] or ""
@@ -274,11 +284,17 @@ def manuscript(text, slots, previous=None):
         counts[section] += 1
         paragraph += 1
         number = counts[section]
+        supplement = section == 2 and raw.startswith("(부연) ")
+        if supplement:
+            raw = raw.removeprefix("(부연) ").strip()
         raw = _bind(raw, slots, totals, section, number)
         # Remove only an exact duplicate caption, never an edited sentence
         # or a parenthesis carrying scope, evidence or a separate judgement.
         lead = re.fullmatch(r"\(([가-힣A-Za-z ·]+)\)\s+(.+)", raw)
-        if lead and (lead[1] == caption or lead[2].startswith(lead[1] + " ")):
+        if lead and (
+            lead[1] == caption or lead[2].startswith(lead[1] + " ")
+            or any(slots.get(k) == lead[1] for k in SLOT.findall(lead[2]) if k.startswith("C"))
+        ):
             raw = lead[2]
         _ownership(raw, section, number)
         refs = SLOT.findall(raw)
@@ -288,6 +304,8 @@ def manuscript(text, slots, previous=None):
         if number > 1:
             key = "examples" if section == 2 and number == 2 else f"{key}{number - 1}"
         row: dict[str, Any] = dict(id=key, section=caption, auto=value, short=value, refs=refs, raw=raw)
+        if supplement and not any(ref.startswith("M") or ref in ("기한", "기준", "현황") for ref in refs):
+            row["supplement"] = True
         if link:
             row.update(link=link[2], added=link[2] == "+", invalidated=bool(link[1]))
         rows.append(row)

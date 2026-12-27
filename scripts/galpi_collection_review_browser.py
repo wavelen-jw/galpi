@@ -29,13 +29,13 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {initSync,HwpDocument} from "./engine.mjs";
 initSync({module: readFileSync("engine.wasm")});
 const {title,label,items} = JSON.parse(readFileSync(0, "utf8"));
-for(const [key,agency,value,pageNumber] of items) {
+for(const [key,agency,value,pageNumber,notes=["비고 (선택)",""]] of items) {
     const doc=HwpDocument.createEmpty();
     doc.createBlankDocument();
     doc.insertText(0,0,0,title);
     doc.splitParagraph(0,0,doc.getParagraphLength(0,0));
-    doc.createTable(0,1,0,3,2);
-    for (const [i,v] of ["기관명",agency,label,value,"비고 (선택)",""].entries())
+    doc.createTable(0,1,0,2+notes.length/2,2);
+    for (const [i,v] of ["기관명",agency,label,value,...notes].entries())
         if(v) doc.insertTextInCell(0,1,0,i,0,0,v);
     if(pageNumber) doc.setEditorPageNumber(0,5);
     if(doc.pageCount()!==1) throw Error("fixture_pages");
@@ -100,7 +100,7 @@ def _cell(page, frame):
     page.keyboard.press("Shift+End")
 
 
-def _readback(assets, path, expected, form):
+def _readback(assets, path, expected, form, *, heading=HEADER, notes=None):
     """Inspect downloaded bytes and the native engine's independent rendering of every page."""
     sha, text, tables = _document(path)
     names = [AGENCIES[i][0] for i in sorted(expected)]
@@ -112,17 +112,17 @@ def _readback(assets, path, expected, form):
             groups.append([])
         groups[-1].append(paragraph)
     assert len(groups) == len(tables) == len(expected)
-    assert text.count(HEADER) == len(groups)
+    assert text.count(heading) == len(groups)
     rendered = _native(assets, _REOPEN, path.read_bytes())
     assert len(rendered) == len(groups)
     for n, i in enumerate(sorted(expected)):
         cells = [c for p in groups[n] for c in p.findall(".//{*}tc")]
-        values = ["기관명", names[n], LABEL, expected[i], "비고 (선택)", ""]
+        values = ["기관명", names[n], LABEL, expected[i], *(notes[i] if notes else ["비고 (선택)", ""])]
         assert ["".join(c.itertext()) for c in cells] == values, (n + 1, names[n])
         assert [c[1:] for c in tables[n]] == [c[1:] for c in form]
         page = ET.fromstring(rendered[n])
         glyphs = "".join(node.text or "" for node in page.findall(".//{*}text"))
-        assert "".join(glyphs.split()) == "".join((HEADER + "".join(values)).split()), (n + 1, names[n])
+        assert "".join(glyphs.split()) == "".join((heading + "".join(values)).split()), (n + 1, names[n])
     return dict(
         sha256=sha,
         pages=len(groups),

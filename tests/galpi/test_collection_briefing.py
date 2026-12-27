@@ -116,8 +116,9 @@ def test_refreshing_local_status_does_not_duplicate_counts_or_pin_an_outdated_wa
     ]
     task = dict(workload=dict(missing=3, editing=2, incomplete=1, held=2))
     tracked = brief.integrate(task, rows)
-    assert "미반영 6곳(미제출 3곳, 작성 중 2곳, 보완 필요 1곳)" in tracked[-1]["auto"]
-    assert "2곳은 이전본 반영 중" in tracked[-1]["auto"]
+    assert "미반영 6곳(미제출 3곳, 작성 중 2곳, 보완 필요 1곳)" in tracked[1]["auto"]
+    assert "2곳은 이전본 반영 중" in tracked[1]["auto"]
+    assert tracked[2]["id"] == "followup" and tracked[2]["section"] == "제출 현황"
     assert brief.integrate(task, tracked) == tracked
     task["workload"] = dict(missing=0, editing=0, incomplete=0, held=0)
     updated = brief.integrate(task, tracked)
