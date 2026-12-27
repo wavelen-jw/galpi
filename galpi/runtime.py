@@ -434,18 +434,20 @@ class Run(engine.Run):
         automatic = (getattr(self.store, "auto_tools", False)
                      and getattr(self.params, "writing_mode", None) in ("auto", "off")
                      and not (context or {}).get("writing"))
-        self.system_draft = bool(profile and profile.compact_first and guide == COMMON_INSTRUCTIONS
+        self.instruction_suffix = getattr(self.provider, "instruction_suffix", "")
+        default_guide = COMMON_INSTRUCTIONS + self.instruction_suffix
+        self.system_draft = bool(profile and profile.compact_first and guide == default_guide
                                  and (self.writing or (context or {}).get("mode") == "compose"))
         self.draft_reserve = 0
         compact = profile and profile.compact_first and guide and (
-            (self.light_menu and guide == COMMON_INSTRUCTIONS)
+            (self.light_menu and guide == default_guide)
             or (automatic and (self.light_menu or self.limit)))
         if compact or self.system_draft:
             # The engine reserves the full author guide. Only this turn's copy changes.
             self.provider = copy(self.provider)
-            if guide != COMMON_INSTRUCTIONS:
+            if guide != default_guide:
                 self.original_author_guide = guide
-            self.provider.instructions = COMMON_INSTRUCTIONS
+            self.provider.instructions = default_guide
             self.conditional_citations = self.light_menu
         if self.writing:
             self.writing.system_draft = self.system_draft
@@ -597,6 +599,7 @@ class Run(engine.Run):
         # to instructions, never a skill, user-supplied example or tool output.
         if self.conditional_citations or self.system_draft:
             guide = BASE_INSTRUCTIONS if self.conditional_citations and not self.evidence.refs else COMMON_INSTRUCTIONS
+            guide += self.instruction_suffix
             if self.system_draft:
                 reserve = 0
                 if not formatting and self.author_plan(items):

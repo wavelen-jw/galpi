@@ -39,7 +39,8 @@ _V1_SUMMARY = (
 )
 
 
-PUBLIC_GUIDE = COMMON_INSTRUCTIONS
+SOLAR_HINT = "\n현황 설명에 그치지 말고, 개선 요청에 대해서는 문제의 원인과 대안을 검토하여 구체적이고 실행 가능한 추진방안을 제시한다."
+PUBLIC_GUIDE = COMMON_INSTRUCTIONS + SOLAR_HINT
 PUBLIC_SUMMARY = _V1_SUMMARY
 UPSTAGE = "https://api.upstage.ai/v1"
 OUTPUT = 16384
@@ -304,6 +305,7 @@ class _Provider:
     compaction_mode = "portable"
     native_media = native_pdf = reuse_measured_prefix = False
     skip_unavailable_tools = True
+    instruction_suffix = SOLAR_HINT
     instructions = PUBLIC_GUIDE
     summary_instructions = PUBLIC_SUMMARY
     capabilities = Capabilities(profile.window, OUTPUT)

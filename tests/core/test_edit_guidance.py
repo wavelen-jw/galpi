@@ -49,7 +49,8 @@ def test_first_edit_uses_one_public_guide_and_preserves_original(factory, monkey
 
     assert asyncio.run(run()) == [("delta", "결과")]
     assert sent == [[dict(role="system", content=adapter.instructions), dict(role="user", content=question)]]
-    assert adapter.instructions == runtime.Luna.instructions == COMMON_INSTRUCTIONS
+    assert adapter.instructions == runtime.Luna.instructions + adapter.instruction_suffix
+    assert adapter.instructions.count(adapter.instruction_suffix) == 1
     assert runtime.GUIDE not in adapter.instructions
     assert "원본 다운로드" not in adapter.instructions
     assert EDIT_PURPOSE not in adapter.summary_instructions
@@ -166,7 +167,7 @@ def test_registered_inkling_offers_revision_with_the_same_first_turn_guide(tmp_p
     messages, tools = sent[0]
     system, user = messages
     assert system == dict(role="system", content=adapter.instructions)
-    assert system["content"] == COMMON_INSTRUCTIONS
+    assert system["content"] == COMMON_INSTRUCTIONS + adapter.instruction_suffix
     assert user["role"] == "user"
     assert user["content"].startswith(BOUNDARY) and user["content"].endswith(question)
     assert user["content"].count(question) == 1

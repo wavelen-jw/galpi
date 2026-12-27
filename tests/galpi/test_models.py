@@ -222,7 +222,9 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
     providers = []
     for spec in (LUNA, SOLAR, ink):
         adapter = Capture()
-        adapter.instructions = {"luna": Luna, "solar": _Provider, "inkling": Inkling}[spec.id].instructions
+        provider = {"luna": Luna, "solar": _Provider, "inkling": Inkling}[spec.id]
+        adapter.instructions = provider.instructions
+        adapter.instruction_suffix = getattr(provider, "instruction_suffix", "")
         adapter.trace = []
         adapter.key = spec.destination + ("fixture" if spec.destination.endswith("/") else "")
         providers.append((spec, adapter))
@@ -247,10 +249,11 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert set(first[1]["writing_method"]["parameters"]["properties"]) == {"method"}
             assert "request_tools" in first[1] and "search_web" not in first[1]
             assert "personal_memory" not in first[1]
-            assert first[0] == BASE_INSTRUCTIONS
-            assert adapter.instructions == COMMON_INSTRUCTIONS
-            assert draft[0] == BASE_INSTRUCTIONS + "\n" + DRAFT_ROLE
-            assert final[0] == BASE_INSTRUCTIONS
+            base = BASE_INSTRUCTIONS + adapter.instruction_suffix
+            assert first[0] == base
+            assert adapter.instructions == COMMON_INSTRUCTIONS + adapter.instruction_suffix
+            assert draft[0] == base + "\n" + DRAFT_ROLE
+            assert final[0] == base
             result = next(i for i in author if i.get("type") == "function_call_output")
             assert json.loads(result["output"])["guidance"] == REPORT_DRAFT
             direct = _thread(client, f"/work/{spec.id}/api")
@@ -316,7 +319,9 @@ def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
         for opts in (dict(writing_mode="auto"), dict(onedit=selected())):
             send(client, _thread(client, f"/work/{model}/api"), "도서관 개선 보고서 작성해 줘.",
                  model=model, auto_tools=True, files=[upload.json()["id"]], use_attached=True, **opts)
-    base = COMMON_INSTRUCTIONS
+    base = COMMON_INSTRUCTIONS + adapter.instruction_suffix
+    assert ("판단에 영향을 주지 않는" in base) == (model == "inkling")
+    assert ("현황 설명에 그치지 말고" in base) == (model == "solar")
     draft = base + "\n" + DRAFT_ROLE
     assert [batch[0]["content"] for batch in sent] == [base, draft, base, draft, base]
     for batch in sent:

@@ -578,7 +578,7 @@ def test_luna_system_role_only_on_content_requests(luna, monkeypatch, mode):
     assert all(guide.count(DRAFT_ROLE) == active for guide, active in zip(systems, roles))
     assert all(POLICY_CONTENT not in guide and question not in guide for guide in systems)
     assert all(DRAFT_ROLE not in str(items) and question in str(items) for items in provider.inputs)
-    marker = "현황과 문제점을 분석한다"
+    marker = "공공행정 실무의 관점에서"
     assert all(marker not in guide for guide in systems)
     if mode in ("manual", "auto"):
         author = provider.inputs[-2]

@@ -66,7 +66,8 @@ class Inkling:
     native_pdf = False
     reuse_measured_prefix = True
     skip_unavailable_tools = True
-    instructions = COMMON_INSTRUCTIONS
+    instruction_suffix = "\n판단에 영향을 주지 않는 설명과 세부 항목은 생략한다. 제시한 수치, 조건 및 실행방안이 서로 모순되지 않는지 점검한다."
+    instructions = COMMON_INSTRUCTIONS + instruction_suffix
     summary_instructions = PUBLIC_SUMMARY
     capabilities = Capabilities(profile.window, OUTPUT)
     summary_settings = {"api":"chat.completions","effort":effort,"route":profile.route}
