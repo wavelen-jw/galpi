@@ -9,10 +9,10 @@ export async function getStudioData<T>({apiRoot,headers}:HostAccess,path:string)
 }
 
 export async function studioRun(auth:HostAccess, model:string, workspace:string,
-    text:string, files:string[], writing:object, cancel:AbortSignal):Promise<TrialAnswer> {
+    text:string, files:string[], writing:object, cancel:AbortSignal, connector?:string):Promise<TrialAnswer> {
   const {apiRoot,headers}=auth;
   const stream=await postTurn(apiRoot+"/skill-studio/run",headers,{
-    approve:true,auto_tools:true,use_attached:true,model,workspace,text,files,onedit:{mode:"compose",writing}
+    approve:true,auto_tools:true,use_attached:true,model,workspace,text,files,connector,onedit:{mode:"compose",writing}
   },{preview:false,common:true});
   // Wait for admission before cancelling, even if Stop was pressed while the
   // request was in flight. Abandoning the reader alone leaves a job running.

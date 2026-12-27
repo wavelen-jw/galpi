@@ -621,7 +621,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 turn_store = work.view(store, db, o, p, epoch, key, workspace)
             if isinstance(p, DirectSend) and p.connector is not None:
                 registry = getattr(getattr(store, "live_sources", None), "registry", None)
-                if not common or not registry or not selected or studio or p.web or retry_of or p.correction:
+                trial = (isinstance(writing_spec, dict) and writing_spec.get("studio") in ("test", "control"))
+                if (not common or not registry or not selected or (studio and not trial)
+                        or p.web or retry_of or p.correction):
                     raise HTTPException(400, "incompatible_connector")
                 registry.bind(db, turn_store, p.connector, selected)
             if p.target and (

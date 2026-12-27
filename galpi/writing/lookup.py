@@ -30,7 +30,8 @@ def shortlist(methods, query, previous, similarities=None):
 
     def score(item):
         title = "".join(item["title"].casefold().split())
-        description = "".join(item["description"].casefold().split())
+        fields = [item["description"], item.get("outputType", ""), *item.get("tags", [])]
+        description = " ".join("".join(field.casefold().split()) for field in fields)
         # Both directions matter for Korean compounds and particles.
         return (100 * (title in compact)
                 + sum(min(len(w), 8) * (3 if w in title else 1) for w in words if w in title or w in description)
@@ -131,7 +132,12 @@ class Lookup:
             return None
         if owner is not None:
             with store.db() as db:
-                self.methods.update((m["key"], m) for m in personal.candidates(db, owner))
+                for item in personal.candidates(db, owner):
+                    if connection := item.get("connection"):
+                        from ..connectors import matches_source
+                        if not matches_source(store, connection):
+                            continue
+                    self.methods[item["key"]] = item
         source = target or (row["parent"] if row else None)
         previous, original, self.source_question, origin = (
             previous_method(store, row, source, self.methods) or (None, "", "", None))
@@ -253,6 +259,11 @@ class Lookup:
             except HTTPException:
                 return {"error": "writing_method_unavailable"}
             value: dict[str, object] = dict(writing_method=key, guidance=guide)
+            if connection := self.methods[key].get("connection"):
+                from ..connectors import skill_use
+                usage = skill_use(self.store, connection)
+                proof = dict(proof, connectionUse=usage)
+                value["connected_source_used"] = usage["used"]
             # Published knowledge can supply task facts without granting
             # access to an author's source or creating a citation handle.
             if "knowledge" in included:

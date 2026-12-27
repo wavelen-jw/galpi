@@ -43,6 +43,7 @@ export type Memory = {
 };
 export type Ref = { url?:string; article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
+  connectionUse?:{used:boolean;name?:string;version?:string};
   materials?:{name:string;role:"example"|"knowledge"|"template";location:string;excerpt:string}[];
   deliveredSha256?:string;
   kind:"builtin" | "studio" | "draft" | "reference" | "personal"; key?:string; title?:string; sha256?:string;

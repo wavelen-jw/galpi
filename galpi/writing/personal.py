@@ -4,7 +4,8 @@ Skills do not grant search access to an author's library. An original attachment
 is pinned to an approved edition. Only an explicit copy snapshots published text
 and the copy has no link to the author's files, conversations or memory.
 """
-from typing import Literal
+import json
+from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -59,6 +60,14 @@ class Asset(Payload):
     share: bool = False
 
 
+class Connection(Payload):
+    # Only a reference can travel with the skill. The registry rechecks
+    # permissions for the person actually making the request.
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    purpose: str = Field(min_length=1, max_length=160)
+    required: bool
+
+
 class Save(Payload):
     key: str = Field(default="", max_length=64)
     sha256: str = Field(default="", max_length=64)
@@ -71,6 +80,9 @@ class Save(Payload):
     # distinct address against active accounts before replacing any grants.
     emails: list[str] = Field(default_factory=list)
     attachments: list[Asset] = Field(default_factory=list, max_length=MAX_MATERIALS)
+    tags: list[Annotated[str, Field(min_length=1, max_length=24)]] = Field(default_factory=list, max_length=8)
+    outputType: str = Field(default="", max_length=40)
+    connection: Connection | None = None
 
 
 class Key(Payload):
@@ -83,6 +95,14 @@ class Pin(Key):
 
 class Add(Pin):
     added: bool
+
+
+class Automatic(Pin):
+    enabled: bool
+
+
+_MARKET = "galpi.skill.market."
+_MANUAL = "galpi.skill.manual."
 
 
 def _account(owner):
@@ -122,14 +142,18 @@ def _people(db, owner, data):
 
 def _visible(db, owner, key="", auto=False):
     # This projection deliberately excludes prompts, recipients, asset names and text.
-    own = db.execute("""SELECT id,title,description,pin,audience,cost,
+    own = db.execute("""SELECT p.id,title,description,pin,audience,cost,
+        m.value AS market, disabled.name IS NULL AS automatic,
         EXISTS(SELECT 1 FROM galpi_skill_assets a WHERE a.skill=p.id) AS attached,
         NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=p.id AND f.available=0) AS ready
-        FROM galpi_writing_skills p WHERE owner=? AND (?='' OR id=?) ORDER BY updated DESC,id""",
-        (owner, key, key))
+        FROM galpi_writing_skills p
+        LEFT JOIN settings m ON m.name=?||p.id
+        LEFT JOIN settings disabled ON disabled.name=?||p.id||'.'||p.owner
+        WHERE owner=? AND (?='' OR p.id=?) ORDER BY updated DESC,p.id""",
+        (_MARKET, _MANUAL, owner, key, key))
     for r in own:
-        if r["ready"] or not auto:
-            yield _summary(r, True, False)
+        if not auto or (r["ready"] and r["automatic"]):
+            yield _summary(r, True)
     account = _account(owner)
     if not account:
         return
@@ -141,11 +165,14 @@ def _visible(db, owner, key="", auto=False):
             UNION ALL SELECT id FROM galpi_writing_skills
                 WHERE audience IN ('all','people','workspace') AND :key='' AND :auto=0)
         SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,
+        m.value AS market, disabled.name IS NULL AS automatic,
         EXISTS(SELECT 1 FROM galpi_skill_assets a WHERE a.skill=p.id AND a.published=1) AS attached,
         x.pin AS added FROM wanted w CROSS JOIN galpi_writing_skills p ON p.id=w.id
         JOIN galpi_accounts u ON u.workspace=substr(p.owner,10) AND p.owner=('@account-' || u.workspace)
-        LEFT JOIN galpi_skill_additions x ON x.skill=p.id AND x.owner=:owner AND x.pin=p.pin
-        WHERE p.owner<>:owner AND (:auto=0 OR x.pin IS NOT NULL)
+        LEFT JOIN galpi_skill_additions x ON x.skill=p.id AND x.owner=:owner
+        LEFT JOIN settings m ON m.name=:market||p.id
+        LEFT JOIN settings disabled ON disabled.name=:manual||p.id||'.'||:owner
+        WHERE p.owner<>:owner AND (:auto=0 OR (x.pin=p.pin AND disabled.name IS NULL))
         AND u.first_login IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM settings WHERE name=('work.suspended.' || u.workspace) AND value='1')
         AND (p.audience='all' OR
@@ -156,14 +183,22 @@ def _visible(db, owner, key="", auto=False):
             AND EXISTS (SELECT 1 FROM team_members WHERE team=p.team AND account=u.workspace AND joined=1)))
         AND NOT EXISTS(SELECT 1 FROM galpi_skill_files f
             WHERE f.skill=p.id AND f.published=1 AND f.available=0)
-        ORDER BY p.updated DESC,p.id""", dict(owner=owner, key=key, auto=int(auto), account=account))
+        ORDER BY p.updated DESC,p.id""", dict(owner=owner, key=key, auto=int(auto), account=account,
+                                             market=_MARKET, manual=_MANUAL))
     for r in rows:
-        yield _summary(r, False, bool(r["added"]))
+        yield _summary(r, False)
 
 
-def _summary(row, owned, added):
+def _summary(row, owned) -> dict:
+    accepted = None if owned else row["added"]
+    added = accepted == row["pin"]
+    meta = json.loads(row["market"]) if row["market"] else {}
     return dict(key=row["id"], title=row["title"], description=row["description"],
                 owned=owned, added=added, audience=row["audience"], sha256=row["pin"],
+                automatic=bool(row["automatic"] and (owned or added)),
+                updatedEdition=bool(accepted and not added),
+                tags=meta.get("tags", []), outputType=meta.get("outputType", ""),
+                **({"connection": meta["connection"]} if meta.get("connection") else {}),
                 attached=bool(row["attached"]),
                 available=not owned or bool(row["ready"]),
                 reserve=GUIDE_LIMIT if row["attached"] else row["cost"])
@@ -298,8 +333,15 @@ def _save(db, owner, data, *, copy_from=None):
         prompt=excluded.prompt,audience=excluded.audience,team=excluded.team,pin=excluded.pin,
         cost=excluded.cost,updated=excluded.updated""",
         (key, owner, data.title, data.description, data.prompt, data.audience, team, pin, cost, now()))
+    # Keep the recipient's previous pin as a review marker only. Visibility
+    # is still checked from the current audience before returning any fields.
     db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (key,))
-    db.execute("DELETE FROM galpi_skill_additions WHERE skill=?", (key,))
+    if data.tags or data.outputType or data.connection:
+        meta = data.model_dump(include={"tags", "outputType", "connection"}, exclude_none=True)
+        meta["tags"] = list(dict.fromkeys(data.tags))
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (_MARKET+key, dump(meta)))
+    elif data.key:
+        db.execute("DELETE FROM settings WHERE name=?", (_MARKET+key,))
     if people:
         db.executemany("INSERT INTO galpi_skill_people VALUES(?,?)", [(key, account) for account in people])
     if copy_from:
@@ -336,18 +378,31 @@ def _action(db, owner, name, d):
         return _save(db, owner, Save.model_validate(d))
     if name == "personal-get":
         return _detail(db, _read(db, owner, Key.model_validate(d).key))
-    request = (Add if name == "personal-add" else Pin).model_validate(d)
+    model = {"personal-add": Add, "personal-automatic": Automatic}.get(name, Pin)
+    request = model.model_validate(d)
     item = _read(db, owner, request.key, request.sha256)
     if name == "personal-copy":
-        return _save(db, owner, Save(title=str(item["title"]), description=str(item["description"]),
-                                     prompt=_content(db, item)["prompt"]), copy_from=item)
-    if isinstance(request, Add) and not item["owned"]:
+        fields = {key: item[key] for key in ("title", "description", "tags", "outputType", "connection") if key in item}
+        fields["prompt"] = _content(db, item)["prompt"]
+        return _save(db, owner, Save.model_validate(fields), copy_from=item)
+    preference = _MANUAL + request.key + "." + owner
+    if isinstance(request, Automatic) and (item["owned"] or item["added"]):
+        if request.enabled:
+            db.execute("DELETE FROM settings WHERE name=?", (preference,))
+        else:
+            db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (preference, "1"))
+    elif isinstance(request, Add) and not item["owned"]:
+        if request.added and item["added"]:
+            return {"ok": True}
+        db.execute("DELETE FROM settings WHERE name=?", (preference,))
         db.execute("DELETE FROM galpi_skill_additions WHERE owner=? AND skill=?", (owner, request.key))
         if request.added:
             db.execute("INSERT INTO galpi_skill_additions VALUES(?,?,?)", (owner, request.key, request.sha256))
     elif name == "personal-delete" and item["owned"]:
         for asset in _assets(db, item):
             _remove_asset(db, asset)
+        db.execute("DELETE FROM settings WHERE name=? OR name LIKE ?",
+                   (_MARKET+request.key, _MANUAL+request.key+".%"))
         db.execute("DELETE FROM galpi_skill_additions WHERE skill=?", (request.key,))
         db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (request.key,))
         db.execute("DELETE FROM galpi_writing_skills WHERE id=? AND owner=?", (request.key, owner))
@@ -368,7 +423,7 @@ def check(db, owner, spec, selection):
             or not isinstance(spec.get("sha256"), str) or selection not in ("auto", "manual")):
         raise HTTPException(422, "editor_writing_selection")
     item = _read(db, owner, spec["key"], spec["sha256"])
-    if selection == "auto" and not (item["owned"] or item["added"]):
+    if selection == "auto" and not item["automatic"]:
         raise HTTPException(403, "editor_skill_access")
     if not item["available"]:
         raise HTTPException(403, "editor_file_permission")

@@ -335,6 +335,15 @@ class Registry:
         items = (json.loads(row[0]) for row in rows)
         return {f"C.{item['id']}.{item['revision']}" for item in items if self.allowed(item, uid, model)}
 
+    def validate_reference(self, db, owner, key):
+        """Editing a reference requires a personal grant. A shared id grants no access."""
+        if not isinstance(owner, shared.Member):
+            raise HTTPException(403, "editor_skill_connector")
+        uid = owner.rsplit("-", 1)[-1]
+        item = _one(db, key)
+        if not any(self.allowed(item, uid, m) for m in self.site.models.for_workspace(db, uid)):
+            raise HTTPException(403, "editor_skill_connector")
+
     def _scope(self, db, name, uid, model, workspace):
         if (web_access.identify(db, name) != uid or model not in shared.ACCOUNT_MODELS
                 or model not in self.site.models.for_workspace(db, uid)):
@@ -438,10 +447,28 @@ class Registry:
         view.connector_record = dict(_reference(hit), claim=f"C.{key}.{revision}", name=item["name"])
 
 
+def matches_source(view, connection):
+    """A skill may constrain an explicit selection but can never initiate a search."""
+    record = getattr(view, "connector_record", None)
+    if not record:
+        return not connection["required"]
+    return record["claim"].split(".")[1] == connection["id"]
+
+
+def skill_use(view, connection):
+    if not matches_source(view, connection):
+        raise HTTPException(409, "skill_source_required")
+    record = getattr(view, "connector_record", None)
+    if not record:
+        return dict(used=False)
+    return dict(used=True, name=record["name"], version=record["version"])
+
+
 def add_passage(run, frame, record):
     source = record["claim"] + "." + run.turn
     title = record["name"] + " · " + record["title"]
     ref = run.evidence.cite(source, "자료원 조회", title)
+    run.evidence.refs[int(ref[1:])-1]["version"] = record["version"]
     frame.records.append(dict(_reference(record), title=title, ref=ref))
 
 

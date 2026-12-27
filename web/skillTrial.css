@@ -30,6 +30,9 @@
 
 .trial-links { display:grid; gap:3px; background:var(--well); padding:10px; border-radius:10px; font-size:13px; overflow-wrap:anywhere; }
 .trial-materials summary { color:var(--strong); font-weight:600; }
+.trial-citation { padding:8px 10px; background:var(--tint); border-radius:8px; font-size:13px; overflow-wrap:anywhere; }
+.trial-citation p { max-height:270px; overflow:auto; padding-right:6px; white-space:pre-wrap; line-height:1.65; }
+.trial-citation a { display:inline-block; color:var(--strong); margin:8px 0 3px; }
 
 /* Keep whole document tables legible in the split editor. Widening the
    results restores side-by-side comparison when both tables fit. */

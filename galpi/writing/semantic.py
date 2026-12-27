@@ -39,7 +39,8 @@ def _vectors(index, items):
             if key in cache:
                 found[item["key"]] = cache[key]
             elif len(missing) < 24:
-                missing[key] = item["title"] + " " + item["description"]
+                extra = [*item.get("tags", []), item.get("outputType", "")]
+                missing[key] = " ".join([item["title"], item["description"], *filter(None, extra)])
         if missing:
             vectors = materials.embed(list(missing.values()), "passage")
             for key, vector in zip(missing, vectors, strict=True):

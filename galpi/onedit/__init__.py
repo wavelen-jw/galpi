@@ -56,10 +56,13 @@ class Bridge(Policy):
                 # Only pin access here. Reading a long attachment or waiting
                 # for local embeddings must not block the admission write lock.
                 item = personal_skills.check(db, owner, spec, "manual")
-                receipt = dict(kind="personal", selection="manual", title=item["title"], **spec)
+                personal_receipt: dict[str, object] = dict(kind="personal", selection="manual", title=item["title"], **spec)
+                if connection := item.get("connection"):
+                    from ..connectors import skill_use
+                    personal_receipt["connectionUse"] = skill_use(turn_store, connection)
                 if turn_store is not None and getattr(turn_store, "common", False):
-                    turn_store.editor_origins.update(personal_skills.origins(db, owner, receipt))
-                return dict(mode="compose", writing=receipt)
+                    turn_store.editor_origins.update(personal_skills.origins(db, owner, personal_receipt))
+                return dict(mode="compose", writing=personal_receipt)
             else:
                 guide, receipt = writing.bind(db, owner, params.files, spec, selected=bool(params.target))
             selected = dict(mode="compose", guide=guide, writing=receipt)
@@ -112,6 +115,13 @@ class Bridge(Policy):
     def action(self,db,owner,name,d):
         if name in ("templates","template-add","template-remove"):
             return templates.action(self.store,db,owner,name,d)
+        if name == "personal-save" and isinstance(d.get("connection"), dict):
+            registry = getattr(getattr(self.store, "live_sources", None), "registry", None)
+            if not registry:
+                raise HTTPException(403, "editor_skill_connector")
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            registry.validate_reference(db, owner, d["connection"].get("id"))
         if name.startswith("studio-") or name == "personal-delete" or (name == "personal-save" and "studioRevision" in d):
             from ..writing import notebook
             return notebook.action(db, owner, name, d)
@@ -510,7 +520,8 @@ def install(app):
                     background.add_task(schedule, bridge.store, owner, skill=result["key"])
             if action in ("personal-save", "personal-copy"):
                 from ..writing.semantic import prime
-                background.add_task(prime, bridge.store, {k: result[k] for k in ("key", "sha256", "title", "description")})
+                public = ("key", "sha256", "title", "description", "tags", "outputType")
+                background.add_task(prime, bridge.store, {k: result[k] for k in public if k in result})
             return result
         except HTTPException as exc:
             if exc.detail in ("editor_session", "editor_access_changed", "editor_changed",

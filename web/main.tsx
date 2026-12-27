@@ -1062,6 +1062,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   // A saved guide travels only with its visible selection. Unlinking leaves
   // the files the user personally attached untouched.
   const linked = work.writing?.fromLibrary;
+  const skillSource = work.writing?.connection;
+  const wrongSource = !!(skillSource && selectedSource && skillSource.id!==selectedSource.id);
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
   const awaitingPermission = outgoing.some(unavailable);
   const summaryMissing=input.trim()===weeklyRequest && !!weekly.summaryIds?.some(id=>!selected.includes(id));
@@ -1184,6 +1186,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     retry?: Turn,
   ) {
     if (studio || !approvedForSend || !me || !text.trim() || foreground.current || busy || navigating || backgroundTurn) return;
+    if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSource))) {
+      if(canConsult) setSourceDialog(sourceBinding);
+      else E("이 스킬에 필요한 자료를 조회할 수 없습니다. 모델과 사용 권한을 확인해 주세요.");
+      return;
+    }
     if(!retry&&questionTarget.current&&questionTarget.current!==selectedEditor){
       if(!confirm("문서 또는 선택한 글의 연결이 변경됐습니다. 취소하면 질문이 남습니다. 원래 대상 없이 현재 상태로 전송할까요?"))return;
       questionTarget.current=undefined;
@@ -1917,6 +1924,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {[...new Set(outgoing.map(id => attachmentNotice(filesById.get(id))))].map(note =>
               note && <small key={note} role="status" className="sheet-notice">{note}</small>)}
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
+            {skillSource && canConsult && (!selectedSource || wrongSource) &&
+              <div className="skill-source-callout" role="group" aria-label="스킬 연결 자료원">
+                <span><b>{skillSource.required?"필수":"선택"} 자료원</b> · {skillSource.purpose}
+                  {wrongSource && <small role="alert">첨부한 자료와 다릅니다. 교체하거나 첨부를 해제하세요.</small>}</span>
+                <button className="secondary" type="button" disabled={blocked} onClick={()=>setSourceDialog(sourceBinding)}>
+                  <Icon name="search" size={15}/>자료원 조회
+                </button>
+              </div>}
             {selectedSource && <div className="active-tools" role="group" aria-label="선택한 자료원">
               <button disabled={blocked} type="button" title={selectedSource.title}
                 onClick={()=>setSourcePick(undefined)} aria-label={selectedSource.title+" 첨부 해제"}>
@@ -2056,7 +2071,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>
       </Modal>}
     {canConsult && sourceDialog===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
-      model={model} workspace={sourceSpace} close={()=>setSourceDialog("")}
+      model={model} workspace={sourceSpace} onlyId={skillSource?.id} close={()=>setSourceDialog("")}
       pick={p=>setSourcePick({...p,binding:sourceBinding})}/>}
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">

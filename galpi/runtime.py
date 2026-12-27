@@ -491,7 +491,8 @@ class Run(engine.Run):
             from .onedit.context import document_frame
             if context.get("writing", {}).get("kind") == "personal" and "guide" not in context:
                 from .writing.personal import manual
-                context["guide"], context["writing"] = manual(self.evidence, context["writing"], self.row["question"])
+                context["guide"], proof = manual(self.evidence, context["writing"], self.row["question"])
+                context["writing"].update(proof)
             if "_trial" in context:
                 from .writing.personal import trial
                 context["guide"], context["_review"] = trial(

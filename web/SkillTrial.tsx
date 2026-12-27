@@ -1,37 +1,46 @@
 import {useEffect, useRef, useState} from "react";
+import {createPortal} from "react-dom";
 import type {Doc, Turn} from "./chatTypes";
 import {sourceLocation} from "./citationDisplay";
 import {answerView} from "./citations";
+import {ConnectorSources, type ConnectorPick} from "./ConnectorSources";
 import {explain} from "./editorErrors";
+import type {MarketFields} from "./MarketFields";
 import {Body} from "./messages";
+import type {HostAccess} from "./onedit";
 import {roles, type Attachment, type Fields, type MaterialFiles, type Skill} from "./PersonalSkills";
 import type {SelectedTurn} from "./SkillSources";
 import type {ModelInfo} from "./site";
+import {StudioCitation} from "./StudioHistory";
 import {Icon} from "./ui";
 import {workspaceTitle} from "./workspace";
 import "./skillTrial.css";
 
 export type TrialAnswer = {chat:string; turn:Turn};
 type TrialInput = {question:string; attachments:{id:string;name:string}[]; compare:boolean};
-type Result = TrialInput & {model:string; prompt:string; links?:string; control?:TrialAnswer; answer?:TrialAnswer};
+type Result = TrialInput & {model:string; prompt:string; links?:string; control?:TrialAnswer; answer?:TrialAnswer;
+  connection?:MarketFields["connection"]};
 export type Trial = TrialInput & {result?:Result;previous?:Result;replay?:{chat:string;id:string}};
 export const blankTrial:Trial = {question:"", attachments:[], compare:false};
 
 type Props = {
   model:string; models:ModelInfo[]; setModel:(model:string)=>void;
+  auth:HostAccess; account:string; workspace:string; connection?:MarketFields["connection"];
+  selectedSource?:ConnectorPick; selectSource:(pick?:ConnectorPick)=>void;
   fields:Fields; turns:SelectedTurn[]; files:MaterialFiles; trial:Trial; update:(value:Trial)=>void;
   linked:Attachment[]; original?:Skill; materialsBlocked:boolean;
-  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;
-    existing?:{key:string;sha256:string};attachments?:{source:string;role:Attachment["role"]}[]})=>Promise<TrialAnswer>;
+  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;connection?:MarketFields["connection"];
+    existing?:{key:string;sha256:string};attachments?:{source:string;role:Attachment["role"]}[]}, connector?:string)=>Promise<TrialAnswer>;
   open:(answer:TrialAnswer)=>void; locked:boolean; cancel:()=>void; busy:boolean;
 };
 
-function TrialOutput({answer, title, open, disabled}:{
-  answer:TrialAnswer; title:string; open:Props["open"]; disabled:boolean;
+function TrialOutput({auth,answer, title, open, disabled, result}:{
+  auth:HostAccess; answer:TrialAnswer; title:string; open:Props["open"]; disabled:boolean; result:Result;
 }) {
   const {turn}=answer;
   const {body, broken}=answerView(turn.answer,turn.refs.length);
   const materials=turn.receipts?.find(r=>r.writingSkill?.materials)?.writingSkill?.materials;
+  const localRefs=turn.refs.flatMap((ref,i)=>ref.source.startsWith("C.")?[]:[{ref,number:i+1}]);
   return <article className="trial-answer" aria-label={title}>
     <div className="trial-row">
       <b>{title}</b>
@@ -39,21 +48,26 @@ function TrialOutput({answer, title, open, disabled}:{
         <Icon name="editor" size={15}/>온편집에서 열기
       </button>
     </div>
+    {result.connection && <StudioCitation key={turn.id} auth={auth} turn={turn}/>}
     <Body text={body}/>
     {materials && (materials.length?<details className="trial-materials">
       <summary>스킬 자료 · {materials.length}개 구간</summary>
       {materials.map((m,i)=><p key={i}><b>{m.name}</b> · {roles[m.role]} · {sourceLocation(m.location)}<br/>{m.excerpt}</p>)}
     </details>:<small>전달된 스킬 자료 구간이 없습니다.</small>)}
     {broken && <small>확인할 수 없는 인용 표시가 있습니다.</small>}
-    {!!turn.refs.length && <details>
-      <summary>참조 구간 {turn.refs.length}개</summary>
-      {turn.refs.map((ref,i)=><p key={i}>[S{i+1}] {ref.title} · {ref.location}<br/>{ref.excerpt}</p>)}
+    {!!localRefs.length && <details>
+      <summary>참조 구간 {localRefs.length}개</summary>
+      {localRefs.map(({ref,number})=><p key={number}>[S{number}] {ref.title} · {ref.location}<br/>{ref.excerpt}</p>)}
     </details>}
   </article>;
 }
 
-export function SkillTrial({model,models,setModel,fields,turns,files,trial,linked,original,materialsBlocked,update,run,open,locked,cancel,busy}:Props) {
+export function SkillTrial({model,models,setModel,fields,turns,files,trial,linked,original,materialsBlocked,update,run,open,locked,cancel,busy,
+    auth,account,workspace,connection,selectedSource,selectSource}:Props) {
   const {question,attachments,compare,result,previous,replay}=trial;
+  const [search,showSearch]=useState(false);
+  const source=connection && selectedSource?.id===connection.id?selectedSource:undefined;
+  const priorRef=(result?.answer??result?.control)?.turn.refs.find(ref=>ref.source.startsWith("C."));
   const [compareLast,showLast]=useState(false);
   const [wide,widen]=useState(false);
   const accepted=replay && (turns.find(t=>t.chat===replay.chat && t.role==="final")
@@ -83,6 +97,9 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
   const disabled=locked || busy || files.pending || !!phase;
   const prompt=fields.prompt.trim();
   const changed=result && (result.model!==model || result.prompt!==prompt || result.question!==question.trim()
+    || result.connection?.id!==connection?.id || result.connection?.purpose!==connection?.purpose
+    || result.connection?.required!==connection?.required || priorRef?.version!==source?.version
+    || source && (!priorRef?.source.startsWith("C."+source.id+"."+source.revision+".") || priorRef.title!==source.name+" · "+source.title)
     || (result.links??"[]")!==links || result.compare!==compare || result.attachments.length!==attachments.length
     || result.attachments.some((a,i)=>a.id!==attachments[i].id));
 
@@ -104,7 +121,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
 
   async function execute() {
     // Freeze one input. Only explicitly linked materials travel with the skill, never replay answers or source chats.
-    const snapshot={question:question.trim(),attachments,compare,model,prompt,links};
+    const snapshot={question:question.trim(),attachments,compare,model,prompt,links,connection};
     const last=result?.answer?result:previous;
     const binding={
       existing:original && {key:original.key,sha256:original.sha256},
@@ -117,12 +134,12 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
       let control:TrialAnswer|undefined;
       if(compare) {
         setPhase("1/2 · 스킬 없이 답변 작성 중");
-        control=await run(snapshot.question,[...ids],{studio:"control"});
+        control=await run(snapshot.question,[...ids],{studio:"control"},source?.token);
         if(stopped.current)return;
         change({previous:last,result:{...snapshot,control}});
       }
       setPhase((compare?"2/2 · ":"")+"초안으로 답변 작성 중");
-      const answer=await run(snapshot.question,[...ids],{studio:"test",prompt,...binding});
+      const answer=await run(snapshot.question,[...ids],{studio:"test",prompt,connection,...binding},source?.token);
       if(!stopped.current){
         revealAnswer.current=true;
         change({previous:last,result:{...snapshot,control,answer}});
@@ -143,8 +160,8 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
       </div>
       <div className="trial-row">
         <b>시험 질문</b>
-        {(question || attachments.length>0) && <button type="button" className="trial-reset"
-          onClick={()=>{change({question:"",attachments:[],replay:undefined});input.current?.focus();}}>새 소재로 시작</button>}
+        {(question || attachments.length>0 || source) && <button type="button" className="trial-reset"
+          onClick={()=>{selectSource();change({question:"",attachments:[],replay:undefined});input.current?.focus();}}>새 소재로 시작</button>}
       </div>
       {!!requests.length && <select value="" aria-label="기존 업무 재현" onChange={e=>{
         const request=requests.find(t=>t.id===e.target.value);
@@ -188,6 +205,24 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         <b>적용할 때 검색하는 스킬 자료</b>
         {linked.map((a,i)=><span key={i}>{a.name} · {roles[a.role]}{a.available===false?" · 사용 불가":""}</span>)}
       </div>}
+      {connection && <div className="trial-links">
+        <div className="trial-row">
+          <b>외부 자료원 · {connection.required?"필수":"선택"}</b>
+          <button type="button" className="secondary" disabled={!current} onClick={()=>showSearch(true)}>
+            <Icon name="search" size={15}/>{source?"다시 검색":"자료원 검색"}
+          </button>
+        </div>
+        <span>{connection.purpose || "조회 목적을 입력하세요."}</span>
+        {source?<div className="trial-file">
+          <span>{source.name} · {source.title}<br/>판본 {source.version}</span>
+          <button type="button" className="icon-btn" aria-label="조회 자료 제외" onClick={()=>selectSource()}>
+            <Icon name="cross" size={16}/>
+          </button>
+        </div>:<small>{connection.required
+          ? (priorRef?"다시 시험하려면 검색 결과를 새로 선택하세요.":"시험하려면 검색 결과 하나를 선택하세요.")
+          : "선택하지 않으면 외부 조회 자료 없이 시험합니다."}</small>}
+        {source && <small>시험할 때 선택한 자료를 모델에 보냅니다. 비교할 때는 두 실행에 같은 판본을 사용합니다.</small>}
+      </div>}
       <small><b>시험 범위</b> · 두 실행에 같은 질문과 시험 파일을 보냅니다. 적용할 때 지침과 연결 자료의 관련 구간을 더합니다.
         원대화·채택 답변·개인 기억은 자동으로 보내지 않습니다. 올린 파일은 업무공간에 남습니다.</small>
       <small>일반 대화에서는 허용한 검색과 개인화가 적용되어 결과가 달라질 수 있습니다.</small>
@@ -195,7 +230,8 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         <label><input type="checkbox" checked={compare} onChange={e=>change({compare:e.target.checked})}/>
           적용 전후 비교 · 같은 입력으로 두 번 실행</label>
         <button type="button" className="primary" onClick={()=>void execute()}
-          disabled={!current || !question.trim() || !prompt || prompt.length>4000 || blocked || materialsBlocked}>
+          disabled={!current || !question.trim() || !prompt || prompt.length>4000 || blocked || materialsBlocked
+            || !!connection && (!connection.purpose || (connection.required && !source))}>
           {result?"다시 시험":"시험 실행"}
         </button>
       </div>
@@ -203,6 +239,8 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
       {materialsBlocked && <small role="alert">연결한 자료의 사용 권한을 확인하세요.</small>}
       {blocked && <small role="alert">시험 자료의 전송을 허용하거나 사용할 수 없는 파일을 제외하세요.</small>}
     </fieldset>
+    {search && connection && createPortal(<ConnectorSources account={account} model={model} workspace={workspace}
+      onlyId={connection.id} close={()=>showSearch(false)} pick={pick=>{setError("");selectSource(pick);}}/>,document.body)}
     {phase && <div className="trial-row">
       <span role="status">{phase}</span>
       {busy && <button type="button" className="secondary" onClick={()=>{
@@ -224,6 +262,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         <summary>실행 당시 입력 보기</summary>
         <p>{result.question}</p>
         {result.attachments.map(a=><p key={a.id}>{a.name}</p>)}
+        {priorRef && <p>{priorRef.title} · 판본 {priorRef.version}</p>}
         {result.answer && <p><b>적용 지침</b><br/>{result.prompt}</p>}
       </details>
       {previous?.answer && result.answer && <div className="trial-row">
@@ -239,9 +278,9 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
       </div>}
       <div className="trial-results">
         {compareLast && previous?.answer && result.answer?
-          <TrialOutput title="직전 적용" answer={previous.answer} disabled={disabled} open={open}/>:
-          result.control && <TrialOutput title="스킬 미적용" answer={result.control} disabled={disabled} open={open}/>}
-        {result.answer && <TrialOutput title="초안 적용" answer={result.answer} disabled={disabled} open={open}/>}
+          <TrialOutput auth={auth} result={previous} title="직전 적용" answer={previous.answer} disabled={disabled} open={open}/>:
+          result.control && <TrialOutput auth={auth} result={result} title="스킬 미적용" answer={result.control} disabled={disabled} open={open}/>}
+        {result.answer && <TrialOutput auth={auth} result={result} title="초안 적용" answer={result.answer} disabled={disabled} open={open}/>}
       </div>
     </>}
   </section>;

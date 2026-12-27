@@ -157,6 +157,7 @@ export async function postTurn(
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
     if (failure.detail==="conflicting_source_scope") throw Error(notices.conflicting_source_scope);
+    if (failure.detail==="skill_source_required") throw Error("이 스킬에서 지정한 자료원을 검색해 결과를 첨부하세요.");
     if (failure.detail==="connector_selection_expired") throw Error("선택한 자료가 만료되었거나 접근 권한이 바뀌었습니다. 자료원에서 다시 검색해 주세요.");
     if (failure.detail==="incompatible_connector") throw Error("이번 요청에는 자료원을 첨부할 수 없습니다. 첨부를 해제하고 다시 시도하세요.");
     if (failure.detail==="connected_source_unavailable") throw Error("현재 모델에서 이 자료의 외부 연결을 사용할 수 없습니다. 원래 모델과 업무를 확인하세요.");

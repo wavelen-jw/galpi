@@ -6,7 +6,7 @@ type Binding = {id:string; revision:number};
 type Source = Binding & {name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean};
 type Passage = {token:string; title:string; body:string; version:string; url?:string; updated:number; can_read:boolean};
 export type ConnectorPick = Binding & {token:string; name:string; title:string; version:string; url?:string};
-type Props = {account:string; model:string; workspace:string; close:()=>void; pick:(p:ConnectorPick)=>void};
+type Props = {onlyId?:string; account:string; model:string; workspace:string; close:()=>void; pick:(p:ConnectorPick)=>void};
 type Request = {action:"list"} | (Binding & ({action:"search";query:string}|{action:"read";token:string}));
 
 function sourceUrl(raw?:string) {
@@ -30,10 +30,10 @@ function Provenance({source, row}:{source:Source; row:Passage}) {
 
 // Switching account, model or workspace discards the old results and cancels their request.
 export function ConnectorSources(props:Props) {
-  return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace])} {...props}/>;
+  return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace,props.onlyId])} {...props}/>;
 }
 
-function SourceDialog({account, model, workspace, close, pick}:Props) {
+function SourceDialog({account, model, workspace, close, pick, onlyId}:Props) {
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, select] = useState("");
   const [query, setQuery] = useState("");
@@ -66,7 +66,14 @@ function SourceDialog({account, model, workspace, close, pick}:Props) {
           setSources([]); select(""); show(undefined); setQuery("");
         }
         warn(typeof data.error==="string" && data.error || "자료원 접근 권한과 연결 상태를 확인해 주세요.");
-      } else if (request.action==="list") setSources(data.items);
+      } else if (request.action==="list") {
+        const visible:Source[] = onlyId ? data.items.filter((s:Source)=>s.id===onlyId) : data.items;
+        setSources(visible);
+        if (onlyId) {
+          select(visible.length ? onlyId : "");
+          if (!visible.length) warn("이 스킬의 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
+        }
+      }
       else if (request.action==="search") show(data.records);
       else if (data.records.length) open(data.records[0]);
       else warn("선택한 자료의 원문을 찾을 수 없습니다. 다시 검색해 주세요.");
@@ -75,7 +82,7 @@ function SourceDialog({account, model, workspace, close, pick}:Props) {
     } finally {
       if (!controller.signal.aborted) setBusy(undefined);
     }
-  }, [account,model,workspace]);
+  }, [account,model,workspace,onlyId]);
 
   useEffect(()=>{
     void send({action:"list"});
@@ -100,7 +107,7 @@ function SourceDialog({account, model, workspace, close, pick}:Props) {
     <div className="panel-body" hidden={!!detail}>
       {!!sources.length && <>
         <label className="connector-label">자료원
-          <select autoFocus aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
+          <select disabled={!!onlyId} autoFocus={!onlyId} aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
             <option value="">검색할 자료원을 선택하세요</option>
             {sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -119,7 +126,7 @@ function SourceDialog({account, model, workspace, close, pick}:Props) {
             show(undefined);
             void send({action:"search",id:source.id,revision:source.revision,query:query.trim()});
           }}>
-            <input aria-label="검색어" type="search" autoComplete="off" maxLength={500}
+            <input autoFocus={!!onlyId} aria-label="검색어" type="search" autoComplete="off" maxLength={500}
               disabled={!!busy || source.fixed} value={query} onChange={e=>{setQuery(e.target.value);show(undefined);warn("");}}
               placeholder={source.fixed?"등록한 주소로 조회":source.kind==="worldbank"?"연도 입력 (빈칸은 최근 자료)":
                 optional?"검색어 입력 (선택)":"검색어를 입력하세요"}/>

@@ -3,6 +3,7 @@ import type {Doc} from "./chatTypes";
 import {workspaceTitle} from "./workspace";
 import {explain, hostApi, type HostAccess} from "./onedit";
 import {Icon, Modal} from "./ui";
+import {MarketEditor, normalizedMarket, useMarketSources, validMarket, type MarketFields} from "./MarketFields";
 import type {WritingChoice, WritingFiles} from "./WritingSkills";
 
 export const audiences = {private:"나만 사용", people:"특정인", workspace:"업무공간", all:"전체 공유"};
@@ -11,7 +12,8 @@ export const MAX_MATERIALS = 16;
 type Audience = keyof typeof audiences;
 export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
 export type Fields = {title:string; description:string; prompt:string};
-export type PersonalSummary = {
+export type PersonalSummary = MarketFields & {
+  automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
 export type PersonalCatalog = {
@@ -22,15 +24,15 @@ const version = ({key,sha256}:PersonalSummary)=>({key,sha256});
 
 export function skillChoice(item:PersonalSummary):WritingChoice {
   return {spec:version(item),title:(item.owned?"내 스킬 · ":"공유 스킬 · ")+item.title,files:[],
-    hint:item.description || "이번 요청에 이 스킬을 사용합니다."};
+    connection:item.connection, hint:item.description || "이번 요청에 이 스킬을 사용합니다."};
 }
 
 export type MaterialFiles = Pick<WritingFiles,"library"|"spaces"|"pending"|"permit"|"keep"|"loadLibrary">;
 
-export function saveSkill(auth:HostAccess, fields:Fields, attachments:Attachment[], existing?:Skill, emails:string[]=[], studioRevision?:string) {
+export function saveSkill(auth:HostAccess, fields:Fields & MarketFields, attachments:Attachment[], existing?:Skill, emails:string[]=[], studioRevision?:string) {
   const audience=existing?.audience ?? "private";
   const payload={
-    studioRevision, ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
+    studioRevision, ...normalizedMarket(fields), ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
     team:audience==="workspace"?existing?.team:"", emails:audience==="people"?emails:[],
     attachments:attachments.map(({id,source,role,share})=>({id,source,role,share:audience!=="private" && share})),
   };
@@ -41,7 +43,7 @@ export function saveSkill(auth:HostAccess, fields:Fields, attachments:Attachment
 export const blockedFiles=(files:MaterialFiles, selected:Attachment[])=>selected.some(a=>
   a.source && !files.library.some(d=>d.id===a.source && d.approved));
 
-export const validFields = (f:Fields)=>!!f.title.trim() && f.title.length<=80 && f.description.length<=240 && !!f.prompt.trim() && f.prompt.length<=4000;
+export const validFields = (f:Fields & MarketFields)=>validMarket(f) && !!f.title.trim() && f.title.length<=80 && f.description.length<=240 && !!f.prompt.trim() && f.prompt.length<=4000;
 
 function SkillFields({fields,change}:{fields:Fields;change:(f:Partial<Fields>)=>void}) {
   return <>
@@ -54,7 +56,7 @@ function SkillFields({fields,change}:{fields:Fields;change:(f:Partial<Fields>)=>
         onChange={e=>change({description:e.target.value})}/>
     </label>
     <label>지침
-      <textarea maxLength={4000} value={fields.prompt} placeholder="어떤 자료로 무엇을 어떻게 작성할지 알려주세요."
+      <textarea aria-label="지침" maxLength={4000} value={fields.prompt} placeholder="어떤 자료로 무엇을 어떻게 작성할지 알려주세요."
         onChange={e=>change({prompt:e.target.value})}/>
     </label>
     {(fields.title.length>80 || fields.description.length>240) && <small role="alert">이름은 80자, 사용 시점은 240자 이내로 줄여 주세요.</small>}
@@ -117,6 +119,8 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
 }) {
   const [skill,set]=useState<Skill>();
   const [edit,editing]=useState(false);
+  const catalog=useMarketSources(auth,files.studio?.model,files.workspace,!!skill?.connection && !edit);
+  const source=catalog.items.find(s=>s.id===skill?.connection?.id);
   const [emails,addresses]=useState("");
   const [busy,working]=useState(false);
   const [error,issue]=useState("");
@@ -142,6 +146,15 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
     working(true);issue("");notify("");
     try{await work();}catch(e){issue(explain(e));}finally{working(false);}
   }
+  function manage(item:Skill, action:"add"|"remove"|"auto"){
+    void run(async()=>{
+      const pin=version(item);
+      if(action==="auto")await hostApi(auth,"personal-automatic",{...pin,enabled:!item.automatic});
+      else await hostApi(auth,"personal-add",{...pin,added:action==="add"});
+      load(await hostApi<Skill>(auth,"personal-get",{key:item.key}));
+      notify(action==="remove"?"내 도구에서 제거했습니다.":action==="add"?"내 도구에 추가했습니다.":"자동 선택 설정을 저장했습니다.");
+    });
+  }
   const recipients=[...new Set(emails.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
   function save(item:Skill) {
     void run(async()=>{
@@ -161,6 +174,7 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
       {!skill && !error && <p role="status">스킬을 불러오는 중…</p>}
       {skill && (edit ? <fieldset className="skill-form" disabled={busy}>
         <SkillFields fields={skill} change={update}/>
+        <MarketEditor auth={auth} value={skill} model={files.studio?.model} workspace={files.workspace} onChange={update}/>
         {library.canShare && <>
           <label>공유 범위
             <select value={skill.audience} onChange={e=>update({audience:e.target.value as Audience,
@@ -179,18 +193,45 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
               {library.teams.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}
             </select>
           </label>}
-          {sharing && <p className="writing-need">{skill.audience==="all"?"전체 회원에게 ":""}이름·사용 시점·지침과 공유 표시한 자료만 전달합니다.
+          {sharing && <p className="writing-need">{skill.audience==="all"?"전체 회원에게 ":""}이름·사용 시점·지침, 업무 분류, 자료원 참조와 공유 표시한 자료를 전달합니다.
             개인 대화와 메모리는 제외됩니다. 받은 사람이 복제한 사본은 회수할 수 없습니다.</p>}
         </>}
         <SkillMaterials files={files} attachments={skill.attachments} sharing={sharing}
           run={run} update={attachments=>update({attachments})}/>
       </fieldset> : <div className="skill-details">
         <h3>{skill.title}</h3><p>{skill.description}</p>
-        <small>{audiences[skill.audience]}{!skill.owned && (skill.added?" · 자동 선택에 추가됨":" · 직접 선택만 가능")}</small>
+        <div className="market-meta">
+          <span>{audiences[skill.audience]}</span>
+          {skill.outputType && <span>{skill.outputType}</span>}
+          {skill.tags?.map(t=><span key={t}>#{t}</span>)}
+        </div>
+        {skill.updatedEdition && <p className="writing-need">추가한 스킬이 변경되어 자동 선택을 중지했습니다. 새 내용을 검토한 뒤 다시 추가하세요.</p>}
+        {skill.connection && <section className="market-source">
+          <h4>자료원 · {skill.connection.required?"필수":"선택"}</h4>
+          <p>{skill.connection.purpose}</p>
+          {source ? <small>{source.name} · {source.host}<br/>검색어와 선택한 결과의 식별자만 보냅니다. 스킬을 추가해도 자동 조회하지 않습니다.</small> :
+            catalog.loading ? <small role="status">이용 권한 확인 중…</small> :
+            catalog.error ? <small role="alert">자료원 목록을 불러올 수 없습니다. <button className="market-retry"
+              onClick={catalog.retry}>다시 확인</button></small> :
+            <small>현재 계정과 모델에서는 이 자료원을 이용할 수 없습니다.{!skill.connection.required && " 조회 없이 사용할 수 있습니다."}</small>}
+        </section>}
         <h4>지침</h4><p className="skill-text">{skill.prompt}</p>
         {!!skill.attachments.length && <><h4>참고 자료</h4>{skill.attachments.map(a=>
           <p key={a.id}>{a.name} · {roles[a.role]}{a.available===false && " · 사용 불가"}{skill.owned&&sharing && (a.share?" · 공유":" · 나만 사용")}</p>)}</>}
-        {!skill.owned && <p className="writing-aside">자동 선택에 추가하면 이 버전을 관련 요청에 사용할 수 있습니다. 내용이 바뀌면 다시 확인하고 추가하세요.</p>}
+        <div className="market-tools">
+          <b>{skill.owned || skill.added ? "내 도구" : "스킬 마켓"}</b>
+          {skill.owned || skill.added ? <>
+            <small>{skill.automatic ? "관련 요청에서 자동 선택할 수 있습니다." : "직접 선택할 때만 사용합니다."}</small>
+            <button className="secondary" disabled={busy} onClick={()=>manage(skill,"auto")}>
+              {skill.automatic?"자동 선택에서 제외":"자동 선택에 추가"}</button>
+          </> : <>
+            <small>이 판본을 추가하면 관련 요청에서 자동 선택할 수 있습니다. 원본이 바뀌면 다시 확인해야 합니다.</small>
+            <button className="secondary" disabled={busy} onClick={()=>manage(skill,"add")}>
+              {skill.updatedEdition?"새 판본으로 다시 추가":"내 도구에 추가"}</button>
+          </>}
+          {!skill.owned && (skill.added || skill.updatedEdition) && <button className="secondary"
+            disabled={busy} onClick={()=>manage(skill,"remove")}>내 도구에서 제거</button>}
+        </div>
       </div>)}
     </div>
     <div className="doc-foot skill-actions">
@@ -209,15 +250,11 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
           {studio && <button className="secondary" disabled={busy || unavailable} onClick={()=>studio(skill)}>만들기에서 편집</button>}
         </>:<>
           <button className="secondary" disabled={busy} onClick={()=>void run(async()=>{
-            await hostApi(auth,"personal-add",{...version(skill),added:!skill.added});
-            set({...skill,added:!skill.added});
-          })}>{skill.added?"자동 선택에서 제외":"자동 선택에 추가"}</button>
-          <button className="secondary" disabled={busy} onClick={()=>void run(async()=>{
             load(await hostApi<Skill>(auth,"personal-copy",version(skill)));
             notify("나만 사용하는 사본을 만들었습니다.");editing(true);
           })}>내 스킬로 복제</button>
         </>}
-        <button className="primary" disabled={busy || unavailable} onClick={()=>pick(skillChoice(skill))}>이번 요청에 사용</button>
+        <button className="primary" disabled={busy || unavailable || !!skill.connection?.required && !source} onClick={()=>pick(skillChoice(skill))}>이번 요청에 사용</button>
       </>)}
     </div>
   </Modal>;

@@ -36,6 +36,7 @@ class Trial(personal.Payload):
     prompt: str = Field(min_length=1, max_length=4000)
     attachments: list[Linked] = Field(default_factory=list, max_length=personal.MAX_MATERIALS)
     existing: personal.Pin | None = None
+    connection: personal.Connection | None = None
 
     def assets(self, db, owner):
         existing = []
@@ -153,10 +154,16 @@ def bind(db, owner, spec, params, store, destination, workspace):
         request = SPEC.validate_python(spec)
     except ValidationError:
         raise bad from None
-    context = dict(mode="compose", guide="", writing=dict(kind="studio", studio=request.studio))
+    receipt: dict[str, object] = dict(kind="studio", studio=request.studio)
+    context = dict(mode="compose", guide="", writing=receipt)
     if isinstance(request, Control):
         return context
     if isinstance(request, Trial):
+        if request.connection:
+            from ..connectors import skill_use
+            receipt["connectionUse"] = skill_use(store, request.connection.model_dump())
+        elif getattr(store, "connector_record", None):
+            raise HTTPException(400, "incompatible_connector")
         if ("\\u0000" in request.model_dump_json()
                 or len({a.source for a in request.attachments}) != len(request.attachments)):
             raise bad

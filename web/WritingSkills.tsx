@@ -5,13 +5,14 @@ import {explain, hostApi, type HostAccess, type WritingSpec} from "./onedit";
 import {Icon, Modal, type SymbolName} from "./ui";
 import {SkillStudio, type StudioOptions} from "./SkillStudio";
 import type {TrialAnswer} from "./SkillTrial";
-import {PersonalSkill, skillChoice, type Skill,
+import {audiences, PersonalSkill, skillChoice, type Skill,
   type PersonalCatalog, type PersonalSummary} from "./PersonalSkills";
+import {useMarketSources, type MarketFields} from "./MarketFields";
 import {WeeklyCompilation} from "./WeeklyCompilation";
 
 type Method = {key:string; sha256:string; title:string; description:string; inputs:string; method:string;
   styleTitle?:string; principles?:string; shared?:string;version?:number;operation?:string};
-export type WritingChoice = {spec:WritingSpec; title:string; hint:string; files:string[]; weekly?:boolean; fromLibrary?:string; layoutPin?:string};
+export type WritingChoice = {spec:WritingSpec; connection?:MarketFields["connection"]; title:string; hint:string; files:string[]; weekly?:boolean; fromLibrary?:string; layoutPin?:string};
 export type WeeklySession = {order:string[]; skipped:string[]; review?:import("./WeeklyCompilation").Review; output?:File};
 export type WritingFiles = {
   loadLibrary?:()=>Promise<void>;
@@ -83,7 +84,8 @@ function catalogMatches(methods:Method[]|undefined,personal:PersonalCatalog|unde
     const name=compact(m.title), info=summary[m.key];
     const full=command && afterTitle(command,m.title)!==undefined;
     const rank=full?-m.title.length:name===query?0:name.startsWith(query)?1:name.includes(query)?2:3;
-    if (rank===3 && ![m.description,info?.short,info?.purpose,m.key].some(s=>s && compact(s).includes(query)))return [];
+    const fields="owned" in m ? [m.outputType,...(m.tags??[])] : [info?.short,info?.purpose];
+    if (rank===3 && ![m.description,m.key,...fields].some(s=>s && compact(s).includes(query)))return [];
     return [{m,rank}];
   });
   for (const {m,rank} of matches.sort((a,b)=>a.rank-b.rank)) {
@@ -207,6 +209,19 @@ function SkillDescription({item}:{item:Method}){
   </div>;
 }
 
+const markets=["전체","내 도구","스킬 마켓"] as const;
+type Market=typeof markets[number];
+function included(m:PersonalSummary,market:Market) {
+  if (market==="내 도구")return m.owned || m.added || !!m.updatedEdition;
+  if (market==="스킬 마켓")return !m.owned;
+  return true;
+}
+function matchText(text:string,query:string) {
+  const word=query.trim();
+  const index=word ? text.toLowerCase().indexOf(word.toLowerCase()) : -1;
+  return index<0 ? text : <>{text.slice(0,index)}<mark>{text.slice(index,index+word.length)}</mark>{text.slice(index+word.length)}</>;
+}
+
 export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download,openTrial,resumeKey}:{
   auth:HostAccess; pick:Pick; files:WritingFiles; back?:()=>void; close:()=>void;
   mode:"auto"|"manual"|"off"; chooseMode:(disable:boolean)=>void;
@@ -231,7 +246,16 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   const [direct,setDirect] = useState(weekly);
   const [query,search] = useState("");
   const [category,filter] = useState("전체");
-  const reset=()=>{search("");filter("전체");};
+  const [market,browse]=useState<Market>("전체");
+  const [tag,setTag]=useState("");
+  const [output,setOutput]=useState("");
+  const [audience,setAudience]=useState("");
+  const changeMarket=(area:Market)=>{
+    browse(area);filter("전체");setTag("");setOutput("");setAudience("");
+  };
+  const reset=()=>{search("");changeMarket("전체");};
+  const sources=useMarketSources(auth,files.studio?.model,files.workspace,
+    !selected && !studio && !current && !direct && !!personal?.items.some(m=>m.connection));
   const compile=direct || current?.operation==="compile-hwpx";
   const local=methods?.find(m=>m.operation==="compile-hwpx");
   if(resuming || (studio && !personal && !personalError))return <Modal title="스킬 만들기" variant="writing-panel" close={close}>
@@ -242,14 +266,40 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
     back={()=>enter(undefined)} saved={item=>{select(item);enter(undefined);}}/>;
   if(selected && personal)return <PersonalSkill auth={auth} selected={selected} library={personal} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
-  const groups=catalogMatches(methods,personal,query).filter(g=>category==="전체"||category===g.label);
+  const shelf=(personal?.items??[]).filter(m=>included(m,market));
+  const options=(values:string[])=>[...new Set(values)].sort((a,b)=>a.localeCompare(b,"ko"));
+  const tags=options(shelf.flatMap(m=>m.tags??[]));
+  const outputs=options(shelf.map(m=>m.outputType??"").filter(Boolean));
+  const sharing=options(shelf.map(m=>m.audience));
+  const visible=shelf.filter(m=>(!tag || m.tags?.includes(tag)) && (!output || m.outputType===output) &&
+    (!audience || m.audience===audience));
+  const includeBuiltins=market==="전체" && !tag && !output && !audience;
+  const groups=catalogMatches(includeBuiltins?methods:[],personal && {...personal,items:visible},query)
+    .filter(g=>category==="전체"||category===g.label);
+  const types=categories.filter(label=>market==="전체" || shelf.some(m=>group(m)===label) || category===label);
   const waiting=(!methods&&!error)||(!personal&&!personalError);
-  const entry=(m:Entry)=><button className="skill-row" key={m.key} onClick={()=>"owned" in m?select(m):setCurrent(m)} aria-label={m.title}>
+  const entry=(m:Entry)=>{
+    const skill="owned" in m?m:undefined;
+    const linked=skill?.connection;
+    const source=linked && sources.items.find(s=>s.id===linked.id);
+    return <button className="skill-row" key={m.key} onClick={()=>"owned" in m?select(m):setCurrent(m)} aria-label={m.title}>
     <span className="skill-icon"><Icon name={summary[m.key]?.icon??("owned" in m && !m.owned?"people":"book")}/></span>
-    <span><b>{m.title}</b>{"owned" in m && m.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
-      <small>{summary[m.key]?.purpose??m.description}</small></span>
+    <span className="market-summary"><b>{matchText(m.title,query)}</b>{skill?.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
+      <small>{matchText(summary[m.key]?.purpose??m.description,query)}</small>
+      {skill && <span className="market-meta">
+        <span>{audiences[skill.audience]}</span>
+        {skill.updatedEdition ? <span className="market-update">새 판본 검토</span> :
+          (skill.owned || skill.added) && <span>{skill.automatic?"자동 선택":"직접 선택"}</span>}
+        {skill.outputType && <span>{matchText(skill.outputType,query)}</span>}
+        {skill.tags?.map(t=><span key={t}>#{matchText(t,query)}</span>)}
+        {skill.attached && <span>참고 자료</span>}
+        {linked && <span className={!source && !sources.loading?"market-update":""}>
+          {source?.name || (sources.loading?"자료원 확인 중":sources.error?"자료원 확인 필요":"자료원 이용 불가")} · {linked.required?"필수":"선택"}</span>}
+      </span>}
+    </span>
     <Icon name="right" size={16}/>
-  </button>;
+    </button>;
+  };
   return <Modal title={compile?"주간업무보고 취합":"작성 스킬"} variant="writing-panel" close={close}>
     <div className="panel-body" key={current?.key||String(direct)}>
       {resumeError && <p role="alert">{resumeError}</p>}
@@ -259,23 +309,42 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
       {compile ? <WeeklyCompilation backToChat={()=>{chooseMode(false);close();}} auth={auth} files={files} open={open} download={download} pick={pick} method={local}/> :
        current ? <SkillDescription item={current}/> : <>
         <div className="skill-mode-line">
-          <div><b>이번 요청</b><p>자동은 기본·내 스킬과 추가한 공유 스킬에서 찾습니다.</p></div>
+          <div><b>이번 요청</b><p>자동 선택을 켠 내 도구와 내장 스킬에서 찾습니다.</p></div>
           <div className="writing-modes">
             <button aria-pressed={mode==="auto"} onClick={()=>chooseMode(false)}>자동</button>
             <button aria-pressed={mode==="off"} onClick={()=>chooseMode(true)}>끄기</button>
           </div>
         </div>
-        {files.studio && <div className="skill-create">
-          <button className="primary" disabled={!personal} onClick={()=>{reset();enter("new");}}><Icon name="compose" size={16}/>스킬 만들기</button>
-          <small>대화와 자료로 지침을 만들고 저장 전에 시험해 보세요.</small>
-        </div>}
+        <div className="market-navigation">
+          <div className="market-tabs" role="group" aria-label="스킬 탐색">
+            {markets.map(area=><button key={area} aria-pressed={area===market} onClick={()=>changeMarket(area)}>{area}</button>)}
+          </div>
+          {files.studio && <button className="primary" disabled={!personal} onClick={()=>{reset();enter("new");}}>
+            <Icon name="compose" size={16}/>스킬 만들기</button>}
+        </div>
+        {market!=="전체" && <p className="market-note">{market==="내 도구"
+          ? "직접 만든 스킬과 추가한 공유 스킬의 자동 선택을 관리합니다."
+          : "공유받은 스킬을 검토하고 이번 요청에 쓰거나 내 도구에 추가하세요."}</p>}
         <div className="skill-find">
-          <label><Icon name="search" size={17}/><input type="search" aria-label="스킬 검색" placeholder="이름 또는 사용 시점"
+          <label><Icon name="search" size={17}/><input type="search" aria-label="스킬 검색" placeholder="이름, 사용 시점, 태그, 결과물"
             value={query} onChange={e=>search(e.target.value)}/></label>
           <select aria-label="스킬 분류" value={category} onChange={e=>filter(e.target.value)}>
-            <option>전체</option>{categories.map(label=><option key={label}>{label}</option>)}
+            <option>전체</option>{types.map(label=><option key={label}>{label}</option>)}
           </select>
         </div>
+        {!!(tags.length || outputs.length || sharing.length>1 || tag || output || audience) && <div className="market-filters">
+          {!!(tags.length || tag) && <select aria-label="업무 태그 필터" value={tag} onChange={e=>setTag(e.target.value)}>
+            <option value="">모든 업무 태그</option>{tags.map(t=><option key={t}>{t}</option>)}
+          </select>}
+          {!!(outputs.length || output) && <select aria-label="결과물 유형 필터" value={output} onChange={e=>setOutput(e.target.value)}>
+            <option value="">모든 결과물</option>{outputs.map(t=><option key={t}>{t}</option>)}
+          </select>}
+          {(sharing.length>1 || audience) && <select aria-label="공유 범위 필터" value={audience} onChange={e=>setAudience(e.target.value)}>
+            <option value="">모든 공유 범위</option>
+            {Object.entries(audiences).filter(([key])=>sharing.includes(key)).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+          </select>}
+          {(tag || output || audience) && <button onClick={()=>{setTag("");setOutput("");setAudience("");}}>필터 해제</button>}
+        </div>}
         {waiting && <p role="status">스킬을 불러오는 중…</p>}
         {error && <p role="alert">{error}</p>}
         {personalError && <p role="alert">{personalError}</p>}
@@ -285,9 +354,11 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
           ...items.map(entry)
         ])}
         {!waiting && !error && !personalError && !groups.length && <div className="skill-empty">
-          <p role="status">{query.trim()?"일치하는 스킬이 없습니다.":
+          <p role="status">{query.trim() || tag || output || audience?"일치하는 스킬이 없습니다.":
+            market==="내 도구" && !shelf.length?"스킬을 만들거나 스킬 마켓에서 내 도구에 추가하세요.":
+            market==="스킬 마켓" && !shelf.length?"현재 공유받은 스킬이 없습니다.":
             category==="내 스킬"?"아직 만든 스킬이 없습니다. 스킬 만들기에서 시작하세요.":
-            category==="추가한 공유 스킬"?"받은 공유 스킬에서 자동 선택에 추가할 수 있습니다.":
+            category==="추가한 공유 스킬"?"스킬 마켓에서 내 도구에 추가할 수 있습니다.":
             category==="받은 공유 스킬"?"아직 추가하지 않은 공유 스킬이 없습니다.":"이 분류에 스킬이 없습니다."}</p>
           <button className="secondary" onClick={reset}>전체 보기</button>
         </div>}

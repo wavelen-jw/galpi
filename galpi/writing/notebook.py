@@ -50,6 +50,17 @@ def _checkpoint(db, owner, data):
     return _put(db, owner, key, work)
 
 
+def _market(data):
+    # Editing permits incomplete entries and separators. Normalize only at
+    # publication, then require the same public metadata the author reviewed.
+    tags = data.get("tags", [])
+    check(isinstance(tags, list) and all(isinstance(tag, str) for tag in tags), "editor_input", 422)
+    connection = data.get("connection")
+    return (list(dict.fromkeys(tag.strip() for tag in tags if tag.strip())),
+            data.get("outputType", "").strip(),
+            personal.Connection.model_validate(connection) if connection is not None else None)
+
+
 def _publish(db, owner, data):
     # Both checks and both writes are in the personal-save transaction. Only
     # the public fields go through the skill service. A copy has no notebook.
@@ -60,6 +71,7 @@ def _publish(db, owner, data):
     check(revision and revision == work["revision"] and "snapshot" in work, "editor_studio_conflict", 409)
     state = work["snapshot"]
     draft = state["draft"]
+    check(_market(state.get("market", {})) == _market(fields), "editor_studio_conflict", 409)
     prompt = "\n".join(("- " if r.get("bullet") and r["text"].strip() else "") + r["text"]
                        for r in draft["rules"]).strip()
     check(prompt == fields["prompt"].strip(), "editor_studio_conflict", 409)

@@ -763,7 +763,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(phone, title).click()
     expect(btn(phone, "만들기에서 편집")).to_have_count(0)
     with phone.expect_request(lambda r: r.url.endswith("/personal-add")) as add:
-        btn(phone, "자동 선택에 추가").click()
+        btn(phone, "내 도구에 추가").click()
     shared = add.value.post_data_json["key"]
     expect(btn(phone, "자동 선택에서 제외")).to_be_visible()
     btn(phone, "내 스킬로 복제").click()
