@@ -70,11 +70,12 @@ def endpoint(value):
 
 class _PinnedTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
     """Keep HTTP Host and TLS name across API requests and the MCP session."""
-    def __init__(self, url, ip, tls=None, *, fixed=False):
+    def __init__(self, url, ip, tls=None, *, fixed=False, cookie=None):
         self.url = url
         self.ip = ip
         self.options = dict(verify=tls) if tls else {}
         self.fixed = url.params if fixed else {}
+        self._app_cookie = cookie
         self.sync = None
         self.asynchronous = None
 
@@ -88,6 +89,8 @@ class _PinnedTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
         request.headers["Host"] = self.url.netloc.decode("ascii")
         request.headers["Accept-Encoding"] = "identity"
         request.headers.pop("Cookie", None)
+        if self._app_cookie is not None:
+            request.headers["Cookie"] = self._app_cookie
         request.extensions["sni_hostname"] = self.url.raw_host.decode("ascii")
         request.url = url.copy_with(host=self.ip)
 
@@ -227,6 +230,14 @@ class NetworkPolicy:
                     self._offline.add(origin)
 
         await asyncio.gather(*(update(origin) for origin in origins))
+
+    def app_transport(self, address, *, cookie=None):
+        """A web app can send only its named login cookie on an exact private route."""
+        if not self.internal(address) or (cookie is not None and (
+                not isinstance(cookie, str)
+                or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}=[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}", cookie))):
+            raise ValueError("invalid_endpoint")
+        return _PinnedTransport(*self._routes[address], fixed=True, cookie=cookie)
 
     def transport(self, address):
         if self.internal(address):

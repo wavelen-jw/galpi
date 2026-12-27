@@ -5,7 +5,8 @@ import type {HostAccess} from "./onedit";
 import {getStudioData,readIsolatedReply} from "./studioRun";
 import {postTurn} from "./turnStream";
 import {Modal,useAction} from "./ui";
-import {pluginRequest,PluginFrame} from "./PluginFrame";
+import {PluginFrame} from "./PluginFrame";
+import {pluginRequest,type PluginTicket} from "./PluginService";
 import {pluginPermissions} from "./pluginPermissions";
 import type {PluginItem} from "./PluginLibrary";
 
@@ -15,7 +16,7 @@ export type PluginContext={
   compose:(text:string)=>void;
   propose:(action:"create"|"edit",title:string,markdown:string,run:string)=>Promise<void>;
 };
-type Props={item:PluginItem;src:string;run:string;context:PluginContext;collapse:()=>void};
+type Props=PluginTicket & {item:PluginItem;context:PluginContext;collapse:()=>void};
 type Call={port:MessagePort;method:string;args:Record<string,unknown>;cancel:AbortController};
 type Choice={id:string;label:string;value:string;role?:"user"|"assistant"};
 const storage=["storage.get","storage.set","storage.delete"];
@@ -67,7 +68,7 @@ const consent:Record<string,string>={
   "chat.write":"입력창에 넣기", "sources.read":"자료 선택하기", "document.propose":"온편집에서 검토",
 };
 
-export function PluginBridge({src,run,item,context,collapse}:Props) {
+export function PluginBridge({src,run,item,context,collapse,service}:Props) {
   const frame=useRef<HTMLIFrameElement>(null);
   const current=useRef<Call|undefined>(undefined);
   const [call,show]=useState<Call>();
@@ -97,7 +98,7 @@ export function PluginBridge({src,run,item,context,collapse}:Props) {
     if(typeof method!=="string"||!item.permissions.includes(permission)||!args||typeof args!=="object"||Array.isArray(args)){
       reply(port,false,"허용되지 않은 기능 또는 요청입니다.");return;
     }
-    if(current.current||context.blocked){reply(port,false,"진행 중인 작업을 마친 뒤 다시 시도하세요.");return;}
+    if(current.current||context.blocked||document.querySelector("dialog.plugin-service:modal")){reply(port,false,"진행 중인 작업을 마친 뒤 다시 시도하세요.");return;}
     const entry={port,method,args,cancel:new AbortController()};
     current.current=entry;
     try {
@@ -178,7 +179,8 @@ export function PluginBridge({src,run,item,context,collapse}:Props) {
   }
   const chosen=useRef(false);
   return <>
-    <PluginFrame frame={frame} src={src} title={item.name}/>
+    <PluginFrame frame={frame} src={src} title={item.name} run={run} account={account} service={service}
+      blocked={context.blocked||!!call}/>
     {call && picking && <ConnectorSources recipient={item.name} account={account} model={model} workspace={workspace}
       pick={p=>{chosen.current=true;pick(false);void approve(call,p);}}
       close={()=>{if(!chosen.current)reject(call);chosen.current=false;}}/>}

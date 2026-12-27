@@ -34,8 +34,7 @@ export type VersionChange = {target:number;permissions:string[];confirm:boolean}
 export function PluginVersions({item,keep,change}:{
   item:PluginItem;keep:()=>void;change:(action:"switch"|"restore",data:VersionChange)=>void;
 }) {
-  const [selection,select]=useState(item.latest===item.version?
-    item.versions.find(v=>v.version!==item.version)?.version:item.latest);
+  const [selection,select]=useState(item.versions.find(v=>v.version!==item.version)?.version);
   const [approved,approve]=useState(false);
   const [restoring,restore]=useState(false);
   const target=item.versions.find(v=>v.version===selection);

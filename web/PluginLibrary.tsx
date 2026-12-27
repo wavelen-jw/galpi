@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {Icon, Modal} from "./ui";
-import {PluginFrame, pluginRequest} from "./PluginFrame";
+import {PluginFrame} from "./PluginFrame";
+import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {permissionHelp, pluginPermissions} from "./pluginPermissions";
 import {expanded, kinds, PermissionDiff, PluginVersions} from "./PluginVersions";
 import "./pluginLibrary.css";
@@ -17,7 +18,7 @@ type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[
 type LibraryProps = {account:string; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
 type Page = "list"|"register"|"detail"|"share"|"publish"|"versions";
-const updates = (item:PluginItem)=>item.installed&&item.latest>item.version;
+const updates = (item:PluginItem)=>item.installed&&item.latest>item.version&&item.versions.some(v=>v.version===item.latest);
 const sharing = (item:PluginItem)=>!!item.users?.length || !!item.orgs?.length;
 const filters = {
   "전체":()=>true,
@@ -68,7 +69,8 @@ function Register({account,item,run,created}:{account:string; item?:PluginItem; 
   const [remote,setRemote]=useState(item?.kind==="url");
   const [url,setUrl]=useState(item?.url??"");
   const [file,setFile]=useState<File>();
-  const [preview,setPreview]=useState("");
+  const [preview,setPreview]=useState<PluginTicket>();
+  const connection=usePluginLaunch(account);
   const ticket=useRef("");
   const mounted=useRef(false);
   useEffect(()=>{
@@ -84,7 +86,7 @@ function Register({account,item,run,created}:{account:string; item?:PluginItem; 
   function resetPreview(){
     releasePreview(account,ticket.current);
     ticket.current="";
-    setPreview("");approve(false);
+    setPreview(undefined);approve(false);
   }
   const kind=remote?"url":file?.name.toLowerCase().endsWith(".zip")?"zip":"html";
   const source=remote?url.trim().startsWith("https://"):!!file;
@@ -107,11 +109,12 @@ function Register({account,item,run,created}:{account:string; item?:PluginItem; 
       else if (file) body.set("file",file);
       if(action==="create") created(await pluginRequest<PluginItem>(account,body));
       else {
-        const next=await pluginRequest<{src:string;run:string}>(account,body);
+        const next=await connection.launch(body);
+        if(!next)return;
         if(!mounted.current)return releasePreview(account,next.run);
         releasePreview(account,ticket.current);
         ticket.current=next.run;
-        setPreview(next.src);
+        setPreview(next);
       }
     });
   }
@@ -126,7 +129,7 @@ function Register({account,item,run,created}:{account:string; item?:PluginItem; 
       </div>
       {remote?<label className="pl-field">내부 서비스 주소
         <input type="url" value={url} placeholder="https://…" onChange={e=>{setUrl(e.target.value);resetPreview();}}/>
-        <small>서버 관리자가 허용한 내부 HTTPS 주소를 입력하세요. 인증정보를 넣지 마세요.</small>
+        <small>허용된 내부 HTTPS 주소만 입력하세요. 본인 인증이 필요하면 미리보기와 실행 시 별도로 로그인합니다.</small>
       </label>:<label className="pl-field">플러그인 파일
         <input type="file" aria-label="플러그인 파일" accept=".htm,.html,.zip" onChange={e=>{
           const next=e.target.files?.[0];
@@ -167,8 +170,9 @@ function Register({account,item,run,created}:{account:string; item?:PluginItem; 
       </div>
       <small>{item?"공유 대상은 그대로 유지됩니다. 동료는 업데이트 여부를 직접 선택합니다.":"미리본 뒤 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요."}</small>
     </section>
+    {connection.dialog}
     <section className="pl-preview" aria-label="미리보기">
-      {preview?<PluginFrame key={preview} src={preview} title={name||"플러그인 미리보기"}/>:
+      {preview?<PluginFrame key={preview.run} {...preview} account={account} preview title={name||"플러그인 미리보기"}/>:
         <div className="pl-empty"><Icon name="panel" size={32}/><b>미리보기</b>앱을 선택하고 미리보기를 눌러 동작을 확인하세요.</div>}
     </section>
   </div>;
@@ -348,7 +352,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
             <div><h3>{item.name}</h3><small>{item.owned?"내가 등록":item.author} · {kinds[item.kind]} · v{item.version}</small></div>
           </div>
           {item.description&&<p className="pl-full-description">{item.description}</p>}
-          {item.url&&<small>{item.url}</small>}
+          {item.url&&<small>{item.url}<br/>내부 서비스가 로그인을 요구하면 각자 본인 계정으로 연결합니다.</small>}
           {current?.notes&&<p className="pl-full-description"><b>v{current.version} 변경 내용</b>{"\n"}{current.notes}</p>}
           {item.installed&&(item.owned||item.versions.length>1)&&<div className="pl-line pl-version-tools">
             {updates(item)&&<strong>v{item.latest} 업데이트 가능</strong>}

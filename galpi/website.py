@@ -291,6 +291,8 @@ class Site:
                     response = Response(status_code=204) if path == "/work/session" else JSONResponse({"ok": True})
                     if self.accounts and path == "/work/session":
                         await asyncio.to_thread(self.accounts.logout, name)
+                        if self.plugins:
+                            self.plugins.logout(name)
                         response.delete_cookie(ACCOUNT_COOKIE, secure=True, httponly=True, samesite="strict")
                     response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 elif path == "/work/session":

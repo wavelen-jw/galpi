@@ -8,6 +8,7 @@ import stat
 
 from .backend.store import digest, dump
 from .connector_network import NetworkPolicy
+from .plugin_service import parse_apps
 
 
 def _unique(pairs):
@@ -69,7 +70,7 @@ class Configuration:
                     raise ValueError
                 self.directory = path.parent
                 data = json.loads(path.read_bytes(), object_pairs_hook=_unique)
-            if not isinstance(data, dict) or data.keys() - {"allow_public", "routes", "connectors"}:
+            if not isinstance(data, dict) or data.keys() - {"allow_public", "routes", "connectors", "web_apps"}:
                 raise ValueError
             section = "routes"
             self.implicit = "allow_public" not in data
@@ -79,6 +80,8 @@ class Configuration:
             routes = data.get("routes", [])
             self.network = NetworkPolicy(routes, allow_public, self.directory)
             self.routes = [entry["endpoint"] for entry in routes]
+            section = "web_apps"
+            self.web_apps = parse_apps(data.get("web_apps", []), self.network)
             section = "connectors"
             entries = data.get("connectors", [])
             if not isinstance(entries, list):

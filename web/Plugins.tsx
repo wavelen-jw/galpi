@@ -1,11 +1,12 @@
-import {useState, useEffect, useRef, type KeyboardEvent} from "react";
+import {useState, useEffect, useRef, type KeyboardEvent,type Dispatch,type SetStateAction} from "react";
 import {Icon, useAction} from "./ui";
 import {PluginLibrary, type PluginItem} from "./PluginLibrary";
-import {pluginRequest} from "./PluginFrame";
+import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
 import "./plugins.css";
 
-type Running={item:PluginItem;binding:string;src:string;run:string};
+const expiredNotice="실행 시간이 지났거나 플러그인의 공유·설치 상태가 바뀌었습니다. 목록에서 다시 확인하세요.";
+type Running=PluginTicket & {item:PluginItem;binding:string};
 function release(account:string,run:string) {
   void pluginRequest(account,{action:"release",run}).catch(()=>{}); // expired tickets are reclaimed by the server
 }
@@ -25,9 +26,10 @@ export function usePluginTickets(account:string,active?:string,review?:string) {
   },[account,active,review]);
 }
 
-export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:(error:string)=>void) {
+export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>) {
   const [library,open]=useState(false);
   const [running,setRunning]=useState<Running>();
+  const connection=usePluginLaunch(account,binding);
   const [dismissed,hide]=useState("");
   const [items,setItems]=useState<PluginItem[]>();
   const [index,move]=useState(0);
@@ -52,7 +54,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
         const valid=await pluginRequest<boolean>(account,{action:"check",run:active.run});
         if(!valid&&!cancelled){
           setRunning(prev=>prev?.run===active.run?undefined:prev);
-          if(!library)fail("실행 시간이 지났거나 플러그인의 공유·설치 상태가 바뀌었습니다. 목록에서 다시 확인하세요.");
+          if(!library)fail(expiredNotice);
         }
       } catch { /* A transient network failure is retried. All capabilities are checked server-side. */ }
       finally { checking=false; }
@@ -93,8 +95,10 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     if(!account||pending)return;
     const current=++generation.current;
     open(false); start(true);
+    fail(prev=>prev===expiredNotice?"":prev);
     try {
-      const result=await pluginRequest<{src:string;run:string}>(account,{action:"run",id:item.id,version:item.version});
+      const result=await connection.launch({action:"run",id:item.id,version:item.version});
+      if(!result)return;
       if(current!==generation.current){release(account,result.run);return;}
       if(matching&&latestText()===text)setText("");
       setRunning({...result,binding,item});
@@ -122,8 +126,8 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     setRunning(prev=>prev?.binding===binding?{...prev,binding:next}:prev);
   }
   return {key,select,close,bindDocument,open:()=>open(true),active,pending,
-    dialog:account && library && <PluginLibrary account={account} close={()=>open(false)} launch={launch}
-      changed={()=>refresh(v=>v+1)}/>,
+    dialog:connection.dialog||(account && library && <PluginLibrary account={account} close={()=>open(false)} launch={launch}
+      changed={()=>refresh(v=>v+1)}/>),
     menu:matching && !library && <div ref={shortcuts} className="plugin-shortcuts" aria-label="플러그인 바로 실행">
       <small>내 플러그인</small>
       {choices?.map((item,i)=><button type="button" key={item.id} aria-current={index===i}

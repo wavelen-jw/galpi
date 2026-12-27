@@ -8,6 +8,7 @@ from starlette.exceptions import HTTPException
 
 from .backend.store import digest, now
 from .teams import matching_people
+from .plugin_package import url_reference
 
 
 _UNAVAILABLE = "이 플러그인을 사용할 수 없습니다. 공유 상태를 확인하세요."
@@ -110,7 +111,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True):
     return db.execute(sql+" ORDER BY v.name,p.id", params)
 
 
-def _item(uid, row):
+def _item(uid, row) -> dict:
     own = row["owner"] == uid
     item = dict(id=row["id"], name=row["name"], description=row["description"], kind=row["kind"],
                 version=row["version"], latest=row["latest"], permissions=row["permissions"], owned=own,
@@ -128,7 +129,7 @@ def _item(uid, row):
     return item
 
 
-def catalog(db, uid, orgs):
+def catalog(db, uid, orgs, *, allow_url=None):
     _ready(db)
     rows = _visible(db, uid, orgs).fetchall()
     selected = {account for r in rows if r["owner"] == uid for account in r["recipients"]}
@@ -137,7 +138,15 @@ def catalog(db, uid, orgs):
         for account, name in db.execute("""SELECT workspace,display_name FROM galpi_accounts
                 WHERE workspace=ANY(?::text[])""", (sorted(selected),)):
             labels[_person(uid, account)] = name or "사용자"
-    return dict(items=[_item(uid, row) for row in rows], accounts=labels, orgs=sorted(set(orgs.values())))
+    items = []
+    for row in rows:
+        item = _item(uid, row)
+        if allow_url and not item["owned"]:
+            if not allow_url(uid, item.get("url")):
+                continue
+            item["versions"] = [v for v in item["versions"] if allow_url(uid, v.get("url"))]
+        items.append(item)
+    return dict(items=items, accounts=labels, orgs=sorted(set(orgs.values())))
 
 
 def _current(db, uid, orgs, key, version, *, content=False, history=True):
@@ -210,7 +219,7 @@ def _release(db, uid, orgs, meta, content, previous=None):
     db.execute("""INSERT INTO galpi_plugin_versions
         (plugin,version,name,description,kind,permissions,address,content,created,notes)
         VALUES(?,?,?,?,?,?,?,?,?,?)""",
-        (key,version,name,description,kind,requested,content.decode() if kind == "url" else "",content,now(),notes))
+        (key,version,name,description,kind,requested,url_reference(content)[0] if kind == "url" else "",content,now(),notes))
     _install(db, uid, key, version, requested)
     return authorize(db, uid, orgs, key, version)
 
@@ -231,7 +240,7 @@ def publish(db, uid, orgs, meta, content):
     return _release(db, uid, orgs, meta, content, previous=row)
 
 
-def _select(db, uid, orgs, row, data):
+def _select(db, uid, orgs, row, data, allow_url):
     _latest(row, data)
     restore = data["action"] == "restore"
     if not row["installed"] or (restore and row["owner"] != uid):
@@ -240,7 +249,7 @@ def _select(db, uid, orgs, row, data):
     if type(target) is not int or target == row["latest" if restore else "version"]:
         raise HTTPException(400, "다른 버전을 선택하세요.")
     release = next((r for r in row["versions"] if r["version"] == target), None)
-    if not release:
+    if not release or (allow_url and not allow_url(uid, release["address"])):
         raise HTTPException(403, _UNAVAILABLE)
     requested = permissions(data.get("permissions"))
     if requested != release["permissions"]:
@@ -257,12 +266,12 @@ def _select(db, uid, orgs, row, data):
         _install(db, uid, row["id"], target, requested)
 
 
-def change(db, uid, orgs, data):
+def change(db, uid, orgs, data, *, allow_url=None):
     action = data.get("action")
     if action == "people":
         return dict(accounts=_people(db, uid, data.get("query", "")))
     if action == "list":
-        return catalog(db, uid, orgs)
+        return catalog(db, uid, orgs, allow_url=allow_url)
     _ready(db)
     db.execute("BEGIN IMMEDIATE")
     key, version = data.get("id"), data.get("version")
@@ -270,13 +279,15 @@ def change(db, uid, orgs, data):
     if "latest" in data:
         _latest(row, data)
     if action == "add":
+        if allow_url and not allow_url(uid, row["address"]):
+            raise HTTPException(403, _UNAVAILABLE)
         if row["installed"]:
             raise HTTPException(409, _CHANGED)
         if permissions(data.get("permissions", [])) != row["permissions"]:
             raise HTTPException(409, "추가할 플러그인의 권한을 다시 확인하세요.")
         _install(db, uid, key, version, row["permissions"])
     elif action in ("switch", "restore"):
-        _select(db, uid, orgs, row, data)
+        _select(db, uid, orgs, row, data, allow_url)
     elif action == "remove":
         db.execute("DELETE FROM galpi_plugin_installs WHERE account=? AND plugin=?", (uid,key))
     elif row["owner"] != uid:
@@ -295,7 +306,7 @@ def change(db, uid, orgs, data):
         db.execute("DELETE FROM galpi_plugins WHERE id=?", (key,))
     else:
         raise HTTPException(400, "지원하지 않는 플러그인 요청입니다.")
-    return catalog(db, uid, orgs)
+    return catalog(db, uid, orgs, allow_url=allow_url)
 
 
 def data(db, uid, orgs, plugin, version, method, args):

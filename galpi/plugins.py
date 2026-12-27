@@ -2,9 +2,10 @@
 import asyncio
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import re
 import secrets
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import monotonic
 
 from starlette.exceptions import HTTPException
@@ -13,11 +14,29 @@ from starlette.datastructures import UploadFile
 from starlette.responses import JSONResponse, Response
 
 from .accounts import COOKIE as ACCOUNT_COOKIE
+from .plugin_service import Session
 from . import plugin_package as package, plugin_store as store, web_access
 
 PREFIX = "/work/plugin-frame/"
 LIFETIME = 30 * 60
 MAX_CACHE = 128 * 1024 * 1024
+_SERVICE_CLIENT = Path(__file__).with_name("plugin_fetch.js").read_bytes()
+_SERVICE_SLOTS = BoundedSemaphore(8)
+_DENIED = "이 내부 서비스의 이용 대상과 연결 설정을 확인하세요."
+
+
+def _describe(service):
+    fields = dict(name=service.name, url=service.url, login=bool(service.login), apis=service.apis)
+    if service.login:
+        fields["loginUrl"] = service.login["endpoint"]
+    return fields
+
+
+def _client(url):
+    # Insert exactly one JSON string, never credentials or response data.
+    arg = json.dumps(url).replace("<", r"\u003c").encode("ascii")
+    return b"<script>" + _SERVICE_CLIENT + b"(" + arg + b");</script>"
+
 
 # A fresh channel for every request. The parent checks the actual sending window,
 # never an app-supplied account, version or run id. No API keys enter this frame.
@@ -39,7 +58,6 @@ Object.defineProperty(window,"galpi",{value:Object.freeze({
 _DOCTYPE = re.compile(rb"^(?:\xef\xbb\xbf)?\s*(?:<!doctype\s+html[^>]*>)?", re.I)
 
 
-
 @dataclass(frozen=True, repr=False)
 class Run:
     session: str
@@ -48,6 +66,7 @@ class Run:
     files: dict[str, bytes]
     size: int
     expires: float
+    upstream: Session | None = None
 
 
 def _identity(db, name, uid):
@@ -86,6 +105,8 @@ async def _read(req):
         if data.get("action") not in ("create", "preview", "publish"):
             raise HTTPException(400)
         data["permissions"] = json.loads(data.get("permissions", "[]"))
+        if "credentials" in data:
+            data["credentials"] = json.loads(data["credentials"])
         if data["action"] == "publish":
             for key in ("version", "latest"):
                 data[key] = int(data.get(key, ""))
@@ -101,10 +122,18 @@ class PluginHost:
         self.site = site
         self.orgs = site.connectors.organizations
         self.network = site.connectors.network
+        self.apps = site.connectors.configuration.web_apps
+        self.reserved = frozenset(address for app in self.apps.values() for address in app.endpoints)
         self._runs: dict[str, Run] = {}
         self._lock = Lock()
 
-    def _issue(self, session, uid, item, files):
+    def _allowed(self, uid, url):
+        if not url:
+            return True
+        app = self.apps.get(url)
+        return app.allowed(uid, self.orgs.get(uid)) if app else url not in self.reserved
+
+    def _issue(self, session, uid, item, files, upstream=None):
         now = monotonic()
         key = secrets.token_urlsafe(32)
         size = sum(map(len, files.values()))
@@ -117,8 +146,19 @@ class PluginHost:
                 del self._runs[old]
             if len(self._runs) >= 512 or sum(r.size for r in self._runs.values()) + size > MAX_CACHE:
                 raise HTTPException(503, "실행 중인 앱이 많습니다. 잠시 후 다시 시도하세요.")
-            self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME)
-        return {"src": PREFIX + key + "/index.html", "run": key}
+            self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream)
+        ticket: dict = {"src": PREFIX + key + "/index.html", "run": key}
+        if upstream:
+            ticket["service"] = _describe(upstream.service)
+        return ticket
+
+    def _forget(self, key):
+        with self._lock:
+            self._runs.pop(key, None)
+
+    def logout(self, name):
+        with self._lock:
+            self._runs = {k: r for k, r in self._runs.items() if r.session != name}
 
     def _lookup(self, key):
         with self._lock:
@@ -129,6 +169,10 @@ class PluginHost:
 
     def _authorize(self, db, run):
         _identity(db, run.session, run.uid)
+        if run.upstream:
+            app = run.upstream.service
+            if self.apps.get(app.url) is not app or not self._allowed(run.uid, app.url):
+                raise HTTPException(403, _DENIED)
         if run.item:
             store.authorize(db, run.uid, self.orgs, run.item["id"], run.item["version"],
                             grant=run.item["_grant"])
@@ -144,8 +188,44 @@ class PluginHost:
     def authorize_document(self, db, uid, run, name=None):
         self.permission(db, uid, run, "document.propose", name)
 
+    def _service(self, name, uid, data):
+        key = data.get("run")
+        run = self._lookup(key)
+        if (not run.upstream or name != run.session or uid != run.uid
+                or data.keys() - {"action", "run", "url", "method", "body", "approved"}):
+            raise HTTPException(403, _DENIED)
+        method = data.get("method")
+        if method not in ("GET", "POST") or (method == "POST" and (not run.item or data.get("approved") is not True)):
+            raise HTTPException(403, "실행 중인 앱에서 보낼 내용을 먼저 확인하세요.")
+        # No open transaction across the intranet request. Sharing, installation,
+        # and the browser session must still be valid before returning the result.
+        with self.site.db() as db:
+            self._authorize(db, run)
+        if not _SERVICE_SLOTS.acquire(blocking=False):
+            raise HTTPException(503, "내부 서비스가 사용 중입니다. 잠시 후 다시 시도하세요.")
+        try:
+            result = run.upstream.request(self.network, method, data.get("url"), data.get("body"))
+        except HTTPException as exc:
+            if exc.status_code == 401:
+                self._forget(key)
+            raise
+        finally:
+            _SERVICE_SLOTS.release()
+        if self._lookup(key) is not run:
+            raise HTTPException(403, _DENIED)
+        with self.site.db() as db:
+            self._authorize(db, run)
+        if result["status"] == 401:
+            self._forget(key)
+        return result
+
     def _dispatch(self, name, uid, data, content):
         action = data.get("action")
+        if action == "service":
+            return self._service(name, uid, data)
+        connecting = "credentials" in data or "serviceUrl" in data
+        if connecting and action not in ("run", "preview"):
+            raise HTTPException(400, _DENIED)
         item = None
         with self.site.db() as db:
             _identity(db, name, uid)
@@ -178,7 +258,7 @@ class PluginHost:
                 return store.data(db, uid, self.orgs, item["id"], item["version"],
                                   data.get("method"), data.get("args"))
             if action == "list":
-                return store.catalog(db, uid, self.orgs)
+                return store.catalog(db, uid, self.orgs, allow_url=self._allowed)
             if action == "run":
                 item, content = store.resolve(db, uid, self.orgs, data.get("id"), data.get("version"))
                 kind = item["kind"]
@@ -188,25 +268,49 @@ class PluginHost:
                 if action != "people":
                     db.execute("BEGIN IMMEDIATE")
                     _identity(db, name, uid)
-                return store.change(db, uid, self.orgs, data)
+                return store.change(db, uid, self.orgs, data, allow_url=self._allowed)
             else:
                 raise HTTPException(400, "지원하지 않는 요청입니다.")
 
         # Never hold a DB transaction while expanding an archive or reading a pinned site.
         if not item:
             content = package.prepare(self.network, kind, content, data.get("url", ""))
+        url, mode = package.url_reference(content) if kind == "url" else ("", "static")
+        if not self._allowed(uid, url):
+            raise HTTPException(403, _DENIED)
+        app = self.apps.get(url)
+        if mode != "static" and (not app or (mode == "login" and not app.login)):
+            raise HTTPException(403, _DENIED)
+        if connecting and (not app or data.get("serviceUrl") != url or not isinstance(data.get("credentials"), dict)):
+            raise HTTPException(409, "내부 서비스 연결 정보를 다시 확인하세요.")
         if action in ("create", "publish"):
+            if app:
+                content = package.service_reference(url, bool(app.login))
             with self.site.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 _identity(db, name, uid)
                 save = store.publish if action == "publish" else store.create
                 return save(db, uid, self.orgs, data, content)
-        files = package.files(self.network, kind, content)
+        upstream = None
+        if app:
+            if not connecting:
+                return {"login": _describe(app)}
+            if not _SERVICE_SLOTS.acquire(blocking=False):
+                raise HTTPException(503, "내부 서비스가 사용 중입니다. 잠시 후 다시 시도하세요.")
+            try:
+                upstream = app.login_user(self.network, data.pop("credentials"))
+                files = package.files(self.network, kind, url.encode("utf-8"), session=upstream)
+            finally:
+                _SERVICE_SLOTS.release()
+        else:
+            files = package.files(self.network, kind, content, reserved=self.reserved)
         with self.site.db() as db:
             _identity(db, name, uid)
             if item:
                 store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
-        return self._issue(name, uid, item, files)
+        if not self._allowed(uid, url):
+            raise HTTPException(403, _DENIED)
+        return self._issue(name, uid, item, files, upstream)
 
     async def request(self, req, name):
         uid = req.headers.get("x-galpi-workspace")
@@ -219,7 +323,10 @@ class PluginHost:
         await asyncio.to_thread(check)
         try:
             data, content = await _read(req)
-            return JSONResponse(await asyncio.to_thread(self._dispatch, name, uid, data, content))
+            result = await asyncio.to_thread(self._dispatch, name, uid, data, content)
+            if isinstance(result, dict) and result.get("service") and "run" in result:
+                asyncio.get_running_loop().call_later(LIFETIME, self._forget, result["run"])
+            return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
         except HTTPException as exc:
             return JSONResponse({"error":exc.detail}, status_code=exc.status_code)
         except MultiPartException:
@@ -245,7 +352,7 @@ class PluginHost:
                     req.cookies.get(ACCOUNT_COOKIE, ""), req.cookies.get(web_access.COOKIE, ""),
                     self._binding(req))):
                 raise HTTPException(403)
-        elif req.headers.get("origin", "null") != "null":
+        elif req.headers.get("origin", "null") != "null" or (run.upstream and path == "index.html"):
             raise HTTPException(403)
         with self.site.db() as db:
             self._authorize(db, run)
@@ -254,9 +361,13 @@ class PluginHost:
             body, mime = package.resource(run.files, path, prefix)
         except ValueError:
             raise HTTPException(404) from None
-        if dest == "iframe" and run.item and run.item["permissions"]:
-            # Keep standards mode and run the optional bridge before any app code.
-            body = _DOCTYPE.sub(lambda m: m[0] + _SDK, body, count=1)
+        if dest == "iframe":
+            # Only the service entry page can use the host's authenticated relay.
+            client = _client(run.upstream.service.url) if run.upstream else b""
+            if run.item and run.item["permissions"]:
+                client += _SDK
+            if client:
+                body = _DOCTYPE.sub(lambda m: m[0] + client, body, count=1)
         host = self.site.config.host
         base = host + prefix
         policy = (

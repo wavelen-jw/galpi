@@ -1,0 +1,126 @@
+{
+  "allow_public": false,
+  "routes": [
+    {
+      "endpoint": "https://docs.internal:8443/desk",
+      "ip": "10.246.144.10",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://docs.internal:8443/login",
+      "ip": "10.246.144.10",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://docs.internal:8443/client.js",
+      "ip": "10.246.144.10",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://docs.internal:8443/api/me",
+      "ip": "10.246.144.10",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://docs.internal:8443/api/save",
+      "ip": "10.246.144.10",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://records.internal:8443/desk",
+      "ip": "10.246.144.11",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://records.internal:8443/login",
+      "ip": "10.246.144.11",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://records.internal:8443/client.js",
+      "ip": "10.246.144.11",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://records.internal:8443/api/me",
+      "ip": "10.246.144.11",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://records.internal:8443/api/save",
+      "ip": "10.246.144.11",
+      "ca_file": "institution-ca.pem"
+    }
+  ],
+  "connectors": [],
+  "web_apps": [
+    {
+      "name": "업무 접수대장",
+      "url": "https://docs.internal:8443/desk",
+      "login": {
+        "endpoint": "https://docs.internal:8443/login",
+        "username_field": "uid",
+        "password_field": "passcode",
+        "type": "bearer",
+        "encoding": "json",
+        "token_field": "session.access"
+      },
+      "assets": [
+        "https://docs.internal:8443/client.js"
+      ],
+      "apis": [
+        {
+          "endpoint": "https://docs.internal:8443/api/me",
+          "method": "GET",
+          "label": "내 업무 조회",
+          "query": [
+            "q"
+          ]
+        },
+        {
+          "endpoint": "https://docs.internal:8443/api/save",
+          "method": "POST",
+          "label": "기록 저장"
+        }
+      ],
+      "orgs": [
+        "디지털정책과",
+        "업무지원과"
+      ]
+    },
+    {
+      "name": "회의실 예약대장",
+      "url": "https://records.internal:8443/desk",
+      "login": {
+        "endpoint": "https://records.internal:8443/login",
+        "username_field": "uid",
+        "password_field": "passcode",
+        "type": "cookie",
+        "encoding": "form",
+        "cookie_name": "desk_session"
+      },
+      "assets": [
+        "https://records.internal:8443/client.js"
+      ],
+      "apis": [
+        {
+          "endpoint": "https://records.internal:8443/api/me",
+          "method": "GET",
+          "label": "내 업무 조회",
+          "query": [
+            "q"
+          ]
+        },
+        {
+          "endpoint": "https://records.internal:8443/api/save",
+          "method": "POST",
+          "label": "기록 저장"
+        }
+      ],
+      "orgs": [
+        "디지털정책과",
+        "업무지원과"
+      ]
+    }
+  ]
+}

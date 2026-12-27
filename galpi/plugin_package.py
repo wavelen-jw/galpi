@@ -126,6 +126,19 @@ def _internal(network, url):
     return url
 
 
+def service_reference(url: str, authenticated: bool) -> bytes:
+    """Keep the minimum required connection mode, never an upstream session."""
+    return (b"login:" if authenticated else b"service:") + url.encode("utf-8")
+
+
+def url_reference(content: bytes) -> tuple[str, str]:
+    # Legacy registrations contain only the exact pinned HTTPS URL.
+    for mode in ("login", "service"):
+        if content.startswith((mode + ":").encode()):
+            return content.partition(b":")[2].decode("utf-8"), mode
+    return content.decode("utf-8"), "static"
+
+
 def prepare(network, kind: str, content: bytes, url: str) -> bytes:
     """Only the pinned URL is stored for a service, never the fetched representation."""
     if kind == "url":
@@ -134,15 +147,17 @@ def prepare(network, kind: str, content: bytes, url: str) -> bytes:
     return content
 
 
-def _download(network, url, expected, remaining, deadline):
+def _download(network, url, expected, remaining, deadline, session):
     _internal(network, url)
     timeout = min(5, deadline - monotonic())
     if timeout <= 0:
         raise ValueError(_UNAVAILABLE)
-    # No cookie jar or authorization is shared even between adjacent resources.
-    with httpx.Client(transport=network.transport(url), trust_env=False, timeout=timeout,
+    # Credentials never follow links. Each approved file gets its own pinned transport.
+    headers = session.headers(url) if session else {}
+    transport = network.app_transport(url, cookie=headers.get("Cookie")) if session else network.transport(url)
+    with httpx.Client(transport=transport, trust_env=False, timeout=timeout,
                       follow_redirects=False) as client:
-        with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
+        with client.stream("GET", url, headers={"Accept-Encoding": "identity", **headers}) as response:
             mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
             if (response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity"
                     or not (mime == expected or expected == "text/javascript" and mime == "application/javascript")):
@@ -154,6 +169,8 @@ def _download(network, url, expected, remaining, deadline):
                 if monotonic() > deadline:
                     raise ValueError(_UNAVAILABLE)
                 raw.extend(chunk)
+            if session:
+                session.check_body(bytes(raw))
             return bytes(raw)
 
 
@@ -202,8 +219,10 @@ def _rebase(name, raw, resolve, prefix=""):
     return _LINKS.sub(change, text).encode("utf-8")
 
 
-def _service(network, url):
+def _service(network, url, session, reserved):
     _internal(network, url)
+    if (session and session.service.url != url) or (not session and url in reserved):
+        raise ValueError(_BAD_URL)
     origin = urlsplit(url).netloc
     pending = deque([(_INDEX, url)])
     seen = {url}
@@ -212,13 +231,18 @@ def _service(network, url):
     remaining = MAX_TOTAL
     while pending:
         name, address = pending.popleft()
-        raw = _download(network, address, _mime(name), remaining, deadline)
+        raw = _download(network, address, _mime(name), remaining, deadline, session)
         if name == _INDEX:
             _static("html", raw)
 
         def resolve(ref):
             linked = urldefrag(urljoin(address, ref)).url
             if linked == url or not network.internal(linked) or urlsplit(linked).netloc != origin:
+                return None
+            if session:
+                if linked not in session.service.assets:
+                    return None
+            elif linked in reserved:
                 return None
             path = _name(unquote(urlsplit(linked).path.lstrip("/"), errors="strict"))
             mime = _mime(path) or ""
@@ -240,10 +264,10 @@ def _service(network, url):
     return data
 
 
-def files(network, kind: str, content: bytes) -> dict[str, bytes]:
+def files(network, kind: str, content: bytes, *, session=None, reserved=frozenset()) -> dict[str, bytes]:
     if kind == "url":
         try:
-            return _service(network, content.decode("utf-8"))
+            return _service(network, content.decode("utf-8"), session, reserved)
         except (ValueError, OSError, RuntimeError, httpx.HTTPError, httpx.InvalidURL):
             raise ValueError(_UNAVAILABLE) from None
     return _static(kind, content)
