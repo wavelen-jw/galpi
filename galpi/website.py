@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from threading import Event
 from types import SimpleNamespace
 
 from starlette.exceptions import HTTPException
@@ -15,6 +16,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders, QueryParams
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
+from starlette.routing import Mount
 
 from galpi.core.nemotron import selected
 from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
@@ -30,6 +32,7 @@ from .models import Destinations, LUNA, SOLAR
 from .onedit.assets import Config
 from .sidebar import sidebar
 from .web_assets import asset_response, entry_hints, precompress
+from .tool_market_store import bundles_enabled
 
 ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
 READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
@@ -114,6 +117,15 @@ class Site:
             if os.getenv("GALPI_OPS_ADMINS") and "," not in os.environ["GALPI_OPS_ADMINS"]:
                 self.ops.alerts = Alerts(accounts)
         work.state.store.ops = self.ops
+        from .model_usage import ModelUsage
+        self.usage = ModelUsage(work.state.store, institution) if self.ops.enabled and accounts else None
+        work.state.store.model_usage = self.usage
+        from .connectors import Registry
+        self.connectors = Registry(self) if accounts else None
+        from .plugins import PluginHost
+        self.plugins = PluginHost(self) if accounts else None
+        if self.plugins:
+            work.state.plugins = self.plugins
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
@@ -135,9 +147,10 @@ class Site:
                 # the history thread as for authenticated foreground requests.
                 with selected():
                     async with work.router.lifespan_context(work), self.ops.running():
-                        if self.daily:
+                        if self.daily and self.connectors:
                             from . import collection_compile, collection_report
-                            async with (self.daily.attached(), work.state.collection_mail.attached(),
+                            async with (self.daily.attached(), self.connectors.monitor(),
+                                        work.state.collection_mail.attached(),
                                         collection_compile.attached(work.state.onedit),
                                         collection_report.attached(work.state.onedit)):
                                 yield
@@ -231,13 +244,16 @@ class Site:
                     "Content-Security-Policy": (
                         "default-src 'self'; script-src 'self'; style-src 'self'; "
                         "img-src 'self' data: blob:; frame-src " + self.config.editor +
-                        "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+                        " " + self.config.host + "/work/plugin-frame/; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
                 if (path in self.versioned_assets and message["status"] == 200
                         and req.method in ("GET", "HEAD") and "set-cookie" not in headers):
                     headers["Cache-Control"] = "private, max-age=31536000, immutable"
-                if path == "/work/ops":
+                if path == "/work/ops/connectors":
+                    from .connector_dashboard import CSP
+                    headers["Content-Security-Policy"] = CSP
+                if path in ("/work/ops", "/work/ops/usage"):
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP
                 if self.team_link and path in ("/","/index.html"):
@@ -252,6 +268,9 @@ class Site:
             await send(message)
 
         try:
+            if self.plugins and path.startswith("/work/plugin-frame/"):
+                response = await asyncio.to_thread(self.plugins.frame, req)
+                return await response(scope, receive, send)
             if req.headers.get("sec-fetch-site") not in (None, "same-origin", "none") and (
                     req.method not in ("GET","HEAD") or req.headers.get("sec-fetch-mode") != "navigate"):
                 raise HTTPException(403)
@@ -334,54 +353,23 @@ class Site:
                     response = Response(status_code=204) if path == "/work/session" else JSONResponse({"ok": True})
                     if self.accounts and path == "/work/session":
                         await asyncio.to_thread(self.accounts.logout, name)
+                        if self.plugins:
+                            self.plugins.logout(name)
                         response.delete_cookie(ACCOUNT_COOKIE, secure=True, httponly=True, samesite="strict")
                     response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 elif path == "/work/session":
                     raise HTTPException(405)
-                elif path in ("/work/ops","/work/ops/data","/work/ops/event"):
+                elif path == "/work/plugins" and self.plugins:
+                    response = await self.plugins.request(req, name)
+                elif path in ("/work/ops/connectors", "/work/connectors"):
+                    response = await self.connector_request(req, name)
+                elif path in ("/work/ops","/work/ops/data","/work/ops/event",
+                              "/work/ops/usage","/work/ops/usage/data"):
                     response = await self.operations(req,name)
                 elif path == "/work/model-improvement":
-                    if not self.accounts or not name:
-                        raise HTTPException(401)
-                    if req.method != "PUT":
-                        raise HTTPException(405)
-                    value = bytearray()
-                    async for chunk in req.stream():
-                        if len(value)+len(chunk)>5:
-                            raise HTTPException(400)
-                        value.extend(chunk)
-                    if value not in (b"true",b"false"):
-                        raise HTTPException(400)
-                    if not await asyncio.to_thread(self.accounts.set_improvement, name,
-                                                   req.headers.get("x-galpi-workspace"), value==b"true"):
-                        raise HTTPException(403)
-                    response = Response(status_code=204)
+                    response = await self.model_improvement_request(req, name)
                 elif path == "/work/sidebar":
-                    workspace = req.headers.get("x-galpi-workspace")
-                    if not name or not workspace:
-                        raise HTTPException(401)
-                    if req.method not in ("GET", "POST"):
-                        raise HTTPException(405)
-                    change = None
-                    if req.method == "POST":
-                        if req.headers.get("content-type", "").split(";")[0] != "application/json":
-                            raise HTTPException(415)
-                        raw = bytearray()
-                        async for part in req.stream():
-                            if len(raw) + len(part) > 16384:  # one navigation action, never a transcript
-                                raise HTTPException(413)
-                            raw.extend(part)
-                        try:
-                            change = json.loads(raw)
-                        except (ValueError, RecursionError):
-                            raise HTTPException(400)
-                        if not isinstance(change, dict):
-                            raise HTTPException(400)
-                    allowed = await asyncio.to_thread(self.account_models, workspace)
-                    response = JSONResponse(await asyncio.to_thread(
-                        sidebar, self.db, name, browser, workspace, allowed, change,
-                        req.headers.get("x-sidebar-pages"), req.headers.get("x-sidebar-focus"),
-                        req.headers.get("x-sidebar-cursor"), self.work.state.store))
+                    response = await self.sidebar_request(req, name, browser)
                 elif archive_path:
                     if not grant or not await asyncio.to_thread(self.archive_allowed, archive_name, browser):
                         raise HTTPException(401)
@@ -426,6 +414,50 @@ class Site:
                                     status_code=exc.status_code)
         await response(scope, receive, protect)
 
+    async def model_improvement_request(self, req, name):
+        if not self.accounts or not name:
+            raise HTTPException(401)
+        if req.method != "PUT":
+            raise HTTPException(405)
+        value = bytearray()
+        async for chunk in req.stream():
+            if len(value)+len(chunk)>5:
+                raise HTTPException(400)
+            value.extend(chunk)
+        if value not in (b"true",b"false"):
+            raise HTTPException(400)
+        if not await asyncio.to_thread(self.accounts.set_improvement, name,
+                                       req.headers.get("x-galpi-workspace"), value==b"true"):
+            raise HTTPException(403)
+        return Response(status_code=204)
+
+    async def sidebar_request(self, req, name, browser):
+        workspace = req.headers.get("x-galpi-workspace")
+        if not name or not workspace:
+            raise HTTPException(401)
+        if req.method not in ("GET", "POST"):
+            raise HTTPException(405)
+        change = None
+        if req.method == "POST":
+            if req.headers.get("content-type", "").split(";")[0] != "application/json":
+                raise HTTPException(415)
+            raw = bytearray()
+            async for part in req.stream():
+                if len(raw) + len(part) > 16384:  # one navigation action, never a transcript
+                    raise HTTPException(413)
+                raw.extend(part)
+            try:
+                change = json.loads(raw)
+            except (ValueError, RecursionError):
+                raise HTTPException(400)
+            if not isinstance(change, dict):
+                raise HTTPException(400)
+        allowed = await asyncio.to_thread(self.account_models, workspace)
+        return JSONResponse(await asyncio.to_thread(
+            sidebar, self.db, name, browser, workspace, allowed, change,
+            req.headers.get("x-sidebar-pages"), req.headers.get("x-sidebar-focus"),
+            req.headers.get("x-sidebar-cursor"), self.work.state.store))
+
     async def guest_timing(self, req):
         # This receipt can report one fixed event. It conveys no document,
         # account, dashboard or general-purpose operations permissions.
@@ -452,6 +484,57 @@ class Site:
             raise HTTPException(400) from None
         self.ops.record(EVENT, trace=trace, ms=duration, status=status, data=values)
         return Response(status_code=204)
+
+    async def connector_request(self, req, name):
+        from .connectors import Problem
+        from .connector_dashboard import dashboard
+        from starlette.requests import ClientDisconnect
+        if not self.connectors or not name:
+            raise HTTPException(403)
+
+        def identify():
+            with self.db() as db:
+                return access.identify(db, name)
+        uid = await asyncio.to_thread(identify)
+        admin = req.url.path == "/work/ops/connectors"
+        if not uid or (admin and not self.ops.admin(uid)):
+            raise HTTPException(403)
+        operation = self.connectors.admin if admin else self.connectors.user
+        try:
+            if admin and req.method == "GET":
+                data = await asyncio.to_thread(operation, name, uid, {"action":"list"})
+                return Response(await asyncio.to_thread(dashboard, uid, data), media_type="text/html")
+            if req.method != "POST" or req.headers.get("x-galpi-workspace") != uid:
+                raise HTTPException(403)
+            if req.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+                raise HTTPException(415)
+            body = bytearray()
+            async for chunk in req.stream():
+                if len(body)+len(chunk) > (4_500_000 if admin else 65_536):
+                    raise HTTPException(413)
+                body.extend(chunk)
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise HTTPException(400)
+            if admin and len(body)>512_000 and payload.get("action") != "discover":
+                raise HTTPException(413)
+            if not admin and payload.get("action") == "aggregate":
+                cancelled = Event()
+                job = asyncio.create_task(asyncio.to_thread(
+                    self.connectors.user, name, uid, payload, cancelled=cancelled))
+                try:
+                    while not job.done():
+                        await asyncio.wait({job}, timeout=0.25)
+                        if not job.done() and await req.is_disconnected():
+                            cancelled.set()
+                    return JSONResponse(await job)
+                finally:
+                    cancelled.set()
+            return JSONResponse(await asyncio.to_thread(operation, name, uid, payload))
+        except Problem as error:
+            return JSONResponse({"error":str(error)}, status_code=error.status)
+        except (ClientDisconnect, ValueError, RecursionError):
+            raise HTTPException(400) from None
 
     async def operations(self,req,name):
         from .ops_log import BROWSER, TRACE
@@ -506,6 +589,15 @@ class Site:
         if req.method!="GET" or not self.ops.admin(uid):
             raise HTTPException(403)
         try:
+            if req.url.path in ("/work/ops/usage", "/work/ops/usage/data"):
+                from .usage_dashboard import dashboard as usage_dashboard
+                if self.usage is None:
+                    raise RuntimeError("usage_disabled")
+                download = req.url.path == "/work/ops/usage/data"
+                usage = await asyncio.to_thread(self.usage.report, req.query_params, download=download)
+                if download:
+                    return await asyncio.to_thread(JSONResponse, usage)
+                return Response(await asyncio.to_thread(usage_dashboard, usage), media_type="text/html")
             from .ops_log import dashboard
             trace=req.query_params.get("trace","")
             hours=int(req.query_params.get("hours","24"))
@@ -597,6 +689,7 @@ class Site:
             details["liveOrigin"] = self.config.editor
         response = JSONResponse(dict(enabled=False, archive=True, examples=[],
                                      workspace=uid, version=__version__, models=list(allowed),
+                                     toolBundles=bool(uid) and bundles_enabled(),
                                      modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],
                                      **details))
         if renew:
@@ -695,7 +788,10 @@ class Site:
             if model not in allowed:
                 return None
             if joined:
-                return shared.principal(uid, model, allowed)
+                owner = shared.principal(uid, model, allowed)
+                if isinstance(owner, shared.Member) and self.connectors:
+                    owner.organization = self.connectors.organizations.get(uid, "")
+                return owner
             library = model + "-" + uid
             if not db.execute("SELECT 1 FROM users WHERE id=?", (library,)).fetchone():
                 return None
@@ -727,16 +823,24 @@ def create_site(*, bindings=None, skills=()):
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    api = importlib.import_module(".api", spec.name)
+    from .backend import api
     from galpi.backend.preview import ConversationArchive
     if not os.getenv("CHATNEXT_PREVIEW_EXAMPLES") or not os.getenv("CHATNEXT_DATA") or not Config.configured():
         raise ValueError("missing_site_configuration")
-    # The legacy application only serves the archive and static pages here.
+    # Check both roots before binding either provider or pruning guest data.
+    work_root = Path(os.environ["GALPI_WORK_DATA"])
+    preview_root = Path(os.environ["CHATNEXT_DATA"])
+    check_work_store(preview_root)
+    if (work_root.resolve() == preview_root.resolve() or
+            json.loads((work_root / ".galpi-primary").read_text())["schema"] ==
+            json.loads((preview_root / ".galpi-primary").read_text())["schema"]):
+        raise ValueError("separate_guest_postgres_store_required")
+    # Use the current PostgreSQL backend for guests and preserve the pinned archive.
     # Preserve its destination marker without starting the legacy cloud pair
     # or reading their credentials on a closed-network installation.
     archive_binding = None if os.getenv("CHATNEXT_LOCAL_URL") else SimpleNamespace(key=api.Luna.key)
     preview = api.create_app(provider=archive_binding)
-    static, = (route for route in preview.router.routes if route.path == "")
+    static, = (route for route in preview.router.routes if isinstance(route, Mount) and route.path == "")
     static.app = StaticFiles(directory=legacy / "dist", html=True)
     archive = ConversationArchive(os.environ["CHATNEXT_PREVIEW_ARCHIVE"], os.environ["CHATNEXT_ARCHIVE_ACCESS_FILE"])
     # Construct the private app without using the preview environment.
@@ -744,10 +848,19 @@ def create_site(*, bindings=None, skills=()):
     try:
         root = Path(os.environ["GALPI_WORK_DATA"])
         if bindings is None:
-            # The pinned credential loader can keep its vault and budget path.
-            # Its relative Solar import must resolve to the current provider.
-            from .core import solar
-            setattr(module, "solar", solar)
+            # Preserve the pinned vault loader's call signature, without
+            # touching its retired ledger or changing the evaluation factory.
+            from types import ModuleType
+            from .core.solar import production_provider
+
+            def hosted_solar(budget_root, *, api_key, limit_usd):
+                return production_provider(api_key=api_key)
+
+            bridge = ModuleType(spec.name + ".solar")
+            setattr(bridge, "provider", hosted_solar)
+            setattr(module, "solar", bridge)
+            sys.modules[bridge.__name__] = bridge
+            sys.modules.pop(spec.name + ".web_models", None)
             web_models = importlib.import_module(".web_models", spec.name)
             from .core.inkling import optional as inkling
             work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills)

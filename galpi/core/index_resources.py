@@ -28,7 +28,7 @@ def configure():
     cpus = cpu_budget(allowed)
     if hasattr(os, "sched_setaffinity"):
         os.sched_setaffinity(0, cpus)
-    if find_spec("torch") is None:
+    if os.getenv("CHATNEXT_EMBED_DEVICE") == "api" or find_spec("torch") is None:
         # Lightweight backends may have no PyTorch runtime. The actual
         # Nemotron loader still checks its runtime and all pinned assets.
         return sorted(cpus)

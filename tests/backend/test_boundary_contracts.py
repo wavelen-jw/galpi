@@ -44,11 +44,12 @@ def test_section_number_requires_numeric_suffix():
 
 
 @pytest.mark.parametrize("payload", [[], None, {"sessionId": "expired"}])
-def test_editor_rejects_missing_or_invalid_session(payload):
+def test_editor_rejects_missing_or_invalid_session(payload, tmp_path):
     from types import SimpleNamespace
+    from galpi.backend.store import Store
     from galpi.onedit.policy import Policy
 
-    policy = Policy(SimpleNamespace(assets=lambda: (None, None)), None)
+    policy = Policy(SimpleNamespace(assets=lambda: (None, None)), Store(tmp_path))
     assert policy.authorize(payload, "fixture") is False
 
 

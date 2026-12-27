@@ -47,14 +47,14 @@ jobs:
       - name: Build, static checks and critical regressions
         if: env.FULL != 'true'
         run: |
-          make install-quick build lint typecheck test-quick TEST_DB="bash scripts/isolated_postgres.sh"
+          make install-quick build lint typecheck test-quick
           gitleaks git --config .gitleaks.toml --no-banner --redact=100 .
       - name: Full suite including Chromium and SBOM
         if: env.FULL == 'true'
         run: |
           make install
           .venv/bin/python -m playwright install-deps chromium
-          make verify TEST_DB="bash scripts/isolated_postgres.sh"
+          make verify
       - name: Verify real Korean OCR on PNG, JPEG, WEBP and PDF
         if: env.FULL == 'true'
         run: |

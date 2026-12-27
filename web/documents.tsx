@@ -60,7 +60,6 @@ type Options = {
   docs: Doc[];
   writingFiles: WritingFiles;
   suggestMemo: (batch?:boolean) => void;
-  suggestDraft: () => void;
   suggestShorter: () => void;
   issue: (s: string) => void;
   source: (turn: string, id: number) => void;
@@ -88,7 +87,10 @@ export function useDocuments(o: Options) {
     screen.addEventListener("change",restore);
     return ()=>screen.removeEventListener("change",restore);
   },[solo]);
-  const [chooser, choose] = useState<false|"skill"|"weekly"|"open"|"library">(false);
+  const [chooser, choose] = useState<false|"skill"|"weekly"|"open"|"library"|"studio"|"newSkill"|{skill:string}>(false);
+  // Retain only the return address. Re-read the current skill and the
+  // private draft after leaving the editor, including any changed grants.
+  const [trialOrigin,rememberTrial]=useState<{chat:string;key:string}>();
   const [off, setOff] = useState(false);
   const [starting, start] = useState(false);
   const [, redraw] = useReducer((v: number) => v + 1, 0);
@@ -464,6 +466,57 @@ export function useDocuments(o: Options) {
       else o.issue(message);
     }finally{opening.current=false;start(false);}
   }
+  const pluginDocument=useAction(async(action:"create"|"edit",title:string,markdown:string,run:string)=>{
+    if(!available||!o.common||shared||candidate||starting||opening.current||e?.working||e?.pendingSave||
+       e?.operation||e?.review||!run||!markdown.trim())
+      throw Error("온편집의 개인 문서와 진행 중인 작업을 확인하세요.");
+    if(action==="edit"){
+      if(!e?.connected||e.closed||!e.name||e.chat!==o.chat?.id)
+        throw Error("먼저 온편집에서 개인 문서를 열고 바꿀 부분을 선택하세요.");
+      setSolo(false);
+      reveal();
+      try { await e.run(()=>e.proposePlugin(run,markdown)); }
+      catch(err){ throw Error(explain(err),{cause:err}); }
+      return;
+    }
+    if(action!=="create"||e)throw Error("현재 문서를 저장하고 닫은 뒤 새 초안을 여세요.");
+    // Never close or replace an existing working copy on a plugin's behalf.
+    opening.current=true;
+    start(true);
+    let fresh:Editor|undefined;
+    try{
+      const chat=o.chat?.id || await o.ensureChat();
+      const slot=warm.current;
+      if(slot){
+        slot.begin();
+        fresh=await slot.ready;
+        warm.current=null;
+        await fresh.bindChat(chat);
+      }else{
+        const frame=fresh=await Editor.start(o.auth,chat,redraw);
+        await new Promise<void>((resolve,reject)=>{
+          returning.current={editor:frame,mount:element=>{void frame.connect(element).then(resolve,reject);}};
+          setStandby(frame);
+        });
+      }
+      const personal=fresh;
+      personal.draftLocation={place:o.saveSpace,scope};
+      await personal.run(()=>personal.prepare({id:"",answer:markdown,fileTitle:title},undefined,run));
+      if(personal.closed||personal.review?.kind!=="create")throw Error("PREVIEW_EXPIRED");
+      setEditor(personal);
+      setSolo(false);
+      setIntent(null);
+      reveal();
+    }catch(err){
+      fresh?.close();
+      throw Error(explain(err),{cause:err});
+    }finally{
+      returning.current=undefined;
+      setStandby(null);
+      opening.current=false;
+      start(false);
+    }
+  });
   const openPicked=useAction(async(file:{id:string;name:string},origin:SharedEditor|Editor|null)=>{
     if((shared??e)!==origin||(chooser!=="open"&&chooser!=="library"))return;
     if(!available||starting||opening.current||e?.working||e?.pendingSave||e?.operation||e?.review)return;
@@ -728,7 +781,6 @@ export function useDocuments(o: Options) {
     }
     choose(false);
     setOff(false);
-    if (typeof style==="object" && "template" in style.spec) o.suggestDraft();
     setIntent(style);
     o.prepare();
     o.focus();
@@ -882,7 +934,8 @@ export function useDocuments(o: Options) {
   const invalidRange=intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
   const attached = !!(shared?.pin || pin || intent || stale);
   const writing = intent && typeof intent === "object" ? intent : null;
-  const missingFile = !!writing?.weekly && (writing.files.length!==o.writingFiles.files.length ||
+  const exactFiles = writing?.weekly;
+  const missingFile = !!exactFiles && (writing.files.length!==o.writingFiles.files.length ||
     writing.files.some((id,i)=>id!==o.writingFiles.files[i]?.id)) || !!writing?.files.some(id=>{
     const files = id===writing.fromLibrary ? o.writingFiles.saved : o.writingFiles.files;
     return !files.some(f=>f.id===id);
@@ -910,12 +963,11 @@ export function useDocuments(o: Options) {
       return {context:await shared.context(),pin:shared.pin,shared};
     }
     if (retry) {
-      const r=retry.receipts?.find(x=>x.writingMode || x.writingSkill || x.presentation || x.documentMode);
+      const r=retry.receipts?.find(x=>x.writingSkill || x.requestedWriting) ??
+        retry.receipts?.find(x=>x.writingMode || x.presentation || x.documentMode);
       const w=r?.writingSkill ?? r?.requestedWriting;
-      if (w?.kind==="builtin" && w.selection!=="auto" && w.key && w.sha256)
+      if ((w?.kind==="builtin" || w?.kind==="personal") && w.selection!=="auto" && w.key && w.sha256)
         return {context:{mode:"compose",writing:{key:w.key,sha256:w.sha256}}};
-      if (w?.kind==="draft" && w.template && w.example)
-        return {context:{mode:"compose",writing:{template:w.template,example:w.example}}};
       if (w?.kind==="reference" && w.reference)
         return {context:{mode:"compose",writing:{reference:w.reference}}};
       // Inherited presentation is a preview choice, not a new composition request.
@@ -985,7 +1037,7 @@ export function useDocuments(o: Options) {
     }
     if (s.context.mode === "compose") {
       if (s.layoutPin) rememberLayout({turn:turn.id,handle:s.layoutPin});
-      if (!s.context.writing || !("template" in s.context.writing)) mark(turn.id);
+      mark(turn.id);
       return;
     }
     if (s.context.mode==="working") {
@@ -1045,7 +1097,7 @@ export function useDocuments(o: Options) {
     },
     unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
-    editor: e, topic:o.chat?.title, reopenSaved, retryOpen,
+    editor: e, topic:o.chat?.title, reopenSaved, retryOpen, pluginDocument,
     otherTab:otherTab?.account===owner?otherTab:undefined,
     dismissOther:()=>setOtherTab(undefined),
     readOther:()=>{if(otherTab&&otherTab.account===owner)o.leftTeam(otherTab.doc);setOtherTab(undefined);},
@@ -1056,12 +1108,11 @@ export function useDocuments(o: Options) {
     frame: e ?? standby, standby,
     visible: available && visible,
     show,
-    chooser, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
+    chooser, trialOrigin, rememberTrial, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
     writing, missingFile, writingFiles:o.writingFiles, auth:o.auth, saveMarkdown:o.download,
-    refreshFiles:o.refresh,
     changedHistory:useAction((rows:Doc[],restored?:Doc)=>{
       if(!e?.source||!rows.some(row=>row.id===e.source))return;
       o.remember(rows);
@@ -1157,11 +1208,9 @@ export function useDocumentActions(d: Control) {
   const {source, sourceTurn, name:editorName} = d.editor?.connected ? d.editor : {};
   const topic=d.topic;
   const {current, layoutSource} = d.shelf;
-  const home = d.writingFiles.home;
   const open = useAction(d.open);
   const resume = useAction(d.resume);
   const openTemplate = useAction(d.shelf.open);
-  const refreshFiles = useAction(d.refreshFiles);
   const lastEdit=d.editor?.lastEdit;
   const undoEdit=useAction((turn:string)=>{
     const editor=d.editor;
@@ -1181,9 +1230,9 @@ export function useDocumentActions(d: Control) {
   });
   return useMemo(() => ({
     lastEdit, undoEdit, unapplied, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate, topic, editorName,
+    current, layoutSource, open, resume, openTemplate, reference, locate, topic, editorName,
   }), [topic, editorName, lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-       current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
+       current, layoutSource, open, resume, openTemplate]);
 }
 
 export function SelectionCard({
@@ -1354,7 +1403,14 @@ function OpenDocument({d}:{d:Control}){
 }
 function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
-  if (skills || d.chooser==="skill" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
+  if (skills || typeof d.chooser==="object" || d.chooser==="newSkill" || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
+    detailKey={typeof d.chooser==="object"?d.chooser.skill:undefined}
+    resumeKey={d.chooser==="newSkill"?"new":d.chooser==="studio"?d.trialOrigin?.key:undefined}
+    openTrial={({chat,turn},key)=>{
+      d.rememberTrial({chat,key});
+      showSkills(false);d.choose(false);
+      void d.openWorkspace({answer:turn.answer,id:turn.id,refs:turn.refs,openDirect:true},chat);
+    }}
     weekly={d.chooser==="weekly"} download={d.saveMarkdown} open={(id,name)=>void d.open({id,name})}
     back={skills?()=>showSkills(false):undefined} close={()=>{showSkills(false);d.choose(false);}}
     mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;

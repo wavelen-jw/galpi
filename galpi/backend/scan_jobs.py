@@ -93,6 +93,7 @@ def step(store):
                              (sid,)).fetchone()[:2]
         lines = list(novel_lines(text,native))
         inserted = 0
+        refresh_excerpts = False
         if n+len(lines)>MAX_BLOCKS or size+sum(len(line) for _,line in lines)>MAX_CHARS:
             marks.add("ocr_limit")
             failed.append(page)
@@ -110,6 +111,9 @@ def step(store):
                                     key,*embedding_input({"text":line})))
                 insert_blocks(db,entries)
                 inserted = len(entries)
+                # Preserve prior vectors while marking an indexed source for another pass.
+                refresh_excerpts = db.execute(
+                    "DELETE FROM galpi_skill_vectors WHERE kind='source' AND item=? AND fingerprint=''", (sid,)).rowcount
         if not pages:
             marks.discard("ocr_pending")
         if not failed:
@@ -124,6 +128,8 @@ def step(store):
     index = getattr(store,"history_index",None)
     if index and inserted:
         index.submit_file(owner,sid)
+        if refresh_excerpts:
+            index.submit_skill(owner, "source", sid)
     return True
 
 

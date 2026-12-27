@@ -13,7 +13,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
-from .store import DEFAULT_DATA_DIR, match_excerpt, search_text, Store, uid, dump, digest, now
+from .store import DEFAULT_DATA_DIR, match_excerpt, search_text, Store, uid, dump, digest, now, studio_turn
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
@@ -62,13 +62,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise ValueError("positive_retention_required")
         store.prune(days, transient=bool(preview))
 
-        import sqlite3
         async def expire():
             while True:
                 await asyncio.sleep(3600)
                 try:
                     await asyncio.to_thread(store.prune, days, transient=bool(preview))
-                except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+                except (ConnectionError, TimeoutError):
                     continue
 
         async def monitor():
@@ -76,7 +75,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 await asyncio.sleep(2)
                 try:
                     cancelled = await asyncio.to_thread(runs.heartbeat, store, worker)
-                except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+                except (ConnectionError, TimeoutError):
                     continue
                 for rid in cancelled:
                     if rid in active:
@@ -177,7 +176,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 return {"ok": True}
 
     owned_rows = {
-        "chats": "select id,owner,title,head,updated from active_chats where id=? and owner=?",
+        # An author can reopen a saved run by id, including in Onedit.
+        # Only normal chats can be sent to, branched or moved to chat trash.
+        "chat_detail": """SELECT id,owner,title,head,updated,
+                    EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head) AS studio
+                    FROM active_chats c WHERE id=? AND owner=?""",
+        "chats": """SELECT id,owner,title,head,updated FROM active_chats c WHERE id=? AND owner=?
+                    AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)""",
         "turns": "select * from turns where id=? and owner=? and status<>'trashed'",
         "sources": "select * from sources where id=? and owner=?",
         "memories": "select * from active_memories where id=? and owner=?",
@@ -259,7 +264,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         with store.db() as db:
             rows = db.execute(
                 "select id,owner,title,head,updated, (select status from turns where id=c.head and owner=c.owner) as head_status "
-                "from active_chats c where owner=? and (title<>'' or head is not null) order by updated desc,rowid desc",
+                "from active_chats c where owner=? and (title<>'' or head is not null) "
+                "and not exists(select 1 from settings where name='studio.turn.'||c.head) "
+                "order by updated desc,rowid desc",
                 (o,),
             )
             ordered = [dict(r) for r in rows]
@@ -303,7 +310,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
              limit: Annotated[int | None, Query(ge=1,le=100)] = None):
         with store.db() as db:
             db.execute("BEGIN")
-            c = one(db, "chats", cid, o)
+            c = one(db, "chat_detail", cid, o)
             head = c["head"]
             if at is not None:
                 if (limit != 1 or after or before or snapshot != head or
@@ -335,6 +342,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 t["attachments"] = json.loads(t["attachments"])
                 t["receipts"] = json.loads(t["receipts"])
             result = dict(c) | {"turns": turns}
+            if result.pop("studio"):
+                result["studio"] = True
             if child:
                 result["after"] = after
             elif limit:
@@ -408,6 +417,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             work = getattr(app.state, "work", None)
             if work and not work.reference(db, store, o, t, r, app.state.provider_for_owner(o).key):
                 raise HTTPException(404, "reference_unavailable")
+            if work and r["source"].startswith("C."):
+                from ..connectors import citation
+                return citation(db, store, o, t, r)
             if r["source"].startswith("M"):
                 m = one(db, "memories", r["source"], o)
                 if not m["active"] or not m["confirmed"]:
@@ -464,7 +476,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             c = one(db, "chats", cid, o)
             turns = store.history(db, o, c["head"])
             pos = next((i for i, t in enumerate(turns) if t["id"] == f.before), None)
-            if pos is None:
+            if pos is None or studio_turn(db, f.before) or studio_turn(db, turns[pos]["parent"]):
                 raise HTTPException(404)
             row = turns[pos]
             work = getattr(app.state, "work", None)
@@ -478,7 +490,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             )
         return {"id": id, "target": target} if target else {"id": id}
 
-    async def send(cid: str, p: Send, o: str):
+    async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False):
         timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
         default_provider = provider = app.state.provider_for_owner(o)
         selected = getattr(p, "model", None)
@@ -517,9 +529,23 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(400, "incompatible_writing_options")
         # Directly referencing a visible answer can accompany a writing guide.
         # All target and attachment grants are still checked below.
-        guide_target = (p.onedit is not None and p.onedit.get("mode") == "compose"
-                        and isinstance(p.onedit.get("writing"), dict)
-                        and set(p.onedit["writing"]) == {"key", "sha256"})
+        writing_spec = p.onedit.get("writing") if p.onedit and p.onedit.get("mode") == "compose" else None
+        guide_target = isinstance(writing_spec, dict) and set(writing_spec) == {"key", "sha256"}
+        if plugin:
+            # A fresh explicit prompt using the same private-turn isolation.
+            # No tools, parent, account history, writing guide or attachment lookup.
+            if not common or not selected or not isinstance(p, DirectSend):
+                raise HTTPException(403, "plugin_unavailable")
+            p.current_only = True
+        elif studio:
+            # Only this endpoint may start an independent, non-personalized run.
+            if (not common or not isinstance(p, DirectSend) or not automatic or not p.use_attached
+                    or p.parent or retry_of or p.target or p.writing_mode
+                    or not isinstance(writing_spec, dict) or "studio" not in writing_spec):
+                raise HTTPException(400, "incompatible_writing_options")
+            p.current_only = True
+        elif isinstance(writing_spec, dict) and "studio" in writing_spec:
+            raise HTTPException(400, "incompatible_writing_options")
         if p.onedit is not None and (preview or not hasattr(app.state, "onedit")
                                      or p.web or (p.target and not guide_target) or p.correction):
             raise HTTPException(403, "editor_unavailable")
@@ -545,7 +571,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if retry_of:
                 turns = store.history(db, o, c["head"])
                 pos = next((i for i, t in enumerate(turns) if t["id"] == retry_of), None)
-                if pos is None or turns[pos]["question"] != p.text:
+                if pos is None or turns[pos]["question"] != p.text or studio_turn(db, retry_of):
                     raise HTTPException(409, "retry_unavailable")
                 work = getattr(app.state, "work", None)
                 if isinstance(p, DirectSend) and any(
@@ -557,7 +583,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     raise HTTPException(403, "editor_unavailable")
             if isinstance(p, DirectSend) and p.current_only and (
                     p.target or p.web or (p.onedit is not None and (
-                        p.onedit.get("mode") != "compose" or ("writing" in p.onedit and not guide_target)))):
+                        p.onedit.get("mode") != "compose"
+                        or ("writing" in p.onedit and not guide_target and not studio)))):
                 raise HTTPException(400, "conflicting_source_scope")
             workspace = (p.workspace or "").strip().casefold()
             if p.parent:
@@ -609,8 +636,20 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if models is None:
                     raise HTTPException(403, "model_unavailable")
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
+                if studio:
+                    turn_store.auto_memory = False
+                    turn_store.studio = True
             elif work:
                 turn_store = work.view(store, db, o, p, epoch, key, workspace)
+            if isinstance(p, DirectSend) and (p.connector is not None or p.connectors):
+                registry = getattr(getattr(store, "live_sources", None), "registry", None)
+                trial = (isinstance(writing_spec, dict) and writing_spec.get("studio") in ("test", "control"))
+                selections = [p.connector] if p.connector else p.connectors
+                if (not common or not registry or not selected or (studio and (not trial or len(selections) != 1))
+                        or (p.connector and p.connectors)
+                        or p.web or retry_of or p.correction):
+                    raise HTTPException(400, "incompatible_connector")
+                registry.bind(db, turn_store, selections, selected, question=p.text)
             if p.target and (
                 p.correction
                 or not any(
@@ -632,6 +671,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             rid = uid("T")
             if p.onedit is not None:
                 p.onedit = app.state.onedit.for_model(db, o, cid, rid, p, key, workspace, turn_store=turn_store)
+            if studio and isinstance(writing_spec, dict):
+                label = {"create": "스킬 초안", "control": "스킬 적용 전", "test": "스킬 시험"}
+                title = label[writing_spec["studio"]] + " · " + title
             if preview:
                 if len(active) >= 3 or any(u == o for u, _ in active.values()):
                     raise HTTPException(429, "preview_busy")
@@ -642,7 +684,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 (rid, o, p.parent, p.text, dump(p.files), epoch, key, now(), workspace),
             )
             runs.start(db, rid, worker)
-            if common:
+            if studio:
+                db.execute("INSERT INTO settings VALUES(?,?)", ("studio.turn." + rid, cid))
+            elif common:
                 runs.watch(db, o, cid, rid, p.onedit)
             db.execute(
                 "update chats set head=?,title=?,updated=? where id=?",
@@ -722,6 +766,23 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return await send(cid, p, o)
 
     app.post("/api/chats/{cid}/send", name="send")(direct_send if direct_chat else standard_send)
+
+    if direct_chat:
+        @app.post("/api/plugins/run")
+        async def plugin_run(request: Request, p: DirectSend, o: Annotated[str, authenticated]):
+            plugins = getattr(app.state, "plugins", None)
+            name = request.scope.get("galpi.session")
+            if not plugins or not name or len(p.text) > 32000:
+                raise HTTPException(403, "plugin_unavailable")
+            with store.db() as db:
+                plugins.permission(db, o.rsplit("-",1)[-1], request.headers.get("x-galpi-plugin"), "ai", name)
+            isolated = DirectSend(text=p.text, model=p.model, approve=p.approve,
+                                  history=False, auto_tools=False, current_only=True)
+            return await send("new", isolated, o, studio=True, plugin=True)
+
+        @app.post("/api/skill-studio/run")
+        async def studio_run(p: DirectSend, o: Annotated[str, authenticated]):
+            return await send("new", p, o, studio=True)
 
     @app.post("/api/runs/{rid}/seen")
     def mark_seen(rid: str, o: Annotated[str, authenticated]):
@@ -806,8 +867,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     async def permission(sid: str, p: Toggle, o: Annotated[str, authenticated]):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            one(db, "sources", sid, o)
+            prior = one(db, "sources", sid, o)
             db.execute("update sources set approved=? where id=?", (p.enabled, sid))
+            restore_excerpts = p.enabled and not prior["approved"] and hasattr(app.state, "onedit") and db.execute(
+                """SELECT 1 FROM galpi_skill_assets a JOIN galpi_writing_skills p ON p.id=a.skill
+                   WHERE p.owner=? AND a.source=? AND a.role='knowledge' LIMIT 1""", (o, sid)).fetchone()
             if not p.enabled:
                 if hasattr(app.state, "work"):
                     from ..sharing import clear_ai
@@ -821,6 +885,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         index=getattr(store,"history_index",None)
         if p.enabled and index and getattr(o,"destinations",None):
             index.submit_file(o,sid)
+            if restore_excerpts:
+                index.submit_skill(o, "source", sid)
         return {"ok": True}
 
     @app.get("/api/files/{sid}/download")

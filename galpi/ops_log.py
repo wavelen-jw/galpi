@@ -352,6 +352,20 @@ td:last-child{white-space:normal;overflow-wrap:anywhere}em{font-style:normal;fon
 .bad{color:var(--bad)}input,button,nav a{border-radius:9px;padding:8px 12px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;max-width:100%}
 button,nav a[aria-current]{background:#5948c5;color:white;cursor:pointer}form{margin:14px 0}
 @media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}article,details,.stats div{padding:12px}body{padding:16px 10px;font-size:13px}td,th{padding:9px 4px}em{padding:3px}h1{margin:10px 0}nav{margin-bottom:15px}}
+.usage .stats{align-items:stretch}.usage form{display:grid;grid-template-columns:9em 1fr 1.4fr 1fr auto auto;align-items:end;gap:12px;margin:0 0 22px}
+.usage label{min-width:0;color:var(--sub)}.usage select{display:block;width:100%;margin-top:4px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px;font:inherit}
+.usage button{padding:9px 18px}.usage form a{padding:9px 0}.usage .stats strong{font-size:clamp(18px,2.2vw,26px);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.usage td,.usage th{text-align:right;white-space:nowrap}.usage td:first-child,.usage th:first-child{text-align:left;left:0;z-index:1}
+.usage td:first-child{background:var(--card);position:sticky;white-space:normal;overflow-wrap:anywhere;min-width:8em;max-width:24vw}
+.usage tr:hover td{background:var(--bg)}.usage .empty{text-align:center;padding:16px 0}.usage .empty p{margin-bottom:0}
+@media(max-width:800px){.usage form{grid-template-columns:1fr 1fr}.usage form a{text-align:center}.usage .stats{grid-template-columns:1fr 1fr;gap:8px}}
+@media(max-width:650px){
+.usage section{max-height:560px}.usage .breakdown,.usage .breakdown tbody{display:block}.usage .breakdown thead{position:absolute;clip-path:inset(50%);height:1px;overflow:hidden}
+.usage .breakdown tr{display:grid;grid-template-columns:1fr 1fr 1.1fr;border-top:1px solid var(--line);padding:7px 0}
+.usage .breakdown td{min-width:0;max-width:100%;position:static;white-space:normal;overflow-wrap:anywhere;border:0;padding:5px 3px}
+.usage .breakdown td::before{content:attr(data-label);display:block;font-size:11px;color:var(--sub)}.usage .breakdown td:nth-child(4){text-align:left}
+.usage .breakdown td:first-child{font-weight:600;align-self:center}.usage .breakdown td:first-child small{font-weight:400}
+}
 """
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
 DASHBOARD_CSP = f"default-src 'none'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -465,7 +479,8 @@ def dashboard(result,trace,hours):
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>운영 현황 · 모두의 행정AI</title>
     <style>{STYLE}</style><header><b>모두의 행정AI　/　관리자</b><a href="/">서비스로 돌아가기</a></header>
-    <nav><h1>서비스 운영 현황</h1><div>{periods}</div></nav>
+    <nav><h1>서비스 운영 현황</h1><a href="/work/ops/usage">모델 사용량과 예상 비용 →</a>
+    <a href="/work/ops/connectors">API·MCP 커넥터 →</a><a href="/work/ops/connectors#market">업무도구 마켓 →</a><div>{periods}</div></nav>
     <div class="stats">{usage}<div>공동편집 연결 끊김<strong>{sum(r[2] for r in result["summary"] if r[0]=="browser.live.drop"):,}</strong></div></div>
     <article><h2>채팅 응답 속도</h2>
     <p>완료된 답변의 서버 측 중앙값입니다. 가장 느린 5%의 경계도 함께 표시합니다.</p>{chat}</article>

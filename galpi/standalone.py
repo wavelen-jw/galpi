@@ -46,7 +46,7 @@ def rotate_access(path):
 
 
 def create_site():
-    from galpi.core.solar import provider
+    from galpi.core.solar import production_provider
     from galpi.core.inkling import optional as inkling
     from galpi.backend.runtime import Luna
     from .models import LUNA, SOLAR
@@ -65,7 +65,7 @@ def create_site():
         CHATNEXT_DATA=str(root / "preview"),
         GALPI_WORK_DATA=str(root / "work"),
     )
-    solar = provider(root / "solar-usage", api_key=os.environ["UPSTAGE_API_KEY"], limit_usd=15)
+    solar = production_provider(api_key=os.environ["UPSTAGE_API_KEY"])
     return site(bindings=[(LUNA, Luna()), (SOLAR, solar), *inkling()])
 
 

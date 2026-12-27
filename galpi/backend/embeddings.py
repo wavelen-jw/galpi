@@ -1,4 +1,4 @@
-"""Pinned, in-process embedding providers. No Hub lookup or remote code discovery."""
+"""Pinned embedding providers. No Hub lookup or remote code discovery."""
 
 import hashlib
 import json
@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Protocol
 
 import numpy as np
 
@@ -20,9 +21,15 @@ E5_FILES = {
     "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
 }
 _lock = threading.RLock()
+
+
+class BatchEncoder(Protocol):
+    def encode(self, texts: list[str], role: str) -> np.ndarray: ...
+
+
 # The Galpi web app and index workers bind Nemotron here. Only the standalone
 # backend uses the local E5 default outside that scope.
-local_backend: ContextVar[tuple["Contract", Callable[[], tuple]] | None] = ContextVar("chatnext_local_embedding_backend", default=None)
+local_backend: ContextVar[tuple["Contract", Callable[[], tuple | BatchEncoder]] | None] = ContextVar("chatnext_local_embedding_backend", default=None)
 
 
 class EmbeddingError(RuntimeError):
@@ -127,13 +134,15 @@ def encode(texts, role) -> list[np.ndarray] | list[None]:
         return [None] * len(texts)
     if role not in {"query", "passage"}:
         raise ValueError("invalid_embedding_role")
-    tok, net = backend
     rows: list[np.ndarray] = []
     try:
         with _lock:
             for i in range(0, len(texts), batch_size()):
                 group = texts[i : i + batch_size()]
-                if c.model == E5:
+                if not isinstance(backend, tuple):
+                    result = backend.encode(group, role)
+                elif c.model == E5:
+                    tok, net = backend
                     records = tok.encode_batch([role + ": " + t for t in group])
                     ids = np.array([e.ids for e in records], dtype=np.int64)
                     mask = np.array([e.attention_mask for e in records], dtype=np.int64)
@@ -152,6 +161,7 @@ def encode(texts, role) -> list[np.ndarray] | list[None]:
                 else:
                     import torch
 
+                    tok, net = backend
                     if not callable(tok) or not callable(net) or not hasattr(net, "device"):
                         raise EmbeddingError("invalid_torch_backend")
                     with torch.inference_mode():

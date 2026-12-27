@@ -87,8 +87,6 @@ class Accounts:
                 created INTEGER NOT NULL, signup_browser TEXT NOT NULL, first_login INTEGER,
                 claim TEXT, temporary_until INTEGER,
                 delivering INTEGER NOT NULL DEFAULT 0, display_name TEXT NOT NULL DEFAULT '')""")
-            if "display_name" not in {row[1] for row in conn.execute("PRAGMA table_info(galpi_accounts)")}:
-                conn.execute("ALTER TABLE galpi_accounts ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
             # Existing unclassified account uploads use the same automatic reference
             # policy as new files. Explicit denials and legacy provider bindings remain.
             conn.execute("""UPDATE sources SET approved=1 WHERE approved IS NULL AND owner IN

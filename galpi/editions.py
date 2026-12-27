@@ -35,26 +35,10 @@ def families(db, owner, anchor=None, *, approved=False, anchors=None):
         LEFT JOIN galpi_file_links l ON l.source=s.id
         WHERE s.owner=:owner AND (:approved=0 OR s.approved=1)"""
     if anchor is not None or anchors is not None:
-        # Exclude the owner-only index here. SQLite can look up the requested
-        # IDs directly and expand each distinct series just once.
-        query = query.replace("s.owner=:owner", "+s.owner=:owner")
         query += """ AND s.id IN (SELECT value FROM json_each(:ids) UNION ALL
             SELECT v.source FROM galpi_editions v WHERE v.series IN (
               SELECT a.series FROM json_each(:ids) j CROSS JOIN galpi_editions a ON a.source=j.value))"""
     query += " ORDER BY s.created DESC,s.rowid DESC"
-    # The account-only index and the chat-only app do not install every
-    # optional extension. Use an empty relation for absent metadata.
-    installed = {r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
-        ('galpi_file_links','galpi_work_files','galpi_edition_marks')""")}
-    empty = []
-    if "galpi_file_links" not in installed:
-        empty.append("galpi_file_links(source,turn) AS (SELECT NULL,NULL WHERE 0)")
-    if "galpi_work_files" not in installed:
-        empty.append("galpi_work_files(source,workspace) AS (SELECT NULL,NULL WHERE 0)")
-    if "galpi_edition_marks" not in installed:
-        empty.append("galpi_edition_marks(source,is_final,restored_from) AS (SELECT NULL,0,NULL WHERE 0)")
-    if empty:
-        query = "WITH " + ",".join(empty) + " " + query
     rows = db.execute(query, dict(owner=owner, ids=dump(anchors if anchors is not None else [anchor]), approved=approved))
     groups = defaultdict(list)
     for row in rows:
@@ -144,7 +128,7 @@ def guard_drafts(db, owner, ids, *, deleting=False):
         from .sharing import guard
         guard(db,ids)
     # A recovery slot must remain openable until its owner saves the draft.
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_desk'").fetchone():
+    if not db.execute("SELECT 1 WHERE to_regclass('galpi_desk') IS NOT NULL").fetchone():
         return
     if db.execute("""SELECT 1 FROM galpi_desk WHERE owner=:owner AND head IS NOT NULL
                    AND (base IN (SELECT value FROM json_each(:ids))
@@ -215,7 +199,7 @@ def change(store, owner, sid, op):
             guard(db,list(seen))
             reassign(db,combined,group[0]["series"] or group[0]["id"])
         else:
-            if db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
+            if db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
                 db.execute("""UPDATE team_docs SET final=(SELECT source FROM team_versions
                     WHERE doc=team_docs.id AND source=?) WHERE head=?""",
                     (sid if op.action=="confirm" else "",group[0]["id"]))

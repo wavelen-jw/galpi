@@ -54,7 +54,7 @@ type Recovery=Pick<DeskItem,"version"|"slot"|"source"|"turn"|"touched"|"original
   location:{place:string|null;scope:string|null};
 };
 type OpenPlan = Plan & { versionBase?:boolean; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string };
-type Grant = { operationId: string; reviewId: string; digest: string; expiresAt: number };
+type Grant = { plugin?:string; operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
@@ -69,7 +69,7 @@ type Paragraphs = {start:number; more:boolean; entries:{
 }[]};
 type WorkingCopy = {mode:"working"; binding:Binding; sessionId:string; transfer:true;
   body:Paragraphs; cell:Paragraphs};
-export type WritingSpec = {key:string; sha256:string} | {template:string; example:string} | {reference:string};
+export type WritingSpec = {key:string; sha256:string} | {reference:string};
 export type ModelSelection =
   | {mode:"edit"|"ask";panel:string;snapshot:Snapshot;text:string;transfer:true;adjacent?:{before:string;after:string}}
   | { mode: "compose"; style?: typeof REPORT_STYLE; writing?: WritingSpec }
@@ -106,7 +106,7 @@ export type Port = {
 export type Saved = { hostVersion: string; sha256: string; proof: string; name: string; version: number };
 type UnknownOperation = { id: string; check: Check };
 type ExportRef = Pick<Export, "exportId" | "binding" | "sha256" | "exportRevision">;
-async function checkResponse(r: Response) {
+export async function checkResponse(r: Response) {
   if (!r.ok) {
     if (r.status===401) throw Error("login_required");
     const data = await r.json().catch(() => ({}));
@@ -118,13 +118,15 @@ async function checkResponse(r: Response) {
 // another model answers a question about the same working copy.
 export type HostAccess = { memoAuthor?:string; apiRoot: string; headers: Record<string, string> };
 export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: string, p: unknown, signal?: AbortSignal): Promise<T> {
+  const body=JSON.stringify(p);
   return (
     await checkResponse(
       await fetch(apiRoot + "/onedit/" + method, {
         method: "POST",
         signal,
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(p),
+        body,
+        keepalive: method==="studio-checkpoint" && new TextEncoder().encode(body).length<=60_000,
         cache: "no-store",
         redirect: "error",
       }),
@@ -754,9 +756,9 @@ export class Editor {
     await this.prepare({id:report.id,answer:report.answer,
       report:{...report,onePage:report.onePage ? undefined : "requested"}});
   }
-  async prepare(choice: Choice, savedCopy?:Saved) {
+  async prepare(choice: Choice, savedCopy?:Saved, plugin?:string) {
     this.staleDraft=undefined;
-    try { await this.prepareDocument(choice,savedCopy); }
+    try { await this.prepareDocument(choice,savedCopy,plugin); }
     catch(error){
       if("resume" in choice && choice.resume?.version)this.rejectStale(choice.resume,error);
       throw error;
@@ -773,7 +775,7 @@ export class Editor {
     this.review=undefined;
     if(review?.grant)void this.call("discard",{reviewId:review.grant.reviewId}).catch(()=>{});
   }
-  private async prepareDocument(choice: Choice, savedCopy?:Saved) {
+  private async prepareDocument(choice: Choice, savedCopy?:Saved, plugin?:string) {
     this.openingDirect=!!choice.openDirect;
     if (this.operation) throw Error("먼저 이전 적용 결과를 확인하세요.");
     if (this.pendingSave) throw Error("editor_save_pending");
@@ -800,7 +802,7 @@ export class Editor {
       const pressTools = press ? pressModule : undefined;
       const spec = press && pressTools?.pressSpec(press);
       const available=choice.refs?.length ?? 0;
-      const body=documentBody(answerView(choice.answer,available).body);
+      const body=plugin ? choice.answer : documentBody(answerView(choice.answer,available).body);
       const copy=available && !spec && !report ? body.split("\n").map(line=>{
         const tags:string[]=[];
         const clean=withoutCitations(line,available,tags,[]);
@@ -828,14 +830,16 @@ export class Editor {
       }
       const bytes = new TextEncoder().encode(choice.answer);
       if (bytes.byteLength > 524288) throw Error("editor_too_long");
-      const plan = await this.call<Plan>("plan", {
+      const title=choice.fileTitle || documentTitle(press?"# "+press.title:report?.markdown ?? copy);
+      // A plugin supplies a reviewed draft, never a synthetic model turn.
+      const plan = await this.call<Plan>("plan", plugin ? {binding,kind:"create",plugin,title} : {
         binding,
         kind: "create",
         turn: choice.id,
         hash: await hash(bytes.buffer),
         presentation:{
           style:report ? REPORT_STYLE : pressTools ? pressTools.PRESS_STYLE : "document-v1",
-          title:choice.fileTitle || documentTitle(press?"# "+press.title:report?.markdown ?? copy),
+          title,
         },
       });
       const prepare = (markdown:string) => this.client.request(
@@ -904,6 +908,7 @@ export class Editor {
       else if (!prepared.blocks.length || prepared.blocks.some((b) => b.kind === "table" && !("rows" in b)))
         throw Error("INVALID_SPEC");
       const grant=await this.createGrant(plan,binding,prepared);
+      if(plugin)grant.plugin=plugin;
       this.review = {
         kind: "create",
         plan,
@@ -920,7 +925,7 @@ export class Editor {
       };
       // The user chose to open this answer as a new document. Keep a review
       // when layout needs attention or a fallback changes the representation.
-      if (choice.openDirect && !basic && !literalRules &&
+      if (!plugin && choice.openDirect && !basic && !literalRules &&
           prepared.layout.overflow === false && !this.creationProblem(this.review)) {
         await this.commit(this.review);
         return;
@@ -1323,7 +1328,21 @@ export class Editor {
       batch.active=i;
     }catch(err){if(this.pin===pin)await this.release();throw err;}
   }
-  async propose(pin: Pin, replacement: string,place?:string,turn?:string) {
+  async proposePlugin(plugin:string,replacement:string) {
+    const state=await this.sync();
+    if(state.readonly || state.composition || this.review || this.operation || this.pendingSave)
+      throw Error("개인 문서의 편집 상태를 확인하세요.");
+    if(!this.pin && !state.hasSelection)throw Error("온편집에서 바꿀 부분을 선택한 뒤 다시 요청하세요.");
+    const previous=this.pin;
+    const pin=previous ?? await this.capture();
+    try {
+      await this.propose(pin,replacement,"플러그인 수정 제안",undefined,plugin);
+    } catch(error) {
+      if(!previous && this.pin===pin)await this.release();
+      throw error;
+    }
+  }
+  async propose(pin: Pin, replacement: string,place?:string,turn?:string,plugin?:string) {
     const binding = (await this.sync()).binding;
     requireSame(pin.snapshot.binding, binding);
     if (this.pin !== pin) throw Error("STALE_DOCUMENT");
@@ -1335,6 +1354,9 @@ export class Editor {
     )
       throw Error("수정안의 문단 수 또는 길이가 맞지 않습니다. 줄 수를 유지해 다시 요청하세요.");
     if (read.text === replacement) throw Error("수정안이 원문과 같습니다. 문서는 그대로입니다.");
+    if(plugin)await this.call("plugin-pin",{
+      binding,plugin,snapshot,hash:await hash(new TextEncoder().encode(replacement).buffer),
+    });
     const proposal = await this.client.request(
       "previewEdits",
       {
@@ -1358,6 +1380,7 @@ export class Editor {
       )
         throw Error("SOURCE_MISMATCH");
       const grant = await this.call<Grant>("review", { kind: "edit", binding, preview: proposal });
+      if(plugin)grant.plugin=plugin;
       this.review = { kind: "edit", turn, binding, proposal, grant, place:place || pin.place || "선택 위치를 문서에서 확인하세요" };
       this.changed();
     } catch (err) {
@@ -1558,9 +1581,9 @@ export class Editor {
       this.name = item.plan.name;
       this.copyNeedsOpen=false;
       this.versionBase = item.kind==="open" && !!item.plan.versionBase;
-      this.emptyAt=item.kind==="create" && !item.turn ? newest.binding : undefined;
+      this.emptyAt=item.kind==="create" && !item.turn && !item.grant.plugin ? newest.binding : undefined;
       this.sourceTurn = item.turn || undefined;
-      this.createdPages = item.kind==="create" && item.turn ? item.prepared.layout.pageCount : undefined;
+      this.createdPages = item.kind==="create" && (item.turn || item.grant.plugin) ? item.prepared.layout.pageCount : undefined;
       this.templateCopy = item.kind==="open" && !!item.plan.template;
       this.sourceHash=item.kind==="open" && item.plan.versionBase ? item.plan.file.sha256 : undefined;
       this.source = item.kind === "open" && !this.templateCopy ?

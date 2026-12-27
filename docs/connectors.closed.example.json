@@ -1,0 +1,46 @@
+{
+  "allow_public": false,
+  "routes": [
+    {
+      "endpoint": "https://docs.internal:8443/search",
+      "ip": "10.20.30.40",
+      "ca_file": "institution-ca.pem"
+    },
+    {
+      "endpoint": "https://records.internal/mcp",
+      "ip": "10.20.30.41",
+      "ca_file": "institution-ca.pem"
+    }
+  ],
+  "connectors": [
+    {
+      "key": "docs",
+      "kind": "get",
+      "name": "내부 문서 검색",
+      "endpoint": "https://docs.internal:8443/search",
+      "search_param": "q",
+      "read_param": "id",
+      "auth": "bearer",
+      "secret_file": "secrets/docs.token",
+      "audience": "all",
+      "models": ["luna"],
+      "auto_enable": false
+    },
+    {
+      "key": "records",
+      "kind": "mcp",
+      "name": "기록물 조회",
+      "endpoint": "https://records.internal/mcp",
+      "search_tool": "search",
+      "search_param": "query",
+      "read_tool": "read",
+      "read_param": "key",
+      "auth": "header",
+      "header": "X-API-Key",
+      "secret_file": "secrets/records.key",
+      "audience": "all",
+      "models": ["luna", "solar"],
+      "auto_enable": false
+    }
+  ]
+}

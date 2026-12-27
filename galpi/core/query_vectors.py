@@ -29,6 +29,8 @@ class QueryVectors:
 
     def __init__(self):
         self._entries = {}
+        self.skill_vectors = {}  # Pinned title/description embeddings, no hits or text.
+        self.passage_vectors = {}  # Authorized asset + digest only, guarded by query_slot.
         self._lock = Lock()
 
     def _lookup(self, key):

@@ -6,14 +6,13 @@ import json
 import logging
 import os
 from pathlib import Path
-import sqlite3
 import time
 from threading import Condition
 
 from galpi.backend import materials
 from galpi.backend.store import Store, uid
-from . import block_index, index_resources, nemotron
-from .indexing import HistoryIndex, Job, _Stale, CURRENT, UPLOAD, BACKFILL
+from . import index_resources, nemotron
+from .indexing import HistoryIndex, Job, _Stale, BACKFILL
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS index_jobs(
@@ -57,12 +56,13 @@ class Jobs(HistoryIndex):
             return
         try:
             with self.store.db() as db:
-                db.execute("PRAGMA busy_timeout=250")
                 db.execute(
                     """INSERT INTO index_jobs(owner,kind,item,epoch,priority,offset) VALUES(?,?,?,?,?,?)
                  ON CONFLICT(owner,kind,item) DO UPDATE SET priority=min(priority,excluded.priority),
-                 epoch=excluded.epoch,offset=0,refreshed=1,attempts=0,
-                 until=CASE WHEN lease IS NULL THEN 0 ELSE until END WHERE excluded.priority<?""",
+                 epoch=excluded.epoch,offset=CASE WHEN index_jobs.kind='skill' THEN index_jobs.offset ELSE 0 END,
+                 refreshed=1,attempts=0,
+                 until=CASE WHEN lease IS NULL THEN 0 ELSE until END WHERE excluded.priority<?
+                 AND (index_jobs.kind<>'skill' OR excluded.priority<index_jobs.priority)""",
                     (
                         job.owner,
                         job.kind,
@@ -73,7 +73,7 @@ class Jobs(HistoryIndex):
                         BACKFILL,
                     ),
                 )
-        except (sqlite3.OperationalError, ConnectionError, TimeoutError):
+        except (ConnectionError, TimeoutError):
             # Periodic recovery discovers committed rows even after a missed notification.
             logging.warning("index notification deferred to recovery")
 
@@ -135,7 +135,9 @@ class Jobs(HistoryIndex):
                 if next_job:
                     j = next_job
                     db.execute(
-                        "INSERT INTO index_jobs(owner,kind,item,epoch,priority,offset) VALUES(?,?,?,?,?,?)",
+                        # A repeated upload notification may have already queued its windows.
+                        """INSERT INTO index_jobs(owner,kind,item,epoch,priority,offset) VALUES(?,?,?,?,?,?)
+                           ON CONFLICT(owner,kind,item) DO NOTHING""",
                         (j.owner, j.kind, j.key, j.epoch, j.priority, j.offset),
                     )
 
@@ -154,14 +156,10 @@ class Worker(Jobs):
         self.continuation = None
         try:
             if job.kind == "file":
-                cursor = block_index.step(
-                    self, job.owner, job.key, (job.offset, job.epoch)
-                )
-                if cursor:
-                    job.offset, job.epoch = cursor
-                    if job.priority == CURRENT:
-                        job.priority = UPLOAD
-                    self.continuation = job
+                self._file(job)
+            elif job.kind in ("skill", "windows"):
+                from ..writing import passage_index
+                passage_index.step(self, job)
             elif job.kind == "turn":
                 self._warm(job)
             elif job.kind == "memory":
@@ -178,8 +176,9 @@ class Worker(Jobs):
 
     def run(self, drain):
         self.cpus = index_resources.configure()
-        _, model = nemotron.load()
-        self.batch = index_resources.quantum(model.device.type == "cuda")
+        backend = nemotron.load()
+        device = backend[1].device.type if isinstance(backend, tuple) else "api"
+        self.batch = index_resources.quantum(device == "cuda")
         scan = None
         refresh = 0
         while True:
@@ -208,7 +207,7 @@ class Worker(Jobs):
                     committed=self.committed,
                     reused=self.reused,
                     errors=self.errors,
-                    device=model.device.type,
+                    device=device,
                 )
             )
         )
@@ -224,9 +223,7 @@ if __name__ == "__main__":
     from galpi.pg_primary import check_work_store
 
     check_work_store(args.root)
-    if not (args.root / ".galpi").is_file() or not any(
-        (args.root / name).is_file() for name in ("chat.sqlite", ".galpi-primary")
-    ):
+    if not (args.root / ".galpi").is_file():
         parser.error("existing Galpi work store required")
     with nemotron.selected():
         if materials.contract() != nemotron.CONTRACT:

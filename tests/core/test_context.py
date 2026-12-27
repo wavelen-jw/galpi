@@ -243,7 +243,7 @@ def test_failed_tool_reads_never_publish_citations(store):
     assert run() == "time_budget"
 
 
-def test_solar_c1_null_only_normalizes_unscoped_search(store):
+def test_solar_c1_null_only_normalizes_unscoped_search(store, solar_store):
     p = solar.provider(store.root.parent / "budget", api_key="synthetic-only", limit_usd=0.1)
     d1 = ingest(store, "self", "brief.txt", b"quartz version one")
     d2 = ingest(store, "self", "brief.txt", b"quartz version two")

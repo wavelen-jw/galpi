@@ -70,7 +70,8 @@ def stats(values):
 
 
 def run(root):
-    store = Store(root)
+    from scripts.galpi_eval_store import provision
+    store = Store(provision(root))
     seed(store)
     models = {"solar": SimpleNamespace(key="test")}
 
@@ -129,15 +130,15 @@ def run(root):
     if hasattr(sidebar, "_ROWS"):
         with store.db() as db:
             sql = (
-                "EXPLAIN QUERY PLAN "
+                "EXPLAIN "
                 + sidebar._ROWS
                 + " AND n.owner=? AND n.bucket=? AND (n.pos,n.tie,n.chat)>(?,?,?) ORDER BY n.pos,n.tie,n.chat LIMIT 31"
             )
             # Fixed benchmark query with bound test values.
             # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            print([r[3] for r in db.execute(sql, (owner(0), "recent", -1, -1, "a"))])
+            print([r[0] for r in db.execute(sql, (owner(0), "recent", -1, -1, "a"))])
 
 
 if __name__ == "__main__":
     with TemporaryDirectory() as root:
-        run(Path(root))
+        run(Path(root) / "work")

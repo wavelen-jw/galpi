@@ -13,6 +13,7 @@ from tests.core.test_app import Recorder, send
 from galpi.backend.store import digest
 from galpi import create_app
 from galpi.onedit.assets import Config
+from galpi.onedit.transient import load
 from galpi.onedit.policy import SCOPES, WIRE, fingerprint, ms
 
 
@@ -51,6 +52,9 @@ def post(c,action,**data):
 
 
 def session(c, *, forms=False, warm=False):
+    if forms:
+        # A form scan must stay local to the single process handling it.
+        c.app.state.onedit.distributed=False
     res=post(c,"session",chat="" if warm else c.cid,preload=warm,release=RELEASE,**({"forms":True} if forms else {}))
     assert res.status_code==200 and res.headers['cache-control']=='no-store'
     grant=res.json()
@@ -132,14 +136,17 @@ def test_absent_in_normal_installation(tmp_path):
         r=c.post(f"/api/chats/{chat}/send",json=dict(approve=True,text="요약",onedit={"mode":"compose"}))
         assert r.status_code==403
     with app.state.store.db() as db:
-        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_file_links'").fetchone()
+        assert not db.execute("SELECT 1 FROM galpi_file_links").fetchone()
 
 
 def test_old_chat_build_cannot_start_editor(api):
     for client in ({},{"release":"c"*64}):
         r=post(api,"session",chat=api.cid,**client)
         assert r.status_code==409 and r.json()["detail"]=="editor_release_changed"
-    assert not api.app.state.onedit.sessions
+    editor=api.app.state.onedit
+    assert editor.distributed and not editor.sessions
+    with editor.store.db() as db:
+        assert not db.execute("SELECT 1 FROM editor_transient").fetchone()
     session(api)
 
 
@@ -230,7 +237,8 @@ def test_save_requires_verified_bytes_and_one_receipt(api):
     for bad in [dict(sha256='f'*64),dict(byteLength=1),dict(exportRevision=0)]:
         assert save(**bad).status_code==422
     r=save().json()
-    assert save().status_code==409
+    retry=save()
+    assert retry.status_code==409 and retry.json()["detail"]=="editor_save_pending"
     ref={k:data[k] for k in ('sessionId','binding','exportId','sha256')}
     assert post(c,"save-state",**(ref|dict(exportId="other"))).status_code==409
     restored=post(c,"save-state",**ref).json()
@@ -428,7 +436,9 @@ def test_authorization_epoch_and_chat_deletion(api):
     sid,gate,b=create(c)
     foreign=post(c,"session",chat=c.post("/api/chats",headers={"Authorization":c.other}).json()["id"])
     assert foreign.status_code==403
-    c.app.state.onedit.sessions[sid].expires=0
+    editor=c.app.state.onedit
+    with editor.store.db() as db:
+        load(editor,db,sid).expires=0
     assert not gate("captureSelection",binding=b)
     sid,gate,b=create(c)
     src=c.post('/api/files',headers={"x-filename":"book.txt"},content=b'fixture').json()["id"]
@@ -465,7 +475,9 @@ def test_selected_text_requires_approved_current_turn_and_valid_snapshot(api):
     assert items[-1]["text"]=="수정" and all(key not in str(items) for key in
            ("snapshotId","formatDigest","sessionId","sessionProof","targetId","workingCopyId"))
     assert word not in json.dumps(c.get(c.chat).json(),ensure_ascii=False)
-    assert c.app.state.onedit.sessions[sid].edit["turn"]==tid
+    editor=c.app.state.onedit
+    with editor.store.db() as db:
+        assert load(editor,db,sid).edit["turn"]==tid
 
 def test_preload_has_no_data_and_binds_once_to_an_owned_chat(api):
     c=api

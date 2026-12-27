@@ -9,29 +9,10 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 
-from .backend.objects import object_path
 from .backend.postgres import select_schema
-from .pg_primary import MARKER
+from .pg_primary import MARKER, check_work_store
 from .pg_transfer import postgres
-from .storage import checksum, destination, manifest, tree
-
-
-def _objects(pg, root, dest=None):
-    for area, query in (
-        ("files", "SELECT DISTINCT hash FROM sources"),
-        ("drafts", "SELECT DISTINCT sha FROM galpi_desk WHERE content IS NOT NULL"),
-    ):
-        if dest:
-            (dest / area).mkdir(mode=0o700)
-        with pg.cursor(name="snapshot_objects") as cursor:
-            for (key,) in cursor.execute(query):
-                path = object_path(root, area, key)
-                if path.is_symlink():
-                    raise ValueError("linked_object")
-                if dest:
-                    path = Path(shutil.copyfile(path, dest / area / key))
-                if checksum(path) != key:
-                    raise ValueError("object_hash_mismatch")
+from .storage import checksum, copy_objects, destination, manifest, tree
 
 
 def _links(pg, links, quiesced):
@@ -57,6 +38,7 @@ def _links(pg, links, quiesced):
 # confirmed file history is independent of the live room's transient state.
 TRANSIENT = (
     "editor_transient",
+    "galpi_connector_results",
     "team_live_approvals",
     "team_panels",
     "team_entries",
@@ -75,6 +57,9 @@ LIVE = (
 def backup(root, dest, links=(), *, quiesced=False, saved_only=False):
     if saved_only and links:
         raise ValueError("choose_one_snapshot_mode")
+    check_work_store(root)
+    if (root / ".galpi").is_symlink() or not (root / ".galpi").is_file():
+        raise ValueError("invalid_work_identity")
     marker = json.loads((root / MARKER).read_bytes())
     with postgres() as pg:
         pg.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -113,7 +98,7 @@ def backup(root, dest, links=(), *, quiesced=False, saved_only=False):
                 ],
                 check=True,
             )
-            _objects(pg, files, work)
+            copy_objects(pg, files, work)
             for i, link in enumerate(links):
                 shutil.copytree(link, stage / "link" / str(i))
             (stage / "scope.json").write_text(
@@ -169,7 +154,45 @@ def restore(src, dest, expected):
             check=True,
         )
         select_schema(pg, marker)
-        _objects(pg, stage / "work")
+        copy_objects(pg, stage / "work")
+        # Server credentials are not part of the object snapshot. Require an
+        # operator to bind a fresh credential and test it before reuse.
+        if pg.execute("SELECT to_regclass('galpi_connectors')").fetchone()[0]:
+            for key, raw in pg.execute("SELECT id,config FROM galpi_connectors").fetchall():
+                item = json.loads(raw)
+                if item.get("_managed"):
+                    # A restored database must not authorize an untested route in
+                    # a different installation. Preserve explicit operator pauses.
+                    if item["enabled"]:
+                        item["_managed"] = ""  # provision from the receiving server file
+                    item.update(enabled=False, tested=False, checked_at=0, revision=item["revision"]+1,
+                                error="복원 후 서버 설정과 연결을 확인하세요.")
+                elif item.pop("_secret", None):
+                    item.update(enabled=False, tested=False, has_secret=False, revision=item["revision"]+1,
+                                error="복원 후 인증정보를 다시 입력하고 연결을 시험하세요.")
+                else:
+                    continue
+                pg.execute("UPDATE galpi_connectors SET config=%s WHERE id=%s", (json.dumps(item), key))
+        # A private IP can identify an entirely different service on another network.
+        from .plugin_admin import SETTING as web_apps
+        row = pg.execute("SELECT value FROM settings WHERE name=%s", (web_apps,)).fetchone()
+        if row:
+            profiles = json.loads(row[0])
+            for app in profiles.values():
+                app.update(enabled=False, tested=False, revision=app["revision"]+1,
+                           error="복원 후 내부 주소와 인증서를 확인하고 연결을 시험하세요.")
+            pg.execute("UPDATE settings SET value=%s WHERE name=%s", (json.dumps(profiles), web_apps))
+        # A snapshot cannot cover spending or tighter limits set after it was
+        # taken. Freeze a pre-existing ledger without changing any of its rows.
+        # Older archives can predate both ledger tables.
+        if pg.execute("SELECT to_regclass('galpi_solar_ceiling')").fetchone()[0]:
+            pg.execute(
+                """INSERT INTO settings(name,value)
+                   SELECT 'galpi.solar.reconcile','1'
+                   WHERE EXISTS (SELECT 1 FROM galpi_solar_ceiling)
+                      OR EXISTS (SELECT 1 FROM galpi_solar_spend)
+                   ON CONFLICT(name) DO NOTHING"""
+            )
         pg.execute(
             "UPDATE settings SET value=%s WHERE name='objects.path'",
             (str((dest / "work").resolve()),),

@@ -136,7 +136,7 @@ class Destinations:
 
     def for_workspace(self, db, uid):
         if not self.account_schema and not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_accounts'"
+            "SELECT 1 WHERE to_regclass('galpi_accounts') IS NOT NULL"
         ).fetchone():
             return self.available()
         row = db.execute("""SELECT email, s.value FROM galpi_accounts

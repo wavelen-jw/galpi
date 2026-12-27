@@ -1,5 +1,6 @@
 """Result parity and query counts, independent of machine speed."""
 import json
+from unittest.mock import patch
 
 import numpy as np
 
@@ -28,15 +29,13 @@ def test_shared_history_search_reads_the_reachable_branch_once(tmp_path):
             expected = {head for head in heads if any(
                 needle in t["question"].casefold() or needle in t["answer"].casefold()
                 for t in store.history(db, "a", head))}
-            statements = []
-            db.set_trace_callback(statements.append)
-            got = store.matching_heads(db, "a", heads, needle)
-            db.set_trace_callback(None)
+            with patch.object(db, "execute", wraps=db.execute) as executed:
+                got = store.matching_heads(db, "a", heads, needle)
             assert expected == set(heads) & got.keys()
             if query == "STRASSE":
                 assert got["two"] == got["one"]
                 assert got["two"]["turnId"] == "base" and got["two"]["hit"] == "Straße"
-            assert len(statements) == 1
+            assert executed.call_count == 1
 
 
 def test_scoped_file_index_with_short_and_long_terms(tmp_path, monkeypatch):
@@ -45,7 +44,6 @@ def test_scoped_file_index_with_short_and_long_terms(tmp_path, monkeypatch):
     monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     c = materials.contract()
     with store.db() as db:
-        db.executescript(shared.SCHEMA)
         for name, user, version in (("old", owner, 1), ("new", owner, 2), ("external", "b", 3)):
             db.execute("INSERT INTO sources(id,owner,name,version) VALUES(?,?,?,?)",
                        (name, user, "서식.txt", version))
@@ -79,14 +77,11 @@ def test_ranked_query_count_does_not_scale_with_top_k(tmp_path, monkeypatch):
                            (source,i,text,c.key,np.concatenate([title, body]).tobytes(),json.dumps({"cell":i})))
         counts = {}
         for limit in (1, 8, 31):
-            statements = []
-            db.set_trace_callback(statements.append)
-            similarities = {}
-            hits = materials.ranked(db, "a", "자료 보강", limit, bounds=(3,36), query_vector=q,
-                                    similarities=similarities, include_structure=True)
-            db.set_trace_callback(None)
-            # Only client queries. FTS5 can issue internal ("-- ...") schema probes on the first lookup.
-            counts[limit] = sum(sql.lstrip().lower().startswith("select") for sql in statements)
+            with patch.object(db, "execute", wraps=db.execute) as executed:
+                similarities = {}
+                hits = materials.ranked(db, "a", "자료 보강", limit, bounds=(3,36), query_vector=q,
+                                        similarities=similarities, include_structure=True)
+            counts[limit] = sum(call.args[0].lstrip().lower().startswith("select") for call in executed.call_args_list)
             assert len(hits) == limit and hits[0]["n"] == 4
             assert all(h["source"] == "D" and 3 <= h["n"] <= 36 for h in hits)
             assert set(similarities) == {("D", h["n"]) for h in hits}

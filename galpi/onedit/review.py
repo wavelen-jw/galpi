@@ -37,7 +37,32 @@ def answer(store, db, s, tid):
         check(editor_allowed(db,s.owner,tid), "editor_reference_changed")
     return turn['answer']
 
-def plan(store, db, s, data):
+def plugin_grant(db, s, plugins, run):
+    """Only the member host knows the run. Never send an editor capability to an app."""
+    from ..shared import Member
+    check(plugins and isinstance(s.owner, Member) and s.web_session and type(run) is str
+          and run.isascii() and 0 < len(run) <= 128)
+    plugins.authorize_document(db, s.owner.rsplit("-", 1)[-1], run, s.web_session)
+    return digest(run.encode())
+
+
+def plugin_pin(db, s, plugins, data):
+    from . import checkpoints
+    exact(data, "sessionId binding plugin snapshot hash")
+    s.same(data["binding"])
+    check(s.active and not s.active.get("template") and not (s.receipt or s.review)
+          and "readSelection" in s.observed, "editor_selection", 409)
+    run = plugin_grant(db, s, plugins, data["plugin"])
+    checkpoints.guard(db, s)
+    snap = snapshot(s, data["snapshot"])
+    s.edit = dict(turn=None, plugin=run, replacementHash=sha(data["hash"]), binding=s.current,
+                  targetId=snap["targetId"], sourceSha256=snap["sourceSha256"],
+                  formatDigest=snap["formatDigest"], expiresAt=snap["expiresAt"])
+    s.observed.discard("previewEdits")
+    return {"ok": True}
+
+
+def plan(store, db, s, data, plugins=None):
     s.same(data['binding'])
     kind=data['kind']
     check(kind in ('create','open'))
@@ -50,12 +75,18 @@ def plan(store, db, s, data):
     if kind=='open' and 'resume' in data:
         from . import checkpoints
         return checkpoints.plan(db,s,data,p,out)
-    if kind=='create' and data.get("blank") is True:
-        exact(data, "sessionId binding kind blank")
+    if kind=='create' and (data.get("blank") is True or "plugin" in data):
         check(s.connected and not (s.active or s.incoming or s.draft or s.review or s.permit)
               and s.current["hostVersion"]=="local", "editor_empty_required", 409)
-        title="새 문서"
-        p["blank"]=True
+        if "plugin" in data:
+            exact(data, "sessionId binding kind plugin title")
+            check(type(data["title"]) is str and len(data["title"]) <= 128, "editor_filename", 422)
+            p["plugin"] = plugin_grant(db, s, plugins, data["plugin"])
+            title = _suggestion(data["title"]) or "새 문서"
+        else:
+            exact(data, "sessionId binding kind blank")
+            title="새 문서"
+            p["blank"]=True
     elif kind=='create':
         p['turn']=ident(data['turn'])
         text=answer(store,db,s,p['turn'])
@@ -241,7 +272,12 @@ def review(store, db, s, data):
     elif kind=='edit':
         e=s.edit
         check(e and e['binding']==s.current and 'previewEdits' in s.observed and expiry<=e['expiresAt'])
-        if 'literalHash' in e:
+        if "plugin" in e:
+            replacement = preview["after"]
+            check(type(replacement) is str and digest(replacement.encode()) == e["replacementHash"],
+                  "editor_selection", 409)
+            grant["plugin"] = e["plugin"]
+        elif 'literalHash' in e:
             from .working import require_head
             require_head(db,s,e['turn'])
             grant['working']=e['turn']
@@ -273,7 +309,9 @@ def review(store, db, s, data):
         if kind=='create':
             check('prepareDocument' in s.observed and preview['replaceDirty'] is False
                   and preview['destination']==d['destination'])
-            if d.get("blank"):
+            if d.get("blank") or d.get("plugin"):
+                if d.get("plugin"):
+                    grant["plugin"] = d["plugin"]
                 check(not s.active and s.current["hostVersion"]=="local" and d["turn"] is None)
             else:
                 check(digest(answer(store,db,s,d['turn']).encode())==d['hash'])

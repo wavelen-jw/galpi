@@ -1,5 +1,6 @@
-"""Run before switching an existing CPU index to CUDA. No user data or network."""
+"""Run before switching an existing CPU index to CUDA or a private API. Synthetic inputs only."""
 
+import argparse
 import json
 import os
 
@@ -57,12 +58,16 @@ def compare(cpu, gpu):
 
 
 def main():
-    import torch
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=["cuda", "api"], default="cuda")
+    args = parser.parse_args()
+    if args.target == "cuda":
+        import torch
 
-    if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
-        print(json.dumps(dict(status="NOT_RUN", reason="CUDA_BF16_unavailable")))
-        return 2
-    result = compare(sample("cpu"), sample("cuda"))
+        if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+            print(json.dumps(dict(status="NOT_RUN", reason="CUDA_BF16_unavailable")))
+            return 2
+    result = compare(sample("cpu"), sample(args.target))
     print(json.dumps(result))
     return 0 if result["compatible"] else 1
 

@@ -1,4 +1,4 @@
-"""Private hosted accounts. Real cookies, temporary SQLite and synthetic content only."""
+"""Private hosted accounts. Real cookies, isolated PostgreSQL and synthetic content only."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
@@ -25,6 +25,20 @@ SIDEBAR = "/work/sidebar"
 NAME = "가상 사용자"
 EMAIL = "reader+one@example.org"
 SECOND = "two@example.org"
+
+
+def assert_not_stored(db, *credentials):
+    """Scan only this test's tables, without exporting rows or secrets."""
+    from galpi.pg_transfer import statement
+
+    tables = db.pg.execute("SELECT tablename FROM pg_tables WHERE schemaname=current_schema()").fetchall()
+    assert tables
+    for (table,) in tables:
+        query = statement("""SELECT EXISTS (
+            SELECT FROM {} AS r, unnest(%s::text[]) AS v(secret)
+            WHERE strpos(to_jsonb(r)::text, v.secret) > 0)""", table)
+        if db.pg.execute(query, (list(credentials),)).fetchone()[0]:
+            pytest.fail("plain credential in " + table)
 
 
 @pytest.fixture
@@ -78,8 +92,6 @@ def test_archive_limits_run_before_verification(site, bucket):
     peer = sha256(b"testclient").hexdigest()
     name, cap = ("archive", 80) if bucket == "archive" else (f"archive:{peer}", 12)
     with site.web.db() as db:
-        db.execute("""CREATE TABLE access_attempts(
-                       bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)""")
         db.execute("INSERT INTO access_attempts VALUES(?,?,?)", (name, cap, int(time.time()) + 30))
     with patch.object(preview, "archive_key", wraps=preview.archive_key) as verify:
         assert site.post(UNLOCK, json={"code": site.code}).status_code == 429
@@ -168,8 +180,7 @@ def test_registration_and_auth_boundaries(browsers,site):
     with c.web.db() as db:
         entry=db.execute("select * from galpi_accounts").fetchone()
         assert entry["verifier"].startswith("scrypt$") and entry["workspace"]==uid
-        serialized=''.join(db.iterdump())
-        assert all(s not in serialized for s in [pw,c.code,c.invite,c.cookies.get(accounts.COOKIE)])
+        assert_not_stored(db, pw, c.code, c.invite, c.cookies.get(accounts.COOKIE))
     assert not any(m.inputs for m in site.models)
 
 
@@ -201,9 +212,13 @@ def test_previous_accounts_keep_sessions_and_data_after_name_migration(site,brow
     password = register(pc)
     uid = pc.headers["X-Galpi-Workspace"]
     data = example_data(pc)
-    # Recreate the previous schema only in the temporary fixture.
+    # Recreate the previous schema and apply the offline upgrade before startup.
+    from galpi.pg_primary import SCHEMA_FILE
+    upgrade = SCHEMA_FILE.parents[1] / "scripts/galpi_skill_vectors_upgrade.sql"
     with pc.web.db() as db:
         db.execute("ALTER TABLE galpi_accounts DROP COLUMN display_name")
+        db.commit()
+        db.pg.execute(upgrade.read_text())
     upgraded = Site.members(site.web.legacy,site.web.work,site.web.archive)
     state = pc.get(SESSION).json()
     assert state["workspace"] == uid and state["email"] == EMAIL and not state["name"]
@@ -419,8 +434,7 @@ def test_smtp_disabled_and_message_not_returned_or_logged(browsers,monkeypatch,t
         assert c.post(LOGIN,json={"email":SECOND,"password":otp}).status_code==401
         assert login(browsers(),permanent,SECOND)==c.get(SESSION).json()['workspace']
         with c.web.db() as db:
-            raw=''.join(db.iterdump())
-            assert all(s not in raw for s in [secret.read_text(),otp,permanent])
+            assert_not_stored(db, secret.read_text(), otp, permanent)
 
 
 def test_mail_failure_is_closed_and_expiration_is_recoverable(browsers):
@@ -489,7 +503,9 @@ def test_hosted_factory_requires_personal_account(site,tmp_path,monkeypatch):
     (tmp_path/'chatnext').symlink_to(Path(__file__).resolve().parents[2]/'galpi/backend',target_is_directory=True)
     monkeypatch.setenv('GALPI_PREVIEW_DIR',str(tmp_path))
     monkeypatch.setenv('CHATNEXT_DATA',str(tmp_path/'example-guest'))
-    monkeypatch.setenv('GALPI_WORK_DB','sqlite')
+    from scripts.galpi_eval_store import provision
+    provision(tmp_path/'example-members')
+    provision(tmp_path/'example-guest', private=True)
     monkeypatch.setenv('GALPI_WORK_DATA',str(tmp_path/'example-members'))
     monkeypatch.delenv('GALPI_ACCOUNT_DELIVERY',raising=False)
     monkeypatch.delenv('CHATNEXT_LOCAL_URL',raising=False)

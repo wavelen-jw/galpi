@@ -17,12 +17,13 @@ RUN grep -Ev '^(pytest|iniconfig|pluggy|Pygments)==' /tmp/requirements.lock >/tm
  && mkdir /data && chown 10001:10001 /data
 ARG ONEDIT_VERSION=2.1.0
 COPY galpi/ galpi/
+COPY docs/examples/ docs/examples/
 COPY dist/ dist/
 COPY .onedit/releases/${ONEDIT_VERSION}/ .onedit/releases/${ONEDIT_VERSION}/
 RUN ln -s "releases/$ONEDIT_VERSION" .onedit/current \
  && cmp dist/onedit.json .onedit/current/release.json \
  && chmod -R a+rX /app
 USER 10001:10001
-RUN python -c "import galpi.standalone, galpi.website"
+RUN python -c "import galpi.standalone, galpi.website; from galpi.plugin_examples import example; example('html'); example('zip')"
 EXPOSE 8000
 CMD ["python","-m","uvicorn","galpi.standalone:create_site","--factory","--host","0.0.0.0","--port","8000","--no-access-log"]

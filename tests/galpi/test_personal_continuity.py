@@ -216,7 +216,7 @@ def test_overlong_approved_draft_recovers_exact_middle_quote(budget):
     assert f"Tchosen@answer:{len(left)}-{len(left)+len(quote)}" in dump(items)
 
 
-def test_solar_personal_memory_search_null_is_only_for_unscoped_discovery(tmp_path):
+def test_solar_personal_memory_search_null_is_only_for_unscoped_discovery(tmp_path, solar_store):
     from galpi.core import solar
     p = Recorder()
     provider = solar.provider(tmp_path/"meter", api_key="synthetic-only", limit_usd=.1)

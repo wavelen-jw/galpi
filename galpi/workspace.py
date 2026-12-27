@@ -243,7 +243,7 @@ def bucket(space):
 
 
 def release_chats(db, owner, space):
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_desk_places'").fetchone():
+    if db.execute("SELECT 1 WHERE to_regclass('galpi_desk_places') IS NOT NULL").fetchone():
         # A newly created workspace can reuse the old spelling. Never relink its drafts.
         db.execute("""UPDATE galpi_desk_places SET place=nullif(place,?),scope=nullif(scope,?)
                       WHERE owner=? AND (place=? OR scope=?)""",(space,space,owner,space,space))
@@ -338,7 +338,7 @@ def install(app):
         if not db.execute("SELECT 1 FROM settings WHERE name='galpi.links.v1'").fetchone():
             origins = """SELECT a.value AS file,t.workspace FROM turns t CROSS JOIN json_each(t.attachments) a
                        JOIN sources s ON s.id=a.value AND s.owner=t.owner"""
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_file_links'").fetchone():
+            if db.execute("SELECT 1 WHERE to_regclass('galpi_file_links') IS NOT NULL").fetchone():
                 origins += """ UNION SELECT l.source,t.workspace FROM galpi_file_links l
                             JOIN chats c ON l.chat=c.id JOIN turns t ON t.id=c.head
                             JOIN sources s ON s.id=l.source AND s.owner=t.owner AND s.owner=c.owner"""
@@ -371,12 +371,14 @@ def install(app):
     def origin(tid: str, o: Annotated[str, authenticated]):
         with store.db() as db:
             row = db.execute("""WITH RECURSIVE paths(chat,turn) AS (
-                SELECT id,head FROM active_chats WHERE owner=? UNION
+                SELECT id,head FROM active_chats c WHERE owner=?
+                AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head) UNION
                 SELECT p.chat,t.parent FROM paths p JOIN turns t ON t.id=p.turn
                 WHERE t.owner=? AND t.parent IS NOT NULL)
                 SELECT c.id,c.title FROM paths p JOIN active_chats c ON c.id=p.chat
                 JOIN turns t ON t.id=p.turn AND c.owner=t.owner
                 WHERE t.id=? AND c.owner=? AND t.status='completed'
+                AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||t.id)
                 AND NOT EXISTS(SELECT 1 FROM withheld WHERE turn=t.id AND owner=c.owner)
                 ORDER BY c.updated DESC,c.rowid DESC LIMIT 1""",(o,o,tid,o)).fetchone()
             if not row:
@@ -554,7 +556,8 @@ def install(app):
         from galpi.backend.store import dump
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT head FROM active_chats WHERE id=? AND owner=?", (cid,o)).fetchone()
+            row = db.execute("""SELECT head FROM active_chats c WHERE id=? AND owner=?
+                                AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)""", (cid,o)).fetchone()
             if not row:
                 raise HTTPException(404, "chat_unavailable")
             if not row[0] or change.head != row[0] or change.previous is None:

@@ -1,0 +1,53 @@
+.plugin-card { display:flex; flex-direction:column; background:var(--canvas); border:1px solid var(--border); border-radius:18px; color:var(--ink); overflow:hidden; box-shadow:var(--shade); }
+.plugin-inline { margin:12px 0 16px; height:clamp(248px,54dvh,620px); }
+.plugin-wide,.plugin-full { position:fixed; z-index:75; }
+.plugin-wide { inset:4dvh max(3vw,(100vw - 1220px)/2); box-shadow:0 0 0 150vmax #11182766,var(--panel-shadow); }
+.plugin-full { inset:0; border:0; border-radius:0; }
+.plugin-frame { flex:1; min-height:0; background:white; width:100%; display:block; border:0; }
+.plugin-toolbar { display:flex; align-items:center; padding:8px 12px; gap:5px; border-bottom:1px solid var(--line); }
+.plugin-brand { display:grid; place-items:center; background:var(--tint); color:var(--brand); border-radius:9px; width:30px; height:30px; flex:none; }
+.plugin-toolbar strong,.plugin-shortcuts strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px; margin-left:4px; }
+.plugin-toolbar small,.plugin-shortcuts small { color:var(--muted); font-size:12px; margin-right:auto; }
+.composer:has(.plugin-shortcuts) { position:relative; }
+.plugin-shortcuts { display:grid; position:absolute; z-index:12; left:8px; bottom:calc(100% + 8px); width:min(410px,95%); padding:8px; background:var(--canvas); border:1px solid var(--line); border-radius:14px; box-shadow:var(--panel-shadow); overflow:auto; max-height:min(38dvh,355px); }
+.plugin-shortcuts>small,.plugin-shortcuts>span {padding:6px 10px; color:var(--sub);}
+.plugin-shortcuts button {display:flex;min-width:0; align-items:center; gap:8px; padding:10px; border-radius:9px; text-align:left; font-size:14px; }
+.plugin-shortcuts button[aria-current=true],.plugin-shortcuts button:hover {color:var(--strong);background:var(--tint);}
+.plugin-shortcuts button:last-child {color:var(--strong);}
+@media(max-width:600px){.plugin-toolbar{padding:6px 8px;gap:3px}.plugin-wide{inset:2dvh 1.5vw}}
+
+iframe.plugin-loading {visibility:hidden;}
+
+.panel.plugin-approval { width:min(94vw,570px); }
+.plugin-approval .panel-body {display:grid; gap:14px;}
+.plugin-approval p {margin:0;color:var(--sub)}
+.plugin-approval pre,.plugin-options {padding:14px;background:var(--well);border-radius:12px;overflow:auto;max-height:40dvh;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:14px;margin:0;}
+.plugin-options label {display:flex;gap:10px;align-items:start;cursor:pointer;padding:10px 0}
+.plugin-options label+label {border-top:1px solid var(--border)}
+.plugin-options input {flex:none;accent-color:var(--brand)}
+.plugin-options b {display:block;font-size:13px;margin-bottom:3px;color:var(--strong)}
+.plugin-actions {display:flex;justify-content:flex-end;gap:10px}
+.plugin-archive .plugin-actions {flex-wrap:wrap}
+.plugin-archive p {margin:0;color:var(--sub)}
+.plugin-archive textarea {overflow-wrap:anywhere}
+.plugin-archive .work-replace {display:flex;gap:8px;align-items:baseline;color:var(--ink)}
+.plugin-archive .work-replace input {flex:none;accent-color:var(--brand)}
+.plugin-archive .work-info {overflow-wrap:anywhere;margin-top:-6px}
+.plugin-archive [role=alert] {color:var(--bad)}
+
+.plugin-work {display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;color:var(--sub);font-size:12px;padding:4px 12px;
+  border-bottom:1px solid var(--line);background:var(--well)}
+.plugin-work-pending {background:var(--tint);padding-block:8px}
+/* Reserve the action height before the first edit so saving never shifts the app. */
+.plugin-work>span {display:grid;min-width:0;align-items:center;min-height:30px;flex:1 0 min(180px,100%);word-break:keep-all;overflow-wrap:anywhere}
+.plugin-work>span b {font-size:13px;color:var(--strong);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.plugin-work>span small {font-size:12px}
+.plugin-work>[role=alert] {color:var(--bad)}
+.plugin-work>button {font-size:12px;min-height:30px}
+.plugin-work>button:not(.primary,.icon-btn) {color:var(--sub);margin-left:auto;text-decoration:underline;text-underline-offset:3px}
+.plugin-work>.primary {padding:5px 10px}
+@media(max-width:480px){
+  .plugin-work>span {flex-basis:100%}
+  .plugin-work>button:not(.primary,.icon-btn) {margin-left:0}
+  .plugin-work>.icon-btn {margin-left:auto}
+}

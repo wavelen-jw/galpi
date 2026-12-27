@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>예산 집행 관리</title>
+<style>
+  :root{--accent:#2846a3;--tint:#ecf0ff}
+  *{box-sizing:border-box}
+  body{max-width:780px;margin:auto;padding:clamp(12px,4vw,24px);font:15px/1.5 system-ui,sans-serif;
+       color:#213346;background:#fff;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  h1{font-size:21px;letter-spacing:-.04em;margin:0}p{margin:4px 0 14px;font-size:13px;color:#526478}
+  label{display:grid;gap:5px;min-width:0;font-size:13px;font-weight:600}
+  input,select,button{min-width:0;max-width:100%;border-radius:9px;padding:9px;font:inherit;font-size:15px;color:inherit}
+  input,select{border:1px solid #bcc9d4;background:white;width:100%;font-weight:400}
+  button{border:0;cursor:pointer;color:var(--accent);background:var(--tint);font-weight:650}
+  button:hover{filter:brightness(.94)}
+  button.primary{padding-inline:18px;background:var(--accent);color:white}
+  button:disabled{opacity:.5;cursor:default}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-block:14px}
+  .fields label{flex:1 1 124px}.fields label.wide{flex:2 1 182px}
+  small{font-size:13px;color:#526478}
+  .empty{text-align:center;margin:18px 0;padding:16px;border:1px dashed #c4d0dd;border-radius:12px}
+  #error{color:#ab3035;font-size:14px}
+  @media(max-width:420px){input,select{font-size:16px}.fields button.primary{flex:auto}}
+  header{padding:14px;border-radius:14px;background:var(--accent);color:white}
+  dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:0}
+  dt{font-size:13px;color:#e3eaff}dd{font-size:18px;font-weight:700;margin:2px 0}
+  progress{width:100%;height:10px;accent-color:#92f8f1}header span{font-size:13px}
+  #balance.over{color:#ffddb6}#warning{font-weight:700;color:#9d3c0c}
+  table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+  thead{background:var(--tint);color:var(--accent)}
+  th,td{padding:10px 5px;border-bottom:1px solid #d9deef}
+  :is(th,td):nth-child(2){text-align:right}
+  td:last-child,th:last-child{width:52px;text-align:center}
+  td button{font-size:13px;padding:7px}
+  td:first-child{width:55%}td:first-child small{display:block}
+  @media(max-width:430px){td:first-child{width:40%}}
+</style>
+<h1>예산 집행 관리</h1>
+<p>배정액과 지출 내역을 입력해 남은 예산을 확인하세요.</p>
+<div class="fields">
+  <label class="wide">배정액(원)<input type="number" id="allocation" min="1" max="999999999999" step="1" required placeholder="예) 5000000"></label>
+  <button type="button" id="apply">배정액 반영</button>
+</div>
+<header aria-live="polite">
+  <dl>
+    <div><dt>배정액</dt><dd id="limit"></dd></div>
+    <div><dt>집행액</dt><dd id="sum"></dd></div>
+    <div><dt id="label">잔액</dt><dd id="balance"></dd></div>
+  </dl>
+  <progress aria-label="예산 집행률" max="100" id="meter"></progress>
+  <span id="ratio"></span>
+</header>
+<div class="fields">
+  <label>비목<select id="category"><option>운영비</option><option>여비</option><option>용역비</option><option>기타</option></select></label>
+  <label class="wide">지출 내용<input id="item" maxlength="72" placeholder="예) 자료집 인쇄"></label>
+  <label>금액(원)<input id="amount" type="number" min="1" max="999999999999" step="1" required></label>
+  <button id="add" class="primary" type="button">지출 추가</button>
+</div>
+<div id="error" role="alert"></div>
+<p id="warning" role="status"></p>
+<table aria-label="집행 내역"><thead><tr><th>지출 내용</th><th>집행액</th><th>관리</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="empty" class="empty">아직 지출 내역이 없습니다.</p>
+<script>
+  const byId = id => document.getElementById(id);
+  const textOK = (s, limit) => typeof s === 'string' && s.trim().length > 0 && s.length <= limit;
+  function error(message) { byId('error').textContent = message; }
+  let allocation = 0, entries = [];
+  const won = n => n.toLocaleString('ko-KR') + '원';
+  const money = n => Number.isSafeInteger(n) && n > 0 && n <= 999999999999;
+  const categories = Array.from(byId('category').options, option => option.value);
+  function valid(entry) {
+    return entry && categories.includes(entry.category) && textOK(entry.item, 72) && money(entry.amount);
+  }
+  function render() {
+    const sum = entries.reduce((total, row) => total + row.amount, 0);
+    const rate = allocation ? sum / allocation * 100 : 0;
+    byId('limit').textContent = allocation ? won(allocation) : '미설정';
+    byId('sum').textContent = won(sum);
+    byId('balance').textContent = allocation ? won(Math.abs(allocation - sum)) : '—';
+    byId('label').textContent = sum > allocation ? '초과액' : '잔액';
+    byId('balance').classList.toggle('over', sum > allocation);
+    byId('meter').value = Math.min(100, rate);
+    byId('ratio').textContent = allocation ? '집행률 ' + rate.toFixed(1) + '%' : '배정액을 먼저 반영하세요.';
+    byId('warning').textContent = sum > allocation ? '집행액이 배정액을 초과했습니다.' : '';
+    byId('empty').hidden = !!entries.length;
+    const rows = byId('rows');
+    rows.replaceChildren();
+    entries.forEach((entry, i) => {
+      const row = rows.insertRow();
+      const label = document.createElement('small');
+      label.textContent = entry.category;
+      row.insertCell().append(label, entry.item);
+      row.insertCell().textContent = won(entry.amount);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '삭제';
+      remove.setAttribute('aria-label', entry.item + ' 삭제');
+      remove.onclick = () => { entries.splice(i, 1); commit(); };
+      row.insertCell().append(remove);
+    });
+  }
+  function commit() {
+    error('');
+    render();
+    window.galpiWork?.save({v:1, allocation, entries});
+  }
+  byId('apply').onclick = () => {
+    if (!byId('allocation').reportValidity()) return;
+    allocation = byId('allocation').valueAsNumber;
+    byId('allocation').value = '';
+    commit();
+  };
+  byId('add').onclick = () => {
+    if (!allocation) return error('배정액 반영을 먼저 눌러 주세요.');
+    if (entries.length >= 100) return error('지출은 최대 100건까지 입력할 수 있습니다.');
+    const entry = {category:byId('category').value, item:byId('item').value.trim(), amount:byId('amount').valueAsNumber};
+    if (!byId('amount').reportValidity()) return;
+    if (!valid(entry)) return error('지출 내용을 입력하세요.');
+    entries.push(entry);
+    byId('item').value = byId('amount').value = '';
+    byId('category').selectedIndex = 0;
+    commit();
+  };
+  window.galpiWork?.onRestore(state => {
+    if (state?.v !== 1 || !money(state.allocation) || !Array.isArray(state.entries) ||
+        state.entries.length > 100 || !state.entries.every(valid)) return false;
+    allocation = state.allocation;
+    entries = state.entries;
+    render();
+    return true;
+  });
+  render();
+</script>
+</html>

@@ -229,7 +229,8 @@ def _change(db, state, owners, op, home=None, storage=None):
         return (
             isinstance(cid, str)
             and db.execute(
-                """SELECT 1 FROM active_chats WHERE id=?
+                """SELECT 1 FROM active_chats c WHERE id=?
+                    AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)
                     AND (title<>'' OR head IS NOT NULL) AND owner IN (SELECT value FROM json_each(?))""",
                 (cid, owners),
             ).fetchone()
@@ -273,7 +274,8 @@ def _change(db, state, owners, op, home=None, storage=None):
 _ROWS = """SELECT c.id,c.owner,c.title,c.updated,c.head,t.provider AS last,t.status AS head_status,t.created AS started,
         n.bucket,n.section,n.pos,n.tie FROM chat_nav n CROSS JOIN active_chats c
         LEFT JOIN turns t ON t.id=c.head AND t.owner=c.owner
-        WHERE c.id=n.chat AND c.owner=n.owner AND (c.title<>'' OR c.head IS NOT NULL) """
+        WHERE c.id=n.chat AND c.owner=n.owner AND (c.title<>'' OR c.head IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head) """
 
 
 def sidebar(
@@ -441,7 +443,8 @@ def sidebar(
         ).decode()
         running = db.execute(
             """SELECT 1 FROM turns t JOIN active_chats c ON t.id=c.head AND c.owner=t.owner
-                  WHERE t.status='running' AND t.owner IN (SELECT value FROM json_each(?)) LIMIT 1""",
+                  WHERE t.status='running' AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||t.id)
+                  AND t.owner IN (SELECT value FROM json_each(?)) LIMIT 1""",
             (allowed,),
         ).fetchone()
         activity = []
@@ -465,7 +468,8 @@ def sidebar(
             """SELECT f.value FROM json_each(?) f WHERE EXISTS (
                 SELECT 1 FROM chat_nav n JOIN active_chats c ON c.id=n.chat AND c.owner=n.owner
                 WHERE n.owner IN (SELECT value FROM json_each(?)) AND n.bucket=f.value
-                AND (c.title<>'' OR c.head IS NOT NULL))""",
+                AND (c.title<>'' OR c.head IS NOT NULL)
+                AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head))""",
             (json.dumps(collapsed), allowed),
         )]
         return dict(

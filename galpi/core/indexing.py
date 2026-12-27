@@ -124,6 +124,25 @@ class HistoryIndex:
                 Job(str(owner), "file", source, None, CURRENT if current else UPLOAD)
             )
 
+    def _file(self, job):
+        cursor = block_index.step(self, job.owner, job.key, (job.offset, job.epoch))
+        if cursor:
+            # Expedite the first useful page, then rotate between uploads.
+            if job.priority == CURRENT:
+                job.priority = UPLOAD
+            job.offset, job.epoch = cursor
+            self._enqueue(job)
+            return
+        # A separate low priority continuation can never displace the next
+        # document batch. The durable worker replaces its lease atomically.
+        from ..writing import passage_index
+        if passage_index.needs_sample(self.store, job.owner, job.key):
+            self._enqueue(Job(job.owner, "windows", "source:" + job.key, None, BACKFILL))
+
+    def submit_skill(self, owner, kind, item):
+        if self.recover and materials.contract().dim:
+            self._enqueue(Job(str(owner), "skill", kind + ":" + item, None, UPLOAD))
+
     def close(self):
         with self.condition:
             self.closed = True
@@ -204,16 +223,10 @@ class HistoryIndex:
                     assert backlog is not None
                     self._enqueue(next(backlog))
                 elif job.kind == "file":
-                    cursor = block_index.step(
-                        self, job.owner, job.key, (job.offset, job.epoch)
-                    )
-                    if cursor:
-                        # Expedite the first useful page. Don't let a large
-                        # current document monopolise all subsequent uploads.
-                        if job.priority == CURRENT:
-                            job.priority = UPLOAD
-                        job.offset, job.epoch = cursor
-                        self._enqueue(job)
+                    self._file(job)
+                elif job.kind in ("skill", "windows"):
+                    from ..writing import passage_index
+                    passage_index.step(self, job)
                 elif job.kind == "memory":
                     self._memories(job)
                 else:
@@ -231,6 +244,27 @@ class HistoryIndex:
 
     def _recover(self):
         c = materials.contract()
+        with self.store.db() as db:
+            skills = db.execute("SELECT 1 WHERE to_regclass('galpi_skill_assets') IS NOT NULL").fetchone()
+        if skills:
+            cursor = 0
+            while not self.closed:
+                with self.store.db() as db:
+                    jobs = db.execute("""SELECT a.rowid,p.owner,a.source,a.material
+                        FROM galpi_skill_assets a JOIN galpi_writing_skills p ON p.id=a.skill
+                        WHERE a.rowid>? AND a.role='knowledge'
+                        AND (a.material IS NOT NULL OR EXISTS (SELECT 1 FROM sources s
+                            WHERE s.id=a.source AND s.approved=1 AND s.owner=p.owner))
+                        AND NOT EXISTS (SELECT 1 FROM galpi_skill_vectors v
+                            WHERE v.kind=CASE WHEN a.source IS NULL THEN 'material' ELSE 'source' END
+                            AND v.item=coalesce(a.source,a.material) AND v.fingerprint='' AND v.contract=?)
+                        ORDER BY a.rowid LIMIT 64""", (cursor, c.key)).fetchall()
+                if not jobs:
+                    break
+                for cursor, owner, source, material in jobs:
+                    key = "source:" + source if source else "material:" + material
+                    yield Job(owner, "skill", key, None, BACKFILL)
+
         for kind, sql, args in (
             (
                 "file",
@@ -240,11 +274,24 @@ class HistoryIndex:
                  ORDER BY s.rowid LIMIT 64""",
                 (c.key, 8 * c.dim),
             ),
+            # Populate the position map for existing, already-indexed knowledge
+            # without initiating a full re-embedding of the document library.
+            (
+                "windows",
+                """SELECT s.rowid,s.owner,'source:'||s.id,NULL FROM sources s
+                 WHERE s.rowid>? AND s.approved=1 AND s.status IN ('extracted','partial')
+                 AND EXISTS (SELECT 1 FROM galpi_skill_vectors v WHERE v.kind='source'
+                    AND v.item=s.id AND v.contract=? AND v.fingerprint<>'' AND length(v.vec)=?)
+                 AND NOT EXISTS (SELECT 1 FROM galpi_block_windows w WHERE w.source=s.id)
+                 ORDER BY s.rowid LIMIT 64""",
+                (c.key, 4 * c.dim),
+            ),
             (
                 "turn",
                 """SELECT t.rowid,t.owner,t.id,t.epoch
                     FROM turns t JOIN users u ON u.id=t.owner AND u.epoch=t.epoch
                     WHERE t.rowid>? AND t.status='completed' AND t.provider LIKE '%/web=0'
+                    AND NOT EXISTS (SELECT 1 FROM settings WHERE name='studio.turn.'||t.id)
                     AND NOT EXISTS (SELECT 1 FROM withheld w WHERE w.owner=t.owner AND w.turn=t.id)
                     ORDER BY t.rowid LIMIT 64""",
                 (),
@@ -320,6 +367,7 @@ class HistoryIndex:
         owner, turn, epoch = job.owner, job.key, job.epoch
         where = """ from turns t join users u on t.owner=u.id
                     where t.owner=? and t.id=? and t.epoch=? and t.epoch=u.epoch
+                    and not exists (select 1 from settings where name='studio.turn.'||t.id)
                     and t.status='completed' and not exists (
                       select 1 from withheld w where w.owner=t.owner and w.turn=t.id)"""
         args = (owner, turn, epoch)

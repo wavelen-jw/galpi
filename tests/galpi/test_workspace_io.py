@@ -1,13 +1,9 @@
 """Database results, owner separation, OCR locations and atomic batch boundaries."""
-import os
-import sqlite3
-from importlib import import_module
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 
-from galpi import edition_pages, edition_review, editions, onedit, pg_primary, shared, work_bin, workspace
+from galpi import edition_pages, edition_review, editions, shared, work_bin
 from galpi.backend import materials, scan_jobs
 from galpi.backend.extraction import novel_lines
 from galpi.backend.store import Store, dump
@@ -16,16 +12,7 @@ from galpi.ops_log import Operations
 
 @pytest.fixture
 def store(tmp_path):
-    root = tmp_path / "data"
-    if os.getenv("GALPI_TEST_PG") == "1":
-        with pg_primary.postgres() as pg:
-            pg_primary.initialize(root, pg, "galpi_io" + uuid4().hex)
-    s = Store(root)
-    if not hasattr(s.connections, "marker"):
-        with s.db() as db:
-            db.executescript(shared.SCHEMA + editions.SCHEMA + workspace.SCHEMA
-                             + edition_review.SCHEMA + onedit.LINKS)
-    return s
+    return Store(tmp_path / "data")
 
 
 def add(db, owner, sid, folder, series, title="test.txt"):
@@ -69,6 +56,8 @@ def test_page_bounds_owner_scope_and_versions(store):
 
 
 def test_copy_utf8_bytea_and_rollback(store):
+    from psycopg.errors import UniqueViolation
+
     text = "가상문서\t\\N\n따옴표 ' 특수 문자 %"
     rows = [("doc", i, f"행 {i}", text, '{"grid":[1]}', b"\x00\xff\t\n\\", "key", "digest", "=원문")
             for i in range(60)]
@@ -79,9 +68,7 @@ def test_copy_utf8_bytea_and_rollback(store):
         assert [tuple(r) for r in db.execute(
             "SELECT source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain FROM blocks ORDER BY n"
         )] == rows
-    unique = (import_module("psycopg").errors.UniqueViolation if hasattr(store.connections, "marker")
-              else sqlite3.IntegrityError)
-    with pytest.raises(unique):
+    with pytest.raises(UniqueViolation):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO settings VALUES('test.rollback','x')")
@@ -112,8 +99,9 @@ def test_failed_ocr_page_does_not_schedule_embeddings(store, monkeypatch):
     assert not submitted
 
 
-@pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="requires disposable PostgreSQL")
 def test_ops_bulk_and_daily_atomicity(store):
+    from psycopg.errors import InvalidTextRepresentation
+
     ops = Operations(store, "test")
     for i in range(80):
         ops.record("files.upload", status=503 if i < 7 else 200, data={"bytes": i, "text": "discard"})
@@ -123,7 +111,7 @@ def test_ops_bulk_and_daily_atomicity(store):
         assert pg.execute("SELECT sum(n),sum(errors) FROM daily").fetchone() == (80,7)
         assert pg.execute("SELECT count(*),sum((metrics->>'bytes')::int) FROM events").fetchone() == (80,3160)
         assert not pg.execute("SELECT 1 FROM events WHERE metrics ? 'text'").fetchone()
-        with pytest.raises(import_module("psycopg").errors.InvalidTextRepresentation):
+        with pytest.raises(InvalidTextRepresentation):
             ops.flush(pg, [*batch, (*batch[0][:-1], "{")])
         assert pg.execute("SELECT count(*) FROM events").fetchone() == (80,)
         assert pg.execute("SELECT sum(n) FROM daily").fetchone() == (80,)

@@ -1,0 +1,22 @@
+.pl-library-buttons {display:flex;gap:8px;flex-wrap:wrap}
+.pl-data :is(.pl-summary,.pl-heading,bdi,.pl-stack) {overflow-wrap:anywhere}
+.pl-data-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:9px;text-align:left;
+  padding:15px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.pl-data-row .pl-tags {grid-column:auto}
+.pl-data-row:hover {background:var(--rail);border-color:var(--brand)}
+.pl-data-row>svg {color:var(--sub)}
+.pl-data .pl-heading>div {min-width:0}
+.pl-data-entries {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.pl-data-entries details {border:1px solid var(--line);border-radius:12px}
+.pl-data-entries summary {padding:13px 15px;font-weight:600}
+.pl-data-entries pre {user-select:text;background:var(--well);padding:12px;margin:0;font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32dvh;overflow:auto}
+.pl-data-entries .pl-line {padding:7px 14px}
+.pl-data-entries .pl-text-danger {margin:0}
+.plugin-library .primary.pl-data-delete {background:var(--bad);color:var(--canvas)}
+@media(max-width:620px){
+  .pl-library-buttons {width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pl-library-buttons button {font-size:13px;padding-inline:6px;gap:4px}
+  .pl-data-row {padding:12px;gap:5px}
+  .pl-data-row .pl-summary b {font-size:15px}
+  .pl-data .pl-actions .secondary {flex:auto}
+}

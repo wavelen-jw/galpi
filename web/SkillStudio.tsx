@@ -1,0 +1,316 @@
+import {useEffect, useEffectEvent, useRef, useState} from "react";
+import type {Chat} from "./chatTypes";
+import {composerDrafts} from "./composerDraft";
+import type {ConnectorPick} from "./ConnectorSources";
+import {MarketEditor, normalizedMarket, type MarketFields} from "./MarketFields";
+import {explain, hostApi, type HostAccess} from "./onedit";
+import {audiences, blockedFiles, MAX_MATERIALS, roles, saveSkill, SkillMaterials, validFields,
+  type Attachment, type PersonalSummary, type Skill} from "./PersonalSkills";
+import {initial, parseDraft, ruleText, type Draft} from "./skillDraft";
+import {selectedPart, SkillReview, type TurnPin} from "./SkillReview";
+import {SkillSources, type SelectedTurn} from "./SkillSources";
+import {SkillTrial, blankTrial, type Trial, type TrialAnswer} from "./SkillTrial";
+import type {ModelInfo} from "./site";
+import {StudioHistory} from "./StudioHistory";
+import {studioRun, getStudioData} from "./studioRun";
+import {Icon, Modal} from "./ui";
+import type {WritingFiles} from "./WritingSkills";
+import "./skillStudio.css";
+
+export type StudioOptions={model:string; models:ModelInfo[];account:string};
+type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:(SkillPin & {owned?:boolean})[];
+  original?:Skill;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
+type SkillPin=Pick<PersonalSummary,"key"|"sha256"|"title">;
+const pin=({key,sha256,title}:SkillPin)=>({key,sha256,title});
+const turnPin=({chat,id,role}:SelectedTurn)=>({chat,id,role});
+type AnswerLink={chat:string;id:string};
+type SavedResult=Omit<NonNullable<Trial["result"]>,"answer"|"control"> & {answer?:AnswerLink;control?:AnswerLink};
+const link=(a?:TrialAnswer)=>a && {chat:a.chat,id:a.turn.id};
+type Material=Attachment & {linked?:boolean};
+type Snapshot={base?:string;model:string;trialModel:string;request:string;materials:Material[];skills:SkillPin[];market?:MarketFields;
+  turns:TurnPin[];draft:Draft;trial:Omit<Trial,"result"|"previous">;result?:SavedResult;previous?:SavedResult};
+type Book={revision:string;snapshot?:Snapshot;saved?:Snapshot};
+const reference=(r:Trial["result"]):SavedResult|undefined=>r && {...r,answer:link(r.answer),control:link(r.control)};
+const body=(d:Draft)=>d.rules.map(ruleText).join("\n").trim();
+const metadata=(s?:Skill):MarketFields=>({tags:s?.tags,outputType:s?.outputType,connection:s?.connection});
+type Task="create"|"trial"|"saving"|"loading";
+
+export function SkillStudio({auth,files,options,catalog,original,back,saved,openTrial}:Props) {
+  const {models,account}=options;
+  const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
+  const [trialModel,chooseTrial]=useState(model);
+  const [request,describe]=useState("");
+  const [turns,select]=useState<SelectedTurn[]>([]);
+  const [skills,include]=useState<SkillPin[]>(original?[pin(original)]:[]);
+  const [materials,attach]=useState<Material[]>([]);
+  const [draft,edit]=useState(()=>initial(original));
+  const [market,setMarket]=useState(()=>metadata(original));
+  // A lookup is a temporary grant. Keep it out of draft checkpoints and published skills.
+  const [selection,setSelection]=useState<{scope:string; pick:ConnectorPick}>();
+  const scope=JSON.stringify([account,trialModel,files.workspace,market.connection?.id]);
+  const selected=selection?.scope===scope?selection.pick:undefined;
+  const [trial,test]=useState<Trial>(blankTrial);
+  const [task,working]=useState<Task>();
+  const [error,issue]=useState("");
+  const [notice,notify]=useState("");
+  const [baseline,setBaseline]=useState<Draft>();
+  const [ready,setReady]=useState(false);
+  const [dirty,touched]=useState(0);
+  const edits=useRef(0);
+  const revision=useRef("");
+  const queue=useRef(Promise.resolve());
+  const recorded=useRef(-1);
+  const published=useRef(false);
+  const [expand,setExpand]=useState(!original);
+  const setup=useRef<HTMLElement>(null);
+  const review=useRef<HTMLHeadingElement>(null);
+  const trialPanel=useRef<HTMLDivElement>(null);
+  function jump(target:HTMLElement|null){
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"start"});
+  }
+  const active=useRef<AbortController|null>(null);
+  useEffect(()=>()=>active.current?.abort(),[]);
+  const storage=composerDrafts(account);
+  const key=original?.key??"new",slot="skill:"+key;
+  const locked=!ready || !!task || files.pending;
+  const allowed={...files,library:files.library.filter(d=>!d.workspace || d.workspace===files.workspace.trim().toLowerCase())};
+  const initialPrompt=original?.prompt??"";
+  const fields={...market,title:draft.title,description:draft.description,
+    prompt:draft.rules.map(ruleText).join("\n").trim()};
+  const retained=original?.attachments??[];
+  const additions=materials.filter(m=>!retained.some(a=>a.original===m.source));
+  const linked=[...retained,...additions.filter(m=>m.linked)];
+  const blocked=linked.length>MAX_MATERIALS || blockedFiles(allowed,linked) || linked.some(a=>a.available===false);
+  const canGenerate=!!(request.trim() || materials.length || turns.length || skills.length)
+    && !!model && !blockedFiles(allowed,materials);
+  const changed=()=>{touched(++edits.current);notify("");issue("");};
+  function leave(){
+    if(task || files.pending)return;
+    if(!dirty || (error && confirm("임시저장하지 못한 편집 내용을 버리고 나갈까요?")))back();
+    else void perform("loading",async()=>{await checkpoint();back();});
+  }
+  async function perform(kind:Task,work:()=>Promise<void>) {
+    if(locked)return;
+    working(kind);issue("");notify("");
+    try{await work();}catch(e){issue(explain(e));}finally{working(undefined);}
+  }
+  async function run(text:string,ids:string[],spec:{studio:string},connector?:string) {
+    const controller=new AbortController();
+    active.current=controller;
+    working(spec.studio==="create"?"create":"trial");
+    try{return await studioRun(auth,spec.studio==="create"?model:trialModel,files.workspace,text,ids,spec,controller.signal,connector);}
+    finally{active.current=null;working(undefined);}
+  }
+  const sources:Draft["sources"]={};
+  if(request.trim())sources.P1={type:"direct",text:request.trim()};
+  turns.forEach((t,i)=>{sources["T"+(i+1)]={type:"turn",...turnPin(t)};});
+  materials.forEach((d,i)=>{sources["D"+(i+1)]={type:"file",id:d.source!,name:d.name};});
+  skills.forEach((s,i)=>{sources["S"+(i+1)]={type:"skill",...pin(s)};});
+  function generate(){
+    if((fields.prompt!==initialPrompt || fields.title!==(original?.title??"") || fields.description!==(original?.description??""))
+      && !confirm("현재 편집 내용을 새 초안으로 바꿀까요?"))return;
+    void perform("create",async()=>{
+      const spec={studio:"create",turns:turns.map(turnPin),skills:skills.map(({key,sha256})=>({key,sha256})),
+        roles:materials.map(d=>d.role)};
+      const result=await run(request.trim()||"선택한 자료로 스킬 초안을 작성해 주세요.",materials.map(d=>d.source!),spec);
+      edit(parseDraft(result.turn.answer,sources,original));
+      changed();setExpand(false);
+      requestAnimationFrame(()=>review.current?.focus());
+    });
+  }
+
+  // Serialize writes per mounted editor. The server rejects a stale revision
+  // from any other tab, including one that was opened before publication.
+  function checkpoint(){
+    const {result,previous,...input}=trial;
+    const snapshot:Snapshot={base:original?.sha256,model,trialModel,request,materials,skills,turns:turns.map(turnPin),
+      draft,market,trial:input,result:reference(result),previous:reference(previous)};
+    const seq=edits.current;
+    const write=queue.current.then(async()=>{
+      if(published.current || recorded.current>=seq)return;
+      const res=await hostApi<Book>(auth,"studio-checkpoint",{key,revision:revision.current,snapshot});
+      revision.current=res.revision;
+      recorded.current=seq;
+      storage.write(slot,"");
+      if(edits.current===seq){touched(0);notify("임시저장했습니다.");}
+    });
+    queue.current=write.catch(()=>{});
+    return write;
+  }
+  const persist=useEffectEvent(()=>{void checkpoint().catch(e=>issue(explain(e)));});
+  useEffect(()=>{
+    if(!dirty || !ready || task==="saving")return;
+    const timer=window.setTimeout(persist,450);
+    const flush=()=>{if(document.hidden)persist();};
+    document.addEventListener("visibilitychange",flush);
+    window.addEventListener("pagehide",persist);
+    return ()=>{
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange",flush);
+      window.removeEventListener("pagehide",persist);
+    };
+  },[dirty,ready,task]);
+
+  async function restore(){
+    const book=await hostApi<Book>(auth,"studio-load",{key});
+    revision.current=book.revision;
+    const legacy=!book.snapshot && storage.read(slot);
+    const pending=book.snapshot ?? (legacy?JSON.parse(legacy) as Snapshot:undefined);
+    const savedDraft=book.saved?.draft;
+    let base=initial(original);
+    if(original && savedDraft){
+      // An edit in the simple sharing form can rotate the pin or edit a
+      // line. Preserve proof only for unchanged instructions in that case.
+      base=body(savedDraft)===original.prompt?{...savedDraft,title:original.title,description:original.description}:
+        {...base,sources:savedDraft.sources,rules:base.rules.map(r=>savedDraft.rules.find(b=>ruleText(b)===ruleText(r))??r)};
+      setBaseline(base);
+    }
+    const s=pending??book.saved;
+    if(!s)return;
+    const stale=pending && pending.base!==original?.sha256;
+    const chats=new Map<string,Chat>();
+    const parts:SelectedTurn[]=[];
+    for(const t of s.turns){
+      try{
+        if(!chats.has(t.chat))chats.set(t.chat,await getStudioData<Chat>(auth,"/chats/"+encodeURIComponent(t.chat)));
+        parts.push(selectedPart(chats.get(t.chat)!,t));
+      }catch{ /* Keep the reviewed text if a source was withdrawn. */ }
+    }
+    async function readAnswer(ref?:AnswerLink){
+      if(!ref)return;
+      try{
+        const chat=await getStudioData<Chat>(auth,"/chats/"+encodeURIComponent(ref.chat));
+        const turn=chat.turns.find(t=>t.id===ref.id && t.status==="completed");
+        if(turn)return {chat:chat.id,turn};
+      }catch{ /* A removed result must not prevent recovery of the editable text. */ }
+    }
+    let missing=parts.length!==s.turns.length;
+    async function readResult(r?:SavedResult){
+      if(!r)return;
+      const [answer,control]=await Promise.all([readAnswer(r.answer),readAnswer(r.control)]);
+      if((r.answer && !answer) || (r.control && !control))missing=true;
+      if(answer || control)return {...r,answer,control};
+    }
+    const [result,previous]=await Promise.all([readResult(s.result),readResult(s.previous)]);
+    if(pending?.market)setMarket(pending.market);
+    test({...s.trial,result,previous});
+    if(models.some(m=>m.id===s.model))choose(s.model);
+    if(models.some(m=>m.id===s.trialModel))chooseTrial(s.trialModel);
+    select(parts);
+    include(original?[pin(original),...s.skills.filter(v=>v.key!==original.key)]:s.skills);
+    attach(pending?s.materials:s.materials.map(m=>({...m,linked:false})));describe(s.request);edit(pending?s.draft:base);
+    setExpand(!body(s.draft));
+    if(legacy && !stale)changed();
+    notify(missing?"열 수 없는 원본 대화나 시험 결과는 제외했습니다.":pending?"임시저장본을 불러왔습니다.":"저장한 지침의 근거와 제작 기록을 불러왔습니다.");
+    if(stale)issue("임시저장한 뒤 원본이 바뀌었습니다. 저장하기 전에 변경 사항을 비교하세요.");
+  }
+  const load=useEffectEvent(()=>{void restore().then(()=>setReady(true)).catch(e=>issue(explain(e)));});
+  useEffect(()=>{load();},[]);
+  async function save(){
+    await checkpoint();
+    const skill=await saveSkill(auth,fields,linked,original,original?.emails,revision.current);
+    published.current=true;
+    saved(skill);
+  }
+  function reset(){
+    if(!confirm("이 임시저장본을 비울까요? 이전 실행 기록과 저장한 스킬은 유지됩니다."))return;
+    describe("");select([]);include(original?[pin(original)]:[]);attach([]);edit(baseline??initial(original));
+    setMarket(metadata(original));setSelection(undefined);test(blankTrial);setExpand(true);changed();
+  }
+  const cancel=()=>active.current?.abort();
+  return <Modal title={original?"스킬 만들기 · 내 스킬 편집":"스킬 만들기"} variant="skill-studio" close={leave}>
+    <nav className="studio-jumps" aria-label="스킬 만들기 바로가기">
+      <button aria-label="초안 자료로 이동" onClick={()=>{setExpand(true);jump(setup.current);}}>초안 자료</button>
+      <button aria-label="지침 검토로 이동" onClick={()=>jump(review.current)}>지침 검토</button>
+      <button aria-label="시험 실행으로 이동" onClick={()=>jump(trialPanel.current)}>시험 실행</button>
+    </nav>
+    <div className="studio-columns">
+      <div className="studio-edit">
+        <StudioHistory auth={auth}/>
+        <details open={expand} onToggle={e=>setExpand(e.currentTarget.open)} className="studio-setup">
+          <summary ref={setup}>초안 자료{turns.length+skills.length+materials.length>0 && " · "+(turns.length+skills.length+materials.length)+"개 항목"}</summary>
+          <fieldset disabled={locked} className="skill-form">
+            <label>만들 스킬 설명<textarea data-initial-focus rows={3} value={request}
+              placeholder="반복할 업무와 꼭 지킬 원칙을 적거나 아래에서 자료를 선택하세요."
+              onChange={e=>{describe(e.target.value);changed();}}/></label>
+            <SkillSources auth={auth} selected={turns} disabled={locked} change={v=>{changed();select(v);}}/>
+            <div className="studio-materials">
+              <SkillMaterials draft files={allowed} attachments={materials}
+                update={v=>{changed();attach(v);}} run={fn=>void perform("loading",fn)}/>
+            </div>
+            <select aria-label="기존 스킬 추가" value="" onChange={e=>{
+              const item=catalog.find(s=>s.key===e.target.value);
+              if(item){include([...skills,pin(item)]);changed();}
+            }}>
+              <option value="">기존 스킬 추가 · 지침만 참고</option>
+              {catalog.filter(s=>!skills.some(t=>s.key===t.key)).map(s=><option key={s.key} value={s.key}>
+                {s.owned===undefined?"내장 스킬":s.owned?"내 스킬":"공유 스킬"} · {s.title}
+              </option>)}
+            </select>
+            {skills.map(s=><div className="studio-line" key={s.key}>
+              <span>{s.title}</span><button aria-label={s.title+" 제외"} className="icon-btn"
+                onClick={()=>{include(skills.filter(i=>i.key!==s.key));changed();}}><Icon name="cross" size={16}/></button>
+            </div>)}
+            <div className="studio-line">
+              <select aria-label="초안 모델" value={model} onChange={e=>{choose(e.target.value);changed();}}>
+                {models.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+              <button className="primary" disabled={!canGenerate} onClick={generate}>AI 초안 작성</button>
+            </div>
+            <small>선택한 모델에 위 자료와 설명을 보냅니다. 초안과 시험 답변은 제작 기록에만 남습니다.</small>
+          </fieldset>
+        </details>
+        {task==="create" && <div className="studio-line"><span role="status">초안을 작성하고 있습니다…</span>
+          <button className="secondary" onClick={cancel}>중지</button></div>}
+        <h3 ref={review} tabIndex={-1}>지침 검토와 편집</h3>
+        <p>근거를 확인하고 일회성 조건, 실명, 수치와 철회한 요청은 지워 주세요.</p>
+        <fieldset className="skill-form" disabled={locked}>
+          <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
+            change={patch=>{edit({...draft,...patch});changed();}}/>
+          <MarketEditor auth={auth} value={market} model={trialModel} workspace={files.workspace} onChange={value=>{
+            if(value.connection?.id!==market.connection?.id)setSelection(undefined);
+            setMarket(value);changed();
+          }}/>
+          {additions.length>0 && <div className="studio-links">
+            <b>저장 후에도 참고할 자료</b>
+            <small>선택한 파일은 초안 시험과 저장 후 사용에 함께 적용됩니다.</small>
+            {original && <small>기존 자료는 유지합니다. 추가하는 자료는 나만 사용하며 공유 여부는 저장 후 수정에서 정합니다.</small>}
+            {additions.map(d=><label key={d.source}>
+              <input type="checkbox" checked={!!d.linked} disabled={!d.linked && linked.length>=MAX_MATERIALS} aria-label={d.name+" 연결"} onChange={e=>{
+                attach(materials.map(m=>m===d?{...m,linked:e.target.checked}:m));changed();
+              }}/>{d.name} · {roles[d.role]}</label>)}
+            {linked.length>=MAX_MATERIALS && <small>기존 자료를 포함해 최대 {MAX_MATERIALS}개까지 연결할 수 있습니다.</small>}
+            {blocked && <small role="alert">연결할 자료의 모델 전송을 허용하거나 선택을 해제하세요.</small>}
+          </div>}
+        </fieldset>
+      </div>
+      <div className="studio-test" ref={trialPanel} tabIndex={-1}>
+        <SkillTrial model={trialModel} models={models} setModel={v=>{setSelection(undefined);chooseTrial(v);changed();}} turns={turns}
+          account={account} auth={auth} workspace={files.workspace} connection={normalizedMarket(market).connection}
+          selectedSource={selected} selectSource={pick=>setSelection(pick?{scope,pick}:undefined)}
+          fields={fields} linked={linked} original={original} materialsBlocked={blocked} files={allowed} trial={trial} update={v=>{test(v);changed();}}
+          run={run} open={answer=>void perform("loading",async()=>{await checkpoint();openTrial(answer);})} locked={!ready || (!!task && task!=="trial")} cancel={cancel} busy={task==="trial"}/>
+      </div>
+    </div>
+    <footer className="studio-actions">
+      <div className="studio-line">
+        <small>{audiences[original?.audience??"private"]} · 참고 파일 {linked.length}개
+          {market.connection && (market.connection.required?" · 자료원 필수":" · 자료원 선택")}
+          {!original?" · 저장 후 수정에서 공유 대상을 선택하세요.":
+            original.audience!=="private"?" · 저장하면 공유 대상에게 변경 내용이 보입니다.":""}</small>
+        {error?<span role="alert">{error}</span>:notice?<span role="status">{notice}</span>:null}
+      </div>
+      <div className="studio-line">
+        <button className="writing-back" disabled={!!task} onClick={leave}><Icon name="arrow" size={14}/>스킬 목록</button>
+        <div className="studio-buttons">
+          {(request || turns.length>0 || materials.length>0 || fields.prompt || trial.question || market.connection
+            || market.tags?.length || market.outputType) && <button className="secondary" disabled={locked} onClick={reset}>{original?"편집 초기화":"새 초안"}</button>}
+          <button className="secondary" disabled={locked} onClick={()=>void perform("loading",checkpoint)}>임시저장</button>
+          <button className="primary" disabled={locked || blocked || !validFields(fields)} onClick={()=>void perform("saving",save)}>
+            {original?"변경 사항 저장":"내 스킬로 저장"}</button>
+        </div>
+      </div>
+    </footer>
+  </Modal>;
+}

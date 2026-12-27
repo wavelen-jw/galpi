@@ -35,6 +35,8 @@ def test_queue_resume_retry_and_citations(tmp_path,monkeypatch):
     assert calls==[1]
     with store.db() as db:
         assert jobs.info(db,sid)["remaining"]==21
+        db.executemany("INSERT INTO galpi_skill_vectors(kind,item,fingerprint,contract) VALUES('source',?,?,'v1')",
+                       [(sid,""),(sid,"previous")])
         old=list(map(tuple,db.execute("SELECT n,loc,body FROM blocks WHERE source=? ORDER BY n",(sid,))))
     assert jobs.step(store)
     store=Store(tmp_path)
@@ -42,6 +44,7 @@ def test_queue_resume_retry_and_citations(tmp_path,monkeypatch):
         pass
     with store.db() as db:
         assert jobs.info(db,sid)["pages"]==[2]
+        assert [r[0] for r in db.execute("SELECT fingerprint FROM galpi_skill_vectors WHERE item=?", (sid,))]==["previous"]
         assert not jobs.retry(db,"other",sid)
         assert jobs.retry(db,"u",sid)
         assert not jobs.retry(db,"u",sid)
@@ -76,20 +79,19 @@ def test_postgres_worker_and_release_gate(tmp_path,monkeypatch):
     from uuid import uuid4
     from galpi import operations
     from galpi.pg_transfer import postgres, statement
-    from galpi.pg_primary import promote
+    from galpi.pg_primary import initialize
     from tests.galpi.test_storage import populate
     if os.getenv("GALPI_TEST_PG")!="1":
         pytest.skip("disposable PostgreSQL only")
     root=tmp_path/"work"
-    from galpi.backend.objects import externalize
-    externalize(populate(root))
     ns="galpi_scan"+uuid4().hex
     monkeypatch.setenv("GALPI_WORK_DATA",str(root))
     monkeypatch.delenv("GALPI_INKLING_ACCOUNTS",raising=False)
     original_read=jobs.ScanBudget.read
     monkeypatch.setattr(jobs.ScanBudget,"read",lambda self,data,warnings,page:f"인식 {page}")
     with postgres() as pg:
-        promote(root,pg,ns)
+        initialize(root,pg,ns)
+        populate(root)
         try:
             store=Store(root)
             sid=ingest(store,"user","mixed.pdf",mixed(2),initial_approval=1,defer_vectors=True,reuse_workspace="")

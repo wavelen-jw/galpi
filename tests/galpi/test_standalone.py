@@ -1,7 +1,8 @@
 import secrets
-import sqlite3
 import pytest
 from galpi.standalone import initialize
+from galpi.backend.store import Store
+from scripts.galpi_eval_store import provision
 from galpi.backend.preview import ConversationArchive, archive_key
 
 
@@ -10,8 +11,7 @@ def test_init_once(tmp_path, monkeypatch):
     monkeypatch.setenv("GALPI_HOME", str(root))
     codes = initialize()
     archive = ConversationArchive(root / "empty.json", root / "access.json")
-    def db():
-        return sqlite3.connect(root / "limits.sqlite")
+    db = Store(tmp_path / "limits").db
     assert archive.unlock(codes["archive"], db, "test") and archive.read() == []
     archive.invite(codes["invite"], db, "test")
     assert all(code not in (root / "access.json").read_text() for code in codes.values())
@@ -22,7 +22,8 @@ def test_init_once(tmp_path, monkeypatch):
 def test_built_site(tmp_path, monkeypatch):
     import re
     from pathlib import Path
-    monkeypatch.setenv("GALPI_WORK_DB","sqlite")
+    monkeypatch.delenv("GALPI_SOLAR_STORE", raising=False)
+    monkeypatch.delenv("GALPI_SOLAR_SERVICE", raising=False)
     from fastapi.testclient import TestClient
     from galpi.standalone import create_site
     if not Path("dist/onedit.json").is_file():
@@ -38,7 +39,15 @@ def test_built_site(tmp_path, monkeypatch):
                 "CHATNEXT_PREVIEW_ARCHIVE", "CHATNEXT_ARCHIVE_ACCESS_FILE", "GALPI_PREVIEW_DIR"):
         monkeypatch.setenv(key, "")
     code = initialize()["invite"]
-    with TestClient(create_site(), base_url=host, headers={"Origin": host}) as client:
+    provision(tmp_path / "state/work")
+    provision(tmp_path / "state/preview", private=True)
+    site = create_site()
+    assert site.models.allowed["solar"].budget is None
+    assert not (tmp_path / "state/solar-usage").exists()
+    with site.db() as db:
+        tables = db.execute("SELECT to_regclass('galpi_solar_ceiling'), to_regclass('galpi_solar_spend')")
+        assert tables.fetchone() == (None, None)
+    with TestClient(site, base_url=host, headers={"Origin": host}) as client:
         page = client.get("/")
         assert page.status_code == 200
         asset = re.search(r'src="(/work/assets/[^"]+\.js)"', page.text)
@@ -52,9 +61,15 @@ def test_built_site(tmp_path, monkeypatch):
         assert client.get("/work/solar/api/chats").json() == []
 
 
-def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("relative_import", "factory"), [
+    ("from . import solar", "solar.provider"),
+    ("from .solar import provider", "provider"),
+])
+def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypatch, relative_import, factory):
     from pathlib import Path
-    monkeypatch.setenv("GALPI_WORK_DB","sqlite")
+    # Even an obsolete ledger setting must not affect a hosted launch.
+    monkeypatch.setenv("GALPI_SOLAR_STORE", str(tmp_path / "unavailable"))
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "offline")
     from fastapi.testclient import TestClient
     from galpi.website import create_site
 
@@ -67,15 +82,17 @@ def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypat
     (legacy / "__init__.py").touch()
     (legacy / "api.py").write_text("from galpi.backend.api import create_app, Luna\n")
     (legacy / "web_models.py").write_text(
-        "from pathlib import Path\nfrom . import solar\n"
+        f"from pathlib import Path\n{relative_import}\n"
         "def mini():\n"
-        "    return solar.provider(Path(__file__).parent / 'budget', api_key='fictional', limit_usd=15)\n")
+        f"    return {factory}(Path(__file__).parent / 'budget', api_key='fictional', limit_usd=15)\n")
     # Even if this file exists in the old package, the hosted loader must use
     # the current implementation and never import the retired dependency.
     (legacy / "solar.py").write_text("raise AssertionError('Loaded the old provider')\n")
     host = "https://chat.example.org"
     monkeypatch.setenv("GALPI_HOME", str(tmp_path / "state"))
     initialize()
+    provision(tmp_path / "work")
+    provision(tmp_path / "guest", private=True)
     for name, value in dict(CHATNEXT_DATA=str(tmp_path / "guest"), GALPI_WORK_DATA=str(tmp_path / "work"),
                             GALPI_PREVIEW_DIR=str(preview), GALPI_ONEDIT_HOST_ORIGIN=host,
                             GALPI_ONEDIT_EDITOR_ORIGIN="https://editor.example.org",
@@ -85,9 +102,11 @@ def test_pinned_preview_credential_loader_uses_current_solar(tmp_path, monkeypat
                             CHATNEXT_EMBEDDING="lexical", GALPI_ACCOUNT_DELIVERY="screen",
                             OPENAI_API_KEY=secrets.token_hex()).items():
         monkeypatch.setenv(name, value)
-    with TestClient(create_site(), base_url=host) as client:
+    site = create_site()
+    assert site.models.allowed["solar"].budget is None
+    with TestClient(site, base_url=host) as client:
         assert set(client.get("/work/session").json()["models"]) == {"solar", "luna"}
-    assert (legacy / "budget/astra-solar.sqlite").is_file()
+    assert not (legacy / "budget").exists()
 
 
 def test_existing_shared_code_keeps_one_limit_until_rotation(tmp_path):
@@ -102,8 +121,7 @@ def test_existing_shared_code_keeps_one_limit_until_rotation(tmp_path):
     old = "fixture code"
     access_file.write_text(json.dumps(dict(salt=salt.hex(), verifier=archive_key(old, salt).hex(),
                                           signing_key=secrets.token_hex(32))))
-    def db():
-        return sqlite3.connect(tmp_path / "limits.sqlite")
+    db = Store(tmp_path / "limits").db
     archive = ConversationArchive(archive_file, access_file)
     grant = archive.unlock(old, db, "test")
     archive.invite(old, db, "test")
@@ -124,3 +142,56 @@ def test_existing_shared_code_keeps_one_limit_until_rotation(tmp_path):
     assert rejected.value.status_code == 401
     archive.check(archive.unlock(codes["archive"], db, "test"))
     assert archive.read() == [{"id": "fixture"}]
+
+
+def test_guest_and_work_cannot_point_to_same_schema(tmp_path, monkeypatch):
+    from pathlib import Path
+    from galpi.website import create_site
+
+    work = provision(tmp_path / "work")
+    alias = tmp_path / "other"
+    alias.mkdir()
+    (alias / ".galpi-primary").write_bytes((work / ".galpi-primary").read_bytes())
+    for key, value in {
+        "GALPI_WORK_DATA": str(work),
+        "GALPI_PREVIEW_DIR": str(Path.cwd()),
+        "CHATNEXT_PREVIEW_EXAMPLES": str(tmp_path / "examples.json"),
+        "GALPI_ONEDIT_HOST_ORIGIN": "https://chat.example.org",
+        "GALPI_ONEDIT_EDITOR_ORIGIN": "https://editor.example.org",
+    }.items():
+        monkeypatch.setenv(key, value)
+    for path in (work, alias):
+        monkeypatch.setenv("CHATNEXT_DATA", str(path))
+        with pytest.raises(ValueError, match="separate_guest_postgres_store_required"):
+            create_site(bindings=[])
+    with Store(work).db() as db:
+        assert not db.execute("SELECT 1 FROM settings WHERE name='destination'").fetchone()
+
+
+def test_evaluation_cannot_spend_from_a_disposable_database(tmp_path, monkeypatch):
+    from scripts.galpi_eval_store import evaluation_provider, isolated_host
+
+    monkeypatch.delenv("GALPI_EVAL_SOLAR_SERVICE", raising=False)
+    monkeypatch.delenv("GALPI_EVAL_SOLAR_STORE", raising=False)
+    with pytest.raises(RuntimeError, match="persistent_evaluation"):
+        evaluation_provider(tmp_path)
+    monkeypatch.setenv("GALPI_EVAL_SOLAR_SERVICE", "fixture")
+    monkeypatch.setenv("GALPI_EVAL_SOLAR_STORE", str(isolated_host() / "budget"))
+    with pytest.raises(RuntimeError, match="persistent_evaluation"):
+        evaluation_provider(tmp_path)
+
+
+def test_evaluation_configuration_is_scoped_to_one_provider(tmp_path, monkeypatch):
+    import os
+    from galpi.core import solar
+    from scripts.galpi_eval_store import evaluation_provider
+
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "development")
+    monkeypatch.setenv("GALPI_SOLAR_STORE", str(tmp_path / "development"))
+    monkeypatch.setenv("GALPI_EVAL_SOLAR_SERVICE", "evaluation")
+    monkeypatch.setenv("GALPI_EVAL_SOLAR_STORE", str(tmp_path / "evaluation"))
+    monkeypatch.setattr(solar, "provider", lambda root, **options: options)
+    options = evaluation_provider(tmp_path / "meter", api_key="fixture", limit_usd=5)
+    assert options == dict(store=str(tmp_path / "evaluation"), service="evaluation", api_key="fixture", limit_usd=5)
+    assert os.environ["GALPI_SOLAR_SERVICE"] == "development"
+    assert os.environ["GALPI_SOLAR_STORE"] == str(tmp_path / "development")

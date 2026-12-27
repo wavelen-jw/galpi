@@ -162,6 +162,9 @@ def test_backfill_idempotent_and_restarts_unfinished_turns(tmp_path,monkeypatch)
             sha = db.execute("select hash from sources where id=?",(sid,)).fetchone()[0]
         assert not vectors(st)
     monkeypatch.delenv("CHATNEXT_EMBEDDING")
+    # This test uses a NumPy encoder. Keep the writer's CPU affinity and
+    # five-second drain check independent of optional PyTorch cold startup.
+    monkeypatch.setattr("galpi.core.index_resources.find_spec", lambda name: None)
     monkeypatch.setattr(materials,"embed",mock)
     monkeypatch.setattr(materials,"encoder",lambda:True)
     monkeypatch.setattr(reindex,"encoder",lambda:True)
@@ -179,7 +182,7 @@ def test_backfill_idempotent_and_restarts_unfinished_turns(tmp_path,monkeypatch)
                 assert db.execute("select length(vec) from blocks where source=?",(sid,)).fetchone()[0] == 2048*8
                 if round == 0:
                     assert len(calls) >= 4
-                    db.execute("delete from record_vectors where record glob ?",(t+"@answer:*",))
+                    db.execute("delete from record_vectors where starts_with(record,?)",(t+"@answer:",))
                 elif round == 1:
                     assert calls == ["answer 기본 응답"]
                 else:

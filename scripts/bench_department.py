@@ -112,13 +112,15 @@ if __name__ == "__main__":
     ap.add_argument("--repeats", type=int, default=4)
     ap.add_argument("--fifo", action="store_true")
     a = ap.parse_args()
+    from scripts.galpi_eval_store import isolated_host, provision
+    isolated_host()
     b.ACCOUNTS = 1000
     b.CHATS = 100000
     b.DOCUMENTS = 0
     if a.seed:
         if a.root.exists():
             ap.error("new test path required")
-        s = Store(a.root)
+        s = Store(provision(a.root))
         b.seed(s)
         with s.db() as db:
             db.execute(
@@ -139,7 +141,7 @@ if __name__ == "__main__":
                 if i % 5000 == 4999:
                     db.commit()
     else:
-        if not (a.root / "chat.sqlite").exists():
+        if not (a.root / ".galpi-primary").exists():
             ap.error("synthetic corpus missing")
         s = Store(a.root)
     with s.db() as db:

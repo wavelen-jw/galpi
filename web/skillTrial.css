@@ -1,0 +1,48 @@
+.skill-trial,.skill-trial .skill-form {
+  display:grid; grid-template-columns:minmax(0,1fr); min-width:0; align-content:start; gap:10px;
+}
+.skill-trial .trial-row {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:space-between;
+}
+.skill-trial .trial-row select { width:auto; max-width:100%; }
+.skill-trial .trial-row label { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:500; }
+.skill-trial .trial-reset { color:var(--strong); font-size:13px; padding:4px 0; }
+.skill-trial .skill-form textarea { height:clamp(96px,13dvh,150px); }
+.skill-trial .trial-files,.skill-trial .trial-file {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center;
+}
+.skill-trial .trial-file { padding:4px 6px 4px 11px; border-radius:9px; background:var(--well); overflow-wrap:anywhere; font-size:13px; }
+.trial-file .secondary { grid-column:1/-1; justify-self:start; }
+.skill-trial .secondary { min-height:34px; font-size:13px; padding:6px 10px; }
+.skill-trial small { line-height:1.6; word-break:keep-all; }
+.skill-trial .trial-stale { color:var(--strong); background:var(--tint); padding:4px 8px; border-radius:7px; }
+.skill-trial details { color:var(--sub); font-size:13px; }
+.skill-trial details p { white-space:pre-wrap; margin-top:8px; overflow-wrap:anywhere; }
+.trial-results { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr)); gap:12px; align-items:start; }
+.trial-answer { margin:0; min-width:0; border-radius:12px; border:1px solid var(--line); background:var(--canvas); padding:12px; }
+.trial-answer .trial-row { margin-bottom:12px; }
+.trial-answer .markdown { font-size:14px; line-height:1.75; }
+.trial-answer details { margin-top:12px; border-top:1px solid var(--line); padding-top:8px; }
+@media(max-width:640px) {
+  .skill-trial .skill-form :is(textarea,select) { font-size:16px; }
+  .skill-trial .primary { width:100%; }
+}
+
+.trial-links { display:grid; gap:3px; background:var(--well); padding:10px; border-radius:10px; font-size:13px; overflow-wrap:anywhere; }
+.trial-materials summary { color:var(--strong); font-weight:600; }
+.trial-citation { padding:8px 10px; background:var(--tint); border-radius:8px; font-size:13px; overflow-wrap:anywhere; }
+.trial-citation p { max-height:270px; overflow:auto; padding-right:6px; white-space:pre-wrap; line-height:1.65; }
+.trial-citation a { display:inline-block; color:var(--strong); margin:8px 0 3px; }
+
+/* Keep whole document tables legible in the split editor. Widening the
+   results restores side-by-side comparison when both tables fit. */
+.trial-results:has(table) { grid-template-columns:repeat(auto-fit,minmax(min(490px,100%),1fr)); }
+.trial-answer .markdown :is(th,td) { padding:8px 9px; min-width:4.6em; }
+@media(min-width:781px) {
+  .studio-columns:has(.skill-trial.wide) { grid-template-columns:minmax(0,1fr); }
+  .studio-columns:has(.skill-trial.wide) .studio-edit { display:none; }
+  .studio-columns:has(.skill-trial.wide) .studio-test { border-left:0; }
+}
+@media(max-width:780px) {
+  .skill-trial .trial-wide { display:none; }
+}

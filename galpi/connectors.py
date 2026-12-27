@@ -1,0 +1,930 @@
+"""Operator-managed read-only sources. A selection grants no general tool access."""
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import json
+import httpx
+import os
+import re
+import secrets
+import socket
+import threading
+from pathlib import Path
+
+from starlette.exceptions import HTTPException
+
+from . import shared, web_access
+from .backend.postgres import StorageUnavailable
+from .backend.request_models import MAX_CONNECTOR_PICKS
+from .backend.store import digest, dump, now
+from . import connector_aggregate as aggregate
+from .connector_projection import project
+from . import connector_operations as operations
+from .connector_adapter import fetch, request_bytes
+from .connector_config import Configuration
+from .model_usage import Settings
+from .skills import Scope
+from .workspace import label, require_workspace
+
+BANK = "https://api.worldbank.org/v2/country/KOR/indicator/SP.POP.TOTL?format=json"
+LEARN = "https://learn.microsoft.com/api/mcp"
+PRESETS = {
+    "worldbank": dict(name="세계은행 · 인구 통계", endpoint=BANK,
+                      description="대한민국 연도별 총인구를 검색하거나 전체 집계에서 여러 국가와 연도를 비교합니다."),
+    "learn": dict(name="Microsoft Learn", endpoint=LEARN, search_tool="microsoft_docs_search",
+                  read_tool="microsoft_docs_fetch", search_param="query", read_param="url",
+                  description="Microsoft 기술 문서를 검색하고 원문을 조회합니다."),
+    "openapi": dict(name="", endpoint=""),
+    "get": dict(name="", endpoint=""),
+    "json": dict(name="", endpoint=""),
+    "mcp": dict(name="", endpoint="", search_param="query", read_param="key"),
+}
+IDENT = re.compile("[a-f0-9]{32}")
+FIELD = re.compile(r"[A-Za-z0-9_.-]{1,80}")
+MAX_QUERY = 500
+MAX_AGE = 1800
+CHECK_INTERVAL = 30
+UNAVAILABLE = "이 자료원을 이용할 수 없습니다. 이용 대상과 연결 상태를 확인해 주세요."
+STALE = "설정이 변경되었습니다. 목록을 새로 열어 주세요."
+EXPIRED = "선택한 자료가 만료되었거나 이용 범위가 바뀌었습니다. 다시 검색해 주세요."
+MESSAGES = {
+    "public_offline": "외부 자료원에 연결할 수 없습니다. 복구되면 다시 이용할 수 있습니다.",
+    "not_public": "공개 HTTPS 주소로 연결할 수 없습니다.",
+    "remote_timeout": "자료원의 응답 시간이 초과되었습니다.",
+    "remote_tool": "MCP 도구 호출에 실패했습니다. 도구 이름과 입력 변수를 확인하세요.",
+    "remote_format": "자료원의 응답 형식을 확인하세요.",
+    "remote_too_large": "자료원 응답이 너무 큽니다. 검색 범위를 좁히세요.",
+    "read_unavailable": "이 결과는 원문 조회를 지원하지 않습니다.",
+    "secret_missing": "서버에 인증정보가 없습니다. 관리자 화면에서 다시 등록하세요.",
+    "mapping": "응답 필드와 실제 자료가 다릅니다. 시험 원본을 보고 경로를 수정하세요.",
+    "invalid_path_input": "경로 입력은 한 구간의 문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.",
+    "statistics_duplicate": "같은 대상·시점·지표의 중복 행이 있어 집계하지 않았습니다. 조건과 페이지 설정을 확인하세요.",
+    "statistics_incomplete": "전체 건수·페이지·판본 또는 요청 범위가 일치하지 않아 집계하지 않았습니다.",
+    "statistics_format": "대상·시점·숫자 형식과 단위 등 통계 항목을 확인하세요.",
+    "statistics_size": "집계 범위나 요약표가 너무 큽니다. 조건을 좁히거나 집계 기준을 바꿔 주세요.",
+    "busy": "현재 조회 요청이 많습니다. 잠시 뒤 다시 시도하세요.",
+}
+_LIMIT = threading.BoundedSemaphore(8)
+
+
+class Problem(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def _text(value, limit, *, required=True):
+    if not isinstance(value, str) or len(value) > limit or (value and not value.isprintable()):
+        raise Problem("입력 형식과 길이를 확인하세요.")
+    value = value.strip()
+    if required and not value:
+        raise Problem("필수 입력 항목을 확인하세요.")
+    return value
+
+
+def _selection(values, allowed):
+    if (not isinstance(values, list) or len(values) > len(allowed)
+            or any(not isinstance(x, str) or x not in allowed for x in values)):
+        raise Problem("이용 대상과 허용 모델을 다시 선택해 주세요.")
+    return sorted(set(values))
+
+
+def _authentication(c, raw):
+    c["auth"] = raw.get("auth", "none")
+    if c["auth"] not in ("none", "bearer", "header"):
+        raise Problem("인증 방식을 확인하세요.")
+    if c["auth"] == "header":
+        if (not re.fullmatch(r"(?:x-[a-z0-9-]+|api-key|apikey|ocp-apim-subscription-key)", c["header"], re.I)
+                or c["header"].lower().startswith(("x-forwarded", "x-real-", "x-http-", "x-original-", "x-rewrite-"))):
+            raise Problem("API 키 전용 헤더를 사용하세요. 예시 X-API-Key")
+    else:
+        c["header"] = ""
+
+
+def _validate(raw, options, network):
+    c: dict = {key:_text(raw.get(key, ""), limit, required=key in ("name", "endpoint", "kind"))
+         for key, limit in dict(name=60, description=180, endpoint=2048, kind=20, search_tool=80,
+                                read_tool=80, search_param=80, read_param=80, header=80).items()}
+    if c["kind"] not in PRESETS:
+        raise Problem("지원하는 연결 유형을 선택하세요.")
+    try:
+        url = network.endpoint(c["endpoint"])
+        c["_route"] = network.fingerprint(c["endpoint"])
+    except ValueError:
+        raise Problem("서버에서 허용한 HTTPS 주소를 입력하세요. 주소에 인증정보를 포함할 수 없습니다.") from None
+    if c["kind"] == "worldbank" and (url.host != "api.worldbank.org" or
+            not re.fullmatch(r"/v2/country/[A-Za-z0-9_-]+/indicator/[A-Za-z0-9_.-]+", url.path)
+            or url.params.get("format") != "json"):
+        raise Problem("세계은행의 국가별 지표 URL과 format=json을 확인하세요.")
+    if c["kind"] == "learn" and c["endpoint"] != LEARN:
+        raise Problem("Microsoft Learn 공식 MCP 주소를 사용하세요. 다른 서버는 일반 MCP로 등록하세요.")
+    if c["kind"] == "mcp" and not c["search_tool"] and "operations" not in raw:
+        raise Problem("읽기 전용 검색 도구 이름을 입력하세요.")
+    for name in ("search_tool", "read_tool", "search_param", "read_param"):
+        if c[name] and not FIELD.fullmatch(c[name]):
+            raise Problem("도구와 변수에는 영문·숫자·밑줄·점·하이픈을 사용할 수 있습니다.")
+    _authentication(c,raw)
+    if c["kind"] == "openapi" or "operations" in raw:
+        try:
+            operations.validate(c,raw,network)
+        except operations.InvalidInput as exc:
+            raise Problem(str(exc)) from None
+        except (ValueError, TypeError, KeyError, OverflowError, httpx.InvalidURL):
+            raise Problem("작업 주소와 입력 이름·자료형·기본값, 응답 경로를 확인하세요.") from None
+    c["models"] = _selection(raw.get("models"), options["models"])
+    if not c["models"]:
+        raise Problem("허용 모델을 선택하세요.")
+    c["audience"] = raw.get("audience")
+    if c["audience"] not in ("all", "selected"):
+        raise Problem("이용 대상을 선택하세요.")
+    c["users"] = _selection(raw.get("users", []), options["accounts"])
+    c["orgs"] = _selection(raw.get("orgs", []), options["orgs"])
+    if c["audience"] == "selected" and not (c["users"] or c["orgs"]):
+        raise Problem("기관 또는 사용자를 선택하세요.")
+    return c
+
+
+def _one(db, key):
+    if not isinstance(key, str) or not IDENT.fullmatch(key):
+        return None
+    row = db.execute("SELECT config FROM galpi_connectors WHERE id=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _read_endpoint(item):
+    return item.get("operations", {}).get("read", {}).get("endpoint", "")
+
+
+def _current(db, data):
+    item = _one(db, data.get("id"))
+    revision = data.get("revision")
+    if not item or type(revision) is not int or revision != item["revision"]:
+        raise Problem(STALE, 409)
+    return item
+
+
+def _save(db, item):
+    db.execute("""INSERT INTO galpi_connectors(id,config) VALUES(?,?)
+                  ON CONFLICT(id) DO UPDATE SET config=excluded.config""", (item["id"], dump(item)))
+
+
+def _all(db):
+    return [json.loads(r[0]) for r in db.execute("SELECT config FROM galpi_connectors ORDER BY id")]
+
+
+def _query(data, item):
+    default = {"worldbank":"2025", "learn":"Azure Functions"}.get(item["kind"], "")
+    return _text(data.get("query", default), MAX_QUERY, required=item["kind"] not in ("worldbank", "get"))
+
+
+def _arguments(item, action, raw, locator=None):
+    try:
+        return operations.values(item["operations"][action], raw, locator=locator)
+    except operations.InvalidInput as exc:
+        raise Problem(str(exc)) from None
+
+
+def _probe_input(item, data):
+    if "operations" not in item:
+        return _query(data,item)
+    read = data.get("read_values", {})
+    if not isinstance(read, dict):
+        raise Problem("원문 조회 조건을 확인하세요.")
+    return dict(search=_arguments(item,"search",data.get("values", {})), read=read)
+
+
+def _reference(result):
+    return {key:result[key] for key in ("title","body","version","updated","url") if key in result}
+
+
+def _snapshot(record):
+    # A private copy for citation resolution only. Keep _reference an explicit
+    # allowlist for the model, even when selecting multiple aggregate snapshots.
+    result = _reference(record)
+    if "statistics" in record:
+        result["statistics"] = record["statistics"]
+    return result
+
+
+def _selection_id(key, revision, record):
+    # A query may mint many temporary tokens for the same visible edition.
+    # Never use this public comparison key to authorize a read or a send.
+    return digest(dump([key, revision, _reference(record)]).encode())
+
+
+class Credentials:
+    """Opaque handles in PG. Private files share the membership object root."""
+    def __init__(self, root: Path):
+        self.root = root / "connector-secrets"
+
+    def _path(self, key):
+        if not isinstance(key, str) or not IDENT.fullmatch(key):
+            raise ValueError("secret_missing")
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        if self.root.is_symlink() or self.root.stat().st_mode & 0o077:
+            raise ValueError("secret_missing")
+        return self.root / key
+
+    def create(self, value):
+        if not isinstance(value, str) or not re.fullmatch(r"[!-~]{1,4096}", value):
+            raise Problem("인증값은 공백 없는 영문·숫자·기호로 입력하세요.")
+        key = secrets.token_hex(16)
+        try:
+            fd = os.open(self._path(key), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                with os.fdopen(fd, "w") as stream:
+                    stream.write(value)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except OSError:
+                self.remove(key)
+                raise
+        except (ValueError, OSError):
+            raise Problem("서버의 인증정보 저장 위치와 권한을 확인하세요.", 503) from None
+        return key
+
+    def headers(self, item):
+        if item["auth"] == "none":
+            return {}
+        try:
+            path = self._path(item["_secret"])
+            if path.is_symlink() or path.stat().st_mode & 0o077:
+                raise ValueError("secret_missing")
+            secret = path.read_text()
+            if not re.fullmatch(r"[!-~]{1,4096}", secret):
+                raise ValueError("secret_missing")
+        except (KeyError, OSError, ValueError):
+            raise ValueError("secret_missing") from None
+        if item["auth"] == "bearer":
+            return {"Authorization":"Bearer " + secret}
+        return {item["header"]:secret}
+
+    def remove(self, key):
+        if key:
+            self._path(key).unlink(missing_ok=True)
+
+
+class Sources(tuple):
+    """Keep managed sources out of the LLM tool catalog and automatic search."""
+    registry: "Registry"
+
+
+class Registry:
+    def __init__(self, site):
+        self.site = site
+        self.store = site.work.state.store
+        self.vault = Credentials(self.store.objects)
+        self.organizations = (site.usage.settings if site.usage else Settings(site.institution)).orgs
+        self.configuration = Configuration()
+        self.network = self.configuration.network
+        self.transport = self.network.transport
+        with self.store.db() as db:
+            db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations")
+            if self.configuration.entries:
+                self.configuration.prepare(self.options(db))
+        from .live import LiveSource
+        sources = Sources(self.store.live_sources)
+        self._live = [address for s in sources if isinstance(s, LiveSource)
+                      and (address := s.bind_network(self.network))]
+        self._provision()
+        sources.registry = self
+        self.store.live_sources = sources
+
+    def _active_addresses(self):
+        with self.store.db() as db:
+            return self._live + [item["endpoint"] for item in _all(db)
+                                 if item["enabled"] and self.configuration.permitted(item)]
+
+    async def _watch(self):
+        while True:
+            try:
+                addresses = await asyncio.to_thread(self._active_addresses)
+                await self.network.check(addresses)
+            except StorageUnavailable:
+                # Retain the last state and retry after the database recovers.
+                pass
+            await asyncio.sleep(CHECK_INTERVAL)
+
+    @asynccontextmanager
+    async def monitor(self):
+        if not self.network.allow_public:
+            yield
+            return
+        task = asyncio.create_task(self._watch())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    def _provision(self):
+        if not self.configuration.has_file:
+            # No routes are trusted. Preserve registrations for a later restart.
+            return
+        # Register as paused, invalidate earlier grants and commit before a probe.
+        # Keep a revision counter even when a declaration disappears, so restoring
+        # its stable ID cannot accidentally revive an old citation.
+        declared = self.configuration.declarations
+        probes = []
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = {row["id"]: row for row in _all(db)}
+            for key, item in existing.items():
+                if key in self.configuration.skipped:
+                    continue
+                if key in declared:
+                    if "_managed" not in item:
+                        raise ValueError("invalid_GALPI_CONNECTORS_FILE:conflict")
+                    continue
+                if item.get("_retired") or self.configuration.permitted(item):
+                    continue
+                if "_managed" in item:
+                    item = dict(id=key, revision=item["revision"], _managed="", _retired=True)
+                elif not (item["enabled"] or item["tested"]):
+                    continue
+                item.update(enabled=False, tested=False, revision=item["revision"]+1)
+                _save(db, item)
+                db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+            for key, binding in declared.items():
+                old = existing.get(key, {})
+                if old.get("_managed") == binding.item["_managed"]:
+                    continue  # Preserve operator pauses, errors and active editions.
+                item = dict(binding.item, revision=old.get("revision", 0)+1,
+                            enabled=False, tested=False, error="", checked_at=0)
+                _save(db, item)
+                db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+                if binding.query is not None:
+                    probes.append((item, binding.query))
+        if probes:
+            # The server factory can itself run inside an event loop. MCP uses
+            # an isolated loop just as in the administrator test route.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                for item, query in probes:
+                    _, error = executor.submit(self._probe, item, query).result()
+                    with self.store.db() as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        current = _one(db, item["id"])
+                        if current != item:
+                            continue
+                        item.update(enabled=not error, tested=not error, error=error, checked_at=now(),
+                                    revision=item["revision"]+1)
+                        _save(db, item)
+
+    def _require_route(self, item):
+        if not self.configuration.permitted(item):
+            raise Problem("서버에서 허용한 자료원 주소와 설정을 확인하세요.", 403)
+
+    def options(self, db):
+        accounts = {uid:(display or "사용자")+" · "+uid[:8] for uid, display in db.execute(
+            "SELECT workspace,display_name FROM galpi_accounts WHERE first_login IS NOT NULL ORDER BY display_name,workspace")}
+        models = {m.id:m.name for m in self.site.models.profiles if m.id in shared.ACCOUNT_MODELS}
+        orgs = sorted({self.organizations[u] for u in accounts if u in self.organizations})
+        return dict(models=models, accounts=accounts, orgs=orgs)
+
+    def dashboard(self, db, result=None) -> dict:
+        opts = self.options(db)
+        presets = {kind:dict(config, kind=kind, models=list(opts["models"]), audience="all", auth="none")
+                   for kind, config in PRESETS.items() if self.network.allow_public or kind not in ("worldbank", "learn")}
+        items = []
+        for row in _all(db):
+            if row.get("_retired"):
+                continue
+            item = {k:v for k,v in row.items() if not k.startswith("_")}
+            item.update(managed="_managed" in row, internal=self.network.internal(row["endpoint"]),
+                        supports_statistics=bool(aggregate.available(row, self.network)),
+                        blocked=not self.configuration.permitted(row))
+            if row["enabled"] and not item["blocked"] and self.network.offline(row["endpoint"]):
+                item["offline"] = True
+            items.append(item)
+        return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
+                    allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
+
+    def _discover(self, data):
+        """Credentials are scoped to the address explicitly entered for discovery."""
+        from . import connector_discovery as discovery
+        from .backend.mcp import list_tools
+
+        kind = data.get("kind")
+        local = kind == "openapi" and "document" in data
+        address = _text(data.get("endpoint",""),2048,required=not local)
+        if kind not in ("openapi","mcp"):
+            raise Problem("OpenAPI 또는 MCP를 선택하세요.")
+        headers = {}
+        secret = ""
+        if not local:
+            try:
+                self.network.endpoint(address)
+            except ValueError:
+                raise Problem("서버에서 허용한 HTTPS 주소를 입력하세요.") from None
+            auth = {"header": _text(data.get("header",""),80,required=False)}
+            _authentication(auth,data)
+            if auth["auth"] != "none":
+                secret = data.get("secret","")
+                if not isinstance(secret,str) or not re.fullmatch(r"[!-~]{1,4096}",secret):
+                    raise Problem("명세 또는 도구를 불러올 인증값을 입력하세요.")
+                headers = ({"Authorization":"Bearer "+secret} if auth["auth"]=="bearer"
+                           else {auth["header"]:secret})
+        if not _LIMIT.acquire(blocking=False):
+            raise Problem(MESSAGES["busy"],503)
+        try:
+            if kind == "mcp":
+                tools = asyncio.run(list_tools(address,transport=self.transport(address),auth_headers=headers))
+                entries = discovery.mcp(tools,address)
+            else:
+                document = data.get("document") if local else request_bytes(
+                    address,headers,self.transport(address),limit=discovery.MAX_DOCUMENT,
+                    accept="application/json, application/yaml, text/yaml, */*").decode("utf-8-sig")
+                entries = discovery.openapi(document,address,self.network)
+            payload = dump(entries)
+            if (secret and dump(secret)[1:-1] in payload) or len(payload.encode()) > 4_000_000:
+                raise ValueError
+            return entries
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError, OverflowError,
+                httpx.HTTPError, httpx.InvalidURL):
+            raise Problem("불러오지 못했습니다. 인증, 허용 주소와 OpenAPI 3 명세 또는 MCP 도구 목록을 확인하세요.") from None
+        finally:
+            _LIMIT.release()
+
+    def _probe(self, item, probe, preview=None, *, operator=None):
+        if "operations" not in item:
+            return self._remote(item,"search",probe)
+        records, error = self._remote(item,"search",probe["search"],preview=preview)
+        if error or not records:
+            return records, error or "시험할 자료가 없습니다. 조회 조건 또는 목록 경로를 확인하세요."
+        if "read" in item["operations"]:
+            supplied = dict(probe["read"])
+            for arg in operations.public_inputs(item["operations"]["read"]):
+                if arg["name"] in probe["search"]:
+                    supplied.setdefault(arg["name"],probe["search"][arg["name"]])
+            try:
+                args = _arguments(item,"read",supplied,records[0]["locator"])
+            except Problem as exc:
+                return records, str(exc)
+            # The original is a separate outbound request. A pause, edit or
+            # permission change during search must stop it before dispatch.
+            with self.store.db() as db:
+                if operator is not None:
+                    self._admin(db, *operator)
+                    _current(db, item)
+                elif _one(db, item["id"]) != item:
+                    return [], STALE
+            details, error = self._remote(item,"read",args,preview=preview,selected=records[0])
+            if not error and preview is not None:
+                preview["read_record"] = _reference(details[0])
+        return records, error
+
+    def _remote(self, item, action, value, scope=None, *, preview=None, check=None, selected=None):
+        if not _LIMIT.acquire(blocking=False):
+            return [], MESSAGES["busy"]
+        try:
+            self._require_route(item)
+            headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
+                       else self.vault.headers(item))
+            if action == "aggregate":
+                return aggregate.collect(value, self.transport, headers, check), ""
+            if "operations" in item:
+                endpoint = item["operations"][action]["endpoint"]
+                return operations.execute(item,action,value,headers,self.transport(endpoint),preview,selected=selected), ""
+            transport = self.transport(item["endpoint"])
+            return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
+        except Problem:
+            raise
+        except Exception as exc:
+            # Return only a bounded, recognized category. A remote exception
+            # can contain a URL, credentials, a query or the entire response.
+            code = str(exc) if isinstance(exc, ValueError) else ""
+            if (item.get("enabled") and isinstance(exc, (socket.gaierror, httpx.ConnectError, httpx.ConnectTimeout))
+                    and not self.network.internal(item["endpoint"])):
+                self.network.disconnected(item["endpoint"])
+                code = "public_offline"
+            elif isinstance(exc, httpx.HTTPStatusError):
+                code = "remote_http_" + str(exc.response.status_code)
+            elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+                code = "remote_timeout"
+            if re.fullmatch("remote_http_[0-9]{3}", code):
+                return [], "자료원 응답 오류 (HTTP " + code[-3:] + ")"
+            return [], MESSAGES.get(code, "자료원에 연결할 수 없습니다. 주소와 인증 설정을 확인하세요.")
+        finally:
+            _LIMIT.release()
+
+    def admin(self, name, uid, data):
+        action = data.get("action")
+        if isinstance(action, str) and action.startswith("web."):
+            from . import plugin_admin
+            return plugin_admin.admin(self, name, uid, data)
+        if isinstance(action, str) and action.startswith("market."):
+            from . import tool_market
+            with self.store.db() as db:
+                db.execute("BEGIN" if action == "market.list" else "BEGIN IMMEDIATE")
+                self._admin(db, name, uid)
+                return tool_market.admin(self, db, uid, data)
+        if action == "discover":
+            with self.store.db() as db:
+                self._admin(db, name, uid)
+            entries = self._discover(data)
+            with self.store.db() as db:
+                self._admin(db, name, uid)
+            return dict(operations=entries)
+        if action == "test":
+            with self.store.db() as db:
+                self._admin(db, name, uid)
+                item = _current(db, data)
+                self._require_route(item)
+            preview = {}
+            records, error = self._probe(item, _probe_input(item,data), preview, operator=(name,uid))
+            with self.store.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._admin(db, name, uid)
+                item = _current(db, data)
+                if not self.network.offline(item["endpoint"]):
+                    item.update(tested=not error, error=error, checked_at=now())
+                    _save(db, item)
+                return self.dashboard(db, dict(id=item["id"], message=error or f"연결 성공 · 검색 결과 {len(records)}건",
+                                               records=[_reference(r) for r in records[:3]], **preview))
+        retire_key = ""
+        with self.store.db() as db:
+            if action != "list":
+                db.execute("BEGIN IMMEDIATE")
+            self._admin(db, name, uid)
+            if action == "list":
+                return self.dashboard(db)
+            if action == "save":
+                raw = data.get("config")
+                if not isinstance(raw, dict):
+                    raise Problem("등록할 설정을 확인하세요.")
+                previous = _current(db, raw) if raw.get("id") else {}
+                if "_managed" in previous:
+                    raise Problem("서버 설정 파일에서 수정하세요.", 403)
+                item = _validate(raw, self.options(db), self.network)
+                key = previous.get("id") or secrets.token_hex(16)
+                item.update(id=key, revision=previous.get("revision", 0)+1, enabled=False,
+                            checked_at=0, error="", tested=False, has_secret=item["auth"] != "none")
+                retire_key = previous.get("_secret")
+                if item["has_secret"]:
+                    if data.get("secret"):
+                        item["_secret"] = self.vault.create(data["secret"])
+                    elif (retire_key and self.configuration.permitted(previous)
+                          and all(item[k] == previous[k] for k in ("endpoint","kind","auth","header"))
+                          and _read_endpoint(item) == _read_endpoint(previous)):
+                        item["_secret"] = retire_key
+                        retire_key = ""
+                    else:
+                        raise Problem("이 연결에 사용할 인증정보를 입력하세요.")
+                _save(db, item)
+                message = "저장했습니다. 연결 시험 후 활성화하세요."
+            elif action in ("enable","pause","delete"):
+                item = _current(db, data)
+                key = item["id"]
+                if item.get("_retired") or (action == "delete" and "_managed" in item):
+                    raise Problem("서버 설정 파일에서 삭제하세요.", 403)
+                if action == "enable":
+                    self._require_route(item)
+                if action == "delete":
+                    from .tool_market_store import remove_source
+                    remove_source(db, "connector", key)
+                    db.execute("DELETE FROM galpi_connectors WHERE id=?", (key,))
+                    retire_key = item.get("_secret")
+                    message = "삭제했습니다."
+                else:
+                    if action == "enable" and (not item["tested"] or item["error"]):
+                        raise Problem("연결 시험에 성공한 뒤 활성화하세요.")
+                    item.update(enabled=action == "enable", revision=item["revision"]+1)
+                    _save(db, item)
+                    message = "활성화했습니다." if item["enabled"] else "사용을 중지했습니다."
+            else:
+                raise Problem("요청을 확인하세요.")
+            db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+            response = self.dashboard(db, dict(id=key, message=message))
+        try:
+            self.vault.remove(retire_key)
+        except (ValueError, OSError):
+            response["result"]["message"] += " 이전 인증 파일을 정리할 수 없습니다. 서버 권한을 확인하세요."
+        return response
+
+    def _admin(self, db, name, uid):
+        if not self.site.ops.admin(uid) or web_access.identify(db,name) != uid:
+            raise Problem("관리자만 이용할 수 있습니다.", 403)
+
+    def allowed(self, item, uid, model):
+        return bool(item and item["enabled"] and model in item["models"] and self.configuration.permitted(item) and
+                    (item["audience"] == "all" or uid in item["users"]
+                     or self.organizations.get(uid) in item["orgs"]))
+
+    def permitted(self, db, owner, destination, claims) -> set[str]:
+        """Re-evaluate all relevant revisions with one registry read per check."""
+        if not isinstance(owner, shared.Member):
+            return set()
+        model = owner.destinations.get(destination)
+        uid = owner.rsplit("-", 1)[-1]
+        if not model or model not in self.site.models.for_workspace(db, uid):
+            return set()
+        keys = {claim.split(".")[1] for claim in claims}
+        rows = db.execute("""SELECT config FROM galpi_connectors
+                             WHERE id IN (SELECT value FROM json_each(?))""", (dump(sorted(keys)),))
+        items = (json.loads(row[0]) for row in rows)
+        return {f"C.{item['id']}.{item['revision']}" for item in items if self.allowed(item, uid, model)}
+
+    def validate_reference(self, db, owner, key):
+        """Editing a reference requires a personal grant. A shared id grants no access."""
+        if not isinstance(owner, shared.Member):
+            raise HTTPException(403, "editor_skill_connector")
+        uid = owner.rsplit("-", 1)[-1]
+        item = _one(db, key)
+        if not any(self.allowed(item, uid, m) for m in self.site.models.for_workspace(db, uid)):
+            raise HTTPException(403, "editor_skill_connector")
+
+    def _scope(self, db, name, uid, model, workspace):
+        if (web_access.identify(db, name) != uid or model not in shared.ACCOUNT_MODELS
+                or model not in self.site.models.for_workspace(db, uid)):
+            raise Problem(UNAVAILABLE, 403)
+        owner = shared.library(uid, model)
+        row = db.execute("SELECT epoch FROM users WHERE id=?", (owner,)).fetchone()
+        if not row:
+            raise Problem(UNAVAILABLE, 403)
+        require_workspace(db, owner, workspace)
+        target = self.site.models.allowed[model].key.rsplit("/", 1)[0]
+        return Scope(owner, workspace, target, row[0], False, False)
+
+    def _source(self, db, data, uid, model):
+        item = _current(db, data)
+        if not self.allowed(item, uid, model):
+            raise Problem(UNAVAILABLE, 403)
+        if self.network.offline(item["endpoint"]):
+            raise Problem(MESSAGES["public_offline"], 503)
+        return item
+
+    @staticmethod
+    def _result(db, token, scope, model):
+        if not isinstance(token, str) or not IDENT.fullmatch(token):
+            raise Problem(EXPIRED, 409)
+        row = db.execute("""SELECT connector,revision,payload FROM galpi_connector_results
+                            WHERE token=? AND owner=? AND workspace=? AND model=? AND epoch=? AND expires>?""",
+                         (token, scope.owner, scope.workspace, model, scope.epoch, now())).fetchone()
+        if not row:
+            raise Problem(EXPIRED, 409)
+        return row[0], row[1], json.loads(row[2])
+
+    def user(self, name, uid, data, *, cancelled=None):
+        model = _text(data.get("model"), 80)
+        space = label(_text(data.get("workspace", ""), 200, required=False))
+        action = data.get("action")
+        with self.store.db() as db:
+            market = isinstance(action, str) and action.startswith("market.")
+            if market:
+                db.execute("BEGIN" if action in ("market.list", "market.shortcuts") else "BEGIN IMMEDIATE")
+            scope = self._scope(db, name, uid, model, space)
+            if market:
+                from . import tool_market
+                return tool_market.user(self, db, uid, model, data)
+            if action == "list":
+                eligible = [c for c in _all(db) if self.allowed(c, uid, model)]
+                result: dict = dict(items=[
+                    dict(id=c["id"], revision=c["revision"], name=c["name"],
+                         description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
+                         kind=c["kind"], can_read=self._can_read(c),
+                         fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
+                    for c in sorted(eligible, key=lambda c:c["name"]) if not self.network.offline(c["endpoint"])
+                ])
+                if len(eligible) > len(result["items"]):
+                    result["offline"] = True
+                if "tokens" in data:
+                    tokens = data["tokens"]
+                    if (not isinstance(tokens, list) or len(tokens) > MAX_CONNECTOR_PICKS
+                            or any(not isinstance(t, str) or not IDENT.fullmatch(t) for t in tokens)):
+                        raise Problem("선택한 자료를 확인하세요.")
+                    question = data.get("question", "")
+                    if not isinstance(question, str) or len(question) > 12_000:
+                        raise Problem("미리 볼 질문의 길이를 확인하세요.")
+                    selected = self._selections(db, scope, model, tokens, preview=not question.strip())
+                    result["valid"] = list(selected)
+                    if question.strip():
+                        result["previews"] = {
+                            token:project(hit, question) for token, (_, payload) in selected.items()
+                            if "statistics" in (hit := json.loads(payload))
+                        }
+                return result
+            item = self._source(db, data, uid, model)
+            if action == "search":
+                value = (_arguments(item,action,data.get("values",{})) if "operations" in item else _query(data, item))
+            elif action == "aggregate":
+                try:
+                    value = aggregate.plan(item, self.network, data)
+                except operations.InvalidInput as exc:
+                    raise Problem(str(exc)) from None
+            elif action == "read":
+                key, revision, hit = self._result(db, data.get("token"), scope, model)
+                if (key,revision) != (item["id"],item["revision"]) or not self._can_read(item) or not hit.get("locator"):
+                    raise Problem(EXPIRED, 409)
+                value = (_arguments(item,action,data.get("values",{}),hit["locator"])
+                         if "operations" in item else hit["locator"])
+            else:
+                raise Problem("요청을 확인하세요.")
+
+        def recheck():
+            if cancelled and cancelled.is_set():
+                raise Problem("조회가 취소되었습니다.", 409)
+            with self.store.db() as db:
+                if self._scope(db, name, uid, model, space) != scope:
+                    raise Problem(UNAVAILABLE, 403)
+                self._source(db, data, uid, model)
+
+        # Never hold a database transaction open over a network call.
+        records, error = self._remote(item, action, value, scope, check=recheck,
+                                      selected=hit if action=="read" else None)
+        if cancelled and cancelled.is_set():
+            raise Problem("조회가 취소되었습니다.", 409)
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self._scope(db, name, uid, model, space) != scope:
+                raise Problem(UNAVAILABLE, 403)
+            current = self._source(db, data, uid, model)
+            if action == "read":
+                self._result(db, data.get("token"), scope, model)
+            if error:
+                current.update(error=error, checked_at=now())
+                _save(db, current)
+            else:
+                from .tool_market_store import record_use
+                result = self._remember(db, current, records, scope, model, action)
+                if result["records"]:
+                    record_use(db, uid, "connector", current["id"])
+                return result
+        raise Problem(error, 502)
+
+    def _conditions(self,item):
+        info = {}
+        if spec := aggregate.available(item, self.network):
+            info["statistics"] = spec
+        if "operations" not in item:
+            return info
+        ops = item["operations"]
+        info["inputs"] = operations.public_inputs(ops["search"])
+        if "read" in ops:
+            info.update(read_inputs=operations.public_inputs(ops["read"]),
+                        read_host=self.network.endpoint(ops["read"]["endpoint"]).host)
+        return info
+
+    @staticmethod
+    def _can_read(item):
+        if "operations" in item:
+            return "read" in item["operations"]
+        return (item["kind"] in ("worldbank", "learn", "json")
+                or bool(item["read_tool"] if item["kind"] == "mcp" else item["read_param"]))
+
+    def _remember(self, db, item, records, scope, model, action):
+        db.execute("DELETE FROM galpi_connector_results WHERE expires<=?", (now(),))
+        response = []
+        expires = now() + MAX_AGE
+        for record in records:
+            token = secrets.token_hex(16)
+            readable = bool(action == "search" and self._can_read(item) and record.get("locator"))
+            payload = dict(_snapshot(record), locator=record.get("locator") if readable else "")
+            db.execute("""INSERT INTO galpi_connector_results
+                       (token,connector,revision,owner,workspace,model,epoch,expires,payload)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                       (token, item["id"], item["revision"], scope.owner, scope.workspace, model,
+                        scope.epoch, expires, dump(payload)))
+            response.append(dict(_reference(record), token=token, can_read=readable, expires=expires,
+                                 selection_id=_selection_id(item["id"], item["revision"], record)))
+            if "statistics" in record:
+                response[-1]["statistics"] = {k:v for k,v in record["statistics"].items()
+                                              if k in ("count", "pages", "missing", "tables", "caption")}
+        # Bound unused search previews even if a client never opens one.
+        db.execute("""DELETE FROM galpi_connector_results WHERE token IN (
+                      SELECT token FROM galpi_connector_results WHERE owner=?
+                      ORDER BY expires DESC,ctid DESC OFFSET 200)""", (scope.owner,))
+        return dict(records=response)
+
+    def _selections(self, db, scope, model, tokens, *, preview=False):
+        """Check the whole set against one DB snapshot. Never refresh expired grants."""
+        if not tokens:
+            return {}
+        uid = scope.owner.rsplit("-", 1)[-1]
+        rows = db.execute("""SELECT r.token, r.revision, c.config, CASE WHEN ?=1 THEN NULL ELSE r.payload END
+                    FROM galpi_connector_results r JOIN galpi_connectors c ON c.id=r.connector
+                    WHERE r.owner=? AND r.workspace=? AND r.model=? AND r.epoch=? AND r.expires>?
+                    AND r.token IN (SELECT value FROM json_each(?))""",
+                          (preview, scope.owner, scope.workspace, model, scope.epoch, now(), dump(tokens)))
+        allowed = {}
+        for token, revision, config, payload in rows:
+            item = json.loads(config)
+            if item["revision"] == revision and self.allowed(item, uid, model):
+                allowed[token] = (item, payload)
+        return {t:allowed[t] for t in tokens if t in allowed}
+
+    def bind(self, db, view, tokens, model, *, question=""):
+        owner, _, epoch, destination, space = view.scope
+        scope = Scope(owner, space, destination, epoch, False, False)
+        selected = self._selections(db, scope, model, tokens)
+        if any(token not in selected for token in tokens):
+            raise HTTPException(409, "connector_selection_expired")
+        records = {}
+        for item, payload in selected.values():
+            hit = _snapshot(json.loads(payload))
+            key, revision = item["id"], item["revision"]
+            identity = _selection_id(key, revision, hit)
+            if identity not in records:
+                # Freeze exactly what is shown in the question-specific preview.
+                # The original table and rows remain in the private citation.
+                if "statistics" in hit:
+                    hit["body"] = project(hit, question)
+                records[identity] = dict(hit, claim=f"C.{key}.{revision}", name=item["name"])
+        view.connector_records = tuple(records.values())
+
+
+def matches_source(view, connection):
+    """A skill may constrain an explicit selection but can never initiate a search."""
+    records = getattr(view, "connector_records", ())
+    if not records:
+        return not connection["required"]
+    return all(r["claim"].split(".")[1] == connection["id"] for r in records)
+
+
+def skill_use(view, connection):
+    if not matches_source(view, connection):
+        raise HTTPException(409, "skill_source_required")
+    records = getattr(view, "connector_records", ())
+    if not records:
+        return dict(used=False)
+    return dict(used=True, name=records[0]["name"], version=", ".join(dict.fromkeys(r["version"] for r in records)))
+
+
+def _sources(turn, records):
+    # Keep C.<connector>.<revision> as the grant and retain old single-result links.
+    for slot, record in enumerate(records):
+        suffix = f"~{slot}" if len(records) > 1 else ""
+        yield record["claim"] + "." + turn + suffix, record
+
+
+def add_passages(run, frame, records):
+    for source, record in _sources(run.turn, records):
+        title = record["name"] + " · " + record["title"]
+        ref = run.evidence.cite(source, "자료원 조회", title)
+        run.evidence.refs[int(ref[1:])-1]["version"] = record["version"]
+        passage = dict(_reference(record), title=title, ref=ref)
+        if "statistics" in record:
+            # The citation retains the complete query URL. Avoid repeating
+            # potentially hundreds of query parameters and country codes.
+            passage.pop("url", None)
+        frame.records.append(passage)
+
+
+def guard(db, run):
+    """Revocation covers material derived from earlier turns and documents too."""
+    view = run.store
+    claims = {ref["source"].rsplit(".", 1)[0] for ref in run.evidence.refs if ref["source"].startswith("C.")}
+    claims.update(r["claim"] for r in getattr(view, "connector_records", ()))
+    if grants := getattr(view, "connector_grants", None):
+        used = shared.used_records(run)
+        claims.update(claim for claim, ids in grants.items() if not ids.isdisjoint(used))
+    if claims:
+        check(db, view.store, run.owner, run.provider.key, claims)
+
+
+def check(db, store, owner, destination, claims):
+    registry = getattr(store.live_sources, "registry", None)
+    if not registry or not claims.issubset(registry.permitted(db, owner, destination, claims)):
+        raise PermissionError("source_changed")
+
+
+def citation(db, store, owner, turn, ref):
+    provider = turn["provider"].partition("/history=")[0]
+    try:
+        check(db, store, owner, provider, {ref["source"].rsplit(".", 1)[0]})
+    except PermissionError:
+        raise HTTPException(404, "reference_unavailable") from None
+    _, key, revision, target = ref["source"].split(".")
+    original, multiple, _ = target.partition("~")
+    # One immutable snapshot per question. Resolve only the authorized source,
+    # including its connector, revision and position, even on a copied citation.
+    row = db.execute("""SELECT c.payload FROM galpi_connector_citations c JOIN turns t ON c.turn=t.id
+                         WHERE c.turn=? AND c.connector=? AND c.revision=? AND t.owner=? AND t.epoch=?
+                         AND t.status='completed' AND t.workspace=?""",
+                     (original, "collection" if multiple else key, 1 if multiple else int(revision),
+                      owner, turn["epoch"], turn["workspace"])).fetchone()
+    if not row:
+        raise HTTPException(404, "reference_unavailable")
+    content = json.loads(row[0])
+    if multiple:
+        content = content.get(ref["source"])
+        if not content:
+            raise HTTPException(404, "reference_unavailable")
+    result = dict(ref, excerpt=content["body"], url=content.get("url"), version=content["version"],
+                  updated=content["updated"])
+    if "statistics" in content:
+        result["statistics"] = content["statistics"]
+    return result
+
+
+def persist(db, run, records):
+    if len(records) == 1:
+        _, key, revision = records[0]["claim"].split(".")
+        payload = _snapshot(records[0])
+    else:
+        # Non-hex tag and format version distinguish bundles from legacy rows
+        # without a schema migration. Every entry carries its own grant in its key.
+        key, revision = "collection", 1
+        payload = {source:_snapshot(record) for source, record in _sources(run.turn, records)}
+    db.execute("INSERT INTO galpi_connector_citations VALUES(?,?,?,?)",
+               (run.turn, key, int(revision), dump(payload)))

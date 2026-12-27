@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>민원 처리 현황</title>
+<style>
+  :root{--accent:#99451c;--tint:#fff2e8}
+  *{box-sizing:border-box}
+  body{max-width:780px;margin:auto;padding:clamp(12px,4vw,24px);font:15px/1.5 system-ui,sans-serif;
+       color:#213346;background:#fff;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  h1{font-size:21px;letter-spacing:-.04em;margin:0}p{margin:4px 0 14px;font-size:13px;color:#526478}
+  label{display:grid;gap:5px;min-width:0;font-size:13px;font-weight:600}
+  input,select,button{min-width:0;max-width:100%;border-radius:9px;padding:9px;font:inherit;font-size:15px;color:inherit}
+  input,select{border:1px solid #bcc9d4;background:white;width:100%;font-weight:400}
+  button{border:0;cursor:pointer;color:var(--accent);background:var(--tint);font-weight:650}
+  button:hover{filter:brightness(.94)}
+  button.primary{padding-inline:18px;background:var(--accent);color:white}
+  button:disabled{opacity:.5;cursor:default}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-block:14px}
+  .fields label{flex:1 1 124px}.fields label.wide{flex:2 1 182px}
+  small{font-size:13px;color:#526478}
+  .empty{text-align:center;margin:18px 0;padding:16px;border:1px dashed #c4d0dd;border-radius:12px}
+  #error{color:#ab3035;font-size:14px}
+  @media(max-width:420px){input,select{font-size:16px}.fields button.primary{flex:auto}}
+  nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  nav button{border-radius:12px;color:#6a4e40;background:#f8f5f2;font-size:14px}
+  nav b{display:block;font-size:22px;line-height:1.25}
+  nav button[aria-pressed=true]{color:white;background:var(--accent)}
+  ul{list-style:none;padding:0;margin:8px 0 0}
+  li{display:flex;align-items:center;gap:9px;flex-wrap:wrap;border-bottom:1px solid #efe3d9;padding:12px 0}
+  li div{display:grid;gap:3px;flex:1 1 180px}li select{width:auto;font-size:14px}
+  li button{font-size:13px}small{color:#846459}
+  @media(max-width:390px){nav{grid-template-columns:1fr 1fr}}
+</style>
+<h1>민원 처리 현황</h1>
+<p>연습용 가상 민원을 분류합니다. 성명·연락처 등 개인정보는 입력하지 마세요.</p>
+<nav aria-label="처리 단계 선택" id="filters" data-galpi-private></nav>
+<div class="fields">
+  <label>분야<select id="kind"><option>교통</option><option>환경</option><option>생활 안전</option><option>시설 관리</option></select></label>
+  <label class="wide">요지<input id="issue" maxlength="80" placeholder="예) 횡단보도 표시 보수"></label>
+  <button type="button" id="add" class="primary">가상 민원 추가</button>
+</div>
+<div role="alert" id="error"></div>
+<output id="summary"></output>
+<ul id="list" data-galpi-private aria-label="민원 목록"></ul>
+<p id="empty" class="empty"></p>
+<script>
+  const byId = id => document.getElementById(id);
+  const textOK = (s, limit) => typeof s === 'string' && s.trim().length > 0 && s.length <= limit;
+  function error(message) { byId('error').textContent = message; }
+  const filters = ['전체', '접수', '검토 중', '처리 완료'];
+  const categories = Array.from(byId('kind').options, option => option.value);
+  let entries = [], selected = '전체', next = 1;
+  function valid(row) {
+    return row && Number.isSafeInteger(row.id) && row.id > 0 && categories.includes(row.kind) &&
+      textOK(row.issue, 80) && filters.indexOf(row.stage) > 0;
+  }
+  function render() {
+    byId('filters').replaceChildren();
+    for (const stage of filters) {
+      const filter = document.createElement('button');
+      filter.type = 'button';
+      filter.setAttribute('aria-label', stage);
+      filter.setAttribute('aria-pressed', String(selected === stage));
+      const count = document.createElement('b');
+      count.textContent = String(entries.filter(e => stage === '전체' || e.stage === stage).length);
+      filter.append(stage, count);
+      filter.onclick = () => { selected = stage; commit(); };
+      byId('filters').append(filter);
+    }
+    const shown = entries.filter(e => selected === '전체' || selected === e.stage);
+    byId('summary').textContent = selected + ' · ' + shown.length + '건 표시';
+    byId('empty').hidden = !!shown.length;
+    byId('empty').textContent = entries.length ? '해당 단계의 민원이 없습니다.' : '가상 민원을 추가하고 처리 단계를 변경해 보세요.';
+    const list = byId('list');
+    list.replaceChildren();
+    for (const row of shown) {
+      const li = document.createElement('li');
+      const info = document.createElement('div');
+      const label = document.createElement('small');
+      label.textContent = '연습 ' + row.id.toString().padStart(3, '0') + ' · ' + row.kind;
+      const title = document.createElement('strong');
+      title.textContent = row.issue;
+      info.append(label, title);
+      const stage = document.createElement('select');
+      stage.setAttribute('aria-label', row.issue + ' 처리 단계');
+      for (const name of filters.slice(1)) stage.add(new Option(name, name));
+      stage.value = row.stage;
+      stage.onchange = () => { row.stage = stage.value; commit(); };
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '삭제';
+      remove.setAttribute('aria-label', row.issue + ' 삭제');
+      remove.onclick = () => { entries = entries.filter(e => e.id !== row.id); commit(); };
+      li.append(info, stage, remove);
+      list.append(li);
+    }
+  }
+  function commit() {
+    error('');
+    render();
+    window.galpiWork?.save({v:1, entries, selected, next});
+  }
+  byId('add').onclick = () => {
+    if (entries.length >= 100) return error('가상 민원은 최대 100건까지 추가할 수 있습니다.');
+    const issue = byId('issue').value.trim();
+    if (!issue) return error('민원 요지를 입력하세요.');
+    entries.unshift({id:next++, kind:byId('kind').value, issue, stage:'접수'});
+    byId('issue').value = '';
+    byId('kind').selectedIndex = 0;
+    selected = '전체';
+    commit();
+  };
+  window.galpiWork?.onRestore(state => {
+    if (state?.v !== 1 || !Array.isArray(state.entries) || state.entries.length > 100 ||
+        !filters.includes(state.selected) || !Number.isSafeInteger(state.next) || state.next < 1 ||
+        !state.entries.every(row => valid(row) && row.id < state.next) ||
+        new Set(state.entries.map(e => e.id)).size !== state.entries.length) return false;
+    entries = state.entries;
+    selected = state.selected;
+    next = state.next;
+    render();
+    return true;
+  });
+  render();
+</script>
+</html>

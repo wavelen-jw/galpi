@@ -1,0 +1,18 @@
+.pl-guide {min-width:0;border:1px solid var(--line);border-radius:12px;font-size:14px}
+.pl-guide summary {cursor:pointer;color:var(--strong);font-weight:600}
+.pl-guide>summary {padding:12px 14px}
+.pl-guide-body {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:0 14px 14px;line-height:1.55}
+.pl-guide-body :is(small,p) {color:var(--sub);word-break:keep-all;overflow-wrap:anywhere}
+.pl-guide-example {padding:12px;border-radius:10px;background:var(--well)}
+.pl-guide-example>small {display:block;margin-top:4px}
+.pl-guide-example .pl-link {font-size:13px;gap:5px}
+.pl-guide-buttons {display:flex;flex-wrap:wrap;gap:6px}
+.pl-guide-buttons .secondary {flex:1 0 132px;font-size:13px;gap:4px;padding-inline:6px}
+.pl-guide-body [role=status] {color:var(--strong)}
+.pl-guide-body [role=alert] {color:var(--bad)}
+.pl-guide-body details .pl-field {margin-top:8px}
+.pl-guide-body .pl-field textarea {font-size:14px;resize:vertical;user-select:text}
+@media(max-width:490px){
+  .pl-guide-body {padding:0 10px 10px}
+  .pl-guide-body .pl-field textarea {font-size:16px}
+}

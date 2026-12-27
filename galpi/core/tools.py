@@ -373,6 +373,7 @@ class Sources(Evidence):
                          then {answer} end as answer, created from turns where """
                 args = [self.epoch, dump(policies), *args]
         sql += """owner=? and status='completed'
+                  and not exists (select 1 from settings where name='studio.turn.'||turns.id)
                   and workspace in (select value from json_each(?))
                   and id not in (select turn from withheld where owner=?)"""
         spaces = getattr(self.store, "search_spaces", (self.workspace,))
@@ -383,7 +384,8 @@ class Sources(Evidence):
                        AND substr(provider,instr(provider,'/history=')+9) IN (SELECT value FROM json_each(?))"""
             args.extend((dump(list(self.store.destinations)), dump(policies)))
             if self.store.blocked:
-                sql += " AND NOT previous_private(id)"
+                sql += " AND id NOT IN (SELECT value FROM json_each(?))"
+                args.append(dump(list(self.store.blocked)))
         else:
             sql += " and (substr(provider,1,length(?))=?"
             args.extend((self.destination, self.destination))

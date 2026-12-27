@@ -1,0 +1,12 @@
+.panel.plugin-service {width:min(94vw,510px)}
+.plugin-service .panel-body {display:grid;grid-template-columns:minmax(0,1fr);gap:15px}
+.plugin-service p {margin:0;color:var(--body);font-size:14px;line-height:1.6;word-break:keep-all}
+.plugin-service :is(.ps-address,.ps-endpoints) {display:grid;gap:7px;overflow-wrap:anywhere}
+.ps-address strong {display:flex;align-items:center;gap:8px;font-size:17px}
+.ps-address svg {color:var(--strong);flex:none}
+.ps-address span,.ps-endpoints small {display:block;color:var(--sub);font-size:13px}
+.ps-endpoints {font-size:14px;border-radius:12px;background:var(--well);padding:13px;max-height:26dvh;overflow:auto}
+.ps-endpoints div {padding-top:7px;border-top:1px solid var(--border)}
+.ps-endpoints div b {font-weight:500}
+.plugin-service pre {background:var(--well);padding:14px;border-radius:10px;margin:0;font-size:14px;overflow:auto;max-height:40dvh;white-space:pre-wrap;overflow-wrap:anywhere}
+.plugin-service p[role=alert],.ps-alert {color:var(--bad);background:var(--bad-bg);padding:10px;border-radius:8px}

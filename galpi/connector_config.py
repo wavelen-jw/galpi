@@ -1,0 +1,150 @@
+"""Server-owned API/MCP routes and declarations for an offline installation."""
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+from .backend.store import digest, dump
+from .connector_network import NetworkPolicy
+from .plugin_service import parse_apps
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def _credential(directory, raw, config):
+    if config["auth"] == "none":
+        if "secret_file" in raw:
+            raise ValueError
+        return {}, None
+    name = raw["secret_file"]
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError
+    path = directory / name
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 4098:
+            raise ValueError
+        token = stream.read(4099).decode("ascii").removesuffix("\n").removesuffix("\r")
+    if not re.fullmatch(r"[!-~]{1,4096}", token):
+        raise ValueError
+    headers = ({"Authorization": "Bearer " + token} if config["auth"] == "bearer"
+               else {config["header"]: token})
+    # Bind review to the provisioned file revision. No secret, secret digest or
+    # path goes into the database. Read the next credential only at restart.
+    return headers, [name, info.st_mtime_ns]
+
+
+@dataclass(frozen=True)
+class Declaration:
+    item: dict
+    headers: dict = field(repr=False)
+    query: str | dict | None = field(repr=False)
+
+
+class Configuration:
+    def __init__(self):
+        self.declarations: dict[str, Declaration] = {}
+        self.skipped: set[str] = set()
+        section = "file"
+        try:
+            data: dict
+            filename = os.getenv("GALPI_CONNECTORS_FILE")
+            self.has_file = filename is not None
+            mode = os.getenv("GALPI_CONNECTORS_MODE","")
+            if mode not in ("","closed"):
+                raise ValueError
+            closed = mode == "closed" or os.getenv("GALPI_AUTH_MODE") == "institution"
+            if not self.has_file:
+                self.directory = Path(".")
+                data = {}
+            else:
+                path = Path(filename or "")
+                if not path.is_absolute() or not path.is_file() or path.stat().st_mode & 0o022:
+                    raise ValueError
+                self.directory = path.parent
+                data = json.loads(path.read_bytes(), object_pairs_hook=_unique)
+            if not isinstance(data, dict) or data.keys() - {"allow_public", "routes", "connectors", "web_apps"}:
+                raise ValueError
+            section = "routes"
+            self.implicit = "allow_public" not in data
+            allow_public = data.get("allow_public", False)
+            if closed and allow_public is not False:
+                raise ValueError
+            routes = data.get("routes", [])
+            self.network = NetworkPolicy(routes, allow_public, self.directory)
+            self.routes = [entry["endpoint"] for entry in routes]
+            section = "web_apps"
+            self.web_apps = parse_apps(data.get("web_apps", []), self.network)
+            section = "connectors"
+            entries = data.get("connectors", [])
+            if not isinstance(entries, list):
+                raise ValueError
+            self.entries = entries
+        except (ValueError, TypeError, OSError, KeyError, RecursionError):
+            raise ValueError("invalid_GALPI_CONNECTORS_FILE:" + section) from None
+
+    def omit_public(self, address):
+        # A mixed manifest can lose the opt-in and still serve pinned sources.
+        # Explicit closed manifests remain strict about inconsistent declarations.
+        if not self.implicit or self.network.internal(address):
+            return False
+        self.network.public_endpoint(address)
+        return True
+
+    def prepare(self, options):
+        """Validate the entire file before making a database change or a request."""
+        from .connectors import Problem, _probe_input, _validate
+
+        for index, raw in enumerate(self.entries):
+            try:
+                if not isinstance(raw, dict) or raw.keys() - {
+                    "key", "kind", "name", "description", "endpoint", "search_tool", "read_tool",
+                    "search_param", "read_param", "models", "audience", "users", "orgs", "auth",
+                    "header", "secret_file", "auto_enable", "test_query",
+                    "operations", "read_only", "test_values", "test_read_values",
+                }:
+                    raise ValueError
+                name = raw["key"]
+                if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+                    raise ValueError
+                key = digest(("galpi.connector." + name).encode())[:32]
+                if key in self.declarations or key in self.skipped:
+                    raise ValueError
+                if self.omit_public(raw["endpoint"]):
+                    self.skipped.add(key)
+                    continue
+                item = _validate(raw, options, self.network)
+                auto = raw.get("auto_enable", False)
+                multi = "operations" in item
+                if (type(auto) is not bool or auto != (("test_values" if multi else "test_query") in raw)
+                        or (multi and "test_query" in raw) or (not multi and "test_values" in raw)
+                        or ("test_read_values" in raw and (not auto or "read" not in item.get("operations", {})))):
+                    raise ValueError
+                probe = _probe_input(item, {k[5:]:v for k,v in raw.items() if k.startswith("test_")}) if auto else None
+                headers, stamp = _credential(self.directory, raw, item)
+                item.update(id=key, has_secret=bool(headers))
+                item["_managed"] = digest(dump([item, stamp, probe]).encode())
+                self.declarations[key] = Declaration(item, headers, probe)
+            except (KeyError, TypeError, ValueError, OSError, Problem):
+                raise ValueError(f"invalid_GALPI_CONNECTORS_FILE:connectors[{index}]") from None
+
+    def permitted(self, item):
+        if item.get("_retired"):
+            return False
+        if "_managed" in item:
+            binding = self.declarations.get(item["id"])
+            if not binding or binding.item["_managed"] != item["_managed"]:
+                return False
+        try:
+            read = item.get("operations", {}).get("read")
+            return (item.get("_route", "") == self.network.fingerprint(item["endpoint"])
+                    and (not read or item["_read_route"] == self.network.fingerprint(read["endpoint"])))
+        except ValueError:
+            return False

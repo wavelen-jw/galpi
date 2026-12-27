@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사업 일정 관리</title>
+<style>
+  :root{--accent:#6543a3;--tint:#f4effc}
+  *{box-sizing:border-box}
+  body{max-width:780px;margin:auto;padding:clamp(12px,4vw,24px);font:15px/1.5 system-ui,sans-serif;
+       color:#213346;background:#fff;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  h1{font-size:21px;letter-spacing:-.04em;margin:0}p{margin:4px 0 14px;font-size:13px;color:#526478}
+  label{display:grid;gap:5px;min-width:0;font-size:13px;font-weight:600}
+  input,select,button{min-width:0;max-width:100%;border-radius:9px;padding:9px;font:inherit;font-size:15px;color:inherit}
+  input,select{border:1px solid #bcc9d4;background:white;width:100%;font-weight:400}
+  button{border:0;cursor:pointer;color:var(--accent);background:var(--tint);font-weight:650}
+  button:hover{filter:brightness(.94)}
+  button.primary{padding-inline:18px;background:var(--accent);color:white}
+  button:disabled{opacity:.5;cursor:default}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-block:14px}
+  .fields label{flex:1 1 124px}.fields label.wide{flex:2 1 182px}
+  small{font-size:13px;color:#526478}
+  .empty{text-align:center;margin:18px 0;padding:16px;border:1px dashed #c4d0dd;border-radius:12px}
+  #error{color:#ab3035;font-size:14px}
+  @media(max-width:420px){input,select{font-size:16px}.fields button.primary{flex:auto}}
+  header{display:flex;align-items:center;gap:12px;color:var(--accent);font-weight:600;flex-wrap:wrap}
+  progress{flex:auto;accent-color:var(--accent);height:12px;min-width:100px}
+  #board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  section{background:#f6f7fa;border-radius:12px;padding:10px}
+  section:nth-child(2){background:var(--tint)}section:last-child{background:#e9f6f1}
+  h2{font-size:14px;margin:0;display:flex;align-items:center;justify-content:space-between}
+  h2 span{background:white;border-radius:20px;padding:2px 8px}
+  article{display:grid;gap:7px;padding:11px;margin-top:9px;border:1px solid #0000000c;border-radius:10px;
+          background:white;box-shadow:0 2px 5px #28165909}
+  time{color:var(--accent);font-size:13px;font-weight:700}
+  article button{font-size:13px;padding:7px}
+  button.remove{color:#5f697a;background:transparent}
+  @media(max-width:580px){#board{grid-template-columns:1fr}}
+</style>
+<h1>사업 일정 관리</h1>
+<p>기한순으로 정리되는 일정표입니다. 업무별로 진행 단계를 옮길 수 있습니다.</p>
+<header><output id="progress"></output><progress id="bar" aria-label="완료 비율" value="0" max="1"></progress></header>
+<div class="fields">
+  <label class="wide">세부 업무<input id="task" maxlength="72" placeholder="예) 의견 수렴"></label>
+  <label>담당 부서<input id="team" maxlength="40" placeholder="예) 기획팀"></label>
+  <label>완료 기한<input type="date" id="due" min="1000-01-01" max="9999-12-31" required></label>
+  <button type="button" id="add" class="primary">일정 추가</button>
+</div>
+<div role="alert" id="error"></div>
+<div id="board" data-galpi-private></div>
+<p id="empty" class="empty">세부 업무를 등록하면 예정 단계에 나타납니다.</p>
+<script>
+  const byId = id => document.getElementById(id);
+  const textOK = (s, limit) => typeof s === 'string' && s.trim().length > 0 && s.length <= limit;
+  function error(message) { byId('error').textContent = message; }
+  const stages = ['예정', '진행 중', '완료'];
+  let tasks = [];
+  function validDate(s) {
+    if (typeof s !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(s)) return false;
+    const day = new Date(s + 'T00:00:00Z');
+    return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === s;
+  }
+  function valid(row) {
+    return row && validDate(row.due) && textOK(row.task, 72) && textOK(row.team, 40) &&
+      Number.isInteger(row.stage) && row.stage >= 0 && row.stage < stages.length;
+  }
+  function action(card, label, task, callback) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.setAttribute('aria-label', task + ' ' + label);
+    button.onclick = () => { callback(); commit(); };
+    card.append(button);
+    return button;
+  }
+  function render() {
+    const done = tasks.filter(t => t.stage === 2).length;
+    byId('progress').textContent = done + ' / ' + tasks.length + '건 완료';
+    byId('bar').value = tasks.length ? done / tasks.length : 0;
+    byId('empty').hidden = !!tasks.length;
+    const board = byId('board');
+    board.replaceChildren();
+    stages.forEach((stage, index) => {
+      const column = document.createElement('section');
+      const title = document.createElement('h2');
+      const count = document.createElement('span');
+      const matching = tasks.filter(t => t.stage === index);
+      count.textContent = String(matching.length);
+      title.append(stage, count);
+      column.append(title);
+      for (const t of matching) {
+        const card = document.createElement('article');
+        const due = document.createElement('time');
+        due.dateTime = t.due;
+        due.textContent = t.due + '까지';
+        const task = document.createElement('strong');
+        task.textContent = t.task;
+        const team = document.createElement('small');
+        team.textContent = t.team;
+        card.append(due, task, team);
+        if (index < 2) action(card, index ? '완료 처리' : '시작', t.task, () => { t.stage++; });
+        if (index > 0) action(card, '이전 단계', t.task, () => { t.stage--; });
+        action(card, '삭제', t.task, () => { tasks.splice(tasks.indexOf(t), 1); }).className = 'remove';
+        column.append(card);
+      }
+      board.append(column);
+    });
+  }
+  function commit() {
+    error('');
+    render();
+    window.galpiWork?.save({v:1, tasks});
+  }
+  byId('add').onclick = () => {
+    if (tasks.length >= 80) return error('일정은 최대 80건까지 추가할 수 있습니다.');
+    const row = {task:byId('task').value.trim(), team:byId('team').value.trim(), due:byId('due').value, stage:0};
+    if (!valid(row)) return error('세부 업무, 담당 부서와 완료 기한을 입력하세요.');
+    tasks.push(row);
+    tasks.sort((a, b) => a.due.localeCompare(b.due));
+    byId('task').value = byId('team').value = byId('due').value = '';
+    commit();
+  };
+  window.galpiWork?.onRestore(state => {
+    if (state?.v !== 1 || !Array.isArray(state.tasks) || state.tasks.length > 80 || !state.tasks.every(valid)) return false;
+    tasks = state.tasks;
+    render();
+    return true;
+  });
+  render();
+</script>
+</html>

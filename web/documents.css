@@ -408,3 +408,59 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .recovery-details code { user-select:all; }
 .workspace-drafts .recovery-details { margin:-4px 0 8px 40px; }
 .workspace-drafts .recovery-details summary { padding:0; }
+
+/* Personal skills and draft review */
+.skill-create,.skill-subheading { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.skill-create { margin:15px 0 10px; }
+.skill-create small { flex-basis:100%; line-height:1.55; color:var(--sub); word-break:keep-all; }
+.skill-find { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; padding:6px 0; background:var(--canvas);
+  position:sticky; top:0; z-index:1; }
+.skill-find label { position:relative; min-width:0; }
+.skill-find svg { position:absolute; left:11px; top:50%; transform:translateY(-50%); color:var(--sub); pointer-events:none; }
+.skill-find :is(input,select) { width:100%; min-width:0; padding:9px 10px; min-height:40px; font:inherit;
+  background:var(--canvas); color:var(--ink); border:1px solid var(--border); border-radius:10px; }
+.skill-find input { padding-left:36px; }
+.skill-empty { text-align:center; padding:24px 0 10px; }
+.skill-empty p { margin:0 0 12px; }
+@media (max-width:500px) {
+  .skill-find :is(input,select) { font-size:16px; }
+  .skill-find { grid-template-columns:minmax(0,1fr) minmax(0,40%); }
+  .skill-find select { text-overflow:ellipsis; }
+}
+@media (max-width:410px) {
+  .skill-find { grid-template-columns:minmax(0,1fr); position:static; }
+}
+.skill-subheading { justify-content:space-between; }
+.skill-shortcuts b { overflow:hidden; text-overflow:ellipsis; }
+.skill-row .skill-unavailable { display:inline-block; margin-left:8px; color:var(--bad); font-size:12px; }
+.skill-form { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; border:0; min-width:0; margin:0; padding:0; }
+.skill-form label { display:grid; gap:6px; font-weight:600; min-width:0; }
+.skill-form :is(select,input:not([type=checkbox]),textarea) {
+  width:100%; padding:9px 11px; border-radius:9px; border:1px solid var(--border);
+  background:var(--canvas); color:var(--ink); font-weight:400; font-size:15px; line-height:1.6; text-overflow:ellipsis;
+}
+.skill-form textarea { height:clamp(120px,22dvh,220px); }
+.skill-form .writing-need { margin:0; font-size:13px; color:var(--body); }
+.skill-text { white-space:pre-wrap; }
+.skill-count { margin-top:-10px; text-align:right; }
+.skill-materials { display:grid; gap:9px; padding-top:12px; border-top:1px solid var(--line); }
+.skill-materials small { line-height:1.6; }
+.skill-material {
+  display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; padding:10px;
+  border-radius:10px; background:var(--well);
+}
+.skill-form .skill-material select { min-width:8em; padding:6px 8px; }
+.skill-compare { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:8px; }
+.skill-compare div { padding:10px 12px; background:var(--well); border-radius:10px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; }
+.skill-compare div:last-child { background:var(--tint); }
+.skill-compare small { display:block; margin-bottom:4px; color:var(--sub); font-weight:650; }
+.skill-compare div:last-child small { color:var(--strong); }
+.skill-material label { grid-column:1/-1; display:flex; align-items:center; font-size:13px; font-weight:400; }
+.skill-actions [role=alert] { flex-basis:100%; }
+.skill-actions [role=status] { margin-right:auto; color:var(--strong); font-size:13px; }
+@media (max-width:560px) {
+  .skill-form :is(input:not([type=checkbox]),select,textarea) { font-size:16px; }
+  .skill-material { grid-template-columns:minmax(0,1fr) auto; }
+  .skill-material span { grid-column:1/-1; }
+  :is(.skill-actions,.skill-create) :is(.primary,.secondary) { flex-grow:1; padding-inline:9px; }
+}

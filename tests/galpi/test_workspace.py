@@ -168,10 +168,11 @@ def test_existing_17_links_are_derived_once_and_shared_versions_are_not_global(t
         send(c,path,"one",workspace="a",files=[first,shared])
         other=chat(c)
         send(c,other,"two",workspace="b",files=[shared])
-        # Destructive operations only on this temporary fixture to model a 1.7 store.
+        # Model an older installation immediately after PostgreSQL schema
+        # provisioning, before existing turns have been linked to workspaces.
         with st.db() as db:
             existing=[tuple(t) for t in db.execute("select * from turns order by id")]
-            db.execute("drop table galpi_work_files")
+            db.execute("DELETE FROM galpi_work_files")
             db.execute("delete from settings where name='galpi.links.v1'")
     app=create_app(root,p)
     with TestClient(app,headers={"Authorization":token}) as c:

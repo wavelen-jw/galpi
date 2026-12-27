@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from galpi.backend.store import uid, now
+from galpi.backend.store import uid, now, studio_turn
 from .workspace import linked
 from .shared import same
 
@@ -88,7 +88,8 @@ def mark(db, store, owner, home, d):
     if not d.confirmed or not d.quote.strip():
         raise HTTPException(422, "confirmation_required")
     chat = db.execute("""SELECT c.head,u.personalize,u.epoch FROM active_chats c JOIN users u ON c.owner=u.id
-                         WHERE c.owner=? AND c.id=?""",(owner,d.chat)).fetchone()
+                         WHERE c.owner=? AND c.id=?
+                         AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)""",(owner,d.chat)).fetchone()
     if not chat or not chat["personalize"]:
         raise HTTPException(403, "personalization_unavailable")
     rows = {t["id"]:t for t in store.history(db, owner, chat["head"])}
@@ -106,8 +107,9 @@ def mark(db, store, owner, home, d):
                 or list(rows).index(d.proposal)>list(rows).index(d.turn)
                 or (d.turn==d.proposal and d.side=="question")):
             raise HTTPException(409, "proposal_unavailable")
-    if db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn IN (?,?)",
-                  (owner,d.turn,d.proposal)).fetchone():
+    if (studio_turn(db, d.turn) or studio_turn(db, d.proposal)
+            or db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn IN (?,?)",
+                          (owner,d.turn,d.proposal)).fetchone()):
         raise HTTPException(409,"decision_turn_unavailable")
     if d.applied is not None:
         # Link only a user's explicit attestation to an actual edition stored

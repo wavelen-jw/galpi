@@ -1,7 +1,6 @@
 """Host-side compare-and-swap tests. Stub zip is only a transport fixture, never a generated document."""
 from io import BytesIO
 import json
-import os
 from zipfile import ZipFile
 
 import pytest
@@ -29,6 +28,9 @@ def draft(browsers):
     register(c)
     chat=_thread(c,LUNA).split("/")[-1]
     bridge=c.web.work.state.onedit
+    # This fixture injects live Session objects and tests the one-process
+    # shutdown handoff. Checkpoint data still goes through PostgreSQL.
+    bridge.distributed=False
     with c.web.db() as db:
         o,epoch=db.execute("SELECT owner,u.epoch FROM chats JOIN users u ON u.id=owner WHERE chats.id=?",(chat,)).fetchone()
         member=shared.Member(o,"luna",c.web.models.allowed)
@@ -126,7 +128,7 @@ def test_editor_restart_preserves_only_live_stable_bindings(draft, change):
     s.proof,s.cookie=digest(proof.encode()),digest(cookie.encode())
     s.active['destination']=edition(s.current)
     with c.web.db() as db:
-        s.web_session=db.execute("SELECT name FROM settings WHERE name GLOB 'work.account-session.*' AND value LIKE ?",
+        s.web_session=db.execute("SELECT name FROM settings WHERE starts_with(name,'work.account-session.') AND value LIKE ?",
                                  (str(s.owner).partition('-')[2]+':%',)).fetchone()[0]
     blob=transport('preserved draft')
     s.released=s.current
@@ -455,30 +457,22 @@ def test_retired_checkpoint_cannot_be_approved_and_latest_is_openable(draft):
     assert opened["file"]["sha256"]==digest(latest) and "recovered" not in opened
 
 
-@pytest.mark.parametrize("postgres",[False,True])
+@pytest.mark.parametrize("distributed",[False,True])
 def test_private_recovery_is_exact_and_preserves_only_valid_settings(
-        browsers,site,tmp_path,monkeypatch,postgres):
+        browsers,monkeypatch,distributed):
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import quote
-    from galpi import pg_primary, workspace
+    from galpi import workspace
     from galpi.onedit import transient
-    from galpi.website import Site, private
     from tests.galpi.test_onedit import LOCAL
-    if postgres:
-        if os.getenv("GALPI_TEST_PG")!="1":
-            pytest.skip("requires isolated PostgreSQL")
-        root=tmp_path/"isolated"
-        with pg_primary.postgres() as pg:
-            pg_primary.initialize(root,pg,uid("galpi_desk_"))
-        monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES", raising=False)
-        host=Site.members(site.web.legacy,private(root,*site.models),site.web.archive)
-        c=browsers(host)
-    else:
-        c=browsers()
+    c=browsers()
     register(c)
     chat=_thread(c,LUNA).split("/")[-1]
     bridge=c.web.work.state.onedit
-    assert bridge.distributed==postgres
+    # Both modes use PostgreSQL. Only the session handoff differs.
+    assert bridge.distributed
+    if not distributed:
+        bridge.distributed=False
     bridge.models=c.web.models
     folder,scope=[c.post(LUNA+"/workspaces",json={"title":title}).json()["name"] for title in ("보관","검색")]
     name="회의안.hwpx"
@@ -494,7 +488,7 @@ def test_private_recovery_is_exact_and_preserves_only_valid_settings(
         s=Session(shared.Member(owner,"luna",c.web.models.allowed),chat,epoch,"","",connected=True,
                   current=dict(LOCAL,hostVersion=sid),active=dict(name=name,base=sid,source=sid,turn=None),
                   observed={"exportDocument"})
-        if postgres:
+        if distributed:
             transient.track(bridge,db,s)
         else:
             bridge.sessions[s.sid]=s

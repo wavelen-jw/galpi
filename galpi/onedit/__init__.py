@@ -4,9 +4,9 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import secrets
-import sqlite3
+from importlib import import_module
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import ingest
@@ -15,6 +15,7 @@ from galpi.backend.store import digest
 from . import forms, review, templates, checkpoints
 from .context import REPORT_STYLE
 from .. import writing
+from ..writing import personal as personal_skills
 from .assets import Config, FrameBoundary, body, payload
 from .policy import Policy, TTL, binding, check, edition, exact, ident, ms, record, sha, validate_access
 
@@ -43,8 +44,28 @@ class Bridge(Policy):
             return data
         if data.get("mode") == "compose":
             exact(data, "mode writing")
-            guide, receipt = writing.bind(db, owner, params.files, data["writing"],
-                                          selected=bool(params.target))
+            spec = data["writing"]
+            from ..backend.request_models import conversation_only, restricted_input
+            if isinstance(spec, dict) and "studio" in spec:
+                from ..writing import studio
+                return studio.bind(db, owner, spec, params, turn_store or self.store, destination, workspace)
+            if (isinstance(spec, dict) and set(spec) == {"key", "sha256"}
+                    and all(type(v) is str for v in spec.values()) and spec["key"].startswith("personal-")):
+                if (getattr(turn_store, "thread_only", False) or restricted_input(params)
+                        or conversation_only(params)):
+                    raise HTTPException(400, "conflicting_source_scope")
+                # Only pin access here. Reading a long attachment or waiting
+                # for local embeddings must not block the admission write lock.
+                item = personal_skills.check(db, owner, spec, "manual")
+                personal_receipt: dict[str, object] = dict(kind="personal", selection="manual", title=item["title"], **spec)
+                if connection := item.get("connection"):
+                    from ..connectors import skill_use
+                    personal_receipt["connectionUse"] = skill_use(turn_store, connection)
+                if turn_store is not None and getattr(turn_store, "common", False):
+                    turn_store.editor_origins.update(personal_skills.origins(db, owner, personal_receipt))
+                return dict(mode="compose", writing=personal_receipt)
+            else:
+                guide, receipt = writing.bind(db, owner, params.files, spec, selected=bool(params.target))
             selected = dict(mode="compose", guide=guide, writing=receipt)
             if receipt["kind"] == "builtin" and receipt.get("style", "public-report") == "public-report":
                 selected["style"] = REPORT_STYLE
@@ -92,9 +113,21 @@ class Bridge(Policy):
         except (ValueError, TypeError, AttributeError, KeyError):
             raise HTTPException(422,'editor_input') from None
 
-    def action(self,db,owner,name,d):
+    def action(self,db,owner,name,d,plugins=None):
         if name in ("templates","template-add","template-remove"):
             return templates.action(self.store,db,owner,name,d)
+        if name == "personal-save" and isinstance(d.get("connection"), dict):
+            registry = getattr(getattr(self.store, "live_sources", None), "registry", None)
+            if not registry:
+                raise HTTPException(403, "editor_skill_connector")
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            registry.validate_reference(db, owner, d["connection"].get("id"))
+        if name.startswith("studio-") or name == "personal-delete" or (name == "personal-save" and "studioRevision" in d):
+            from ..writing import notebook
+            return notebook.action(db, owner, name, d)
+        if name.startswith("personal-"):
+            return personal_skills.action(db, owner, name, d)
         if name == "writing-skills":
             exact(d, "")
             return writing.catalog()
@@ -161,7 +194,9 @@ class Bridge(Policy):
             return {'expiresAt':s.expires}
         if name=='plan':
             check(not s.receipt,'editor_save_pending',409)
-            return review.plan(self.store,db,s,d)
+            return review.plan(self.store,db,s,d,plugins)
+        if name == "plugin-pin":
+            return review.plugin_pin(db,s,plugins,d)
         if name=="memo-pin":
             from .memo_batch import personal
             return personal(db,s,d)
@@ -197,6 +232,8 @@ class Bridge(Policy):
         if name=='review':
             return review.review(self.store,db,s,d)
         if name=='approve':
+            if s.review and (run_hash := s.review["grant"].get("plugin")):
+                check(review.plugin_grant(db,s,plugins,d.get("plugin")) == run_hash)
             if s.draft and s.review and s.review["grant"].get("method")=="openDocument":
                 if s.draft.get('head'):
                     checkpoints.confirm_location(db,s,d.get("context"))
@@ -279,13 +316,15 @@ class Bridge(Policy):
                 db.execute('BEGIN IMMEDIATE')
             s=self.get(db,d['sessionId'],owner)
             s.same(d['binding'])
+            # A successful save consumes the export grant. Until acknowledged,
+            # a retry must recover the pending receipt instead of saving again.
+            check(not s.receipt,'editor_save_pending',409)
             if not s.active or not s.current or 'exportDocument' not in s.observed:
                 raise HTTPException(403, 'editor_denied')
             check(type(d['exportRevision']) is int and type(d['byteLength']) is int
                   and d['exportRevision']==s.current['mutationRevision'] and len(data)==d['byteLength']
                   and digest(data)==sha(d['sha256']) and data.startswith(b'PK\x03\x04'),
                   'editor_export',422)
-            check(not s.receipt,'editor_save_pending',409)
             editor_id=s.current['documentId']
             doc=s.active.copy()
             name=doc['name']
@@ -446,7 +485,7 @@ def install(app):
         return
     bridge=Bridge(config,app.state.store)
     with bridge.store.db() as db:
-        db.executescript(LINKS+templates.SCHEMA+checkpoints.SCHEMA)
+        db.executescript(LINKS+templates.SCHEMA+checkpoints.SCHEMA+personal_skills.SCHEMA)
     app.state.onedit=bridge
     bridge.store.editor_links=True
     app.add_middleware(FrameBoundary,bridge=bridge)
@@ -461,14 +500,14 @@ def install(app):
             finally:
                 try:
                     bridge.suspend()
-                except sqlite3.Error:
+                except import_module("psycopg").Error:
                     logging.getLogger(__name__).warning("Editor restart handoff unavailable; existing checkpoints retained")
 
     app.router.lifespan_context=editor_lifespan
     api=APIRouter(prefix="/api/onedit")
 
     @api.post("/{action}")
-    async def request(action:str, request:Request, owner:str=Depends(app.state.identity)):
+    async def request(action:str, request:Request, background:BackgroundTasks, owner:str=Depends(app.state.identity)):
         try:
             if action in ('save','checkpoint'):
                 check(request.headers.get("content-type")=="application/octet-stream")
@@ -484,7 +523,7 @@ def install(app):
                     ):
                         try:
                             recovered = await asyncio.to_thread(checkpoints.recover_rejected,bridge,owner,meta,raw)
-                        except (HTTPException, OSError, sqlite3.Error, ValueError):
+                        except (HTTPException, OSError, import_module("psycopg").Error, ValueError):
                             recovered = False
                         if recovered:
                             return JSONResponse({"detail":"editor_private_recovery","recovery":recovered},
@@ -493,22 +532,30 @@ def install(app):
                 from ..ops_log import emit
                 emit("editor.saved", data={"version":result.get("version"), "bytes":len(raw)})
                 return result
-            d=await payload(request,forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536)
-            if action == "writing-save":
-                exact(d, "turn markdown")
-                return await asyncio.to_thread(writing.save, bridge.store, owner, ident(d["turn"]), d["markdown"])
+            limit = forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536
+            d=await payload(request,1_048_576 if action == "studio-checkpoint" else limit)
             if action == "weekly-compile":
                 from .weekly import compile_weekly
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))
             with bridge.store.db() as db:
                 if bridge.distributed:
-                    bridge.models=app.state.turn_models
-                result = bridge.action(db,owner,action,d)
+                    bridge.models=getattr(app.state,"turn_models",None)
+                result = bridge.action(db,owner,action,d,getattr(app.state,'plugins',None))
                 if action == "session":
                     bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
                     if bridge.distributed:
                         bridge.sessions.pop(result["sessionId"])
-                return result
+            if action in ("personal-save", "personal-copy", "studio-checkpoint"):
+                from ..writing.passage_index import schedule
+                if action == "studio-checkpoint":
+                    background.add_task(schedule, bridge.store, owner, draft=d["snapshot"].get("materials"))
+                else:
+                    background.add_task(schedule, bridge.store, owner, skill=result["key"])
+            if action in ("personal-save", "personal-copy"):
+                from ..writing.semantic import prime
+                public = ("key", "sha256", "title", "description", "tags", "outputType")
+                background.add_task(prime, bridge.store, {k: result[k] for k in public if k in result})
+            return result
         except HTTPException as exc:
             if exc.detail in ("editor_session", "editor_access_changed", "editor_changed",
                               "editor_release_changed", "editor_save_verify"):

@@ -3,6 +3,7 @@
 import asyncio
 from functools import partial
 import json
+import re
 import time
 
 from galpi.core import engine, nemotron, tools
@@ -14,7 +15,7 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
-from .models import features
+from .models import SOLAR, features
 from . import search_web
 from . import personal as memory
 from .continuity import fit
@@ -22,8 +23,14 @@ from .skills import active, registered
 from .packing import refill, select_passages
 from .reading import Reading
 from .sources import Library
-from .writing.lookup import Lookup
+from .writing.lookup import Lookup, check_selection
 from .writing.profiles import POLICY_FORMAT, policy_format
+
+
+# A selected aggregate already has an immutable source. External research
+# remains available when the user explicitly asks for it alongside the data.
+_WEB_REQUEST = re.compile(
+    r"웹|인터넷|온라인|외부\s*(?:자료|출처|검색|조사)|뉴스|검색해|찾아봐|\b(?:web|internet|online|search)\b", re.I)
 
 
 _UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batches remaining "
@@ -31,6 +38,9 @@ _UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batch
            "Disclose incomplete coverage.")
 _COMPLETE = (" All extracted text blocks of the current attachments are already present. "
              "Use the supplied passages and their refs directly.")
+_SEARCH = ("Find relevant originals across files, past chats and local collections "
+           "by keyword and meaning, even when the user gives no filename. "
+           "Results are original passages grouped by source, not decisions. ")
 
 
 def menu(web, personal, collections):
@@ -44,10 +54,7 @@ def menu(web, personal, collections):
     if "documents" in kinds:
         kinds.append("outline")
     search = schema(
-        "search", "Find relevant originals across files, past chats and local collections "
-        "by keyword and meaning, even when the user gives no filename. "
-        "Results are original passages grouped by source, not decisions. "
-        + " ".join(f"{k}: {desc}." for k, desc in collections.items()),
+        "search", _SEARCH + " ".join(f"{k}: {desc}." for k, desc in collections.items()),
         {"query": text})
     scoped = schema(
         "search_in", "Narrow a search to one collection. Use outline for file sections "
@@ -68,6 +75,51 @@ def menu(web, personal, collections):
         "attached files, same-name editions, or a confirmed record's origin. "
         "Links alone imply neither acceptance nor precedence.", {"source": text})
     return [search, scoped, reader, links] + options
+
+
+def _complete_dialogue(store, items):
+    """Check the packed first request, including visible text from another model."""
+    from .core.solar_stream import clean_tool_text
+    scope = getattr(store, "references", None)
+    if (not scope or scope.documents or scope.history or scope.linked or store.files
+            or not store.rows or len(items) != 2 * len(store.rows) + 1 or items[-1].get("role") != "user"):
+        return False
+    for row, question, answer in zip(store.rows, items[:-1:2], items[1::2], strict=True):
+        if (row["access"] not in ("raw", "shared") or json.loads(row["refs"])
+                or question.get("role") != "user" or question["content"][-1]["text"] != row["question"]
+                or answer.get("role") != "assistant" or not row["answer"] or answer["content"] != row["answer"]
+                or clean_tool_text(row["answer"])[1]):
+            return False
+    return True
+
+
+def _solar_skill_tools(menu, *, complete, delivered, selected_last=False):
+    # A shared skill's materials are not in the recipient's file search. Keep
+    # each description within the original menu's byte allowance.
+    if delivered:
+        hint = "스킬 지침과 참고 구간은 이미 제공됐습니다. 별도 근거가 필요할 때만 일반 자료를 검색하세요. "
+    else:
+        hint = "스킬 지식과 서식은 writing_method로 조회하세요. 별도 근거가 필요할 때만 일반 자료를 검색하세요. "
+    result = []
+    for tool in menu:
+        name = tool.get("name")
+        if complete and name in {"search", "search_in", "read", "related"}:
+            # The sole collection is the current dialogue, already included
+            # verbatim. Skill materials remain available via writing_method.
+            continue
+        if name == "search":
+            tool = dict(tool, description=hint + tool["description"].removeprefix(_SEARCH))
+        elif name == "search_in":
+            tool = dict(tool, description="일반 자료 한 곳 검색. outline은 목차·판본. 빈 검색어로 대화나 목차를 나열합니다.")
+        if name == "writing_method":
+            if complete and selected_last:
+                # The omitted reader more than covers this location hint.
+                tool = dict(tool, description="지정한 수정 원문은 바로 앞 assistant 메시지 전문입니다. "
+                            "그 문안에서 요청한 곳만 수정하세요. " + tool["description"])
+            result.insert(0, tool)
+        else:
+            result.append(tool)
+    return result
 
 
 class Access(tools.Access):
@@ -192,7 +244,7 @@ class Access(tools.Access):
                 self.guard(db)
             if time.monotonic() >= self.until:
                 raise TimeoutError
-            return self.writing.read(args)
+            return await asyncio.to_thread(self.writing.read, args)
         context = getattr(self.params, "onedit", None)
         if (context and context.get("mode") == "working" and name == "read"
                 and isinstance(args, dict) and args.get("source") == "working"):
@@ -321,8 +373,9 @@ class Run(engine.Run):
 
     def __init__(self, *args, skills=()):
         self.local_collections_only = False
+        self.only_conversations = False
         self.native_web = False
-        self.writing = None
+        self.writing: Lookup | None = None
         self.drafting = False
         self.started_at = time.monotonic()
         self.context_seconds = 0.0
@@ -330,6 +383,7 @@ class Run(engine.Run):
         self.source_comparison = None
 
         def active_menu(web, personal, collections):
+            doc = getattr(self.params, "onedit", None)
             self.evidence.attachments_only = self.current_input_only()
             self.evidence.conversation_only = conversation_only(self.params)
             if self.evidence.attachments_only or self.evidence.conversation_only:
@@ -347,20 +401,20 @@ class Run(engine.Run):
                         limited.append(option)
                 return limited
             self.local_collections_only = bool(collections) and set(collections) <= {"memory", "conversations"}
+            self.only_conversations = bool(collections) and set(collections) == {"conversations"}
             tracking = getattr(self.store, "auto_memory", True)
             available = menu(web, personal and tracking, collections)
             if getattr(self.store, "common", False) and personal and tracking and not web:
                 available = [memory.ACCOUNT_MEMORY if t is memory.MEMORY else t for t in available]
             model = features(self.store, self.provider)
-            doc = getattr(self.params, "onedit", None)
             if (not web and getattr(self.params, "writing_mode", None) == "auto"
                     and not self.params.correction and
                     (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
-                # Only public, reviewed packages. No access to the user's files or
-                # previous provider's guides when switching models on a thread.
+                # A visiting provider has a branch grant only, not an account library.
                 self.writing = Lookup(scoped=bool(model and model.scoped_writing))
                 target = self.params.target or (doc or {}).get("_writing_turn")
-                option = self.writing.offer(self.store, self.row, target)
+                owner = None if getattr(self.store, "thread_only", False) else self.owner
+                option = self.writing.offer(self.store, self.row, target, owner=owner)
                 if option:
                     available.append(option)
             if doc and doc.get("mode") == "working" and not web:
@@ -375,6 +429,9 @@ class Run(engine.Run):
                         tool["description"] += (
                             _UNREAD + " Distinguish cited file facts, user decisions and "
                             "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
+            if (not web and any("statistics" in r for r in getattr(self.store, "connector_records", ()))
+                    and not _WEB_REQUEST.search(self.params.text)):
+                return available
             if web or (getattr(self.store, "auto_tools", False) and model):
                 if search_web.configured():
                     # The legacy web-only mode must also stay inside the gateway.
@@ -408,27 +465,52 @@ class Run(engine.Run):
                     await emit(event, value)
             self.emit = progress
 
+    def drop_optional_tools(self):
+        if not self.writing or not self.writing.methods:
+            return False
+        self.writing.failed = True
+        self.writing.methods.clear()
+        self.tool_reserve = 0
+        self.tools = [t for t in self.tools if t.get("name") != "writing_method"]
+        return True
+
     def view(self):
         start = time.monotonic()
         if self.evidence.attachments_only:
             doc = getattr(self.params, "onedit", None)
             if (self.params.web or self.params.target or (doc and (
                     doc.get("mode") not in ("file", "compose")
-                    or (doc.get("writing") and doc["writing"].get("kind") != "builtin")))):
+                    or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
+        if self.writing and (method := self.writing.refine(self.evidence)):
+            self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
+            self.tool_reserve = self.writing.reserve
+            self._tool_settings()
         if getattr(self.store, "references", None) and self.store.references.original_file:
             from .recall import prepare_comparison
             prepare_comparison(self.evidence, frames)
         from .packing import paired_changes
         paired_changes(frames[-1].records)
+        if records := getattr(self.store, "connector_records", None):
+            from .connectors import add_passages
+            add_passages(self, frames[-1], records)
         context = getattr(self.params, "onedit", None)
         if context:
             # One turn only, before the existing budget fit. Never replay selection handles.
             from .onedit.context import document_frame
-            frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
-        if self.writing and not context:
-            self.writing.annotate(frames)
+            if context.get("writing", {}).get("kind") == "personal" and "guide" not in context:
+                from .writing.personal import manual
+                context["guide"], proof = manual(self.evidence, context["writing"], self.row["question"])
+                context["writing"].update(proof)
+            if "_trial" in context:
+                from .writing.personal import trial
+                context["guide"], context["_review"] = trial(
+                    self.evidence, context["_trial"], context["_check_selection"], self.row["question"])
+            if context.get("writing", {}).get("studio") != "control":
+                frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
+        if self.writing and self.writing.methods:
+            self.writing.annotate(frames, document=bool(context))
         self.context_seconds += time.monotonic() - start
         return frames
 
@@ -437,7 +519,7 @@ class Run(engine.Run):
         if self.access.public_only:
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
-        from .reference_scope import self_contained
+        from .reference_scope import recall_requested, self_contained
         if self.local_collections_only and self_contained(self.store, self.params, items):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
         if self.access.live_connection:
@@ -448,6 +530,17 @@ class Run(engine.Run):
                     if tool.get("name") == "read" else tool for tool in menu]
         if self.writing and self.writing.delivered:
             menu = self.writing.remaining(menu)
+        if SOLAR.matches(self.provider.key):
+            manual = (getattr(self.params, "onedit", None) or {}).get("writing", {})
+            if manual.get("kind") == "personal":
+                return _solar_skill_tools(menu, complete=False, delivered=True)
+            if self.writing and any(k.startswith("personal-") for k in self.writing.methods):
+                complete = bool(self.writing.personal_source and self.only_conversations
+                                and not recall_requested(self.params.text)
+                                and _complete_dialogue(self.store, items))
+                delivered = any(p["kind"] == "personal" for p in self.writing.delivered.values())
+                selected_last = complete and self.params.target == self.store.rows[-1]["id"]
+                return _solar_skill_tools(menu, complete=complete, delivered=delivered, selected_last=selected_last)
         return menu
 
     async def measure(self, items, caps, bound):
@@ -559,6 +652,8 @@ class Run(engine.Run):
             self.evidence.reading = Reading(items[-1], self.evidence.current_files)
         if kind == "tool" and items:
             self.access.accept_result(items[0])
+            if self.writing:
+                self.writing.accept(items[0])
         if kind == "input" and items and getattr(self.store, "common", False):
             from .recall import receipt
             self.context_refs = receipt(items[-1])
@@ -702,6 +797,11 @@ class Run(engine.Run):
                 if used and not used.issubset(m["id"] for m in self.evidence.memory_rows(db)):
                     raise PermissionError("memory_changed")
         context = getattr(self.params, "onedit", None)
+        manual = (context or {}).get("writing", {})
+        if manual.get("kind") == "personal":
+            check_selection(db, self.owner, manual, "manual")
+        if self.writing:
+            self.writing.guard(db)
         if self.form or (context and "_check_selection" in context):
             from fastapi import HTTPException
             from .onedit import checkpoints
@@ -730,6 +830,9 @@ class Run(engine.Run):
             if (s.form is not scan or scan.turn != self.turn or scan.bound != s.current
                     or min(s.expires, scan.expires) <= ms()):
                 raise PermissionError("form_stale")
+        if getattr(self.store, "connector_records", None) or getattr(self.store, "connector_grants", None):
+            from .connectors import guard
+            guard(db, self)
         # Revalidate before sending a follow-up and before publishing a citation.
         for ref in self.evidence.refs:
             if ref["source"].startswith("G."):
@@ -765,15 +868,26 @@ class Run(engine.Run):
             self.receipts[-1]["documentOrigins"] = sorted(self.store.editor_origins)
         from .shared import inherit_turn
         inherit_turn(db, self)
+        if self.status == "completed" and self.receipts:
+            from .tool_market_store import delivered_skills
+            delivered_skills(db, self.owner, self.receipts)
+        if records := getattr(self.store, "connector_records", None):
+            from .connectors import persist
+            persist(db, self, records)
         memory.commit(self, db)
         if getattr(self.store, "common",False) and self.store.auto_memory:
             from .daily import enqueue
             enqueue(db, self)
+        # Only a successfully committed private trial may display its excerpts.
+        # Cancelled runs (including permission changes) never retain review text.
+        context = getattr(self.params, "onedit", None)
+        if context and "_review" in context:
+            context["writing"].update(materials=context["_review"], deliveredSha256=digest(context["guide"].encode()))
 
     async def finish(self):
         post_start = time.monotonic()
         if self.receipts:
-            if self.evidence.attachments_only:
+            if self.current_input_only():
                 self.receipts[-1]["currentOnly"] = True
             self.receipts[-1].update(getattr(self.evidence, "recall_timings", {}))
             self.receipts[-1]["setupSeconds"] = round(getattr(self, "setup_seconds", 0.), 4)

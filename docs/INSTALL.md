@@ -1,10 +1,10 @@
 # 갈피 설치와 운영
 
-[사용법으로 돌아가기](../README.md) · [신규 설치](#신규-설치) · [서빙](#서빙) · [기관 로그인](#폐쇄망-기관-로그인-연동) · [공동편집](../galpi/SHARING.md#선택형-온편집-연결) · [업무자료 보존·백업·이관](STORAGE.md) · [검증](#검증) · [오프라인 설치](#오프라인-설치-묶음)
+[사용법으로 돌아가기](../README.md) · [신규 설치](#신규-설치) · [2.5.2에서 갱신](#갈피-252에서-갱신) · [서빙](#서빙) · [기관 로그인](#폐쇄망-기관-로그인-연동) · [공동편집](../galpi/SHARING.md#선택형-온편집-연결) · [업무자료 보존·백업·이관](STORAGE.md) · [검증](#검증) · [오프라인 설치](#오프라인-설치-묶음)
 
-빌드부터 실행까지 아래 명령은 저장소 최상위 폴더에서 실행합니다. 개인 편집에는 갈피 앱과 온편집 런타임이 필요합니다. 실시간 공동편집을 사용하려면 아래 2.1.1 키트로 개인 편집과 공동편집을 함께 설치하세요.
+빌드부터 실행까지 아래 명령은 저장소 최상위 폴더에서 실행합니다. 개인 편집에는 갈피 앱과 온편집 런타임이 필요합니다. 실시간 공동편집을 사용하려면 아래 2.1.12 키트로 개인 편집과 공동편집을 함께 설치하세요.
 
-기존 운영 웹을 갱신할 때는 [운영 배포와 버전 관리](systemd/production.md#운영-배포와-버전-관리)를 따릅니다. 설치된 갈피와 온편집의 버전은 **서비스 소개 → 기술 문서**에서 각각 확인합니다.
+기존 운영 웹은 [운영 배포와 버전 관리](systemd/production.md#운영-배포와-버전-관리)에 따라 새 프로세스를 시작하기 전에 [DB를 갱신](#갈피-252에서-갱신)하세요. 설치된 갈피와 온편집의 버전은 **서비스 소개 → 기술 문서**에서 각각 확인합니다.
 
 ## 저장소 구조
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | `galpi/` | 회원 웹, 업무 검색·개인화, 작성 스킬, 온편집 연동 |
 | `galpi/core/` | 대화 실행기, 모델 입력 구성, Solar 연결, Nemotron 색인 |
-| `galpi/backend/` | 공통 문서 파서, PostgreSQL 및 SQLite 저장소, 내부 API, 검색과 모델 프로토콜 |
+| `galpi/backend/` | 공통 문서 파서, PostgreSQL 저장소, 내부 API, 검색과 모델 프로토콜 |
 | `tests/backend/`, `tests/core/`, `tests/galpi/` | 백엔드, 대화 실행기, 제품 기능의 Python 회귀검사 |
 | `web/` | 갈피 채팅과 편집 패널 |
 | `public/` | 기술 안내와 모델 종합평가 페이지 |
@@ -28,7 +28,7 @@ Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍�
 
 ```bash
 # Ubuntu에서 필요한 경우
-sudo apt-get install python3.12-venv poppler-utils util-linux
+sudo apt-get install python3.12-venv poppler-utils util-linux postgresql-client
 
 git clone https://github.com/wavelen-jw/galpi.git
 cd galpi
@@ -37,20 +37,23 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.lock
 npm ci --ignore-scripts
+```
+
+**공동편집을 포함할 때**는 [온편집 2.1.12 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 SDK·임베드 런타임·공동 서버를 한 세트로 갖추고 웹을 빌드합니다. Node.js 22.23.1을 사용합니다. 개인 편집도 같은 키트를 사용하므로 아래 개인 전용 빌드는 건너뜁니다.
+
+**개인 편집 전용 공개판**은 다음 명령으로 빌드합니다.
+
+```bash
 GALPI_ONEDIT_VERSION=2.0.2 npm run build -- --base /work/
 ```
 
 빌드는 [온편집 2.0.2 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.0.2)의 SDK와 편집기 런타임을 다운로드하고 지문을 확인합니다. 서빙에는 빌드 결과 `dist/`와 같은 릴리스의 `.onedit/releases/2.0.2/`이 필요합니다. 이미 준비된 세트로 오프라인 빌드를 할 수 있습니다.
 
-폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 2.0.2 /path/to/assets`로 준비합니다. 위 2.0.2 예시는 개인 편집 전용입니다. 실시간 공동편집에는 Node.js 22.23.1과 [2.1.1 공동편집 서버 및 전환 절차](../galpi/SHARING.md#선택형-온편집-연결)가 필요합니다.
+폐쇄망에서는 같은 릴리스의 SDK, 편집기 런타임과 `SHA256SUMS`를 한 폴더로 옮겨 `python scripts/stage_onedit.py --version 2.0.2 /path/to/assets`로 준비합니다.
 
 ```bash
 GALPI_ONEDIT_VERSION=2.0.2 GALPI_ONEDIT_OFFLINE=1 npm run build -- --base /work/
 ```
-
-### 선택 사항 · 온편집 공동편집과 검토 메모 시험
-
-[온편집 2.1.1 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 SDK, 임베드 런타임과 공동 서버를 함께 확인합니다. 기존 기간제 공동편집을 사용했다면 먼저 [기존 서비스 전환 순서](../galpi/SHARING.md#기존-서비스-전환-순서)를 읽고 저장·종료와 데이터베이스 전환을 완료하세요. 이전 SDK나 런타임을 따로 지정할 수 없습니다.
 
 ### 첫 실행에만 저장소 초기화
 
@@ -69,15 +72,9 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 
 신규 설치에는 빈 평가 자료 목록이 들어갑니다. 운영 DB, 기존 계정, 첨부, 비공개 평가 원문, 모델 가중치, API 키는 Git에 포함하지 않습니다. 기존 운영 환경은 기존 저장소를 연결해서 사용하세요.
 
-### 회원 데이터베이스 준비
+### 회원·게스트 데이터베이스 준비
 
-기존 PostgreSQL 설치는 이 버전을 기동하기 전에 [자료 취합 테이블 추가와 실행 권한 설정](HWPX-COLLECTION.md#기존-postgresql-설치-전환)을 진행합니다. 자료 취합에서 메일 회신도 받으려면 [네이버웍스 일반용 연결](HWPX-COLLECTION.md#네이버웍스-일반용-연결) 또는 [IMAP 연결](HWPX-COLLECTION.md#imap-연결과-판단-기준)을 참고하세요. [전용 시험 앱 등록과 모의 인증 확인](WORKS-TRIAL.md)은 운영 DB를 사용하지 않습니다.
-
-기존 PostgreSQL에서 문서 메모 기능이 포함된 개발본으로 갱신할 때는 백업 후 스키마 소유자 계정으로 대상 갈피 스키마를 확인하고 `search_path`를 해당 스키마로 지정합니다. 새 버전 기동 전에 [메모 이력 추가 SQL](../scripts/galpi_memo_upgrade.sql)을 한 번 실행합니다. 새로 초기화하는 경우 이미 포함되어 있습니다.
-
-기존 PostgreSQL에 `galpi_desk`만 있고 `galpi_desk_places`가 없는 경우 임시본의 업무공간 위치를 저장할 테이블을 추가합니다. 웹과 작업자의 쓰기를 중지하고 DB·원본·임시본을 백업합니다. 갈피 스키마 소유자로 접속해 해당 스키마와 `pg_temp` 순서로 `search_path`를 지정하고 [임시본 위치 추가 SQL](../scripts/galpi_draft_places_upgrade.sql)을 한 번 실행합니다. 별도 웹 계정에는 새 테이블의 조회·삽입·수정·삭제 권한과 `galpi_desk_places_rowid_seq` 시퀀스의 사용 권한을 부여합니다. 기존 임시본과 판본 수를 대조하고 웹 계정의 쓰기 동작을 확인한 다음 서비스를 시작합니다.
-
-회원 웹과 색인 작업자의 기본 저장소는 PostgreSQL입니다. 백업에서 이관할 때는 아래 신규 설치 단계를 건너뛰고 [기존 회원 데이터 이관](STORAGE.md#회원용-업무-원장을-postgresql로-전환하기)을 따르세요.
+**신규 설치 전용**입니다. 회원 웹과 게스트 대화는 한 PostgreSQL 데이터베이스에서 서로 다른 스키마와 저장 경로를 사용합니다. 초기화하면 업무도구와 사용량 통계 테이블도 생성됩니다. 기존 설치는 [갱신 절차](#갈피-252에서-갱신)를 따르세요.
 
 1. PostgreSQL에 갈피 전용 DB를 만들고 해당 DB에서 관리자가 `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`을 실행합니다. 선택 기능인 벡터 후보 검색에는 pgvector도 필요합니다.
 2. libpq 서비스 파일이나 `PGHOST`, `PGDATABASE`, `PGUSER`로 전용 DB에 접속합니다. 비밀번호가 필요하면 접근을 제한한 패스워드 파일을 사용합니다. 스키마 생성 권한이 있는 계정으로 한 번만 실행하세요.
@@ -85,18 +82,75 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 ```bash
 umask 077
 python -m galpi.pg_primary "$GALPI_HOME/work" --initialize galpi_work01
+python -m galpi.pg_primary "$GALPI_HOME/preview" --initialize galpi_guest01
 ```
 
-3. 별도 웹 계정을 사용한다면 DB 연결과 임시 테이블 생성 권한을 확인하고 아래 예시의 역할명을 실제 계정으로 바꿔 적용합니다. 웹과 색인 작업자 모두 같은 DB와 파일 경로를 사용해야 합니다.
+3. 별도 웹 계정을 사용한다면 DB 연결과 임시 테이블 생성 권한을 확인하고 아래 예시의 역할명을 실제 계정으로 바꿔 적용합니다. 웹과 색인 작업자 모두 같은 DB와 파일 경로를 사용해야 합니다. 회원용과 게스트용은 서로 다른 경로와 스키마를 지정하고 각각 백업하세요.
 
 ```sql
-GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA galpi_work01 TO galpi_web;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_work01 TO galpi_web;
-REVOKE INSERT, UPDATE, DELETE ON galpi_work01._galpi_primary FROM galpi_web;
+GRANT USAGE ON SCHEMA galpi_work01, galpi_guest01 TO galpi_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA galpi_work01, galpi_guest01 TO galpi_web;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_work01, galpi_guest01 TO galpi_web;
+REVOKE INSERT, UPDATE, DELETE ON galpi_work01._galpi_primary, galpi_guest01._galpi_primary FROM galpi_web;
 ```
 
-4. 웹과 작업자 실행 환경에 접속 설정을 유지하고 `GALPI_WORK_DB=postgres`, `GALPI_REQUIRE_PRIMARY=1`을 지정합니다. 표식 파일이 없거나 DB와 일치하지 않으면 시작이 중단됩니다. 격리 시험이나 복귀용 SQLite 사본을 쓰려면 강제 설정을 해제하고 `GALPI_WORK_DB=sqlite`를 명시합니다.
+4. 웹과 작업자 실행 환경에 같은 접속 설정을 유지하세요. `GALPI_WORK_DB`를 지정한다면 값은 `postgres`입니다. 표식 파일이 없거나 DB와 일치하지 않으면 시작이 중단됩니다. 관리자용 [모델 사용량과 예상 비용](OPERATIONS-LOG.md#모델-사용량과-예상-비용)은 회원 DB의 월별 합계를 사용합니다.
+
+## 갈피 2.5.2에서 갱신
+
+### 1. 기존 자료와 배포 파일 확인
+
+- 진행 중인 답변과 동기화를 마치고 웹·색인·자동 정리 등 쓰기를 중지합니다. [DB와 원본·임시본](STORAGE.md#postgresql-정기-백업과-복원), 게스트 기록, 공동편집 작업 저장소와 기존 배포본을 함께 보관하고 복원 가능 여부를 확인합니다. 기존 회원 저장소에 초기화 명령을 다시 실행하지 마세요.
+- 새 소스와 웹 빌드 `dist/`, 같은 온편집 키트를 준비합니다. 배포 시 `galpi/` 전체를 포함하세요. 웹 서버가 `galpi/plugin_work.js`와 `galpi/plugin_fetch.js`를 직접 읽습니다. **예제 내려받기**에는 저장소 루트의 `docs/examples/` 전체가 필요합니다.
+- DB 갱신 환경에는 아래 다섯 스크립트와 `galpi/`의 `postgres.sql`, `model_usage.sql`, `connectors.sql`, `plugins.sql`, `tool_market.sql`을 원래 경로대로 둡니다. 일부 스크립트가 `../galpi/`의 SQL을 불러옵니다. `requirements.lock`의 PostgreSQL 드라이버와 `psql`도 필요합니다.
+
+### 2. 회원 스키마와 사용량 갱신
+
+기존 DB에 접속하는 스키마 소유자로 새 소스 루트에서 실행합니다. `GALPI_WORK_DATA`는 기존 회원 저장소입니다. 단독 설치는 `$GALPI_HOME/work`를 사용합니다. [기관과 요금 설정](OPERATIONS-LOG.md#기관과-요금-설정)을 쓰면 같은 설정을 먼저 불러오세요.
+
+```bash
+(
+  set -eu
+  work=${GALPI_WORK_DATA:-"${GALPI_HOME:?}/work"}
+  python -m galpi.model_usage --upgrade "$work"
+  schema=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema"])' "$work/.galpi-primary")
+  psql -X -w -v ON_ERROR_STOP=1 -c "SET search_path TO $schema,pg_temp" \
+    -f scripts/galpi_personal_skills_upgrade.sql \
+    -f scripts/galpi_skill_vectors_upgrade.sql \
+    -f scripts/galpi_plugins_upgrade.sql \
+    -f scripts/galpi_connectors_upgrade.sql \
+    -f scripts/galpi_market_upgrade.sql
+)
+```
+
+사용량 명령은 저장소 표식과 DB를 대조하고 남아 있는 회원 대화의 모델 호출을 한 번만 집계합니다. `galpi_model_usage`가 이미 있으면 재집계하지 않습니다. 기존 Solar 원장과 미정산 예약은 보존합니다. `galpi_solar_budget_upgrade.sql`은 [개발·평가 전용](#검증)입니다.
+
+개인 스킬 다음에 [첨부 구간 색인](SKILL-SHARED-INDEX.md)을 적용합니다. 이전 스킬 색인이 있어도 두 번째 SQL을 실행해 `galpi_block_windows`를 준비하세요. 자료를 다시 올릴 필요는 없습니다. 각 SQL은 별도로 커밋하므로 오류가 나면 기동을 보류하고 실패한 단계와 앞서 완료한 변경을 확인합니다.
+
+### 3. 게스트 저장소 분리
+
+게스트 대화에도 PostgreSQL이 필요합니다. 기존 게스트 저장소가 PostgreSQL이면 회원과 경로·스키마가 다른지 확인하고 그대로 사용합니다. 구형 게스트 스키마에 `preview_quota`, `galpi_skill_vectors`, `galpi_block_windows`가 없으면 해당 스키마에 개인 스킬과 첨부 구간 색인 SQL을 순서대로 적용합니다.
+
+기존 파일 기반 게스트 기록은 자동 변환되지 않습니다. 이전 폴더와 백업을 보존하고, 빈 게스트 저장소로 시작할 때만 다음 명령을 사용합니다. 아직 없는 경로와 새 스키마 이름을 지정하고 [신규 설치 3단계](#회원게스트-데이터베이스-준비)의 게스트 권한을 적용하세요.
+
+```bash
+umask 077
+python -m galpi.pg_primary /private/galpi/guest-pg --initialize galpi_guest01
+```
+
+운영 웹의 `CHATNEXT_DATA`에 새 경로를 설정합니다. `galpi.standalone`은 경로가 `$GALPI_HOME/preview`로 고정되므로 기존 폴더를 별도 보관한 다음 위 명령의 경로를 그 위치로 바꿉니다. `GALPI_PREVIEW_DIR`과 보관 대화 열람 설정은 유지합니다.
+
+### 4. 권한과 기동 확인
+
+- 웹·색인 실행 계정이 소유자와 다르면 신규 테이블·뷰와 시퀀스 권한을 확인합니다. 사용량 테이블에는 조회·삽입·수정 권한이 필요합니다. [플러그인](../scripts/galpi_plugins_upgrade.sql), [커넥터](../scripts/galpi_connectors_upgrade.sql), [마켓](../scripts/galpi_market_upgrade.sql)은 각 SQL 상단의 권한 예시를 따릅니다.
+- **업무도구 묶음은 기본 꺼짐**입니다. 마켓 스키마는 항상 설치하고 묶음이 필요할 때만 [설정](#업무도구-마켓)을 켭니다.
+- 재시작 후 회원 대화·자료·판본·공유 권한과 공동편집 재접속, 게스트 대화, 업무도구 예제 내려받기와 관리자 사용량 화면을 확인합니다. 복구가 필요하면 쓰기를 멈춘 채 같은 시점의 DB·파일·공동편집 저장소와 이전 배포본을 함께 복원합니다.
+
+### 이전 버전에서 넘어오는 경우
+
+기간제 공동편집을 사용하는 설치만 [기존 서비스 전환 순서](../galpi/SHARING.md#기존-서비스-전환-순서)를 먼저 따릅니다. 자료 취합·메모·임시본 위치가 없는 설치는 백업 후 대상 스키마에 [자료 취합 테이블과 실행 권한](HWPX-COLLECTION.md#기존-postgresql-설치-전환), [메모 이력](../scripts/galpi_memo_upgrade.sql), [임시본 위치](../scripts/galpi_draft_places_upgrade.sql)를 해당 항목별로 적용하세요. 임시본 위치 테이블과 `galpi_desk_places_rowid_seq` 사용 권한도 확인합니다.
+
+자료 취합 메일은 [네이버웍스](HWPX-COLLECTION.md#네이버웍스-일반용-연결) 또는 [IMAP](HWPX-COLLECTION.md#imap-연결과-판단-기준)으로 연결합니다. [모의 인증 확인](WORKS-TRIAL.md)은 운영 DB를 사용하지 않습니다.
 
 ## 서빙
 
@@ -123,10 +177,10 @@ export OPENAI_API_KEY UPSTAGE_API_KEY
 |---|---|
 | `OPENAI_API_KEY` | GPT-6 Luna · `gpt-6-luna` |
 | `UPSTAGE_API_KEY` | Solar Mini 4.5 · `solar-mini-4-5-261203` |
-| `GALPI_HOME` | 가입 코드 검증값, 사용자 저장소, Solar 사용량 장부. 서비스 실행 계정만 접근 가능하도록 권한 0700 유지 |
+| `GALPI_HOME` | 가입 코드 검증값, 회원·게스트 저장소 표식 및 파일. 서비스 실행 계정만 접근 가능하도록 권한 0700 유지 |
 | `CHATNEXT_EMBEDDING` | 위 예시는 가중치 없이 키워드 검색으로 시작. 의미 검색은 아래 별도 설정 필요 |
 
-키를 명령행 인자나 프런트엔드 환경변수에 넣지 마세요. 상시 운영 시에는 서버의 비밀 관리 기능으로 주입하세요. 신규 설치용 Solar 어댑터에는 기존 누적 사용액 보호 한도 15달러가 적용됩니다. Luna 비용은 별도입니다.
+키를 명령행 인자나 프런트엔드 환경변수에 넣지 마세요. 상시 운영 시에는 서버의 비밀 관리 기능으로 주입하세요. 운영 웹의 Solar 호출에는 갈피의 별도 누적 예산 제한이 없습니다. 공급자 계정의 사용 한도와 결제 설정은 그대로 적용됩니다.
 
 ### 2. 앱 시작
 
@@ -178,7 +232,7 @@ unset CHATNEXT_EMBEDDING
 
 `ASTRA_NEMOTRON_DIR`는 기존 서버 설정과 호환되는 환경 변수 이름입니다.
 
-갈피 웹과 색인 작업자는 같은 Nemotron 모델을 사용합니다. 개발용으로 `python -m galpi.backend`를 따로 실행하면 로컬 E5(`.models/e5`)를 사용하며, 가중치가 없으면 키워드로 검색합니다. 단독 실행의 기본 저장 경로는 `.chatnext-dev`입니다. 기존 개발 자료를 계속 쓰려면 `CHATNEXT_DATA`에 해당 경로를 지정하고 이전 모델을 고정한 `CHATNEXT_EMBEDDING` 설정은 해제하세요.
+갈피 웹과 색인 작업자는 같은 Nemotron 모델을 사용합니다. 개발용으로 `python -m galpi.backend`를 따로 실행하면 로컬 E5(`.models/e5`)를 사용하며, 가중치가 없으면 키워드로 검색합니다. 단독 실행에도 PostgreSQL이 필요합니다. 최초 한 번만 비어 있는 별도 경로에 `python -m galpi.pg_primary .chatnext-dev --initialize galpi_dev01`을 실행합니다. 이미 초기화한 개발 저장소가 있다면 `CHATNEXT_DATA`에 해당 경로를 지정하고 이전 모델을 고정한 `CHATNEXT_EMBEDDING` 설정은 해제하세요.
 
 ### 첨부 직후의 검색과 색인
 
@@ -197,6 +251,35 @@ unset CHATNEXT_EMBEDDING
 인증된 `/api/embedding-index`에서 본인의 완료·남은 구간 수를 확인합니다. `warming`은 모델 준비 중이며 `embedding_worker_unavailable`은 작업자 초기화 실패입니다. 실패 시 CPU 번호, 가중치와 실행 환경을 점검하고 재시작하세요. 웹 프로세스를 늘리면 모델과 작업자가 중복될 수 있어 저장소당 한 프로세스를 권장합니다.
 
 **GPU 전환 전 검사**는 CUDA와 BF16을 지원하는 대상 장비의 별도 프로세스에서 `python -m scripts.check_embedding_device`로 실행합니다. 로컬 합성 문구로 CPU·GPU의 질문과 두 본문 표현을 대조합니다. 종료 코드 0은 최소 코사인 유사도 0.995 이상 및 1위 일치, 1은 불일치, 2는 장치 미지원입니다. 이 검사는 운영 데이터를 수정하지 않습니다. 통과 후 대표 업무 원문 검색 결과도 검증하고 기존 벡터를 유지한 채 `CHATNEXT_EMBED_DEVICE=cuda`로 전환하세요. 호환성이 확인되지 않으면 CPU 설정을 유지하세요. 이 절차는 운영자 확인 사항이며 `auto`는 GPU가 있으면 자동 선택합니다.
+
+### 별도 GPU 서버의 Nemotron API로 전환
+
+현재 장비에서 추론하는 `cpu`·`cuda`와 기관 내부 서버를 사용하는 `api` 중에서 관리자가 선택합니다. `auto`는 로컬 장치만 선택합니다. URL을 지정해도 장치 설정이 `api`일 때만 전송합니다.
+
+1. **전송 범위를 먼저 확인합니다.** 스킬을 비롯해 갈피에서 같은 임베딩 모델을 쓰는 모든 검색과 색인이 이 경로를 사용합니다. 질문, 스킬 이름과 설명, 색인 대상 파일명·본문, 권한이 있는 대화·확정 기억의 텍스트가 서버로 전달될 수 있습니다. 같은 기관의 승인된 처리 환경에서만 사용합니다. 접근을 갈피 서버로 제한하고 요청 본문·인증 헤더 기록을 끄세요. 인터넷에 공개하지 마세요.
+2. **추론 서버를 분리합니다.** 이 저장소의 서버 의존성, GPU에 맞는 CUDA용 PyTorch와 기존 Transformers·모델을 준비합니다. BF16을 지원하는 장비에서 먼저 위의 CPU·CUDA 호환성 검사를 실행합니다. 양쪽 호스트에 동일한 임의의 긴 Bearer 토큰을 소유자만 읽을 수 있는 절대 경로의 파일로 준비합니다. 예시에서는 같은 호스트의 기관 HTTPS 프록시 뒤에서 하나의 프로세스를 실행합니다.
+
+```sh
+# 추론 서버
+unset CHATNEXT_EMBEDDING
+export ASTRA_NEMOTRON_DIR="$HOME/models/nemotron-3-embed-1b-bf16"
+export CHATNEXT_EMBED_DEVICE=cuda
+export GALPI_EMBED_API_TOKEN_FILE=/run/secrets/galpi-embedding
+python -m uvicorn galpi.embedding_service:create_app --factory --host 127.0.0.1 --port 8041 --no-access-log
+```
+
+3. **전환 전 CPU 기준과 비교합니다.** 아래 명령은 로컬 CPU 모델을 실행할 수 있는 별도 검증 환경에서 합성 문구만 사용합니다. 사설 인증기관을 사용하는 경우 `GALPI_EMBED_API_CA_FILE`에 신뢰할 CA 인증서 경로를 지정합니다.
+
+```sh
+unset CHATNEXT_EMBEDDING
+export GALPI_EMBED_API_URL=https://embedding.example.org/v1/encode
+export GALPI_EMBED_API_TOKEN_FILE=/run/secrets/galpi-embedding
+python -m scripts.check_embedding_device --target api
+```
+
+4. **검사를 통과한 후 전환합니다.** 기존 색인과 같은 계약, 문장별 최소 코사인 유사도 0.995 이상, 본문·파일명 포함 검색의 1위 일치를 확인합니다. 대표 업무 검색과 지연도 확인합니다. 웹 및 별도 색인 작업자 모두에 위 URL·토큰·필요 시 CA 설정을 적용하고 `CHATNEXT_EMBEDDING=lexical`을 해제한 뒤 `CHATNEXT_EMBED_DEVICE=api`로 재시작합니다. API 전용 클라이언트에는 PyTorch·Transformers·모델 파일이 필요 없습니다. 오류가 발생하면 기존 CPU 환경에서 장치를 `cpu`로 되돌리고 재시작합니다. 호환되지 않는 벡터를 기존 색인에 혼합하지 마세요.
+
+전용 경로는 `POST /v1/encode`입니다. 요청에는 모델과 전처리 규격을 식별하는 `contract`, `role`(query 또는 passage), 접두사 없는 `input` 문자열 배열이 들어갑니다. 서버가 기존 모델로 접두사와 풀링을 적용하고 같은 순서로 `contract`와 `embeddings`를 반환합니다. 규격 불일치, 잘못된 응답 개수·차원·정규화, 비유한 값은 거부합니다. 요청 상한은 512개·32 MiB이며 기본 전송 묶음은 8개입니다. 키워드 검색이 가능한 경로는 장애 시 계속 동작할 수 있으므로 웹과 색인 처리 상태를 모두 점검하세요.
 
 ### 채팅 지연 확인
 
@@ -298,7 +381,16 @@ make verify
 
 개별 검사는 `make build`, `make lint`, `make typecheck`, `make test`, `make test-e2e`, `make security`, `make sbom`으로 실행합니다. 웹 빌드를 먼저 준비하세요. 회귀검사는 임시 저장소와 모의 공급자를 사용합니다. 운영 데이터와 API 키가 필요 없습니다. 공개 HWP 표본을 설치하지 않은 환경에는 건너뛰는 테스트가 있습니다. 검사 결과는 `output/qa/`에 기록됩니다.
 
-파일 파싱과 검색은 `.venv/bin/python -m pytest tests/backend`, 대화 실행은 `.venv/bin/python -m pytest tests/core`, 가입·개인화·온편집 연계는 `.venv/bin/python -m pytest tests/galpi`로 따로 검사할 수 있습니다.
+PostgreSQL 16 실행 파일과 pg_trgm, pgvector가 필요합니다. `make test`와 `make test-e2e`는 테스트가 끝나면 폐기하는 PostgreSQL 서버를 직접 준비합니다. 개별 검사는 아래에서 경로를 `tests/backend`, `tests/core`, `tests/galpi` 중 하나로 바꿔 실행하세요.
+
+```bash
+bash scripts/isolated_postgres.sh .venv/bin/python -m pytest tests/galpi
+```
+
+**개발·평가 전용 Solar 예산**. 기존에 집행한 예산은 원래의 영속 원장과 한도를 이어서 사용합니다. 새 평가 예산을 준비할 때만 위 초기화 절차로 별도 PostgreSQL 저장소를 만든 뒤 해당 스키마로 `search_path`를 지정하고 [평가 원장 SQL](../scripts/galpi_solar_budget_upgrade.sql)을 실행하세요. 별도 실행 계정에는 이 두 테이블과 시퀀스 권한도 부여합니다. 이전 한도, 누적 지출과 미정산 예약을 확인하세요.
+
+- 개발용 어댑터에는 `GALPI_SOLAR_STORE`로 전용 저장소 경로를 명시합니다. 별도 DB를 사용한다면 `GALPI_SOLAR_SERVICE`로 libpq 서비스를 지정합니다. 누적 한도는 최대 15달러이며 이미 낮춘 한도는 유지합니다.
+- 실모델 스킬 평가 도구는 `GALPI_EVAL_SOLAR_STORE`와 `GALPI_EVAL_SOLAR_SERVICE`가 모두 필요합니다. 현재 세 평가 도구는 누적 한도를 5달러로 요청합니다. 임시 평가 데이터와 비용 원장을 분리하세요. 원장이 준비되지 않았거나 예산이 모자라면 전송 전에 중단합니다.
 
 | 증상 | 확인할 내용 |
 | --- | --- |
@@ -309,6 +401,14 @@ make verify
 | 공급자가 요청을 거부 | 모델 ID와 사용 권한, 서버의 키, 사용량 장부 및 계정 상태 |
 
 업데이트 전에 사용자 저장소를 백업합니다. 이전 코드, 웹 빌드, 해당 온편집 세트도 함께 보관합니다.
+
+### 업무도구 마켓
+
+스킬·플러그인·커넥터는 개별 도구로 이용합니다. **업무도구 묶음은 기본으로 꺼져 있습니다.** [마켓 DB 준비 사항](TOOL-MARKET.md#데이터베이스-적용)을 확인한 뒤 회원 웹 서비스에 `GALPI_TOOL_BUNDLES=1`을 설정하면 활성화됩니다. 설정을 지우면 다시 꺼집니다. 변경 후 회원 웹 서비스를 재시작하고 화면을 새로고침하세요. [묶음 사용 안내](TOOL-MARKET.md#업무도구-묶음)
+
+### 폐쇄망 API·MCP 커넥터
+
+[다중 입력 예시](connectors.mapped.example.json) 또는 [폐쇄망 설정 예시](connectors.closed.example.json)에서 허용할 내부 주소, 사설 IP, 기관 인증서, 도구와 이용 대상을 설정합니다. 최초 설치부터 회원 웹 서비스에 `GALPI_CONNECTORS_MODE=closed`와 `GALPI_CONNECTORS_FILE=/etc/galpi/connectors.json`을 별도로 지정하고 `allow_public`을 `false`로 둡니다. 모든 환경에서 기본값은 외부 연결 차단입니다. 경로 변수가 누락되면 내부 경로도 사용할 수 없습니다. 지정된 파일이 없으면 서버가 시작되지 않습니다. 공개 연결이 필요한 경우 [외부 연결과 자동 복구](CONNECTORS.md#외부-연결과-자동-복구)를 참고하세요. 폐쇄망과 기관 인증 모드는 공개 허용을 거부합니다. [설정 파일로 등록하고 연결 시험하기](CONNECTORS.md#폐쇄망에서-설정-파일로-등록하기)에 따라 기관의 인증 파일을 별도로 배치한 뒤 재시작합니다.
 
 ### 오프라인 설치 묶음
 
@@ -327,7 +427,7 @@ python -m pip check
 python scripts/stage_onedit.py --offline --version 2.0.2
 ```
 
-위 설치 묶음은 개인 편집용입니다. 공동편집용은 2.1.1 빌드를 dist에 준비한 다음 GALPI_LINK_ARCHIVE에 키트의 원본 onedit-link-workspace.tar.gz 경로를 지정해 scripts/offline.sh를 실행합니다. 이 묶음은 위 2.0.2 설치 명령을 생략하고 동봉된 wheels에서 requirements-link.txt도 설치합니다. .onedit에 포함된 서버 압축 파일은 별도 경로에서 시작하세요.
+위 설치 묶음은 개인 편집용입니다. 공동편집용은 2.1.12 빌드를 `dist/`에 준비한 뒤 `GALPI_LINK_ARCHIVE="$KIT/onedit-link-workspace.tar.gz" bash scripts/offline.sh`로 묶습니다. 이 경우 위 2.0.2 준비 명령은 건너뛰고 동봉된 휠로 `python -m pip install --no-index --find-links wheels -r requirements-link.txt`도 실행합니다. `.onedit/`에 포함된 서버 압축 파일은 별도 경로에 풀어 사용하세요.
 
 빌드된 웹과 온편집 세트가 포함됩니다. 신규 설치라면 위 저장소 초기화와 서빙 단계로 이어가세요. OS 패키지, Node 런타임, 모델 가중치와 공급자 연결은 별도 준비가 필요합니다. 이 묶음만으로 외부 API 모델이 오프라인에서 실행되지는 않습니다.
 
@@ -346,7 +446,7 @@ python scripts/stage_onedit.py --offline --version 2.0.2
 docker build --pull --no-cache --build-arg ONEDIT_VERSION=2.0.2 -t galpi:web .
 ```
 
-공동편집 키트 2.1.1으로 빌드한 경우 인자도 2.1.1으로 맞춥니다. 빌드 중 온편집 지문 파일이 일치하는지 확인합니다. 배포 전에 이미지 검사 결과와 이미지 ID를 보관하세요. 새 보안 업데이트를 받으려면 기반 이미지와 패키지 설치 단계를 캐시 없이 다시 빌드합니다.
+공동편집 키트 2.1.12로 빌드한 경우 인자도 `--build-arg ONEDIT_VERSION=2.1.12`로 맞춥니다. 빌드 중 온편집 지문 파일이 일치하는지 확인합니다. 배포 전에 이미지 검사 결과와 이미지 ID를 보관하세요. 새 보안 업데이트를 받으려면 기반 이미지와 패키지 설치 단계를 캐시 없이 다시 빌드합니다.
 
 웹 프로세스는 UID/GID 10001로 실행합니다. 해당 계정이 쓸 수 있는 영속 볼륨을 `/data`에 연결하고 신규 설치에 한해 같은 볼륨에서 `python -m galpi.standalone`으로 초기화하세요. 발급 정보는 비공개로 관리합니다. 기존 설치에서는 원래 데이터와 PostgreSQL 연결 설정을 유지합니다. 기본 경로는 `GALPI_HOME=/data/galpi`입니다. 본문의 origin, DB 및 모델 인증 설정은 실행 시 주입하세요. 포트 8000 앞에 HTTPS 프록시를 두고 실제 프록시 주소만 신뢰하도록 Uvicorn의 `FORWARDED_ALLOW_IPS`를 설정하세요. HTTPS 응답은 하위 도메인을 포함해 1년간 HSTS를 적용합니다.
 

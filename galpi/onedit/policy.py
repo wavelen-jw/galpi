@@ -301,7 +301,8 @@ class Policy:
         self.config, self.store = config, store
         self.release,self.assets=config.assets()
         self.sessions: dict[str, Session] = {}
-        self.distributed=hasattr(getattr(store,"connections",None),"marker")
+        # Multiple web processes share editor sessions through PostgreSQL.
+        self.distributed=True
         self.models=None
 
     def suspend(self):

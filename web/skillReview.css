@@ -1,0 +1,12 @@
+.proof-list summary small { margin-left:8px; }
+.proof-list .rule-proof { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; }
+.proof-list .match-label { color:var(--strong); font-weight:650; }
+.proof-list mark { color:var(--strong); background:var(--tint); font-weight:650; }
+.proof-editor { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin-top:8px; font-size:13px; }
+.proof-pages { max-height:210px; overflow:auto; overscroll-behavior:contain; }
+.proof-list p { white-space:pre-wrap; word-break:normal; overflow-wrap:anywhere; line-height:1.65; margin:3px 0; user-select:text; }
+.proof-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; margin-top:5px; }
+.proof-actions :is(.secondary,.primary) { min-height:30px; font-size:13px; padding:4px 10px; }
+
+.proof-unused { background:var(--well); padding:10px 12px; border-radius:9px; font-size:13px; }
+.proof-unused p { margin:5px 0; max-height:130px; overflow:auto; white-space:pre-wrap; }

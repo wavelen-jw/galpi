@@ -23,10 +23,10 @@ def main():
     if args.command == "reindex" and (
         not args.owner
         or not args.data_dir
-        or not (args.data_dir / "chat.sqlite").is_file()
+        or not (args.data_dir / ".galpi-primary").is_file()
     ):
         p.error(
-            "reindex requires --owner and --data-dir pointing to an existing SQLite store"
+            "reindex requires --owner and --data-dir pointing to an existing PostgreSQL store"
         )
     if (
         args.command == "reindex"

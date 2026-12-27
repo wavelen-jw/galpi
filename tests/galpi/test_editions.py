@@ -1,5 +1,6 @@
 """Version handling through signed browser APIs, using only synthetic originals."""
 from urllib.parse import quote
+from unittest.mock import patch
 from tests.galpi.test_website import site, LUNA, SOLAR, _thread
 from tests.galpi.test_accounts import browsers, register, SECOND
 from tests.galpi.test_account_continuity import say, references
@@ -108,6 +109,8 @@ def test_restricted_restore_and_same_name_split(browsers):
 
 def test_old_name_cannot_bypass_stale_editor_or_pending_draft(browsers):
     from galpi import shared
+    from galpi.backend.objects import object_path, root_for
+    from galpi.backend.store import digest
     c=browsers()
     register(c)
     a=add(c,"draft.txt","one")
@@ -115,8 +118,11 @@ def test_old_name_cannot_bypass_stale_editor_or_pending_draft(browsers):
     with c.web.db() as db:
         owner=shared.principal(c.headers["X-Galpi-Workspace"],"luna",c.web.models.allowed)
         assert shared.latest(db,owner,"draft.txt",a)==b
-        db.execute("""INSERT INTO galpi_desk(slot,owner,chat,name,base,source,head,content,touched)
-                   VALUES('slot',?,'temporary','renamed.txt',?,?,'working',X'00',0)""",(owner,b,b))
+        draft = b"pending"
+        key = digest(draft)
+        object_path(root_for(db), "drafts", key).write_bytes(draft)
+        db.execute("""INSERT INTO galpi_desk(slot,owner,chat,name,base,source,head,sha,content,touched)
+                   VALUES('slot',?,'temporary','renamed.txt',?,?,'working',?,?,0)""",(owner,b,b,key,len(draft)))
     docs=files(c)
     assert edit(c,docs[a],"restore").json()["detail"]=="history_draft"
     assert upload(c,"renamed.txt","three").json()["detail"]=="history_draft"
@@ -301,17 +307,16 @@ def test_metadata_no_body_and_stable_cursor(browsers):
         db.execute("DELETE FROM settings WHERE name='galpi.file_keys.v1'")
         db.commit()
         edition_review.backfill(db)
-        traces=[]
-        db.set_trace_callback(traces.append)
-        assert edition_review.suggestions(db,owner,[b])[0]["other"]==a
-        get=lambda **opts: edition_pages.page(db,owner,edition_pages.Page(**opts))
-        first=get(counts=True)
-        second=get(before=first["before"])
-        last=get(before=second["before"])
-        assert [len(z["docs"]) for z in (first,second,last)]==[40,40,6]
-        assert last["before"] is None
-        assert len({d["id"] for z in (first,second,last) for d in z["docs"]})==86
-        assert not any("blocks" in q.lower() for q in traces)
+        with patch.object(db, "execute", wraps=db.execute) as executed:
+            assert edition_review.suggestions(db,owner,[b])[0]["other"]==a
+            get=lambda **opts: edition_pages.page(db,owner,edition_pages.Page(**opts))
+            first=get(counts=True)
+            second=get(before=first["before"])
+            last=get(before=second["before"])
+            assert [len(z["docs"]) for z in (first,second,last)]==[40,40,6]
+            assert last["before"] is None
+            assert len({d["id"] for z in (first,second,last) for d in z["docs"]})==86
+        assert not any("blocks" in call.args[0].lower() for call in executed.call_args_list)
 
 
 def test_title_hints_preserve_year_department_and_subject():

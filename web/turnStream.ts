@@ -40,7 +40,7 @@ export async function* turnEvents(body: ReadableStream<Uint8Array>) {
 }
 
 const notices: Record<string, string> = {
-  conflicting_source_scope: "이번 질문과 첨부만 사용하려면 문서·답변 선택을 해제해 주세요.",
+  conflicting_source_scope: "이번 질문과 첨부만 사용하려면 문서·답변·스킬 선택을 해제해 주세요.",
   provider_key_rejected: "모델 인증이 거부됐습니다. 관리자에게 연결 설정 확인을 요청하세요.",
   provider_price_limit: "공급자 요금이 설정된 단가 조건과 달라 질문을 보내지 않았습니다. 다른 모델을 선택하세요.",
   approved_zdr_route_or_capability_unavailable: "지정된 모델 경로의 지원 조건을 확인하지 못했습니다. 다른 모델을 선택하세요.",
@@ -156,6 +156,10 @@ export async function postTurn(
   if (options.preview && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
+    if (failure.detail==="conflicting_source_scope") throw Error(notices.conflicting_source_scope);
+    if (failure.detail==="skill_source_required") throw Error("이 스킬에서 지정한 자료원을 검색해 결과를 첨부하세요.");
+    if (failure.detail==="connector_selection_expired") throw Error("만료되었거나 권한이 바뀐 자료가 있습니다. 첨부한 자료 목록을 열어 해당 자료를 제거하거나 다시 검색하세요.");
+    if (failure.detail==="incompatible_connector") throw Error("이번 요청에는 자료원을 첨부할 수 없습니다. 첨부를 해제하고 다시 시도하세요.");
     if (failure.detail==="connected_source_unavailable") throw Error("현재 모델에서 이 자료의 외부 연결을 사용할 수 없습니다. 원래 모델과 업무를 확인하세요.");
     if (failure.detail==="previous_private") throw Error("이전 자료의 전송 범위가 다릅니다. 업무공간에서 두 모델의 공동 사용을 허용하거나 원래 모델을 선택하세요.");
     if (failure.detail==="retry_unavailable") throw Error("다시 답변받을 질문을 확인할 수 없습니다. 대화를 다시 열어 주세요.");

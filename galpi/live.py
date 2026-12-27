@@ -17,7 +17,7 @@ class LiveSource:
     on_demand = True
 
     def __init__(self, *, name, description, owner, workspace, destination, endpoint,
-                 mcp_tools=None, headers=None, transport=None):
+                 mcp_tools=None, headers=None, transport=None, network=None):
         url = httpx.URL(endpoint)
         if (not owner or not destination or not url.host or url.scheme not in ("http", "https")
                 or url.userinfo or url.fragment):
@@ -32,9 +32,26 @@ class LiveSource:
         self._tools = dict(mcp_tools or {})
         # Bind derivative references to this connection, never to its secret.
         from galpi.backend.store import digest, dump
-        self.connection_id = digest(dump([owner,workspace,name,str(url),sorted(self._tools.items())]).encode())
+        binding = [owner,workspace,name,str(url),sorted(self._tools.items())]
+        if network is None and transport is None:
+            from .connector_config import Configuration
+            network = Configuration().network
+        self._network = network
+        self._endpoint = endpoint
+        if network and (route := network.fingerprint(endpoint)):
+            binding.append(route)
+        self.connection_id = digest(dump(binding).encode())
         self._headers = dict(headers or {})
         self._transport = transport
+
+    def bind_network(self, policy):
+        """File bindings use the site's reachability state without changing grants."""
+        if self._network is None:
+            return None
+        if policy.fingerprint(self._endpoint) != self._network.fingerprint(self._endpoint):
+            raise ValueError("invalid_live_source_configuration")
+        self._network = policy
+        return self._endpoint
 
     def enabled(self, scope):
         owner,workspace,target=self._scope
@@ -45,9 +62,10 @@ class LiveSource:
         if not self.enabled(scope):
             raise PermissionError("unavailable_source")
         try:
+            transport = self._network.transport(self._endpoint) if self._network else self._transport
             if self._tools:
                 result = asyncio.run(read_tool(self._url, self._tools[operation], arguments,
-                                               auth_headers=self._headers, transport=self._transport))
+                                               auth_headers=self._headers, transport=transport))
                 if not isinstance(result, dict) or result.get("isError"):
                     raise ValueError
                 data = result.get("structuredContent")
@@ -57,7 +75,7 @@ class LiveSource:
                         raise ValueError
                     data = json.loads(part["text"])
             else:
-                with httpx.Client(transport=self._transport, headers=self._headers, timeout=12,
+                with httpx.Client(transport=transport, headers=self._headers, timeout=12,
                                   follow_redirects=False, trust_env=False) as api:
                     with api.stream("POST", self._url, json={"operation": operation, **arguments}) as res:
                         res.raise_for_status()
@@ -98,6 +116,11 @@ def configured(models, *, transport=None):
     filename=os.environ.get("GALPI_LIVE_SOURCES_FILE")
     if not filename:
         return ()
+    from .connector_config import Configuration
+    configuration = Configuration()
+    if not configuration.has_file:
+        return ()
+    network = configuration.network
     try:
         rows=json.loads(Path(filename).read_bytes())
         if not isinstance(rows, list):
@@ -118,6 +141,8 @@ def configured(models, *, transport=None):
             if (url.query or url.userinfo or url.fragment or
                    (url.scheme!="https" and url.host not in {"127.0.0.1","::1","localhost"})):
                 raise ValueError
+            if configuration.omit_public(row["endpoint"]):
+                continue
             headers={}
             if "bearer_file" in row:
                 path=Path(row["bearer_file"])
@@ -130,7 +155,7 @@ def configured(models, *, transport=None):
             destinations={models.allowed[k].key.rsplit("/",1)[0] for k in enabled}
             readers.append(LiveSource(name=row["name"],description=row["description"],
                             owner=shared.library(uid,enabled[0]),workspace=workspace,
-                            destination=frozenset(destinations),endpoint=str(url),headers=headers,
+                            destination=frozenset(destinations),endpoint=row["endpoint"],headers=headers,network=network,
                             mcp_tools=row.get("mcp_tools"),transport=transport))
         return registered(readers)
     except (TypeError,ValueError,KeyError,AttributeError,OSError,httpx.InvalidURL):

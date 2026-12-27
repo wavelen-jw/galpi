@@ -1,0 +1,84 @@
+{
+  "allow_public": false,
+  "routes": [
+    {"endpoint": "https://docs.internal/query", "ip": "10.20.30.40"},
+    {"endpoint": "https://docs.internal/records/{record}", "ip": "10.20.30.40"},
+    {"endpoint": "https://records.internal/mcp", "ip": "10.20.30.41"}
+  ],
+  "connectors": [
+    {
+      "key": "office-docs",
+      "kind": "openapi",
+      "name": "기관 문서",
+      "endpoint": "https://docs.internal/query",
+      "auth": "bearer",
+      "secret_file": "secrets/docs.token",
+      "audience": "all",
+      "models": ["luna"],
+      "read_only": true,
+      "operations": {
+        "search": {
+          "method": "POST",
+          "endpoint": "https://docs.internal/query",
+          "inputs": [
+            {"name": "term", "label": "검색어", "in": "body", "type": "string", "required": true},
+            {"name": "office", "label": "기관", "in": "query", "type": "string", "required": true, "choices": ["A", "B"]},
+            {"name": "start", "label": "시작일", "in": "body", "type": "date", "required": true},
+            {"name": "limit", "label": "건수", "in": "body", "type": "integer", "required": false, "default": 10},
+            {"name": "include", "label": "이전 판본 포함", "in": "body", "type": "boolean", "required": false, "default": false}
+          ],
+          "fields": {"list": "payload.rows", "id": "uid", "title": "meta.name", "body": "description", "url": "href"}
+        },
+        "read": {
+          "method": "GET",
+          "endpoint": "https://docs.internal/records/{record}",
+          "id_input": "record",
+          "inputs": [
+            {"name": "record", "in": "path", "type": "integer", "required": true},
+            {"name": "office", "label": "기관", "in": "query", "type": "string", "required": true, "choices": ["A", "B"]}
+          ],
+          "fields": {"id": "doc.number", "title": "doc.title", "body": "doc.content.text", "url": "doc.link", "version": "doc.ver", "updated": "doc.date"}
+        }
+      }
+    },
+    {
+      "key": "office-records",
+      "kind": "mcp",
+      "name": "기관 기록물",
+      "endpoint": "https://records.internal/mcp",
+      "auth": "header",
+      "header": "X-API-Key",
+      "secret_file": "secrets/records.key",
+      "audience": "all",
+      "models": ["luna", "solar"],
+      "read_only": true,
+      "operations": {
+        "search": {
+          "method": "MCP",
+          "tool": "records_search",
+          "endpoint": "https://records.internal/mcp",
+          "inputs": [
+            {"name": "phrase", "label": "검색어", "in": "argument", "type": "string", "required": true},
+            {"name": "year", "label": "생산 연도", "in": "argument", "type": "integer", "required": true}
+          ],
+          "fields": {"list": "data.items", "id": "ref", "title": "label", "body": "note"},
+          "attributes": [
+            {"label": "기관", "path": "@.data.agency"},
+            {"label": "자료명", "path": "label"}
+          ]
+        },
+        "read": {
+          "method": "MCP",
+          "tool": "record_get",
+          "endpoint": "https://records.internal/mcp",
+          "id_input": "ref",
+          "inputs": [
+            {"name": "ref", "in": "argument", "type": "string", "required": true},
+            {"name": "language", "label": "언어", "in": "argument", "type": "string", "required": true, "choices": ["ko", "en"], "default": "ko"}
+          ],
+          "fields": {"title": "data.name", "body": "data.document.text", "version": "data.version", "url": "data.link"}
+        }
+      }
+    }
+  ]
+}

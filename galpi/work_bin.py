@@ -127,6 +127,8 @@ def restore(db,owner,token):
 def purge(store):
     from .backend.objects import collect
     with store.db() as db:
+        if getattr(getattr(store, "live_sources", None), "registry", None):
+            db.execute("DELETE FROM galpi_connector_results WHERE expires<=?", (now(),))
         expired = [r[0] for r in db.execute("SELECT name,value FROM settings WHERE name LIKE ?",(PREFIX+"%",))
                    if json.loads(r[1])["expires"]<=now()]
     for key in expired:

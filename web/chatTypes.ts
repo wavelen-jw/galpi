@@ -41,10 +41,19 @@ export type Memory = {
   active: number;
   confirmed: number;
 };
-export type Ref = { article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
+export type StatisticsTable = {columns:string[]; rows:string[][]};
+export type StatisticsPreview = {
+  count:number; pages:number; missing:number;
+  caption?:string; tables?:(StatisticsTable & {label:string})[];
+};
+export type Statistics = StatisticsPreview & StatisticsTable & {digest:string};
+export type Ref = { url?:string; updated?:number; article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
-  kind:"builtin" | "draft" | "reference"; key?:string; title?:string; sha256?:string;
-  template?:string; example?:string; reference?:string;
+  connectionUse?:{used:boolean;name?:string;version?:string};
+  materials?:{name:string;role:"example"|"knowledge"|"template";location:string;excerpt:string}[];
+  deliveredSha256?:string;
+  kind:"builtin" | "studio" | "draft" | "reference" | "personal"; key?:string; title?:string; sha256?:string;
+  studio?:"create"|"control"|"test"; reference?:string;
   selection?:"manual"|"auto"; style?:string; styleTitle?:string; version?:number;
   delivery?:"revision"; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
 };
@@ -71,7 +80,7 @@ export type Turn = {
   archive_files?: { id: string; name: string; provenance: string }[];
 };
 export type SearchHit = { kind:"title"|"question"|"answer"; turnId?:string; created?:number; before:string; hit:string; after:string };
-export type Chat = { match?:SearchHit; id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
+export type Chat = { studio?:boolean; match?:SearchHit; id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
 export type Example = Chat & {
   subtitle: string;
   documents: { name: string; text: string }[];
@@ -79,7 +88,7 @@ export type Example = Chat & {
 };
 export type Demo = { liveOrigin?:string; enabled: boolean; examples: Example[]; archive?: boolean; workspace?: string | null;
   emailLogin?:boolean; verified?:boolean; manageAccounts?:boolean; modelImprovement?:boolean; diagnostics?:boolean; operations?:boolean; accountLogin?: boolean; institutionLogin?:boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
-  modelCatalog?: ModelInfo[] };
+  modelCatalog?: ModelInfo[]; toolBundles?: boolean };
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;
   commonModels?:Model[]; previousPrivate?:boolean; autoMemory?:boolean;
   dailyMemory?:{model:Model;slot:number;state:string;added:number;merged:number;skipped:number;calls:number}|null;

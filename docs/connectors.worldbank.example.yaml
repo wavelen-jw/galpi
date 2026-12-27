@@ -1,0 +1,35 @@
+openapi: 3.0.3
+info:
+  title: 세계은행 지표 API 시험용 명세
+  version: "1.0"
+servers:
+  - url: https://api.worldbank.org/v2
+paths:
+  /country/{country}/indicator/{indicator}:
+    get:
+      operationId: indicators
+      summary: 국가와 기간별 지표 검색
+      parameters:
+        - name: country
+          description: 국가 코드
+          in: path
+          required: true
+          schema: {type: string, default: KOR}
+        - name: indicator
+          description: 지표 코드
+          in: path
+          required: true
+          schema: {type: string, default: SP.POP.TOTL}
+        - name: date
+          description: 연도 또는 기간
+          in: query
+          required: true
+          schema: {type: string}
+        - name: format
+          description: 응답 형식
+          in: query
+          required: true
+          schema: {type: string, enum: [json], default: json}
+      responses:
+        '200':
+          description: 첫 원소는 메타 정보, 두 번째 원소는 관측값 배열

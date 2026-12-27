@@ -1,0 +1,55 @@
+openapi: 3.0.3
+info:
+  title: Requests 공개 릴리스 문서
+  version: "1.0"
+servers:
+  - url: https://api.github.com
+paths:
+  /repos/psf/requests/releases:
+    get:
+      operationId: listReleases
+      summary: 릴리스 문서 목록
+      parameters:
+        - name: per_page
+          in: query
+          description: 조회 건수
+          required: true
+          schema: {type: integer, default: 3}
+      responses:
+        '200':
+          description: 릴리스 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: {type: integer}
+                    name: {type: string}
+                    published_at: {type: string}
+                    url: {type: string}
+                    tag_name: {type: string}
+  /repos/psf/requests/releases/{release_id}:
+    get:
+      operationId: getRelease
+      summary: 릴리스 문서 원문
+      parameters:
+        - name: release_id
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200':
+          description: 릴리스 원문
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  name: {type: string}
+                  body: {type: string}
+                  published_at: {type: string}
+                  url: {type: string}
+                  tag_name: {type: string}

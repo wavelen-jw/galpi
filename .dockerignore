@@ -3,6 +3,9 @@
 !requirements-link.txt
 !galpi/
 !galpi/**
+!docs/
+!docs/examples/
+!docs/examples/**
 !dist/
 !dist/**
 !.onedit/

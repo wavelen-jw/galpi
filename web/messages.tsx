@@ -17,6 +17,7 @@ export { sourceLocation };
 function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
   if (ref.source.startsWith("M")) return ref.title;
+  if (ref.source.startsWith("C.")) return ref.title+(ref.version ? " · 판본 "+ref.version : "");
   return ref.title + (doc ? " · v"+doc.version+(doc.final||doc.confirmed===doc.id?" · 확정본":"") : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + sourceLocation(ref.location));
 }
 
@@ -68,6 +69,7 @@ export const Body = memo(function Body({text,source,count}:{text:string;source?:
 
 type Props = {
   earlier: boolean;
+  studio?: boolean;
   noteClient?:TeamClient;
   noteReview?:{turn:string;revision:string};
   documentActions?: React.ReactNode;
@@ -79,7 +81,7 @@ type Props = {
   save: (answer: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
 };
 
-type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
+type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
   spotlight?: Turn;
   gap?: React.ReactNode;
@@ -105,7 +107,7 @@ export function Transcript(p: TranscriptProps) {
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
   const item=(t:Turn,index:number)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
-    author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
+    studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
     copied={p.copied===t.id} blocked={p.blocked}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
@@ -130,6 +132,9 @@ function Message(p: Props) {
   }, [ready,p.earlier]);
   const full=ready || !p.earlier;
   const t = p.turn;
+  // Studio results keep source links and document actions, including on older mixed threads.
+  const canRepeat = !p.readOnly && !p.studio && !t.receipts?.some(r=>
+    (r.writingSkill ?? r.requestedWriting)?.kind==="studio");
   const [selection,select]=useState("");
   const [noteStatus,notify]=useState("");
   function selectedText(){
@@ -140,6 +145,8 @@ function Message(p: Props) {
   }
   const formatFailure = t.status==="incomplete" && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
+  const methods = t.receipts?.flatMap(r=>r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : []));
+  const autoSkills = methods?.filter(m=>m.kind==="personal" && m.selection==="auto").map(m=>m.title);
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
   const {answer, clean, preview, display, cited, broken} = useMemo(() => {
@@ -155,10 +162,15 @@ function Message(p: Props) {
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
-  const references=t.refs.flatMap((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web") ? [
+  const referenceButton = (r:Turn["refs"][number],i:number)=>
     <button className="ref" key={i} title={r.title + " · " + sourceLocation(r.location)} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
-    </button>] : []);
+    </button>;
+  const references=t.refs.map((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web")
+    ? referenceButton(r,i) : null).filter(Boolean);
+  const uncited=!p.readOnly && t.status==="completed" ? t.refs.flatMap((r,i)=>
+    r.source.startsWith("C.") && r.source.split(".")[3]?.split("~")[0]===t.id && !cited.has(i+1)
+      ? [referenceButton(r,i)] : []) : [];
   return (
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
@@ -187,7 +199,7 @@ function Message(p: Props) {
             <Icon name="file" size={17}/>{doc.name} · {doc.workspace || "기본"} · v{doc.version}<Icon name="download" size={16}/>
           </button>;
         })}
-        {!p.readOnly && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
+        {canRepeat && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
@@ -203,6 +215,12 @@ function Message(p: Props) {
               : changes.length === 1 ? {save:"기억 저장됨",update:"기억 정정됨",forget:"기억 삭제됨"}[changes[0]]
               : "기억 " + changes.length + "건 변경됨"} · 관리
           </button>}
+        {!p.readOnly && t.status==="completed" && !!autoSkills?.length &&
+          <small>자동 선택한 스킬 · {autoSkills.join(", ")}</small>}
+        {!p.readOnly && t.status==="completed" && methods?.map((m,i)=>m.connectionUse &&
+          <small key={i}>{m.connectionUse.used ?
+            "연결 자료 사용 · "+m.connectionUse.name+" · 판본 "+m.connectionUse.version :
+            "선택 자료원 미조회 · "+m.title}</small>)}
         {!p.readOnly && !!gaps?.length && <details className="context-sources">
           <summary>첨부 {gaps.length}개에 전달되지 않은 원문 또는 추출 제한이 있습니다</summary>
           {gaps.map(g => <div key={g.source}>
@@ -224,6 +242,10 @@ function Message(p: Props) {
           <summary>근거 출처 · {documents.size>0 && <>파일 {documents.size}개 · </>}근거 {references.length}곳</summary>
           {references}
         </details>)}
+        {!!uncited.length && <details className="context-sources">
+          <summary>답변에 인용되지 않은 선택 자료 · {uncited.length}건</summary>
+          {uncited}
+        </details>}
       </div>
       {full ? <div className="actions">
         {answer && <>
@@ -246,7 +268,7 @@ function Message(p: Props) {
             <Icon name="download" size={18}/>
           </button>
         </>}
-        {!p.readOnly && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
+        {canRepeat && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
           <Icon name="refresh" size={17}/>
         </button>}
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}

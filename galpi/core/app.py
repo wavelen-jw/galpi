@@ -19,7 +19,7 @@ def _context_settings(provider):
 
 
 def _private_store(root: Path, provider_key: str, marker_name=".astra-agent") -> Path:
-    # Store() performs migrations and bind_destination() can revoke grants. Verify
+    # Opening a store and binding a destination can revoke grants. Verify
     # ownership before invoking either method, even on an accidental restart.
     if root.is_symlink():
         raise ValueError("private_data_directory_required")

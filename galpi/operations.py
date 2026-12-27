@@ -20,7 +20,7 @@ from .pg_transfer import postgres
 def metrics(rows):
     totals = {}
     for key, status, receipts in rows:
-        key = key or ""
+        key = (key or "").partition("/history=")[0]
         name = next((m.id for m in DEFAULTS if m.matches(key)), "other")
         if key.startswith("comparison/thinkingmachines%2Finkling-2-small/"):
             name = "inkling"
@@ -119,6 +119,14 @@ def check(mode):
                 cur.execute("SELECT provider,status,receipts FROM turns WHERE created >= %s",(int(time.time())-86400,))
                 return dict(last_24h=metrics(cur))
         if mode=="preflight":
+            for table in ("galpi_connectors", "galpi_connector_results", "galpi_connector_citations"):
+                if not pg.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0]:
+                    raise RuntimeError("upgrade_connectors_required")
+            if os.getenv("GALPI_OPS", "1") != "0":
+                if not pg.execute("SELECT to_regclass('galpi_model_usage')").fetchone()[0]:
+                    raise RuntimeError("upgrade_model_usage_required")
+                from .model_usage import Settings
+                Settings()
             models = configured()
             if not models and os.getenv("GALPI_INKLING_ACCOUNTS"):
                 raise RuntimeError("inkling_unconfigured")

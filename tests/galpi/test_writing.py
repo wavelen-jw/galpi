@@ -28,7 +28,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 13, "event-plan": 5}.get(item["key"], 3)
+        assert item["version"] == receipt["version"] == {"policy-report": 13, "event-plan": 5, "press-release": 4}.get(item["key"], 3)
         assert item["shared"] in guide and "꼬리표" in item["shared"]
         assert (REPORT in guide) == (item["key"] == "event-plan")
         assert ("○와 -만" in item["principles"]) == (item["key"] == "event-plan")
@@ -121,88 +121,60 @@ def test_unreviewed_guide_never_becomes_trusted(api, monkeypatch, tmp_path):
     assert len(api.model.inputs) == 1
 
 
-def draft(api):
-    a = doc(api, "template.hwpx", "past-season-template")
-    b = doc(api, "submitted.hwpx", "past-season-internal-example")
-    api.model.replies = ["# Unreviewed example"]
-    tid = send(api, api.chat, "작성법을 만들어 줘", workspace="exhibition",
-               files=[b, a], onedit=compose(template=a, example=b))
-    return {"turn": tid, "markdown": "# 전시 기획\n\n장소별로 일자를 구분"}, b
+def test_existing_markdown_guide_stays_private_until_attached_in_scope(api):
+    # Files created by the former draft exporter are still valid references.
+    from tests.galpi.test_workspace import file
 
-
-def test_saved_guide_stays_private_until_attached_in_scope(api):
-    req, _ = draft(api)
-    result = post(api, "writing-save", **req)
-    assert result.status_code == 200
-    saved = result.json()
-    sid = saved["id"]
-    assert saved["name"] == "전시 기획-작성스킬.md"
+    markdown = "# 전시 기획\n\n장소별로 일자를 구분\n"
+    sid = file(api, "exhibition-guide.md", markdown, "exhibition", approve=False)
     row = next(r for r in api.get("/api/files").json() if r["id"] == sid)
     assert row["pending"] and not row["approved"] and row["workspace"] == "exhibition"
     path = f"/api/files/{sid}/download"
-    assert api.get(path).content == (req["markdown"]+"\n").encode()
-    assert api.get(path, headers={"Authorization":api.other}).status_code == 404
-    assert len(api.model.inputs) == 1
-    assert api.get(api.chat).json()["turns"][0]["answer"] == "# Unreviewed example"
-    fresh = "/api/chats/" + api.post("/api/chats").json()["id"]
+    assert api.get(path).content == markdown.encode()
+    assert api.get(path, headers={"Authorization": api.other}).status_code == 404
     fields = dict(files=[sid], use_attached=True, onedit=compose(reference=sid))
-    assert api.post(fresh+"/send", json=dict(approve=True, text="작성", workspace="unrelated",
-                                             **fields)).status_code == 403
-    send(api, fresh, "다른 지역의 전시 계획", workspace="exhibition", **fields)
-    wire = str(api.model.inputs[-1])
-    assert "장소별로 일자를 구분" in wire and "past-season" not in wire and "Unreviewed" not in wire
-    api.put(f"/api/files/{sid}/permission", json={"enabled":False}).raise_for_status()
-    assert api.post(fresh+"/send", json=dict(approve=True, text="작성", parent=api.get(fresh).json()["head"],
-                                             **fields)).status_code == 403
-    assert len(api.model.inputs) == 2
-
-
-def test_draft_save_cannot_bypass_owner_turn_or_revocation(api, monkeypatch):
-    req, submitted = draft(api)
-    assert api.post("/api/onedit/writing-save", json=req, headers={"Authorization":api.other}).status_code == 409
-    tid = send(api, api.chat, "일반 대화")
-    assert post(api, "writing-save", **dict(req, turn=tid)).status_code == 409
-    for value in (" ", [], "bad\0data"):
-        assert post(api, "writing-save", **dict(req, markdown=value)).status_code == 422
-    assert post(api, "writing-save", **req, owner="other").status_code == 422
-    real = writing.ingest
-    def revoke(*args, **kwargs):
-        api.put("/api/files/"+submitted+"/permission", json={"enabled":False}).raise_for_status()
-        return real(*args, **kwargs)
-    monkeypatch.setattr(writing, "ingest", revoke)
-    assert post(api, "writing-save", **req).status_code == 403
-    assert len(api.get("/api/files").json()) == 2
-    assert len(api.model.inputs) == 2
-
-
-def test_index_failure_does_not_report_saved_or_leave_file(api, monkeypatch):
-    req, _ = draft(api)
-    def fail(*args, **kwargs):
-        raise writing.EmbeddingError("offline")
-    monkeypatch.setattr(writing, "ingest", fail)
-    r = post(api, "writing-save", **req)
-    assert r.status_code == 503 and r.json()["detail"] == "editor_index_failed"
-    assert len(api.get("/api/files").json()) == 2
+    assert api.post(api.chat + "/send", json=dict(approve=True, text="작성", workspace="unrelated",
+                                                   **fields)).status_code == 403
+    send(api, api.chat, "다른 지역의 전시 계획", workspace="exhibition", **fields)
+    assert "장소별로 일자를 구분" in str(api.model.inputs[-1])
+    api.put(f"/api/files/{sid}/permission", json={"enabled": False}).raise_for_status()
+    assert api.post(api.chat + "/send", json=dict(approve=True, text="작성", parent=api.get(api.chat).json()["head"],
+                                                   **fields)).status_code == 403
     assert len(api.model.inputs) == 1
 
 
-def test_template_and_example_have_explicit_roles_and_no_implicit_registration(api):
+def test_legacy_guide_save_is_disabled_even_with_a_previous_draft_receipt(api):
+    tid = send(api, api.chat, "기존 대화")
+    req = dict(turn=tid, markdown="# 전시 기획\n\n장소별로 일자를 구분")
+    assert post(api, "writing-save", **req).status_code == 422
+    with api.app.state.store.db() as db:
+        db.execute("UPDATE turns SET receipts=? WHERE id=?",
+                   ('[{"writingSkill":{"kind":"draft","draft":"conversation"}}]', tid))
+    assert post(api, "writing-save", **req).status_code == 422
+    assert api.post("/api/onedit/writing-save", json=req, headers={"Authorization": api.other}).status_code == 422
+    assert not api.get("/api/files").json() and not post(api, "personal-list").json()["items"]
+    assert len(api.model.inputs) == 1
+
+
+def test_guide_upload_failure_does_not_report_saved_or_leave_file(api, monkeypatch):
+    from galpi.backend.embeddings import EmbeddingError
+
+    def fail(*args, **kwargs):
+        raise EmbeddingError("offline")
+
+    monkeypatch.setattr("galpi.app.ingest", fail)
+    r = api.post("/api/files", content=b"# Guide", headers={"x-filename": "guide.md"})
+    assert r.status_code == 503 and r.json()["detail"] == "offline"
+    assert not api.get("/api/files").json() and not api.model.inputs
+
+
+def test_legacy_template_pair_rejected_even_for_valid_attachments(api):
     original = doc(api, "blank.hwpx", "activity label")
     sample = doc(api, "final.hwpx", "submitted example")
-    spec = compose(template=original, example=sample)
-    api.model.replies = ["# Example style"]
-    send(api, api.chat, "차이로 작성 스킬 만들어 줘", files=[sample,original], onedit=spec)
-    pieces = api.model.inputs[-1][-1]["content"]
-    assert "activity label" in pieces[0]["text"] and "submitted example" in pieces[0]["text"]
-    assert f"서식 {original}, 제출본 {sample}" in pieces[-2]["text"]
-    assert REPORT not in pieces[-2]["text"]
-    assert pieces[-1]["text"] == "차이로 작성 스킬 만들어 줘"
-    turn = api.get(api.chat).json()["turns"][0]
-    receipt = turn["receipts"][-1]
-    assert "presentation" not in receipt
-    assert receipt["writingSkill"] == dict(kind="draft",template=original,example=sample)
-    assert "Example style" not in post(api,"writing-skills").text
-    assert len(api.model.inputs) == 1
+    r = api.post(api.chat + "/send", json=dict(text="차이로 작성 스킬 만들어 줘", approve=True,
+                                                files=[sample, original], onedit=compose(template=original, example=sample)))
+    assert r.status_code == 422
+    assert not api.get(api.chat).json()["turns"] and not api.model.inputs
 
 
 def test_guide_attachment_is_data_and_revocable(api):

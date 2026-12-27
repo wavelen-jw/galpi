@@ -269,7 +269,7 @@ def test_closed_loopback_uses_inserts_only(tmp_path):
         assert not c.get("/api/files").json()[0]["approved"]
         assert upload(b"separate new edition")!=sid
         with st.db() as db:
-            assert db.execute("select count(*) from sqlite_master where name='allow_local_upload'").fetchone()[0]==0
+            assert db.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid='sources'::regclass AND tgname='allow_local_upload'").fetchone()[0] == 0
     with pytest.raises(ValueError):galpi.create_app(root,Recorder())
     stub=Recorder()
     stub.key="local/http://127.0.0.1:1/v1/fake"

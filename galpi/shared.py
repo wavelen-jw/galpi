@@ -64,9 +64,10 @@ def library(uid, model):
 
 
 class Member(str):
-    """SQLite sees one owner id. Routing still uses the authenticated URL."""
+    """The database sees one owner id. Routing still uses the authenticated URL."""
 
     panel_login: str
+    organization: str = ""
     model: str
     destinations: dict[str, str]
 
@@ -105,7 +106,7 @@ def blocked(db, owner, model):
         "SELECT record FROM galpi_originals WHERE owner=? AND model<>?", (owner, model)))
 
 
-def blocked_live(db, owner, readers, destination, workspace):
+def blocked_live(db, owner, readers, destination, workspace, *, managed_into=None):
     """A transcript derived from a restricted connector does not grant another model access."""
     if not isinstance(owner, Member):
         return frozenset()
@@ -115,9 +116,24 @@ def blocked_live(db, owner, readers, destination, workspace):
     if db.execute("SELECT 1 FROM galpi_live_use WHERE owner=? AND connection LIKE 'share:%' LIMIT 1",(owner,)).fetchone():
         from .sharing import allowed
         valid.extend("share:"+doc["token"] for doc in allowed(db,scope))
-    return frozenset(r[0] for r in db.execute(
-        """SELECT record FROM galpi_live_use WHERE owner=?
-           AND connection NOT IN (SELECT value FROM json_each(?))""", (owner,json.dumps(valid))))
+    registry = getattr(readers, "registry", None)
+    managed = {}
+    blocked_records = set()
+    for record, claim in db.execute(
+        """SELECT record,connection FROM galpi_live_use WHERE owner=?
+           AND connection NOT IN (SELECT value FROM json_each(?))""", (owner,json.dumps(valid))):
+        if registry and claim.startswith("C."):
+            managed.setdefault(claim, set()).add(record)
+        else:
+            blocked_records.add(record)
+    if managed and registry is not None:
+        permitted = registry.permitted(db, owner, destination, managed)
+        for claim, records in managed.items():
+            if claim not in permitted:
+                blocked_records.update(records)
+            elif managed_into is not None:
+                managed_into[claim] = records
+    return frozenset(blocked_records)
 
 
 def ensure(db, uid, models):
@@ -210,14 +226,20 @@ def inherit_turn(db, run):
     live = [s.connection_id for s in view.store.live_sources
             if any(key.startswith("G."+s.name+".") for key in sources)]
     live.extend("share:"+key.split(".")[2].split("_")[0] for key in sources if key.startswith("G.shared_files."))
+    live.extend(key.rsplit(".",1)[0] for key in sources if key.startswith("C."))
     if live:
         db.executemany("INSERT OR IGNORE INTO galpi_live_use VALUES(?,?,?)",
                        [(run.owner,run.turn,k) for k in live])
     elif not db.execute("""SELECT 1 FROM galpi_originals WHERE owner=? UNION ALL
                         SELECT 1 FROM galpi_live_use WHERE owner=? LIMIT 1""",(run.owner,run.owner)).fetchone():
         return
-    used = {t["id"] for t in view.rows} | view.files | view.editor_origins | sources
-    inherit(db, run.owner, run.turn, used)
+    inherit(db, run.owner, run.turn, used_records(run))
+
+
+def used_records(run):
+    view = run.store
+    return ({t["id"] for t in view.rows} | view.files | view.editor_origins | run.evidence.used_memories
+            | {r["source"] for r in run.evidence.refs})
 
 
 def share_existing(db, owner):
@@ -260,7 +282,7 @@ def register_upload(db, owner, sid, name, workspace=None):
                  LIMIT 2""", (owner,*spellings(name),workspace or "")).fetchall()
     series=groups[0][0] if len(groups)==1 else sid
     # An unrelated chat attachment with the same name is not a share action.
-    if series!=sid and db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
+    if series!=sid and db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
         from .sharing import lookup
         share=lookup(db,owner,workspace or "",series)
         if share and not share["parent"]:

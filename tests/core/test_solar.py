@@ -1,8 +1,11 @@
 """Public, synthetic transport fixtures. No key discovery, remote requests, or service DB."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
+from threading import Barrier
 
 import httpx2
 import pytest
@@ -38,7 +41,7 @@ def _response(*deltas, finish="stop", model=MODEL, usage=True, done=True):
 
 
 @pytest.fixture
-def transport(monkeypatch):
+def transport(monkeypatch, solar_store):
     requests, responses = [], []
     real = httpx2.AsyncClient
 
@@ -58,7 +61,7 @@ def transport(monkeypatch):
 
 
 def _new(path, limit=0.1):
-    return solar.provider(path, api_key="synthetic-only", limit_usd=limit)
+    return solar.provider(path / "meter", api_key="synthetic-only", limit_usd=limit)
 
 
 def _collect(stream):
@@ -175,7 +178,135 @@ def test_solar_budget_holds_across_restart(tmp_path, transport):
         _new(tmp_path, 0.11)
     with pytest.raises(ValueError, match="invalid_spend"):
         _new(tmp_path, 15.01)
-    assert b"synthetic-only" not in (tmp_path / "astra-solar.sqlite").read_bytes()
+    assert not list((tmp_path / "meter").iterdir())
+    with _new(tmp_path).budget._ledger() as db:
+        assert db.execute("SELECT * FROM galpi_solar_spend").fetchall() == [(1, 58983, False)]
+
+
+def test_production_reports_usage_independently_of_exhausted_evaluation_budget(tmp_path, transport):
+    requests, responses = transport
+    limited = _new(tmp_path)
+    hold = limited.budget.reserve(limited.profile.window, solar.OUTPUT, limited.profile.prices)
+    with pytest.raises(solar.ProviderProblem, match="evaluation_budget_limit"):
+        _collect(limited.stream(QUESTION, TOOLS, False, solar.OUTPUT))
+    assert requests == []
+
+    hosted = solar.production_provider(api_key="synthetic-only")
+    assert hosted.key == limited.key and hosted.budget is None
+    responses.extend([_response({"content": "정상"}), _response({"content": "요약"}, usage=False)])
+    _, answer = _collect(hosted.stream(QUESTION, TOOLS, False, solar.OUTPUT))[-1]
+    assert answer["usage"]["total_tokens"] == 20
+    assert answer["usage"]["cost_usd"] == pytest.approx(0.0000044)
+    assert asyncio.run(hosted.summarize("synthetic-packet", 128))["usage"] == {}
+    assert len(requests) == 2
+    with limited.budget._ledger() as db:
+        assert db.execute("SELECT * FROM galpi_solar_spend").fetchall() == [(hold, 58983, False)]
+        assert db.execute("SELECT micro_usd FROM galpi_solar_ceiling").fetchall() == [(100000,)]
+
+
+def test_production_still_requires_valid_credential():
+    with pytest.raises(ValueError, match="invalid_provider_credential"):
+        solar.production_provider(api_key="invalid key")
+
+
+def test_budget_rejects_preexisting_ledger_and_unprovisioned_store(tmp_path, monkeypatch):
+    monkeypatch.delenv("GALPI_WORK_DATA", raising=False)
+    monkeypatch.delenv("GALPI_SOLAR_STORE", raising=False)
+    monkeypatch.delenv("GALPI_SOLAR_SERVICE", raising=False)
+    legacy = tmp_path / "meter"
+    legacy.mkdir(mode=0o700)
+    (legacy / "existing-ledger").write_bytes(b"unsettled")
+    with pytest.raises(ValueError, match="dedicated_budget_directory_required"):
+        _new(tmp_path)
+    assert (legacy / "existing-ledger").read_bytes() == b"unsettled"
+    with pytest.raises(ValueError, match="solar_budget_store_required"):
+        _new(tmp_path / "new")
+
+
+def test_development_requires_explicit_store_with_evaluation_tables(tmp_path, monkeypatch):
+    from scripts.galpi_eval_store import provision
+
+    work = provision(tmp_path / "work")
+    monkeypatch.setenv("GALPI_WORK_DATA", str(work))
+    monkeypatch.delenv("GALPI_SOLAR_STORE", raising=False)
+    monkeypatch.delenv("GALPI_SOLAR_SERVICE", raising=False)
+    with pytest.raises(ValueError, match="solar_budget_store_required"):
+        _new(tmp_path)
+    monkeypatch.setenv("GALPI_SOLAR_STORE", str(work))
+    with pytest.raises(solar.ProviderProblem, match="solar_budget_unavailable"):
+        _new(tmp_path)
+
+
+def test_dedicated_solar_service_never_falls_back_to_work_store(tmp_path, solar_store, monkeypatch):
+    host = os.environ["PGHOST"]
+    service_file = tmp_path / "pg_service.conf"
+    service_file.write_text(f"[galpi_meter]\nhost={host}\nport=5432\ndbname=postgres\n"
+                            f"[galpi_offline]\nhost={tmp_path / 'missing'}\nport=5432\ndbname=postgres\n")
+    monkeypatch.setenv("PGSERVICEFILE", str(service_file))
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "galpi_meter")
+    # Local-only socket, deliberately absent. Only the named service can work.
+    monkeypatch.setenv("PGHOST", str(tmp_path / "missing"))
+    p = _new(tmp_path)
+    rid = p.budget.reserve(p.profile.window, solar.OUTPUT, p.profile.prices)
+    p.budget.settle(rid, 0.0000044)
+    with p.budget._ledger() as db:
+        assert db.execute("SELECT micro_usd,measured FROM galpi_solar_spend").fetchall() == [(5, True)]
+    monkeypatch.setenv("PGHOST", host)
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "galpi_offline")
+    with pytest.raises(solar.ProviderProblem, match="solar_budget_unavailable"):
+        _new(tmp_path)
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "service=not_a_name")
+    with pytest.raises(ValueError, match="invalid_solar_budget_service"):
+        _new(tmp_path)
+    monkeypatch.setenv("GALPI_SOLAR_SERVICE", "galpi_meter")
+    monkeypatch.delenv("GALPI_SOLAR_STORE")
+    monkeypatch.setenv("GALPI_WORK_DATA", str(solar_store))
+    with pytest.raises(ValueError, match="solar_budget_store_required"):
+        _new(tmp_path)
+
+
+def test_concurrent_solar_reservations_share_one_ceiling(tmp_path, solar_store):
+    clients = [_new(tmp_path / name) for name in ("one", "two")]
+    ready = Barrier(len(clients))
+
+    def reserve(p):
+        ready.wait(timeout=10)
+        try:
+            return p.budget.reserve(p.profile.window, solar.OUTPUT, p.profile.prices)
+        except solar.ProviderProblem as exc:
+            assert exc.code == "evaluation_budget_limit"
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        ids = list(workers.map(reserve, clients))
+    rid, = [r for r in ids if r is not None]
+    budget = clients[0].budget
+    budget.settle(rid, 0.0000044)
+    budget.settle(rid, 0.000012)
+    with budget._ledger() as db:
+        assert db.execute("SELECT id,micro_usd,measured FROM galpi_solar_spend").fetchall() == [(rid, 5, True)]
+    # A stale process observes a ceiling lowered by a different process.
+    _new(tmp_path / "three", limit=0.058983)
+    with pytest.raises(solar.ProviderProblem, match="evaluation_budget_limit"):
+        budget.reserve(clients[0].profile.window, solar.OUTPUT, clients[0].profile.prices)
+
+
+def test_solar_upgrade_preserves_pending_holds_and_ceiling(tmp_path, solar_store):
+    from galpi.backend.postgres import select_schema
+    from galpi.pg_transfer import postgres
+
+    p = _new(tmp_path)
+    rid = p.budget.reserve(p.profile.window, solar.OUTPUT, p.profile.prices)
+    upgrade = Path(solar.__file__).resolve().parents[2] / "scripts/galpi_solar_budget_upgrade.sql"
+    with postgres() as db:
+        select_schema(db, p.budget._marker)
+        db.commit()
+        db.execute(upgrade.read_text())
+        db.execute(upgrade.read_text())
+        assert db.execute("SELECT micro_usd FROM galpi_solar_ceiling").fetchall() == [(100000,)]
+        assert db.execute("SELECT id,micro_usd,measured FROM galpi_solar_spend").fetchall() == [(rid, 58983, False)]
+    with pytest.raises(solar.ProviderProblem, match="evaluation_budget_limit"):
+        _new(tmp_path).budget.reserve(p.profile.window, solar.OUTPUT, p.profile.prices)
 
 
 def test_lookup_recovery_has_one_unchanged_guide_no_live_calls(tmp_path, transport):

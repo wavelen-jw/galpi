@@ -174,9 +174,9 @@ def rebuild(store, owner, workspace=None, destination=None, max_batches=None, *,
         for i in range(0, len(rows), 24):
             with store.db() as db:
                 group = rows[i : i + 24]
-                before = db.total_changes
-                record_vectors(db, owner, epoch, group)
-                changed = db.total_changes - before
+                written = []
+                record_vectors(db, owner, epoch, group, written=written)
+                changed = len(written)
                 # First write only after inference. A changed epoch rolls back this batch,
                 # including any legacy cleanup, under the same short write transaction.
                 db.executemany(

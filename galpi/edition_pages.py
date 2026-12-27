@@ -56,7 +56,7 @@ def documents(db, owner, ids, *, heads=False, history=False):
                 position=len(group)-pos, final=bool(row["is_final"]),
                 restored=bool(row["restored_from"]), saved=bool(row["editor"]))
     source_ids = dump(list(meta))
-    if meta and db.execute("SELECT 1 FROM sqlite_master WHERE name='galpi_shares'").fetchone():
+    if meta and db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
         for source,team,reviewing in db.execute("""SELECT d.head,d.team,
                 EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head)
                 FROM team_docs d JOIN galpi_shares a ON a.doc=d.id
