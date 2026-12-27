@@ -190,9 +190,9 @@ def test_luna_selection_has_purposes_only_and_keeps_local_edits(luna, current_on
 def test_compact_menu_preserves_revision_fallback_and_other_model_contracts():
     from galpi.models import LUNA, SOLAR
     solar = Lookup.for_model(SOLAR)
-    assert solar.offer(None, {}, None) == Lookup(scoped=True).offer(None, {}, None)
-    assert solar.read({"method": "policy-report", "scope": "multiple"})["scope"] == "multiple"
-    assert not solar.plans
+    assert solar.offer(None, {}, None) == Lookup.for_model(LUNA).offer(None, {}, None)
+    assert solar.read({"method": "policy-report", "scope": "multiple"}).get("error")
+    assert solar.read({"method": "policy-report"})["guidance"] == solar.plans["policy-report"].content
     assert Lookup.for_model(None).offer(None, {}, None) == Lookup().offer(None, {}, None)
     obj = Lookup.for_model(LUNA)
     obj.offer(None, {}, None)

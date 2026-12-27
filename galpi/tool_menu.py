@@ -1,4 +1,4 @@
-"""Turn-local disclosure of Luna's existing tools. Never grant a new capability."""
+"""Turn-local disclosure of the selected model's existing tools. Never grant a new capability."""
 from .backend.runtime import limits, schema
 
 _GROUP = {"web_search": "web", "search_web": "web",

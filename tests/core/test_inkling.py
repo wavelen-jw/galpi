@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import httpx2
 import pytest
@@ -94,7 +95,7 @@ def test_inkling_http_rate_limit_keeps_safe_retry_after(header,delay):
     def handler(request):
         return httpx2.Response(429,headers={"Retry-After":header},json={"error":"private body"})
     adapter=Inkling("fictional",transport=httpx2.MockTransport(handler))
-    adapter.route_checked=True
+    adapter._route_check.checked_at = time.monotonic()
     async def run():
         with pytest.raises(ProviderProblem) as failure:
             async for _ in adapter.stream([{"role":"user","content":"synthetic"}],[],True,1024):

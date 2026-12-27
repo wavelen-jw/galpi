@@ -68,7 +68,7 @@ def test_previous_attachments_without_account_recall(library, question, mode):
     if mode != "off":
         model.replies.insert(0, "개관 행사 원고")
     if mode == "auto":
-        model.replies.insert(0, action("writing_method", "w", method="policy-report", scope="document"))
+        model.replies.insert(0, action("writing_method", "w", method="policy-report"))
     say(client, path, "solar", question, **params)
     assert len(menus) == {"off": 1, "auto": 3, "direct": 2}[mode]
     assert ("writing_method" in menus[0]) == (mode == "auto")
@@ -84,7 +84,7 @@ def test_permitted_search_then_restricted_reuse(library):
     say(client, path, "solar", ALLOW, writing_mode="off")
     body = dump(model.inputs[-1])
     assert not [s for s in ACCOUNT if s not in body]
-    assert "search_web" in menus[-1]
+    assert "request_tools" in menus[-1] and "search_web" not in menus[-1]
     start = len(model.inputs)
     assert len(menus) == 1
     model.replies = ["허용한 자료만 비교"]

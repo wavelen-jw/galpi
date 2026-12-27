@@ -13,9 +13,9 @@ from galpi.backend.compaction import policy
 from galpi.backend.request_models import input_limit
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
-from galpi.backend.runtime import (Luna, schema, solar_nullable_search_source, limits,
+from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
-from .models import LUNA, features
+from .models import features
 from .tool_menu import ToolMenu, MENU_RESERVE
 from .backend.edit_guidance import BASE_INSTRUCTIONS, COMMON_INSTRUCTIONS
 from . import search_web
@@ -344,6 +344,7 @@ class Run(engine.Run):
 
     def __init__(self, *args, skills=()):
         self.conditional_citations = False
+        self.original_author_guide = None
         self.local_collections_only = False
         self.light_menu = False
         self.custom_sources = False
@@ -384,7 +385,7 @@ class Run(engine.Run):
                 return limited
             model = features(self.store, self.provider)
             doc = getattr(self.params, "onedit", None)
-            self.light_menu = bool(not web and model == LUNA and getattr(self.store, "auto_tools", False)
+            self.light_menu = bool(not web and model and model.compact_first and getattr(self.store, "auto_tools", False)
                                    and (getattr(self.params, "writing_mode", None) in ("auto", "off")
                                         or (doc and doc.get("mode") == "compose")))
             if self.light_menu and collections is not None:
@@ -427,6 +428,20 @@ class Run(engine.Run):
             return available
 
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
+        profile = features(self.store, self.provider)
+        guide = getattr(self.provider, "instructions", None)
+        automatic = (getattr(self.store, "auto_tools", False)
+                     and getattr(self.params, "writing_mode", None) in ("auto", "off")
+                     and not (getattr(self.params, "onedit", None) or {}).get("writing"))
+        if profile and profile.compact_first and guide and (
+                (self.light_menu and guide == COMMON_INSTRUCTIONS)
+                or (automatic and (self.light_menu or self.limit))):
+            # The engine reserves the full author guide. Only this turn's copy changes.
+            self.provider = copy(self.provider)
+            if guide != COMMON_INSTRUCTIONS:
+                self.original_author_guide = guide
+            self.provider.instructions = COMMON_INSTRUCTIONS
+            self.conditional_citations = self.light_menu
         self.access.writing = self.writing
         self.access.gateway = search_web.TOOL in self.tools
         if self.light_menu:
@@ -436,10 +451,6 @@ class Run(engine.Run):
                 self.access.tool_menu.opened.add("web")
             # Keep the full menu reserve for expansion, including the short request.
             self.overhead += MENU_RESERVE
-            if type(self.provider) is Luna and self.provider.instructions == COMMON_INSTRUCTIONS:
-                # Keep instructions local to the turn, even during concurrent sends.
-                self.provider = copy(self.provider)
-                self.conditional_citations = True
         if self.writing and self.writing.methods:
             # The full menu and the retrieved guide never travel together. The
             # largest follow-up menu still lists every method (revision only).
@@ -598,6 +609,11 @@ class Run(engine.Run):
         # from a file, a previous turn or a discarded tool result cannot.
         if self.writing and self.writing.returned:
             self.writing.observe(items)
+            # Restore the model's authoring guide only after an intact tool result.
+            # Subsequent evidence lookups during this draft must keep that guide.
+            if self.original_author_guide and self.writing.delivered:
+                self.provider.instructions = self.original_author_guide
+                self.conditional_citations = False
         manual = (getattr(self.params, "onedit", None) or {}).get("writing")
         if manual and manual.get("submissions") and self.weekly_excerpts is None:
             # Measure only the packed first request, not the initial extractor

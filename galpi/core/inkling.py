@@ -52,6 +52,12 @@ class Profile:
     prices: tuple[float, float] = (0.15, 0.50)
 
 
+@dataclass
+class _RouteCheck:
+    # Turn-local instruction copies share validation and invalidation for this binding.
+    checked_at: float | None = None
+
+
 class Inkling:
     profile = Profile()
     effort = "high"
@@ -79,8 +85,7 @@ class Inkling:
         binding = hashlib.sha256(dump([self.profile.model,self.profile.version,self.profile.route,self.effort,
             _V1_GUIDE,_V1_SUMMARY,"galpi-inkling-v1",hashlib.sha256(api_key.encode()).hexdigest()]).encode()).hexdigest()[:24]
         self.key = f"comparison/{quote(self.profile.model,safe='')}/{binding}"
-        self.route_checked = False
-        self.checked_at = time.monotonic()
+        self._route_check = _RouteCheck()
 
     def client(self, *, auth=True):
         headers = {"Accept":"application/json"}
@@ -123,8 +128,7 @@ class Inkling:
             ready = False
         if not ready:
             raise ProviderProblem("approved_zdr_route_or_capability_unavailable")
-        self.checked_at = time.monotonic()
-        self.route_checked = True
+        self._route_check.checked_at = time.monotonic()
 
     def media_input_estimate(self, items):
         # Bound image tokens by the unpooled native 20-pixel grid, as in the
@@ -182,7 +186,8 @@ class Inkling:
             raise ProviderProblem("invalid_output_cap")
         if formatting and (tools or not final):
             raise ValueError("format_requires_tool_free_call")
-        if not self.route_checked or time.monotonic()-self.checked_at >= 900:
+        checked_at = self._route_check.checked_at
+        if checked_at is None or time.monotonic()-checked_at >= 900:
             await self.verify_public_route()
         body = {"model":self.profile.model,"messages":messages,"stream":True,"max_tokens":cap,
                 "stream_options":{"include_usage":True}} | self.params(formatting=formatting)
@@ -196,7 +201,7 @@ class Inkling:
             async with self.client() as client:
                 async with client.stream("POST","chat/completions",json=body) as response:
                     if response.status_code==404:
-                        self.route_checked = False
+                        self._route_check.checked_at = None
                         raise ProviderProblem("provider_route_or_model_unavailable")
                     check_http(response.status_code, response.headers.get("Retry-After"))
                     request_id = response.headers.get("x-request-id")

@@ -6,7 +6,6 @@ from fastapi import HTTPException
 from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
-from ..models import LUNA
 from . import builtin, catalog, PROFILES
 from . import stages
 from .profiles import EDIT_BASIS, EDIT_SCOPE, PURPOSES, REVISION, SHORTEN, policy_followup
@@ -50,7 +49,7 @@ def previous_method(store, row, target, methods):
 class Lookup:
     @classmethod
     def for_model(cls, model):
-        return cls(scoped=bool(model and model.scoped_writing), concise=model == LUNA)
+        return cls(scoped=bool(model and model.scoped_writing), concise=bool(model and model.compact_first))
 
     def __init__(self, *, scoped=False, concise=False):
         self.concise = concise
@@ -133,7 +132,7 @@ class Lookup:
                     break
 
     def read(self, args):
-        # One Luna method can cover several pieces. Delivery controls the
+        # One method can cover several pieces. Delivery controls the
         # local author/format flow, not the number of requested documents.
         scope = None
         if self.concise:

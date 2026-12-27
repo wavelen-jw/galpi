@@ -35,8 +35,8 @@ def test_default_catalog_and_switch_contract(site):
     session = site.get("/work/session").json()
     assert session["models"] == ["luna", "solar"]
     assert session["modelCatalog"] == [
-        dict(id="luna", name="GPT-6 Luna", service="OpenAI", web=True),
-        dict(id="solar", name="Solar Mini 4.5", service="Upstage", web=False),
+        dict(id="luna", name="GPT-6 Luna", service="OpenAI", web=True, webFirst=True),
+        dict(id="solar", name="Solar Mini 4.5", service="Upstage", web=False, webFirst=False),
     ]
     thread = _thread(site)
     for model in ("solar", "luna", "solar"):
@@ -149,9 +149,9 @@ def test_extend_and_remove_on_an_existing_workspace(site, monkeypatch, tmp_path)
         send(b, thread, "셋째", model="solar", writing_mode="auto")
         assert "같은 대화 첫 문장" in str(extra.inputs) and "별도 대화 내용" not in str(extra.inputs)
         assert [t["model"] for t in b.get(thread).json()["turns"]] == ["luna", EXTRA.id, "solar"]
-        for model, scoped in [(luna, True), (solar, True), (extra, False)]:
+        for model in (luna, solar, extra):
             params = model.menus[0]["writing_method"]["parameters"]
-            assert ("scope" in params["properties"]) == scoped
+            assert set(params["properties"]) == {"method"}
         own = _thread(b, URL)
         assert b.post(own + "/send", json=dict(text="공개", model=EXTRA.id,
                                                approve=True, web=True)).status_code == 400
@@ -193,3 +193,58 @@ def test_one_custom_adapter_needs_no_cloud_adapter(site, monkeypatch, tmp_path):
         assert c.get("/work/example_v1/", follow_redirects=False).headers["location"] == "/?model=example_v1"
         send(c, _thread(c, URL), "제목을 줄여줘", model=EXTRA.id, writing_mode="auto")
         assert "scope" in extra.menus[0]["writing_method"]["parameters"]["properties"]
+
+
+def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_path):
+    from galpi.backend.edit_guidance import BASE_INSTRUCTIONS
+    from tests.galpi.test_accounts import EMAIL, register
+    from tests.galpi.test_application import action
+
+    monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES")
+    monkeypatch.setenv("GALPI_WEB_SEARCH_URL", "https://gateway.invalid/")
+    ink = Model("inkling", "Inkling", "OpenRouter", "fixture/inkling",
+                scoped_writing=True, accounts=frozenset({EMAIL}))
+
+    class Capture(Recorder):
+        instructions = "author only"
+
+        async def stream(self, inputs, tools, final, cap):
+            self.trace.append((self.instructions, {t.get("name", t["type"]): t for t in tools}))
+            async for event in super().stream(inputs, tools, final, cap):
+                yield event
+
+    providers = []
+    for spec in (LUNA, SOLAR, ink):
+        adapter = Capture()
+        adapter.trace = []
+        adapter.key = spec.destination + ("fixture" if spec.destination.endswith("/") else "")
+        providers.append((spec, adapter))
+    app = Site.members(site.web.legacy, private_models(tmp_path / "shared", providers), site.web.archive)
+    with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
+        client.invite = site.invite
+        register(client, EMAIL)
+        assert all(m["webFirst"] for m in client.get("/work/session").json()["modelCatalog"])
+        for spec, adapter in providers:
+            path = _thread(client, f"/work/{spec.id}/api")
+            opts = dict(model=spec.id, auto_tools=True, writing_mode="auto")
+            adapter.replies = [action("writing_method", "report", method="policy-report"),
+                               "의견 수렴을 거쳐 결정할 사안입니다.", "## 보고\n\n○ 의견 수렴을 거쳐 결정"]
+            send(client, path, "부서별 보고서를 작성해 줘.", **opts)
+            first, draft, final = adapter.trace
+            assert set(first[1]["writing_method"]["parameters"]["properties"]) == {"method"}
+            assert "request_tools" in first[1] and "search_web" not in first[1]
+            assert "personal_memory" not in first[1]
+            assert first[0] == BASE_INSTRUCTIONS
+            assert draft[0] == final[0] == adapter.instructions == "author only"
+            adapter.replies = ["확인", "제한됨"]
+            send(client, path, "공식 발표", web_first=True, **opts)
+            assert "search_web" in adapter.trace[-1][1]
+            send(client, path, "이 질문만", web_first=True, current_only=True, **opts)
+            assert not {"search", "search_web", "request_tools"} & adapter.trace[-1][1].keys()
+        monkeypatch.delenv("GALPI_WEB_SEARCH_URL")
+        for spec, adapter in providers[1:]:
+            assert not spec.public()["webFirst"]
+            path = _thread(client, f"/work/{spec.id}/api")
+            denied = client.post(path + "/send", json=dict(model=spec.id, auto_tools=True,
+                                 writing_mode="auto", text="조회", approve=True, web_first=True))
+            assert denied.status_code == 400

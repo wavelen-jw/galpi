@@ -3,7 +3,7 @@
 // Standalone Galpi keeps its own token client and does not inherit site sessions.
 export const hosted = import.meta.env.BASE_URL === "/work/";
 export type Model = string;
-export type ModelInfo = { id: Model; name: string; service: string; web: boolean };
+export type ModelInfo = { id: Model; name: string; service: string; web: boolean; webFirst: boolean };
 
 export function preferredModel(catalog?: ModelInfo[]): Model {
   if (!Array.isArray(catalog) || !catalog.length || catalog.some(m =>

@@ -51,7 +51,6 @@ class Run:
         self.answer, self.status, self.error = "", "failed", None
         self.remaining = 500000
         guide = getattr(provider, "instructions", GUIDE)
-        self.settings = digest(dump([guide, self.tools, provider.key]).encode())
         self.overhead = 2048 + limits(self.tools) + limits(guide)
 
     def current_input_only(self):
@@ -166,8 +165,8 @@ class Run:
         self.receipts.append(dict(
             id=result.get("id"), request_id=result.get("request_id"),
             input_sha256=digest(dump(items).encode()),
-            settings_sha256=(digest(dump([getattr(self.provider, "instructions", GUIDE), tools, self.provider.key]).encode())
-                             if tools is not self.tools else self.settings),
+            settings_sha256=digest(dump([getattr(self.provider, "instructions", GUIDE),
+                                         tools, self.provider.key]).encode()),
             wire_input_sha256=result.get("wire_input_sha256"), model=result.get("model"),
             output_cap=cap, tool_choice="none" if final else "auto", text_recovery=text_recovery,
             incomplete_reason=(result.get("incomplete_details") or {}).get("reason"),

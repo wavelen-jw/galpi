@@ -971,7 +971,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     });
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate,work.editor]);
-  const canOfferWeb = hosted && directChat && model === "luna" && !!info(model)?.web &&
+  const canOfferWeb = hosted && directChat && !!info(model)?.webFirst &&
     !sourceLimit && !correction && (!work.attached || !!work.writing || work.intent==="compose" || work.intent==="report");
   useEffect(() => setSourceLimit(null), [chat?.id, demo?.workspace]);
   useEffect(() => setWebFirst(false), [chat?.id, model, canOfferWeb, demo?.workspace]);

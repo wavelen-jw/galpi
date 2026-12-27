@@ -51,8 +51,18 @@ class Model:
             return key.startswith(self.destination) and bool(re.fullmatch(r"[a-zA-Z0-9_-]+", suffix))
         return key == self.destination
 
+    @property
+    def compact_first(self):
+        return self.scoped_writing and self.id in ("luna", "inkling", "solar")
+
+    @property
+    def web_first(self):
+        from . import search_web
+        return self.compact_first and (self.public_web or search_web.configured())
+
     def public(self):
-        return dict(id=self.id, name=self.name, service=self.service, web=self.public_web)
+        return dict(id=self.id, name=self.name, service=self.service, web=self.public_web,
+                    webFirst=self.web_first)
 
 
 LUNA = Model("luna", "GPT-6 Luna", "OpenAI", Luna.key, scoped_writing=True, public_web=True)
@@ -166,6 +176,9 @@ class Destinations:
     def model_id(self, provider):
         key = (provider or "").partition("/history=")[0]
         return next((m.id for m in self.profiles if m.matches(key)), None)
+
+    def allows_web_first(self, provider):
+        return any(m.matches(provider.key) and m.web_first for m in self.profiles)
 
     def allows_web(self, provider):
         return any(m.public_web and m.matches(provider.key) for m in self.profiles)
