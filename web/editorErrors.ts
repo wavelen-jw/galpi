@@ -1,4 +1,6 @@
 export const friendly: Record<string, string> = {
+  editor_asset_unavailable: "편집기 파일을 불러오지 못했습니다. 잠시 후 다시 열어 주세요.",
+  editor_admission_denied: "편집기 연결 승인이 거절되었습니다.",
   editor_draft_conflict: "다른 작업본과 충돌했습니다. 새 파일명으로 저장하거나 다운로드한 뒤 최신 작업본을 여세요.",
   editor_empty_required: "현재 문서를 닫은 후 임시본을 여세요.",
   DRAFT_CONFLICT: "임시본이 충돌했습니다. 새 파일명으로 저장하거나 다운로드하세요.",

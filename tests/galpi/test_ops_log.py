@@ -5,8 +5,71 @@ import uuid
 import pytest
 from tests.core.test_indexing import dense, store
 from galpi.ops_log import dashboard, DAY
-from tests.galpi.test_website import site
+from tests.galpi.test_website import FRAME, site
 from tests.galpi.test_accounts import browsers, register, SECOND
+from tests.galpi.test_teams import panel_host
+
+
+def test_editor_asset_errors_are_content_free(panel_host, monkeypatch):
+    c, link = panel_host.a, panel_host.link
+    ops = c.web.ops
+    ops.enabled = True
+    supplied = "a" * 24
+    c.headers["X-Galpi-Trace"] = supplied
+    editor = c.web.work.state.onedit
+    personal = "/ai/editor/assets/PRIVATE.js"
+    editor.assets[personal] = b"PRIVATE_CONTENT"
+    denied = c.get(FRAME + personal)
+    assert denied.status_code == 403 and "x-galpi-trace" not in denied.headers
+    assert denied.headers["cache-control"] == "no-store"
+    assert c.get(FRAME + personal + "?token=PRIVATE").status_code == 404
+    assert c.post(FRAME + "/galpi-connect").status_code == 403
+    monkeypatch.setattr(editor, "has_asset_grant", lambda cookie: True)
+    allowed = c.get(FRAME + personal)
+    assert allowed.status_code == 200 and allowed.content == b"PRIVATE_CONTENT"
+    assert "x-galpi-trace" not in allowed.headers
+
+    # The test transport returns the same HTML for any key ending in index.html.
+    key = "assets/PRIVATE/index.html"
+    url = FRAME + "/ai/live/" + key + "?token=PRIVATE"
+    link.inventory[key] = link.inventory["index.html"]
+    assert c.get(url).status_code == 200
+    link.inventory[key] = "0" * 64
+    assert c.get(url).status_code == 502
+    link.inventory.clear()
+    assert c.get(url).status_code == 503
+    assert c.post(FRAME + "/link/open").status_code in (403, 422)
+    ops.enabled = False
+    assert c.get(url).status_code == 503
+    rows = list(ops.q.queue)
+    assert [r[2:4] for r in rows] == [
+        ("editor.asset.GET", 403), ("live.asset.GET", 502), ("live.asset.GET", 503)]
+    assert all(r[1] != supplied and json.loads(r[-1]) == {} for r in rows)
+    assert "PRIVATE" not in str(rows) and "/ai/" not in str(rows)
+
+
+def test_browser_editor_asset_status_and_retry(browsers):
+    c = browsers()
+    register(c)
+    ops = c.web.ops
+    ops.enabled = True
+    url = "/work/ops/event"
+    item = dict(event="editor.asset", trace="b"*24, path="PRIVATE", queued=9)
+    assert c.post(url, json=item).status_code == 400
+    for status in (403, 500, 505, "502", 502.0, True):
+        assert c.post(url, json=dict(item, assetStatus=status)).status_code == 400
+    for retry in (True, -1, 2, "1", 1.0):
+        assert c.post(url, json=dict(item, assetStatus=502, retry=retry)).status_code == 400
+    for status, retry in [(502, 0), (503, 1), (504, 0)]:
+        assert c.post(url, json=dict(item, assetStatus=status, retry=retry)).status_code == 204
+        row = list(ops.q.queue)[-1]
+        assert row[2:4] == ("browser.editor.asset", status)
+        assert json.loads(row[-1]) == {"assetStatus": status, "retry": retry}
+    assert c.post(url, json=dict(item, event="live.drop", assetStatus=504, retry=1)).status_code == 204
+    rows = list(ops.q.queue)
+    assert len(rows) == 4 and "PRIVATE" not in str(rows)
+    assert rows[-1][2:4] == ("browser.live.drop", 503)
+    assert json.loads(rows[-1][-1]) == {"queued": 9}
 
 
 def test_access_and_minimization(browsers,monkeypatch):

@@ -1,10 +1,68 @@
-"""Opt-in Chrome checks for the embedded editor, inside a disposable Xvfb display."""
+"""Chrome checks for the embedded editor. Native printing needs a disposable Xvfb display."""
 
 import os
 import ctypes
 import time
 
 from playwright.sync_api import expect
+
+
+def check_frame_policy(frame):
+    blocked = frame.locator("body").evaluate("""() => {
+      const features = ["clipboard-read", "clipboard-write", "fullscreen", "local-fonts"];
+      return features.filter(k => document.featurePolicy.features().includes(k)
+        && !document.featurePolicy.allowsFeature(k));
+    }""")
+    assert not blocked, blocked
+
+
+def check_save_focus(page, frame, saved=False):
+    """Exercise real shortcuts and make sure focus crosses the origin twice."""
+    from galpi_panel_browser import btn, title
+
+    title(page, frame)
+    if not saved:
+        page.keyboard.press("Control+g")
+        page.keyboard.press("z")
+        page.wait_for_function("() => document.fullscreenElement?.tagName === 'IFRAME'")
+    page.keyboard.press("Control+Shift+s" if saved else "Control+s")
+    modal = page.get_by_role("dialog", name="사본으로 저장" if saved else "문서 저장", exact=True)
+    expect(modal.get_by_label("파일명")).to_be_focused()
+    assert not page.evaluate("() => !!document.fullscreenElement")
+    btn(modal, "취소").click()
+    expect(frame.locator("#input")).to_be_focused()
+
+
+def check_guest_commands(page, frame):
+    from galpi_panel_browser import title
+
+    title(page, frame)
+    page.keyboard.press("Control+o")
+    expect(page.get_by_role("status")).to_contain_text("초대받은 문서만")
+    page.keyboard.press("Control+s")
+    expect(page.get_by_role("status")).to_contain_text("참여 회원에게")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+
+    # Hold this guest's own input until the real recovery button is offered.
+    body = frame.locator("body")
+    body.evaluate("""()=>{
+      const send=WebSocket.prototype.send, held=[];
+      WebSocket.prototype.send=function(data){held.push([this,data])};
+      window.resumeTestSocket=()=>{
+        WebSocket.prototype.send=send;
+        held.forEach(([socket,data])=>send.call(socket,data));
+      };
+    }""")
+    try:
+        page.keyboard.type("GuestDraft", delay=35)
+        backup = frame.locator("#co-unsent")
+        expect(backup).to_be_visible(timeout=8000)
+        with page.expect_download() as event:
+            backup.click()
+        assert event.value.suggested_filename.endswith(".txt")
+        assert "GuestDraft" in event.value.path().read_text(encoding="utf-8-sig")
+    finally:
+        body.evaluate("()=>window.resumeTestSocket()")
 
 
 def print_preview(browser, page, frame, mode, out):

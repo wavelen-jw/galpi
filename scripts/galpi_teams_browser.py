@@ -27,7 +27,7 @@ from galpi.website import Site, private
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 KIT_VERSION = json.loads((OUT / "dist/onedit.json").read_bytes())["version"]
-assert KIT_VERSION in ("2.1.0", "2.1.1")
+assert KIT_VERSION in ("2.1.0", "2.1.1", "2.1.4")
 pin = json.loads((KIT / "PIN.json").read_bytes())
 assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
 if "--open" in sys.argv:
@@ -1298,11 +1298,16 @@ def run(kit, host, code, site, browser):
             expect(modal).to_be_visible()
             btn(modal,"취소").click()
             expect(modal).to_have_count(0)
+            if "--open" in sys.argv:
+                from galpi_file_menu_check import check_save_focus
+                check_save_focus(page,frame)
             frame.get_by_text("파일",exact=True).first.click()
             frame.get_by_text("저장하기",exact=True).click()
             modal.get_by_label("파일명").fill("편집창공유")
             btn(modal,"저장").click()
             expect(pane.locator(".editor-status")).to_contain_text("v1 저장됨",timeout=15000)
+            if "--open" in sys.argv:
+                check_save_focus(page,frame,saved=True)
             print("personal file save → cancel, then v1")
         else:
             with page.expect_response(lambda r: "action=save" in r.url,timeout=12000) as saved:

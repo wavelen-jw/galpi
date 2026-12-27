@@ -849,9 +849,9 @@ def test_closed_workspace_has_no_export_position():
 
 
 def test_panel_extensions_require_kit_and_capability():
-    from galpi.team_panel import APP_2100, APP_2101, KITS, Panel
+    from galpi.team_panel import APP_2100, APP_2101, APP_2104, KITS, Panel
 
-    assert {app for app, _ in KITS} == {APP_2100, APP_2101}
+    assert {app for app, _ in KITS} == {APP_2100, APP_2101, APP_2104}
     panel = Panel.__new__(Panel)
     flags = ["resolve-approval-v1", "refresh-session-v1", "explicit-close-v1"]
     for flag in flags:

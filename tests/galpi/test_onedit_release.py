@@ -272,15 +272,16 @@ def test_flat_handoff_checks_identity_and_runtime_before_install(tmp_path, monke
     assert not (root / "current").exists()
 
 
-@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21","2.0.26", "2.0.32", "2.1.0", "2.1.1"])
+@pytest.mark.parametrize("version", ["2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21","2.0.26", "2.0.32", "2.1.0", "2.1.1", "2.1.4"])
 def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     root = tmp_path / "kit"
-    assets = tmp_path if version in ("2.0.21", "2.0.26", "2.0.32", "2.1.0", "2.1.1") else tmp_path / "assets"
+    assets = tmp_path if version in release.FLAT_HANDOFFS else tmp_path / "assets"
     assets.mkdir(exist_ok=True)
     names = (f"onedit-ai-host-sdk-{version}.tgz", release.RUNTIME, "onedit-link-workspace.tar.gz")
     hashes = (*release.DEV_PAIRS[version], release.DEV_LINKS[version])
-    if version in ("2.0.21", "2.0.26", "2.0.32", "2.1.0", "2.1.1"):
-        pin = {"productionSource": release.DEV_SOURCES[version], "app": "test", "sdkEditor": "other"}
+    if version in release.FLAT_HANDOFFS:
+        source_key = "developmentSource" if version == "2.1.4" else "productionSource"
+        pin = {source_key: release.DEV_SOURCES[version], "app": "test", "sdkEditor": "other"}
         (tmp_path / "PIN.json").write_bytes(encode(pin))
         with pytest.raises(ValueError, match="unexpected development kit"):
             release.stage_handoff(tmp_path, version, root)
@@ -301,11 +302,11 @@ def test_dev_requires_matching_collaboration_archive(tmp_path, version):
     assert not root.exists()
 
 
-@pytest.mark.parametrize("version", ["2.1.0", "2.1.1"])
+@pytest.mark.parametrize("version", ["2.1.0", "2.1.1", "2.1.4"])
 def test_live_rejects_legacy_and_mixed_builds(tmp_path, monkeypatch, version):
-    from galpi.team_panel import APP_2100, APP_2101, KITS, Panel
+    from galpi.team_panel import APP_2100, APP_2101, APP_2104, KITS, Panel
 
-    current = APP_2101 if version == "2.1.1" else APP_2100
+    current = {"2.1.0": APP_2100, "2.1.1": APP_2101, "2.1.4": APP_2104}[version]
 
     old_app = "606d5110d96dfbec82adb9a424ae2492a171be8a47fb252e3195cedac2bdd8e4"
     old = "11c91b393874da08be6a9076422b31fdc5a0839d4af824b21da5c999faf377c1"
@@ -332,6 +333,19 @@ def test_live_rejects_legacy_and_mixed_builds(tmp_path, monkeypatch, version):
     (dist / "onedit.json").write_bytes(encode({"version": other_version}))
     with pytest.raises(ValueError, match="link_personal_editor_mismatch"):
         Panel(None, state, inventory)
+
+
+def test_214_is_a_pinned_development_kit_only(tmp_path):
+    root = tmp_path / "staged"
+    with pytest.raises(ValueError, match="unsupported stable"):
+        release.number("2.1.4")
+    for wrong_key in ({"productionSource": release.DEV_SOURCES["2.1.4"]},
+                      {"developmentSource": release.DEV_SOURCES["2.1.1"]}):
+        pin = {**wrong_key, "app": "test", "sdkEditor": "test"}
+        (tmp_path / "PIN.json").write_bytes(encode(pin))
+        with pytest.raises(ValueError, match="unexpected development kit"):
+            release.stage_handoff(tmp_path, "2.1.4", root)
+    assert not root.exists()
 
 
 def test_known_public_pin_checks_direct_download_without_metadata_api():

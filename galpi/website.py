@@ -160,11 +160,23 @@ class Site:
             return await self.ops.observe(self.dispatch,scope,receive,send)
         return await self.dispatch(scope,receive,send)
 
+    def _asset_sender(self, send, event):
+        # Keep frame headers unchanged and never copy a URL, cookie or supplied trace.
+        async def observed(message):
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                if status == 403 or 500 <= status < 600:
+                    self.ops.record(event, status=status)
+            await send(message)
+        return observed
+
     async def dispatch(self,scope,receive,send):
         if self.team_link and (scope["path"].startswith(("/link/", "/r/", "/ai/live/"))
                                or scope["path"] == "/api/feature-usage"):
             hosts = [v.decode("latin-1") for k, v in scope["headers"] if k.lower() == b"host"]
             if hosts == [self.config.editor[8:]] and scope["scheme"] in ("https", "wss"):
+                if self.ops.enabled and scope.get("method") == "GET" and scope["path"].startswith("/ai/live/"):
+                    send = self._asset_sender(send, "live.asset.GET")
                 return await self.team_link.handle(scope, receive, send)
         if scope["type"] == "websocket":
             return await send({"type": "websocket.close", "code": 1008})
@@ -176,6 +188,8 @@ class Site:
             return await Response(status_code=400)(scope, receive, send)
         if origin == self.config.editor:
             # FrameBoundary has its own cookie, one-time ticket, CSP and operation checks.
+            if self.ops.enabled and req.method == "GET" and path in self.work.state.onedit.assets:
+                send = self._asset_sender(send, "editor.asset.GET")
             return await self.work(scope, receive, send)
         archive_path = path == "/api/demo/archive" or path.startswith("/api/demo/archive/")
         # The archive still uses its original login and protected downloads.
@@ -427,10 +441,19 @@ class Site:
                 ms=item.get("durationMs",0)
                 if type(ms) not in (float,int) or not 0<=ms<=86400000:
                     raise ValueError()
+                status = 503 if event in ("editor.closed", "live.drop") else 200
+                asset_status = item.pop("assetStatus", None)
+                retry = item.pop("retry", 0)
+                if event == "editor.asset":
+                    if type(asset_status) is not int or asset_status not in (502, 503, 504):
+                        raise ValueError()
+                    if type(retry) is not int or retry not in (0, 1):
+                        raise ValueError()
+                    status = asset_status
+                    item = {"assetStatus": status, "retry": retry}
             except (ValueError,TypeError,KeyError,RecursionError):
                 raise HTTPException(400) from None
-            self.ops.record("browser."+event,trace=trace,ms=ms,data=item,
-                            status=503 if event in ("editor.closed","live.drop") else 200)
+            self.ops.record("browser."+event,trace=trace,ms=ms,data=item,status=status)
             return Response(status_code=204)
         if req.method!="GET" or not self.ops.admin(uid):
             raise HTTPException(403)

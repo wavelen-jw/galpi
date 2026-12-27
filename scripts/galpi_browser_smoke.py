@@ -35,6 +35,112 @@ def btn(p, name):
     return p.get_by_role("button", name=name, exact=True)
 
 
+def check_editor_clipboard(p):
+    from scripts.galpi_file_menu_check import check_frame_policy
+
+    frame = p.frame_locator("iframe")
+    check_frame_policy(frame)
+    # Exercise Chrome's real clipboard across tabs. A failed copy can otherwise
+    # look successful when paste reuses the previous clipboard contents.
+    pad = p.context.new_page()
+    try:
+        pad.set_content("<textarea>한글</textarea>")
+        field = pad.locator("textarea")
+        field.press("Control+a")
+        field.press("Control+c")
+        p.bring_to_front()
+        frame.locator("#pages .page").first.click(position={"x": 120, "y": 121})
+        p.keyboard.press("Control+v")
+        expect(frame.locator("#pages svg text").filter(has_text="글").first).to_be_visible()
+        p.keyboard.type("123")
+        p.keyboard.press("Shift+Home")
+        p.keyboard.press("Control+c")
+        pad.bring_to_front()
+        field.fill("")
+        field.press("Control+v")
+        expect(field).to_have_value("한글123")
+    finally:
+        pad.close()
+        p.bring_to_front()
+    print("PASS personal editor cross-tab paste and copy", flush=True)
+
+
+def check_editor_http(context):
+    # Fail the module itself, before Onedit can announce startup success or
+    # failure. Only the empty editor GET may be repeated, never the ticket.
+    for codes in ([502], [502, 504], [403]):
+        p = context.new_page()
+        paths, failed = [], []
+
+        def fault(route):
+            req = route.request
+            path = urlsplit(req.url).path
+            paths.append((req.method, path))
+            if (path.startswith("/ai/editor/assets/") and "workspace-startup-" in path
+                    and len(failed) < len(codes)):
+                failed.append(codes[len(failed)])
+                return route.fulfill(status=failed[-1], body="")
+            route.fallback()
+
+        p.route("**/*", fault)
+        if codes == [502]:
+            p.goto(SITE)
+            expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready", "true")
+            btn(p,"온편집 열기").click()
+            expect(p.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
+            check_editor_clipboard(p)
+        else:
+            with p.expect_request(lambda req: req.url.endswith("/onedit/close")):
+                p.goto(SITE)
+            expect(p.locator("iframe")).to_have_count(0)
+        assert failed == codes
+        assert paths.count(("GET", "/ai/editor/")) == (1 if codes == [403] else 2)
+        assert paths.count(("POST", "/galpi-connect")) == 1
+        assert sum(path.endswith("/onedit/session") for _, path in paths) == 1
+        p.close()
+    print("PASS editor startup 502 recovers once, repeated failure stops, 403 never retries", flush=True)
+
+    # A fresh tab for the library does not need an editor. Hold the startup
+    # script on return to chat and check the frame is gone *before* DELETE.
+    p = context.new_page()
+    held, leaving, errors, frames = [], [], [], []
+    def leave(route):
+        req = route.request
+        path = urlsplit(req.url).path
+        if "workspace-startup-" in path:
+            frames.append(req.frame)
+            if not held:
+                held.append(route)
+                return
+        if path == "/work/session" and req.method == "DELETE":
+            leaving.append(frames[-1].is_detached())
+            if len(leaving) == 1:
+                return route.fulfill(status=503, body="{}")
+        route.fallback()
+
+    p.route("**/*", leave)
+    p.on("response", lambda r: errors.append(r.status) if r.status in (401,403) else None)
+    p.goto(SITE)
+    btn(p,"업무공간").click()
+    expect(p.locator("#library")).to_be_visible()
+    p.wait_for_timeout(500)
+    assert not held and not p.locator("iframe").count()
+    with p.expect_request(lambda req:"workspace-startup-" in req.url):
+        p.keyboard.press("Escape")
+    for attempt in range(2):
+        p.locator("#chat-sidebar .identity").click()
+        with p.expect_response(lambda r:r.request.method=="DELETE" and urlsplit(r.url).path=="/work/session"):
+            btn(p,"로그아웃").click()
+        if attempt == 0:
+            assert leaving == [True]
+            held[0].abort()
+            expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready","true")
+    expect(p.get_by_role("link",name="로그인",exact=True)).to_be_visible()
+    assert leaving == [True, True] and not errors, (leaving, errors)
+    p.close()
+    print("PASS library defers preload, logout cancels startup before DELETE and failed logout restores preload", flush=True)
+
+
 def save_doc(page, name=None):
     if btn(page,"저장 옵션").count():
         if not name:
@@ -1494,6 +1600,7 @@ def run(root, browser):
         expect(early.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
         assert len(editor_requests)==1
         print("PASS mobile opening during preload uses one editor session and frame",flush=True)
+        check_editor_http(p.context)
 
 
 if __name__ == "__main__":

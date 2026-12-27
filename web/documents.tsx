@@ -1,3 +1,4 @@
+import {editorFeatures,editorSandbox} from "./editorFrame";
 import {liveInAnotherTab} from "./liveTab";
 import {traceId} from "./operations";
 import {EditorHistory} from "./Versions";
@@ -13,7 +14,7 @@ import {friendly} from "./editorErrors";
 import {quotedChange} from "./composeHints";
 import {workspaceTitle,WorkspaceOptions, type Space} from "./workspace";
 import {notifyLibraryChanged,useLibraryPages} from "./libraryPages";
-import {useHostSave} from "./useHostSave";
+import {useEditorFocus,useHostSave} from "./useHostSave";
 import { Review } from "./DocumentPanels";
 export { DocumentActions } from "./DocumentPanels";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -48,6 +49,8 @@ type Options = {
   leftTeam:(target:import("./Teams").TeamLink)=>void;
   spaces?:Space[];
   enabled: boolean;
+  chatVisible: boolean;
+  signingOut: boolean;
   common?: boolean;
   chat: Chat | null;
   auth: HostAccess;
@@ -132,8 +135,9 @@ export function useDocuments(o: Options) {
   // Load the real frame only after the chat has painted. Keep it unbound until
   // the user opens it. No empty thread, file or draft is created at sign-in.
   useEffect(()=>{
-    if (!available || e || shared || opening.current) return;
+    if (!available || e || shared || opening.current || o.signingOut) return;
     let stopped=false,begun=false,connecting=false;
+    const startRequest=new AbortController();
     let resolveReady!:(frame:Editor)=>void, rejectReady!:(err:unknown)=>void;
     const ready=new Promise<Editor>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
     // Observe background failures even when the user never opens the editor.
@@ -149,7 +153,7 @@ export function useDocuments(o: Options) {
       begin:()=>{
         if(stopped||begun)return;
         begun=true;
-        void Editor.start(o.auth,"",redraw).then(frame=>{
+        void Editor.start(o.auth,"",redraw,startRequest.signal).then(frame=>{
           if(stopped)return frame.close();
           slot.frame=frame;
           setStandby(frame);
@@ -161,15 +165,33 @@ export function useDocuments(o: Options) {
         connecting=true;
         void frame.connect(element).then(()=>resolveReady(frame)).catch(fail);
       },
-      cancel:()=>fail(Error("편집 연결이 취소됐습니다.")),
+      cancel:()=>{
+        startRequest.abort();
+        fail(Error("편집 연결이 취소됐습니다."));
+      },
     };
     warm.current=slot;
-    const timer=window.setTimeout(slot.begin,350);
     return ()=>{
-      window.clearTimeout(timer);
       if(warm.current===slot)slot.cancel();
     };
-  },[available,e,shared,o.auth.apiRoot,owner]);
+  },[available,e,shared,o.auth.apiRoot,owner,o.signingOut]);
+  // A new tab used only for the library need not download an unused editor.
+  // Keep an existing warm frame, and let an explicit open bypass the timer.
+  useEffect(()=>{
+    const slot=warm.current;
+    if (!slot || !o.chatVisible || o.signingOut) return;
+    let timer:number|undefined;
+    const schedule=()=>{
+      window.clearTimeout(timer);
+      if (!document.hidden) timer=window.setTimeout(slot.begin,350);
+    };
+    schedule();
+    document.addEventListener("visibilitychange",schedule);
+    return ()=>{
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange",schedule);
+    };
+  },[available,e,shared,o.auth.apiRoot,owner,o.chatVisible,o.signingOut]);
   const scope=o.writingFiles.workspace;
   // A scope change alone is not an HWPX edit. Never export or switch locations for it.
   useEffect(()=>{
@@ -537,7 +559,11 @@ export function useDocuments(o: Options) {
             await initialize(frame,choice);
             return;
           }
-        } catch { /* Fall back to a fresh authenticated session. */ }
+        } catch (err) {
+          // Do not retry an admission denial or repeat the asset retry.
+          if(err instanceof Error && ["editor_admission_denied","editor_asset_unavailable"].includes(err.message))throw err;
+          // Otherwise fall back to a fresh authenticated session.
+        }
         cached.cancel();
       }
       const fresh = await Editor.start(o.auth, id, redraw);
@@ -1452,6 +1478,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     if (frame.current) d.attach(frame.current,e);
   }, [e]);
   const active=d.visible&&!d.shared&&d.editor===e;
+  useEditorFocus(frame,e.session.editorOrigin,active&&e.connected&&!!e.name&&!d.starting&&!d.candidate&&!d.standby);
   const locked = d.blocked || busy || !e.connected || !e.name || e.recoveryRequired;
   const state = e.state;
   const selected = state?.hasSelection && !state.composition && !e.operation && !e.pendingSave &&
@@ -1530,9 +1557,16 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     if(e.pendingSave || (e.versionBase && e.source))void saveCurrent();
     else {pickPlace(d.current?.workspace??d.saveSpace);setSaveName(e.name);}
   }
+  function showNameDialog(mode:"copy"|"rename"|"first"){
+    setOptions(false);setOpenAfterCopy(false);setSharingAfterSave(false);
+    setSaveMode(mode);pickPlace(d.current?.workspace??d.saveSpace);
+    setSaveName(mode==="copy"?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
+  }
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
     active && !saveDisabled && saveName===undefined ? requestSave : undefined,
-    active&&e.caps?.notes.includes("host-open-request-v1")&&!locked&&!d.chooser&&saveName===undefined ? ()=>d.choose("open") : undefined);
+    active&&e.caps?.notes.includes("host-open-request-v1")&&!locked&&!d.chooser&&saveName===undefined ? ()=>d.choose("open") : undefined,
+    active&&!locked&&!d.chooser&&!e.pendingSave&&!state?.composition&&saveName===undefined
+      ? ()=>showNameDialog(e.versionBase&&e.source?"copy":"first") : undefined);
   const stored = d.current || d.links.find(l=>l.id===e.source);
   useEffect(()=>{
     if (e.unchanged && d.links.some(l=>l.id===e.source && l.latest && l.latest.id!==e.source))
@@ -1623,10 +1657,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               aria-expanded={options} onClick={()=>setOptions(!options)}><Icon name="down" size={15}/></button>
             {options && <div className="doc-save-options">
               {d.importLocal&&<button onClick={()=>{setOptions(false);setHistory(e.source);}}>버전 기록</button>}
-              {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave} onClick={()=>{
-                setOptions(false);setOpenAfterCopy(false);setSharingAfterSave(false);setSaveMode(copy?"copy":"rename");pickPlace(d.current?.workspace??d.saveSpace);
-                setSaveName(copy?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
-              }}>{copy?"사본으로 저장":"이름 변경"}</button>)}
+              {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave}
+                onClick={()=>showNameDialog(copy?"copy":"rename")}>{copy?"사본으로 저장":"이름 변경"}</button>)}
             </div>}
           </div>}
           </div>
@@ -1657,8 +1689,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             loading="eager"
             ref={frame}
             referrerPolicy="no-referrer"
-            sandbox={"allow-scripts allow-same-origin"+(e.printAllowed?" allow-modals":"")}
-            allow="clipboard-read 'none'; clipboard-write 'none'"
+            sandbox={editorSandbox(e.printAllowed)}
+            allow={editorFeatures}
           />
           {(d.starting || !e.name) && (
             <div className="editor-placeholder">

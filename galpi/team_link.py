@@ -430,7 +430,7 @@ class Link:
                 "Cache-Control": "private, max-age=31536000, immutable" if cacheable else "no-store",
                 "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
                 "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; "
-                "connect-src 'self' "
+                "font-src 'self' data:; connect-src 'self' "
                 + self.config.editor.replace("https:", "wss:")
                 + "; frame-ancestors "
                 + (self.config.host if panel else "'none'")

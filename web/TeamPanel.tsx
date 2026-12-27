@@ -1,3 +1,4 @@
+import {editorFeatures,editorSandbox} from "./editorFrame";
 import {accessChanged} from "./accessChange";
 import {announceLiveTab,listenForLeave} from "./liveTab";
 import {traceId,measureOps,diagnostics} from "./operations";
@@ -6,7 +7,7 @@ import {MemoBatch,memoPayload,memoOptions,selectMemo,supportsMemos,type MemoChoi
 import {EditorStatus} from "./EditorStatus";
 import {watchSelection,type SelectionGate} from "./selectionStatus";
 import * as sdk from "onedit-live-sdk";
-import {useHostSave} from "./useHostSave";
+import {useEditorFocus,useHostSave} from "./useHostSave";
 import {useLayoutEffect,useRef,useState} from "react";
 import {flushSync} from "react-dom";
 import type {OneditHostClient,State,Proposal,Approval,Capabilities} from "onedit-live-sdk";
@@ -716,6 +717,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
   const frame=useRef<HTMLIFrameElement>(null);
   const saveDisabled=locked||!e.ready||!!e.unknown||!!e.previousOperation;
   const save=()=>void e.save();
+  useEditorFocus(frame,e.target.origin,visible&&e.ready);
   useHostSave(frame,e.target.origin,e.sessionId,
     visible && e.target.extended && e.canSave && !saveDisabled ? save : undefined,visible&&e.hostOpen&&!locked&&e.ready ? openFile : undefined);
   const online=!expired && visible && e.target.extended && e.live?.status==="online";
@@ -788,8 +790,8 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {controls}
       </div>
       <div className="frame-stage" inert={e.checkingExit||e.retiring||expired} style={e.retiring||expired?{visibility:"hidden"}:undefined}>
-        {!e.closing&&(!e.ended||e.backupNeeded)&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox={"allow-scripts allow-same-origin"+(e.target.liveSync?" allow-downloads":"")+(e.printAllowed?" allow-modals":"")}
-          referrerPolicy="no-referrer" allow="clipboard-read 'none'; clipboard-write 'none'"
+        {!e.closing&&(!e.ended||e.backupNeeded)&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox={editorSandbox(e.printAllowed,e.target.liveSync)}
+          referrerPolicy="no-referrer" allow={editorFeatures}
           ref={frame}/>}
         {(!e.live||(e.ended&&!e.backupNeeded))&&<div className="editor-placeholder">
           {!e.error&&!e.ended&&<progress aria-hidden="true"/>}

@@ -17,13 +17,14 @@ from . import __version__
 from .ops_alerts import Alerts, classify
 
 current: ContextVar[tuple["Operations", str] | None] = ContextVar("galpi_operations", default=None)
-BROWSER = {"live.sdk","editor.sdk","editor.open", "editor.closed", "editor.resume", "live.enter", "live.sync", "live.drop", "live.slow", "chat.paint"}
+BROWSER = {"live.sdk","editor.sdk","editor.open", "editor.closed", "editor.resume", "editor.asset",
+           "live.enter", "live.sync", "live.drop", "live.slow", "chat.paint"}
 FIELDS = set("""totalMs admissionMs firstTextMs setupMs contextMs memoryReadMs profileMs vectorMs
 documentsMs vectorQueueMs vectorEncodeMs vectorReused vectorCold vectorMajorFaults historyMs
 searchMs prepMs calls interruptedCalls modelMs modelFirstTextMs terminalWaitMs streamCloseMs
 toolsMs postMs commitMs detached inputTokens outputTokens reasoningTokens attachments skills
 reused bytes count pages failed peers pending queued awaitingAck receiving parked reviewRequired
-recoveryPending hidden dirty durationMs version""".split())
+recoveryPending hidden dirty durationMs version assetStatus retry""".split())
 FIELDS.update("participantsMax cursorMissingMs reconnects holds conflicts failures loadSlow renderSlow queueSlow ackSlow receiveSlow disconnects".split())
 FIELDS.update(f"{key}.{stat}" for key in ("load","render","queue","ack","receiveToFrame")
               for stat in ("count","p50","p95","max"))

@@ -1,3 +1,5 @@
+import {editorFeatures,editorSandbox} from "./editorFrame";
+import {useEditorFocus,useHostSave} from "./useHostSave";
 import {InviteCopy} from "./InviteCopy";
 import {createPortal} from "react-dom";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
@@ -282,6 +284,16 @@ async function lookup(data:object){
 function GuestEditor({entry}:{entry:Entry}){
   const frame=useRef<HTMLIFrameElement>(null);
   const [note,say]=useState("공동 문서를 여는 중…");
+  const [hint,setHint]=useState("");
+  useEditorFocus(frame,entry.origin,note==="동기화됨");
+  useHostSave(frame,entry.origin,entry.sessionId,
+    ()=>setHint("게스트는 버전을 저장할 수 없습니다. 참여 회원에게 저장을 요청하세요."),
+    ()=>setHint("이 초대 링크에서는 초대받은 문서만 열 수 있습니다."));
+  useEffect(()=>{
+    if(!hint)return;
+    const timer=setTimeout(()=>setHint(""),6000);
+    return ()=>clearTimeout(timer);
+  },[hint]);
   useLayoutEffect(()=>{
     let client:OneditHostClient|undefined,active=true;
     const fail=()=>{if(active)say("연결할 수 없습니다. 초대 링크를 다시 열어 주세요.");};
@@ -304,7 +316,8 @@ function GuestEditor({entry}:{entry:Entry}){
     window.addEventListener("message",ready);
     return ()=>{active=false;clearTimeout(timer);window.removeEventListener("message",ready);client?.close();};
   },[entry]);
-  return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note}</span></header>
-    <iframe ref={frame} title="온편집 공동편집" sandbox="allow-scripts allow-same-origin" src={entry.origin+"/ai/live/"} referrerPolicy="no-referrer"/>
+  return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note==="동기화됨"&&hint?hint:note}</span></header>
+    <iframe ref={frame} title="온편집 공동편집" sandbox={editorSandbox(false,true)} src={entry.origin+"/ai/live/"}
+      referrerPolicy="no-referrer" allow={editorFeatures}/>
   </main>;
 }

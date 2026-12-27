@@ -115,11 +115,12 @@ async function checkResponse(r: Response) {
 // The editor session stays bound to the document's storage route even when
 // another model answers a question about the same working copy.
 export type HostAccess = { memoAuthor?:string; apiRoot: string; headers: Record<string, string> };
-export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: string, p: unknown): Promise<T> {
+export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: string, p: unknown, signal?: AbortSignal): Promise<T> {
   return (
     await checkResponse(
       await fetch(apiRoot + "/onedit/" + method, {
         method: "POST",
+        signal,
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(p),
         cache: "no-store",
@@ -421,6 +422,7 @@ export class Editor {
   openingDirect = false;
   connected = false;
   closed = false;
+  private retiring?:Promise<void>;
   private unlisten?: () => void;
   private endMetrics?:ReturnType<typeof diagnostics>;
   private clock = 0;
@@ -475,12 +477,12 @@ export class Editor {
     readonly session: Session,
     private changed: () => void,
   ) {}
-  static async start(auth: HostAccess, chat: string, changed: () => void) {
+  static async start(auth: HostAccess, chat: string, changed: () => void, signal?:AbortSignal) {
     auth={...auth,headers:{...auth.headers,"X-Galpi-Trace":traceId()}};
     const sdk = sdkModule;
     const info = await hostApi<Session>(auth, "session", {
       chat, ...(!chat ? {preload:true} : {}), release: __ONEDIT_RELEASE__, ...("previewFormEdits" in sdk.methods ? {forms:true} : {}),
-    });
+    },signal);
     if (info.release !== __ONEDIT_RELEASE__) throw Error("editor_release_changed");
     const u = new URL(info.editorOrigin);
     if (u.origin !== info.editorOrigin || u.protocol !== "https:" || u.origin === location.origin)
@@ -540,12 +542,16 @@ export class Editor {
   connect(frame: HTMLIFrameElement) {
     const { editorOrigin, permissions, sessionId } = this.session;
     return new Promise<void>((resolve, reject) => {
-      let waiting = true;
+      let waiting = true, retried=false, finished=false;
+      let retryTimer:number|undefined;
       const timer = window.setTimeout(
         () => finish(Error("편집기가 준비되지 않았습니다. 연결과 쿠키 설정을 확인하세요.")),
         45000,
       );
       const finish = (e?: Error) => {
+        if(finished)return;
+        finished=true;
+        window.clearTimeout(retryTimer);
         window.clearTimeout(timer);
         window.removeEventListener("message", receive);
         this.finish = undefined;
@@ -556,11 +562,26 @@ export class Editor {
       const receive = async (e: MessageEvent) => {
         if (!waiting || this.closed || e.origin !== editorOrigin || e.source !== frame.contentWindow) return;
         if (e.data?.type === "galpi-pending") {
+          if(!this.session.ticket)return;
           frame.contentWindow!.postMessage({ type: "galpi-admit", ticket: this.session.ticket }, editorOrigin);
           this.session.ticket = "";
           return;
         }
-        if (e.data?.type === "galpi-denied") return finish(Error("편집기 연결 승인이 거절되었습니다."));
+        if (e.data?.type === "galpi-asset-unavailable") {
+          const status=e.data.status;
+          if (this.session.ticket || ![502,503,504].includes(status) || retryTimer!==undefined)return;
+          measureOps(this.auth.headers,"editor.asset",{assetStatus:status,retry:retried?0:1});
+          if (retried)return finish(Error("editor_asset_unavailable"));
+          // Only reload the empty editor GET. Admission is single-use and no
+          // SDK handshake, document load or editing command has started.
+          retried=true;
+          retryTimer=window.setTimeout(()=>{
+            retryTimer=undefined;
+            if(waiting && !this.closed && frame.isConnected)frame.src=editorOrigin+"/ai/editor/";
+          },350);
+          return;
+        }
+        if (e.data?.type === "galpi-denied") return finish(Error("editor_admission_denied"));
         if (e.data?.type !== "galpi-ready") return;
         waiting = false;
         try {
@@ -574,7 +595,7 @@ export class Editor {
             ...(this.printAllowed?{print:true}:{}),
           });
           this.session.sessionProof = "";
-          if (this.closed) {
+          if (this.closed || finished) {
             client.close();
             return;
           }
@@ -598,10 +619,12 @@ export class Editor {
             } else if (evt.state) this.observe(evt.state);
           });
           this.caps = await client.request("getCapabilities", {});
+          if(this.closed || finished)return;
           if (!this.caps.methods.includes("releaseExport"))
             throw Error("편집기와 SDK의 버전이 다릅니다. 연결을 확인하세요.");
           this.endMetrics=diagnostics(client,this.caps.notes,this.auth.headers);
           await this.sync();
+          if(this.closed || finished)return;
           this.selection=watchSelection(client,this.caps,this.changed);
           this.connected = true;
           this.renewedAt = Date.now();
@@ -621,7 +644,7 @@ export class Editor {
     });
   }
   close() {
-    if (this.closed) return;
+    if (this.closed) return this.retiring;
     this.closed = true;
     void this.pause().catch(()=>{});
     this.finish?.(Error("편집 연결이 취소됐습니다."));
@@ -634,13 +657,14 @@ export class Editor {
     window.removeEventListener("pageshow", this.resume);
     window.removeEventListener("online", this.resume);
     window.removeEventListener("offline", this.offline);
-    void fetch(this.auth.apiRoot + "/onedit/close", {
+    this.retiring = fetch(this.auth.apiRoot + "/onedit/close", {
       method: "POST",
       headers: { ...this.auth.headers, "Content-Type": "application/json" },
       body: JSON.stringify({ sessionId: this.session.sessionId }),
       keepalive: true,
       redirect: "error",
-    }).catch(() => {});
+    }).then(()=>{},()=>{});
+    return this.retiring;
   }
   private observe(state: State) {
     if (this.closed) return;

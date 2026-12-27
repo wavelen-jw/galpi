@@ -8,6 +8,7 @@ import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync
 import { postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import { Brand, WelcomeBook, Icon, Modal, Popover, useAction } from "./ui";
 import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
@@ -50,6 +51,13 @@ const memoryKind: Record<Memory["kind"],string> = {
 function memoryScope(m:Memory,spaces?:Space[]) {
   if (m.scope==="global") return m.matchingWork?"관련 업무만":"전체 업무";
   return m.scope?"업무 · "+workspaceTitle(spaces,m.scope):"저장한 대화만";
+}
+
+function notifyLogout(key:"galpi-lock"|"galpi-archive-lock"|"galpi-logout-pending", clear=false){
+  try {
+    if(clear)localStorage.removeItem(key);
+    else localStorage.setItem(key,String(Date.now()));
+  } catch { /* Browser storage may be unavailable. Still end the server session. */ }
 }
 
 function modelName(provider?: string) {
@@ -261,7 +269,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const inputEl = useRef<HTMLTextAreaElement>(null),
     transcript = useRef<HTMLElement>(null);
   const [focusComposer, requestComposerFocus] = useState(false);
-  useLayoutEffect(()=>{enableOps(!!demo?.diagnostics);},[demo?.diagnostics]);
   const auth = React.useMemo((): Record<string,string> => {
     if (hosted && demo?.workspace) return {"X-Galpi-Workspace":demo.workspace};
     if (token && demo && !demo.enabled) return {Authorization:"Bearer " + token};
@@ -657,16 +664,30 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     Q("");
   }
   const session = hosted ? demo?.workspace : token;
+  const [signingOut,setSigningOut]=useState(false);
+  const [otherTabLeaving,setOtherTabLeaving]=useState(false);
+  useLayoutEffect(()=>{
+    enableOps(!!demo?.diagnostics && !signingOut && !otherTabLeaving);
+  },[demo?.diagnostics,signingOut,otherTabLeaving]);
   useEffect(() => {
     if (!hosted) return;
+    let resumeTimer:number|undefined;
     const resume = (e: PageTransitionEvent) => { if(e.persisted) location.reload(); };
     const locked = (e: StorageEvent) => {
+      if(e.key==="galpi-logout-pending" && demo?.workspace){
+        // Stop only speculative loads. Keep real documents intact until
+        // the existing successful logout notification arrives.
+        window.clearTimeout(resumeTimer);
+        setOtherTabLeaving(!!e.newValue);
+        if(e.newValue)resumeTimer=window.setTimeout(()=>setOtherTabLeaving(false),15000);
+      }
       if ((e.key === "galpi-lock" && (demo?.workspace || canRead)) ||
           (e.key === "galpi-archive-lock" && canRead)) location.reload();
     };
     window.addEventListener("pageshow",resume);
     window.addEventListener("storage",locked);
     return () => {
+      window.clearTimeout(resumeTimer);
       window.removeEventListener("pageshow",resume);
       window.removeEventListener("storage",locked);
     };
@@ -740,7 +761,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     leftTeam:link=>{openSettings("library",true);setSharedVersion(link);},
     spaces:me?.workspaces,
     saveSpace:navigation.projects.find(f=>f.id===(chat?list.find(c=>c.id===chat.id)?.project:newProject))?.space??chatScope??workspace,
-    enabled:!!me?.onedit && demo?.enabled===false && !gate && !reader && !example, chat, common,
+    enabled:!!me?.onedit && demo?.enabled===false && !gate && !reader && !example && !signingOut, chat, common,
+    chatVisible:!settings && !sharedVersion,
+    signingOut:signingOut||otherTabLeaving,
     writingFiles:{
       weekly,
       files:selected.flatMap(id=>filesById.get(id) ?? []),
@@ -1490,21 +1513,40 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
 
   async function logout(){
-        if(!await work.departure())return;
-        if (hosted) {
-          void act(async () => {
-            const result = reader && demo?.accountLogin
-              ? await fetch("/api/demo/archive/lock", {method:"POST",redirect:"error"})
-              : await fetch("/work/session", {method:"DELETE", headers:auth, redirect:"error"});
-            if (!result.ok && result.status!==401) throw Error("로그아웃을 완료하지 못했습니다.");
-            setResetDraft(""); drafts.current.clear(); draftStore.clear();
-            localStorage.setItem(reader && demo?.accountLogin ? "galpi-archive-lock" : "galpi-lock", String(Date.now()));
-            window.history.replaceState(null, "", "/");
-            location.reload();
-          });
-          return;
-        }
-        sessionStorage.removeItem("chatnext");location.reload();
+    if(signingOut || !await work.departure())return;
+    if (!hosted) {
+      sessionStorage.removeItem("chatnext");
+      location.reload();
+      return;
+    }
+    await act(async () => {
+      const archive=reader && demo?.accountLogin;
+      if(!archive){
+        notifyLogout("galpi-logout-pending");
+        // Remove the idle iframe before its protected requests lose access.
+        flushSync(()=>setSigningOut(true));
+        // Reuse the close started by departure or unmount, without letting a
+        // slow editor prevent the account session from being revoked.
+        if(work.frame)await Promise.race([
+          work.frame.close(), new Promise(resolve=>window.setTimeout(resolve,1000))
+        ]);
+      }
+      try {
+        const result = archive
+          ? await fetch("/api/demo/archive/lock", {method:"POST",redirect:"error"})
+          : await fetch("/work/session", {method:"DELETE", headers:auth, redirect:"error"});
+        if (!result.ok && result.status!==401) throw Error("로그아웃을 완료하지 못했습니다.");
+        notifyLogout(archive ? "galpi-archive-lock" : "galpi-lock");
+      } catch (err) {
+        setSigningOut(false);
+        throw err;
+      } finally {
+        if(!archive)notifyLogout("galpi-logout-pending",true);
+      }
+      setResetDraft(""); drafts.current.clear(); draftStore.clear();
+      window.history.replaceState(null, "", "/");
+      location.reload();
+    });
   }
   function switchTheme(){
     localStorage.setItem("galpi-theme", dark ? "light" : "dark");
