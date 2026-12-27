@@ -82,3 +82,25 @@ test("a question snapshot cannot be reused for editing or applied to a changed s
   assert.equal(calls.length,6);
   gate.close();
 });
+
+test("composer preview uses an ephemeral read-only snapshot and rejects late reads",async()=>{
+  globalThis.__ONEDIT_210__=true;
+  const {client,calls,emit,results}=makeClient();
+  const gate=watchSelection(client,caps,()=>{});
+  results[0](result(4));
+  await wait(0);
+  const view=await gate.preview();
+  assert.equal(view.text,"가상 선택");
+  assert.equal(view.snapshotId,undefined);
+  assert.equal(calls[1][1].purpose,"question");
+  assert.deepEqual(calls[2][1].context,{before:0,after:0});
+  assert.equal(calls[3][0],"releaseSnapshot");
+  assert.ok(gate.matches(view));
+  const stale=gate.preview();
+  emit("selection-changed");
+  assert.equal(gate.pending,true);
+  await assert.rejects(stale,/STALE_DOCUMENT/);
+  assert.equal(calls.at(-1)[0],"releaseSnapshot");
+  assert.equal(gate.matches(view),false);
+  gate.close();
+});

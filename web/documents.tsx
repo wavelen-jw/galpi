@@ -9,6 +9,7 @@ import {EditorStatus} from "./EditorStatus";
 import {ConflictCopy} from "./ConflictCopy";
 import {savedHead,StaleRecovery,useNewEdition} from "./DraftRecovery";
 import {restriction} from "./selectionStatus";
+import {useSelectionLink} from "./useSelectionLink";
 import {flushSync} from "react-dom";
 import {GuestLink} from "./Coauthor";
 import {bindShare,type TeamLink as SharingTarget} from "./Teams";
@@ -35,7 +36,7 @@ import type {PanelTarget,ReviewDrafts} from "./Teams";
 declare const __ONEDIT_REPORT__: boolean;
 
 type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice | null;
-type Send = { context?: ModelSelection; pin?: Pin; exactReplacement?:string; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
+type Send = { automatic?:boolean; context?: ModelSelection; pin?: Pin; exactReplacement?:string; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
 type WarmEditor = {
   frame?:Editor;
   ready:Promise<Editor>;
@@ -911,6 +912,7 @@ export function useDocuments(o: Options) {
     });
   }
   function unpin() {
+    dismissSelection();
     if(shared?.pin)void shared.clear();
     requestedMode.current=undefined;
     detached.current=e?.state?.binding.documentInstanceId ?? "";
@@ -930,9 +932,19 @@ export function useDocuments(o: Options) {
     setIntent("working");
   },[e,e?.connected,openId,e?.edited,e?.needsSave,e?.sourceTurn,e?.source,e?.working,e?.review,e?.name,current?.approved,current?.pending,pin,intent,o.common]);
   const stale = !!shared?.invalid || (!intent && !!e?.staleMode);
+  const canPreview = available && o.common && o.chatVisible && !chooser && !starting && !stale &&
+    !pin && !shared?.pin && (!intent || intent==="working") && !candidate && !standby;
+  const selectionGate = !canPreview ? undefined : shared ?
+    shared.ready && shared.canEdit && !shared.unknown && !shared.review && !shared.batch && !shared.previousOperation
+      ? shared.selection : undefined :
+    e?.connected && e.name && !e.review && !e.batch && !e.operation && !e.pendingSave && !e.state?.composition &&
+      !e.state?.readonly && !e.templateCopy && (!e.source || current?.approved || current?.pending)
+      ? e.selection : undefined;
+  const {automatic,dismiss:dismissSelection}=useSelectionLink((shared??e)?.selection,!!selectionGate);
+  const automaticPending=!!selectionGate?.pending || !!automatic && !automatic.preview;
   const normalizedRange=range.trim().replace(/\s*,\s*/g,",");
-  const invalidRange=intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
-  const attached = !!(shared?.pin || pin || intent || stale);
+  const invalidRange=!automatic && intent==="working" && !/^[1-9]\d{0,4}(?:,[1-9]\d{0,4})?$/.test(normalizedRange);
+  const attached = !!(automatic || shared?.pin || pin || intent || stale);
   const writing = intent && typeof intent === "object" ? intent : null;
   const exactFiles = writing?.weekly;
   const missingFile = !!exactFiles && (writing.files.length!==o.writingFiles.files.length ||
@@ -942,7 +954,7 @@ export function useDocuments(o: Options) {
   });
   const needsGrant = (!!pin || intent === "file" || intent === "form" || intent === "working") &&
     !!e?.source && !current?.approved && !current?.pending;
-  const canPick = !shared?.pin && !pin && (!intent || !!writing || intent==="compose");
+  const canPick = !automatic && !shared?.pin && !pin && (!intent || !!writing || intent==="compose");
   const pickSkill = () => choose("skill");
   function chooseMode(disabled:boolean) {
     if (!canPick) return;
@@ -958,6 +970,40 @@ export function useDocuments(o: Options) {
   }
   async function beforeSend(id: string, retry?: Turn, question=""): Promise<Send> {
     if (!available) return {};
+    if (!retry && automaticPending) throw Error("선택한 글을 확인한 뒤 전송하세요.");
+    if (!retry && automatic) {
+      if (!automatic.preview || !selectionGate?.matches(automatic.preview)) throw Error("STALE_DOCUMENT");
+      const mode=automatic.canEdit ? "edit" : "ask";
+      if (shared) {
+        await shared.capture(()=>{},undefined,mode);
+        const picked=shared.pin;
+        if(!picked)throw Error("STALE_DOCUMENT");
+        picked.automatic=true;
+        try {
+          const context=await shared.context();
+          if(!automatic.matches(picked))throw Error("STALE_DOCUMENT");
+          return {context,shared,pin:picked,automatic:true};
+        } catch(error) {
+          if(shared.pin===picked)await shared.clear();
+          throw error;
+        }
+      }
+      if(!e || e.chat!==id || !e.connected || needsGrant)throw Error("STALE_DOCUMENT");
+      return e.run(async()=>{
+        const picked=await e.capture(undefined,undefined,mode);
+        picked.automatic=true;
+        try {
+          const context=await e.context(picked);
+          if(!automatic.matches(picked))throw Error("STALE_DOCUMENT");
+          setIntent(null);
+          detached.current=picked.snapshot.binding.documentInstanceId;
+          return {context,editor:e,pin:picked,automatic:true};
+        } catch(error) {
+          if(e.pin===picked)await e.release();
+          throw error;
+        }
+      });
+    }
     if (shared?.pin) {
       if(retry)throw Error("STALE_DOCUMENT");
       return {context:await shared.context(),pin:shared.pin,shared};
@@ -1014,6 +1060,15 @@ export function useDocuments(o: Options) {
   }
   async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit, retry=false) {
     if (!retry && s.context?.mode !== "working") setIntent(null);
+    if (s.automatic && s.pin) {
+      const edit=turn?.status==="completed" && s.pin.mode==="edit" &&
+        turn.receipts?.some(r=>r.documentMode==="edit");
+      const gate=(s.shared??s.editor)?.selection;
+      if(!edit || !gate?.matches(s.pin.snapshot)){
+        if(edit)o.issue("선택한 범위가 바뀌어 수정안을 적용하지 않았습니다. 다시 선택하세요.");
+        return;
+      }
+    }
     if (turn?.status !== "completed" || !s.context) return;
     if(s.pin?.memoBatch){
       const batch=new MemoBatch(turn.id,s.pin.snapshot.binding,s.pin.memoBatch,turn.answer);
@@ -1169,7 +1224,7 @@ export function useDocuments(o: Options) {
     },
     unpin,
     intent,
-    attached, stale, invalidRange,
+    automatic, automaticPending, attached, stale, invalidRange,
     needsGrant,
     current,saveSpace:e?.draftLocation?.place??o.saveSpace, destination:workspaceTitle(o.spaces,current?.workspace),
     blocked: starting || !!shared?.checkingExit || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
@@ -1245,12 +1300,25 @@ export function SelectionCard({
   settings: () => void;
 }) {
   const pin = d.editor?.pin;
+  const attached=d.shared?.pin??pin;
+  if(d.automatic || attached?.automatic && !d.stale){
+    const preview=d.automatic?.preview??attached?.read;
+    const failed=d.automatic?.failed;
+    const canEdit=d.automatic?.canEdit??(attached?.mode==="edit");
+    return <div className="doc-selection auto-selection">
+      <div><Icon name="quote" size={15}/>
+        <strong>{preview?[...preview.text].length+"자 선택":failed?"선택 확인 실패":"선택 확인 중"}</strong>
+        <small>{canEdit?"질문 · 수정 자동 구분":"질문만 가능"}</small>
+        <button type="button" className="icon-btn" aria-label="선택 영역 해제" disabled={disabled} onClick={d.unpin}><Icon name="cross" size={16}/></button>
+      </div>
+      {preview?<p>{preview.text}</p>:failed&&<p role="alert">문서에서 글을 다시 선택하거나 선택을 해제하세요.</p>}
+    </div>;
+  }
   if (!d.attached) return d.editor?.canLink && d.editor.name && !d.shared && !d.editor.state?.readonly ?
     <div className="doc-selection"><div><strong>편집 중 · {d.editor.displayLabel}</strong>
       <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>현재 문서에 연결</button>
     </div></div> : null;
   const multiple=(d.shared?.pin??pin)?.memoBatch;
-  const attached=d.shared?.pin??pin;
   const gate=(d.shared??d.editor)?.selection;
   const checked=!!attached?.selection;
   const matched=checked&&gate?.matches(attached!.snapshot);

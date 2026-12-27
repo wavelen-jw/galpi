@@ -628,15 +628,16 @@ def test_reentry_requires_explicit_close_room(panel_host):
 
 
 @pytest.mark.parametrize(
-    "delivery,code,outcome",
+    "delivery,code,outcome,automatic",
     [
-        ("no_connection", 503, "unknown"),
-        ("stale", 409, "rejected"),
-        ("receipt", 200, "committed"),
-        ("lost_response", 502, "unknown"),
+        ("no_connection", 503, "unknown", False),
+        ("stale", 409, "rejected", False),
+        ("receipt", 200, "committed", False),
+        ("receipt", 200, "committed", True),
+        ("lost_response", 502, "unknown", False),
     ],
 )
-def test_panel_account_edit_and_export_contract(panel_host, delivery, code, outcome):
+def test_panel_account_edit_and_export_contract(panel_host, site, delivery, code, outcome, automatic):
     import json
 
     from galpi.backend.store import digest
@@ -701,14 +702,21 @@ def test_panel_account_edit_and_export_contract(panel_host, delivery, code, outc
             ).status_code
             == 422
         )
-    response = b.post(LUNA + "/chats/new/send", json=payload)
-    assert response.is_success, response.text[:150]
-    with a.web.db() as db:
-        turn = db.execute("SELECT turn FROM team_panels WHERE sid='s'").fetchone()[0]
     p = dict(
         **snap, proposalId="p", previewDigest="c" * 64, before="원문", after="기본 응답",
         layout={"beforePages": 1, "afterPages": 1},
     )
+    if automatic:
+        payload["onedit"]["autoSelection"] = True
+        site.models[0].replies = ["기본 응답", '{"selectionReplacement":"기본 응답"}']
+        question = b.post(LUNA + "/chats/new/send", json=dict(payload, text="무슨 뜻이야?"))
+        assert question.is_success
+        # Even an exact match to the recorded answer does not permit previewing a question.
+        assert b.post(url + "preview", headers=head, json=p).status_code == 409
+    response = b.post(LUNA + "/chats/new/send", json=payload)
+    assert response.is_success, response.text[:150]
+    with a.web.db() as db:
+        turn = db.execute("SELECT turn FROM team_panels WHERE sid='s'").fetchone()[0]
     body = dict(sessionId="s", turn=turn, proposal=p)
     review = doc + "/panel/review"
     assert b.post(review, json=body).status_code == 409

@@ -34,13 +34,13 @@ function available(s:SelectionStatus, mode:Mode){
 }
 const latestEvents = new Set(["document-changed","selection-changed","operation-progress","saved","resync-required"]);
 
-// No selected text crosses the iframe boundary until an explicit user action.
+// The status subscription never reads text. Only the active composer requests a preview.
 export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:()=>void) {
   if (!__ONEDIT_210__ || !caps.notes.includes("selection-status-v1") ||
       !["getState","captureSelection","readSelection","releaseSnapshot"].every(n=>caps.methods.some(m=>m===n)))
     return;
   let current:Checked|undefined;
-  let epoch=0, closed=false, failed=false;
+  let epoch=0, closed=false, failed=false, pending=false;
   let timer:ReturnType<typeof setTimeout>|undefined;
   async function query(ticket:number){
     try {
@@ -53,10 +53,12 @@ export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:
       if (ticket!==epoch) return;
       failed=true;
     }
+    pending=false;
     redraw();
   }
   function close(){
     closed=true;
+    pending=false;
     ++epoch;
     clearTimeout(timer);
     current=undefined;
@@ -69,6 +71,7 @@ export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:
     const ticket=++epoch;
     clearTimeout(timer);
     const previous=current;
+    pending=!!event.state?.hasSelection || (!event.state && event.event==='selection-changed');
     current=undefined;
     failed=false;
     // In a busy shared room, edits with no local selection need no SDK round-trip.
@@ -78,7 +81,7 @@ export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:
       if(previous?.selectionStatus.askReason!=="NO_SELECTION")redraw();
       return;
     }
-    if(previous)redraw();
+    if(previous||pending)redraw();
     timer=setTimeout(()=>void query(ticket),45);
   });
   void query(epoch);
@@ -104,6 +107,24 @@ export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:
   }
   return {
     close,
+    get pending(){return pending;},
+    get key(){
+      return current && JSON.stringify([current.binding.documentInstanceId,current.selectionRevision]);
+    },
+    // A short-lived question snapshot is never an edit capability. Drop the
+    // handle after reading the local preview and re-capture at send time.
+    async preview(){
+      const checked=current;
+      const snap=await capture("ask");
+      try {
+        const {text}=await client.request("readSelection",{
+          snapshotId:snap.snapshotId,context:{before:0,after:0},
+        },{binding:snap.binding});
+        if(current!==checked || !text.trim() || [...text].length>4000)throw Error("STALE_DOCUMENT");
+        const {binding,selectionRevision,start,end,sourceSha256}=snap;
+        return {text,binding,selectionRevision,start,end,sourceSha256};
+      } finally { await release(snap); }
+    },
     get status(){return current?.selectionStatus;},
     get hint(){return current ? restriction(current.selectionStatus) :
       failed ? "선택을 확인하지 못했습니다. 다시 선택하세요." : "선택한 글 확인 중…";},

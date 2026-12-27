@@ -142,3 +142,41 @@ def test_branch_does_not_treat_copied_selection_text_as_a_target(api):
     ordinary = send(api, api.chat, text)
     result = api.post(api.chat + "/branch", json={"before": ordinary,"explicit":True}).json()
     assert set(result) == {"id"}
+
+
+@pytest.mark.parametrize(("response", "expected", "mode"), [
+    ("미정입니다.", "미정입니다.", "ask"),
+    ('{"selectionReplacement":"강당"}', "강당", "edit"),
+    ('{"selectionReplacement":"강당","other":1}', None, "ask"),
+    ('{"selectionReplacement":"강당","selectionReplacement":"회의실"}', None, "ask"),
+    ('{"selectionReplacement":"미정"}', None, "ask"),
+])
+def test_auto_selection_uses_one_call_and_only_valid_edits_can_be_previewed(api, response, expected, mode):
+    sid, authorize, binding = create(api)
+    original = "미정"
+    assert authorize("captureSelection", binding=binding)
+    assert authorize("readSelection", binding=binding)
+    snap = dict(snapshotId="s1", targetId="t1", binding=binding, selectionRevision=2,
+                start=0, end=2, expiresAt=ms()+60000, sourceSha256=digest(original.encode()),
+                formatDigest=digest(b"format"))
+    current = dict(sessionId=sid, binding=binding, mode="edit", autoSelection=True,
+                   snapshot=snap, text=original, transfer=True)
+    before = len(api.model.inputs)
+    api.model.replies = [response]
+    resp = api.post(api.chat+"/send", json=dict(text="장소 확인", approve=True,
+                    parent=api.get(api.chat).json()["head"], onedit=current))
+    resp.raise_for_status()
+    assert len(api.model.inputs) == before+1
+    assert "selectionReplacement" in str(api.model.inputs[-1])
+    turn = api.get(api.chat).json()["turns"][-1]
+    assert turn["status"] == "completed"
+    assert turn["receipts"][-1]["documentMode"] == mode
+    assert "selectionReplacement" not in resp.text and "selectionReplacement" not in turn["answer"]
+    if expected:
+        assert turn["answer"] == expected
+    assert authorize("previewEdits", binding=binding)
+    proposal = dict(snap, before=original, after=turn["answer"], proposalId="preview",
+                    previewDigest="a"*64, expiresAt=ms()+30000)
+    review = api.post("/api/onedit/review", json=dict(kind="edit", sessionId=sid,
+                      binding=binding, preview=proposal))
+    assert review.status_code == (200 if mode == "edit" else 409)

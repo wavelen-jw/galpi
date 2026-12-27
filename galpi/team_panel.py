@@ -1112,6 +1112,7 @@ class Panel(Link):
 
         return dict(
             mode="edit",
+            _autoSelection=data.get("autoSelection") is True,
             data=dict(state="working_copy", selection=text, read_only_context=context),
             _check_selection=check_selection,
         )
@@ -1125,6 +1126,8 @@ class Panel(Link):
         ).fetchone()
         from .onedit.memo_batch import proposal
         require(result, 409)
+        require(not any(r.get("documentMode") == "ask" and not r.get("memoReview")
+                        for r in json.loads(result["receipts"] or "[]")), 409)
         answer = proposal(result["answer"], result["receipts"], row["original"])
         require(live_text(answer, self.rich) and answer.strip(), 409)
         return answer

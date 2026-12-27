@@ -306,6 +306,7 @@ def check_delivery(page, model, directory):
 
 def check_saved_selection(page, model):
     """Exercise the hosted-account path, including the scoped model retrieval view."""
+    import json
     from xml.etree import ElementTree
 
     status = page.locator(".editor-status")
@@ -361,7 +362,7 @@ def check_saved_selection(page, model):
         expect(status).to_contain_text("저장한 원본을 열었습니다")
         expect(glyphs.first).to_be_visible()
 
-    def select(text, mode):
+    def select(text, mode=None):
         # Use the actual glyphs and mouse. Capturing the selection moves focus
         # out of the iframe before the user types the question.
         letters = glyphs.all_text_contents()
@@ -387,6 +388,9 @@ def check_saved_selection(page, model):
         page.mouse.down()
         page.mouse.move(b["x"] + b["width"] - 1, b["y"] + b["height"]/2, steps=12)
         page.mouse.up()
+        if mode is None:
+            expect(page.locator(".auto-selection p")).to_have_text(text)
+            return
         btn(page, "AI로 수정" if mode=="수정" else "질문하기").click()
         expect(page.locator(".doc-selection p")).to_have_text(text)
         expect(btn(page.locator(".doc-selection"), mode)).to_have_attribute("aria-pressed","true")
@@ -476,9 +480,22 @@ def check_saved_selection(page, model):
     assert snapshot() == [(k, t.replace("[검토용]", "[시범용]") if t else t, a) for k, t, a in current]
     sentence = "교육 장소는 미정이며, 일정은 추후 안내."
     before = snapshot()
-    select(sentence, "수정")
+    calls = len(model.inputs)
+    select(sentence)
+    btn(page, "선택 영역 해제").click()
+    expect(page.locator(".auto-selection")).to_have_count(0)
+    select("[시범용]")
+    select(sentence)
+    assert len(model.inputs) == calls
+    request("장소가 정해졌나요? 원문 두 글자로 답해 줘.", "미정")
+    expect(page.locator("article .markdown").last).to_have_text("미정")
+    expect(page.locator(".edit-compare")).to_have_count(0)
+    assert snapshot() == before
+    select("[시범용]")
+    select(sentence)
     updated = sentence.replace("미정", "제1교육장")
-    request("미정만 제1교육장으로 바꿔 줘. 나머지 글자와 기호는 그대로 둬.", updated)
+    request("미정만 제1교육장으로 바꿔 줘. 나머지 글자와 기호는 그대로 둬.",
+            json.dumps({"selectionReplacement":updated}, ensure_ascii=False))
     expect(page.locator(".edit-compare.after p")).to_have_text(updated)
     btn(page, "문서에 반영").click()
     expect(status.locator(".save-summary")).to_have_text("저장되지 않은 변경사항")

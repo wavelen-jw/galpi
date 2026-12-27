@@ -1181,7 +1181,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
   const awaitingPermission = outgoing.some(unavailable);
   const summaryMissing=input.trim()===weeklyRequest && !!weekly.summaryIds?.some(id=>!selected.includes(id));
-  const canSend = !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
+  const canSend = !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
 
   function closeSidebar() {
     if (mobile) setMobileOpen(false);
@@ -1286,7 +1286,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     const timeout = window.setTimeout(() => setCopied(null), 1800);
     return () => window.clearTimeout(timeout);
   }, [copied]);
-  const selectedEditor=work.shared?.pin?work.shared:work.editor?.pin||work.intent==="working"?work.editor:undefined;
+  const selectedEditor=work.automatic ? work.shared??work.editor : work.shared?.pin?work.shared:work.editor?.pin||work.intent==="working"?work.editor:undefined;
   const questionTarget=useRef<typeof selectedEditor>(undefined);
   useEffect(()=>{
     if(!input.trim()||selectedEditor)questionTarget.current=selectedEditor;
@@ -1310,7 +1310,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if(!confirm("문서 또는 선택한 글의 연결이 변경됐습니다. 취소하면 질문이 남습니다. 원래 대상 없이 현재 상태로 전송할까요?"))return;
       questionTarget.current=undefined;
     }
-    if (!retry && directChat && !example && !work.editor?.pin && !work.shared?.pin) {
+    if (!retry && directChat && !example && !work.automatic && !work.editor?.pin && !work.shared?.pin) {
       const kind=composeHint(text,!!selectedSources.length || !!files.length || !!(work.editor?.name && !work.editor.untouched) ||
         !!chat?.turns.some(t=>t.status==="completed" && t.attachments.length>0));
       if (kind) {setHint({kind,text,chat:id}); return;}
@@ -1331,6 +1331,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     let visible=false;
     const mark=(label:string)=>requestAnimationFrame(()=>performance.measure("대화 · "+label,{start:sentAt}));
     let started: string | undefined;
+    let auto: Awaited<ReturnType<typeof work.beforeSend>> | undefined;
     P(text);
     L("");
     G("질문 전송 중");
@@ -1344,6 +1345,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
       const only=directChat && retry?.receipts?.some(r=>r.currentOnly);
       const edit=await work.beforeSend(id ?? "",retry,text);
+      if(edit.automatic)auto=edit;
       if(only && edit.context && edit.context.mode!=="compose")
         throw Error("이전 답변과 같은 자료로 다시 시도하려면 편집 중인 문서 선택을 해제해 주세요.");
       const requestFiles = edit.context?.mode==="file" && work.current
@@ -1360,7 +1362,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         files:requestFiles,
         connectors:!retry && selectedSources.length ? selectedSources.map(item=>item.token) : undefined,
         current_only:only || undefined,
-        onedit:edit.pin?.memoBatch ? {...edit.context,memoBatch:edit.pin.memoBatch.map(memoPayload)}:edit.context,
+        onedit:edit.automatic && edit.context?.mode==="edit" ? {...edit.context,autoSelection:true} :
+          edit.pin?.memoBatch ? {...edit.context,memoBatch:edit.pin.memoBatch.map(memoPayload)}:edit.context,
         writing_mode:requestWeb || requestCorrection ? undefined : edit.writingMode,
         approve: approvedForSend,
         use_attached: directChat && requestFiles.length ? true : undefined,
@@ -1468,6 +1471,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         } catch { /* Keep the last visible conversation and the original error. */ }
       } else if (directChat) void syncList().catch(()=>setListState("failed"));
     } finally {
+      // Only a live review owns the temporary selection after this send.
+      // Never release a new selection or leave edit mode pinned on interruption.
+      if(auto?.pin){
+        if(auto.shared?.pin===auto.pin && !auto.shared.review)await auto.shared.clear();
+        if(auto.editor?.pin===auto.pin && !auto.editor.review)await auto.editor.release();
+      }
       if(started && streams.get(started)===stream)streams.delete(started);
       if(stream.detached) {
         void pollChatList().catch(()=>setListState("failed"));
@@ -2148,7 +2157,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 setResetDraft("");
                 slash.update(e.target.value);
               }}
-              placeholder={busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : (work.shared?.pin ?? work.editor?.pin)?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
+              placeholder={busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : work.automatic ?
+                  work.automatic.canEdit?"선택한 글에 대해 질문하거나 수정을 요청하세요":"선택한 글에 대해 질문하세요" :
+                  (work.shared?.pin ?? work.editor?.pin)?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 (work.shared?.pin ?? work.editor?.pin)?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
                 work.writing ? "이번에 작성할 범위와 자료를 알려주세요" :
                 work.intent==="report" ? "어떤 공공보고서를 만들까요?" : work.intent==="compose" ? "어떤 한글 문서를 만들까요?" :

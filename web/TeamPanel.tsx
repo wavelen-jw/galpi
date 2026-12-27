@@ -569,7 +569,7 @@ export class SharedEditor {
     if(change)await this.client.request("discardProposal",{proposalId:change.proposal.proposalId},{binding}).catch(()=>{});
     await this.client.request("releaseSnapshot",{snapshotId},{binding}).catch(()=>{});
   }
-  async capture(focus:(memo?:boolean,batch?:boolean)=>void,memo?:MemoChoice){
+  async capture(focus:(memo?:boolean,batch?:boolean)=>void,memo?:MemoChoice,requested?:Pin["mode"]){
     const client=this.client;
     if(!this.canEdit||!client||!this.ready||this.unknown||this.previousOperation)return;
     const gate=memo?undefined:this.selection, selection=gate?.status;
@@ -586,7 +586,7 @@ export class SharedEditor {
       if(state.hasSelection===false){this.selectionHint=true;return;}
       const head=this.live!.head;
       if(gate&&(!gate.matches(state)||selection!==gate.status))throw Error(staleMessage);
-      const mode=memo?.batch?"ask":memo?"edit":selection&&!selection.canEdit?"ask":selection&&!selection.canAsk?"edit":prior??"ask";
+      const mode=memo?.batch?"ask":memo?"edit":requested??(selection&&!selection.canEdit?"ask":selection&&!selection.canAsk?"edit":prior??"ask");
       const snapshot=gate ? await gate.capture(mode) :
         await client.request("captureSelection",{includeCellInfo:true},{binding:state.binding});
       try{

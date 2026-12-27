@@ -2,6 +2,7 @@
 from pathlib import Path
 from fastapi import HTTPException
 import re
+import json
 import secrets
 
 from galpi.backend.store import digest, uid
@@ -23,7 +24,7 @@ def _suggestion(value):
     return name
 
 
-def answer(store, db, s, tid):
+def answer(store, db, s, tid, *, for_edit=False):
     row = db.execute("SELECT head FROM active_chats WHERE id=? AND owner=?", (s.chat,s.owner)).fetchone()
     check(row and tid, 'editor_no_answer',404)
     turn = next((t for t in store.history(db,s.owner,row[0]) if t['id']==tid),None)
@@ -35,6 +36,9 @@ def answer(store, db, s, tid):
     if turn["epoch"] == -2:
         from ..file_access import editor_allowed
         check(editor_allowed(db,s.owner,tid), "editor_reference_changed")
+    if for_edit:
+        check(not any(r.get('documentMode') == 'ask' and not r.get('memoReview')
+                      for r in json.loads(turn['receipts'] or '[]')), 'editor_selection', 409)
     return turn['answer']
 
 def plugin_grant(db, s, plugins, run):
@@ -235,6 +239,8 @@ def for_model(store, db, s, rid, params, destination, workspace):
         check(s.source and s.source in params.files and s.current['hostVersion']==s.source)
         return dict(mode=mode,data={'source':s.source})
     fields='sessionId mode binding snapshot text transfer'
+    if mode == "edit" and d.get("autoSelection") is True:
+        fields += " autoSelection"
     if mode == "ask" and "memoBatch" in d:
         fields += " memoBatch"
     exact(d,fields+' adjacent' if 'adjacent' in d else fields)
@@ -253,6 +259,8 @@ def for_model(store, db, s, rid, params, destination, workspace):
                     sourceSha256=snap['sourceSha256'],formatDigest=sha(snap['formatDigest']),
                     expiresAt=snap['expiresAt'])
         s.observed.discard('previewEdits')
+        if d.get('autoSelection'):
+            return dict(mode=mode, data=data, _autoSelection=True)
     return dict(mode=mode,data=data)
 
 def review(store, db, s, data):
@@ -288,7 +296,7 @@ def review(store, db, s, data):
             check(digest(replacement.encode())==e['literalHash'], 'editor_selection',409)
         else:
             grant['editTurn']=e['turn']
-            replacement=answer(store,db,s,e['turn'])
+            replacement=answer(store,db,s,e['turn'],for_edit=True)
         if 'target' in e:
             from .working import require_head
             require_head(db,s,e['turn'])

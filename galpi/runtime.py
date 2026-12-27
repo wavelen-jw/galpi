@@ -455,7 +455,7 @@ class Run(engine.Run):
         self.evidence.include_drafts = scope.drafts if scope else reuse_draft(self.row["question"])
         self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
         self.form = context if context and context.get("mode") in ("form", "working") else None
-        if self.form:
+        if self.form or (context and context.get("_autoSelection")):
             # Incomplete structured results never become chat text or editable suggestions.
             emit = self.emit
             async def progress(event, value) -> None:
@@ -906,6 +906,13 @@ class Run(engine.Run):
         context = getattr(self.params, "onedit", None)
         mode = getattr(self.params, "writing_mode", None)
         document = context.get("mode") if context else None
+        if context and context.get("_autoSelection"):
+            from .onedit.context import selection_result
+            document = "ask"
+            if self.status == "completed":
+                document, self.answer = selection_result(self.answer, context["data"]["selection"])
+            else:
+                self.answer = ""
         retry_document = document in ("ask", "edit", "working", "compose")
         if retry_document or mode:
             # Also keep the user's choice on timeout before the first response.
