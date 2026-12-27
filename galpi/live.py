@@ -106,8 +106,9 @@ def configured(models, *, transport=None):
         return ()
     from .connector_config import Configuration
     # Apply the same server policy to pre-existing file bindings when moving
-    # to the closed network. No policy file retains the original behavior.
-    network = Configuration().network if "GALPI_CONNECTORS_FILE" in os.environ else None
+    # to the closed network. Only the default local mode may omit a policy.
+    configuration = Configuration()
+    network = configuration.network if configuration.has_file or not configuration.network.allow_public else None
     try:
         rows=json.loads(Path(filename).read_bytes())
         if not isinstance(rows, list):

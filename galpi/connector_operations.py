@@ -1,0 +1,284 @@
+"""Reviewed operation bindings used by admin tests, deployments and member queries."""
+from datetime import date, datetime, timezone
+import json
+import math
+import re
+from urllib.parse import urlsplit
+
+import httpx
+
+from .connector_adapter import MAX_RESULTS, _row, _safe_url, request_bytes, tool_output
+from .connector_discovery import SECRET, write_operation
+from .connector_network import operation_url
+
+
+NAME = re.compile(r"[a-zA-Z0-9_.-]{1,80}")
+PRIVATE = re.compile(r"pass(word|wd)|credential|secret|authorization|api[-_]?key|access[-_]?token|^token$|^cookie$", re.I)
+FIELDS = {"list", "id", "title", "body", "url", "version", "updated"}
+
+
+class InvalidInput(ValueError):
+    """Safe display messages only. Never interpolate submitted data."""
+
+
+def _string(value, limit=80):
+    return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable() and value == value.strip()
+
+
+def _scalar(kind, value, limit=500):
+    if isinstance(value, str):
+        value = value.strip()
+        if not _string(value, limit):
+            raise ValueError
+    if kind == "string" and isinstance(value, str):
+        return value
+    if kind == "date" and isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+        return date.fromisoformat(value).isoformat()
+    if kind == "boolean":
+        if type(value) is bool:
+            return value
+        if value in ("true", "false"):
+            return value == "true"
+    if kind == "integer" and type(value) in (int, str) and re.fullmatch(r"-?[0-9]{1,16}", str(value)):
+        if abs(int(value)) < 2**53:
+            return int(value)
+    if kind == "number" and type(value) in (float, int, str):
+        if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", str(value)) and math.isfinite(float(value)):
+            return float(value)
+    raise ValueError
+
+
+def _inputs(rows, method, url):
+    if not isinstance(rows, list) or len(rows) > 32:
+        raise ValueError
+    inputs = []
+    allowed = {"GET":{"path","query"}, "POST":{"path","query","body"}, "MCP":{"argument"}}
+    names = set()
+    for raw in rows:
+        if not isinstance(raw, dict) or raw.keys() - {"name","label","in","type","required","default","choices"}:
+            raise ValueError
+        key, kind = raw["name"], raw["type"]
+        if (not NAME.fullmatch(key) or key in names or key in {"__proto__", "constructor", "prototype"}
+                or SECRET.search(key) or raw["in"] not in allowed[method]
+                or kind not in {"string","date","integer","number","boolean"} or type(raw["required"]) is not bool
+                or (raw["in"] == "path" and not raw["required"])
+                or (raw["in"] == "query" and key in url.params)):
+            raise ValueError
+        names.add(key)
+        entry = dict(raw, label=raw.get("label") or key)
+        if not _string(entry["label"]):
+            raise ValueError
+        if "choices" in raw:
+            if not isinstance(raw["choices"], list) or len(raw["choices"]) > 64:
+                raise ValueError
+            entry["choices"] = [_scalar(kind, v) for v in raw["choices"]]
+        if "default" in raw:
+            entry["default"] = _scalar(kind, raw["default"])
+            if entry.get("choices") and entry["default"] not in entry["choices"]:
+                raise ValueError
+        inputs.append(entry)
+    return inputs
+
+
+def validate(config, raw, network):
+    """Store only the fields we execute. The discovery document is never saved."""
+    ops = raw.get("operations")
+    if (not isinstance(ops, dict) or ops.keys() - {"search","read"} or "search" not in ops
+            or config["kind"] not in ("openapi","mcp") or raw.get("read_only") is not True):
+        raise InvalidInput("검색 기능을 지정하고 읽기 전용 여부를 확인하세요.")
+    saved = {}
+    base = network.endpoint(config["endpoint"])
+    for role, op in ops.items():
+        if not isinstance(op, dict) or op.keys() - {"method","endpoint","name","tool","inputs","id_input","fields"}:
+            raise ValueError
+        ep, method = op["endpoint"], op["method"]
+        if not _string(ep, 2048) or role == "search" and ep != config["endpoint"]:
+            raise ValueError
+        url = network.endpoint(ep)
+        if url.netloc != base.netloc or network.internal(ep) != network.internal(config["endpoint"]):
+            raise InvalidInput("검색과 원문 조회는 같은 호스트·포트와 접속 정책을 사용해야 합니다.")
+        name = op.get("name") or op.get("tool") or method
+        if not _string(name, 160) or write_operation(name):
+            raise InvalidInput("조회 전용 작업만 등록하세요.")
+        out = dict(method=method, name=name, endpoint=ep)
+        if config["kind"] == "mcp":
+            if (ep != config["endpoint"] or method != "MCP"
+                    or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", op["tool"]) or write_operation(op["tool"])):
+                raise InvalidInput("읽기 전용 MCP 도구 이름과 서버 주소를 확인하세요.")
+            out["tool"] = op["tool"]
+        elif method not in ("GET", "POST") or write_operation(url.path):
+            raise InvalidInput("조회 전용 GET 또는 POST 작업을 선택하세요.")
+        inputs = out["inputs"] = _inputs(op["inputs"], method, url)
+        operation_url(ep, {i["name"]:"sample" for i in inputs if i["in"]=="path"})
+        if role == "read":
+            if not any(i["name"] == op.get("id_input") for i in inputs):
+                raise InvalidInput("검색 결과의 식별자를 전달할 원문 입력 항목을 지정하세요.")
+            out["id_input"] = op["id_input"]
+            config["_read_route"] = network.fingerprint(ep)
+        fields = op.get("fields", {})
+        if not isinstance(fields, dict) or fields.keys() - FIELDS:
+            raise ValueError
+        out["fields"] = {}
+        for key, path in fields.items():
+            if path == "":
+                continue
+            if (not _string(path,240) or len(path.split(".")) > 24 or "" in path.split(".")
+                    or re.search(r"[\[\]*]", path)):
+                raise InvalidInput("필드 경로는 점으로 구분하세요. 배열 위치에는 0부터 시작하는 숫자를 씁니다.")
+            out["fields"][key] = path
+        saved[role] = out
+    config.update(operations=saved, read_only=True)
+
+
+def public_inputs(op):
+    return [{k:v for k,v in arg.items() if k != "in"} for arg in op["inputs"] if arg["name"] != op.get("id_input")]
+
+
+def values(op, raw, *, locator=None):
+    """An original can be selected only with an ID from a server-held search hit."""
+    inputs = op["inputs"]
+    key = op.get("id_input")
+    if not isinstance(raw, dict) or raw.keys() - {i["name"] for i in inputs if i["name"] != key}:
+        raise InvalidInput("등록된 조회 조건만 입력하세요.")
+    result = {}
+    for arg in inputs:
+        name = arg["name"]
+        value = locator if name == key else raw.get(name, arg.get("default"))
+        if value is None or value == "":
+            if name == key or arg["required"]:
+                raise InvalidInput("필수 조회 조건을 모두 입력하세요.")
+            continue
+        try:
+            value = _scalar(arg["type"], value, 2048 if name == key else 500)
+            if arg.get("choices") and value not in arg["choices"]:
+                raise ValueError
+        except (ValueError, OverflowError):
+            raise InvalidInput("조회 조건의 자료형과 허용값을 확인하세요.") from None
+        result[name] = value
+    return result
+
+
+def _find(record, path):
+    if not path or path == "$":
+        return record
+    for part in path.removeprefix("$.").split("."):
+        if isinstance(record, dict) and part in record:
+            record = record[part]
+        elif isinstance(record, list) and re.fullmatch("[0-9]{1,6}", part) and int(part) < len(record):
+            record = record[int(part)]
+        else:
+            raise ValueError("mapping")
+    return record
+
+
+def _text(value):
+    if isinstance(value, (dict,list)):
+        return json.dumps(value,ensure_ascii=False,allow_nan=False)
+    return str(value) if value is not None else ""
+
+
+def _timestamp(value):
+    if type(value) is int:
+        return value
+    if isinstance(value, str):
+        try:
+            when = datetime.fromisoformat(value)
+            return int((when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp())
+        except (ValueError, OverflowError, OSError):
+            pass
+    return 0
+
+
+def _map(data, op, address, locator, need_id):
+    fields = op["fields"]
+    records = _find(data,fields.get("list"))
+    if fields.get("list") and not isinstance(records,list) and fields["list"]!="$":
+        raise ValueError("mapping")
+    records = records if isinstance(records,list) else [records]
+    if locator is not None and len(records) != 1:
+        raise ValueError("mapping")
+    rows = []
+    for record in records[:MAX_RESULTS]:
+        def get(name, *keys, default=None):
+            if name in fields:
+                return _find(record, fields[name])
+            if isinstance(record,dict):
+                for key in keys:
+                    if key in record:
+                        return record[key]
+            return default
+        raw_id = get("id","id","key","contentUrl","url")
+        key = str(raw_id) if type(raw_id) in (str,int) else ""
+        explicit_id = "id" in fields or (isinstance(record,dict) and ("id" in record or "key" in record))
+        if (need_id and not _string(key,2048)) or (locator is not None and explicit_id and key != locator):
+            raise ValueError("mapping")
+        host = urlsplit(str(address)).netloc.lower()
+        if need_id and "://" in key and not _safe_url(key,host):
+            raise ValueError("mapping")
+        raw_url = get("url","url","contentUrl")
+        url = _safe_url(raw_url,host) or _safe_url(locator,host) or str(address.copy_with(query=None))
+        body = _text(get("body","body","content","text",default=record))
+        if not body.strip():
+            raise ValueError("mapping")
+        title = _text(get("title","title","name"))
+        if not title and isinstance(record,str) and body.lstrip().startswith("#"):
+            title = body.lstrip().splitlines()[0].lstrip("# ")
+        rows.append(_row(title,body,url,locator=key if need_id else "",
+                         version=_text(get("version","version")),updated=_timestamp(get("updated","updated"))))
+    return rows
+
+
+def _sample(data, budget):
+    # Small structural sample only, kept out of persisted config and user responses.
+    if budget[0] <= 0:
+        return "…"
+    budget[0] -= 1
+    if isinstance(data, list):
+        return [_sample(v,budget) for v in data[:3] if budget[0] > 0]
+    if isinstance(data, dict):
+        return {k[:128]:_sample(v,budget) for k,v in data.items() if budget[0] > 0}
+    return data[:512] if isinstance(data,str) else data
+
+
+def _scrub(data, headers):
+    secrets = [v.removeprefix("Bearer ") for v in headers.values()]
+    def clean(value, depth):
+        if depth > 48:
+            raise ValueError("remote_format")
+        if isinstance(value, dict):
+            return {k:clean(v,depth+1) for k,v in value.items() if not PRIVATE.search(k)}
+        if isinstance(value, list):
+            return [clean(v,depth+1) for v in value]
+        if isinstance(value,str):
+            if any(s in value for s in secrets) or "\0" in value:
+                raise ValueError("remote_format")
+            value.encode("utf-8")
+        if isinstance(value,float) and not math.isfinite(value):
+            raise ValueError("remote_format")
+        return value
+    result = clean(data,0)
+    # Field names are also untrusted strings.
+    text = json.dumps(result,ensure_ascii=False,allow_nan=False)
+    text.encode()
+    if any(json.dumps(s)[1:-1] in text for s in secrets):
+        raise ValueError("remote_format")
+    return result
+
+
+def execute(item, action, args, headers, transport, sample):
+    op = item["operations"][action]
+    address = httpx.URL(op["endpoint"])
+    if op["method"] == "MCP":
+        data = tool_output(op["endpoint"],op["tool"],args,headers,transport)
+    else:
+        def group(place):
+            return {i["name"]:args[i["name"]] for i in op["inputs"] if i["in"]==place and i["name"] in args}
+        address = operation_url(op["endpoint"], group("path"), transport)
+        url = address.copy_merge_params(group("query"))
+        body = group("body") if op["method"]=="POST" else None
+        data = json.loads(request_bytes(url,headers,transport,method=op["method"],body=body))
+    data = _scrub(data,headers)
+    if sample is not None:
+        sample["sample" if action=="search" else "read_sample"] = _sample(data,[160])
+    locator = str(args[op["id_input"]]) if action=="read" else None
+    return _map(data,op,address,locator,action=="search" and "read" in item["operations"])

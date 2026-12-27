@@ -361,7 +361,7 @@ bash scripts/isolated_postgres.sh .venv/bin/python -m pytest tests/galpi
 
 ### 폐쇄망 API·MCP 커넥터
 
-[폐쇄망 설정 예시](connectors.closed.example.json)에서 허용할 내부 주소, 사설 IP, 기관 인증서, 도구와 이용 대상을 설정합니다. 회원 웹 서비스에 `GALPI_CONNECTORS_FILE=/etc/galpi/connectors.json`을 지정하고 `allow_public`을 `false`로 둡니다. [설정 파일로 등록하고 연결 시험하기](CONNECTORS.md#폐쇄망에서-설정-파일로-등록하기)에 따라 기관의 인증 파일을 별도로 배치한 뒤 재시작합니다.
+[다중 입력 예시](connectors.mapped.example.json) 또는 [폐쇄망 설정 예시](connectors.closed.example.json)에서 허용할 내부 주소, 사설 IP, 기관 인증서, 도구와 이용 대상을 설정합니다. 최초 설치부터 회원 웹 서비스에 `GALPI_CONNECTORS_MODE=closed`와 `GALPI_CONNECTORS_FILE=/etc/galpi/connectors.json`을 별도로 지정하고 `allow_public`을 `false`로 둡니다. 폐쇄망 모드와 기관 인증 모드에서는 파일 경로 변수가 누락되면 연결을 차단합니다. 지정된 파일이 없으면 서버가 시작되지 않습니다. [설정 파일로 등록하고 연결 시험하기](CONNECTORS.md#폐쇄망에서-설정-파일로-등록하기)에 따라 기관의 인증 파일을 별도로 배치한 뒤 재시작합니다.
 
 ### 오프라인 설치 묶음
 

@@ -403,12 +403,14 @@ class Site:
                 raise HTTPException(415)
             body = bytearray()
             async for chunk in req.stream():
-                if len(body)+len(chunk) > (512_000 if admin else 8192):
+                if len(body)+len(chunk) > (4_500_000 if admin else 65_536):
                     raise HTTPException(413)
                 body.extend(chunk)
             payload = json.loads(body)
             if not isinstance(payload, dict):
                 raise HTTPException(400)
+            if admin and len(body)>512_000 and payload.get("action") != "discover":
+                raise HTTPException(413)
             return JSONResponse(await asyncio.to_thread(operation, name, uid, payload))
         except Problem as error:
             return JSONResponse({"error":str(error)}, status_code=error.status)

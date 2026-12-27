@@ -44,7 +44,7 @@ def _credential(directory, raw, config):
 class Declaration:
     item: dict
     headers: dict = field(repr=False)
-    query: str | None = field(repr=False)
+    query: str | dict | None = field(repr=False)
 
 
 class Configuration:
@@ -54,11 +54,16 @@ class Configuration:
         try:
             data: dict
             filename = os.getenv("GALPI_CONNECTORS_FILE")
-            if filename is None:
+            self.has_file = filename is not None
+            mode = os.getenv("GALPI_CONNECTORS_MODE","")
+            if mode not in ("","closed"):
+                raise ValueError
+            closed = mode == "closed" or os.getenv("GALPI_AUTH_MODE") == "institution"
+            if not self.has_file:
                 self.directory = Path(".")
-                data = {"allow_public": True}
+                data = {"allow_public": not closed}
             else:
-                path = Path(filename)
+                path = Path(filename or "")
                 if not path.is_absolute() or not path.is_file() or path.stat().st_mode & 0o022:
                     raise ValueError
                 self.directory = path.parent
@@ -66,6 +71,8 @@ class Configuration:
             if not isinstance(data, dict) or data.keys() - {"allow_public", "routes", "connectors"}:
                 raise ValueError
             section = "routes"
+            if closed and data["allow_public"] is not False:
+                raise ValueError
             routes = data.get("routes", [])
             self.network = NetworkPolicy(routes, data["allow_public"], self.directory)
             self.routes = [entry["endpoint"] for entry in routes]
@@ -79,7 +86,7 @@ class Configuration:
 
     def prepare(self, options):
         """Validate the entire file before making a database change or a request."""
-        from .connectors import Problem, _query, _validate
+        from .connectors import Problem, _probe_input, _validate
 
         for index, raw in enumerate(self.entries):
             try:
@@ -87,6 +94,7 @@ class Configuration:
                     "key", "kind", "name", "description", "endpoint", "search_tool", "read_tool",
                     "search_param", "read_param", "models", "audience", "users", "orgs", "auth",
                     "header", "secret_file", "auto_enable", "test_query",
+                    "operations", "read_only", "test_values", "test_read_values",
                 }:
                     raise ValueError
                 name = raw["key"]
@@ -97,9 +105,12 @@ class Configuration:
                     raise ValueError
                 item = _validate(raw, options, self.network)
                 auto = raw.get("auto_enable", False)
-                if type(auto) is not bool or auto != ("test_query" in raw):
+                multi = "operations" in item
+                if (type(auto) is not bool or auto != (("test_values" if multi else "test_query") in raw)
+                        or (multi and "test_query" in raw) or (not multi and "test_values" in raw)
+                        or ("test_read_values" in raw and (not auto or "read" not in item.get("operations", {})))):
                     raise ValueError
-                probe = _query({"query": raw["test_query"]}, item) if auto else None
+                probe = _probe_input(item, {k[5:]:v for k,v in raw.items() if k.startswith("test_")}) if auto else None
                 headers, stamp = _credential(self.directory, raw, item)
                 item.update(id=key, has_secret=bool(headers))
                 item["_managed"] = digest(dump([item, stamp, probe]).encode())
@@ -115,6 +126,8 @@ class Configuration:
             if not binding or binding.item["_managed"] != item["_managed"]:
                 return False
         try:
-            return item.get("_route", "") == self.network.fingerprint(item["endpoint"])
+            read = item.get("operations", {}).get("read")
+            return (item.get("_route", "") == self.network.fingerprint(item["endpoint"])
+                    and (not read or item["_read_route"] == self.network.fingerprint(read["endpoint"])))
         except ValueError:
             return False

@@ -1,5 +1,6 @@
 """Read-only JSON-RPC over Streamable HTTP. The public docs route is fixed."""
 
+from contextlib import asynccontextmanager
 import json
 import re
 import httpx
@@ -54,8 +55,9 @@ async def _reply(response, request_id):
     raise ValueError("mcp_remote_error")
 
 
-async def read_tool(endpoint, name, arguments, *, transport=None, auth_headers=None):
-    """The host supplies the endpoint and read-only method, never the model."""
+@asynccontextmanager
+async def _session(endpoint, *, transport, auth_headers):
+    """Initialize one server-bound session for either discovery or execution."""
     headers = {"Accept": "application/json, text/event-stream"}
     async with httpx.AsyncClient(
         transport=transport, timeout=12, follow_redirects=False, trust_env=False,
@@ -92,17 +94,39 @@ async def read_tool(endpoint, name, arguments, *, transport=None, auth_headers=N
                 raise ValueError("mcp_remote_error")
             headers["Mcp-Protocol-Version"] = hello["protocolVersion"]
             await rpc(dict(method="notifications/initialized"))
-            return await rpc(
-                dict(
-                    id=2,
-                    method="tools/call",
-                    params={
-                        "name": name,
-                        "arguments": arguments,
-                    },
-                )
-            )
+            yield rpc
         finally:
             if "Mcp-Session-Id" in headers:
                 async with http.stream("DELETE", endpoint, headers=headers):
                     pass
+
+
+async def read_tool(endpoint, name, arguments, *, transport=None, auth_headers=None):
+    """The host supplies the endpoint and read-only method, never the model."""
+    async with _session(endpoint, transport=transport, auth_headers=auth_headers) as rpc:
+        return await rpc(dict(id=2, method="tools/call", params={"name": name, "arguments": arguments}))
+
+
+async def list_tools(endpoint, *, transport=None, auth_headers=None):
+    """Bound pagination in a single session. Discovery never invokes a tool."""
+    tools = []
+    seen = set()
+    size = 0
+    params = {}
+    async with _session(endpoint, transport=transport, auth_headers=auth_headers) as rpc:
+        for page in range(16):
+            result = await rpc(dict(id=page+2, method="tools/list", params=params))
+            if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+                raise ValueError("mcp_remote_error")
+            size += len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
+            if size > 1_500_000 or len(tools) + len(result["tools"]) > 256:
+                raise ValueError("mcp_size_limit")
+            tools.extend(result["tools"])
+            cursor = result.get("nextCursor")
+            if cursor is None:
+                return tools
+            if not isinstance(cursor, str) or not 0 < len(cursor) <= 2048 or cursor in seen:
+                raise ValueError("mcp_remote_error")
+            seen.add(cursor)
+            params = {"cursor": cursor}
+        raise ValueError("mcp_size_limit")

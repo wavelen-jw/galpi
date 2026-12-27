@@ -67,7 +67,7 @@ def test_file_managed_secret_review_and_stable_pins(operator, settings, remote, 
     assert URL in page and not any(s in page for s in (FIRST, "private.token", ROUTE["ip"], "api.worldbank.org"))
     state = post(c,"list")
     assert not state["allow_public"] and state["routes"] == [URL]
-    assert set(state["presets"]) == {"get","mcp","json"}
+    assert set(state["presets"]) == {"get","mcp","json","openapi"}
     item, = state["items"]
     assert item["managed"] and item["internal"] and not item["enabled"] and not remote
     assert not user(other,"list")["items"]

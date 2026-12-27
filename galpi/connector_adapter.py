@@ -67,17 +67,21 @@ def _row(title, body, url, *, locator="", version="", updated=0):
                 version=version.strip()[:120], updated=updated if type(updated) is int and 0 <= updated < 253402300800 else 0)
 
 
-def _get(url, headers, transport):
+def request_bytes(url, headers, transport, *, method="GET", body=None, limit=MAX_RESPONSE, accept="application/json"):
     with httpx.Client(headers=headers, transport=transport, timeout=12,
                       follow_redirects=False, trust_env=False) as api:
-        with api.stream("GET", url, headers={"Accept":"application/json"}) as response:
+        with api.stream(method, url, headers={"Accept":accept}, json=body) as response:
             response.raise_for_status()
             raw = bytearray()
             for chunk in response.iter_bytes():
-                if len(raw) + len(chunk) > MAX_RESPONSE:
+                if len(raw) + len(chunk) > limit:
                     raise _Failure("remote_too_large")
                 raw.extend(chunk)
-    return json.loads(raw)
+    return bytes(raw)
+
+
+def _get(url, headers, transport):
+    return json.loads(request_bytes(url, headers, transport))
 
 
 def _worldbank(endpoint, operation, value, headers, transport):
@@ -147,7 +151,11 @@ def _tool(config, operation, value, headers, transport):
         if not tool:
             raise _Failure("read_unavailable")
         param = config.get(operation + "_param") or ("query" if operation == "search" else "key")
-    result = asyncio.run(read_tool(config["endpoint"], tool, {param:value},
+    return tool_output(config["endpoint"], tool, {param:value}, headers, transport)
+
+
+def tool_output(endpoint, tool, arguments, headers, transport):
+    result = asyncio.run(read_tool(endpoint, tool, arguments,
                                    transport=transport, auth_headers=headers))
     if not isinstance(result, dict) or result.get("isError"):
         raise _Failure("remote_tool")

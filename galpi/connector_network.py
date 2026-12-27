@@ -7,7 +7,7 @@ import re
 import socket
 import ssl
 import stat
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 
@@ -190,3 +190,38 @@ class NetworkPolicy:
             return _PinnedTransport(*self._routes[address], fixed=True)
         self.endpoint(address)
         return PublicTransport(address)
+
+
+def operation_url(endpoint, parameters, transport=None):
+    """Expand only approved whole path segments on this already-pinned operation."""
+    parts = urlsplit(endpoint)
+    if any(c in parts.netloc + parts.query for c in "{}") or re.search(r"%7[bd]", endpoint, re.I):
+        raise ValueError("invalid_endpoint")
+    names = set()
+
+    def segment(part):
+        match = re.fullmatch(r"\{([A-Za-z0-9_.-]{1,80})\}", part)
+        if not match:
+            if "{" in part or "}" in part or part in (".",".."):
+                raise ValueError("invalid_endpoint")
+            return part
+        name = match[1]
+        names.add(name)
+        value = parameters.get(name)
+        if type(value) is bool:
+            value = str(value).lower()
+        if (value is None or not re.fullmatch(r"[\w.~:-]+", str(value)) or str(value) in (".", "..")):
+            raise ValueError("invalid_path_input")
+        return quote(str(value),safe="-_.~")
+
+    path = "/".join(segment(part) for part in parts.path.split("/"))
+    if names != parameters.keys():
+        raise ValueError("invalid_path_input")
+    url = httpx.URL(parts._replace(path=path).geturl())
+    if isinstance(transport, _PinnedTransport):
+        if transport.url != httpx.URL(endpoint) or url.netloc != transport.url.netloc:
+            raise ValueError("invalid_endpoint")
+        # Each transport is per operation. Preserve its TLS/Host/IP and fixed
+        # query checks and pin only the newly validated path for dispatch.
+        transport.url = url
+    return url

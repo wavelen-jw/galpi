@@ -1,6 +1,6 @@
 .panel.connector-sources {width:min(690px,94vw)}
 .connector-sources .panel-body {padding-bottom:21px}
-.connector-label {display:grid;gap:7px;font-weight:650}
+.connector-label {display:grid;grid-template-columns:minmax(0,1fr);gap:7px;font-weight:650;min-width:0}
 .connector-sources :is(input,select) {
   width:100%;max-width:100%;min-height:43px;background:var(--canvas);border:1px solid var(--border);
   color:var(--body);font-weight:400;border-radius:11px;padding:9px 12px;
@@ -10,9 +10,18 @@
   margin:14px 0;display:flex;align-items:flex-start;gap:8px;padding:11px 13px;border-radius:12px;
   font-size:13px;color:var(--sub);background:var(--well);word-break:keep-all;
 }
-.connector-destination b {color:var(--ink)}
-.connector-destination svg {margin-top:2px;color:var(--strong)}
+.connector-destination b {color:var(--ink);overflow-wrap:anywhere}
+.connector-destination svg {margin-top:2px;color:var(--strong);flex:none}
 .connector-sources form {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.connector-sources .connector-conditions {
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;align-items:end;
+}
+.connector-conditions label:only-of-type {grid-column:1/-1}
+.connector-conditions label small {font-size:12px;color:var(--sub);font-weight:400}
+.connector-conditions :is(input,select) {min-width:0}
+.connector-conditions button {grid-column:1/-1;justify-self:end;min-width:102px;min-height:42px}
+.connector-reading h3 {margin:18px 0 6px}
+.connector-reading > b {color:var(--sub);font-weight:500}
 .connector-sources [role=alert] {margin:12px 0}
 .connector-sources .connector-empty {text-align:center;padding:10px}
 .connector-count {font-size:15px;font-weight:650;margin-top:20px}
@@ -36,6 +45,8 @@
   .connector-sources .panel-body {padding:14px}
   .connector-sources :is(input,select) {font-size:16px;padding-inline:9px}
   .connector-sources form button {padding-inline:12px}
+  .connector-sources .connector-conditions {grid-template-columns:minmax(0,1fr);gap:11px}
+  .connector-conditions button {width:100%;margin-top:2px}
   .connector-sources .connector-actions button {padding-inline:9px;min-height:42px}
 }
 

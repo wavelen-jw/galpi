@@ -1,5 +1,7 @@
 """Operator-managed read-only sources. A selection grants no general tool access."""
+import asyncio
 import json
+import httpx
 import os
 import re
 import secrets
@@ -10,7 +12,8 @@ from starlette.exceptions import HTTPException
 
 from . import shared, web_access
 from .backend.store import dump, now
-from .connector_adapter import fetch
+from . import connector_operations as operations
+from .connector_adapter import fetch, request_bytes
 from .connector_config import Configuration
 from .model_usage import Settings
 from .skills import Scope
@@ -24,6 +27,7 @@ PRESETS = {
     "learn": dict(name="Microsoft Learn", endpoint=LEARN, search_tool="microsoft_docs_search",
                   read_tool="microsoft_docs_fetch", search_param="query", read_param="url",
                   description="Microsoft 기술 문서를 검색하고 원문을 조회합니다."),
+    "openapi": dict(name="", endpoint=""),
     "get": dict(name="", endpoint=""),
     "json": dict(name="", endpoint=""),
     "mcp": dict(name="", endpoint="", search_param="query", read_param="key"),
@@ -43,6 +47,8 @@ MESSAGES = {
     "remote_too_large": "자료원 응답이 너무 큽니다. 검색 범위를 좁히세요.",
     "read_unavailable": "이 결과는 원문 조회를 지원하지 않습니다.",
     "secret_missing": "서버에 인증정보가 없습니다. 관리자 화면에서 다시 등록하세요.",
+    "mapping": "응답 필드와 실제 자료가 다릅니다. 시험 원본을 보고 경로를 수정하세요.",
+    "invalid_path_input": "경로 입력은 한 구간의 문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.",
     "busy": "현재 조회 요청이 많습니다. 잠시 뒤 다시 시도하세요.",
 }
 _LIMIT = threading.BoundedSemaphore(8)
@@ -70,6 +76,18 @@ def _selection(values, allowed):
     return sorted(set(values))
 
 
+def _authentication(c, raw):
+    c["auth"] = raw.get("auth", "none")
+    if c["auth"] not in ("none", "bearer", "header"):
+        raise Problem("인증 방식을 확인하세요.")
+    if c["auth"] == "header":
+        if (not re.fullmatch(r"(?:x-[a-z0-9-]+|api-key|apikey|ocp-apim-subscription-key)", c["header"], re.I)
+                or c["header"].lower().startswith(("x-forwarded", "x-real-", "x-http-", "x-original-", "x-rewrite-"))):
+            raise Problem("API 키 전용 헤더를 사용하세요. 예시 X-API-Key")
+    else:
+        c["header"] = ""
+
+
 def _validate(raw, options, network):
     c: dict = {key:_text(raw.get(key, ""), limit, required=key in ("name", "endpoint", "kind"))
          for key, limit in dict(name=60, description=180, endpoint=2048, kind=20, search_tool=80,
@@ -87,20 +105,19 @@ def _validate(raw, options, network):
         raise Problem("세계은행의 국가별 지표 URL과 format=json을 확인하세요.")
     if c["kind"] == "learn" and c["endpoint"] != LEARN:
         raise Problem("Microsoft Learn 공식 MCP 주소를 사용하세요. 다른 서버는 일반 MCP로 등록하세요.")
-    if c["kind"] == "mcp" and not c["search_tool"]:
+    if c["kind"] == "mcp" and not c["search_tool"] and "operations" not in raw:
         raise Problem("읽기 전용 검색 도구 이름을 입력하세요.")
     for name in ("search_tool", "read_tool", "search_param", "read_param"):
         if c[name] and not FIELD.fullmatch(c[name]):
             raise Problem("도구와 변수에는 영문·숫자·밑줄·점·하이픈을 사용할 수 있습니다.")
-    c["auth"] = raw.get("auth", "none")
-    if c["auth"] not in ("none", "bearer", "header"):
-        raise Problem("인증 방식을 확인하세요.")
-    if c["auth"] == "header":
-        if (not re.fullmatch(r"(?:x-[a-z0-9-]+|api-key|apikey|ocp-apim-subscription-key)", c["header"], re.I)
-                or c["header"].lower().startswith(("x-forwarded", "x-real-", "x-http-", "x-original-", "x-rewrite-"))):
-            raise Problem("API 키 전용 헤더를 사용하세요. 예시 X-API-Key")
-    else:
-        c["header"] = ""
+    _authentication(c,raw)
+    if c["kind"] == "openapi" or "operations" in raw:
+        try:
+            operations.validate(c,raw,network)
+        except operations.InvalidInput as exc:
+            raise Problem(str(exc)) from None
+        except (ValueError, TypeError, KeyError, OverflowError, httpx.InvalidURL):
+            raise Problem("작업 주소와 입력 이름·자료형·기본값, 응답 경로를 확인하세요.") from None
     c["models"] = _selection(raw.get("models"), options["models"])
     if not c["models"]:
         raise Problem("허용 모델을 선택하세요.")
@@ -119,6 +136,10 @@ def _one(db, key):
         return None
     row = db.execute("SELECT config FROM galpi_connectors WHERE id=?", (key,)).fetchone()
     return json.loads(row[0]) if row else None
+
+
+def _read_endpoint(item):
+    return item.get("operations", {}).get("read", {}).get("endpoint", "")
 
 
 def _current(db, data):
@@ -141,6 +162,22 @@ def _all(db):
 def _query(data, item):
     default = {"worldbank":"2025", "learn":"Azure Functions"}.get(item["kind"], "")
     return _text(data.get("query", default), MAX_QUERY, required=item["kind"] not in ("worldbank", "get"))
+
+
+def _arguments(item, action, raw, locator=None):
+    try:
+        return operations.values(item["operations"][action], raw, locator=locator)
+    except operations.InvalidInput as exc:
+        raise Problem(str(exc)) from None
+
+
+def _probe_input(item, data):
+    if "operations" not in item:
+        return _query(data,item)
+    read = data.get("read_values", {})
+    if not isinstance(read, dict):
+        raise Problem("원문 조회 조건을 확인하세요.")
+    return dict(search=_arguments(item,"search",data.get("values", {})), read=read)
 
 
 def _reference(result):
@@ -231,6 +268,21 @@ class Registry:
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = {row["id"]: row for row in _all(db)}
+            marker = "galpi.connectors.closed"
+            if not self.configuration.has_file:
+                if self.network.allow_public and (
+                        db.execute("SELECT 1 FROM settings WHERE name=?", (marker,)).fetchone()
+                        or any(row.get("_route") for row in existing.values())):
+                    raise ValueError("missing_GALPI_CONNECTORS_FILE:closed")
+                if not self.network.allow_public:
+                    # Missing settings in an institution disable all connections.
+                    # Never destroy registrations while the file is unavailable.
+                    db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (marker,"1"))
+                    return
+            elif not self.network.allow_public:
+                db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (marker,"1"))
+            else:
+                db.execute("DELETE FROM settings WHERE name=?", (marker,))
             for key, item in existing.items():
                 if key in declared:
                     if "_managed" not in item:
@@ -261,7 +313,7 @@ class Registry:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=1) as executor:
                 for item, query in probes:
-                    _, error = executor.submit(self._remote, item, "search", query).result()
+                    _, error = executor.submit(self._probe, item, query).result()
                     with self.store.db() as db:
                         db.execute("BEGIN IMMEDIATE")
                         current = _one(db, item["id"])
@@ -297,19 +349,100 @@ class Registry:
         return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
                     allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
 
-    def _remote(self, item, action, value, scope=None):
+    def _discover(self, data):
+        """Credentials are scoped to the address explicitly entered for discovery."""
+        from . import connector_discovery as discovery
+        from .backend.mcp import list_tools
+
+        kind = data.get("kind")
+        local = kind == "openapi" and "document" in data
+        address = _text(data.get("endpoint",""),2048,required=not local)
+        if kind not in ("openapi","mcp"):
+            raise Problem("OpenAPI 또는 MCP를 선택하세요.")
+        headers = {}
+        secret = ""
+        if not local:
+            try:
+                self.network.endpoint(address)
+            except ValueError:
+                raise Problem("서버에서 허용한 HTTPS 주소를 입력하세요.") from None
+            auth = {"header": _text(data.get("header",""),80,required=False)}
+            _authentication(auth,data)
+            if auth["auth"] != "none":
+                secret = data.get("secret","")
+                if not isinstance(secret,str) or not re.fullmatch(r"[!-~]{1,4096}",secret):
+                    raise Problem("명세 또는 도구를 불러올 인증값을 입력하세요.")
+                headers = ({"Authorization":"Bearer "+secret} if auth["auth"]=="bearer"
+                           else {auth["header"]:secret})
+        if not _LIMIT.acquire(blocking=False):
+            raise Problem(MESSAGES["busy"],503)
+        try:
+            if kind == "mcp":
+                tools = asyncio.run(list_tools(address,transport=self.transport(address),auth_headers=headers))
+                entries = discovery.mcp(tools,address)
+            else:
+                document = data.get("document") if local else request_bytes(
+                    address,headers,self.transport(address),limit=discovery.MAX_DOCUMENT,
+                    accept="application/json, application/yaml, text/yaml, */*").decode("utf-8-sig")
+                entries = discovery.openapi(document,address,self.network)
+            payload = dump(entries)
+            if (secret and dump(secret)[1:-1] in payload) or len(payload.encode()) > 4_000_000:
+                raise ValueError
+            return entries
+        except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError, OverflowError,
+                httpx.HTTPError, httpx.InvalidURL):
+            raise Problem("불러오지 못했습니다. 인증, 허용 주소와 OpenAPI 3 명세 또는 MCP 도구 목록을 확인하세요.") from None
+        finally:
+            _LIMIT.release()
+
+    def _probe(self, item, probe, preview=None, *, operator=None):
+        if "operations" not in item:
+            return self._remote(item,"search",probe)
+        records, error = self._remote(item,"search",probe["search"],preview=preview)
+        if error or not records:
+            return records, error or "시험할 자료가 없습니다. 조회 조건 또는 목록 경로를 확인하세요."
+        if "read" in item["operations"]:
+            supplied = dict(probe["read"])
+            for arg in operations.public_inputs(item["operations"]["read"]):
+                if arg["name"] in probe["search"]:
+                    supplied.setdefault(arg["name"],probe["search"][arg["name"]])
+            try:
+                args = _arguments(item,"read",supplied,records[0]["locator"])
+            except Problem as exc:
+                return records, str(exc)
+            # The original is a separate outbound request. A pause, edit or
+            # permission change during search must stop it before dispatch.
+            with self.store.db() as db:
+                if operator is not None:
+                    self._admin(db, *operator)
+                    _current(db, item)
+                elif _one(db, item["id"]) != item:
+                    return [], STALE
+            details, error = self._remote(item,"read",args,preview=preview)
+            if not error and preview is not None:
+                preview["read_record"] = _reference(details[0])
+        return records, error
+
+    def _remote(self, item, action, value, scope=None, *, preview=None):
         if not _LIMIT.acquire(blocking=False):
             return [], MESSAGES["busy"]
         try:
             self._require_route(item)
             headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
                        else self.vault.headers(item))
+            if "operations" in item:
+                endpoint = item["operations"][action]["endpoint"]
+                return operations.execute(item,action,value,headers,self.transport(endpoint),preview), ""
             transport = self.transport(item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
         except Exception as exc:
             # Return only a bounded, recognized category. A remote exception
             # can contain a URL, credentials, a query or the entire response.
             code = str(exc) if isinstance(exc, ValueError) else ""
+            if isinstance(exc, httpx.HTTPStatusError):
+                code = "remote_http_" + str(exc.response.status_code)
+            elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+                code = "remote_timeout"
             if re.fullmatch("remote_http_[0-9]{3}", code):
                 return [], "자료원 응답 오류 (HTTP " + code[-3:] + ")"
             return [], MESSAGES.get(code, "자료원에 연결할 수 없습니다. 주소와 인증 설정을 확인하세요.")
@@ -318,12 +451,20 @@ class Registry:
 
     def admin(self, name, uid, data):
         action = data.get("action")
+        if action == "discover":
+            with self.store.db() as db:
+                self._admin(db, name, uid)
+            entries = self._discover(data)
+            with self.store.db() as db:
+                self._admin(db, name, uid)
+            return dict(operations=entries)
         if action == "test":
             with self.store.db() as db:
                 self._admin(db, name, uid)
                 item = _current(db, data)
                 self._require_route(item)
-            records, error = self._remote(item, "search", _query(data, item))
+            preview = {}
+            records, error = self._probe(item, _probe_input(item,data), preview, operator=(name,uid))
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 self._admin(db, name, uid)
@@ -331,7 +472,7 @@ class Registry:
                 item.update(tested=not error, error=error, checked_at=now())
                 _save(db, item)
                 return self.dashboard(db, dict(id=item["id"], message=error or f"연결 성공 · 검색 결과 {len(records)}건",
-                                               records=[_reference(r) for r in records[:3]]))
+                                               records=[_reference(r) for r in records[:3]], **preview))
         retire_key = ""
         with self.store.db() as db:
             if action != "list":
@@ -355,7 +496,8 @@ class Registry:
                     if data.get("secret"):
                         item["_secret"] = self.vault.create(data["secret"])
                     elif (retire_key and self.configuration.permitted(previous)
-                          and all(item[k] == previous[k] for k in ("endpoint","kind","auth","header"))):
+                          and all(item[k] == previous[k] for k in ("endpoint","kind","auth","header"))
+                          and _read_endpoint(item) == _read_endpoint(previous)):
                         item["_secret"] = retire_key
                         retire_key = ""
                     else:
@@ -460,16 +602,17 @@ class Registry:
                 return dict(items=[dict(id=c["id"], revision=c["revision"], name=c["name"],
                                         description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
                                         kind=c["kind"], can_read=self._can_read(c),
-                                        fixed=c["kind"]=="get" and not c["search_param"])
+                                        fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
                                    for c in sorted(_all(db), key=lambda c:c.get("name", "")) if self.allowed(c, uid, model)])
             item = self._source(db, data, uid, model)
             if action == "search":
-                value = _query(data, item)
+                value = (_arguments(item,action,data.get("values",{})) if "operations" in item else _query(data, item))
             elif action == "read":
                 key, revision, hit = self._result(db, data.get("token"), scope, model)
                 if (key,revision) != (item["id"],item["revision"]) or not self._can_read(item) or not hit.get("locator"):
                     raise Problem(EXPIRED, 409)
-                value = hit["locator"]
+                value = (_arguments(item,action,data.get("values",{}),hit["locator"])
+                         if "operations" in item else hit["locator"])
             else:
                 raise Problem("요청을 확인하세요.")
         # Never hold a database transaction open over a network call.
@@ -488,8 +631,20 @@ class Registry:
                 return self._remember(db, current, records, scope, model, action)
         raise Problem(error, 502)
 
+    def _conditions(self,item):
+        if "operations" not in item:
+            return {}
+        ops = item["operations"]
+        info: dict = dict(inputs=operations.public_inputs(ops["search"]))
+        if "read" in ops:
+            info.update(read_inputs=operations.public_inputs(ops["read"]),
+                        read_host=self.network.endpoint(ops["read"]["endpoint"]).host)
+        return info
+
     @staticmethod
     def _can_read(item):
+        if "operations" in item:
+            return "read" in item["operations"]
         return (item["kind"] in ("worldbank", "learn", "json")
                 or bool(item["read_tool"] if item["kind"] == "mcp" else item["read_param"]))
 
