@@ -356,7 +356,7 @@ class Run(engine.Run):
                     limited.append(reader)
                 if getattr(self.params,"writing_mode",None)=="auto":
                     model = features(self.store,self.provider)
-                    self.writing = Lookup(scoped=bool(model and model.scoped_writing))
+                    self.writing = Lookup.for_model(model)
                     option = self.writing.offer(None,None,None)
                     if option:
                         limited.append(option)
@@ -373,7 +373,7 @@ class Run(engine.Run):
                     (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
                 # Only public, reviewed packages. No access to the user's files or
                 # previous provider's guides when switching models on a thread.
-                self.writing = Lookup(scoped=bool(model and model.scoped_writing))
+                self.writing = Lookup.for_model(model)
                 target = self.params.target or (doc or {}).get("_writing_turn")
                 option = self.writing.offer(self.store, self.row, target)
                 if option:

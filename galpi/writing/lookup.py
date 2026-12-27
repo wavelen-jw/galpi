@@ -6,9 +6,10 @@ from fastapi import HTTPException
 from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
+from ..models import LUNA
 from . import builtin, catalog, PROFILES
 from . import stages
-from .profiles import EDIT_BASIS, EDIT_SCOPE, POLICY_FOLLOWUP, REVISION, SHORTEN
+from .profiles import EDIT_BASIS, EDIT_SCOPE, POLICY_FOLLOWUP, PURPOSES, REVISION, SHORTEN
 
 
 def previous_method(store, row, target, methods):
@@ -37,7 +38,12 @@ def previous_method(store, row, target, methods):
 
 
 class Lookup:
-    def __init__(self, *, scoped=False):
+    @classmethod
+    def for_model(cls, model):
+        return cls(scoped=bool(model and model.scoped_writing), concise=model == LUNA)
+
+    def __init__(self, *, scoped=False, concise=False):
+        self.concise = concise
         self.scoped = scoped
         self.plans = {}
         self.local_edit = False
@@ -62,17 +68,9 @@ class Lookup:
             return None
         self.reserve = 1024 + max(limits(dump(builtin(m, "auto")[0])) for m in self.methods.values())
         props = {"method": {"type": "string", "enum": list(self.methods)}}
-        description = ("요청한 결과물의 용도와 형식에 맞는 작성법이 있을 때만 본문 작성 전에 조회합니다. "
-                       "맞는 유형이 없거나 일반 질의·검토·부분 수정이면 바로 답합니다. "
-                       "일부를 고쳐 전문을 돌려줄 때도 나머지 원문과 서식을 유지합니다. ")
-        if self.scoped:
-            props["scope"] = {"type": "string", "enum": ["document", "revision", "multiple"],
-                              "description": "document는 새 원고 한 편 또는 전면 보강·재구성, revision은 기존 문안 요약·일부 수정, multiple은 여러 문서."}
         source = target or (row["parent"] if row else None)
         previous, original = previous_method(store, row, source, self.methods) or (None, "")
         if previous == "policy-report":
-            # remaining() replaces this description once the guide carries the same rule.
-            description += EDIT_BASIS
             self.report_source = source
             self.edit_guide = POLICY_FOLLOWUP
             first, _, body = original.strip().partition("\n")
@@ -80,18 +78,43 @@ class Lookup:
             if first.startswith("## "):
                 self.report_title = first
                 self.report_body = body.strip()
+        elif source and not previous and original.lstrip().startswith("## ") and "\n### " in original and "\n○ " in original:
+            self.report_source = source
+            self.edit_guide = SHORTEN
+
+        if self.concise:
+            # Keep revision handling in read() for existing calls and local-edit protection.
+            props["scope"] = {"type": "string", "enum": ["document", "multiple"],
+                              "description": "document는 문서 한 편, multiple은 여러 편."}
+            description = (
+                "새 문서를 작성하거나 전면 재구성할 때 결과물에 맞는 작성법을 조회한다. "
+                "질문·검토·단순 요약·부분 수정이거나 맞는 작성법이 없으면 조회하지 않는다. "
+                "부분 수정은 지정 범위 밖의 문구와 서식을 유지한다."
+            )
+            for key, item in self.methods.items():
+                description += f"\n{key} {item['title']} - {PURPOSES.get(key, item['description'])}"
+        else:
+            description = self._full_description(props, source, previous)
+        if target and previous:
+            description += f" 지정한 원문의 작성 이력은 {previous}입니다. 이번 요청이 우선입니다."
+        return schema("writing_method", description, props)
+
+    def _full_description(self, props, source, previous):
+        description = ("요청한 결과물의 용도와 형식에 맞는 작성법이 있을 때만 본문 작성 전에 조회합니다. "
+                       "맞는 유형이 없거나 일반 질의·검토·부분 수정이면 바로 답합니다. "
+                       "일부를 고쳐 전문을 돌려줄 때도 나머지 원문과 서식을 유지합니다. ")
+        if self.scoped:
+            props["scope"] = {"type": "string", "enum": ["document", "revision", "multiple"],
+                              "description": "document는 새 원고 한 편 또는 전면 보강·재구성, revision은 기존 문안 요약·일부 수정, multiple은 여러 문서."}
+        if previous == "policy-report":
+            description += EDIT_BASIS
         elif source:
-            if not previous and original.lstrip().startswith("## ") and "\n### " in original and "\n○ " in original:
-                self.report_source = source
-                self.edit_guide = SHORTEN
             description += EDIT_SCOPE + (
                 " 기존 문안의 축약·부분 수정은 현재 원문으로 바로 처리하고, 새 작성법이 필요할 때만 조회합니다. "
                 if self.scoped else " 이미 제공된 작성법과 원자료가 충분하면 다시 조회하지 않습니다. "
             )
         description += " ".join(f"{k}({m['title']}): {m['description']}" for k, m in self.methods.items())
-        if target and previous:
-            description += f" 지정한 원문의 작성 이력은 {previous}입니다. 이번 요청이 우선입니다."
-        return schema("writing_method", description, props)
+        return description
 
     def annotate(self, frames):
         # Keep the convention with its admitted answer, never the current user message.

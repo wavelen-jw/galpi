@@ -146,3 +146,47 @@ def test_short_new_speech_gets_its_own_guide_and_revision_stays_local():
     method.observe([dict(type="function_call_output", output=dump(draft))])
     assert method.delivered['speaking-notes'].get('delivery') != 'revision'
     assert lookup().read(dict(method='speaking-notes', scope='revision'))["guidance"] == REVISION
+
+
+@pytest.mark.parametrize("current_only", [False, True])
+def test_luna_selection_has_purposes_only_and_keeps_local_edits(luna, current_only):
+    from galpi.writing.profiles import EDIT_SCOPE, PURPOSES
+    observed = []
+    stream = luna.model.stream
+
+    async def capture(items, tools, final, cap):
+        observed.extend(t for t in tools if t.get("name") == "writing_method")
+        async for part in stream(items, tools, final, cap):
+            yield part
+
+    luna.model.stream = capture
+    original = "## 일정\n\n○ 접수일 3월 1일\n\n※ 연장 미정"
+    correction = original.replace("1일", "2일")
+    luna.model.replies = [original, correction]
+    send(luna, luna.chat, "접수 일정", writing_mode="auto", current_only=current_only)
+    send(luna, luna.chat, "날짜만 2일로 고쳐 줘.\n" + original, writing_mode="auto", current_only=current_only)
+    assert len(luna.model.inputs) == len(observed) == 2
+    assert observed[0] == observed[1]
+    menu = observed[0]
+    fields = menu["parameters"]["properties"]
+    assert fields["scope"]["enum"] == ["document", "multiple"]
+    assert set(fields["method"]["enum"]) == set(PURPOSES) == set(writing.PROFILES)
+    assert "기획보고서 - 문제해결을 위한 문제점 분석, 추진방안 보고" in menu["description"]
+    assert all(menu["description"].count(purpose) == 1 for purpose in PURPOSES.values())
+    assert EDIT_SCOPE not in menu["description"] and writing.REPORT_SHAPE not in str(menu)
+    turn = last(luna)
+    assert turn["answer"] == correction and "initialDraft" not in turn
+    assert not any(r.get("writingSkill") for r in turn["receipts"])
+
+
+def test_compact_menu_preserves_revision_fallback_and_other_model_contracts():
+    from galpi.models import LUNA, SOLAR
+    assert Lookup.for_model(SOLAR).offer(None, {}, None) == Lookup(scoped=True).offer(None, {}, None)
+    assert Lookup.for_model(None).offer(None, {}, None) == Lookup().offer(None, {}, None)
+    for scope in ("document", "revision"):
+        obj = Lookup.for_model(LUNA)
+        obj.offer(None, {}, None)
+        obj.local_edit = True
+        value = obj.read({"method": "policy-report", "scope": scope})
+        assert value["scope"] == "revision" and value["guidance"] == REVISION
+        assert not obj.plans

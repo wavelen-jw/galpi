@@ -66,3 +66,11 @@ PROFILES = {
     "speaking-notes": "spoken",
     "event-plan": "public-report",
 }
+
+# Short selection labels only. They never enter the document or its style digest.
+PURPOSES = {
+    "policy-report": "문제해결을 위한 문제점 분석, 추진방안 보고",
+    "press-release": "언론에 배포할 소식",
+    "speaking-notes": "낭독 원고나 발언 요지",
+    "event-plan": "행사 진행 순서와 역할 분담",
+}

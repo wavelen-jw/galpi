@@ -169,7 +169,7 @@ def test_report_convention_follows_only_the_source_turn(luna):
 
 def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     from galpi.onedit.context import REPORT_STYLE
-    from galpi.writing.profiles import POLICY_FOLLOWUP, REPORT_SHAPE
+    from galpi.writing.profiles import EDIT_BASIS, POLICY_FOLLOWUP, REPORT_SHAPE
 
     requests = []
     stream = luna.model.stream
@@ -190,7 +190,15 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     send(luna, luna.chat, "기획보고서 작성", onedit=selected())
     send(luna, luna.chat, "보고서 전체를 보강해 줘", writing_mode="auto")
     assert POLICY_FOLLOWUP in str(luna.model.inputs[2][0])
-    assert_edit_basis(requests[2])
+    # Only an actual revision guide carries editing principles on this route.
+    def selection(packet):
+        _, tools = json.loads(packet)
+        menu, = [tool for tool in tools if tool.get("name") == "writing_method"]
+        assert EDIT_BASIS not in menu["description"]
+        assert menu["parameters"]["properties"]["scope"]["enum"] == ["document", "multiple"]
+        return menu
+
+    original_menu = selection(requests[2])
     assert POLICY_CONTENT in requests[3] and POLICY_CONTENT not in requests[4]
     assert "최신 정정" in requests[3] and "최신 정정" in requests[4]
     assert REPORT_SHAPE not in json.loads(luna.model.inputs[-2][-1]["output"])["guidance"]
@@ -201,7 +209,7 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
         turn = last(luna)
         assert turn["answer"] == full.replace("10일", f"{day}일")
         assert POLICY_FOLLOWUP in str(luna.model.inputs[-1][-3])
-        assert_edit_basis(requests[-1])
+        assert selection(requests[-1]) == original_menu
         assert all("writingSkill" not in r for r in turn["receipts"])
         assert turn["receipts"][-1]["presentation"] == REPORT_STYLE
     send(luna, luna.chat, "다른 질문", writing_mode="auto")
