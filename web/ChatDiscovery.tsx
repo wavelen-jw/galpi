@@ -3,8 +3,9 @@ import {Icon} from "./ui";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
 
-export function QuickStart({account,upload,open,join,collections,disabled}:{
+export function QuickStart({account,upload,open,join,collections,disabled,draft,hasForm}:{
   account?:string;upload:()=>void;open?:()=>void;join?:()=>void;collections?:()=>void;disabled:boolean
+  draft:boolean;hasForm:boolean
 }) {
   const key="galpi:quick-start:" + account;
   const [hidden,hide]=useState(()=>{
@@ -13,6 +14,14 @@ export function QuickStart({account,upload,open,join,collections,disabled}:{
   function toggle(){
     hide(!hidden);
     if(account)try{if(hidden)localStorage.removeItem(key);else localStorage.setItem(key,"hidden");}catch{/* session only */}
+  }
+  if(draft){
+    if(hidden||!collections)return null;
+    const hint=hasForm?"첨부한 서식으로 시작":"보낸 메일이나 HWPX로 시작";
+    return <button className="quick-collection" disabled={disabled} onClick={collections}
+      aria-label="기관 자료 취합" aria-description={hint}>
+      <Icon name="report" size={16}/>기관 자료 취합<small>{hint}</small><Icon name="right" size={14}/>
+    </button>;
   }
   return <nav className="quick-start" aria-label="빠른 시작">
     {!hidden&&<div className="quick-actions">

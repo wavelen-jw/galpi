@@ -4,6 +4,9 @@
 .collection-setup fieldset:first-of-type {margin-top:0}
 .collection-setup .collection-request {gap:3px 8px;margin-bottom:12px;padding:8px 12px 11px}
 .collection-setup .collection-source :is(select,small) {width:100%;margin:0}
+.collection-setup .collection-source b {overflow-wrap:anywhere}
+.collection-draft {margin-top:12px;color:var(--sub);font-size:13px}
+.collection-draft p {padding:10px;margin:8px 0 0;max-height:20dvh;overflow:auto;background:var(--well);border-radius:10px;color:var(--body);white-space:pre-wrap;overflow-wrap:anywhere}
 .collection-setup .collection-fields {grid-template-columns:minmax(0,1fr) minmax(195px,36%);margin:14px 0}
 .collection-due {position:relative}
 .collection-due .collection-more {position:absolute;top:-4px;right:0;color:var(--strong);font-size:13px;padding:4px}

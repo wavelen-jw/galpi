@@ -777,6 +777,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }),[docs,chatScope,workspace]);
   const weekly=React.useMemo(()=>({summaryIds:undefined as string[]|undefined,current:undefined as import("./WritingSkills").WeeklySession|undefined}),
     [chat?.id,storage,workspace,chatScope,token,demo?.workspace]);
+  const selectedFiles=selected.flatMap(id=>filesById.get(id) ?? []);
+  const attachedForms=selectedFiles.filter(f=>!f.archived&&/\.hwpx$/i.test(f.name));
   const work=useDocuments({
     restoreScope:setWorkspace,
     leftTeam:link=>{openSettings("library",true);setSharedVersion(link);},
@@ -787,7 +789,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     signingOut:signingOut||otherTabLeaving,
     writingFiles:{
       weekly,
-      files:selected.flatMap(id=>filesById.get(id) ?? []),
+      files:selectedFiles,
       ...writingSources,
       home:hosted && storage && !common ? info(storage)?.name+" 업무공간" : "업무공간",
       workspace:chatScope ?? workspace,
@@ -2047,8 +2049,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 onClick={() => send()}><Icon name="send" size={21}/></button>}
             </div>
           </div>
-          {empty && directChat && !demo.enabled && !adding && !input && !selected.length && !web && !work.visible && !work.attached &&
+          {(empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !adding && !web && !work.visible && !work.attached &&
             <QuickStart collections={openCollections} key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
+              draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
               upload={()=>filePicker.current?.click()} open={work.enabled?()=>work.choose("open"):undefined}
               join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
           {empty && demo.enabled && !demo.archive && <div className="example-cards">
@@ -2100,6 +2103,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </div>
     </Modal>}
     {collections && directory && <Collections key={demo.workspace} client={directory} close={()=>showCollections(false)}
+      composer={{text:input,files:attachedForms}}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}

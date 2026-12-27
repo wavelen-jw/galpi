@@ -132,6 +132,9 @@ def adapt(sql):
     sql = sql.replace(
         "json_extract(value,'$.operation')", "(value::jsonb->>'operation')"
     )
+    sql = sql.replace(
+        "json_extract(p.lines,'$[0].headline')", "(p.lines::json->0->>'headline')"
+    )
     sql = re.sub(
         r"json_insert\(receipts,'\$\[#\]',\s*json_object\('operation','edit_discarded'\)\)",
         """(receipts::jsonb || '[{"operation":"edit_discarded"}]'::jsonb)::text""",

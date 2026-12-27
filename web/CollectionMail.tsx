@@ -171,9 +171,12 @@ export function MailBox({client,mailbox,board,busy,act,preview,initialCheck}:Mai
       <MailStart mailbox={mailbox} busy={busy} label="요청 메일 연결" pick={pick}/>
     </div>:<>
       <div className="collection-tools">
-        <div><strong><Icon name="mail" size={16}/>{mail.title||"제목 없음"}</strong>
-          <small>{mail.provider==="works"&&"네이버웍스 · "}{initialCheck?"지금까지 온 회신을 확인하고 있습니다.":mail.last?"마지막 확인 "+stamp(mail.last):"메일 확인을 누르면 이미 도착한 회신부터 확인합니다."}
-            {mail.ignored>0&&" · 제외 "+mail.ignored+"건"}</small>
+        <div className="collection-sync">
+          <Icon name="mail" size={16}/>
+          <span>{mail.provider==="works"?"네이버웍스":"메일"} · {working?"회신 확인 중…":mail.last?"마지막 확인 "+stamp(mail.last):"‘메일 확인’을 눌러 기존 회신을 불러오세요."}
+            {mail.ignored>0&&" · 제외 "+mail.ignored+"건"}
+            {mail.title&&mail.title!==board.title&&<small>{mail.title}</small>}
+          </span>
         </div>
         <div className="collection-mail-actions">
           {board.candidates.length>0&&<button className="secondary" aria-label="후보 확인" onClick={()=>show(true)}>

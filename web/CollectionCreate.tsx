@@ -39,23 +39,34 @@ function nextFriday(){
   return today.toISOString().slice(0,10);
 }
 
-export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider}:Props & {
+export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer}:Props & {
   mailbox:Mailbox;initialProvider?:Provider;
   home:()=>void;done:(result:Board,openAi:boolean)=>void;busy:boolean;lock:(pending:boolean)=>void;
 }){
   const picker=useRef<HTMLInputElement>(null);
   const [selecting,select]=useState(false);
-  const [source,pick]=useState<File|Doc>();
-  const [mailPicker,browse]=useState<Provider|undefined>(initialProvider);
+  const files=composer?.files??[];
+  const defaultForm=files.length===1?"chat:"+files[0].id:"";
+  const [manual,pick]=useState<File|Doc>();
+  const [choice,chooseSource]=useState(defaultForm);
+  const [provider,browse]=useState<Provider|null>();
+  const mailPicker=provider===undefined?initialProvider:provider;
   const [mail,setMail]=useState<Sent>();
-  const [attachment,attach]=useState("");
   const [editedTitle,rename]=useState<string>();
   const [editedDeadline,due]=useState<string>();
   const [openAi,configure]=useState(false);
   const [text,write]=useState("");
   const [error,fail]=useState("");
   const requestId=useRef("");
-  const selected=mail?.files.find(f=>f.id===attachment);
+  // Resolve the exact selected edition against the active account. A missing
+  // attachment must not silently fall back to another file or a newer edition.
+  const selected=mail?.files.find(f=>"mail:"+f.id===choice&&!f.expired);
+  const source=choice==="manual"?manual:files.find(f=>"chat:"+f.id===choice);
+  const options:{value:string;label:string;expired?:boolean}[]=[
+    ...(manual?[{value:"manual",label:manual.name+(manual instanceof File?"":" · v"+manual.version)+" · 직접 선택"}]:[]),
+    ...(mail?.files??[]).map(f=>({value:"mail:"+f.id,label:attachmentName(f)+" · 메일 첨부",expired:f.expired})),
+    ...files.map(f=>({value:"chat:"+f.id,label:f.name+" · v"+f.version+" · 대화 첨부"})),
+  ];
   // Suggestions track the selected letter and file. A manual edit wins when
   // switching between a file and an email, including changing the attachment.
   const title=editedTitle??(mail?.title||(selected??source)?.name.replace(/\.hwpx$/i,"")||"");
@@ -73,21 +84,26 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const missing=[!source&&!selected&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
   const ready=!stale&&!missing.length;
   function loadMail(item?:Sent){
-    requestId.current="";browse(undefined);fail("");setMail(item);
+    requestId.current="";browse(null);fail("");setMail(item);
     if(!editedTitle?.trim())rename(undefined);
     if(!editedDeadline)due(undefined);
-    const available=item?.files.filter(f=>!f.expired);
-    attach(!source&&available?.length===1?available[0].id:"");
+    const available=item?.files.filter(f=>!f.expired)??[];
+    if(choice!=="manual"&&(available.length||!source)){
+      chooseSource(available.length===1?"mail:"+available[0].id:available.length?"":defaultForm);
+    }
   }
   function choose(file:File|Doc){
     select(false);fail("");requestId.current="";
-    attach("");
     if(!/\.hwpx$/i.test(file.name)||(file instanceof File&&!file.size)){
-      pick(undefined);
+      pick(undefined);chooseSource("");
       fail("내용이 있는 HWPX 파일을 선택하세요.");return;
     }
     if(!editedTitle?.trim())rename(undefined);
+    if(!(file instanceof File)&&files.some(f=>f.id===file.id)){
+      chooseSource("chat:"+file.id);return;
+    }
     pick(file);
+    chooseSource("manual");
   }
   async function submit(){
     if(!ready||busy)return;
@@ -99,7 +115,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     form.set("deadline",deadline);
     form.set("names",JSON.stringify(names));
     if(mail)form.set("mail",JSON.stringify({id:mail.id,recipients}));
-    if(attachment)form.set("attachment",attachment);
+    if(selected)form.set("attachment",selected.id);
     else if(source instanceof File)form.set("file",source);
     else if(source)form.set("source",source.id);
     try{done(await request(client,"/collections","POST",form),openAi);}
@@ -133,14 +149,14 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
           }}/>
           <div className="collection-source">
-            {mail&&mail.files.length>0&&(mail.files.length>1||!selected||source)?
-              <select aria-label="메일 첨부 서식" value={attachment} onChange={e=>{fail("");attach(e.target.value);}}>
-                <option value="">{source?source.name+" · 직접 선택":"메일 첨부 서식 선택"}</option>
-                {mail.files.map(f=><option key={f.id} disabled={f.expired} value={f.id}>{attachmentName(f)} · 메일 첨부</option>)}
+            {options.length>1||(!!options.length&&!source&&!selected)?
+              <select aria-label={mail?.files.length?"메일 첨부 서식":"대화에 첨부한 서식"} value={source||selected?choice:""}
+                onChange={e=>{fail("");chooseSource(e.target.value);}}>
+                <option value="">원본으로 쓸 HWPX 선택</option>
+                {options.map(o=><option key={o.value} disabled={o.expired} value={o.value}>{o.label}</option>)}
               </select>:
-              selected?<b><Icon name="file"/>{attachmentName(selected)} · 메일 첨부</b>:
-                source?<b><Icon name="file"/>{source.name}{!(source instanceof File)&&" · v"+source.version}</b>:null}
-            {mail&&!mail.files.length&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
+              options.length===1?<b><Icon name="file"/>{options[0].label}</b>:null}
+            {mail&&!mail.files.length&&!source&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
             {mail?.files.some(f=>f.expired)&&<small>만료된 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
             <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
             <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
@@ -169,8 +185,13 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             <label><input type="radio" name="report" aria-label="AI 한 쪽 작성" checked={openAi} onChange={()=>configure(true)}/>
               <b>AI 한 쪽 작성</b><small>본문과 표를 분석해 주요 결과를 씁니다.</small></label>
           </div>
-          {openAi&&<small role="status">취합 시작 후 모델과 전송 범위를 확인하고 동의해야 AI 작성을 시작합니다. 보고 지침은 선택 사항입니다.</small>}
+          {openAi&&<small role="status">취합 시작 후 ‘AI로 보낼 자료 확인’에서 모델과 전송 범위에 동의하면 작성을 시작합니다. 보고 지침은 선택 사항입니다.</small>}
         </fieldset>
+        {composer?.text.trim()&&<details className="collection-draft">
+          <summary>입력한 요청 확인</summary>
+          <p>{composer.text}</p>
+          <small>대화 입력창에 그대로 남습니다. 보고 지침으로 자동 전송되지 않습니다.</small>
+        </details>}
       </div>
       <div className="collection-start">
         <div>
@@ -180,7 +201,8 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
         <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":"취합 시작"}</button>
       </div>
     </form>
-    {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox} choose={loadMail} close={()=>browse(undefined)}/>}
+    {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox}
+      choose={loadMail} close={()=>provider===undefined?home():browse(null)}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
   </>;
 }

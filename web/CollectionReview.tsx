@@ -99,16 +99,20 @@ export function Aggregate({board,act,busy,view,save}:Actions&{
     try{await save(item);}catch(e){fail(failure(e));}
     finally{wait(false);}
   }
+  const names=<ol>{item.names.map((name,i)=><li key={i}>{name}</li>)}</ol>;
   return <section className="collection-aggregate" aria-label="전체취합본" data-status={item.status}>
-    <div className="collection-tools">
+    {ready&&file?<details className="collection-book">
+      <summary>전체취합본 <span>{scope}</span></summary>
+      <FileActions file={file} title={title} busy={downloading} view={view} save={download}/>
+      <details><summary>반영 기관과 순서</summary>{names}</details>
+    </details>:<div className="collection-tools">
       <div>
-        <strong><Icon name="file" size={17}/>전체취합본{!ready&&(item.status==="pending"?" 갱신 중":" 병합 불가")}</strong>
-        {ready?<small>{scope}</small>:<small>{board.applied}/{board.total}곳 · {stamp(item.requested)} 기준</small>}
+        <strong><Icon name="file" size={17}/>전체취합본{item.status==="pending"?" 갱신 중":" 병합 불가"}</strong>
+        <small>{board.applied}/{board.total}곳 · {stamp(item.requested)} 기준</small>
       </div>
-      {ready&&file&&<FileActions file={file} title={title} busy={downloading} view={view} save={download}/>}
       {item.status==="failed"&&<button className="secondary" disabled={busy} onClick={()=>void retry()}>
         <Icon name="refresh" size={15}/>다시 만들기</button>}
-    </div>
+    </div>}
     {item.status==="failed"&&<div role="alert">
       {item.failed&&<b>{item.failed} · </b>}{item.error} 제출 이력과 반영 현황은 유지됩니다.
     </div>}
@@ -116,9 +120,7 @@ export function Aggregate({board,act,busy,view,save}:Actions&{
       <div><b>이전 취합본</b><small>{scope}</small></div>
       <FileActions file={file} title={title} busy={downloading} view={view} save={download}/>
     </div>}
-    {file&&<details><summary>{ready?"반영 기관과 순서":"이전 취합본의 반영 기관과 순서"}</summary>
-      <ol>{item.names.map((name,i)=><li key={i}>{name}</li>)}</ol>
-    </details>}
+    {!ready&&file&&<details><summary>이전 취합본의 반영 기관과 순서</summary>{names}</details>}
     {error&&<div role="alert">{error}</div>}
   </section>;
 }
