@@ -191,6 +191,11 @@ def test_only_bind_the_verified_calendar_and_status():
     assert title.startswith("2026년 4분기")
     with_token = text.replace("2026년 4분기", "{기간}", 1)
     assert manuscript(with_token, slots) == (title, rows)
+    suffix = with_token.replace("{기간} 교육 운영 현황", "교육 운영 현황 {기간}")
+    assert manuscript(suffix, slots) == ("교육 운영 현황 2026년 4분기", rows)
+    for extra in ("{기간}", "2026년 4분기", "2026년 3분기", "9명"):
+        with pytest.raises(InvalidManuscript):
+            manuscript(suffix.replace("현황 {기간}", "현황 {기간} " + extra), slots)
     with pytest.raises(InvalidManuscript):
         manuscript(with_token, SLOTS)
     lead = text.replace("이수 인원은", "2026년 4분기 이수 인원은")

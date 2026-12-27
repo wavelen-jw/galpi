@@ -237,9 +237,12 @@ def manuscript(text, slots, previous=None):
     """Resolve identifiers only in the finished manuscript, never in provider history."""
     lines = _lines(text)
     title = re.sub(r"^#{1,3}\s*", "", next(lines, ""))
-    if title.startswith("{기간}") and slots.get("기간"):
-        title = slots["기간"] + " " + title.removeprefix("{기간}").lstrip()
-    title_words = title.removeprefix(slots.get("기간", "")).strip()
+    # The formatter can put the survey period after the subject. Exempt
+    # exactly one verified period, never a second date or a free number.
+    period = slots.get("기간", "")
+    if period:
+        title = title.replace("{기간}", period, 1)
+    title_words = title.replace(period, "", 1).strip() if period else title
     if not title_words or re.search(r"[#{}@<>\d]|://", title_words):
         raise InvalidManuscript("title")
     totals = _totals(slots)
