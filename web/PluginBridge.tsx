@@ -181,7 +181,8 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,expir
   }
   const chosen=useRef(false);
   return <>
-    {resume&&<PluginWork account={account} resume={resume} run={run} frame={frame} ready={ready}
+    {resume&&<PluginWork account={account} resume={resume} group={item.workKey}
+      standalone={item.kind!=="url"&&!item.permissions.length} run={run} frame={frame} ready={ready}
       blocked={context.blocked||!!call} expired={expired}/>}
     <PluginFrame frame={frame} src={src} title={item.name} run={run} account={account} service={service} onReady={()=>setReady(true)}
       blocked={context.blocked||!!call}/>

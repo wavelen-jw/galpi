@@ -1,106 +1,105 @@
 import {useLayoutEffect,useRef,useState,type RefObject} from "react";
 import {pluginRequest} from "./PluginService";
 import {Modal,useAction} from "./ui";
+import {invalidWork,readDraft,removeDrafts,storageError,tooLarge,validFields,validState,workPrefix,writeDraft,type Draft} from "./pluginDraft";
 
-type Fields=Record<string,string|boolean>;
-type Draft={fields:Fields;updated:number};
-type Props={account:string;resume:string;run:string;frame:RefObject<HTMLIFrameElement|null>;
-  ready:boolean;blocked:boolean;expired:()=>void};
+type Props={account:string;resume:string;group?:string;run:string;frame:RefObject<HTMLIFrameElement|null>;
+  standalone:boolean;ready:boolean;blocked:boolean;expired:()=>void};
 
-// The server binds the opaque resume key to the installation, version and service identity.
-// Never serialize a launch ticket, HTML, credentials, chat context or a pending action.
-const prefix="galpi:plugin-work:v1:";
-const limit=65536, slots=16;
-const storageError="이 탭에 임시저장할 수 없습니다. 브라우저 저장 공간을 확인하세요.";
-const tooLarge="입력값이 64 KiB 또는 128개를 넘어 최근 변경을 임시저장하지 못했습니다.";
-const fieldKey=/^(?:text|search|number|date|time|datetime-local|week|month|range|color|checkbox|radio|textarea|select-one|select-multiple):(?:id:[a-zA-Z0-9_!~*'().%-]+|name:[a-zA-Z0-9_!~*'().%-]+:\d+|position:\d+)$/;
-
-function valid(fields:unknown):fields is Fields{
-  if(!fields||typeof fields!=="object"||Array.isArray(fields))return false;
-  const entries=Object.entries(fields);
-  return !!entries.length && entries.length<=128 && entries.every(([key,value])=>
-    key.length<=256&&fieldKey.test(key)&&(typeof value==="boolean"||(typeof value==="string"&&value.length<=60000)));
-}
-function read(key:string):Draft|null|undefined{
-  try{
-    const raw=sessionStorage.getItem(key);
-    if(raw===null)return null;
-    if(raw.length>limit)return;
-    const {fields,updated}=JSON.parse(raw);
-    if(valid(fields)&&Number.isFinite(updated))return {fields,updated};
-  }catch{/* The app remains usable with browser storage disabled. */}
-}
-function write(key:string,draft:Draft):string{
-  const raw=JSON.stringify(draft);
-  if(!valid(draft.fields)||new TextEncoder().encode(raw).length>limit)return tooLarge;
-  try{
-    if(sessionStorage.getItem(key)===null){
-      const keys=Object.keys(sessionStorage).filter(k=>k.startsWith(prefix));
-      if(keys.length>=slots){
-        const oldest=keys.map(k=>({k,t:read(k)?.updated??0})).sort((a,b)=>a.t-b.t);
-        sessionStorage.setItem(key,raw);
-        for(const {k} of oldest.slice(0,keys.length-slots+1))sessionStorage.removeItem(k);
-        return "";
-      }
-    }
-    sessionStorage.setItem(key,raw);
-    return "";
-  }catch{return storageError;}
-}
-// Ignore queued iframe messages between logout and the tab reload.
+// Ignore queued messages between logout and the tab reload.
 let sessionEpoch=0;
 export function clearPluginWork(){
   sessionEpoch++;
-  try{
-    for(const key of Object.keys(sessionStorage))if(key.startsWith(prefix))sessionStorage.removeItem(key);
-  }catch{/* Storage disabled. */}
+  removeDrafts();
 }
 
-export function PluginWork({account,resume,run,frame,ready,blocked,expired}:Props){
-  const key=prefix+encodeURIComponent(account)+":"+resume;
+export function PluginWork({account,resume,group,run,frame,ready,blocked,expired,standalone}:Props){
+  const key=workPrefix(account)+resume;
   const [epoch]=useState(sessionEpoch);
-  const [initial]=useState(()=>read(key));
+  const [initial]=useState(()=>readDraft(key));
   const latest=useRef(initial);
   const [pending,offer]=useState(!!initial);
-  const [saved,mark]=useState(!!initial);
+  const [saved,mark]=useState(initial);
+  const [support,supported]=useState(false);
   const [notice,say]=useState("");
   const [error,fail]=useState(initial===undefined?storageError:"");
-  const [restoring,wait]=useState(false);
+  const [busy,wait]=useState(false);
   const [confirm,ask]=useState(false);
+  const [result,view]=useState<{text:string;review:boolean}>();
   const request=useRef<AbortController|null>(null);
+  const sent=useRef<{id:string;action:"restore"|"selection"}|undefined>(undefined);
   const timer=useRef(0);
+  const failedState=useRef(false);
   const available=useAction(()=>epoch===sessionEpoch&&ready&&!blocked&&!document.querySelector("dialog:modal"));
   function stop(){
     window.clearTimeout(timer.current);
-    timer.current=0;
+    sent.current=undefined;
     request.current?.abort();
     request.current=null;
     wait(false);
   }
+  function save(draft:Draft){
+    const issue=writeDraft(key,{...draft,group});
+    if(issue){fail(issue);return false;}
+    latest.current=draft;
+    mark(draft);say("");fail("");
+    return true;
+  }
   const receive=useAction((event:MessageEvent)=>{
     if(epoch!==sessionEpoch||!frame.current||event.source!==frame.current.contentWindow||event.origin!=="null"||event.ports.length)return;
     const data=event.data;
-    if(data?.type==="galpi.restored.v1"){
-      const total=Object.keys(latest.current?.fields??{}).length;
-      if(!timer.current||!Number.isInteger(data.count)||data.count<0||data.count>total)return;
+    if(data?.type==="galpi.work.ready"){supported(true);return;}
+    if(data?.type==="galpi.work.text"&&standalone&&sent.current?.action==="selection"&&sent.current.id===data.request){
       stop();
-      if(!data.count)return fail("일치하는 입력란이 없습니다. 해당 화면을 열고 다시 시도하세요.");
+      if(typeof data.text!=="string"||!data.text.trim())return fail("앱에서 보관할 결과 부분을 드래그해 선택하세요.");
+      if(data.text.length>65536)return fail(tooLarge);
+      view({text:data.text,review:true});return;
+    }
+    if(data?.type==="galpi.restored.v1"){
+      const draft=latest.current;
+      if(!draft||sent.current?.action!=="restore"||sent.current.id!==data.request)return;
+      const total=Object.keys(draft.fields).length;
+      stop();
+      if(!Number.isInteger(data.count)||data.count<0||data.count>total||
+         (draft.state&&data.restored!==true))return fail("앱이 저장한 작업을 복원하지 못했습니다. 이전 저장본은 유지됩니다.");
+      if(!draft.state&&!data.count&&!draft.excerpt)return fail("일치하는 입력란이 없습니다. 해당 화면을 열고 다시 시도하세요.");
       offer(false);
-      say(data.count===total?"입력값 "+total+"개를 복원했습니다.":"입력값 "+total+"개 중 "+data.count+"개를 복원했습니다.");
+      if(draft.excerpt)view({text:draft.excerpt,review:false});
+      if(draft.state)say(data.count===total?"작업 결과를 복원했습니다.":"작업 결과를 복원했습니다. 일부 입력란은 일치하지 않습니다.");
+      else if(total)say(data.count===total?"입력값 "+total+"개를 복원했습니다.":"입력값 "+total+"개 중 "+data.count+"개를 복원했습니다.");
       return;
     }
-    if(data?.type!=="galpi.work.v1"||latest.current===undefined||confirm)return;
+    if(data?.type==="galpi.work.sync"){
+      const previous=latest.current;
+      if(!previous||previous.state||pending||request.current||!validFields(data.fields))return;
+      if(Object.keys(data.fields).length||previous.excerpt){
+        save({...previous,fields:data.fields,updated:Date.now()});
+      }else{
+        try{sessionStorage.removeItem(key);}catch{fail(storageError);return;}
+        latest.current=null;
+        mark(null);say("");fail("");
+      }
+      return;
+    }
+    const snapshot=data?.type==="galpi.state.v1";
+    if((!snapshot&&data?.type!=="galpi.work.v1")||latest.current===undefined||confirm||result)return;
     if(pending||request.current){
-      if(!request.current)fail("복원하거나 임시저장을 삭제한 뒤부터 새 입력값을 저장합니다.");
+      if(!request.current)fail("복원하거나 임시저장을 삭제한 뒤부터 새 변경을 저장합니다.");
       return;
     }
     if(data.overflow===true)return fail(tooLarge);
-    if(!valid(data.fields))return;
-    const draft={fields:{...latest.current?.fields,...data.fields},updated:Date.now()};
-    const issue=write(key,draft);
-    if(issue)return fail(issue);
-    latest.current=draft;
-    mark(true);say("");fail("");
+    if(snapshot){
+      supported(true);
+      if(!validState(data.state)||!validFields(data.fields)){
+        failedState.current=true;
+        return fail(invalidWork);
+      }
+      failedState.current=!save({state:data.state,fields:data.fields,updated:Date.now()});
+      return;
+    }
+    // Do not mask an unsuccessful result save with a later keystroke.
+    if(failedState.current||!validFields(data.fields)||!Object.keys(data.fields).length)return;
+    save({...latest.current,fields:{...latest.current?.fields,...data.fields},updated:Date.now()});
   });
   useLayoutEffect(()=>{
     window.addEventListener("message",receive);
@@ -110,9 +109,20 @@ export function PluginWork({account,resume,run,frame,ready,blocked,expired}:Prop
       window.clearTimeout(timer.current);
     };
   },[receive]);
-  async function restore(){
+
+  // A structured restore replaces the whole work area. Prevent accidental
+  // edits before the person chooses which work to keep. Native-only forms
+  // stay navigable so users can first open the matching page.
+  useLayoutEffect(()=>{
+    const app=frame.current;
+    if(!app||!pending||!initial?.state)return;
+    app.inert=true;
+    return ()=>{app.inert=false;};
+  },[frame,pending,initial]);
+
+  async function send(action:"restore"|"selection"|"view"){
     const draft=latest.current;
-    if(!pending||!draft||request.current||!available())return;
+    if(request.current||!available()||(action==="restore"&&(!pending||!draft)))return;
     const controller=new AbortController();
     request.current=controller;
     wait(true);fail("");
@@ -122,9 +132,18 @@ export function PluginWork({account,resume,run,frame,ready,blocked,expired}:Prop
       if(allowed!==true){stop();expired();return;}
       const target=frame.current?.contentWindow;
       if(!target||!available()){stop();fail("진행 중인 요청을 마친 뒤 다시 시도하세요.");return;}
-      // Opaque sandbox origins require "*". Only address this launch's iframe.
-      timer.current=window.setTimeout(()=>{stop();fail("앱에서 복원을 확인하지 못했습니다. 입력란을 확인하세요.");},4000);
-      target.postMessage({type:"galpi.restore.v1",fields:draft.fields},"*");
+      if(action==="view"){
+        stop();
+        if(draft?.excerpt)view({text:draft.excerpt,review:false});
+        return;
+      }
+      const id=crypto.getRandomValues(new Uint32Array(4)).join("-");
+      sent.current={action,id};
+      timer.current=window.setTimeout(()=>{stop();fail("앱에서 응답을 받지 못했습니다. 다시 시도하세요.");},4000);
+      // Return only the input and work payload to this exact sandbox. Never
+      // return a text selection, launch ticket, pending action or user identity.
+      target.postMessage(action==="selection"?{type:"galpi.work.selection",request:id}:
+        {type:"galpi.restore.v1",request:id,fields:draft?.fields,...(draft?.state?{state:draft.state}:{})},"*");
     }catch{
       if(!controller.signal.aborted){stop();fail("실행 권한을 확인하지 못했습니다. 연결을 확인하고 다시 시도하세요.");}
     }
@@ -132,19 +151,44 @@ export function PluginWork({account,resume,run,frame,ready,blocked,expired}:Prop
   function discard(){
     ask(false);
     try{sessionStorage.removeItem(key);}catch{fail("임시저장을 삭제하지 못했습니다.");return;}
+    frame.current?.contentWindow?.postMessage({type:"galpi.work.forget"},"*");
     latest.current=null;
-    offer(false);mark(false);fail("");say("임시저장을 삭제했습니다.");
+    failedState.current=false;
+    offer(false);mark(null);fail("");say("임시저장을 삭제했습니다.");
   }
+
+  const state=saved?.state;
+  const label=state?"작업 결과":saved?.excerpt?"결과 문안":"입력값";
+  const status=saved?label+(state?"를":saved.excerpt?"을":"만")+" 이 탭에 임시저장했습니다.":
+    support?"작업 결과와 입력값을 이 탭에 임시저장합니다.":"직접 수정한 입력값만 이 탭에 임시저장합니다.";
+  const disabled=!ready||blocked||busy;
   return <div className={"plugin-work"+(pending?" plugin-work-pending":"")}>
     <span role={error?"alert":"status"}>{error||(pending&&initial?
-      "이 탭에 임시저장한 입력값 "+Object.keys(initial.fields).length+"개 · "+new Date(initial.updated).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):
-      (notice?notice+" ":"")+(saved?"이 탭에 임시저장됨":"수정한 입력값은 이 탭에 임시저장됩니다."))}</span>
-    {saved&&<button type="button" disabled={restoring} onClick={()=>ask(true)}>임시저장 삭제</button>}
-    {pending&&<button type="button" className="primary" disabled={!ready||blocked||restoring}
-      onClick={()=>void restore()}>{restoring?"복원 중…":"입력값 복원"}</button>}
+      new Date(initial.updated).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+
+        (initial.state?" · 저장한 작업을 복원하거나 삭제한 뒤 시작하세요.":" · 이 탭에 임시저장한 "+label):
+      notice||status)}</span>
+    {standalone&&!pending&&!support&&<>
+      {saved?.excerpt&&<button type="button" disabled={disabled} onClick={()=>void send("view")}>보관한 문안</button>}
+      <button type="button" disabled={disabled} onMouseDown={event=>event.preventDefault()} onClick={()=>void send("selection")}>선택 문안 보관</button>
+    </>}
+    {saved&&<button type="button" disabled={busy} onClick={()=>ask(true)}>임시저장 삭제</button>}
+    {pending&&<button type="button" className="primary" disabled={disabled}
+      onClick={()=>void send("restore")}>{busy?"확인 중…":state?"작업 복원":saved?.excerpt?"문안과 입력 확인":"입력값 복원"}</button>}
+    {result&&<Modal title={result.review?"선택 문안 보관":"보관한 결과 문안"} close={()=>view(undefined)}>
+      <div className="panel-body pl-stack">
+        <p>{result.review?"민감한 내용이 없는지 확인하세요. 이 탭에 보관한 이전 문안은 교체됩니다.":"선택한 텍스트입니다. 앱의 목록이나 계산 상태는 복원되지 않습니다."}</p>
+        <label className="pl-field">결과 문안<textarea rows={7} readOnly value={result.text}/></label>
+        <div className="plugin-actions">
+          <button className="secondary" data-initial-focus onClick={()=>view(undefined)}>닫기</button>
+          {result.review&&<button className="primary" onClick={()=>{
+            save({fields:{},...latest.current,updated:Date.now(),excerpt:result.text});view(undefined);
+          }}>이 탭에 보관</button>}
+        </div>
+      </div>
+    </Modal>}
     {confirm&&<Modal title="임시저장 삭제" close={()=>ask(false)}>
       <div className="panel-body pl-stack">
-        <p>이 탭에 임시저장된 입력값을 삭제할까요? 화면에 입력한 내용과 개인 저장소의 데이터는 유지됩니다.</p>
+        <p>이 탭에 저장한 작업 결과·입력값·문안을 삭제할까요? 화면의 내용과 개인 저장소 데이터는 유지됩니다.</p>
         <div className="plugin-actions">
           <button className="secondary" data-initial-focus onClick={()=>ask(false)}>취소</button>
           <button className="primary" onClick={discard}>삭제 확인</button>

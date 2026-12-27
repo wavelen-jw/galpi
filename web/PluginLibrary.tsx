@@ -1,5 +1,6 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useMemo, useRef, useState} from "react";
 import {Icon, Modal} from "./ui";
+import {recentWork} from "./pluginDraft";
 import {PluginData} from "./PluginData";
 import {PluginGuide} from "./PluginGuide";
 import {PluginFrame} from "./PluginFrame";
@@ -13,7 +14,7 @@ type Edition = {
 };
 export type Version = Edition & {notes:string;created:number};
 export type PluginItem = Edition & {
-  id:string; owned:boolean; installed:boolean; author:string; users?:string[]; orgs?:string[];
+  id:string; owned:boolean; installed:boolean; workKey?:string; author:string; users?:string[]; orgs?:string[];
   latest:number; versions:Version[];
 };
 type ServiceChoice = {name:string;url:string;login:boolean};
@@ -272,7 +273,9 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
   const [key,select]=useState("");
   const [query,search]=useState("");
   const [mine,setMine]=useState(true);
-  const [filter,setFilter]=useState<Filter>("전체");
+  const [filter,setFilter]=useState<Filter|"이어서 작업">("전체");
+  const recent=useMemo(()=>recentWork(account),[account,catalog,page]);
+  const stamp=(app:PluginItem)=>app.installed&&app.workKey?recent.get(app.workKey)??0:0;
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState("");
   const [notice,say]=useState("");
@@ -315,11 +318,12 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
   const words=normalize(query).split(/\s+/);
   const tabItems=catalog?.items.filter(it=>mine?it.installed:!it.owned)??[];
   const items=tabItems.filter(it=>{
-    if(!filters[filter](it))return false;
+    if(filter==="이어서 작업"?!stamp(it):!filters[filter](it))return false;
     const latest=it.versions.find(v=>v.version===it.latest);
     const text=normalize([it.name,it.description,it.author,kinds[it.kind],latest?.name,latest?.description].join(" "));
     return words.every(word=>text.includes(word));
   });
+  if(filter==="이어서 작업")items.sort((a,b)=>stamp(b)-stamp(a));
   const title={list:"플러그인",register:"플러그인 등록",detail:"플러그인 상세",share:"공유 설정",
     publish:"새 버전 등록",versions:"버전 관리",data:"내 저장 데이터"}[page];
   const nested=page==="share"||page==="versions"||page==="publish";
@@ -348,6 +352,9 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
           </label>
           {catalog&&<div className="pl-line">
             <div className="pl-filters" role="group" aria-label="목록 필터">
+              {mine&&(tabItems.some(stamp)||filter==="이어서 작업")&&<button aria-label="이어서 작업"
+                aria-pressed={filter==="이어서 작업"} onClick={()=>setFilter("이어서 작업")}>
+                이어서 작업 <span>{tabItems.filter(stamp).length}</span></button>}
               {(mine?ownedFilters:sharedFilters).map(label=><button key={label} aria-label={label} aria-pressed={filter===label}
                 onClick={()=>setFilter(label)}>{label} <span>{tabItems.filter(filters[label]).length}</span></button>)}
             </div>
@@ -371,6 +378,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
                 {it.description&&<span className="pl-description">{it.description}</span>}
                 <span className="pl-tags">
                   <span>{it.owned?(sharing(it)?"공유 중":"나만 사용"):(it.installed?"추가됨":"추가 전")}</span>
+                  {!!stamp(it)&&<strong>이 탭에 임시저장</strong>}
                   {updates(it)&&<strong>v{it.latest} 업데이트</strong>}
                 </span>
               </button>)}
@@ -400,6 +408,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
               <Icon name="plus" size={16}/>새 버전 등록</button>}
           </div>}
           <PermissionSummary permissions={item.permissions} installed={item.installed}/>
+          {!!stamp(item)&&<p className="pl-info">이 탭에 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""} 복원하세요.</p>}
           {item.installed&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
           {item.owned&&<div className="pl-line"><span>
             {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 공유 중":"나만 사용"}

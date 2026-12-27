@@ -5,7 +5,7 @@ import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
 import "./plugins.css";
 
-const expiredNotice="실행 시간이 지났거나 접근 권한이 바뀌었습니다. + 메뉴나 @이름으로 다시 여세요. 같은 권한으로 열면 이 탭에 임시저장한 입력값을 복원할 수 있습니다.";
+const expiredNotice="실행 시간이 지났거나 접근 권한이 바뀌었습니다. + 메뉴나 @이름으로 다시 여세요. 같은 권한으로 열면 이 탭에 임시저장한 작업을 복원할 수 있습니다.";
 type Running=PluginTicket & {item:PluginItem;binding:string};
 function release(account:string,run:string) {
   void pluginRequest(account,{action:"release",run}).catch(()=>{}); // expired tickets are reclaimed by the server

@@ -31,7 +31,8 @@ iframe.plugin-loading {visibility:hidden;}
 .plugin-work {display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;color:var(--sub);font-size:12px;padding:4px 12px;
   border-bottom:1px solid var(--line);background:var(--well)}
 .plugin-work-pending {background:var(--tint);padding-block:8px}
-.plugin-work>span {flex:1 0 min(170px,100%);word-break:keep-all}
+/* Reserve the action height before the first edit so saving never shifts the app. */
+.plugin-work>span {display:flex;align-items:center;min-height:30px;flex:1 0 min(170px,100%);word-break:keep-all}
 .plugin-work>[role=alert] {color:var(--bad)}
 .plugin-work>button {font-size:12px;min-height:30px}
 .plugin-work>button:not(.primary) {color:var(--sub);margin-left:auto;text-decoration:underline;text-underline-offset:3px}

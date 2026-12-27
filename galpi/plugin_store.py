@@ -117,6 +117,10 @@ def _item(uid, row) -> dict:
     item = dict(id=row["id"], name=row["name"], description=row["description"], kind=row["kind"],
                 version=row["version"], latest=row["latest"], permissions=row["permissions"], owned=own,
                 installed=bool(row["installed"]), author=row["display_name"] or "사용자")
+    if item["installed"]:
+        # The library can identify local drafts for this installation without
+        # learning the grant itself or the authenticated service principal.
+        item["workKey"] = digest(("tab-work:" + row["grant_key"]).encode())
     if "versions" in row.keys():
         item["versions"] = row["versions"]
         for release in item["versions"]:

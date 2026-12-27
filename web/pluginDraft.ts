@@ -1,0 +1,89 @@
+// Never serialize the frame, ticket, conversation, a pending action or an entire page.
+export type Fields=Record<string,string|boolean>;
+export type WorkState=Record<string,unknown>;
+export type Draft={fields:Fields;updated:number;group?:string;state?:WorkState;excerpt?:string};
+const prefix="galpi:plugin-work:v1:";
+const limit=65536,slots=16;
+export const storageError="이 탭에 임시저장할 수 없습니다. 브라우저 저장 공간을 확인하세요.";
+export const tooLarge="입력값과 작업 결과가 64 KiB 또는 입력란 128개를 넘어 최근 변경을 저장하지 못했습니다.";
+export const invalidWork="앱이 보낸 작업 형식이나 민감한 항목을 확인하세요. 최근 결과를 저장하지 못했습니다.";
+const fieldKey=/^(?:text|search|number|date|time|datetime-local|week|month|range|color|checkbox|radio|textarea|select-one|select-multiple):(?:id:[a-zA-Z0-9_!~*'().%-]+|name:[a-zA-Z0-9_!~*'().%-]+:\d+|position:\d+)$/;
+
+export function validFields(fields:unknown):fields is Fields {
+  if(!fields||typeof fields!=="object"||Array.isArray(fields))return false;
+  const entries=Object.entries(fields);
+  return entries.length<=128 && entries.every(([key,value])=>
+    key.length<=256&&fieldKey.test(key)&&(typeof value==="boolean"||(typeof value==="string"&&value.length<=60000)));
+}
+
+// postMessage supports more than JSON. Refuse binary objects, cycles, nonfinite
+// numbers, and credential keys before a message can enter browser storage.
+const sensitive=/__proto__|^constructor$|^prototype$|password|passcode|passwd|^pwd$|secret|token|credential|api[-_]?key|authorization|cookie|session[-_]?id|private[-_]?key|비밀번호|인증키|암호|주민등록번호/i;
+export function validState(state:unknown):state is WorkState {
+  if(!state||typeof state!=="object"||Array.isArray(state)||!Object.hasOwn(state,"v"))return false;
+  const version=(state as WorkState).v;
+  if(typeof version!=="number"||!Number.isSafeInteger(version)||version<1)return false;
+  let budget=limit;
+  function check(value:unknown,depth:number):boolean{
+    if(depth>20||--budget<0)return false;
+    if(typeof value==="string")return (budget-=value.length)>=0;
+    if(typeof value==="number")return Number.isFinite(value);
+    if(!value||typeof value!=="object")return value===null||typeof value==="boolean";
+    if(Array.isArray(value)){
+      if(value.length>budget||Object.keys(value).length!==value.length)return false;
+      return value.every(v=>check(v,depth+1));
+    }
+    if(Object.getPrototypeOf(value)!==Object.prototype)return false;
+    return Object.entries(value).every(([k,v])=>(budget-=k.length)>=0&&!sensitive.test(k)&&check(v,depth+1));
+  }
+  return check(state,0);
+}
+export const workPrefix=(account:string)=>prefix+encodeURIComponent(account)+":";
+export function readDraft(key:string):Draft|null|undefined{
+  try{
+    const raw=sessionStorage.getItem(key);
+    if(raw===null)return null;
+    if(raw.length>limit)return;
+    const {fields,updated,state,excerpt,group}=JSON.parse(raw);
+    if(!validFields(fields)||!Number.isFinite(updated)||(state!==undefined&&!validState(state))
+      ||(excerpt!==undefined&&typeof excerpt!=="string")||(group!==undefined&&typeof group!=="string"))return;
+    if(Object.keys(fields).length||state||excerpt)return {fields,updated,state,excerpt,group};
+  }catch{/* Keep the app usable when storage is disabled. */}
+}
+export function writeDraft(key:string,draft:Draft):string{
+  if(!validFields(draft.fields)|| (draft.excerpt?.length??0)>limit)return tooLarge;
+  try{
+    const raw=JSON.stringify(draft);
+    if(new TextEncoder().encode(raw).length>limit)return tooLarge;
+    if(sessionStorage.getItem(key)===null){
+      const keys=Object.keys(sessionStorage).filter(k=>k.startsWith(prefix));
+      if(keys.length>=slots){
+        const oldest=keys.map(k=>({k,t:readDraft(k)?.updated??0})).sort((a,b)=>a.t-b.t);
+        sessionStorage.setItem(key,raw);
+        for(const {k} of oldest.slice(0,keys.length-slots+1))sessionStorage.removeItem(k);
+        return "";
+      }
+    }
+    sessionStorage.setItem(key,raw);
+    return "";
+  }catch{return storageError;}
+}
+
+// The library only sees timestamps for current installations. Reading the
+// actual data requires a fresh ticket for the exact account and login.
+export function recentWork(account:string):Map<string,number>{
+  const groups=new Map<string,number>();
+  try{
+    for(const key of Object.keys(sessionStorage)){
+      if(!key.startsWith(workPrefix(account)))continue;
+      const draft=readDraft(key);
+      if(draft?.group)groups.set(draft.group,Math.max(draft.updated,groups.get(draft.group)??0));
+    }
+  }catch{/* No tab storage. */}
+  return groups;
+}
+export function removeDrafts(){
+  try{
+    for(const key of Object.keys(sessionStorage))if(key.startsWith(prefix))sessionStorage.removeItem(key);
+  }catch{/* Storage disabled. */}
+}
