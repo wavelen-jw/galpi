@@ -516,6 +516,13 @@ def check_original(page, model, directory):
     page.context.close()
 
 
+def close_profile(page):
+    # Release inactive editor frames before the next mobile or clipboard
+    # case. Drain intercepted requests so teardown cannot race a response.
+    page.context.unroute_all(behavior="wait")
+    page.context.close()
+
+
 def check_personal_skills(page, visit, invite_code, luna, solar):
     """Two real browser contexts, a fresh account store and synthetic model outputs."""
     page.get_by_role("combobox", name="대화 모델").select_option("solar")
@@ -971,8 +978,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(btn(page, "작성 스킬 해제")).to_be_visible()
     print("PASS back from Onedit to original studio and usable composer",flush=True)
     for p in (phone, page):
-        p.context.unroute_all(behavior="wait")
-        p.context.close()
+        close_profile(p)
 
 
 def run(root, browser):
@@ -1740,6 +1746,7 @@ def run(root, browser):
         with denied.expect_download():
             btn(denied, "한글 파일 받기").click()
         expect(denied.locator(".editor-status")).to_contain_text("v1 저장됨")
+        close_profile(denied)
         print("PASS mobile pristine HWPX save and current download",flush=True)
         # Seed a turn as if its original device disconnected during generation.
         # The ASGI disconnect test exercises the job itself; this browser checks
@@ -2010,6 +2017,7 @@ def run(root, browser):
         # Let the asynchronous linked-document metadata requests finish before
         # disposing the mocked browser route handlers.
         phone.wait_for_timeout(500)
+        close_profile(phone)
         print("PASS recent transcript page, scroll-back anchoring, trash restoration and mobile reopening",flush=True)
         with site.work.state.store.db() as db:
             db.executemany("insert into chats values(?,?,?,?,?)",
@@ -2061,7 +2069,9 @@ def run(root, browser):
         expect(early.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
         assert len(editor_requests)==1
         print("PASS mobile opening during preload uses one editor session and frame",flush=True)
+        close_profile(early)
         check_editor_http(p.context)
+        close_profile(p)
 
 
 if __name__ == "__main__":
