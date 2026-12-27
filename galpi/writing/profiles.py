@@ -88,6 +88,31 @@ PROFILES = {
 }
 
 # Short selection labels only. They never enter the document or its style digest.
+ATTACHMENT = (
+    "Distinguish cited file facts, user decisions and "
+    "your proposals. Compare editions and corrections before resolving conflicting figures or dates."
+)
+
+SELECT = (
+    "새 문서를 작성하거나 전면 재구성할 때 결과물에 맞는 작성법을 조회한다. "
+    "질문·검토·단순 요약·부분 수정이거나 맞는 작성법이 없으면 조회하지 않는다. "
+    "부분 수정은 지정 범위 밖의 문구와 서식을 유지한다."
+)
+
+TARGET_PRIORITY = "이번 요청이 우선입니다."
+REMAINING = "이미 받은 작성법은 그대로 사용합니다. 다른 결과물이 필요할 때만 선택합니다."
+
+FINISH = (
+    "사용자 원요구와 최신 정정을 우선한다. 최초 원고의 핵심 판단·근거·사실·조건을 살리면서 "
+    "중복을 덜고 순서와 표현을 다듬어 지정한 형식과 분량의 최종 문서만 작성한다."
+)
+PAGE = "제목과 표를 포함해 한 쪽에 들어가도록 판단에 필요한 근거와 조건을 중심으로 압축한다."
+
+
+def draft_key(key):
+    return "report" if key == "policy-report" else "draft_" + key
+
+
 PURPOSES = {
     "policy-report": "보고용 문서 작성·전면 재구성",
     "press-release": "언론에 배포할 소식",

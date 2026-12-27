@@ -330,7 +330,23 @@ STYLE += """
 .guides{display:block}.guides h2{margin:28px 0 4px}.guides nav label{font-size:16px;font-weight:650}
 .guides textarea{display:block;width:100%;resize:vertical;color:inherit;font:inherit;line-height:1.7;
 background:var(--bg);padding:12px;border:1px solid var(--line);border-radius:8px;margin:12px 0}
-.guides details{padding:8px 0;border:0;margin:0}.guides pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.guides details details{padding:8px 0;border:0;margin:0}
+.flow .route{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.flow .route b{width:72px}.flow span{color:var(--sub)}
+.guides .flow{padding:14px;border:1px solid var(--line);border-radius:16px;margin:0 0 14px;min-width:0}
+.flow label{flex:1;max-width:245px;text-align:center;font-weight:650;cursor:pointer;background:var(--card);border-radius:10px;padding:12px 8px;min-width:120px}
+@media(max-width:650px){.flow .route{flex-direction:column;gap:4px}.flow label{width:100%}.flow .route span:empty{display:none}.flow .route span:only-of-type{font-size:12px}.flow .route:nth-of-type(2) span:not(:last-child){transform:rotate(90deg)}}
+.flow input{accent-color:var(--accent);margin-right:6px}
+.flow label:has(:checked){box-shadow:inset 0 0 0 2px var(--accent);color:var(--accent)}
+.entry>summary em{float:right;font-size:12px}
+@supports selector(:has(*)){
+.guides .panel{display:none}
+.guides:has([value="system"]:checked) .system,
+.guides:has([value="first"]:checked) .first,
+.guides:has([value="draft"]:checked) .draft,
+.guides:has([value="layout"]:checked) .layout,
+.guides:has([value="edit"]:checked) .edit{display:block}
+}.guides pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 .guides .publish{position:sticky;bottom:0;padding:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:18px}
 .notice{color:var(--ok);font-weight:650}
 """

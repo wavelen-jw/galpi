@@ -8,7 +8,8 @@ from galpi.backend.store import digest, dump
 
 from . import builtin, catalog, PROFILES
 from . import stages
-from .profiles import EDIT_BASIS, EDIT_SCOPE, PURPOSES, REVISION, SHORTEN, policy_followup
+from .profiles import (EDIT_BASIS, EDIT_SCOPE, PURPOSES, SELECT, REVISION, SHORTEN,
+                       REMAINING, TARGET_PRIORITY, policy_followup)
 
 
 # The former planning report used the same layout. Only read this pin from
@@ -56,7 +57,7 @@ class Lookup:
         self.scoped = scoped
         self.plans = {}
         self.system_draft = False
-        self.report_draft = stages.REPORT_DRAFT
+        self.config = {}
         self.local_edit = False
         self.methods = {}
         self.failed = False
@@ -83,7 +84,7 @@ class Lookup:
         previous, original = previous_method(store, row, source, self.methods) or (None, "")
         if previous == "policy-report":
             self.report_source = source
-            self.edit_guide = policy_followup(method_only=self.concise)
+            self.edit_guide = self.config.get("followup", policy_followup(method_only=self.concise))
             first, _, body = original.strip().partition("\n")
             first = first.strip()
             if first.startswith("## "):
@@ -91,20 +92,16 @@ class Lookup:
                 self.report_body = body.strip()
         elif source and not previous and original.lstrip().startswith("## ") and "\n### " in original and "\n○ " in original:
             self.report_source = source
-            self.edit_guide = SHORTEN
+            self.edit_guide = self.config.get("shorten", SHORTEN)
 
         if self.concise:
-            description = (
-                "새 문서를 작성하거나 전면 재구성할 때 결과물에 맞는 작성법을 조회한다. "
-                "질문·검토·단순 요약·부분 수정이거나 맞는 작성법이 없으면 조회하지 않는다. "
-                "부분 수정은 지정 범위 밖의 문구와 서식을 유지한다."
-            )
+            description = self.config.get("select", SELECT)
             for key, item in self.methods.items():
-                description += f"\n{key} {item['title']} - {PURPOSES.get(key, item['description'])}"
+                description += f"\n{key} {item['title']} - {self.config.get('purpose_' + key, PURPOSES[key])}"
         else:
             description = self._full_description(props, source, previous)
         if target and previous:
-            description += f" 지정한 원문의 작성 이력은 {previous}입니다. 이번 요청이 우선입니다."
+            description += f" 지정한 원문의 작성 이력은 {previous}입니다. " + self.config.get("target_priority", TARGET_PRIORITY)
         return schema("writing_method", description, props)
 
     def _full_description(self, props, source, previous):
@@ -173,17 +170,21 @@ class Lookup:
                     if p.get("delivery") == "document" and p["key"] != key]
         if previous and scope in ("document", "multiple"):
             scope = "multiple"
-            guide += "\n다른 문서의 작성법\n" + "\n".join(builtin(self.methods[p.key], "auto")[0] for p in previous)
+            if self.system_draft:
+                combined = stages.plan(current, guide, system_draft=True, config=self.config)
+                guide = "\n다른 문서의 작성법\n".join(p.content + "\n" + p.method for p in [combined, *previous])
+            else:
+                guide += "\n다른 문서의 작성법\n" + "\n".join(builtin(self.methods[p.key], "auto")[0] for p in previous)
             proof.update(singlePass=True, deliveredSha256=digest(guide.encode()))
         if scope == "document":
-            plan = stages.plan(current, guide, system_draft=self.system_draft, report_draft=self.report_draft)
+            plan = stages.plan(current, guide, system_draft=self.system_draft, config=self.config)
             plan.record(proof)
             self.plans[key] = plan
             guide = plan.content
         if scope is not None:
             proof["delivery"] = scope
         if scope == "revision":
-            guide = REVISION
+            guide = self.config.get("revision_guide", REVISION)
             proof["deliveredSha256"] = digest(guide.encode())
         value = dict(writing_method=key, version=proof["version"], style=proof["style"],
                      not_a_source=True, guidance=guide)
@@ -226,7 +227,7 @@ class Lookup:
             props["method"]["enum"] = keys
             if "scope" in props:
                 props["scope"]["enum"] = ["document", "multiple"]
-            updated["description"] = "이미 받은 작성법은 그대로 사용합니다. 다른 결과물이 필요할 때만 선택합니다. " + " ".join(
+            updated["description"] = self.config.get("remaining", REMAINING) + " " + " ".join(
                 f"{k}({self.methods[k]['title']})" for k in keys)
             menu.append(updated)
         return menu

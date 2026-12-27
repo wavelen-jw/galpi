@@ -13,17 +13,24 @@ def _name(tool):
     return tool.get("name", tool["type"])
 
 
-def _request(groups):
-    return schema("request_tools", "추가 도구가 필요할 때만 요청한다. " +
-                  ", ".join(_HELP[key] for key in groups) + ". 요청 자체로 실행되지는 않는다.",
+SEARCH = "제공된 근거가 부족할 때만 파일·과거 대화·저장 자료에서 검색한다."
+REQUEST = "추가 도구가 필요할 때만 요청한다."
+
+
+def _request(groups, config=None):
+    config = config or {}
+    return schema("request_tools", config.get("request", REQUEST) + " " +
+                  ", ".join(config.get("tool_" + key, _HELP[key]) for key in groups) + ". 요청 자체로 실행되지는 않는다.",
                   {"group": {"type": "string", "enum": groups}})
 
 
-MENU_RESERVE = limits(_request(list(_HELP))) + 1
+def menu_reserve(config):
+    return limits(_request(list(_HELP), config)) + 1 + max(0, limits(config.get("search", SEARCH)) - limits(SEARCH))
 
 
 class ToolMenu:
-    def __init__(self, *, custom_sources=False, compact=False):
+    def __init__(self, *, custom_sources=False, compact=False, config=None):
+        self.config = config or {}
         self.compact = compact and not custom_sources
         self.custom_sources = custom_sources
         self.opened = set()
@@ -39,7 +46,7 @@ class ToolMenu:
             group = _GROUP.get(key)
             if key == "search" and group not in self.opened and not self.custom_sources:
                 # Use the existing, permission-scoped query executor immediately.
-                visible.append(dict(tool, description="제공된 근거가 부족할 때만 파일·과거 대화·저장 자료에서 검색한다."))
+                visible.append(dict(tool, description=self.config.get("search", SEARCH)))
                 continue
             if key == "search" or (key == "search_in" and not self.compact):
                 # Preserve the collection boundary, especially for live connectors.
@@ -51,7 +58,7 @@ class ToolMenu:
                 hidden.add(group)
         self.pending = [] if last else [k for k in _HELP if k in hidden]
         if self.pending:
-            visible.append(_request(self.pending))
+            visible.append(_request(self.pending, self.config))
         self.offered = {_name(t) for t in visible}
         return visible
 

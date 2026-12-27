@@ -244,7 +244,7 @@ def test_alert_mail(browsers, monkeypatch):
 
 
 def test_instruction_admin_permissions_validation_and_restore(browsers, monkeypatch):
-    from galpi.instruction_settings import URL, DEFAULTS, load
+    from galpi.instruction_settings import URL, DEFAULTS, load, registry
     c = browsers()
     c.web.ops.enabled = True
     assert c.get(URL).status_code == 403
@@ -252,13 +252,14 @@ def test_instruction_admin_permissions_validation_and_restore(browsers, monkeypa
     monkeypatch.setenv("GALPI_OPS_ADMINS", c.headers["X-Galpi-Workspace"])
     other = browsers()
     register(other, SECOND)
-    payload = dict(DEFAULTS, revision="", report="문단 1\r\n</textarea><script>1</script>", solar="")
+    defaults = {k: v for entries in registry().values() for k, (_, v, _) in entries.items()}
+    payload = dict(defaults, step="draft", revision="", report="문단 1\r\n</textarea><script>1</script>", solar="")
     assert other.get(URL).status_code == other.post(URL, data=payload).status_code == 403
     assert c.post(URL, data=payload, headers={"Origin": "https://other.invalid"}).status_code == 403
     assert c.post(URL, data=dict(payload, report="  ")).status_code == 400
     assert c.post(URL, data=dict(payload, extra="x")).status_code == 400
     assert c.post(URL, data=dict(payload, luna="x"*1501)).status_code == 400
-    assert c.post(URL, data=dict(payload, base="x"*160001)).status_code == 413
+    assert c.post(URL, data=dict(payload, base="x"*2500001)).status_code == 413
     response = c.post(URL, data=payload)
     assert response.status_code == 200 and "저장했습니다" in response.text
     assert "no-store" in response.headers["cache-control"]

@@ -16,7 +16,7 @@ from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import features
-from .tool_menu import ToolMenu, MENU_RESERVE
+from .tool_menu import ToolMenu, menu_reserve
 from .backend.edit_guidance import COMMON_INSTRUCTIONS
 from . import instruction_settings
 from . import search_web
@@ -28,7 +28,7 @@ from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup
 from .writing import stages, catalog
-from .writing.profiles import REPORT, REVISION
+from .writing.profiles import REPORT, REVISION, ATTACHMENT, draft_key
 
 
 _UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batches remaining "
@@ -362,6 +362,12 @@ class Run(engine.Run):
         self.weekly_excerpts = None
 
         def active_menu(web, personal, collections):
+            # Pin admin settings before building any tool descriptions.
+            model = features(self.store, self.provider)
+            guide = getattr(self.provider, "instructions", None)
+            self.instruction_suffix = getattr(self.provider, "instruction_suffix", "")
+            self.managed = bool(model and model.compact_first and guide == COMMON_INSTRUCTIONS + self.instruction_suffix)
+            self.config = instruction_settings.load(self.store)[0] if self.managed else {}
             self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
             self.evidence.readable_files = getattr(self.store, "branch_files", ()) or self.evidence.current_files
             if self.limit:
@@ -378,13 +384,12 @@ class Run(engine.Run):
                         reader["description"] += _UNREAD
                     limited.append(reader)
                 if getattr(self.params,"writing_mode",None)=="auto":
-                    model = features(self.store,self.provider)
                     self.writing = Lookup.for_model(model)
+                    self.writing.config = self.config
                     option = self.writing.offer(None,None,None)
                     if option:
                         limited.append(option)
                 return limited
-            model = features(self.store, self.provider)
             doc = getattr(self.params, "onedit", None)
             self.light_menu = bool(not web and model and model.compact_first and getattr(self.store, "auto_tools", False)
                                    and (getattr(self.params, "writing_mode", None) in ("auto", "off")
@@ -404,6 +409,7 @@ class Run(engine.Run):
                 # previous provider's guides when switching models on a thread.
                 self.writing = Lookup.for_model(model)
                 target = self.params.target or (doc or {}).get("_writing_turn")
+                self.writing.config = self.config
                 option = self.writing.offer(self.store, self.row, target)
                 if option:
                     available.append(option)
@@ -417,8 +423,7 @@ class Run(engine.Run):
                 for tool in available:
                     if tool.get("name") == "read":
                         tool["description"] += (
-                            _UNREAD + " Distinguish cited file facts, user decisions and "
-                            "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
+                            _UNREAD + " " + self.config.get("attachment", ATTACHMENT))
             if web or (getattr(self.store, "auto_tools", False) and model):
                 if search_web.configured():
                     # The legacy web-only mode must also stay inside the gateway.
@@ -435,13 +440,9 @@ class Run(engine.Run):
         automatic = (getattr(self.store, "auto_tools", False)
                      and getattr(self.params, "writing_mode", None) in ("auto", "off")
                      and not (context or {}).get("writing"))
-        self.instruction_suffix = getattr(self.provider, "instruction_suffix", "")
-        default_guide = COMMON_INSTRUCTIONS + self.instruction_suffix
-        # Freeze a single revision for the entire turn, including tool and formatting calls.
-        managed = bool(profile and profile.compact_first and guide == default_guide)
+        managed = self.managed
         self.system_draft = bool(managed and (self.writing or (context or {}).get("mode") == "compose"))
-        config = instruction_settings.load(self.store)[0] if managed else instruction_settings.DEFAULTS
-        self.report_draft = config["report"]
+        config = self.config or instruction_settings.DEFAULTS
         self.base_guide = config["base"]
         self.common_guide = self.base_guide + "\n" + config["citation"]
         if managed:
@@ -457,18 +458,19 @@ class Run(engine.Run):
             self.conditional_citations = self.light_menu
         if self.writing:
             self.writing.system_draft = self.system_draft
-            self.writing.report_draft = self.report_draft
             if self.system_draft and self.writing.methods:
-                self.writing.reserve = max(self.writing.reserve, 1024 + limits(self.report_draft))
+                for key in [*(draft_key(k) for k in self.writing.methods), "revision_guide"]:
+                    if key in config:
+                        self.writing.reserve = max(self.writing.reserve, 1024 + limits(config[key]))
         self.access.writing = self.writing
         self.access.gateway = search_web.TOOL in self.tools
         if self.light_menu:
-            self.access.tool_menu = ToolMenu(custom_sources=self.custom_sources,
+            self.access.tool_menu = ToolMenu(custom_sources=self.custom_sources, config=self.config,
                                              compact=bool(self.evidence.lookup_store))
             if getattr(self.params, "web_first", False):
                 self.access.tool_menu.opened.add("web")
             # Keep the full menu reserve for expansion, including the short request.
-            self.overhead += MENU_RESERVE
+            self.overhead += menu_reserve(self.config)
         if self.writing and self.writing.methods:
             # The full menu and the retrieved guide never travel together. The
             # largest follow-up menu still lists every method (revision only).
@@ -503,12 +505,21 @@ class Run(engine.Run):
     def manual_plan(self, context):
         from .onedit.context import REPORT_STYLE
         proof = context.get("writing") or {}
+        if proof.get("kind") in ("draft", "reference"):
+            from .writing import PAIR, GUIDE
+            name, prefix = ("pair", PAIR) if proof["kind"] == "draft" else ("reference", GUIDE)
+            # Keep the server-bound file identifiers and role restrictions intact.
+            if name in self.config and context["guide"].startswith(prefix + "\n"):
+                context["guide"] = self.config[name] + context["guide"][len(prefix):]
         if proof.get("submissions") or proof.get("kind") == "draft":
+            if proof.get("submissions") and "weekly" in self.config:
+                context["guide"] = self.config["weekly"]
+                proof["deliveredSha256"] = digest(context["guide"].encode())
             return None  # compilation and skill extraction have their own contracts
         if not proof and context.get("style") != REPORT_STYLE:
             return None
         if stages.local_edit(self.row["question"]):
-            context["guide"] = REVISION + ("\n" + context["guide"] if proof.get("kind") == "reference" else "")
+            context["guide"] = self.config.get("revision_guide", REVISION) + ("\n" + context["guide"] if proof.get("kind") == "reference" else "")
             if proof:
                 proof.update(singlePass=True, delivery="revision", deliveredSha256=digest(context["guide"].encode()))
             return None
@@ -519,7 +530,7 @@ class Run(engine.Run):
         else:
             item = dict(key="public-report", title="공공보고서")
         plan = stages.plan(item, context.get("guide", REPORT), system_draft=self.system_draft,
-                           report_draft=self.report_draft)
+                           config=self.config)
         if proof:
             plan.record(proof)
         context["guide"] = plan.content
@@ -547,7 +558,7 @@ class Run(engine.Run):
         if context:
             # One turn only, before the existing budget fit. Never replay selection handles.
             from .onedit.context import document_frame
-            frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
+            frames[-1] = document_frame(frames[-1], context, config=self.config, lookup=bool(self.writing and self.writing.methods))
         if self.writing and not context:
             self.writing.annotate(frames)
         self.context_seconds += time.monotonic() - start

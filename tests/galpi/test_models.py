@@ -197,7 +197,7 @@ def test_one_custom_adapter_needs_no_cloud_adapter(site, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("custom", [False, True])
 def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_path, custom):
-    from galpi.instruction_settings import DEFAULTS, URL
+    from galpi.instruction_settings import registry, URL
     import json
     from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
     from galpi.backend.runtime import Luna
@@ -234,12 +234,12 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
     with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
         client.invite = site.invite
         register(client, EMAIL)
-        settings = DEFAULTS
+        settings = {k: v for entries in registry().values() for k, (_, v, _) in entries.items()}
         if custom:
             app.ops.enabled = True
             monkeypatch.setenv("GALPI_OPS_ADMINS", client.headers["X-Galpi-Workspace"])
-            settings = {k: "custom-" + k for k in DEFAULTS}
-            assert client.post(URL, data=dict(settings, revision="")).status_code == 200
+            settings = {k: "custom-" + k for k in settings}
+            assert client.post(URL, data=dict(settings, revision="", step="first")).status_code == 200
         assert all(m["webFirst"] for m in client.get("/work/session").json()["modelCatalog"])
         for spec, adapter in providers:
             path = _thread(client, f"/work/{spec.id}/api")
@@ -275,7 +275,22 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             for packet in (author, manual, editor, layout):
                 assert DRAFT_ROLE not in str(packet)
             for packet in (editor, layout):
-                assert REPORT_SHAPE in packet[-1]["content"]
+                assert packet[-1]["content"] == "\n".join(settings[k] for k in ("finish", "format_policy-report", "page"))
+            for name in ("select", "purpose_policy-report", "purpose_press-release"):
+                assert settings[name] in first[1]["writing_method"]["description"]
+            assert settings["remaining"] in draft[1]["writing_method"]["description"]
+            assert settings["request"] in first[1]["request_tools"]["description"]
+            assert settings["finish"] not in str(author)
+            if custom:
+                assert REPORT_SHAPE not in str(layout)
+                assert settings["draft_press-release"] not in str(author)
+                press = _thread(client, f"/work/{spec.id}/api")
+                adapter.replies = [action("writing_method", "press", method="press-release"),
+                                   "보도자료 원고", "## 보도자료\n\n행사를 열었다."]
+                send(client, press, "보도자료를 작성해줘", **opts)
+                assert settings["draft_press-release"] in str(adapter.inputs[-2])
+                assert settings["report"] not in str(adapter.inputs[-2])
+                assert adapter.inputs[-1][-1]["content"] == settings["finish"] + "\n" + settings["format_press-release"]
             adapter.replies = ["확인", "제한됨"]
             send(client, path, "공식 발표", web_first=True, **opts)
             assert "search_web" in adapter.trace[-1][1]

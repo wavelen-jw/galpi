@@ -5,7 +5,7 @@ import re
 
 from galpi.backend.store import dump, digest
 from galpi.core.context import BOUNDARY
-from .profiles import REPORT_DRAFT, REPORT_SHAPE, author_guide
+from .profiles import REPORT_DRAFT, REPORT_SHAPE, FINISH, PAGE, author_guide, draft_key
 
 # Layout hints only affect the finisher. Never rewrite a user's request
 # based on units that may also describe substantive business conditions.
@@ -94,6 +94,8 @@ class Plan:
     key: str
     content: str
     method: str
+    finish: str = FINISH
+    compression: str = PAGE
 
     def record(self, proof):
         proof.update(singlePass=False, deliveredSha256=digest(self.content.encode()),
@@ -125,13 +127,11 @@ class Plan:
         if data:
             parts.append(dict(type="input_text", text=BOUNDARY + dump(data)))
         parts.append(dict(type="input_text", text=question))
-        instructions = (
-            "사용자 원요구와 최신 정정을 우선한다. 최초 원고의 핵심 판단·근거·사실·조건을 살리면서 "
-            "중복을 덜고 순서와 표현을 다듬어 지정한 형식과 분량의 최종 문서만 작성한다.\n" + self.method)
+        instructions = self.finish + "\n" + self.method
         if one_page(question):
             info["onePage"] = True
-        if info.get("onePage") and self.method == REPORT_SHAPE:
-            instructions += "\n제목과 표를 포함해 한 쪽에 들어가도록 판단에 필요한 근거와 조건을 중심으로 압축한다."
+        if info.get("onePage") and self.compression:
+            instructions += "\n" + self.compression
         info.update(method=self.key, referenceMode="links" if cite else "text",
                     sourceChars=len(dump(data)) if data else 0, instructionsSha256=digest(instructions.encode()))
         return prior + [dict(role="user", content=parts), dict(role="assistant", content=draft),
@@ -141,7 +141,7 @@ class Plan:
 DRAFT_ROLE = "이번 단계에서는 내용에 집중한다. 분량과 서식은 다음 단계에서 적용한다."
 
 
-def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT):
+def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT, config=None):
     content = report_draft if system_draft and item["key"] == "policy-report" else author_guide(item)
     layout = item.get("principles", REPORT_SHAPE)
     if item["key"] == "reference":
@@ -150,7 +150,11 @@ def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT):
         layout = guide
     if not system_draft:
         content += "\n" + DRAFT_ROLE
-    return Plan(item["key"], content, layout)
+    key = item["key"]
+    config = config or {}
+    compression = config.get("page", PAGE) if layout == REPORT_SHAPE else ""
+    return Plan(key, config.get(draft_key(key), content), config.get("format_" + key, layout),
+                config.get("finish", FINISH), compression)
 
 
 def delivered_document(answer):

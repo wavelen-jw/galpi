@@ -609,3 +609,31 @@ def test_luna_report_draft_keeps_skill_pin_and_records_actual_delivery(key):
     luna.record(proof)
     assert proof["sha256"] == digest(guide.encode())
     assert proof["deliveredSha256"] == digest(luna.content.encode())
+
+
+def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
+    from galpi.instruction_settings import registry
+    from galpi.writing.profiles import draft_key
+    from galpi.writing.stages import plan
+
+    groups = registry()
+    for item in writing.catalog():
+        key = item["key"]
+        if item.get("operation") == "compile-hwpx":
+            assert groups["draft"]["weekly"][1] == writing._weekly_guide(item)
+            assert "format_" + key not in groups["layout"]
+            continue
+        assert ("purpose_" + key in groups["first"]) == (key in writing.PROFILES)
+        draft, layout = draft_key(key), "format_" + key
+        guide, proof = writing.builtin(item, "manual")
+        original = plan(item, guide, system_draft=True)
+        assert original.content == groups["draft"][draft][1]
+        assert original.method == groups["layout"][layout][1]
+        config = {draft: "원고 " + key, layout: "서식 " + key, "page": "한 쪽", "finish": "완성"}
+        updated = plan(item, guide, system_draft=True, config=config)
+        updated.record(proof)
+        assert proof["deliveredSha256"] == digest(config[draft].encode())
+        assert proof["formatSha256"] == digest(config[layout].encode())
+        assert updated.compression == ("한 쪽" if original.method == REPORT_SHAPE else "")
+        assert updated.finish == "완성"
+        assert plan(item, guide, system_draft=True) == original
