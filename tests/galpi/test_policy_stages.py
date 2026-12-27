@@ -530,6 +530,7 @@ def test_method_is_delivered_to_author_and_style_to_editor(key):
 def test_luna_system_role_only_on_content_requests(luna, monkeypatch, mode):
     from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
     from galpi.backend.runtime import Luna
+    from galpi.writing.profiles import LUNA_REPORT_DRAFT
     from galpi.writing.stages import DRAFT_ROLE
 
     provider = luna.model
@@ -577,10 +578,39 @@ def test_luna_system_role_only_on_content_requests(luna, monkeypatch, mode):
     assert all(guide.count(DRAFT_ROLE) == active for guide, active in zip(systems, roles))
     assert all(POLICY_CONTENT not in guide and question not in guide for guide in systems)
     assert all(DRAFT_ROLE not in str(items) and question in str(items) for items in provider.inputs)
+    marker = "기존 접근의 한계와 가능한 대안"
+    assert all(marker not in guide for guide in systems)
     if mode in ("manual", "auto"):
-        assert POLICY_CONTENT in str(provider.inputs[-2])
+        author = provider.inputs[-2]
+        if mode == "auto":
+            result = next(i for i in author if i.get("type") == "function_call_output")
+            guide = json.loads(result["output"])["guidance"]
+            assert marker not in str(provider.inputs[0])
+        else:
+            guide = author[-1]["content"][-2]["text"]
+        assert guide == LUNA_REPORT_DRAFT and marker in guide
+        assert POLICY_CONTENT not in str(author)
+        assert marker not in str(provider.inputs[-1])
         assert REPORT_SHAPE in provider.inputs[-1][-1]["content"]
         assert last(luna)["answer"] == final
     send(luna, luna.chat, "2 더하기 3은?", writing_mode="off")
     assert DRAFT_ROLE not in systems[-1]
+    assert marker not in str(provider.inputs[-1])
     assert provider.instructions == COMMON_INSTRUCTIONS
+
+
+@pytest.mark.parametrize("key", writing.PROFILES)
+def test_luna_report_draft_keeps_skill_pin_and_records_actual_delivery(key):
+    from galpi.writing.profiles import LUNA_REPORT_DRAFT, author_guide
+    from galpi.writing.stages import DRAFT_ROLE, plan
+
+    item = next(m for m in writing.catalog() if m["key"] == key)
+    guide, proof = writing.builtin(item, "manual")
+    luna = plan(item, guide, system_draft=True)
+    default = plan(item, guide)
+    assert default.content == author_guide(item) + "\n" + DRAFT_ROLE
+    assert luna.content == (LUNA_REPORT_DRAFT if key == "policy-report" else author_guide(item))
+    assert luna.method == default.method == item["principles"]
+    luna.record(proof)
+    assert proof["sha256"] == digest(guide.encode())
+    assert proof["deliveredSha256"] == digest(luna.content.encode())
