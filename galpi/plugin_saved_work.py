@@ -7,7 +7,7 @@ from urllib.parse import unquote
 
 from starlette.exceptions import HTTPException
 
-from .plugin_store import STORAGE_LIMIT, VALUE_LIMIT, _ready
+from .plugin_store import STORAGE_LIMIT, VALUE_LIMIT, _ready, _text
 
 
 @dataclass(frozen=True, repr=False)
@@ -21,6 +21,8 @@ class Target:
 
 _INVALID = "저장할 작업의 형식과 민감한 항목을 확인하세요."
 _CHANGED = "저장본이 다른 화면에서 바뀌었습니다. 다시 열어 확인하세요."
+_DUPLICATE = "같은 이름의 작업이 있습니다. 다른 이름을 입력하세요."
+_LEGACY = "기존 작업"
 _FIELD = re.compile(
     r"(text|search|number|date|time|datetime-local|week|month|range|color|checkbox|radio|textarea"
     r"|select-one|select-multiple):(?:id:[a-zA-Z0-9_!~*'().%-]+|name:[a-zA-Z0-9_!~*'().%-]+:\d+|position:\d+)"
@@ -79,7 +81,7 @@ def _encode(draft, updated):
 
 
 def _records(db, uid, target, key=None, *, read=False):
-    sql = """SELECT w.id,w.plugin,w.app_name,w.version,w.updated,w.revision,
+    sql = """SELECT w.id,w.plugin,w.app_name,w.title,w.version,w.updated,w.revision,
         i.work_key IS NOT NULL AS connected"""
     if read:
         sql += ",w.payload"
@@ -96,32 +98,62 @@ def _records(db, uid, target, key=None, *, read=False):
 
 
 def _metadata(row):
-    return dict(key=row["id"], id=row["plugin"], name=row["app_name"], version=row["version"],
+    return dict(key=row["id"], id=row["plugin"], name=row["app_name"], title=row["title"], version=row["version"],
                 updated=row["updated"] // 1000, revision=row["revision"], connected=row["connected"])
+
+
+def _title(value):
+    title = " ".join(_text(value, 80).split())
+    if not title:
+        raise HTTPException(400, "작업 이름을 입력하세요.")
+    return title
 
 
 def _save(db, uid, target, data):
     updated = time_ns() // 1000
     payload, size = _encode(data["draft"], updated)
     slot = (uid, target.plugin, target.work_key, target.version, target.scope)
-    # Under the same transaction lock as version switches, revocations and
-    # personal storage. A missing row is never recreated by a stale autosave.
-    old = db.execute("""SELECT id,revision FROM galpi_plugin_work
-        WHERE account=? AND plugin=? AND work_key=? AND version=? AND scope=?""", slot).fetchone()
-    if data["revision"] != (old["revision"] if old else ""):
-        raise HTTPException(409, _CHANGED)
+    key = data.get("key", "")
+    revision = data["revision"]
+    if "key" in data and (not revision or not isinstance(key, str) or not re.fullmatch("[a-f0-9-]{36}", key)):
+        raise HTTPException(400, _INVALID)
+    if "title" in data and revision:
+        raise HTTPException(400, _INVALID)
+    title = _title(data.get("title", _LEGACY))
+    if revision:
+        if not re.fullmatch("[a-f0-9-]{36}", revision):
+            raise HTTPException(409, _CHANGED)
+        # Pre-upgrade tabs supplied only a revision. They can still update
+        # the default work, but cannot choose a different named record.
+        old = db.execute("""SELECT id FROM galpi_plugin_work
+            WHERE account=? AND plugin=? AND work_key=? AND version=? AND scope=?
+              AND revision=? AND (id=? OR (?='' AND title=?))""",
+            (*slot, revision, key, key, _LEGACY)).fetchone()
+        if not old:
+            raise HTTPException(409, _CHANGED)
+        key = old["id"]
     used = db.execute("""SELECT coalesce(sum(octet_length(payload)),0) FROM galpi_plugin_work
-        WHERE account=? AND plugin=? AND id<>?""", (uid, target.plugin, old["id"] if old else "")).fetchone()[0]
+        WHERE account=? AND plugin=? AND id<>?""", (uid, target.plugin, key)).fetchone()[0]
     if used + size > STORAGE_LIMIT:
         raise HTTPException(413, "이 플러그인의 작업 저장 한도 512 KiB를 초과했습니다. 내 저장 데이터에서 보관 중인 작업을 확인하세요.")
-    row = db.execute("""INSERT INTO galpi_plugin_work(account,plugin,work_key,version,scope,app_name,updated,payload)
-        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(account,plugin,work_key,version,scope) DO UPDATE
-        SET updated=excluded.updated,payload=excluded.payload,revision=excluded.revision
-        WHERE galpi_plugin_work.revision=?
-        RETURNING id,plugin,app_name,version,updated,revision,true AS connected""",
-        (*slot, target.name, updated, payload, data["revision"])).fetchone()
-    if not row:
-        raise HTTPException(409, _CHANGED)
+    # Never upsert by title. A late autosave must not recreate a deleted
+    # entry or overwrite another record which has since adopted the name.
+    if key:
+        row = db.execute("""UPDATE galpi_plugin_work
+            SET updated=?,payload=?,revision=gen_random_uuid()::text
+            WHERE account=? AND id=? AND revision=?
+            RETURNING id,plugin,app_name,title,version,updated,revision,true AS connected""",
+            (updated, payload, uid, key, revision)).fetchone()
+        if not row:
+            raise HTTPException(409, _CHANGED)
+    else:
+        row = db.execute("""INSERT INTO galpi_plugin_work
+            (account,plugin,work_key,version,scope,app_name,title,updated,payload)
+            VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
+            RETURNING id,plugin,app_name,title,version,updated,revision,true AS connected""",
+            (*slot, target.name, title, updated, payload)).fetchone()
+        if not row:
+            raise HTTPException(409, _DUPLICATE)
     return dict(item=_metadata(row))
 
 
@@ -137,12 +169,16 @@ def manage(db, uid, data, target: Target | None):
     if method == "save":
         if not target:
             raise HTTPException(403, "플러그인을 다시 실행하세요.")
-        if data.keys() != fields | {"draft", "revision"} or not isinstance(data["revision"], str):
+        fields.update(("draft", "revision"))
+        if (data.keys() not in (fields, fields | {"key"}, fields | {"title"})
+                or not isinstance(data["revision"], str)):
             raise HTTPException(400, _INVALID)
         return _save(db, uid, target, data)
     key = data.get("key")
-    if (method not in ("read", "delete") or (method == "delete" and target)
-            or data.keys() - fields - {"key", "revision", "confirm"}
+    fields.update(("key", "revision"))
+    allowed = (fields | {"title"},) if method == "rename" else (fields, fields | {"confirm"})
+    if (method not in ("read", "delete", "rename") or (method != "read" and target)
+            or data.keys() not in allowed
             or not isinstance(key, str) or not re.fullmatch("[a-f0-9-]{36}", key)
             or not isinstance(data.get("revision"), str)):
         raise HTTPException(400, _INVALID)
@@ -151,6 +187,20 @@ def manage(db, uid, data, target: Target | None):
         raise HTTPException(404, "저장한 작업을 찾을 수 없습니다.")
     if row["revision"] != data["revision"]:
         raise HTTPException(409, _CHANGED)
+    if method == "rename":
+        title = _title(data["title"])
+        # The transaction holds the same schema write lock as saves and
+        # removals. Rotate the revision even though the payload is untouched.
+        result = db.execute("""UPDATE galpi_plugin_work w SET title=?,revision=gen_random_uuid()::text
+            WHERE w.account=? AND w.id=? AND w.revision=? AND NOT EXISTS (
+                SELECT 1 FROM galpi_plugin_work sibling
+                WHERE (sibling.account,sibling.plugin,sibling.work_key,sibling.version,sibling.scope)=
+                    (w.account,w.plugin,w.work_key,w.version,w.scope)
+                  AND sibling.id<>w.id AND sibling.title=?)
+            RETURNING revision""", (title, uid, key, row["revision"], title)).fetchone()
+        if not result:
+            raise HTTPException(409, _DUPLICATE)
+        return dict(item=dict(_metadata(row), title=title, revision=result["revision"]))
     if method == "delete" or (target and not row["connected"]):
         if data.get("confirm") is not True:
             raise HTTPException(409, "보관한 작업의 사용 또는 삭제를 확인하세요.")

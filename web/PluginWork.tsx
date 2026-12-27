@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from "react";
-import {AccountWorkDialog} from "./AccountWorkDialog";
-import {useAccountWriter,workRequest,type AccountCopy} from "./pluginAccount";
+import {AccountWorkDialog,SaveWorkDialog} from "./AccountWorkDialog";
+import {useAccountWriter,workRequest,type AccountCopy,type WorkRecord} from "./pluginAccount";
 import {pluginRequest,type PluginTicket} from "./PluginService";
 import {PluginArchive,downloadWork} from "./PluginArchive";
 import {Modal,useAction} from "./ui";
@@ -27,7 +27,7 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
   const [selected,select]=useState<number>();
   const prior=copies.find(item=>item.version===selected)??copies[0];
   const [archive,showArchive]=useState(false);
-  const [dialog,open]=useState<"save"|"read">();
+  const [dialog,open]=useState<"save"|"copy"|"read"|"manage">();
   const {writer,status:accountStatus}=useAccountWriter(account,run);
   const [remote,chooseRemote]=useState<AccountCopy>();
   const [changed,requireRestart]=useState(false);
@@ -35,6 +35,7 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
   const [pending,offer]=useState(!!initial||(initial===null&&!!prior));
   const [saved,mark]=useState(initial);
   const migration=pending&&!saved?(remote?{version:remote.item.version,draft:remote.draft}:prior):undefined;
+  const [workingTitle,title]=useState(initial?.link?.title??"");
   const [support,supported]=useState(false);
   const [notice,say]=useState("");
   const [error,fail]=useState(initial===undefined?storageError:"");
@@ -53,9 +54,24 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
     request.current=null;
     wait(false);
   }
+  // A link is a receipt for this exact tab copy. Editing invalidates it until
+  // the server acknowledges the matching named work and revision.
+  const attach=useAction((item?:WorkRecord)=>{
+    const draft=latest.current;
+    if(!draft||epoch!==sessionEpoch)return;
+    const link=item?{title:item.title,key:item.key,revision:item.revision}:undefined;
+    const copy={...draft,link};
+    const issue=writeDraft(key,{...copy,group});
+    if(issue){fail(issue);return;}
+    latest.current=copy;mark(copy);title(item?.title??"");
+  });
+  useLayoutEffect(()=>{
+    if(accountStatus.active&&!accountStatus.saving&&accountStatus.item)attach(accountStatus.item);
+  },[accountStatus,attach]);
   function save(draft:Draft){
+    draft={...draft,link:undefined};
     const issue=writeDraft(key,{...draft,group});
-    if(issue){fail(issue);return false;}
+    if(issue){failedState.current=true;fail(issue);return false;}
     latest.current=draft;
     writer.update(draft);
     mark(draft);say("");fail("");
@@ -91,9 +107,12 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
         if(!save({...draft,updated:Date.now()}))return;
         offer(false);requireRestart(false);
         if(remote?.item.connected&&remote.item.version===version){
-          writer.enable(remote.item.revision);
+          writer.enable(remote.item);
           say("계정 작업을 복원했습니다.");
-        }else say("v"+migration.version+" 작업을 복원했습니다. 원본도 유지됩니다.");
+        }else{
+          title(remote?.item.title??"");
+          say("이전 작업 사본 · 새 이름으로 저장하세요.");
+        }
         chooseRemote(undefined);
         if(draft.excerpt)view({text:draft.excerpt,review:false});
         return;
@@ -130,7 +149,7 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
         "복원하거나 임시저장을 삭제한 뒤부터 새 변경을 저장합니다.");
       return;
     }
-    if(data.overflow===true)return fail(tooLarge);
+    if(data.overflow===true){failedState.current=true;return fail(tooLarge);}
     if(snapshot){
       supported(true);
       if(!validState(data.state)||!validFields(data.fields)){
@@ -165,7 +184,7 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
 
   // Start the compatibility check after the review dialog has closed.
   const probe=useAction(()=>void send("probe"));
-  useEffect(()=>{if(remote)probe();},[remote,probe]);
+  useEffect(()=>{if(remote&&ready)probe();},[remote,probe,ready]);
 
   async function send(action:FrameAction|"view"|"history"|"download"|"current"){
     const moving=action==="probe"||action==="transfer";
@@ -233,57 +252,88 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
     list(copies.filter(item=>item.key!==prior.key));select(undefined);showArchive(false);fail("");
     if(migration&&!remote&&copies.length===1)startFresh();
   }
+  function resetWork(){
+    try{sessionStorage.removeItem(key);}catch{fail(storageError);return false;}
+    latest.current=null;mark(null);offer(false);writer.stop();chooseRemote(undefined);
+    failedState.current=false;title("");say("");fail("");supported(false);requireRestart(false);
+    restart();
+    return true;
+  }
   function discard(){
     ask(false);
     try{sessionStorage.removeItem(key);}catch{fail("임시저장을 삭제하지 못했습니다.");return;}
     frame.current?.contentWindow?.postMessage({type:"galpi.work.forget"},"*");
     latest.current=null;
-    writer.stop();
+    writer.stop();title("");
     failedState.current=false;
     offer(false);mark(null);fail("");say("임시저장을 삭제했습니다.");
   }
 
   const state=saved?.state;
-  const label=state?"작업 결과":saved?.excerpt?"결과 문안":"입력값";
-  const status=saved?label+(state?"를":saved.excerpt?"을":"만")+" 이 탭에 임시저장했습니다.":
-    hasAccountWork?"계정에 저장한 작업이 있습니다. 계정 작업에서 확인하세요.":
-    support?"작업 결과와 입력값을 이 탭에 임시저장합니다.":"직접 수정한 입력값만 이 탭에 임시저장합니다.";
-  const disabled=!ready||blocked||busy;
+  const disabled=!ready||blocked||busy||!!accountStatus.saving;
+  const locked=!!(saved&&!saved.link)||failedState.current||initial===undefined||!!accountStatus.error;
+  const canSave=!!saved&&!pending&&!failedState.current;
+  const name=workingTitle||"이름 없는 작업";
+  const status=error||accountStatus.error||(migration?
+    "v"+migration.version+" 작업 복원 가능":pending&&saved?"이 탭에 임시저장된 작업":
+    accountStatus.saving?"저장 중…":accountStatus.active?"자동 저장됨":
+    saved?.link?"저장됨 · 자동 저장 꺼짐":notice||(
+      saved?"이 탭에만 저장됨":hasAccountWork?"저장한 작업 있음":"시작 전"));
+  const capability=support||state?"결과·목록과 입력 복원":"일반 입력만 복원";
+  function selectWork(copy:AccountCopy){
+    if(epoch!==sessionEpoch||disabled||locked)return;
+    open(undefined);
+    // A fresh frame prevents controls, callbacks or delayed messages from
+    // the previous work from leaking into the selected one.
+    if((saved||changed)&&!resetWork())return;
+    offer(true);fail("");chooseRemote(copy);
+  }
+  function manage(before:WorkRecord,after?:WorkRecord){
+    if(latest.current?.link?.key!==before.key&&accountStatus.item?.key!==before.key)return;
+    // A rename from an outdated screen must never rebase local edits onto
+    // someone else's revision.
+    if(after&&accountStatus.item?.revision===before.revision)writer.enable(after);
+    else if(after&&latest.current?.link?.revision===before.revision)attach(after);
+    else {writer.stop();attach();say("이 탭에만 저장됨");}
+  }
   return <div className={"plugin-work"+(pending?" plugin-work-pending":"")}>
-    <span role={error||accountStatus.error?"alert":"status"}>{error||accountStatus.error||(migration?
-      "v"+migration.version+"의 작업이 있습니다. 복원을 선택하면 호환성을 확인한 뒤 v"+version+"에 전달합니다.":pending&&initial?
-      new Date(initial.updated).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+
-        (initial.state?" · 저장한 작업을 복원하거나 삭제한 뒤 시작하세요.":" · 이 탭에 임시저장한 "+label):
-      accountStatus.saving?"계정에 저장 중…":accountStatus.active?
-        (notice||"계정에 저장했습니다.")+" · 자동 저장 중":notice||status)}</span>
-    <button type="button" disabled={disabled||accountStatus.saving} onClick={()=>open("read")}>계정 작업</button>
-    {saved&&!pending&&(accountStatus.active?
-      <button type="button" disabled={disabled||accountStatus.saving} onClick={()=>{writer.stop();say("자동 저장을 껐습니다. 계정 저장본은 유지됩니다.");}}>자동 저장 끄기</button>:
-      <button type="button" className="primary" disabled={disabled} onClick={()=>open("save")}>계정에 저장</button>)}
-    {standalone&&!pending&&!support&&<>
-      {saved?.excerpt&&<button type="button" disabled={disabled} onClick={()=>void send("view")}>보관한 문안</button>}
-      <button type="button" disabled={disabled} onMouseDown={event=>event.preventDefault()} onClick={()=>void send("selection")}>선택 문안 보관</button>
-    </>}
-    {prior&&<button type="button" disabled={disabled} onClick={()=>void send("history")}>이전 작업 보기</button>}
-    {saved&&<>
-      <button type="button" disabled={disabled} onClick={()=>void send("current")}>현재 저장본 내려받기</button>
-      <button type="button" disabled={busy||accountStatus.saving} onClick={()=>ask(true)}>임시저장 삭제</button>
-    </>}
-    {migration&&<>
-      <button type="button" disabled={disabled} onClick={startFresh}>새로 시작</button>
-      <button type="button" className="primary" disabled={disabled} onClick={()=>void send("probe")}>이전 작업 복원</button>
-    </>}
-    {dialog&&<AccountWorkDialog account={account} run={run} version={version} close={()=>open(undefined)}
-      save={dialog==="save"&&saved?{draft:saved,start:revision=>{
-        if(epoch!==sessionEpoch||blocked||!ready)return;
-        open(undefined);fail("");say("");writer.enable(revision,saved);
-      }}:undefined}
-      restore={saved||initial===undefined?undefined:copy=>{
-        if(epoch!==sessionEpoch||blocked||!ready||latest.current)return;
-        open(undefined);offer(true);fail("");chooseRemote(copy);
+    <span role={error||accountStatus.error?"alert":"status"}>
+      <b title={name}>{name}</b><small>{status} · {capability}</small>
+    </span>
+    {pending&&saved?<button type="button" className="primary" disabled={disabled} onClick={()=>void send("restore")}>이 탭 복원</button>:
+      migration?<><button type="button" disabled={disabled} onClick={startFresh}>새로 시작</button>
+        <button type="button" className="primary" disabled={disabled} onClick={()=>void send("probe")}>이전 작업 복원</button></>:
+      <button type="button" className="primary" disabled={disabled||!canSave||accountStatus.active} onClick={()=>open("save")}>저장</button>}
+    <button type="button" disabled={disabled} onClick={()=>open("read")}>이어서 작업</button>
+    <button className="icon-btn" type="button" disabled={disabled} aria-label="작업 관리" title="작업 관리" onClick={()=>open("manage")}>•••</button>
+    {dialog==="manage"&&<Modal title="작업 관리" variant="plugin-archive" close={()=>open(undefined)}>
+      <div className="panel-body pl-stack">
+        <strong>{name} · {capability}</strong>
+        <small>{support||state?"앱이 보관한 작업 결과와 직접 작성한 입력을 복원합니다.":
+          "일반 입력만 복원합니다. 결과와 목록은 제작자가 등록 화면의 개발 지시문에서 작업 복원 규격을 적용해야 합니다."}</small>
+        {canSave&&<button className="secondary" onClick={()=>open("copy")}>다른 이름으로 저장</button>}
+        {accountStatus.active&&<button className="secondary" onClick={()=>{writer.stop();open(undefined);}}>자동 저장 끄기</button>}
+        {locked&&<small>다른 작업을 시작하기 전에 현재 작업을 저장하세요.</small>}
+        <button className="secondary" disabled={locked} onClick={()=>{open(undefined);resetWork();}}>새 작업</button>
+        {standalone&&!pending&&!support&&<>
+          {saved?.excerpt&&<button className="secondary" onClick={()=>{open(undefined);view({text:saved.excerpt!,review:false});}}>보관한 문안</button>}
+          <button className="secondary" onClick={()=>{open(undefined);requestAnimationFrame(()=>void send("selection"));}}>선택 문안 보관</button>
+        </>}
+        {prior&&<button className="secondary" onClick={()=>{open(undefined);requestAnimationFrame(()=>void send("history"));}}>이전 작업 보기</button>}
+        {saved&&<>
+          <button className="secondary" onClick={()=>{open(undefined);requestAnimationFrame(()=>void send("current"));}}>현재 저장본 내려받기</button>
+          <button className="secondary" onClick={()=>{open(undefined);ask(true);}}>임시저장 삭제</button>
+        </>}
+      </div>
+    </Modal>}
+    {(dialog==="save"||dialog==="copy")&&saved&&<SaveWorkDialog account={account} run={run} draft={saved}
+      suggestion={dialog==="copy"?name+" 사본":workingTitle||undefined}
+      close={()=>open(undefined)} done={item=>{
+        if(epoch!==sessionEpoch)return;
+        open(undefined);fail("");say("");writer.enable(item);
       }}/>}
-    {pending&&saved&&<button type="button" className="primary" disabled={disabled}
-      onClick={()=>void send("restore")}>{busy?"확인 중…":state?"작업 복원":saved?.excerpt?"문안과 입력 확인":"입력값 복원"}</button>}
+    {dialog==="read"&&<AccountWorkDialog account={account} run={run} version={version} close={()=>open(undefined)}
+      manage={manage} locked={locked} restore={selectWork}/>}
     {archive&&prior&&<PluginArchive items={copies} selected={prior} canRestore={!!migration&&!remote} busy={busy}
       choose={it=>{select(it.version);if(migration)fail("");}} close={()=>showArchive(false)} download={()=>void send("download")} remove={removePrevious}/>}
     {result&&<Modal title={result.review?"선택 문안 보관":"보관한 결과 문안"} close={()=>view(undefined)}>

@@ -50,6 +50,10 @@ def test_relogin_and_upgrade_preserve_work_without_granting_plugin_storage(brows
     assert user.delete(SESSION).is_success
     assert not user.post(URL, json=dict(action="work", method="list")).is_success
     with user.web.db() as db:
+        # Reproduce the actual unnamed-work schema. The old unique constraint
+        # must be removed without replacing any record or revision.
+        db.pg.execute("""ALTER TABLE galpi_plugin_work DROP COLUMN title,
+            ADD UNIQUE(account,plugin,work_key,version,scope)""")
         for _ in range(2):
             result = upgrade_plugins(db.pg, db.namespace, tmp_path)
             assert result.returncode == 0, result.stderr
@@ -63,6 +67,12 @@ def test_relogin_and_upgrade_preserve_work_without_granting_plugin_storage(brows
     ticket = command(fresh, item, "run").json()
     listing = work(fresh, run=ticket["run"])
     assert listing["items"] == [record]
+    assert record["title"] == "기존 작업"
+    named = work(fresh, "save", run=ticket["run"], draft=DRAFT, revision="", title="2027년 예산")["item"]
+    assert named["key"] != record["key"]
+    with fresh.web.db() as db:
+        assert upgrade_plugins(db.pg, db.namespace, tmp_path).returncode == 0
+    verify(fresh, named, run=ticket["run"])
     frame = fresh.get(ticket["src"], headers=FRAME)
     assert frame.is_success
     for source in (listing, catalog, market, ticket, frame.text):
@@ -73,6 +83,50 @@ def test_relogin_and_upgrade_preserve_work_without_granting_plugin_storage(brows
     work(fresh, "read", run=ticket["run"], **ref(record), status=410)
     work(fresh, "save", run=ticket["run"], revision=record["revision"], draft=DRAFT, status=410)
     verify(fresh, record, run=command(fresh, item, "run").json()["run"])
+
+
+def test_named_work_independent_selection_rename_and_deletion(browsers):
+    user, other, outsider = browsers(), browsers(), browsers()
+    login(other, register(user))
+    register(outsider, SECOND)
+    item = upload(user, "create").json()
+    one, two = [command(client, item, "run").json()["run"] for client in (user, other)]
+    other_plugin = command(user, upload(user, "create").json(), "run").json()["run"]
+    old = work(user, "save", run=one, revision="", title=" 2026년  예산 ", draft=DRAFT)["item"]
+    assert old["title"] == "2026년 예산"
+    new = work(user, "save", run=one, revision="", title="2027년 예산", draft=DRAFT)["item"]
+    assert new["key"] != old["key"]
+    assert {r["title"] for r in work(user, run=one)["items"]} == {"2026년 예산", "2027년 예산"}
+    for invalid in (None, True, " ", "가"*81, "예산\n항목"):
+        work(user, "save", run=one, revision="", title=invalid, draft=DRAFT, status=400)
+        work(user, "rename", **ref(old), title=invalid, status=400)
+    work(user, "save", run=one, revision="", title="2026년 예산", draft=DRAFT, status=409)
+    work(user, "rename", **ref(new), title="2026년 예산", status=409)
+    work(outsider, "rename", **ref(new), title="비공개", status=404)
+    work(user, "save", run=other_plugin, **ref(new), draft=DRAFT, status=409)
+    work(user, "save", run=one, revision=old["revision"], key=new["key"], draft=DRAFT, status=409)
+    work(user, "save", run=one, revision="bad\0revision", key=new["key"], draft=DRAFT, status=409)
+    work(user, "save", run=one, **ref(new), draft=DRAFT, title="별도 작업", status=400)
+    work(user, "save", run=one, key=old["key"], revision="", draft=DRAFT, status=400)
+    work(user, "save", run=one, revision=new["revision"], draft=DRAFT, status=409)
+    changed = dict(DRAFT, fields={"text:id:item":"연간 집행액"}, state=dict(v=1, rows=[dict(amount=7000)]))
+    current = work(other, "save", run=two, draft=changed, **ref(new))["item"]
+    assert current["key"] == new["key"] and current["title"] == new["title"]
+    assert current["revision"] != new["revision"]
+    work(user, "rename", **ref(new), title="지난해", status=409)
+    renamed = work(user, "rename", **ref(current), title="2027년 예산안")["item"]
+    assert renamed["key"] == current["key"] and renamed["revision"] != current["revision"]
+    assert renamed["title"] == "2027년 예산안" and renamed["connected"]
+    work(other, "save", run=two, draft=DRAFT, **ref(current), status=409)
+    work(other, "delete", **ref(current), confirm=True, status=409)
+    verify(user, old)
+    verify(other, renamed, changed, run=two)
+    assert work(user, "delete", **ref(old), confirm=True)
+    replacement = work(user, "save", run=one, revision="", title=old["title"], draft=changed)["item"]
+    assert replacement["key"] != old["key"]
+    work(other, "save", run=two, draft=DRAFT, **ref(old), status=409)
+    verify(other, replacement, changed)
+    verify(user, renamed, changed)
 
 
 def test_stale_tab_cannot_overwrite_delete_or_recreate_saved_work(browsers):
@@ -121,6 +175,7 @@ def test_update_then_revoke_reinstall_and_delete_preserve_only_the_members_work(
     work(member, "save", run=old, revision=v1["revision"], draft=DRAFT, status=(403, 409))
     current = command(member, second, "run").json()["run"]
     verify(member, v1, run=current)
+    work(member, "save", run=current, **ref(v1), draft=DRAFT, status=409)
     v2 = save(member, current, dict(DRAFT, state={"v": 2}))
     assert v2["version"] == 2 and v1["key"] != v2["key"]
     assert bridge(member, current, "storage.get", action="storage", key=v1["key"]).json() is None
@@ -139,6 +194,7 @@ def test_update_then_revoke_reinstall_and_delete_preserve_only_the_members_work(
     assert not any(x["connected"] for x in records)
     work(member, "read", run=fresh, **ref(v1), status=(403, 409))
     verify(member, v1, run=fresh, confirm=True)
+    work(member, "save", run=fresh, **ref(v2), draft=DRAFT, status=409)
     work(member, "save", run=fresh, draft=DRAFT, revision=v2["revision"], status=409)
     copied = save(member, fresh)
     assert copied["connected"] and copied["key"] not in (v1["key"], v2["key"])
@@ -146,6 +202,9 @@ def test_update_then_revoke_reinstall_and_delete_preserve_only_the_members_work(
     work(member, run=fresh, status=403)
     verify(member, v1)
     verify(member, copied)
+    retained = work(member, "rename", **ref(v1), title="지난해 총액")["item"]
+    assert retained["title"] == "지난해 총액" and not retained["connected"]
+    verify(member, retained)
     assert work(member, "delete", **ref(copied), confirm=True)
     assert len(work(member)["items"]) == 2
     stored, = personal(member).json()["items"]
@@ -161,6 +220,7 @@ def test_durable_work_requires_the_same_upstream_login_and_routes(service):
     different = start(user, item, username="employee")["run"]
     assert not work(user, run=different)["items"]
     work(user, "read", run=different, **ref(saved), confirm=True, status=(403, 404))
+    work(user, "save", run=different, **ref(saved), draft=DRAFT, status=409)
     other = save(user, different)
     assert other["key"] != saved["key"]
     host.apps.update(parse_apps([dict(APP_CONFIG, apis=APP_CONFIG["apis"][:1])], host.network))

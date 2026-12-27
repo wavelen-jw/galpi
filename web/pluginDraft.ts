@@ -1,7 +1,7 @@
 // Never serialize the frame, ticket, conversation, a pending action or an entire page.
 export type Fields=Record<string,string|boolean>;
 export type WorkState=Record<string,unknown>;
-export type Draft={fields:Fields;updated:number;group?:string;state?:WorkState;excerpt?:string};
+export type Draft={link?:{key:string;revision:string;title:string};fields:Fields;updated:number;group?:string;state?:WorkState;excerpt?:string};
 const prefix="galpi:plugin-work:v1:";
 const limit=65536,slots=16;
 export const storageError="이 탭에 임시저장할 수 없습니다. 브라우저 저장 공간을 확인하세요.";
@@ -52,22 +52,31 @@ export function previousDrafts(account:string,handles:{version:number;resume:str
   }
   return records.sort((a,b)=>b.draft.updated-a.draft.updated);
 }
+// Match the account quota. Tab-only receipts and grouping data have a
+// separate small allowance and must not displace a valid draft.
+function fits({fields,state,excerpt,updated}:Draft,raw:string){
+  const bytes=new TextEncoder().encode(raw).length;
+  return bytes<=limit||(bytes<=limit+1024&&
+    new TextEncoder().encode(JSON.stringify({fields,state,excerpt,updated})).length<=limit);
+}
 export function readDraft(key:string):Draft|null|undefined{
   try{
     const raw=sessionStorage.getItem(key);
     if(raw===null)return null;
-    if(new TextEncoder().encode(raw).length>limit)return;
-    const {fields,updated,state,excerpt,group}=JSON.parse(raw);
+    if(raw.length>limit+1024)return;
+    const {fields,updated,state,excerpt,group,link}=JSON.parse(raw);
+    if(!fits({fields,state,excerpt,updated},raw))return;
+    const savedLink=typeof link?.key==="string"&&typeof link.revision==="string"&&typeof link.title==="string"?link:undefined;
     if(!validFields(fields)||!Number.isFinite(updated)||(state!==undefined&&!validState(state))
       ||(excerpt!==undefined&&typeof excerpt!=="string")||(group!==undefined&&typeof group!=="string"))return;
-    if(Object.keys(fields).length||state||excerpt)return {fields,updated,state,excerpt,group};
+    if(Object.keys(fields).length||state||excerpt)return {fields,updated,state,excerpt,group,link:savedLink};
   }catch{/* Keep the app usable when storage is disabled. */}
 }
 export function writeDraft(key:string,draft:Draft):string{
   if(!validFields(draft.fields)|| (draft.excerpt?.length??0)>limit)return tooLarge;
   try{
     const raw=JSON.stringify(draft);
-    if(new TextEncoder().encode(raw).length>limit)return tooLarge;
+    if(!fits(draft,raw))return tooLarge;
     if(sessionStorage.getItem(key)===null){
       const keys=Object.keys(sessionStorage).filter(k=>k.startsWith(prefix));
       if(keys.length>=slots)return "이 탭의 임시저장 16개가 가득 찼습니다. 기존 작업을 보관한 뒤 불필요한 임시저장을 삭제하세요.";

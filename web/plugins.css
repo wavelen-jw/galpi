@@ -39,8 +39,15 @@ iframe.plugin-loading {visibility:hidden;}
   border-bottom:1px solid var(--line);background:var(--well)}
 .plugin-work-pending {background:var(--tint);padding-block:8px}
 /* Reserve the action height before the first edit so saving never shifts the app. */
-.plugin-work>span {display:flex;align-items:center;min-height:30px;flex:1 0 min(170px,100%);word-break:keep-all}
+.plugin-work>span {display:grid;min-width:0;align-items:center;min-height:30px;flex:1 0 min(180px,100%);word-break:keep-all;overflow-wrap:anywhere}
+.plugin-work>span b {font-size:13px;color:var(--strong);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.plugin-work>span small {font-size:12px}
 .plugin-work>[role=alert] {color:var(--bad)}
 .plugin-work>button {font-size:12px;min-height:30px}
-.plugin-work>button:not(.primary) {color:var(--sub);margin-left:auto;text-decoration:underline;text-underline-offset:3px}
+.plugin-work>button:not(.primary,.icon-btn) {color:var(--sub);margin-left:auto;text-decoration:underline;text-underline-offset:3px}
 .plugin-work>.primary {padding:5px 10px}
+@media(max-width:480px){
+  .plugin-work>span {flex-basis:100%}
+  .plugin-work>button:not(.primary,.icon-btn) {margin-left:0}
+  .plugin-work>.icon-btn {margin-left:auto}
+}

@@ -454,7 +454,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
               <Icon name="plus" size={16}/>새 버전 등록</button>}
           </div>}
           <PermissionSummary permissions={item.permissions} installed={item.installed}/>
-          {!!stamp(item)&&<p className="pl-info">{item.workUpdated?"계정에":"이 탭에"} 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""}{item.workUpdated?" 계정 작업에서":""} 복원하세요.</p>}
+          {!!stamp(item)&&<p className="pl-info">{item.workUpdated?"계정에":"이 탭에"} 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""}{item.workUpdated?" 이어서 작업에서":""} 복원하세요.</p>}
           {item.installed&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
           {item.owned&&<div className="pl-line"><span>
             {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 직접 공유 중":item.marketVersion?"직접 공유 없음":"나만 사용"}

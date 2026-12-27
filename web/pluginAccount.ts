@@ -2,45 +2,42 @@ import {useLayoutEffect,useState} from "react";
 import {pluginRequest} from "./PluginService";
 import type {Draft} from "./pluginDraft";
 
-export type WorkRecord={key:string;id:string;name:string;version:number;updated:number;revision:string;connected:boolean};
+export type WorkRecord={key:string;id:string;name:string;title:string;version:number;updated:number;revision:string;connected:boolean};
 export type AccountCopy={item:WorkRecord;draft:Draft};
 export const workRequest=<T,>(account:string,request:Record<string,unknown>,signal?:AbortSignal)=>
   pluginRequest<T>(account,{action:"work",...request},signal);
 
-type Status={active:boolean;saving?:boolean;error?:string};
+type Status={item?:WorkRecord;active:boolean;saving?:boolean;error?:string};
 const writers=new Map<string,WorkWriter>();
 
 // Only a deliberate account save, or restoring this installation's exact
 // edition, starts a writer. Coalesce edits, serialize revisions across requests
 // and stop on conflicts. Never copy tab handles to the server.
 class WorkWriter {
-  private revision?:string;
+  private item?:WorkRecord;
   private next?:Draft;
   private sending?:Promise<boolean>;
   private timer=0;
   private generation=0;
   private failed=false;
   constructor(private account:string,private run:string,private status:(s:Status)=>void){}
-  enable(revision:string,draft?:Draft){
-    this.revision=revision;
+  enable(item:WorkRecord){
+    this.item=item;
     this.failed=false;
-    if(draft){
-      this.update(draft);
-      void this.flush();
-    }else this.status({active:true});
+    this.status({active:true,item});
   }
   stop(){
     this.generation++;
     window.clearTimeout(this.timer);
-    this.revision=undefined;
+    this.item=undefined;
     this.next=undefined;
     this.failed=false;
     this.status({active:false});
   }
   update(draft:Draft){
-    if(this.revision===undefined)return;
+    if(!this.item)return;
     this.next=draft;
-    this.status({active:true,saving:true});
+    this.status({active:true,item:this.item,saving:true});
     window.clearTimeout(this.timer);
     this.timer=window.setTimeout(()=>void this.flush(),350);
   }
@@ -55,21 +52,21 @@ class WorkWriter {
   private async write(){
     const generation=this.generation;
     try{
-      while(this.next&&this.revision!==undefined){
+      while(this.next&&this.item){
         const {fields,state,excerpt,updated}=this.next;
         this.next=undefined;
         const {item}=await pluginRequest<{item:WorkRecord}>(this.account,{
-          action:"work",method:"save",run:this.run,revision:this.revision,
+          action:"work",method:"save",run:this.run,key:this.item.key,revision:this.item.revision,
           draft:{fields,state,excerpt,updated},
         },AbortSignal.timeout(12000),true);
         if(generation!==this.generation)return true;
-        this.revision=item.revision;
+        this.item=item;
       }
-      this.status({active:true});
+      this.status({active:true,item:this.item});
       return true;
     }catch(e){
       if(generation!==this.generation)return true;
-      this.revision=undefined;
+      this.item=undefined;
       this.next=undefined;
       this.failed=true;
       const reason=e instanceof Error?e.message:"연결을 확인하세요.";

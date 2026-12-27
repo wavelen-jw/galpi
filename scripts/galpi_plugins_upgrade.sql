@@ -33,6 +33,19 @@ ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS data_key te
 -- the browser until their owner chooses to save them.
 \ir ../galpi/plugins.sql
 
+-- Give each previously unnamed snapshot a visible title. Keep its immutable
+-- ID, contents, revision and original installation/login boundary intact.
+ALTER TABLE galpi_plugin_work ADD COLUMN IF NOT EXISTS title text NOT NULL
+    DEFAULT '기존 작업' CHECK (length(title) BETWEEN 1 AND 80);
+DO $named_work$
+BEGIN
+    IF to_regclass('galpi_plugin_work_title_key') IS NULL THEN
+        ALTER TABLE galpi_plugin_work
+            DROP CONSTRAINT galpi_plugin_work_account_plugin_work_key_version_scope_key,
+            ADD CONSTRAINT galpi_plugin_work_title_key UNIQUE(account,plugin,work_key,version,scope,title);
+    END IF;
+END $named_work$;
+
 -- A pre-upgrade tab used the unprefixed grant for its local work namespace.
 -- Seed it once, never reset it to the latest run grant on subsequent upgrades.
 ALTER TABLE galpi_plugin_installs ADD COLUMN IF NOT EXISTS work_key text;

@@ -39,7 +39,8 @@ def _ready(db):
         if not str(exc).startswith("upgrade_schema_required:"):
             raise
         raise HTTPException(503, "플러그인 저장소를 먼저 설치하세요.") from None
-    if not db.execute("""SELECT 1 FROM pg_attribute WHERE attrelid='galpi_plugin_installs'::regclass
+    if not db.execute("""SELECT 1 FROM pg_attribute WHERE to_regclass('galpi_plugin_work_title_key') IS NOT NULL
+            AND attrelid='galpi_plugin_installs'::regclass
             AND attname='work_key' AND atttypid='text'::regtype AND attnotnull AND NOT attisdropped""").fetchone():
         raise HTTPException(503, "플러그인 저장소 업그레이드가 필요합니다.")
 

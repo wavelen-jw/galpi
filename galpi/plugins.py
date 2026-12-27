@@ -317,7 +317,7 @@ class PluginHost:
                 self.permission(db, uid, data.get("run"), data.get("method"), name)
                 return True
             if action == "work":
-                if data.get("method") in ("save", "delete"):
+                if data.get("method") in ("save", "rename", "delete"):
                     db.execute("BEGIN IMMEDIATE")
                     _identity(db, name, uid)
                 target = None
