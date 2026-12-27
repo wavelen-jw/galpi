@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, readdirSync } from "node:fs";
+import { readFileSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, constants, gzipSync } from "node:zlib";
 
@@ -18,6 +18,7 @@ if (process.env.GALPI_ONEDIT_PEER_RUNTIME || process.env.GALPI_LINK_SDK)
   throw Error("Use the paired Onedit 2.1 kit for collaboration");
 const liveKits = JSON.parse(readFileSync("galpi/onedit/live-kits.json", "utf8"));
 const version = JSON.parse(stamp).version;
+const galpiVersion = JSON.parse(readFileSync("package.json", "utf8")).version;
 const paired = Object.hasOwn(liveKits, version);
 const liveDir = paired ? join(kit, "sdk") : undefined;
 const liveManifest = liveDir && join(liveDir, "SDK-DIST-SHA256.json");
@@ -47,6 +48,15 @@ export default {
     __ONEDIT_210__: paired, __ONEDIT_MEMOS__: paired || ["2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_HOST_OPEN__: paired || ["2.0.9","2.0.10","2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
   plugins: [{
     name: "galpi-onedit-release",
+    writeBundle({dir}) {
+      // Vite copies public/ verbatim. Stamp only the built, downloadable guide.
+      const file = join(dir, "about/index.html");
+      const guide = readFileSync(file, "utf8");
+      const marker = "<!--galpi-build-->";
+      if (guide.split(marker).length !== 2 || ![galpiVersion, version].every(
+        value => /^\d+\.\d+\.\d+$/.test(value))) throw Error("Invalid Galpi or Onedit guide version");
+      writeFileSync(file, guide.replace(marker, ` · 갈피 ${galpiVersion} · 온편집 ${version}`));
+    },
     config(config) {
       if (config.base !== "/work/") return;
       return {build: {rollupOptions: {output: {

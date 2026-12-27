@@ -178,6 +178,9 @@ def identify(msg, spec):
 
 def identify_fields(spec, title, sender, label, stamp_at, message, thread, *, filenames=()):
     """Match structured mail fields and the provider's evidence of a reply relationship."""
+    # A request sent to oneself may also be present in the inbox.
+    if message and message == spec.get("message"):
+        return None
     target = spec["addresses"].get(sender)
     if stamp_at and stamp_at < spec["time"]:
         return None

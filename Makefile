@@ -1,10 +1,27 @@
 SHELL := /bin/bash
+.DEFAULT_GOAL := install-quick
 PY := .venv/bin/python
 QA := .venv-qa/bin
 SEM := .venv-semgrep/bin/semgrep
 TOOLS := output/qa
 CHECK := env -i HOME="$(HOME)" PATH="$(CURDIR)/.venv/bin:$(PATH)" LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH="$(if $(PLAYWRIGHT_BROWSERS_PATH),$(PLAYWRIGHT_BROWSERS_PATH),$(HOME)/.cache/ms-playwright)" PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-.PHONY: install-quick test-quick install build lint typecheck test test-e2e security sbom verify offline
+.PHONY: install-quick test-quick install build lint typecheck test test-e2e security sbom verify offline release-check release-prepare deploy release-finish
+
+RELEASE := python3 scripts/galpi_release.py
+BUMP ?= auto
+PUBLISH := $(if $(filter 1,$(GALPI_RELEASE_PUSH)),--push,)
+
+release-check:
+	$(RELEASE) check
+
+release-prepare:
+	$(RELEASE) prepare --bump "$(BUMP)"
+
+deploy:
+	$(RELEASE) deploy --script "$(GALPI_DEPLOY_SCRIPT)" --bump "$(BUMP)" $(PUBLISH)
+
+release-finish:
+	$(RELEASE) finish $(PUBLISH)
 
 install-quick:
 	python3.12 -m venv .venv
@@ -15,7 +32,7 @@ install-quick:
 	npm ci --ignore-scripts
 
 test-quick:
-	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/galpi/test_models.py tests/galpi/test_accounts.py tests/backend/test_boundary_contracts.py
+	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/test_galpi_release.py tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/galpi/test_models.py tests/galpi/test_accounts.py tests/backend/test_boundary_contracts.py
 	node --test scripts/*_check.mjs scripts/reference_markdown.mjs
 
 install:

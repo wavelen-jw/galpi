@@ -89,6 +89,19 @@ def test_round_number_is_not_a_deadline():
     assert messages.suggestions(wire(item)) == ""
 
 
+def test_self_addressed_request_is_not_a_reply(spec):
+    item = mail(when=SENT)
+    item["To"] = item["From"]
+    item.replace_header("Message-ID", REFERENCE)
+    assert messages.identify(wire(item), spec) is None
+    # Neither the sender nor an identical timestamp rules out a real reply.
+    reply = mail(when=SENT, parent=REFERENCE)
+    assert messages.identify(wire(reply), spec)["threaded"]
+    del reply["Message-ID"]
+    del reply["In-Reply-To"]
+    assert messages.identify(wire(reply), dict(spec, message=""))["target"] == "target-a"
+
+
 def test_reference_chain_beats_retitled_reply_and_requires_known_address(spec):
     reply = mail("첨부했습니다")
     reply["References"] = f"{REFERENCE} <forward@example.org>"
