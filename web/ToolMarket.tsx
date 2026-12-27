@@ -3,7 +3,7 @@ import {Icon,Modal,useAction} from "./ui";
 import {recentWork} from "./pluginDraft";
 import {permissionHelp,pluginPermissions} from "./pluginPermissions";
 import {ShareTargets} from "./PluginLibrary";
-import {BundleEditor,BundleMembers,Badge,labels,identity,type Reference} from "./ToolBundle";
+import {BundleAdd,BundleEditor,BundleMembers,Badge,labels,identity,type Reference} from "./ToolBundle";
 import "./toolMarket.css";
 
 export type Kind="skill"|"plugin"|"connector"|"bundle";
@@ -17,15 +17,17 @@ export type MarketItem={
   latest?:string;workKey?:string;workUpdated?:number|null;revision:number;
   uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
   updatedEdition?:boolean;automatic?:boolean;
+  questions?:string[];requiresLogin?:boolean;serverAuth?:boolean;
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };
 type Catalog={bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;admin:boolean};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
+  start:(question:string)=>void;
   onAction:(action:Action,kind:Kind,item?:MarketItem)=>void};
-type Page="create"|"edit"|"share"|"remove"|"list"|"detail"|"manage"|"publish"|"stop"|"report";
-const headings={create:"묶음 만들기",edit:"묶음 편집",share:"직접 공유",remove:"묶음 삭제",list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지",report:"도구 신고"};
+type Page="addSelected"|"create"|"edit"|"share"|"remove"|"list"|"detail"|"manage"|"publish"|"stop"|"report";
+const headings={addSelected:"도구 선택 및 권한 확인",create:"묶음 만들기",edit:"묶음 편집",share:"직접 공유",remove:"묶음 삭제",list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지",report:"도구 신고"};
 const tabs=["둘러보기","내 도구","공유받음"] as const;
 const orders=["인기순","관리자 추천","신규순"] as const;
 const kinds:Kind[]=["skill","plugin","connector","bundle"];
@@ -103,9 +105,11 @@ function Publish({catalog,item,submit,busy}:FormProps){
           onChange={e=>{check(false);setAssets(e.target.checked?[...assets,asset.id]:assets.filter(id=>id!==asset.id));}}/>{asset.name}</label>):
         <small>연결된 자료가 없습니다.</small>}
     </fieldset>}
-    {item.kind==="bundle"&&<p className="tm-full">{item.description}</p>}
+    {item.kind==="bundle"&&<div className="tm-full">{item.description}
+      {item.questions?.map((q,i)=><p key={i}>질문 {i+1} · {q}</p>)}
+    </div>}
     <p className="tm-help">{item.kind==="bundle"?
-      "업무 이름과 사용 설명을 게시합니다. 구성 도구는 이용자 본인의 권한에 따라 표시됩니다. 원본 권한과 설치 상태, 개인 작업은 공유되지 않습니다.":
+      "업무 이름과 사용 설명, 예시 질문을 게시합니다. 구성 도구는 이용자 본인의 권한에 따라 표시됩니다. 원본 권한과 설치 상태, 개인 작업은 공유되지 않습니다.":
       item.kind==="skill"?
       "지침과 여기서 선택한 자료만 게시합니다. 직접 공유 설정은 그대로 유지됩니다. 개인 대화와 메모리는 제외됩니다. 복제된 사본은 회수할 수 없습니다.":
       "등록한 앱과 앱 내부의 자료가 공개됩니다. 파일에 인증정보나 개인 자료가 없는지 확인하세요. 이용자는 각자 본인 권한으로 실행합니다."}
@@ -134,12 +138,13 @@ function Publish({catalog,item,submit,busy}:FormProps){
     </label>
     <label className="tm-check"><input type="checkbox" required checked={checked} onChange={e=>check(e.target.checked)}/>
       공개 판본과 포함 자료, 게시 범위를 확인했습니다.</label>
-    {item.published&&item.kind==="plugin"&&<>
+    {item.published&&(item.kind==="plugin"||item.kind==="bundle")&&<>
       {narrow&&<p role="alert">신청 즉시 새 범위 밖의 마켓 접근 권한이 회수됩니다. 반려하거나 요청을 취소해도 공개 범위는 복원되지 않습니다.</p>}
       {catalog.approval&&<p>{narrow?"새 범위 안에 남는 사용자는":"기존 마켓 사용자는"} 심사 대기 중이거나 반려된 경우에도 기존 승인본을 계속 이용합니다.</p>}
-      <p>기존 사용자는 업데이트를 선택할 때까지 설치한 판본으로 계속 작업할 수 있습니다.</p>
+      {item.kind==="plugin"?<p>기존 사용자는 업데이트를 선택할 때까지 설치한 판본으로 계속 작업할 수 있습니다.</p>:
+        <p>새 판본이 게시되면 마켓의 묶음이 교체됩니다. 개별 설치와 인증은 유지됩니다.</p>}
     </>}
-    {item.published&&item.kind!=="plugin"&&<p>기존 게시를 교체합니다. 이전 게시로만 이용 권한을 받은 사용자는 접근이 중단될 수 있습니다.</p>}
+    {item.published&&item.kind!=="plugin"&&item.kind!=="bundle"&&<p>기존 게시를 교체합니다. 이전 게시로만 이용 권한을 받은 사용자는 접근이 중단될 수 있습니다.</p>}
     {catalog.approval&&<p>관리자가 승인하면 마켓에 공개됩니다.</p>}
     <div className="tm-actions"><button className="primary" disabled={busy||!checked||!scope||!field||!example.trim()||invalid}>
       {catalog.approval?"게시 승인 요청":"게시하기"}</button></div>
@@ -161,8 +166,8 @@ function Report({item,busy,submit}:Omit<FormProps,"catalog">){
   </form>;
 }
 
-function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember}:Omit<FormProps,"catalog"|"item">&{
-  showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
+function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember,start}:Omit<FormProps,"catalog"|"item">&{
+  start:Props["start"];showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
 }){
   const {kind}=item;
   const manage=kind!=="bundle"&&(kind==="connector"?catalog.admin:kind==="plugin"||skills);
@@ -184,7 +189,8 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember}:
     </div>
     <p className="tm-full">{item.description||empty[kind]}</p>
     {kind==="bundle"&&<>
-      <BundleMembers item={item} items={catalog.items} show={showMember} busy={busy}/>
+      <BundleMembers item={item} items={catalog.items} show={showMember} busy={busy} skills={skills}
+        add={()=>open("addSelected")} start={start}/>
       {item.owned&&<div className="tm-actions" inert={busy}>
         <button className="tm-link" onClick={()=>open("remove")}>묶음 삭제</button>
         <button className="secondary" onClick={()=>open("edit")}>묶음 편집</button>
@@ -218,6 +224,10 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit,showMember}:
       {kind==="connector"&&<button className="primary" disabled={!usable} onClick={()=>act("query",kind,item)}>자료 조회</button>}
     </div>
     {item.published&&!item.owned&&<div className="tm-report-link"><button disabled={busy} className="tm-link" onClick={()=>open("report")}>신고</button></div>}
+    {kind==="bundle"&&item.owned&&item.version!==(item.reviewVersion??item.marketVersion)&&(item.reviewVersion||item.marketVersion)&&
+      <p className="tm-help">편집본 v{item.version}은 아직 제출하지 않았습니다.
+        {!item.live&&item.marketVersion&&" 마켓에는 v"+item.marketVersion+"이 게시 중입니다."}
+        {!item.live&&item.reviewVersion&&" 이전 신청 판본은 v"+item.reviewVersion+"입니다."}</p>}
     {item.live?<p className="tm-help">v{item.live.version}은 {scopeName(item.live)}에 계속 게시 중입니다.
       {" "}v{item.reviewVersion} 신청({scopeName(item)})은 {item.status==="pending"?"승인 대기 중입니다.":"반려됐습니다."}</p>:
       item.owned&&<>
@@ -255,7 +265,7 @@ function Register({admin,skills,act}:{admin:boolean;skills:boolean;act:Props["on
 export function ToolMarket(props:Props){
   return <MarketSession key={JSON.stringify([props.account,props.model,props.workspace])} {...props}/>;
 }
-function MarketSession({account,model,workspace,skills,close,onAction}:Props){
+function MarketSession({account,model,workspace,skills,close,onAction,start}:Props){
   const [catalog,load]=useState<Catalog>();
   const [tab,changeTab]=useState<typeof tabs[number]>("둘러보기");
   const [type,filter]=useState<Kind|"">("");
@@ -293,7 +303,7 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
       backTo.current="";
     }
   },[page,selection]);
-  const send=useAction(async(data:RequestData={action:"market.list"},detailKey?:string)=>{
+  const send=useAction(async(data:RequestData={action:"market.list"},detailKey?:string,question?:string)=>{
     current.current?.abort();
     const controller=new AbortController();
     current.current=controller;
@@ -317,10 +327,16 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
       }
       const next=result.bundleId?"bundle/"+result.bundleId:detailKey??selection;
       if(next){
-        if(!(result as Catalog).items.some(it=>identity(it)===next)){
+        const fresh=(result as Catalog).items.find(it=>identity(it)===next);
+        if(!fresh){
           go("list");fail("사용할 수 없는 도구입니다. 목록을 갱신했습니다.");return;
         }
         select(next);go("detail");
+        if(question){
+          if(fresh.kind!=="bundle"||fresh.version!==item?.version)fail("묶음이 변경됐습니다. 질문을 다시 선택하세요.");
+          else start(question);
+          return;
+        }
       }
       if(data.action==="market.bundle.create")notify("묶음을 만들었습니다. 직접 공유하거나 마켓에 게시할 수 있습니다.");
       if(data.action==="market.bundle.update")notify("묶음을 편집했습니다. 직접 공유 설정은 유지됩니다.");
@@ -328,6 +344,7 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
       if(data.action==="market.publish")notify(result.items.find((it:MarketItem)=>identity(it)===next)?.status==="pending"?"관리자에게 게시 승인을 요청했습니다.":"마켓에 게시했습니다.");
       if(data.action==="market.pin")notify(data.kind==="bundle"?
         (data.pinned?"내 도구에 묶음을 추가했습니다. 각 도구의 권한은 유지됩니다.":"내 도구에서 묶음을 제거했습니다. 개별 도구는 유지됩니다."):data.pinned?"내 도구의 즐겨찾기에 고정했습니다.":"즐겨찾기에서 고정을 해제했습니다.");
+      if(data.action==="market.addSelected")notify("선택한 도구를 내 도구에 추가했습니다. 로그인은 실행 시 진행합니다.");
       if(data.action==="market.report")notify("신고를 접수했습니다. 관리자가 검토합니다.");
       if(data.action==="market.stop")notify("마켓 게시를 중지했습니다. 직접 공유 설정은 유지됩니다.");
       if(data.action==="market.withdraw")notify("신청을 취소했습니다. 현재 게시 중인 판본과 범위가 유지됩니다.");
@@ -430,6 +447,8 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
       </>}
       {catalog&&(page==="create"||page==="edit")&&<BundleEditor item={page==="edit"?item:undefined} items={catalog.items} busy={busy}
         submit={data=>page==="edit"?mutate(data):void send(data)}/>}
+      {catalog&&item&&page==="addSelected"&&<BundleAdd item={item} items={catalog.items} busy={busy} skills={skills}
+        submit={selected=>mutate({action:"market.addSelected",selected})}/>}
       {catalog&&item&&page==="share"&&<div className="tm-share-editor" inert={busy}>
         <ShareTargets account={account} bundle item={{name:item.name,users:item.shareUsers,orgs:item.shareOrgs}}
           catalog={{accounts:catalog.bundleAccounts??{},orgs:catalog.bundleOrgs??[]}}
@@ -445,7 +464,8 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
       </section>}
       {catalog&&page==="manage"&&<Register admin={catalog.admin} skills={skills} act={onAction}/>}
       {item&&page==="report"&&<Report {...{item,busy}} submit={mutate}/>}
-      {catalog&&item&&page==="detail"&&<Detail {...{catalog,item,skills,busy}} submit={mutate} open={go} continued={continued(item)} act={onAction}
+      {catalog&&item&&page==="detail"&&<Detail {...{catalog,item,skills,busy}} start={question=>void send(undefined,selection,question)}
+        submit={mutate} open={go} continued={continued(item)} act={onAction}
         showMember={tool=>{fromBundle.current=selection;void send(undefined,identity(tool));}}/>}
       {catalog&&item&&page==="publish"&&<Publish {...{catalog,item,busy}} submit={mutate}/>}
       {item&&page==="stop"&&<section className="tm-stack">

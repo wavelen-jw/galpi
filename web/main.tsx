@@ -1635,10 +1635,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       void navigate(async () => { await refresh(next); choose(next); });
     } else choose(next);
   }
-  async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask},resumeStudio=false) {
+  async function startChat(project?:{id:string;title:string;space?:string},task?:{space:string;note?:NoteTask},resumeStudio=false,question?:string) {
     const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
     const needsChoice=selected.length>0 || selectedSources.length>0 || input.trim().length>=30 || input.trim().includes("\n");
-    if(clearing && needsChoice && !task &&
+    if(question){
+      const other=drafts.current.get("");
+      if(((clearing&&(input||needsChoice))||(!clearing&&(other?.text||other?.files.length||draftStore.read(""))))&&
+          !confirm("새 대화에 작성 중인 글과 첨부 선택이 있습니다. 예시 질문으로 바꿀까요?"))return;
+    }else if(clearing && needsChoice && !task &&
         !confirm("작성 중인 글과 첨부 선택을 버리고 새 대화를 시작할까요? 취소하면 계속 작성할 수 있습니다."))return;
     if(!await work.departure())return;
     if (!leaveStream())return;
@@ -1657,6 +1661,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         return navigate(async () => {
           if (model !== storage && !common) await refresh(model);
           setSourcePicks(undefined);
+          if(question){
+            drafts.current.delete("");draftStore.write("",question);setResetDraft("");
+            setChat(null);setWorkspace(sourceSpace);select([]);setFailedFiles([]);setNewProject(undefined);
+            I(question);C(false);W(false);A(false);requestComposerFocus(true);return;
+          }
           setResetDraft(clearing && !needsChoice && !project && !task ? input : "");
           if(clearing && task)draftStore.write("","");
           if(task){
@@ -2139,7 +2148,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </Modal>}
     {canConsult && marketBinding===sourceBinding && demo?.workspace && <ToolMarket
       account={demo.workspace} workspace={sourceSpace} model={model} skills={canPickSkill}
-      close={()=>showMarket("")} onAction={performTool}/>}
+      close={()=>showMarket("")} onAction={performTool} start={question=>{
+        if(marketContext()!==sourceBinding)return;
+        showMarket("");void startChat(undefined,undefined,false,question);
+      }}/>}
     {plugins.dialog}
     {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
       model={model} workspace={sourceSpace} onlyId={skillSource?.id??sourceDialog.source} close={()=>setSourceDialog(undefined)}

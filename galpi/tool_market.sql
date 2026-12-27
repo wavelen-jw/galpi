@@ -32,6 +32,26 @@ CREATE TABLE IF NOT EXISTS galpi_market_bundles (
     organizations text[] NOT NULL DEFAULT '{}',
     share_revision bigint NOT NULL DEFAULT 0
 );
+ALTER TABLE galpi_market_bundles ADD COLUMN IF NOT EXISTS questions text[] NOT NULL DEFAULT '{}'
+    CHECK (cardinality(questions)<=5);
+
+-- The editable bundle stays private or directly shared. Preserve the exact
+-- submitted text and ordered references separately from any later edits.
+ALTER TABLE galpi_market ADD COLUMN IF NOT EXISTS bundle_edition jsonb
+    CHECK (bundle_edition IS NULL OR (
+        kind='bundle' AND jsonb_array_length(bundle_edition->'members') BETWEEN 1 AND 100
+        AND jsonb_array_length(bundle_edition->'questions')<=5
+    ) IS TRUE);
+ALTER TABLE galpi_market ADD COLUMN IF NOT EXISTS bundle_review jsonb
+    CHECK (bundle_review IS NULL OR (
+        kind='bundle' AND status='public' AND bundle_edition IS NOT NULL
+        AND bundle_review->>'status' IN ('pending','rejected')
+        AND bundle_review->>'version' ~ '^[1-9][0-9]*$'
+        AND bundle_review->>'scope' IN ('org','all')
+        AND ((bundle_review->>'scope'='all')=(bundle_review->>'org'=''))
+        AND jsonb_array_length(bundle_review->'edition'->'members') BETWEEN 1 AND 100
+        AND jsonb_array_length(bundle_review->'edition'->'questions')<=5
+    ) IS TRUE);
 
 -- Only a live app can have a second, unapproved submission. Access checks
 -- continue to read the ordinary typed publication columns exclusively.

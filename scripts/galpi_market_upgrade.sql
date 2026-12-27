@@ -1,6 +1,6 @@
 -- Run as the member schema owner after backup, before starting the new web build.
--- Re-run for existing markets. This also installs galpi_market.plugin_review
--- without promoting pending submissions or recreating withdrawn installations.
+-- Re-run for existing markets to install publication review and bundle questions.
+-- Pending requests and previously stopped publications keep their status.
 -- psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_market_upgrade.sql
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
@@ -43,5 +43,16 @@ BEGIN
             AND atttypid='jsonb'::regtype AND NOT attisdropped AND NOT attnotnull) THEN
         RAISE EXCEPTION 'galpi_market_review_column_required';
     END IF;
+    IF (SELECT count(*) FROM pg_attribute WHERE attrelid='galpi_market'::regclass
+          AND attname IN ('bundle_edition','bundle_review') AND atttypid='jsonb'::regtype
+          AND NOT attisdropped AND NOT attnotnull)<>2 THEN
+        RAISE EXCEPTION 'galpi_market_bundle_columns_required';
+    END IF;
 END $verify$;
+-- A revised, private copy is never evidence of an earlier submission.
+-- Capture only the exact edition still available from a 4-3 installation.
+UPDATE galpi_market m SET bundle_edition=jsonb_build_object('name',b.name,'description',b.description,
+        'members',b.members,'questions',b.questions)
+    FROM galpi_market_bundles b WHERE m.kind='bundle' AND m.bundle_edition IS NULL
+    AND b.id=m.source AND b.owner=m.owner AND b.version::text=m.version;
 COMMIT;

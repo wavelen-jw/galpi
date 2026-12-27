@@ -216,23 +216,31 @@ MARKET_SCRIPT = r"""
     if (item.live) {
       const live = item.live;
       line('현재 게시','v'+live.version+' · '+live.name+' · '+scopeLabel(live));
-      line('현재 권한',pluginPermissions(live.permissions));
+      if (item.kind==='plugin') line('현재 권한',pluginPermissions(live.permissions));
       line('신청 판본','v'+item.version+' · '+states[item.status]);
     } else line('판본',item.version);
     line('이용 조건',item.conditions);
     line('필요 권한',item.kind==='plugin' ? pluginPermissions(item.permissions) : item.permissions);
-    if (item.live) {
+    if (item.live && item.kind==='plugin') {
       const added = item.permissions.filter(p=>!item.live.permissions.includes(p));
       if (added.length) line('추가 권한',pluginPermissions(added));
     }
     line(item.kind==='bundle'?'구성':'포함 자료',item.materials);
+    if (item.kind==='bundle') {
+      line('예시 질문',item.questions);
+      (item.reviewMembers||[]).forEach((tool,index)=>{
+        const label = String(index+1)+'. '+(tool?kinds[tool.kind]:'도구');
+        if (!tool) return line(label,'이용할 수 없는 도구');
+        line(label,[tool.name+' · '+tool.author,'필요 권한 · '+pluginPermissions(tool.permissions)]);
+      });
+    }
     if (item.status!=='private') line(item.live?'신청 범위':'게시 범위',scopeLabel(item));
     if (!connector) {
       line('업무 분야',item.field);
       line('키워드',item.tags.join(' · '));
       line('사용 예',item.example);
     }
-    line('최근 30일','이용자 '+item.users.toLocaleString('ko-KR')+'명 · 이용 '+item.uses.toLocaleString('ko-KR')+'회'+
+    if (item.kind!=='bundle') line('최근 30일','이용자 '+item.users.toLocaleString('ko-KR')+'명 · 이용 '+item.uses.toLocaleString('ko-KR')+'회'+
       (Number.isInteger(item.repeaters) ? ' · 이틀 이상 이용한 사람 '+item.repeaters.toLocaleString('ko-KR')+'명' : ''));
     get('stop').hidden = !item.published && !['public','outdated'].includes(item.status);
     get('approve').hidden = get('reject').hidden = !pending;
@@ -302,7 +310,8 @@ MARKET_SCRIPT = r"""
     request('approval',{approval},approval?'게시 승인제를 켰습니다.':'게시 승인제를 껐습니다.');
   };
   get('approve').onclick = () => {
-    const question = currentItem.live ?
+    const question = currentItem.live && currentItem.kind==='bundle' ?
+      '현재 게시 중인 묶음을 확인한 v'+currentItem.version+'으로 교체할까요?' : currentItem.live ?
       'v'+currentItem.version+'을 신청 범위로 게시할까요? 기존 사용자는 업데이트할 때까지 설치한 판본으로 작업할 수 있습니다.' :
       '확인한 판본과 범위로 마켓에 게시할까요?';
     if (confirm(question))

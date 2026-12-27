@@ -379,6 +379,24 @@ def _select(db, uid, orgs, row, data, allow_url):
         _install(db, uid, row["id"], target, requested, market=target == row["publication"])
 
 
+def add_offered(db, uid, orgs, data, allow_url):
+    """Install just the reviewed edition inside the caller's write transaction."""
+    key, version = data.get("id"), data.get("version")
+    row = preview(db, uid, orgs, key, version)
+    if "latest" in data:
+        _latest(row, data)
+    if allow_url and not allow_url(uid, row["address"]):
+        raise HTTPException(403, _UNAVAILABLE)
+    if row["grant_key"]:
+        raise HTTPException(409, _CHANGED)
+    if permissions(data.get("permissions", [])) != row["permissions"]:
+        raise HTTPException(409, "추가할 플러그인의 권한을 다시 확인하세요.")
+    # Retire an inaccessible stale pin (e.g. after a change of institution)
+    # without reconnecting its data or history to this new installation.
+    db.execute("DELETE FROM galpi_plugin_installs WHERE account=? AND plugin=?", (uid, key))
+    _install(db, uid, key, version, row["permissions"], market=version == row["publication"])
+
+
 def change(db, uid, orgs, data, *, allow_url=None):
     action = data.get("action")
     if action == "people":
@@ -387,22 +405,14 @@ def change(db, uid, orgs, data, *, allow_url=None):
         return catalog(db, uid, orgs, allow_url=allow_url)
     _ready(db)
     db.execute("BEGIN IMMEDIATE")
+    if action == "add":
+        add_offered(db, uid, orgs, data, allow_url)
+        return catalog(db, uid, orgs, allow_url=allow_url)
     key, version = data.get("id"), data.get("version")
-    row = preview(db, uid, orgs, key, version) if action == "add" else _current(db, uid, orgs, key, version)
+    row = _current(db, uid, orgs, key, version)
     if "latest" in data:
         _latest(row, data)
-    if action == "add":
-        if allow_url and not allow_url(uid, row["address"]):
-            raise HTTPException(403, _UNAVAILABLE)
-        if row["grant_key"]:
-            raise HTTPException(409, _CHANGED)
-        if permissions(data.get("permissions", [])) != row["permissions"]:
-            raise HTTPException(409, "추가할 플러그인의 권한을 다시 확인하세요.")
-        # Retire an inaccessible stale pin (e.g. after a change of institution)
-        # without reconnecting its data or history to this new installation.
-        db.execute("DELETE FROM galpi_plugin_installs WHERE account=? AND plugin=?", (uid, key))
-        _install(db, uid, key, version, row["permissions"], market=version == row["publication"])
-    elif action in ("switch", "restore"):
+    if action in ("switch", "restore"):
         _select(db, uid, orgs, row, data, allow_url)
     elif action == "remove":
         db.execute("DELETE FROM galpi_plugin_installs WHERE account=? AND plugin=?", (uid,key))

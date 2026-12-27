@@ -12,6 +12,16 @@ def _available(items):
     return {(i["kind"], i["id"]) for i in items if i["kind"] != "bundle" and i["available"]}
 
 
+def edition(db, uid, key, version):
+    # Capture only author-controlled public fields. Never persist the viewer's
+    # resolved catalog, installation state, audience or a client-supplied copy.
+    row = db.execute("""SELECT name,description,members,questions FROM galpi_market_bundles
+        WHERE id=? AND owner=? AND version::text=?""", (key, uid, version)).fetchone()
+    if not row:
+        raise Problem("묶음 판본을 다시 확인하세요.", 409)
+    return {field: row[field] for field in ("name", "description", "members", "questions")}
+
+
 def catalog(db, uid, org, items):
     # Resolve in the viewer's own catalog, after organization, model, network
     # and publication checks. Never return the identity of an unavailable tool.
@@ -21,19 +31,25 @@ def catalog(db, uid, org, items):
         FROM galpi_market_bundles b JOIN galpi_accounts a ON a.workspace=b.owner
         WHERE a.first_login IS NOT NULL AND NOT EXISTS (SELECT 1 FROM settings
             WHERE value='1' AND name='work.suspended.'||b.owner))
-        SELECT * FROM audience b WHERE owner=:uid OR shared OR EXISTS (
-            SELECT 1 FROM galpi_market m WHERE m.kind='bundle' AND m.source=b.id
-            AND m.owner=b.owner AND m.version=b.version::text AND m.status='public'
-            AND (m.scope='all' OR (m.scope='org' AND m.org=:org)))
-        ORDER BY b.name,b.id""", dict(uid=uid, org=org))
+        SELECT b.*,m.bundle_edition,m.version AS published_version
+        FROM audience b LEFT JOIN galpi_market m ON m.kind='bundle' AND m.source=b.id
+            AND m.owner=b.owner AND m.status='public' AND (m.scope='all' OR (m.scope='org' AND m.org=:org))
+        WHERE b.owner=:uid OR b.shared OR m.bundle_edition IS NOT NULL
+        ORDER BY CASE WHEN b.owner=:uid OR b.shared THEN b.name ELSE m.bundle_edition->>'name' END,b.id""",
+        dict(uid=uid, org=org))
     bundles = []
     recipients = set()
     for row in rows:
         own = row["owner"] == uid
+        # Explicit direct shares follow the author. A marketplace user only
+        # ever gets the approved snapshot, even when it has since been edited.
+        latest = own or row["shared"]
+        content = row if latest else row["bundle_edition"]
         members = [dict(kind=ref["kind"], id=ref["id"]) if (ref["kind"], ref["id"]) in allowed else None
-                   for ref in row["members"]]
-        entry = dict(key=row["id"], name=row["name"], description=row["description"],
-                     author=row["display_name"] or "사용자", version=row["version"], owned=own,
+                   for ref in content["members"]]
+        entry = dict(key=row["id"], name=content["name"], description=content["description"],
+                     questions=content["questions"], author=row["display_name"] or "사용자",
+                     version=row["version"] if latest else row["published_version"], owned=own,
                      direct=row["shared"] and not own, members=members,
                      permissions=["각 도구의 이용 권한·설치·인증은 별도로 확인합니다."],
                      conditions=["묶음에는 개인 작업과 저장값이 포함되지 않습니다."])
@@ -50,7 +66,7 @@ def catalog(db, uid, org, items):
     return bundles, labels
 
 
-def _contents(data, items):
+def _contents(data, items, previous=None):
     try:
         name = plugin_store._text(data.get("name", ""), 80)
         description = plugin_store._text(data.get("description", ""), 2000, multiline=True)
@@ -58,6 +74,15 @@ def _contents(data, items):
         raise Problem("묶음 이름은 80자, 사용 설명은 2,000자 이내로 입력하세요.") from None
     if not name or not description:
         raise Problem("묶음 이름과 사용 설명을 입력하세요.")
+    questions = data.get("questions", previous["questions"] if previous else [])
+    if not isinstance(questions, list) or len(questions) > 5:
+        raise Problem("예시 질문은 5개까지 입력하세요.")
+    try:
+        questions = [plugin_store._text(question, 300, multiline=True) for question in questions]
+    except HTTPException:
+        raise Problem("예시 질문은 한 개당 300자 이내로 입력하세요.") from None
+    if not all(questions):
+        raise Problem("빈 예시 질문을 삭제하거나 내용을 입력하세요.")
     members = data.get("members")
     if not isinstance(members, list) or not 1 <= len(members) <= 100:
         raise Problem("묶음에 넣을 도구를 1~100개 선택하세요.")
@@ -73,7 +98,7 @@ def _contents(data, items):
         if key in seen:
             raise Problem("같은 도구를 중복해서 담을 수 없습니다.")
         seen.add(key)
-    return name, description, dump(members)
+    return name, description, dump(members), questions
 
 
 def _share(db, uid, orgs, data, item):
@@ -94,8 +119,8 @@ def change(db, uid, payload, data, item):
     action = data["action"]
     if action == "market.bundle.create":
         key = token_hex(16)
-        db.execute("""INSERT INTO galpi_market_bundles(id,owner,name,description,members)
-            VALUES(?,?,?,?,?::jsonb)""", (key, uid, *_contents(data, payload["items"])))
+        db.execute("""INSERT INTO galpi_market_bundles(id,owner,name,description,members,questions)
+            VALUES(?,?,?,?,?::jsonb,?)""", (key, uid, *_contents(data, payload["items"])))
         return key
     if not item or item["kind"] != "bundle" or not item["owned"]:
         raise Problem("제작자만 묶음을 관리할 수 있습니다.", 403)
@@ -103,8 +128,8 @@ def change(db, uid, payload, data, item):
     if action == "market.bundle.share":
         _share(db, uid, payload["bundleOrgs"], data, item)
     elif action == "market.bundle.update":
-        db.execute("""UPDATE galpi_market_bundles SET name=?,description=?,members=?::jsonb,version=version+1
-            WHERE id=? AND owner=?""", (*_contents(data, payload["items"]), key, uid))
+        db.execute("""UPDATE galpi_market_bundles SET name=?,description=?,members=?::jsonb,
+            questions=?,version=version+1 WHERE id=? AND owner=?""", (*_contents(data, payload["items"], item), key, uid))
     elif action == "market.bundle.delete":
         if data.get("confirm") is not True:
             raise Problem("묶음 삭제를 확인하세요.")

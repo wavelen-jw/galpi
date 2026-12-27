@@ -39,7 +39,9 @@ def test_only_visible_source_references_can_be_grouped(four):
     market(member, "bundle.create", members=[source], **INFO, status=403)
     for bad in [[], [source, source], [None], [dict(source, prompt="금지")], [dict(source, kind="other")]]:
         market(owner, "bundle.create", members=bad, **INFO, status=400)
-    for invalid in [dict(name="  "), dict(name="이"*81), dict(description="설"*2001)]:
+    for invalid in [dict(name="  "), dict(name="이"*81), dict(description="설"*2001),
+                    dict(questions="예시"), dict(questions=["  "]), dict(questions=[False]),
+                    dict(questions=["질"*301]), dict(questions=list("가나다라마바"))]:
         market(owner, "bundle.create", members=[source], **{**INFO, **invalid}, status=400)
     bundle = create(owner, [source])
     assert bundle["members"] == [source] and not bundle["published"] and bundle["owned"]
@@ -116,9 +118,9 @@ def test_member_grants_stay_independent_of_listing_pin_and_withdrawal(four, site
     record = work(member, "save", run=run, draft=DRAFT, revision="", title="2026년 예산")["item"]
     assert bridge(member, run, "storage.set", action="storage", key="balance", value=25000).is_success
     assert act(member, "add", **pin(skill), added=True).is_success
-    # Editing retires the listing, leaving the independent installation and open work intact.
+    # Until republished, an edit changes only the draft and direct shares.
     market(owner, "bundle.update", find(owner, key), members=refs[::-1], **INFO)
-    assert not find(member, key)
+    assert find(member, key)["members"] == refs and find(member, key)["pinned"]
     assert member.get(ticket["src"], headers=FRAME).is_success
     verify(member, record, run=run)
     assert find(member, skill["key"])["installed"] and not work(owner)["items"]
@@ -154,18 +156,25 @@ def test_bundle_admin_approval_reviews_only_the_submitted_edition(four):
     assert find(outsider, key)["direct"] and not find(member, key)
     pending = find(admin, key, ops=True)
     assert pending["status"] == "pending" and pending["materials"] == ["구성 도구 1개"]
+    assert pending["reviewMembers"] == [None]
     assert all(hidden not in str(pending) for hidden in (app["id"], app["name"], "shareUsers", "members"))
     market(admin, "reject", pending, ops=True)
     assert not find(member, key)
+    publish(owner, find(owner, key))
+    canceled = find(admin, key, ops=True)
+    market(owner, "withdraw", find(owner, key))
+    market(admin, "approve", canceled, ops=True, status=409)
+    assert not find(member, key) and find(outsider, key)["direct"]
     publish(owner, find(owner, key))
     pending = find(admin, key, ops=True)
     current = find(owner, key)
     revised = dict(name="새로운 비공개 묶음", description="개정안 검토", members=refs)
     market(owner, "bundle.update", current, **revised)
     market(owner, "bundle.update", current, **revised, status=409)
-    market(admin, "approve", pending, ops=True, status=409)
     assert not find(member, key) and find(outsider, key)["name"] == revised["name"]
     assert revised["name"] not in str(market(admin, ops=True))
+    market(admin, "approve", pending, ops=True)
+    assert find(member, key)["name"] == INFO["name"]
     publish(owner, find(owner, key))
     market(admin, "approve", find(admin, key, ops=True), ops=True)
     listed = find(member, key)
@@ -182,6 +191,108 @@ def test_bundle_admin_approval_reviews_only_the_submitted_edition(four):
     assert not find(member, key)
 
 
+def test_bundle_updates_pin_the_public_and_reviewed_editions_separately(four):
+    owner, member, direct, admin = four
+    skill = act(owner, "save", **SKILL).json()
+    app = app_upload(owner, "create", permissions=["storage"]).json()
+    private = act(owner, "save", **{**SKILL, "title": "개인용 기안 참고"}).json()
+    refs = [ref("skill", skill["key"]), ref("plugin", app["id"])]
+    for source in refs:
+        publish(owner, find(owner, source["id"]))
+    bundle = share(owner, create(owner, refs), orgs=[OTHER])
+    key = bundle["id"]
+    publish(owner, bundle, scope="all")
+    market(admin, "approval", approval=True, ops=True)
+    market(admin, "recommend", find(admin, key, ops=True), ops=True, recommended=True)
+    market(member, "pin", find(member, key), pinned=True)
+    before = find(member, key)
+
+    def unchanged():
+        row = find(member, key)
+        assert row["version"] == "1" and row["status"] == "public" and row["recommended"] and row["pinned"]
+        assert row["members"] == refs and row["description"] == INFO["description"]
+        assert row["created"] == before["created"] and row["questions"] == []
+        assert "reviewVersion" not in row and "심사용" not in str(row) and "편집중" not in str(row)
+
+    v2 = dict(name="심사용 묶음", description="심사용 설명", questions=["회의비 집행액을 비교해 줘."],
+              members=[*reversed(refs), ref("skill", private["key"])])
+    market(owner, "bundle.update", find(owner, key), **v2)
+    unchanged()
+    assert find(direct, key)["questions"] == v2["questions"]
+    assert "심사용" not in str(market(admin, ops=True))
+
+    def submit():
+        publish(owner, find(owner, key), scope="all", tags=["심사용"], example="심사용 예시")
+        item = find(admin, key, ops=True)
+        assert item["status"] == "pending" and item["version"] == "2" and item["live"]["version"] == "1"
+        assert item["name"] == v2["name"] and item["questions"] == v2["questions"]
+        return item
+
+    pending = submit()
+    unchanged()
+    market(member, "report", find(member, key), reason="게시 중인 묶음 확인")
+    report, = market(admin, ops=True)["reports"]
+    assert report["version"] == "1" and report["name"] == INFO["name"]
+    market(admin, "reject", pending, ops=True)
+    assert find(owner, key)["status"] == "rejected"
+    unchanged()
+    pending = submit()
+    market(owner, "withdraw", find(owner, key))
+    market(admin, "approve", pending, ops=True, status=409)
+    unchanged()
+    current = submit()
+    market(admin, "approve", pending, ops=True, status=409)
+    visible = [find(admin, source["id"]) for source in reversed(refs)]
+    assert current["reviewMembers"] == [
+        {k: tool[k] for k in ("kind", "name", "author", "permissions")} for tool in visible
+    ] + [None]
+    assert all(hidden not in str(current) for hidden in (private["key"], "개인용 기안 참고", SKILL["prompt"]))
+    v3 = dict(name="편집중", description="편집중 설명", questions=["편집중 질문"], members=[refs[0]])
+    market(owner, "bundle.update", find(owner, key), **v3)
+    unchanged()
+    assert find(owner, key)["reviewVersion"] == "2"
+    assert find(direct, key)["name"] == v3["name"]
+    assert "편집중" not in str(market(admin, ops=True))
+    market(admin, "approve", current, ops=True)
+    listed = find(member, key)
+    assert listed["version"] == "2" and listed["pinned"] and "편집중" not in str(listed)
+    assert listed["members"] == [refs[1], refs[0], None] and listed["questions"] == v2["questions"]
+    assert listed["example"] == "심사용 예시" and listed["description"] == v2["description"]
+    assert find(owner, key)["version"] == "3" and find(direct, key)["version"] == "3"
+    share(owner, find(owner, key))
+    assert not find(direct, key)["direct"] and find(direct, key)["version"] == "2"
+
+
+def test_bundle_scope_reduction_and_stop_are_immediate_during_review(four):
+    owner, inside, outside, admin = four
+    builtin = next(item for item in market(owner)["items"] if item.get("builtin"))
+    refs = [ref("skill", builtin["id"])]
+    bundle = create(owner, refs)
+    key = bundle["id"]
+    publish(owner, bundle, scope="all")
+    assert find(outside, key)["version"] == "1"
+    market(admin, "approval", approval=True, ops=True)
+    market(owner, "bundle.update", find(owner, key), members=refs, questions=["업무를 정리해 줘."], **INFO)
+    publish(owner, find(owner, key), scope="org")
+    assert not find(outside, key) and find(inside, key)["version"] == "1"
+    market(admin, "reject", find(admin, key, ops=True), ops=True)
+    assert not find(outside, key)
+    publish(owner, find(owner, key), scope="all")
+    assert not find(outside, key)
+    market(owner, "withdraw", find(owner, key))
+    assert not find(outside, key) and find(inside, key)["version"] == "1"
+    publish(owner, find(owner, key), scope="all")
+    pending = find(admin, key, ops=True)
+    market(admin, "stop", pending, ops=True)
+    assert not find(inside, key) and not find(outside, key)
+    market(admin, "approve", pending, ops=True, status=409)
+    publish(owner, find(owner, key), scope="all")
+    market(admin, "approve", pending, ops=True, status=409)
+    assert not find(inside, key)
+    market(admin, "approve", find(admin, key, ops=True), ops=True)
+    assert find(inside, key)["version"] == "2" and find(outside, key)["version"] == "2"
+
+
 def test_connector_members_apply_role_model_and_own_publication_on_every_read(operator, browsers):
     owner, member, other = operator, browsers(), browsers()
     register(member, SECOND)
@@ -196,6 +307,12 @@ def test_connector_members_apply_role_model_and_own_publication_on_every_read(op
     bundle = create(owner, refs)
     publish(owner, bundle, scope="all")
     assert find(member, bundle["id"])["members"] == refs
+    review = find(owner, bundle["id"], ops=True)["reviewMembers"]
+    assert [tool["kind"] for tool in review] == ["connector", "skill", "plugin"]
+    assert all(hidden not in str(review) for hidden in (FIRST, source["id"], source["endpoint"]))
+    owner.web.connectors.organizations[account(owner)] = OTHER
+    assert find(owner, bundle["id"], ops=True)["reviewMembers"] == [None, *review[1:]]
+    owner.web.connectors.organizations[account(owner)] = ORG
     denied = [None, refs[1], refs[2]]
     assert find(other, bundle["id"])["members"] == denied
     assert find(member, bundle["id"], model="solar")["members"] == denied
@@ -212,12 +329,15 @@ def test_connector_members_apply_role_model_and_own_publication_on_every_read(op
 
 
 def test_operator_can_filter_bundles_and_approve_the_shown_version():
+    tool = dict(kind="plugin", name="비목 조회 <img src=missing>", author="가상 제작자", permissions=["chat.read"])
     bundle = entry(kind="bundle", id="tools", version="2", name=INFO["name"], status="pending",
-                   materials=["구성 도구 2개"], revision=3)
+                   live=dict(version="1", name="기존 게시본", scope="all"), published=True, questions=["지출을 검토해 줘."],
+                   materials=["구성 도구 2개"], reviewMembers=[tool, None], revision=3)
 
     def update(state, body):
         if body["action"] == "market.approve":
             bundle.update(status="public", revision=4)
+            bundle.pop("live")
 
     with market_screen([entry(), bundle], update) as (page, requests):
         page.on("dialog", lambda dialog: dialog.accept())
@@ -225,7 +345,12 @@ def test_operator_can_filter_bundles_and_approve_the_shown_version():
         page.select_option("#market-kind", "bundle")
         page.wait_for_selector("#market-approve")
         assert page.text_content("#market-title") == INFO["name"]
-        assert "구성 도구 2개" in page.text_content("#market-summary")
+        summary = page.text_content("#market-summary")
+        for detail in ("기존 게시본", "v2", bundle["questions"][0], "구성 도구 2개", "플러그인",
+                       tool["name"], tool["author"], "대화 읽기", "이용할 수 없는 도구"):
+            assert detail in summary
+        assert not page.locator("#market-summary img").count()
         page.click("#market-approve")
-        page.wait_for_selector("#market-stop")
+        page.wait_for_selector("#market-approve", state="hidden")
+        assert "기존 게시본" not in page.text_content("#market-summary")
         assert requests[-1] == dict(action="market.approve", kind="bundle", id="tools", version="2", revision=3)

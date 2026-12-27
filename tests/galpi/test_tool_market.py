@@ -411,7 +411,7 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
     assert not pg_session.execute("SELECT * FROM galpi_market").fetchall()
     # Upgrade a populated 4-2 database. Neither an old pending request nor a
     # stopped edition constitutes evidence of a previously approved release.
-    pg.execute("ALTER TABLE galpi_market DROP COLUMN plugin_review")
+    pg.execute("ALTER TABLE galpi_market DROP COLUMN plugin_review, DROP COLUMN bundle_review, DROP COLUMN bundle_edition")
     pg.execute("DROP TABLE galpi_market_bundles")
     pg.execute("ALTER TABLE galpi_market DROP CONSTRAINT galpi_market_tool_kind_check")
     pg.execute("""ALTER TABLE galpi_market ADD CONSTRAINT galpi_market_kind_check
@@ -422,17 +422,30 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
     pg.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,
         field,tags,example,assets,created) SELECT 'plugin',s,repeat('a',32),'1',7,s,'all','','기타',
         '{}','사용 예','{}',1 FROM unnest(ARRAY['public','pending','rejected','stopped']) s""")
-    for attempt in range(2):
+    for _ in range(2):
         result = upgrade(pg_session.namespace)
         assert result.returncode == 0, result.stderr
         assert pg.execute("""SELECT count(*) FROM galpi_market WHERE source=status AND
             revision=7 AND version='1' AND plugin_review IS NULL""").fetchone()[0] == 4
+
+    # Simulate an older 4-3 database. A stopped, privately revised item must
+    # never seed a publication snapshot from its newer draft.
+    pg.execute("ALTER TABLE galpi_market DROP COLUMN bundle_review, DROP COLUMN bundle_edition")
+    pg.execute("ALTER TABLE galpi_market_bundles DROP COLUMN questions")
+    pg.execute("""INSERT INTO galpi_market_bundles(id,owner,name,description,members,version)
+        SELECT 'tools-'||s,repeat('a',32),'묶음','설명','[{"kind":"plugin","id":"public"}]'::jsonb,
+            CASE WHEN s='stopped' THEN 2 ELSE 1 END FROM unnest(ARRAY['public','pending','stopped']) s""")
+    pg.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,
+        field,tags,example,assets,created)
+        SELECT 'bundle',id,owner,'1',1,split_part(id,'-',2),'all','','기타','{}','사용 예','{}',1
+        FROM galpi_market_bundles""")
+    snapshot = dict(name="묶음", description="설명", members=[{"kind":"plugin","id":"public"}], questions=[])
+    for attempt in range(2):
+        result = upgrade(pg_session.namespace)
+        assert result.returncode == 0, result.stderr
+        rows = pg.execute("""SELECT status,bundle_edition FROM galpi_market
+            WHERE kind='bundle' AND version='1' AND revision=1 AND bundle_review IS NULL""").fetchall()
+        assert dict(rows) == dict(public=snapshot, pending=snapshot, stopped=None)
         if attempt == 0:
-            pg.execute("""INSERT INTO galpi_market_bundles(id,owner,name,description,members)
-                VALUES ('tools',repeat('a',32),'묶음','설명','[{"kind":"plugin","id":"public"}]'::jsonb)""")
-            pg.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,
-                field,tags,example,assets,created) VALUES
-                ('bundle','tools',repeat('a',32),'1',1,'pending','all','','기타','{}','사용 예','{}',1)""")
-    assert pg.execute("""SELECT b.members,m.status FROM galpi_market_bundles b
-        JOIN galpi_market m ON m.kind='bundle' AND m.source=b.id""").fetchall() == [
-            ([{"kind": "plugin", "id": "public"}], "pending")]
+            pg.execute("""UPDATE galpi_market_bundles SET name='비공개 수정본',version=version+1,
+                questions=ARRAY['새 질문']""")
