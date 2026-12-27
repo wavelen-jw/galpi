@@ -119,7 +119,7 @@ def _fields(sections):
 
 
 def analyze(raw, template=None):
-    amounts, entries = [], []
+    amounts, entries, explicit_none = [], [], []
     case_count = 0
 
     def add(name, value):
@@ -130,8 +130,12 @@ def analyze(raw, template=None):
             or PRIVATE.search(name)
             or private_label(name)
             or entry(value)
-            or re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I)
         ):
+            return
+        if re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I):
+            # An explicit negative is an answer, but never a case or a
+            # quantity. Keep it out of the examples in the local summary.
+            explicit_none.append([redact(name), value])
             return
         if CASE.fullmatch(name):
             case_count += 1
@@ -150,6 +154,7 @@ def analyze(raw, template=None):
     return dict(
         amounts=amounts,
         entries=entries,
+        explicitNone=explicit_none,
         cases=case_count,
         body=paragraphs(sections),
         textVersion=TEXT_VERSION,
@@ -183,12 +188,15 @@ def collect(store, job, items):
         row = cached.get(item["applied"])
         facts: dict[str, Any] = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
         needs_text = facts.get("textVersion") != TEXT_VERSION or "body" not in facts
-        needs_context = needs_text or "formContext" not in facts
+        needs_context = needs_text or "formContext" not in facts or "explicitNone" not in facts
         if needs_context:
             if template is None:
                 template = dict(fields(original(store, source)))
             if needs_text:
                 facts = analyze(original(store, item), template)
+            elif "explicitNone" not in facts:
+                # Backfill cached editions locally without losing AI readings.
+                facts["explicitNone"] = analyze(original(store, item), template)["explicitNone"]
             facts["formContext"] = from_form(template, facts["body"], field)
         amounts = facts["amounts"]
         if not needs_text:

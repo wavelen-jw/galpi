@@ -194,6 +194,24 @@ def test_no_terminal_response_or_empty_text_can_retry_but_refusal_cannot(
     assert result["status"] == ("pending" if retry else "failed") and not result["current"]
 
 
+def test_explicit_refusal_in_partial_output_is_terminal(manager, project, job, monkeypatch):
+    provider = manager.web.models.allowed["luna"]
+    enable(job)
+    project[-1](form("교육 20명"), 1)
+
+    async def stream(inputs, tools, final, cap):
+        yield "response", dict(
+            status="incomplete", usage={"output_tokens": cap}, incomplete_details={"reason": "max_output_tokens"},
+            output=[dict(role="assistant", type="message", content=[
+                dict(type="output_text", text="일부 문장"), dict(type="refusal", refusal="거절"),
+            ])],
+        )
+
+    monkeypatch.setattr(provider, "stream", stream)
+    result = job[2]()
+    assert result["status"] == "failed" and result["recovery"]["events"][0]["category"] == "refused"
+
+
 @pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="isolated PostgreSQL only")
 def test_retry_schedule_survives_postgres_restore_and_restart(
     manager, project, job, advance_report, monkeypatch, tmp_path

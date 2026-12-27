@@ -11,7 +11,7 @@ import {MailBox,MailDraft,agency,applied,channels,edition,submissionLabel,failur
 import {WorksAccount,useMailbox,type Mailbox,type Provider} from "./WorksMail";
 import {Issues,type Issue} from "./CollectionIssues";
 import {Aggregate,Review,type Compilation} from "./CollectionReview";
-import {CollectionReport,isCurrentReport,reportPreview,ReportComparison,type Report} from "./CollectionReport";
+import {CollectionReport,isCurrentReport,periodNotice,reportPreview,ReportComparison,type Report,type ReportMode} from "./CollectionReport";
 import "./collections.css";
 import "./CollectionReader.css";
 
@@ -131,13 +131,32 @@ export function Collections(props:Props){
   </Modal>;
 }
 
+// The list can open a report without ever showing the board's outstanding issues.
+function reportWarnings(board:Board,mailbox:Mailbox,stale:boolean,held:number){
+  if(stale)return "현황 갱신이 지연되어 최신 반영 여부를 확인할 수 없습니다.";
+  const {mail,candidates,targets,delayed}=board;
+  const works=mailbox.works;
+  const disconnected=mail?.provider==="works"&&(mailbox.error||works&&(!works.connected||works.reauth));
+  const incomplete=targets.filter(t=>t.status==="review"&&!t.applied).length;
+  const notes=[];
+  if(mail?.pending)notes.push("미확인 회신 "+mail.pending+"건");
+  else if(mail&&(mail.error||!mail.last||disconnected))
+    notes.push(mail.last?"마지막 확인 이후 회신 미확인":"메일 회신 미확인");
+  if(candidates.length)notes.push("확인할 회신 후보 "+candidates.length+"건");
+  if(incomplete)notes.push("보완 필요 "+incomplete+"곳 미반영");
+  if(held)notes.push("수정본 보완 필요 "+held+"곳은 이전본 반영 중");
+  if(delayed)notes.push("작성 상태 확인 중 "+delayed+"곳");
+  return notes.join(" · ");
+}
+
 function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
   const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":"all");
   const [query,search]=useState("");
   const controls=useRef<HTMLDivElement>(null);
   const [checkOnStart,check]=useState(entry==="created"&&!!initial.mail);
-  const [settings,configure]=useState(entry==="settings");
+  const [reportMode,setReportMode]=useState<ReportMode|undefined>(entry==="settings"?"start":undefined);
+  const settings=reportMode==="start";
   const first=useRef(true);
   const [detail,show]=useState("");
   const [preview,open]=useState<Preview>();
@@ -241,10 +260,9 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     void mailAction("/check").catch(()=>fail("이전 회신을 불러오지 못했습니다. 메일 확인을 다시 눌러 주세요."))
       .finally(()=>check(false));
   },[checkOnStart]);
-  function settingsClosed(){
-    if(!settings)return;
-    configure(false);
-    if(initial.mail)check(true);
+  function showReport(mode?:ReportMode){
+    setReportMode(mode);
+    if(!mode&&settings&&initial.mail)check(true);
   }
   async function viewReport(item:Preview){
     if(!isCurrentReport(board)||item.source!==board.report?.current?.source){view(item);return;}
@@ -306,6 +324,9 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   const viewed=preview?.report&&preview.source===board.report?.current?.source;
   const historical=preview?.report&&board.report?.confirmed.some(file=>file.source===preview.source);
   const latest=preview?.report&&board.report?.current&&isCurrentReport(board)?board.report.current:undefined;
+  const readingCurrent=viewed&&latest;
+  const warning=readingCurrent&&reportWarnings(board,mailbox,stale,held.length);
+  const period=readingCurrent&&periodNotice(board.title,readingCurrent.time);
   const missing=board.targets.filter(t=>!url(t)).length;
   const alerts=<>
     {error&&<div role="alert">{error}</div>}
@@ -329,7 +350,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     {!loadingMail&&<MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     {(!loadingMail||settings)&&<div className="collection-results">
-      <CollectionReport initialSettings={settings} onSettingsClose={settingsClosed} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
+      <CollectionReport dialog={reportMode} show={showReport} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
       <Aggregate board={board} busy={busy} act={mailAction} view={view} save={save}/>
     </div>}
     {!current&&alerts}
@@ -422,7 +443,15 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     </Modal>}
     {repair&&<MailDraft {...repair} act={mailAction} preview={view} busy={busy} live={()=>void draft(repair.target)}
       close={()=>prepare(undefined)}/>}
-    {preview&&chat.current&&<Reader key={preview.source} label={label} item={preview} client={client} chat={chat.current} save={save} close={()=>open(undefined)}>
+    {preview&&chat.current&&<Reader key={preview.source} label={label} client={client} chat={chat.current} save={save} close={()=>open(undefined)}
+      item={readingCurrent?{...preview,report:reportPreview(board,readingCurrent).report}:preview}
+      review={readingCurrent&&!readingCurrent.confirmed&&!reportMode&&!stale&&!busy?()=>{
+        open(undefined);showReport("review");
+      }:undefined}>
+      {(warning||period)&&<div className="collection-reader-warning" role="status">
+        <span>{[warning,period].filter(Boolean).join(" · ")}</span>
+        {warning&&!reportMode&&<button className="secondary" onClick={()=>open(undefined)}>현황 확인</button>}
+      </div>}
       {viewed&&<ReportComparison board={board} view={view}/>}
       {preview.report&&(!viewed||!latest)&&
         <div className="collection-old-report" role="status">
@@ -441,8 +470,8 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   </div>;
 }
 
-function Reader({client,chat,item,save,close,children,label}:Pick<Props,"client"|"close">&{
-  children:React.ReactNode;label?:string;chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;
+function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"client"|"close">&{
+  children:React.ReactNode;label?:string;chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;review?:()=>void;
 }){
   const {source,filename:name,title,time,issues,compilation}=item;
   const kind=item.report?"한 쪽 보고서":compilation?"전체취합본":"제출본";
@@ -492,6 +521,7 @@ function Reader({client,chat,item,save,close,children,label}:Pick<Props,"client"
   const navigation=item.report&&<div className="collection-reader-bar">
     <div><h2>{heading}</h2>{info}</div>
     <button className="primary" disabled={!ready||!!error} onClick={()=>enlarge(!large)}>{large?"한 쪽 전체":"크게 읽기"}</button>
+    {review&&<button className="secondary" aria-haspopup="dialog" onClick={review}>수정·확정</button>}
     {saveButton}
   </div>;
   const viewer=<iframe ref={frame} title={"온편집 "+kind} data-ready={ready&&!error} referrerPolicy="no-referrer"

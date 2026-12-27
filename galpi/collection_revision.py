@@ -9,30 +9,107 @@ from .collection_analysis import UNITS, safe_measure
 from .collection_text import MASK
 
 
-def majorities(facts, slots):
-    """Count a shared answer once per institution, only for unambiguous fields."""
+def _answers(facts):
+    """Keep exact single responses apart from repeated project rows and blanks."""
     fields = defaultdict(list)
+    ambiguous = set()
     for fact in facts:
         local = defaultdict(list)
         body = "\n".join(fact["body"])
-        for name, value in fact["entries"]:
+        for name, value in [*fact["entries"], *fact.get("explicitNone", ())]:
             # Never restore a field removed from the authorised, redacted text.
-            if name in body and value in body and MASK not in value and MASK not in name:
+            if value.strip() and name in body and value in body and MASK not in value and MASK not in name:
                 local[name].append(value)
         for name, values in local.items():
             if len(values) == 1:
                 fields[name].append(values[0])
+            else:
+                ambiguous.add(name)
+    return {k: Counter(values) for k, values in fields.items() if k not in ambiguous}
+
+
+def majorities(facts, slots, *, answers=None):
+    """Count a shared answer once per institution, only for unambiguous fields."""
     groups = {}
-    for name, values in fields.items():
-        if len(values) != len(facts):
+    for name, counts in (answers if answers is not None else _answers(facts)).items():
+        if counts.total() != len(facts):
             continue
-        counts = Counter(values)
         value, size = counts.most_common(1)[0]
         if len(counts) > 1 and size * 2 > len(facts):
             ref = f"G{len(groups) + 1}"
             slots[ref] = f"{size}곳"
             groups[ref] = dict(field=name, value=value, count=size)
     return groups
+
+
+def responses(facts, slots):
+    """Supply counts for contrasting recurring answers even without a majority.
+
+    Only compute on a fully authorised application set. A denominator is
+    specific to one question, never the number of submitted files.
+    """
+    answers = _answers(facts)
+    majority = majorities(facts, slots, answers=answers)
+    known = {(v["field"], v["value"]): k for k, v in majority.items()}
+    groups = {}
+
+    def count(size):
+        ref = f"G{len(known) + len(groups) + 1}"
+        slots[ref] = f"{size}곳"
+        return ref
+
+    for name, counts in answers.items():
+        # Do not copy individual free-text narratives into the aggregate.
+        # The ordinary reading still covers every response.
+        common = [(value, n) for value, n in counts.most_common() if n > 1]
+        if len(common) < 2:
+            continue
+        total = count(counts.total())
+        groups[total] = dict(field=name, answers={})
+        for value, n in common:
+            if (name, value) not in known:
+                known[name, value] = count(n)
+            groups[total]["answers"][known[name, value]] = value
+    return majority, groups
+
+
+def group_labels(data):
+    """A rank or the number of respondents alone cannot identify an answer."""
+    labels = {key: (v["field"], v["value"]) for key, v in data.get("majorities", {}).items()}
+    for key, item in data.get("responses", {}).items():
+        labels[key] = (item["field"], None)
+        for ref, value in item["answers"].items():
+            labels[ref] = (item["field"], value)
+    return labels
+
+
+def single_answers(fact):
+    return {name: next(iter(counts)) for name, counts in _answers([fact]).items()}
+
+
+def changed_answers(groups, baseline, facts, permitted):
+    """Use the signed editions, even after other drafts intervened.
+
+    Never restore historical text. An old category can be named only
+    when still present among the current authorised recurring answers.
+    """
+    old = {r["target"]: r for r in baseline}
+    fields = {group["field"]: set(group["answers"].values()) for group in groups.values()}
+    changes = {}
+    for row in facts:
+        prior = old.get(row["target"])
+        if (not prior or prior["applied"] == row["applied"]
+                or prior["source"] not in permitted or row["source"] not in permitted):
+            continue
+        for name, value in single_answers(row).items():
+            before = prior.get("answers", {}).get(name)
+            if name not in fields or not before or value == before:
+                continue
+            pair = {"current": value}
+            if before in fields[name]:
+                pair["before"] = before
+            changes.setdefault(row["agency"], {})[name] = pair
+    return changes
 
 
 def snapshot(task, facts, data, prior):
@@ -53,6 +130,7 @@ def snapshot(task, facts, data, prior):
         leaders=data["leaders"],
         ranges=data["ranges"],
         majorities=data.get("majorities", {}),
+        groups=group_labels(data),
         labels={key: a["values"] for key, a in entries.items()},
     )
 
@@ -89,8 +167,12 @@ def previous(record, task, data, allowed):
             before={ref: [name, old["slots"][ref]] for ref, name in labels.items()},
             cases=[v for k, v in old["slots"].items() if k.startswith("C" + key[1:] + "_")],
         )
+    # Group indices can be reused after a rank change, even at the same
+    # count. Only explain cited old references within the authorised lineage.
+    groups = {k: [*label, old["slots"][k]] for k, label in old.get("groups", {}).items() if k in cited}
     return dict(
         title=rows[0]["title"], lines=prior, changes=changed,
+        oldGroups=groups,
         protected=[r["id"] for r in rows if r.get("edited")],
         oldValues={key: value for key, value in old["slots"].items()
                    if key in cited and data["slots"].get(key) != value},

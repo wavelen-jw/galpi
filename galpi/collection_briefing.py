@@ -6,6 +6,7 @@ from typing import Any
 import json
 
 from . import collection_analysis as analysis
+from . import collection_revision as revision
 from .collection_messages import clean
 
 
@@ -80,6 +81,8 @@ def context(db, task):
         ):
             saved = json.loads(cached["facts"])
             item.update(amounts=analysis.safe_amounts(saved["amounts"]), cases=saved["cases"])
+            if "body" in saved and "entries" in saved:
+                item["answers"] = revision.single_answers(saved)
     data.update(baseline=records)
     return data
 
@@ -145,6 +148,11 @@ def movement(task, facts):
         before=value(start),
         after=value(end),
         net=difference(end - start),
+        # Local identities only. The same display name can have different
+        # changes. Keep the numeric role separate from the rendered table.
+        currentOnly={k: value(after[k]) for k in corrected
+                     if before[k] != after[k] and after[k] != abs(after[k] - before[k])},
+        totalOnly=end != abs(end - start),
         parts={k: difference(v) for k, v in deltas.items() if counts[k]},
         corrections=[
             (new[k]["name"], value(before[k]), value(after[k]))
@@ -174,6 +182,20 @@ def movement(task, facts):
         append("", new, start, end)
         summary["grid"] = grid
     return summary
+
+
+def current_refs(change, facts, data):
+    """Identify verified current values that cannot denote a change in magnitude."""
+    refs = ["M1"] if change.get("totalOnly") else []
+    for fact in facts:
+        current = change.get("currentOnly", {}).get(fact["target"])
+        if current is None:
+            continue
+        labels = data["agencies"].get(fact["agency"], {}).get("values", {})
+        for ref, label in labels.items():
+            if label in (change["label"], change["label"] + " (기관 합계)") and data["slots"][ref] == current:
+                refs.append(ref)
+    return refs
 
 
 def evidence(task, facts, permitted):
@@ -279,16 +301,16 @@ def integrate(task, rows, facts=()):
         actions.append("작성 중인 기관은 제출 완료 여부 확인")
     if counts["incomplete"]:
         actions.append("보완이 필요한 기관에 누락·오류 항목 확인 요청")
-    if actions:
-        note = " · ".join(actions)
-        rows.append(dict(id="followup", section="향후 조치", auto=note, short=note))
     if status := tracking(counts):
         rows.append(dict(id="tracking", section="제출 현황", auto=status, short=status))
+    if actions:
+        note = " · ".join(actions)
+        rows.append(dict(id="followup", section="제출 현황", auto=note, short=note))
     if held := counts.get("heldNames"):
         detail = _correction(counts, facts)
         action = ", ".join(held) + "에 수정본 보완 요청"
         rows.append(dict(
-            id="correction", section="향후 조치",
+            id="correction", section="제출 현황",
             auto=detail + " · 보완 요청" if detail else action, short=action,
         ))
     if change := task.get("movement"):
@@ -299,8 +321,10 @@ def integrate(task, rows, facts=()):
             row = dict(id="comparison", section=rows[index]["section"], auto=text, short=short)
             if "grid" in change and rows[0].get("presentation") != "{변동요약}":
                 row["grid"] = change["grid"]
-                row["detail"] = ", ".join(
+                detail = ", ".join(
                     f"{clean(name)} {a} → {b}" for name, a, b in change["corrections"]
                 )
+                revised = change["counts"]["revised"]
+                row["detail"] = " · ".join(filter(None, [f"정정 {revised}곳" if revised else "", detail]))
             rows.insert(index + 1, row)
     return rows

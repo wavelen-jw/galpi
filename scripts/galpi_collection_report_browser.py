@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 from typing import Any
 from zipfile import ZipFile
@@ -17,11 +18,33 @@ from defusedxml import ElementTree as ET
 from playwright.sync_api import expect
 
 from galpi_collection_browser import _document, _editor, _expand_links, _rendered
-from galpi_collection_mail_browser import MANAGER, TITLE, _page, _worker
+from galpi_collection_mail_browser import MANAGER, TITLE as MAIL_TITLE, _page, _worker
 from galpi_collection_report_probe import TRIAL_HASHES, SyntheticReportModel
-from galpi_collection_review_browser import HEADER, LABEL, _REOPEN, _SEED, _cell, _native, _readback
+from galpi_collection_review_browser import HEADER as MAIL_HEADER, LABEL, _REOPEN, _SEED, _cell, _native, _readback
 from galpi_panel_browser import btn
 from galpi_works_browser import A, B, AGENCIES, REQUEST, _member
+
+# --field-notes adds decision evidence to synthetic replies. The guest who
+# submits through a real browser leaves both optional fields empty.
+FIELD_NOTES = "--field-notes" in sys.argv
+HEADER = "2026년 11월 민원 창구 교육 실적" if FIELD_NOTES else MAIL_HEADER
+TITLE = HEADER + " 및 보충교육 지원 수요 취합" if FIELD_NOTES else MAIL_TITLE
+
+
+def _notes(i, corrected=False):
+    options = (
+        ("강사 파견", "내부 강사 부재. 강사 배정 시 야간반 개설 가능."),
+        ("대체 인력", "교대 근무로 창구를 비울 수 없어 분반 보류."),
+        ("자체 운영", "근무조별로 분반해 보충교육 완료."),
+        ("대체 인력", "창구 대체 인력이 확보돼야 주간반 참여 가능."),
+        ("자체 운영", "교대 시간에 자체 강사가 보충교육 진행."),
+        ("대체 인력", "수강 희망자는 있으나 창구 근무자 충원 필요."),
+    )
+    category, reason = options[i % len(options)] if i not in (-1, 29) else ("", "")
+    if i == 0 and corrected:
+        category, reason = "자체 운영", "야간반 누락분 추가. 자체 강사 확보로 파견 요청 철회."
+    return ["지원 수요 (선택)", category, "사유 및 조건 (선택)", reason]
+
 
 # Read the bytes obtained via the browser in a new instance of the same verified
 # engine. Compare the legible page to the document XML, not only a UI page count.
@@ -58,6 +81,11 @@ def _samples(assets):
     rows = [("request", "", "", False), ("blank", A, "", False), ("guest-26", B, "교육 26명", False)]
     rows.extend((str(i), name, f"교육 {20 + i}명", False) for i, (name, _) in enumerate(AGENCIES))
     rows.extend((f"fix-{count}", A, f"교육 {count}명", False) for count in (25, 28))
+    if FIELD_NOTES:
+        if os.getenv("GALPI_SYNTHETIC_WORKS_FIXTURES"):
+            raise ValueError("Use generated field notes separately from pinned trial files")
+        lookup = {name: i for i, (name, _) in enumerate(AGENCIES)}
+        rows = [(*r, _notes(lookup.get(r[1], -1), r[0] == "fix-25")) for r in rows if r[0] != "fix-28"]
     docs = _native(
         assets,
         _SEED,
@@ -157,7 +185,8 @@ def _covered(assets, path, report, submissions):
             assert f"{report['people']}명" in _compact(expected)
         else:
             agency, value = submissions["contents"][i - 1]
-            cells = ["기관명", agency, LABEL, value, "비고 (선택)", ""]
+            notes = submissions["notes"][i-1] if "notes" in submissions else ["비고 (선택)", ""]
+            cells = ["기관명", agency, LABEL, value, *notes]
             expected = HEADER + "".join(cells)
             assert ["".join(c.itertext()) for p in groups[i] for c in p.findall(".//{*}tc")] == cells
         assert "".join(xml.split()) == "".join(actual.split()) == "".join(expected.split()), i + 1
@@ -454,7 +483,13 @@ def verify_collection_report(browser, host, code, site, out):
         expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
         shot(label)
         path = download(btn(reader, "HWPX 다운로드"), label)
-        btn(reader, "보고서 닫기").click()
+        if label == "09-kept-47":
+            expect(reader.locator(".collection-reader-warning")).to_contain_text("이전본 반영 중")
+            btn(reader, "현황 확인").click()
+        else:
+            if label == "13-confirmed-as-saved":
+                expect(btn(reader, "수정·확정")).to_have_count(0)
+            btn(reader, "보고서 닫기").click()
         page.set_viewport_size({"width": 1360, "height": 980})
         return path
 
@@ -530,7 +565,11 @@ def verify_collection_report(browser, host, code, site, out):
             btn(reader, "전체취합본 닫기").click()
         else:
             path = download(btn(aggregate, "전체취합본 다운로드"), label)
-        checked = _readback(assets, path, {i: f"교육 {n}명" for i, n in applied.items()}, structure)
+        notes = {i: _notes(i, applied[0] == 25) for i in applied} if FIELD_NOTES else None
+        checked = _readback(assets, path, {i: f"교육 {n}명" for i, n in applied.items()}, structure,
+                            heading=HEADER, notes=notes)
+        if notes:
+            checked["notes"] = [notes[i] for i in sorted(applied)]
         with site.db() as db:
             current = db.execute(
                 """SELECT s.hash,a.manifest,r.manifest,a.requested,a.generation
@@ -592,6 +631,7 @@ def verify_collection_report(browser, host, code, site, out):
         expect(frame.locator("#pages .page")).to_have_count(1)
         expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
         shot(f"timed-{len(timings)}")
+        expect(btn(reader, "수정·확정")).to_be_in_viewport(ratio=1)
         if len(timings) == 1:
             btn(reader, "크게 읽기").click()
             expect(reader.locator(".collection-sheet")).to_have_attribute("data-fit", "false")
@@ -602,9 +642,15 @@ def verify_collection_report(browser, host, code, site, out):
             page.set_viewport_size({"width": 390, "height": 844})
             expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
             expect(btn(reader, "크게 읽기")).to_be_in_viewport(ratio=1)
+            expect(btn(reader, "수정·확정")).to_be_in_viewport(ratio=1)
             shot("read-phone")
             page.set_viewport_size({"width": 1366, "height": 768})
-        btn(reader, "보고서 닫기").click()
+        if len(timings) == 3:
+            btn(reader, "수정·확정").click()
+            expect(reader).not_to_be_visible()
+            expect(page.get_by_role("dialog", name="보고서 검토", exact=True)).to_be_visible()
+        else:
+            btn(reader, "보고서 닫기").click()
         dialog = page.get_by_role("dialog", name="자료 취합", exact=True)
         board = page.locator(".collection-board")
         tally = board.locator(".collection-total")
@@ -892,13 +938,9 @@ def verify_collection_report(browser, host, code, site, out):
     for _ in range(3):
         close_and_reopen()
     passed("Two drafts and 15 missing in one filter. Closed the manager page three times and opened the one-page 1,035 report in two clicks.")
-    preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
-    report_action("보고 지침").click()
-    expect(preferences.get_by_label("보고 지침", exact=True)).to_have_value(instruction)
-    btn(preferences, "지침 닫기").click()
-    passed("30 of 47 now cover 1,035 people. Report instructions persisted after reload.")
-    btn(card, "보고서 검토").click()
-    overview = "현장 교육 운영 현황을 파악하기 위한 기관별 실적 조사"
+    passed("The current one-page reader opened review in one click, without returning to the board.")
+    overview = ("민원 창구를 계속 운영하면서 보충교육에 참여할 수 있도록 지원할 기관을 선정하기 위한 조사"
+                if FIELD_NOTES else "현장 교육 운영 현황을 파악하기 위한 기관별 실적 조사")
     # The result can lead the page. Edit the actual overview regardless of
     # the section order or display caption selected for this assignment.
     overview_key = review.locator('.report-line[data-line^="overview"]').first.get_attribute("data-line")
@@ -920,6 +962,11 @@ def verify_collection_report(browser, host, code, site, out):
     expect(review).not_to_be_visible()
     expect(card.locator("strong")).to_contain_text("확정")
     assert ready() == edited
+    preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
+    report_action("보고 지침").click()
+    expect(preferences.get_by_label("보고 지침", exact=True)).to_have_value(instruction)
+    btn(preferences, "지침 닫기").click()
+    passed("30 of 47 now cover 1,035 people. Report instructions persisted after reload.")
     compilation(edited, signed, "07-submissions-30", peek=True)
     shot("07-confirmed-30")
     passed("Edited and confirmed the revised one-page version at 30 agencies.")
@@ -1085,11 +1132,14 @@ def verify_collection_report(browser, host, code, site, out):
     _rendered(reader.frame_locator("iframe"), "1,035명")
     expect(reader.frame_locator("iframe").locator("#pages .page")).to_have_count(1)
     expect(reader).to_contain_text("이전 확정본을 보고 있습니다")
+    expect(btn(reader, "수정·확정")).to_have_count(0)
     shot("11-previous")
     btn(reader, "최신 보고서 열기").click()
     expect(reader.locator(".collection-old-report")).to_have_count(0)
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
     _rendered(reader.frame_locator("iframe"), f"{total:,}명")
+    expect(btn(reader, "수정·확정")).to_be_visible()
+    expect(reader).not_to_contain_text("이전본 반영 중")
     expect(reader.frame_locator("iframe").locator("#pages .page")).to_have_count(1)
     shot("11-return-to-current")
     btn(reader, "보고서 닫기").click()
@@ -1144,11 +1194,17 @@ def verify_collection_report(browser, host, code, site, out):
         "Every compiled book and report shared the current ordered editions, generation and cut-off time."
     )
 
-    with page.expect_response(
-        lambda r: r.url.endswith(f"/report/{revised}/download"), timeout=90000
-    ) as response:
-        covered_file = download(report_action("보고서 포함 전체취합본 받기"), "14-with-report-48")
-    assert response.value.ok and covered_file.read_bytes() == response.value.body()
+    # Surface a rejected merge instead of timing out waiting for a file
+    # that the browser cannot download after an unsuccessful response.
+    with page.expect_download(timeout=90000) as covered_download:
+        with page.expect_response(
+            lambda r: r.url.endswith(f"/report/{revised}/download"), timeout=90000
+        ) as response:
+            report_action("보고서 포함 전체취합본 받기").click()
+        assert response.value.ok, response.value.status
+    covered_file = out / "14-with-report-48.hwpx"
+    covered_download.value.save_as(covered_file)
+    assert covered_file.read_bytes() == response.value.body()
     covered = _covered(assets, covered_file, files[final.name], checked)
     passed(
         "The report plus originals downloaded as 48 pages. The full first page, all 47 tables and the HTTPS response matched."
@@ -1219,6 +1275,7 @@ def verify_collection_report(browser, host, code, site, out):
         model_requests=len(provider.calls) if live else 0,
         models=sorted({call["model"] for call in provider.calls}) if live else [],
         instruction=instruction,
+        field_notes=FIELD_NOTES,
         targets=len(AGENCIES),
         checks=checks,
         retries=retries,

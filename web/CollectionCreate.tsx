@@ -185,7 +185,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             <label><input type="radio" name="report" aria-label="자동 집계" checked={!openAi} onChange={()=>configure(false)}/>
               <b>자동 집계</b><small>AI 전송 없이 제출 현황과 수치를 정리합니다.</small></label>
             <label><input type="radio" name="report" aria-label="AI 한 쪽 작성" checked={openAi} onChange={()=>configure(true)}/>
-              <b>AI 한 쪽 작성</b><small>본문과 표를 분석해 주요 결과를 씁니다.</small></label>
+              <b>AI 한 쪽 작성</b><small>본문과 표에서 주요 결과와 남은 과제를 정리합니다.</small></label>
           </div>
           {openAi&&<small role="status">취합 시작 후 ‘AI로 보낼 자료 확인’에서 모델과 전송 범위에 동의하면 작성을 시작합니다. 보고 지침은 선택 사항입니다.</small>}
         </fieldset>
