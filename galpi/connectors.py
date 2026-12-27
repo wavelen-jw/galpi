@@ -441,12 +441,12 @@ class Registry:
                     _current(db, item)
                 elif _one(db, item["id"]) != item:
                     return [], STALE
-            details, error = self._remote(item,"read",args,preview=preview)
+            details, error = self._remote(item,"read",args,preview=preview,selected=records[0])
             if not error and preview is not None:
                 preview["read_record"] = _reference(details[0])
         return records, error
 
-    def _remote(self, item, action, value, scope=None, *, preview=None, check=None):
+    def _remote(self, item, action, value, scope=None, *, preview=None, check=None, selected=None):
         if not _LIMIT.acquire(blocking=False):
             return [], MESSAGES["busy"]
         try:
@@ -457,7 +457,7 @@ class Registry:
                 return aggregate.collect(value, self.transport, headers, check), ""
             if "operations" in item:
                 endpoint = item["operations"][action]["endpoint"]
-                return operations.execute(item,action,value,headers,self.transport(endpoint),preview), ""
+                return operations.execute(item,action,value,headers,self.transport(endpoint),preview,selected=selected), ""
             transport = self.transport(item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
         except Problem:
@@ -675,7 +675,8 @@ class Registry:
                 self._source(db, data, uid, model)
 
         # Never hold a database transaction open over a network call.
-        records, error = self._remote(item, action, value, scope, check=recheck)
+        records, error = self._remote(item, action, value, scope, check=recheck,
+                                      selected=hit if action=="read" else None)
         if cancelled and cancelled.is_set():
             raise Problem("조회가 취소되었습니다.", 409)
         with self.store.db() as db:

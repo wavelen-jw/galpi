@@ -342,7 +342,7 @@ function statisticFields(area, op, members, list, destination, redraw) {
   activate();
   check.onchange=()=>{activate();redraw();};
   group.oninput=redraw;
-  area.append(label,group);
+  area.append(label,node('small','일반 문서나 목록만 조회할 때는 전체 집계를 설정할 필요가 없습니다.'),group);
 }
 function responseEditor(role, target, op, sample) {
   const area=node('div','','response-editor');
@@ -499,7 +499,7 @@ function responseEditor(role, target, op, sample) {
     header.append(copy);
   }
   if (role==='search') statisticFields(area,op,members,controls.list,destination,refresh);
-  area.append(choices,header,node('small','지표·대상·기준 시점·단위 등을 골라 표시 이름과 순서를 정하세요. 항목만 고르면 해당 항목만 본문에 들어갑니다.'),attributes,preview);
+  area.append(choices,header,node('small','문서의 담당 부서·요약, 표의 기준 시점·단위 등을 골라 표시 이름과 순서를 정하세요. 항목만 고르면 해당 항목만 본문에 들어갑니다.'),attributes,preview);
   target.append(area);
   for (const attribute of op.attributes||[]) addAttribute(attribute);
   grid.addEventListener('input',event=>{if (event.target!==controls.list) refresh();});

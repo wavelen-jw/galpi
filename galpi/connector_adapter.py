@@ -155,7 +155,7 @@ def _tool(config, operation, value, headers, transport):
     return tool_output(config["endpoint"], tool, {param:value}, headers, transport)
 
 
-def tool_output(endpoint, tool, arguments, headers, transport, *, parse_float=None):
+def tool_output(endpoint, tool, arguments, headers, transport, *, parse_float=None, document_list=False):
     result = asyncio.run(read_tool(endpoint, tool, arguments,
                                    transport=transport, auth_headers=headers, parse_float=parse_float))
     if not isinstance(result, dict) or result.get("isError"):
@@ -170,6 +170,15 @@ def tool_output(endpoint, tool, arguments, headers, transport, *, parse_float=No
     try:
         return json.loads(text, parse_float=parse_float)
     except json.JSONDecodeError:
+        # Some search tools return a separate JSON text block per hit.
+        # Keep prose, mixed content and multi-part original documents intact.
+        if document_list and len(parts) > 1:
+            try:
+                records = [json.loads(part, parse_float=parse_float) for part in parts]
+            except json.JSONDecodeError:
+                return text
+            if all(isinstance(r, dict) for r in records):
+                return records
         return text
 
 

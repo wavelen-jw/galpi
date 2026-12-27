@@ -13,7 +13,12 @@ type Source = Binding & {name:string; description:string; host:string; kind:stri
   inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
   can_read:boolean; statistics?:StatisticsPreview};
-export type ConnectorPick = Binding & Passage & {name:string; host:string};
+export type ConnectorPick = Binding & Passage & {name:string; host:string; original?:boolean};
+
+function selectionTitle(item:ConnectorPick) {
+  const kind=item.original?"원문 · ":item.can_read?"검색 결과 · ":"";
+  return kind+item.name+" · "+item.title;
+}
 type Props = {onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
   {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never; question?:never} |
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
@@ -113,7 +118,7 @@ export function ConnectorPicks({items,blocked,review,remove}:{
     </button>
     <div className="source-chips">
       {items.map(item=>{
-        const title=item.name+" · "+item.title;
+        const title=selectionTitle(item);
         return <div className="source-chip" key={item.token}>
           <button type="button" title={title+" · 판본 "+item.version} disabled={blocked}
             aria-label={title+" 확인"} onClick={()=>review(item.token)}>
@@ -248,7 +253,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
     const limit=!existing && selection.length>=maxPicks;
     if (!chosen && expired(row)) return <small role="status">만료된 자료입니다. 다시 검색하세요.</small>;
     const attach=()=>{
-      const item={...row,id:s.id, revision:s.revision, name:s.name,
+      const item={...row,id:s.id, revision:s.revision, name:s.name, original,
         host:original && s.read_host || s.host, url:sourceUrl(row.url)?.href};
       if (pick) { pick(item); close(); return; }
       if (chosen) remove(existing);
@@ -258,7 +263,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
     return <button type="button" className="connector-attach" disabled={!!busy || limit}
       aria-pressed={pick?undefined:!!chosen} onClick={attach}>
       <Icon name={chosen?"check":"clip"} size={16}/>
-      {pick?"대화에 첨부":chosen?"선택 해제":existing?"다시 선택":"자료 선택"}
+      {pick?"대화에 첨부":chosen?"선택 해제":existing?"다시 선택":original?"원문 선택":row.can_read?"검색 결과 선택":"자료 선택"}
     </button>;
   }
 
@@ -266,6 +271,8 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
     results?.[0]?.statistics && (change
       ? "질문을 입력한 뒤 입력창에서 자료 이름을 누르면 모델에 전달할 집계 내용을 미리 볼 수 있습니다. "
       : "답변의 출처 원문에서 전체 행을 확인하고 저장할 수 있습니다. ")
+  }{
+    !detail && results?.some(row=>row.can_read) && "검색 결과만 선택하면 표시된 내용만 전달됩니다. 전문이 필요하면 원문을 조회해 선택하세요. "
   }{
     change && "다른 자료원을 검색해도 선택은 유지됩니다. "
   }조회 후 30분 동안 유효하며 이번 질문을 보낼 때 현재 모델에 전달됩니다.</small>;
@@ -392,7 +399,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
               <details open={!unavailable && (item.token===review || (!review && !!projection && selection.length===1))} ref={node=>{
                 if(node && item.token===review) node.scrollIntoView({block:"start"});
               }}>
-                <summary>{item.name} · {item.title}</summary>
+                <summary>{selectionTitle(item)}</summary>
                 {!unavailable && <>
                   <Provenance host={item.host} row={item}/>
                   {item.statistics && (projection ? <>
@@ -408,7 +415,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
               </details>
               <small>{unavailable?"만료되었거나 권한이 변경되었습니다. 제거 후 다시 검색하세요.":
                 <>사용 가능<span className="review-version"> · 판본 {item.version}</span></>}</small>
-              <button type="button" className="icon-btn" aria-label={item.title+" 첨부 해제"} onClick={()=>remove(item)}>
+              <button type="button" className="icon-btn" aria-label={selectionTitle(item)+" 첨부 해제"} onClick={()=>remove(item)}>
                 <Icon name="cross" size={16}/>
               </button>
             </section>;

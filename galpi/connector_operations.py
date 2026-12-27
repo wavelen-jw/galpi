@@ -282,7 +282,7 @@ def _timestamp(value):
     return 0
 
 
-def _map(data, op, address, locator, need_id):
+def _map(data, op, address, locator, need_id, *, selected=None):
     fields = op["fields"]
     records = _field(data,data,fields.get("list",""))
     if fields.get("list") and not isinstance(records,list) and fields["list"]!="$":
@@ -309,13 +309,20 @@ def _map(data, op, address, locator, need_id):
         if need_id and "://" in key and not _safe_url(key,host):
             raise ValueError("mapping")
         raw_url = get("url","url","contentUrl")
-        url = _safe_url(raw_url,host) or _safe_url(locator,host) or str(address.copy_with(query=None))
+        url = _safe_url(raw_url,host) or _safe_url(locator,host)
         body = _body(data,record,op,get("body","body","content","text",default=record))
         if not body.strip():
             raise ValueError("mapping")
         title = _text(get("title","title","name"))
         if not title and isinstance(record,str) and body.lstrip().startswith("#"):
             title = body.lstrip().splitlines()[0].lstrip("# ")
+        if locator is not None and selected:
+            # A body-only read can use the verified search result's display
+            # metadata. Never inherit its excerpt, revision or timestamp.
+            if not title.strip():
+                title = selected["title"]
+            url = url or _safe_url(selected.get("url"), host)
+        url = url or str(address.copy_with(query=None))
         rows.append(_row(title,body,url,locator=key if need_id else "",
                          version=_text(get("version","version")),updated=_timestamp(get("updated","updated"))))
     return rows
@@ -358,11 +365,12 @@ def _scrub(data, headers):
     return result
 
 
-def response(op, args, headers, transport, *, parse_float=None):
+def response(op, args, headers, transport, *, parse_float=None, document_list=False):
     """Run one approved operation. Statistics retain decimal literals before mapping."""
     address = httpx.URL(op["endpoint"])
     if op["method"] == "MCP":
-        data = tool_output(op["endpoint"],op["tool"],args,headers,transport,parse_float=parse_float)
+        data = tool_output(op["endpoint"],op["tool"],args,headers,transport,
+                           parse_float=parse_float, document_list=document_list)
     else:
         def group(place):
             return {i["name"]:args[i["name"]] for i in op["inputs"] if i["in"]==place and i["name"] in args}
@@ -373,10 +381,13 @@ def response(op, args, headers, transport, *, parse_float=None):
     return _scrub(data,headers), address
 
 
-def execute(item, action, args, headers, transport, sample):
+def execute(item, action, args, headers, transport, sample, *, selected=None):
     op = item["operations"][action]
-    data, address = response(op,args,headers,transport)
+    data, address = response(op,args,headers,transport,document_list=action=="search")
     if sample is not None:
         sample["sample" if action=="search" else "read_sample"] = _sample(data,[160])
     locator = str(args[op["id_input"]]) if action=="read" else None
-    return _map(data,op,address,locator,action=="search" and "read" in item["operations"])
+    if selected and selected.get("url") == str(httpx.URL(item["endpoint"]).copy_with(query=None)):
+        # A generic search endpoint is less specific than the read request.
+        selected = {"title":selected["title"]}
+    return _map(data,op,address,locator,action=="search" and "read" in item["operations"],selected=selected)
