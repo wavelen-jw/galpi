@@ -29,3 +29,14 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_installs (
     FOREIGN KEY(plugin,version) REFERENCES galpi_plugin_versions(plugin,version) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS galpi_plugin_installed ON galpi_plugin_installs(plugin,version);
+
+-- Only the current installation may read this account's data. Updating an
+-- installation in place preserves data; revocation and removal erase it.
+CREATE TABLE IF NOT EXISTS galpi_plugin_data (
+    account text NOT NULL,
+    plugin text NOT NULL,
+    name text NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+    payload text NOT NULL CHECK (octet_length(payload) <= 65536),
+    PRIMARY KEY(account,plugin,name),
+    FOREIGN KEY(account,plugin) REFERENCES galpi_plugin_installs(account,plugin) ON DELETE CASCADE
+);

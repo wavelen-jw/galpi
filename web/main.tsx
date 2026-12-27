@@ -1856,7 +1856,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               </div>
               <Body text={live}/>
             </article>}
-            {plugins.active && <PluginCard key={plugins.active.run} app={plugins.active} close={plugins.close}/>}
+            {plugins.active && <PluginCard key={plugins.active.run} app={plugins.active} close={plugins.close}
+              context={{auth:work.auth,account:demo.workspace!,chat,model,modelName:currentModel,workspace:sourceSpace,
+                files:selected.flatMap(id=>filesById.get(id)??[]),blocked:blocked||!!uploading,
+                propose:work.pluginDocument,
+                compose:text=>{const next=input?input+"\n\n"+text:text;
+                  draftStore.write(chat?.id??"",next);I(next);requestComposerFocus(true);}
+              }}/>}
           </div>
         </section>
         {showDown && !example && <button className="to-end icon-btn" onClick={goToEnd} title="맨 아래로" aria-label="맨 아래로">

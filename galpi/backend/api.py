@@ -474,7 +474,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             )
         return {"id": id, "target": target} if target else {"id": id}
 
-    async def send(cid: str, p: Send, o: str, *, studio=False):
+    async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False):
         timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
         default_provider = provider = app.state.provider_for_owner(o)
         selected = getattr(p, "model", None)
@@ -515,7 +515,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         # All target and attachment grants are still checked below.
         writing_spec = p.onedit.get("writing") if p.onedit and p.onedit.get("mode") == "compose" else None
         guide_target = isinstance(writing_spec, dict) and set(writing_spec) == {"key", "sha256"}
-        if studio:
+        if plugin:
+            # A fresh explicit prompt using the same private-turn isolation.
+            # No tools, parent, account history, writing guide or attachment lookup.
+            if not common or not selected or not isinstance(p, DirectSend):
+                raise HTTPException(403, "plugin_unavailable")
+            p.current_only = True
+        elif studio:
             # Only this endpoint may start an independent, non-personalized run.
             if (not common or not isinstance(p, DirectSend) or not automatic or not p.use_attached
                     or p.parent or retry_of or p.target or p.writing_mode
@@ -746,6 +752,18 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     app.post("/api/chats/{cid}/send", name="send")(direct_send if direct_chat else standard_send)
 
     if direct_chat:
+        @app.post("/api/plugins/run")
+        async def plugin_run(request: Request, p: DirectSend, o: Annotated[str, authenticated]):
+            plugins = getattr(app.state, "plugins", None)
+            name = request.scope.get("galpi.session")
+            if not plugins or not name or len(p.text) > 32000:
+                raise HTTPException(403, "plugin_unavailable")
+            with store.db() as db:
+                plugins.permission(db, o.rsplit("-",1)[-1], request.headers.get("x-galpi-plugin"), "ai", name)
+            isolated = DirectSend(text=p.text, model=p.model, approve=p.approve,
+                                  history=False, auto_tools=False, current_only=True)
+            return await send("new", isolated, o, studio=True, plugin=True)
+
         @app.post("/api/skill-studio/run")
         async def studio_run(p: DirectSend, o: Annotated[str, authenticated]):
             return await send("new", p, o, studio=True)

@@ -1,4 +1,5 @@
 """Member-owned plugin packages, publication audience and per-account consent."""
+import json
 import re
 import secrets
 import unicodedata
@@ -13,9 +14,22 @@ _UNAVAILABLE = "이 플러그인을 사용할 수 없습니다. 공유 상태를
 _CHANGED = "등록 정보가 변경됐습니다. 플러그인 목록에서 다시 확인하세요."
 
 
+PERMISSIONS = frozenset(("ai", "chat.read", "files.read", "chat.write", "sources.read", "document.propose", "storage"))
+VALUE_LIMIT = 64 * 1024
+STORAGE_LIMIT = 512 * 1024
+
+
+def permissions(value):
+    if (not isinstance(value, list) or len(value) > len(PERMISSIONS)
+            or any(not isinstance(v, str) or v not in PERMISSIONS for v in value)
+            or len(set(value)) != len(value)):
+        raise HTTPException(400, "요청 권한을 확인하세요.")
+    return sorted(value)
+
+
 def _ready(db):
     try:
-        db.require_tables("galpi_plugins", "galpi_plugin_versions", "galpi_plugin_installs")
+        db.require_tables("galpi_plugins", "galpi_plugin_versions", "galpi_plugin_installs", "galpi_plugin_data")
     except RuntimeError as exc:
         if not str(exc).startswith("upgrade_schema_required:"):
             raise
@@ -148,16 +162,17 @@ def create(db, uid, orgs, meta, content):
     name = _text(meta.get("name"), 60)
     description = _text(meta.get("description", ""), 500, multiline=True)
     kind = meta.get("kind")
-    if not name or kind not in ("html", "zip", "url") or not content or meta.get("permissions", []) != []:
+    requested = permissions(meta.get("permissions", []))
+    if not name or kind not in ("html", "zip", "url") or not content:
         raise HTTPException(400, "이름과 등록할 앱을 확인하세요.")
     db.execute("BEGIN IMMEDIATE")
     key = secrets.token_hex(16)
     db.execute("INSERT INTO galpi_plugins(id,owner,latest) VALUES(?,?,1)", (key,uid))
     db.execute("""INSERT INTO galpi_plugin_versions
         (plugin,version,name,description,kind,permissions,address,content,created)
-        VALUES(?,1,?,?,?,'{}',?,?,?)""",
-        (key, name, description, kind, content.decode() if kind == "url" else "", content, now()))
-    _install(db, uid, key, 1, [])
+        VALUES(?,1,?,?,?,?,?,?,?)""",
+        (key, name, description, kind, requested, content.decode() if kind == "url" else "", content, now()))
+    _install(db, uid, key, 1, requested)
     return authorize(db, uid, orgs, key, 1)
 
 
@@ -172,7 +187,7 @@ def change(db, uid, orgs, data):
     key, version = data.get("id"), data.get("version")
     row = _current(db, uid, orgs, key, version)
     if action == "add":
-        if data.get("permissions", []) != row["permissions"]:
+        if permissions(data.get("permissions", [])) != row["permissions"]:
             raise HTTPException(409, "추가할 플러그인의 권한을 다시 확인하세요.")
         _install(db, uid, key, version, row["permissions"])
     elif action == "remove":
@@ -194,3 +209,40 @@ def change(db, uid, orgs, data):
     else:
         raise HTTPException(400, "지원하지 않는 플러그인 요청입니다.")
     return catalog(db, uid, orgs)
+
+
+def data(db, uid, orgs, plugin, version, method, args):
+    """Keep approval, quota accounting and the operation under one write lock."""
+    db.execute("BEGIN IMMEDIATE")
+    row = _installed(db, uid, orgs, plugin, version)
+    if "storage" not in row["permissions"]:
+        raise HTTPException(403, "개인 저장소 권한이 없습니다.")
+    if method not in ("storage.get", "storage.set", "storage.delete") or not isinstance(args, dict):
+        raise HTTPException(400, "저장소 요청을 확인하세요.")
+    fields = {"key", "value"} if method == "storage.set" else {"key"}
+    key = args.get("key")
+    if (args.keys() != fields or not isinstance(key, str) or not 1 <= len(key) <= 128
+            or key.strip() != key or not key.isprintable()):
+        raise HTTPException(400, "저장소 항목 이름과 입력값을 확인하세요.")
+    target = (uid, plugin, key)
+    if method == "storage.get":
+        saved = db.execute("SELECT payload FROM galpi_plugin_data WHERE account=? AND plugin=? AND name=?",
+                           target).fetchone()
+        return json.loads(saved[0]) if saved else None
+    if method == "storage.delete":
+        return bool(db.execute("DELETE FROM galpi_plugin_data WHERE account=? AND plugin=? AND name=?",
+                               target).rowcount)
+    try:
+        payload = json.dumps(args["value"], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        size = len(payload.encode())
+    except (TypeError, ValueError, RecursionError):
+        raise HTTPException(400, "올바른 JSON 값을 입력하세요.") from None
+    if size > VALUE_LIMIT:
+        raise HTTPException(413, "항목 하나에는 64 KiB까지 저장할 수 있습니다.")
+    used = db.execute("""SELECT coalesce(sum(octet_length(name)+octet_length(payload)),0)
+        FROM galpi_plugin_data WHERE account=? AND plugin=? AND name<>?""", target).fetchone()[0]
+    if used + len(key.encode()) + size > STORAGE_LIMIT:
+        raise HTTPException(413, "이 플러그인의 개인 저장 공간 512 KiB를 초과했습니다.")
+    db.execute("""INSERT INTO galpi_plugin_data(account,plugin,name,payload) VALUES(?,?,?,?)
+        ON CONFLICT (account,plugin,name) DO UPDATE SET payload=excluded.payload""", (*target, payload))
+    return True

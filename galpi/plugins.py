@@ -19,6 +19,26 @@ PREFIX = "/work/plugin-frame/"
 LIFETIME = 30 * 60
 MAX_CACHE = 128 * 1024 * 1024
 
+# A fresh channel for every request. The parent checks the actual sending window,
+# never an app-supplied account, version or run id. No API keys enter this frame.
+_SDK = b"""<script>
+Object.defineProperty(window,"galpi",{value:Object.freeze({
+  call(method,args={}){
+    return new Promise((resolve,reject)=>{
+      const channel=new MessageChannel();
+      channel.port1.onmessage=({data})=>{
+        channel.port1.close();
+        if(data.ok)resolve(data.value);
+        else reject(new Error(data.error));
+      };
+      parent.postMessage({type:"galpi.plugin.v1",method,args},"*",[channel.port2]);
+    });
+  }
+})});
+</script>"""
+_DOCTYPE = re.compile(rb"^(?:\xef\xbb\xbf)?\s*(?:<!doctype\s+html[^>]*>)?", re.I)
+
+
 
 @dataclass(frozen=True, repr=False)
 class Run:
@@ -106,11 +126,30 @@ class PluginHost:
         if run.item:
             store.authorize(db, run.uid, self.orgs, run.item["id"], run.item["version"])
 
+    def permission(self, db, uid, key, method, name=None):
+        run = self._lookup(key)
+        if (not run.item or run.uid != uid or (name is not None and name != run.session)
+                or method not in run.item["permissions"]):
+            raise HTTPException(403, "이 앱에 허용되지 않은 기능입니다.")
+        self._authorize(db, run)
+        return run.item
+
+    def authorize_document(self, db, uid, run, name=None):
+        self.permission(db, uid, run, "document.propose", name)
+
     def _dispatch(self, name, uid, data, content):
         action = data.get("action")
         item = None
         with self.site.db() as db:
             _identity(db, name, uid)
+            if action == "authorize":
+                self.permission(db, uid, data.get("run"), data.get("method"), name)
+                return True
+            if action == "storage":
+                db.execute("BEGIN IMMEDIATE")
+                item = self.permission(db, uid, data.get("run"), "storage", name)
+                return store.data(db, uid, self.orgs, item["id"], item["version"],
+                                  data.get("method"), data.get("args"))
             if action == "list":
                 return store.catalog(db, uid, self.orgs)
             if action == "run":
@@ -187,6 +226,9 @@ class PluginHost:
             body, mime = package.resource(run.files, path, prefix)
         except ValueError:
             raise HTTPException(404) from None
+        if dest == "iframe" and run.item and run.item["permissions"]:
+            # Keep standards mode and run the optional bridge before any app code.
+            body = _DOCTYPE.sub(lambda m: m[0] + _SDK, body, count=1)
         host = self.site.config.host
         base = host + prefix
         policy = (

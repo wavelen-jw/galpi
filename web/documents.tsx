@@ -403,6 +403,57 @@ export function useDocuments(o: Options) {
       else o.issue(message);
     }finally{opening.current=false;start(false);}
   }
+  const pluginDocument=useAction(async(action:"create"|"edit",title:string,markdown:string,run:string)=>{
+    if(!available||!o.common||shared||candidate||starting||opening.current||e?.working||e?.pendingSave||
+       e?.operation||e?.review||!run||!markdown.trim())
+      throw Error("온편집의 개인 문서와 진행 중인 작업을 확인하세요.");
+    if(action==="edit"){
+      if(!e?.connected||e.closed||!e.name||e.chat!==o.chat?.id)
+        throw Error("먼저 온편집에서 개인 문서를 열고 바꿀 부분을 선택하세요.");
+      setSolo(false);
+      reveal();
+      try { await e.run(()=>e.proposePlugin(run,markdown)); }
+      catch(err){ throw Error(explain(err),{cause:err}); }
+      return;
+    }
+    if(action!=="create"||e)throw Error("현재 문서를 저장하고 닫은 뒤 새 초안을 여세요.");
+    // Never close or replace an existing working copy on a plugin's behalf.
+    opening.current=true;
+    start(true);
+    let fresh:Editor|undefined;
+    try{
+      const chat=o.chat?.id || await o.ensureChat();
+      const slot=warm.current;
+      if(slot){
+        slot.begin();
+        fresh=await slot.ready;
+        warm.current=null;
+        await fresh.bindChat(chat);
+      }else{
+        const frame=fresh=await Editor.start(o.auth,chat,redraw);
+        await new Promise<void>((resolve,reject)=>{
+          returning.current={editor:frame,mount:element=>{void frame.connect(element).then(resolve,reject);}};
+          setStandby(frame);
+        });
+      }
+      const personal=fresh;
+      personal.draftLocation={place:o.saveSpace,scope};
+      await personal.run(()=>personal.prepare({id:"",answer:markdown,fileTitle:title},undefined,run));
+      if(personal.closed||personal.review?.kind!=="create")throw Error("PREVIEW_EXPIRED");
+      setEditor(personal);
+      setSolo(false);
+      setIntent(null);
+      reveal();
+    }catch(err){
+      fresh?.close();
+      throw Error(explain(err),{cause:err});
+    }finally{
+      returning.current=undefined;
+      setStandby(null);
+      opening.current=false;
+      start(false);
+    }
+  });
   const openPicked=useAction(async(file:{id:string;name:string},origin:SharedEditor|Editor|null)=>{
     if((shared??e)!==origin||chooser!=="open")return;
     if(!available||starting||opening.current||e?.working||e?.pendingSave||e?.operation||e?.review)return;
@@ -931,7 +982,7 @@ export function useDocuments(o: Options) {
     },
     unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
-    editor: e, topic:o.chat?.title, reopenSaved, retryOpen,
+    editor: e, topic:o.chat?.title, reopenSaved, retryOpen, pluginDocument,
     otherTab:otherTab?.account===owner?otherTab:undefined,
     dismissOther:()=>setOtherTab(undefined),
     readOther:()=>{if(otherTab&&otherTab.account===owner)o.leftTeam(otherTab.doc);setOtherTab(undefined);},

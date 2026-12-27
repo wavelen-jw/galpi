@@ -34,6 +34,17 @@
 .pl-info {display:flex;gap:10px;background:var(--well);border-radius:13px;padding:16px;line-height:1.6}
 .pl-info>svg {color:var(--strong)}
 .pl-info p {margin-top:3px;font-size:13px}
+.pl-permissions {display:grid;gap:6px;min-width:0}
+.pl-permissions b small {margin-left:3px}
+.pl-grant-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:5px}
+.pl-grant-options label {display:flex;align-items:center;gap:7px;min-height:36px;padding:5px 8px;
+  background:var(--well);border:1px solid transparent;border-radius:8px;font-size:13px}
+.pl-grant-options label:hover {border-color:var(--border)}
+.pl-grant-options label:has(:checked) {background:var(--tint);color:var(--strong);border-color:var(--brand)}
+.pl-grants {margin:9px 0;display:grid;gap:7px;font-size:13px}
+.pl-grants>div {display:grid;grid-template-columns:minmax(7em,auto) 1fr;gap:5px;word-break:keep-all}
+.pl-grants dt {font-weight:600}
+.pl-grants dd {color:var(--body)}
 .pl-danger {padding:16px;border-radius:12px;background:var(--bad-bg)}
 .pl-danger p {margin-bottom:12px;color:var(--bad)}
 .pl-danger .primary {background:var(--bad);color:var(--canvas)}
@@ -75,4 +86,5 @@
   .pl-actions .primary {flex:auto}
   .pl-tabs button {font-size:13px;padding-inline:6px}
   .pl-actions .pl-text-danger {font-size:13px}
+  .pl-grants>div {grid-template-columns:minmax(0,1fr);gap:0}
 }

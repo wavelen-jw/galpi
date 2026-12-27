@@ -112,7 +112,7 @@ class Bridge(Policy):
         except (ValueError, TypeError, AttributeError, KeyError):
             raise HTTPException(422,'editor_input') from None
 
-    def action(self,db,owner,name,d):
+    def action(self,db,owner,name,d,plugins=None):
         if name in ("templates","template-add","template-remove"):
             return templates.action(self.store,db,owner,name,d)
         if name == "personal-save" and isinstance(d.get("connection"), dict):
@@ -188,7 +188,9 @@ class Bridge(Policy):
             return {'expiresAt':s.expires}
         if name=='plan':
             check(not s.receipt,'editor_save_pending',409)
-            return review.plan(self.store,db,s,d)
+            return review.plan(self.store,db,s,d,plugins)
+        if name == "plugin-pin":
+            return review.plugin_pin(db,s,plugins,d)
         if name=="memo-pin":
             from .memo_batch import personal
             return personal(db,s,d)
@@ -224,6 +226,8 @@ class Bridge(Policy):
         if name=='review':
             return review.review(self.store,db,s,d)
         if name=='approve':
+            if s.review and (run_hash := s.review["grant"].get("plugin")):
+                check(review.plugin_grant(db,s,plugins,d.get("plugin")) == run_hash)
             if s.draft and s.review and s.review["grant"].get("method")=="openDocument":
                 if s.draft.get('head'):
                     checkpoints.confirm_location(db,s,d.get("context"))
@@ -507,7 +511,7 @@ def install(app):
             with bridge.store.db() as db:
                 if bridge.distributed:
                     bridge.models=getattr(app.state,"turn_models",None)
-                result = bridge.action(db,owner,action,d)
+                result = bridge.action(db,owner,action,d,getattr(app.state,'plugins',None))
                 if action == "session":
                     bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
                     if bridge.distributed:

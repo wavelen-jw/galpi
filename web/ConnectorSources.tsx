@@ -19,7 +19,7 @@ function selectionTitle(item:ConnectorPick) {
   const kind=item.original?"원문 · ":item.can_read?"검색 결과 · ":"";
   return kind+item.name+" · "+item.title;
 }
-type Props = {onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
+type Props = {recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
   {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never; question?:never} |
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
@@ -138,7 +138,7 @@ export function ConnectorSources(props:Props) {
   return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace,props.onlyId])} {...props}/>;
 }
 
-function SourceDialog({account, model, workspace, close, pick, onlyId, selection=[], change, review, question=""}:Props) {
+function SourceDialog({account, model, workspace, close, pick, recipient, onlyId, selection=[], change, review, question=""}:Props) {
   const [inspecting,inspect] = useState(review!==undefined);
   const [preview,setPreview] = useState<{question:string; bodies:Record<string,string>}>();
   const [invalid, setInvalid] = useState(new Set<string>());
@@ -266,7 +266,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
     return <button type="button" className="connector-attach" disabled={!!busy || limit}
       aria-pressed={pick?undefined:!!chosen} onClick={attach}>
       <Icon name={chosen?"check":"clip"} size={16}/>
-      {pick?"대화에 첨부":chosen?"선택 해제":existing?"다시 선택":original?"원문 선택":row.can_read?"검색 결과 선택":"자료 선택"}
+      {pick?(recipient?"앱에 전달":"대화에 첨부"):chosen?"선택 해제":existing?"다시 선택":original?"원문 선택":row.can_read?"검색 결과 선택":"자료 선택"}
     </button>;
   }
 
@@ -283,7 +283,7 @@ function SourceDialog({account, model, workspace, close, pick, onlyId, selection
   const returnButton = <button type="button" autoFocus={!!detail} className="secondary" disabled={!!busy} onClick={back}>
     <Icon name="undo" size={16}/>검색 결과로
   </button>;
-  return <Modal title="자료원 검색" close={close} variant="connector-sources">
+  return <Modal title={recipient?"자료원 검색 · "+recipient+"에 전달":"자료원 검색"} close={close} variant="connector-sources">
     <div className="panel-body" hidden={inspecting || !!detail || !!reading}>
       {(offline || (error && !!sources.length)) && <div className="connector-actions">
         {offline && <small role="status">연결이 끊긴 외부 자료원은 복구 후 다시 조회할 수 있습니다.</small>}

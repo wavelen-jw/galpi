@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {Icon, Modal} from "./ui";
 import {PluginFrame, pluginRequest} from "./PluginFrame";
+import {permissionHelp, pluginPermissions} from "./pluginPermissions";
 import "./pluginLibrary.css";
 
 export type PluginItem = {
@@ -23,6 +24,22 @@ function PluginBadge({kind}:{kind:PluginItem["kind"]}) {
   </span>;
 }
 
+function PermissionSummary({permissions,installed}:{permissions:string[];installed:boolean}) {
+  return <div className="pl-info">
+    <Icon name="shield" size={20}/>
+    <div>
+      <b>{permissions.length&&installed?"허용한 권한":"요청 권한"}</b>
+      {permissions.length?<><dl className="pl-grants">
+        {permissions.map(key=><div key={key}>
+          <dt>{pluginPermissions[key]??key}</dt><dd>{permissionHelp[key]}</dd>
+        </div>)}
+      </dl>
+      <p>{!installed&&"내 플러그인에 추가하면 위 권한을 허용합니다. "}앱은 허용한 기능만 요청할 수 있습니다. 자료 선택과 전송, 문서 반영은 직접 확인합니다.</p></>:
+        <p>갈피 연계 권한이 필요하지 않습니다. 앱은 분리된 화면에서 실행됩니다.</p>}
+    </div>
+  </div>;
+}
+
 function Register({account,run,created}:{account:string; run:Run; created:(item:PluginItem)=>void}) {
   const [name,setName]=useState("");
   const [description,describe]=useState("");
@@ -30,6 +47,7 @@ function Register({account,run,created}:{account:string; run:Run; created:(item:
   const [url,setUrl]=useState("");
   const [file,setFile]=useState<File>();
   const [preview,setPreview]=useState("");
+  const [permissions,setPermissions]=useState<string[]>([]);
   const kind=remote?"url":file?.name.toLowerCase().endsWith(".zip")?"zip":"html";
   const source=remote?url.trim().startsWith("https://"):!!file;
   function request(action:"preview"|"create") {
@@ -39,7 +57,7 @@ function Register({account,run,created}:{account:string; run:Run; created:(item:
       body.set("name",name.trim());
       body.set("description",description.trim());
       body.set("kind",kind);
-      body.set("permissions","[]");
+      body.set("permissions",JSON.stringify([...permissions].sort()));
       if (remote) body.set("url",url.trim());
       else if (file) body.set("file",file);
       if(action==="create") created(await pluginRequest<PluginItem>(account,body));
@@ -72,6 +90,16 @@ function Register({account,run,created}:{account:string; run:Run; created:(item:
         <textarea aria-label="설명" maxLength={500} rows={3} value={description} onChange={e=>describe(e.target.value)}
           placeholder="어떤 업무에 쓰는 앱인지 적어 주세요."/>
       </label>
+      <div className="pl-permissions" role="group" aria-label="갈피 연계 권한">
+        <b>갈피 연계 권한 <small>선택 사항</small></b>
+        <small>앱에 필요한 기능만 선택하세요. 미리보기에서는 갈피 연계가 꺼져 있습니다.</small>
+        <div className="pl-grant-options">
+          {Object.entries(pluginPermissions).map(([key,label])=><label key={key} title={permissionHelp[key]}>
+            <input type="checkbox" aria-label={label} checked={permissions.includes(key)}
+              onChange={()=>setPermissions(toggle(permissions,key))}/>{label}
+          </label>)}
+        </div>
+      </div>
       <div className="pl-actions">
         <button className="secondary" disabled={!source} onClick={()=>request("preview")}>
           {preview?"미리보기 새로고침":"미리보기"}
@@ -232,10 +260,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
           </div>
           {item.description&&<p className="pl-full-description">{item.description}</p>}
           {item.url&&<small>{item.url}</small>}
-          <div className="pl-info">
-            <Icon name="shield" size={20}/>
-            <div><b>요청 권한</b><p>갈피의 대화와 첨부파일에 접근하지 않습니다. 앱은 분리된 화면에서 실행됩니다.</p></div>
-          </div>
+          <PermissionSummary permissions={item.permissions} installed={item.installed}/>
           {item.installed&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
           {item.owned&&<div className="pl-line"><span>
             {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 공유 중":"나만 사용"}

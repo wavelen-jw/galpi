@@ -105,7 +105,7 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
             cwd=tmp_path, capture_output=True, text=True, timeout=20,
         )
 
-    pg.execute("DROP TABLE galpi_plugin_installs, galpi_plugin_versions, galpi_plugins")
+    pg.execute("DROP TABLE galpi_plugin_data, galpi_plugin_installs, galpi_plugin_versions, galpi_plugins")
     with pytest.raises(HTTPException) as err:
         apps.catalog(pg_session, OWNER, ORGS)
     assert err.value.status_code == 503
@@ -114,3 +114,74 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
         result = upgrade(pg_session.namespace)
         assert result.returncode == 0, result.stderr
     assert not apps.catalog(pg_session, OWNER, ORGS)["items"]
+
+
+@pytest.mark.parametrize("invalid", [None, "ai", [True], ["unknown"], ["storage", "storage"], [{}]])
+def test_permissions_reject_unreviewed_values(invalid):
+    with pytest.raises(HTTPException) as err:
+        apps.permissions(invalid)
+    assert err.value.status_code == 400
+
+
+def test_approvals_and_private_storage_follow_installation(db):
+    app = apps.create(db, OWNER, ORGS, dict(META, permissions=["storage", "ai"]), APP)
+    other = apps.create(db, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
+    blocked = apps.create(db, OWNER, ORGS, META, APP)
+    assert app["permissions"] == ["ai", "storage"]
+    edit(db, OWNER, "share", app, users=[], orgs=["도청"])
+
+    def call(user, method, plugin=app, **params):
+        return apps.data(db, user, ORGS, plugin["id"], 1, "storage."+method, dict(key="설정", **params))
+
+    with pytest.raises(HTTPException):
+        call(OWNER, "get", blocked)
+    with pytest.raises(HTTPException):
+        call(MEMBER, "get")
+    for denied in ([], ["ai"], ["ai", "storage", "chat.read"]):
+        with pytest.raises(HTTPException):
+            edit(db, MEMBER, "add", app, permissions=denied)
+    edit(db, MEMBER, "add", app, permissions=["storage", "ai"])
+    assert call(OWNER, "set", value={"private": ["author"]})
+    assert call(MEMBER, "get") is None
+    assert call(OWNER, "get", other) is None
+    assert call(MEMBER, "set", value={"private": ["member"]})
+    assert call(OWNER, "get") == {"private": ["author"]}
+    assert "private" not in str(apps.catalog(db, OWNER, ORGS))
+    assert call(MEMBER, "delete") and not call(MEMBER, "delete")
+    call(MEMBER, "set", value="delete on uninstall")
+    edit(db, MEMBER, "remove", app)
+    edit(db, MEMBER, "add", app, permissions=app["permissions"])
+    assert call(MEMBER, "get") is None
+    call(MEMBER, "set", value="delete on revocation")
+    edit(db, OWNER, "share", app, users=[], orgs=[])
+    with pytest.raises(HTTPException):
+        call(MEMBER, "get")
+    assert db.execute("SELECT account FROM galpi_plugin_data").fetchall() == [(OWNER,)]
+    edit(db, OWNER, "delete", app)
+    assert not db.execute("SELECT 1 FROM galpi_plugin_data").fetchone()
+
+
+def test_storage_utf8_limits_and_namespace(db):
+    app = apps.create(db, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
+
+    def save(**args):
+        return apps.data(db, OWNER, ORGS, app["id"], 1, "storage.set", args)
+
+    for invalid in (dict(value="missing"), dict(key="empty"), dict(key="empty", value=1, uid=THIRD),
+                    dict(key=" ", value=1), dict(key="x"*129, value=2), dict(key="key", value=float("nan"))):
+        with pytest.raises(HTTPException) as err:
+            save(**invalid)
+        assert err.value.status_code == 400
+    with pytest.raises(HTTPException) as err:
+        save(key="한글", value="가"*22000)
+    assert err.value.status_code == 413
+    maximum = "x" * (apps.VALUE_LIMIT-2)
+    for i in range(7):
+        assert save(key=str(i), value=maximum)
+    assert save(key="0", value=maximum)  # Replacement is charged only once.
+    assert save(key="7", value=maximum[:-8])
+    with pytest.raises(HTTPException) as err:
+        save(key="7", value=maximum[:-7])
+    assert err.value.status_code == 413
+    assert save(key="0", value=3)
+    assert save(key="7", value=maximum)

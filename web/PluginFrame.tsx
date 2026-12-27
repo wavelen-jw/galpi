@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useState, type RefObject} from "react";
 
 export async function pluginRequest<T>(account:string, data: Record<string,unknown>|FormData): Promise<T> {
   const form=data instanceof FormData;
@@ -12,11 +12,11 @@ export async function pluginRequest<T>(account:string, data: Record<string,unkno
   return body;
 }
 
-export function PluginFrame({src,title}:{src:string;title:string}) {
+export function PluginFrame({src,title,frame}:{src:string;title:string;frame?:RefObject<HTMLIFrameElement|null>}) {
   const [loaded,ready]=useState("");
   return <>
     {loaded!==src && <small role="status">앱을 불러오고 있습니다…</small>}
-    <iframe className={"plugin-frame"+(loaded===src?"":" plugin-loading")} onLoad={()=>ready(src)}
+    <iframe ref={frame} className={"plugin-frame"+(loaded===src?"":" plugin-loading")} onLoad={()=>ready(src)}
       sandbox="allow-scripts" referrerPolicy="no-referrer" title={title} src={src}/>
   </>;
 }

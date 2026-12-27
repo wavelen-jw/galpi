@@ -2,7 +2,7 @@
 -- psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_plugins_upgrade.sql
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
--- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_plugins, galpi_work01.galpi_plugin_installs TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_plugins, galpi_work01.galpi_plugin_installs, galpi_work01.galpi_plugin_data TO galpi_web;
 -- GRANT SELECT, INSERT ON galpi_work01.galpi_plugin_versions TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;

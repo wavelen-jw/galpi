@@ -1,7 +1,8 @@
 import {useState, useEffect, useRef, type KeyboardEvent} from "react";
 import {Icon} from "./ui";
 import {PluginLibrary, type PluginItem} from "./PluginLibrary";
-import {PluginFrame,pluginRequest} from "./PluginFrame";
+import {pluginRequest} from "./PluginFrame";
+import {PluginBridge,type PluginContext} from "./PluginBridge";
 import "./plugins.css";
 
 type Running={item:PluginItem;binding:string;src:string;run:string};
@@ -79,7 +80,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   };
 }
 
-export function PluginCard({app,close}:{app:Running;close:()=>void}) {
+export function PluginCard({app,close,context}:{app:Running;close:()=>void;context:PluginContext}) {
   const [size,setSize]=useState<"inline"|"wide"|"full">("inline");
   const card=useRef<HTMLElement>(null);
   useEffect(()=>{
@@ -99,6 +100,6 @@ export function PluginCard({app,close}:{app:Running;close:()=>void}) {
       </button>
       <button className="icon-btn" aria-label="플러그인 닫기" title="닫기" onClick={close}><Icon name="cross"/></button>
     </div>
-    <PluginFrame src={app.src} title={app.item.name}/>
+    <PluginBridge {...app} context={context} collapse={()=>setSize("inline")}/>
   </section>;
 }

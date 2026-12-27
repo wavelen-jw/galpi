@@ -14,6 +14,12 @@ export async function studioRun(auth:HostAccess, model:string, workspace:string,
   const stream=await postTurn(apiRoot+"/skill-studio/run",headers,{
     approve:true,auto_tools:true,use_attached:true,model,workspace,text,files,connector,onedit:{mode:"compose",writing}
   },{preview:false,common:true});
+  return readIsolatedReply(auth,stream,cancel);
+}
+
+export async function readIsolatedReply(auth:HostAccess, stream:Awaited<ReturnType<typeof postTurn>>,
+    cancel:AbortSignal):Promise<TrialAnswer> {
+  const {apiRoot,headers}=auth;
   // Wait for admission before cancelling, even if Stop was pressed while the
   // request was in flight. Abandoning the reader alone leaves a job running.
   const chat=stream.headers.get("X-Galpi-Chat");

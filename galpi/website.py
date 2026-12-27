@@ -109,6 +109,8 @@ class Site:
         self.connectors = Registry(self) if accounts else None
         from .plugins import PluginHost
         self.plugins = PluginHost(self) if accounts else None
+        if self.plugins:
+            work.state.plugins = self.plugins
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
