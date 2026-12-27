@@ -88,7 +88,7 @@ export function policyFormatNotice(reason?:string, turn?:{answer:string;initialD
 const toolLabel:Record<string,string>={
   search:"관련 자료 검색 중", search_in:"문서 안에서 검색 중", read:"원문 읽는 중",
   related:"연관 자료 확인 중", web_search_call:"공개 웹 검색 중", search_web:"웹 검색 중", mcp_call:"연결 자료 조회 중",
-  writing_method:"작성법 확인 중", memory:"기억 확인 중", calculate:"계산 중",
+  request_tools:"필요한 도구 준비 중", writing_method:"작성법 확인 중", memory:"기억 확인 중", calculate:"계산 중",
 };
 
 type SavedReply = {

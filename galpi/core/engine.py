@@ -18,6 +18,7 @@ from .tools import Access, available, Sources
 class Run:
     refill = None
     tool_reserve = 0
+    tool_round = 0
     fit = staticmethod(fit)
 
     def __init__(self, store, owner, turn, params, provider, emit, *,
@@ -76,6 +77,10 @@ class Run:
 
     def request_tools(self, items):
         return self.tools
+
+    def initial_setup_only(self, calls):
+        """A successful disclosure with no actual task tool run."""
+        return False
 
     def release_tool_space(self, call, value, available):
         """Return bytes freed by a tool result that fits and shrinks subsequent menus."""
@@ -320,9 +325,13 @@ class Run:
         retry = 0
         text_recovery = False
         prefix = None
-        # Four tool rounds and a final answer. The sole exceptional sixth slot
-        # is text-only on providers with an explicit length-recovery contract.
-        for step in range(6):
+        # Four tool rounds, final answer and at most one text recovery.
+        # Allow one initial menu-only exchange without consuming a tool round.
+        setup_rounds = 0
+        for step in range(7):
+            self.tool_round = step - setup_rounds
+            if self.tool_round >= 6:
+                break
             if step and not retry:
                 measured = await self.measure(items, caps, min(soft, self.remaining - caps.output))
             cap = retry or caps.output
@@ -339,7 +348,7 @@ class Run:
                 if measured + reserve_estimate + 2 * cap <= self.remaining < 2 * (measured + cap):
                     self.receipts.append(dict(operation="tool_reserve", observed=used,
                                               estimate=reserve_estimate, byte_bound=measured))
-            final = bool(retry) or step >= 4 or time.monotonic() >= self.access.until or (
+            final = bool(retry) or self.tool_round >= 4 or time.monotonic() >= self.access.until or (
                 measured + cap + 512 > caps.window) or (
                 measured + reserve_estimate + 2 * cap > self.remaining)
             response = await self.attempt(items, final, cap, measured, text_recovery=text_recovery,
@@ -352,7 +361,7 @@ class Run:
             if response["status"] != "completed":
                 self.save("incomplete_output", output)
                 if not retry and not response.get("recovery_exhausted") and (
-                        step < 4 or getattr(self.provider, "length_recovery_cap", 0)):
+                        self.tool_round < 4 or getattr(self.provider, "length_recovery_cap", 0)):
                     # A final call may already be a plain view of all tool results.
                     # Keep that exact prompt when only the output allowance failed.
                     reframe = bool(ids) and not response.get("tool_results_as_reference")
@@ -446,6 +455,8 @@ class Run:
                 self.save("tool", [value])
                 self.receipts.append(receipt)
                 items.append(value)
+            if step == 0 and self.initial_setup_only(calls):
+                setup_rounds = 1
 
     def commit(self, db):
         """Optional turn-local changes, committed together with a successful answer."""

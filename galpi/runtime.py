@@ -1,9 +1,10 @@
 """Galpi uses the existing single-model loop, with a joint source lookup."""
 
 import asyncio
-from functools import cached_property, partial
 import json
 import time
+from copy import copy
+from functools import cached_property, partial
 
 from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
@@ -12,9 +13,11 @@ from galpi.backend.compaction import policy
 from galpi.backend.request_models import input_limit
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
-from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
+from galpi.backend.runtime import (Luna, schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
-from .models import features
+from .models import LUNA, features
+from .tool_menu import ToolMenu, MENU_RESERVE
+from .backend.edit_guidance import BASE_INSTRUCTIONS, COMMON_INSTRUCTIONS
 from . import search_web
 from . import personal as memory
 from .continuity import fit
@@ -78,6 +81,7 @@ class Access(tools.Access):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.tool_menu = None
         self.changes = []
         self.known_reads = {}
         self.embedding_failed = False
@@ -160,6 +164,17 @@ class Access(tools.Access):
 
     async def _use(self, name, args):
         self.pending_read = None
+        if self.tool_menu:
+            if self.public_only and not (self.gateway and name == "search_web"):
+                raise PermissionError
+            if name not in self.tool_menu.offered:
+                raise PermissionError
+            if name == "request_tools":
+                with self.evidence.store.db() as db:
+                    self.guard(db)
+                if time.monotonic() >= self.until:
+                    raise TimeoutError
+                return self.tool_menu.enable(args)
         if (self.evidence.attachments_only or self.evidence.conversation_only) and not (name == "writing_method" and self.writing):
             source = args.get("source") if isinstance(args, dict) else None
             if name != "read" or not self.evidence.readable_files or not isinstance(source, str):
@@ -326,6 +341,7 @@ class Run(engine.Run):
         return self.limit is not None
 
     def __init__(self, *args, skills=()):
+        self.conditional_citations = False
         self.local_collections_only = False
         self.native_web = False
         self.writing = None
@@ -402,6 +418,15 @@ class Run(engine.Run):
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
         self.access.writing = self.writing
         self.access.gateway = search_web.TOOL in self.tools
+        if (self.writing and not self.limit and getattr(self.store, "auto_tools", False)
+                and features(self.store, self.provider) == LUNA):
+            self.access.tool_menu = ToolMenu()
+            # Keep the full menu reserve for expansion, including the short request.
+            self.overhead += MENU_RESERVE
+            if type(self.provider) is Luna and self.provider.instructions == COMMON_INSTRUCTIONS:
+                # Keep instructions local to the turn, even during concurrent sends.
+                self.provider = copy(self.provider)
+                self.conditional_citations = True
         if self.writing and self.writing.methods:
             # The full menu and the retrieved guide never travel together. The
             # largest follow-up menu still lists every method (revision only).
@@ -497,7 +522,15 @@ class Run(engine.Run):
                     if tool.get("name") == "read" else tool for tool in menu]
         if self.writing and self.writing.delivered:
             menu = self.writing.remaining(menu)
+        if self.access.tool_menu:
+            # Never spend the last usable tool turn asking for definitions.
+            menu = self.access.tool_menu.select(menu, unread=bool(reading and reading.summary()),
+                                                last=self.tool_round >= 3)
         return menu
+
+    def initial_setup_only(self, calls):
+        menu = self.access.tool_menu
+        return bool(menu and menu.opened and all(c["name"] == "request_tools" for c in calls))
 
     def release_tool_space(self, call, value, available):
         # Only an intact result issued by this lookup triggers remaining().
@@ -511,6 +544,8 @@ class Run(engine.Run):
         return 0
 
     async def measure(self, items, caps, bound):
+        if self.conditional_citations:
+            self.provider.instructions = COMMON_INSTRUCTIONS if self.evidence.refs else BASE_INSTRUCTIONS
         if caps.exact_count:
             return await super().measure(items, caps, bound)
         media = [p for item in items if isinstance(item.get("content"), list)
