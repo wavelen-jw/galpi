@@ -1,6 +1,7 @@
 """Account-bound plugin library and short-lived, opaque-origin static app frames."""
 import asyncio
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ from . import plugin_package as package, plugin_store as store, web_access
 PREFIX = "/work/plugin-frame/"
 LIFETIME = 30 * 60
 MAX_CACHE = 128 * 1024 * 1024
+_WORK_CLIENT = b'<script>' + Path(__file__).with_name('plugin_work.js').read_bytes() + b'</script>'
 _SERVICE_CLIENT = Path(__file__).with_name("plugin_fetch.js").read_bytes()
 _SERVICE_SLOTS = BoundedSemaphore(8)
 _DENIED = "이 내부 서비스의 이용 대상과 연결 설정을 확인하세요."
@@ -133,7 +135,7 @@ class PluginHost:
         app = self.apps.get(url)
         return app.allowed(uid, self.orgs.get(uid)) if app else url not in self.reserved
 
-    def _issue(self, session, uid, item, files, upstream=None):
+    def _issue(self, session, uid, item, files, upstream=None, principal=''):
         now = monotonic()
         key = secrets.token_urlsafe(32)
         size = sum(map(len, files.values()))
@@ -148,6 +150,11 @@ class PluginHost:
                 raise HTTPException(503, "실행 중인 앱이 많습니다. 잠시 후 다시 시도하세요.")
             self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream)
         ticket: dict = {"src": PREFIX + key + "/index.html", "run": key}
+        if item:
+            # An opaque draft namespace, never accepted as a credential. Reinstalling,
+            # switching grants or signing in to a different service account rotates it.
+            scope = [uid, item["id"], item["version"], item["_grant"], principal]
+            ticket["resume"] = sha256(json.dumps(scope).encode()).hexdigest()
         if upstream:
             ticket["service"] = _describe(upstream.service)
         return ticket
@@ -298,12 +305,14 @@ class PluginHost:
                 save = store.publish if action == "publish" else store.create
                 return save(db, uid, self.orgs, data, content)
         upstream = None
+        principal = ""
         if app:
             if not connecting:
                 return {"login": _describe(app)}
             if not _SERVICE_SLOTS.acquire(blocking=False):
                 raise HTTPException(503, "내부 서비스가 사용 중입니다. 잠시 후 다시 시도하세요.")
             try:
+                principal = data["credentials"].get("username", "")
                 upstream = app.login_user(self.network, data.pop("credentials"))
                 files = package.files(self.network, kind, url.encode("utf-8"), session=upstream)
             finally:
@@ -316,7 +325,7 @@ class PluginHost:
                 store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
         if not self._allowed(uid, url):
             raise HTTPException(403, _DENIED)
-        return self._issue(name, uid, item, files, upstream)
+        return self._issue(name, uid, item, files, upstream, principal)
 
     async def request(self, req, name):
         uid = req.headers.get("x-galpi-workspace")
@@ -370,8 +379,10 @@ class PluginHost:
         if dest == "iframe":
             # Only the service entry page can use the host's authenticated relay.
             client = _client(run.upstream.service.url) if run.upstream else b""
-            if run.item and run.item["permissions"]:
-                client += _SDK
+            if run.item:
+                client += _WORK_CLIENT
+                if run.item["permissions"]:
+                    client += _SDK
             if client:
                 body = _DOCTYPE.sub(lambda m: m[0] + client, body, count=1)
         host = self.site.config.host

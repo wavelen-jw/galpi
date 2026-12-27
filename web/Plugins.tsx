@@ -5,7 +5,7 @@ import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
 import "./plugins.css";
 
-const expiredNotice="실행 시간이 지났거나 플러그인의 공유·설치 상태가 바뀌었습니다. 목록에서 다시 확인하세요.";
+const expiredNotice="실행 시간이 지났거나 접근 권한이 바뀌었습니다. + 메뉴나 @이름으로 다시 여세요. 같은 권한으로 열면 이 탭에 임시저장한 입력값을 복원할 수 있습니다.";
 type Running=PluginTicket & {item:PluginItem;binding:string};
 function release(account:string,run:string) {
   void pluginRequest(account,{action:"release",run}).catch(()=>{}); // expired tickets are reclaimed by the server
@@ -44,6 +44,11 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     setRunning(prev=>prev?.binding===binding?prev:undefined); open(false); start(false); hide("");
   },[binding,account]);
 
+  const expired=useAction((run:string)=>{
+    if(active?.run!==run)return;
+    setRunning(prev=>prev?.run===run?undefined:prev);
+    if(!library)fail(expiredNotice);
+  });
   useEffect(()=>{
     if(!active)return;
     let cancelled=false,checking=false;
@@ -52,10 +57,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
       checking=true;
       try {
         const valid=await pluginRequest<boolean>(account,{action:"check",run:active.run});
-        if(!valid&&!cancelled){
-          setRunning(prev=>prev?.run===active.run?undefined:prev);
-          if(!library)fail(expiredNotice);
-        }
+        if(valid!==true&&!cancelled)expired(active.run);
       } catch { /* A transient network failure is retried. All capabilities are checked server-side. */ }
       finally { checking=false; }
     }
@@ -69,7 +71,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
       document.removeEventListener("visibilitychange",check);
       window.removeEventListener("focus",check);
     };
-  },[account,active,epoch,library,fail]);
+  },[account,active,epoch,library,expired]);
 
   const matching=!!account && /^@[^\n]{0,100}$/.test(text) && dismissed!==text;
   const term=text.slice(1).trim().toLocaleLowerCase();
@@ -125,7 +127,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   function bindDocument(next:string) {
     setRunning(prev=>prev?.binding===binding?{...prev,binding:next}:prev);
   }
-  return {key,select,close,bindDocument,open:()=>open(true),active,pending,
+  return {key,select,close,expired,bindDocument,open:()=>open(true),active,pending,
     dialog:connection.dialog||(account && library && <PluginLibrary account={account} close={()=>open(false)} launch={launch}
       changed={()=>refresh(v=>v+1)}/>),
     menu:matching && !library && <div ref={shortcuts} className="plugin-shortcuts" aria-label="플러그인 바로 실행">
@@ -139,7 +141,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   };
 }
 
-export function PluginCard({app,close,context}:{app:Running;close:()=>void;context:PluginContext}) {
+export function PluginCard({app,close,context,expired}:{app:Running;close:()=>void;context:PluginContext;expired:(run:string)=>void}) {
   const [size,setSize]=useState<"inline"|"wide"|"full">("inline");
   const card=useRef<HTMLElement>(null);
   useEffect(()=>{
@@ -159,6 +161,6 @@ export function PluginCard({app,close,context}:{app:Running;close:()=>void;conte
       </button>
       <button className="icon-btn" aria-label="플러그인 닫기" title="닫기" onClick={close}><Icon name="cross"/></button>
     </div>
-    <PluginBridge {...app} context={context} collapse={()=>setSize("inline")}/>
+    <PluginBridge {...app} context={context} expired={()=>expired(app.run)} collapse={()=>setSize("inline")}/>
   </section>;
 }

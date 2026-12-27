@@ -13,6 +13,7 @@ import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
+import {clearPluginWork} from "./PluginWork";
 import {PluginCard,usePlugins,usePluginTickets} from "./Plugins";
 import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from "./ConnectorSources";
 import { StatisticsEvidence, StatisticsSummary, type ConnectorEvidence } from "./StatisticsEvidence";
@@ -672,6 +673,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if (!hosted) return;
     const resume = (e: PageTransitionEvent) => { if(e.persisted) location.reload(); };
     const locked = (e: StorageEvent) => {
+      if(e.key==="galpi-lock" && e.newValue?.startsWith("logout:"))clearPluginWork();
       if ((e.key === "galpi-lock" && (demo?.workspace || canRead)) ||
           (e.key === "galpi-archive-lock" && canRead)) location.reload();
     };
@@ -1560,7 +1562,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               : await fetch("/work/session", {method:"DELETE", headers:auth, redirect:"error"});
             if (!result.ok && result.status!==401) throw Error("로그아웃을 완료하지 못했습니다.");
             setResetDraft(""); drafts.current.clear(); draftStore.clear();
-            localStorage.setItem(reader && demo?.accountLogin ? "galpi-archive-lock" : "galpi-lock", String(Date.now()));
+            if(reader && demo?.accountLogin)localStorage.setItem("galpi-archive-lock",String(Date.now()));
+            else {
+              clearPluginWork();
+              localStorage.setItem("galpi-lock","logout:"+Date.now());
+            }
             window.history.replaceState(null, "", "/");
             location.reload();
           });
@@ -1859,7 +1865,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               </div>
               <Body text={live}/>
             </article>}
-            {plugins.active && <PluginCard key={plugins.active.run} app={plugins.active} close={plugins.close}
+            {plugins.active && <PluginCard key={plugins.active.run} app={plugins.active} close={plugins.close} expired={plugins.expired}
               context={{auth:work.auth,account:demo.workspace!,chat,model,modelName:currentModel,workspace:sourceSpace,
                 files:selected.flatMap(id=>filesById.get(id)??[]),blocked:blocked||!!uploading,
                 propose:work.pluginDocument,

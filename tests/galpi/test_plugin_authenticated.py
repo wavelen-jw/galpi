@@ -177,3 +177,19 @@ def test_anonymous_api_requires_explicit_connection_and_no_credentials(service, 
     assert command(a, item, "run", serviceUrl=APP, credentials=PERSON).status_code == 400
     ticket = command(a, item, "run", serviceUrl=APP, credentials={}).json()
     assert api(a, ticket).json()["status"] == 200 and calls == ["/app","/list"]
+
+
+def test_draft_scope_after_reauthentication(service):
+    a, _, host, _ = service
+    item = form(a, "create").json()
+    assert "resume" not in form(a, "preview", serviceUrl=APP, credentials=json.dumps(PERSON)).json()
+    first = start(a, item)
+    assert len(first["resume"]) == 64
+    assert "galpi.work.v1" in a.get(first["src"], headers=FRAME).text
+    host._forget(first["run"])
+    assert not a.post(URL, json=dict(action="check", run=first["run"])).json()
+    assert command(a, item, "run").json()["login"]["login"]
+    again = start(a, item)
+    other = start(a, item, username="employee")
+    assert first["run"] != again["run"] and first["resume"] == again["resume"] != other["resume"]
+    assert first["resume"] not in a.get(again["src"], headers=FRAME).text

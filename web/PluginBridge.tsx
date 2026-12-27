@@ -5,6 +5,7 @@ import type {HostAccess} from "./onedit";
 import {getStudioData,readIsolatedReply} from "./studioRun";
 import {postTurn} from "./turnStream";
 import {Modal,useAction} from "./ui";
+import {PluginWork} from "./PluginWork";
 import {PluginFrame} from "./PluginFrame";
 import {pluginRequest,type PluginTicket} from "./PluginService";
 import {pluginPermissions} from "./pluginPermissions";
@@ -16,7 +17,7 @@ export type PluginContext={
   compose:(text:string)=>void;
   propose:(action:"create"|"edit",title:string,markdown:string,run:string)=>Promise<void>;
 };
-type Props=PluginTicket & {item:PluginItem;context:PluginContext;collapse:()=>void};
+type Props=PluginTicket & {item:PluginItem;context:PluginContext;collapse:()=>void;expired:()=>void};
 type Call={port:MessagePort;method:string;args:Record<string,unknown>;cancel:AbortController};
 type Choice={id:string;label:string;value:string;role?:"user"|"assistant"};
 const storage=["storage.get","storage.set","storage.delete"];
@@ -68,9 +69,10 @@ const consent:Record<string,string>={
   "chat.write":"입력창에 넣기", "sources.read":"자료 선택하기", "document.propose":"온편집에서 검토",
 };
 
-export function PluginBridge({src,run,item,context,collapse,service}:Props) {
+export function PluginBridge({src,run,item,context,collapse,service,resume,expired}:Props) {
   const frame=useRef<HTMLIFrameElement>(null);
   const current=useRef<Call|undefined>(undefined);
+  const [ready,setReady]=useState(false);
   const [call,show]=useState<Call>();
   const [picking,pick]=useState(false);
   const [selected,select]=useState<string[]>([]);
@@ -179,7 +181,9 @@ export function PluginBridge({src,run,item,context,collapse,service}:Props) {
   }
   const chosen=useRef(false);
   return <>
-    <PluginFrame frame={frame} src={src} title={item.name} run={run} account={account} service={service}
+    {resume&&<PluginWork account={account} resume={resume} run={run} frame={frame} ready={ready}
+      blocked={context.blocked||!!call} expired={expired}/>}
+    <PluginFrame frame={frame} src={src} title={item.name} run={run} account={account} service={service} onReady={()=>setReady(true)}
       blocked={context.blocked||!!call}/>
     {call && picking && <ConnectorSources recipient={item.name} account={account} model={model} workspace={workspace}
       pick={p=>{chosen.current=true;pick(false);void approve(call,p);}}
