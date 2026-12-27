@@ -38,7 +38,7 @@ def invitation(row):
 def manager(browsers, monkeypatch):
     a = browsers()
     register(a)
-    link = SimpleNamespace(panel=True, store=a.web.work.state.store)
+    link = SimpleNamespace(panel={"origin": FRAME, "phase": 3}, store=a.web.work.state.store)
     monkeypatch.setattr(a.web, "team_link", link)
     monkeypatch.setattr(a.web.work.state, "team_link", link)
     return a
