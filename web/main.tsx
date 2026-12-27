@@ -1090,7 +1090,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const marketContext=useAction(()=>canConsult&&!blocked?sourceBinding:"");
   const performTool:React.ComponentProps<typeof ToolMarket>["onAction"]=async(action,kind,item)=>{
     showMarket("");
-    if(marketContext()!==sourceBinding)return;
+    if(kind==="bundle"||marketContext()!==sourceBinding)return;
     if(kind==="plugin"){
       if(action!=="query"&&action!=="apply")void plugins.market(action,item?.id,item?.version,item?.permissions);
       return;

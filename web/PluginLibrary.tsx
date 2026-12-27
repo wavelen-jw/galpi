@@ -242,7 +242,10 @@ function Register({account,item,services=[],run,created}:{
   </div>;
 }
 
-function Share({account,item,catalog,save}:{account:string;item:PluginItem;catalog:Catalog;save:(users:string[],orgs:string[])=>void}) {
+export function ShareTargets({account,item,catalog,save,bundle=false}:{
+  account:string;item:Pick<PluginItem,"name"|"users"|"orgs">;catalog:Pick<Catalog,"accounts"|"orgs">;
+  save:(users:string[],orgs:string[])=>void;bundle?:boolean;
+}) {
   const [users,setUsers]=useState(item.users??[]);
   const [orgs,setOrgs]=useState(item.orgs??[]);
   const [query,search]=useState("");
@@ -263,7 +266,8 @@ function Share({account,item,catalog,save}:{account:string;item:PluginItem;catal
   const organizations=catalog.orgs.filter(org=>normalize(org).includes(normalize(query)));
   return <div className="pl-stack">
     <h3>{item.name}</h3>
-    <p>앱을 받은 동료는 자신의 권한으로 실행합니다. 내 대화나 실행 기록은 공유되지 않습니다.</p>
+    <p>{bundle?"업무 이름과 설명을 공유합니다. 구성 도구는 각자 접근 권한이 있을 때만 보입니다. 개인 작업은 공유되지 않습니다.":
+      "앱을 받은 동료는 자신의 권한으로 실행합니다. 내 대화나 실행 기록은 공유되지 않습니다."}</p>
     <label className="search-field"><Icon name="search" size={17}/>
       <input type="search" aria-label="대상 검색" maxLength={80} placeholder="동료 이름 또는 조직 검색" value={query}
         onChange={e=>{if(term!==e.target.value.trim()) setResults(undefined);search(e.target.value);}}/>
@@ -279,7 +283,7 @@ function Share({account,item,catalog,save}:{account:string;item:PluginItem;catal
         onChange={()=>setOrgs(toggle(orgs,org))}/>{org}</label>)}
     </div>
     <div className="pl-line">
-      <b>{users.length||orgs.length?"동료 "+users.length+"명 · 조직 "+orgs.length+"곳":"나만 사용"}</b>
+      <b>{users.length||orgs.length?"동료 "+users.length+"명 · 조직 "+orgs.length+"곳":bundle?"직접 공유 대상 없음":"나만 사용"}</b>
       {(!!users.length||!!orgs.length)&&<button className="pl-link" onClick={()=>{setUsers([]);setOrgs([]);}}>모두 해제</button>}
     </div>
     {(!!users.length||!!orgs.length)&&<div className="pl-selections">
@@ -287,7 +291,8 @@ function Share({account,item,catalog,save}:{account:string;item:PluginItem;catal
       {orgs.map(org=><button key={org} onClick={()=>setOrgs(toggle(orgs,org))}>{org} 전체<Icon name="cross" size={14}/></button>)}
     </div>}
     {(item.users?.some(id=>!users.includes(id))||item.orgs?.some(org=>!orgs.includes(org)))&&
-      <div className="pl-info" role="status"><p>공유 권한을 잃은 동료는 더 이상 앱을 실행할 수 없습니다. 각자 저장한 값은 본인의 ‘내 저장 데이터’에 남습니다.</p></div>}
+      <div className="pl-info" role="status"><p>{bundle?"선택에서 뺀 동료는 직접 공유로 묶음을 열 수 없습니다. 마켓 게시와 각자 추가한 도구는 유지됩니다.":
+        "공유 권한을 잃은 동료는 더 이상 앱을 실행할 수 없습니다. 각자 저장한 값은 본인의 ‘내 저장 데이터’에 남습니다."}</p></div>}
     <div className="pl-actions"><button className="primary" onClick={()=>save(users,orgs)}>공유 저장</button></div>
   </div>;
 }
@@ -471,7 +476,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
               <button className="primary" onClick={()=>mutate("add",{permissions:item.permissions})}><Icon name="plus" size={16}/>내 플러그인에 추가</button>}
           </div>}
         </>}
-        {page==="share"&&item&&catalog&&<Share account={account} item={item} catalog={catalog}
+        {page==="share"&&item&&catalog&&<ShareTargets account={account} item={item} catalog={catalog}
           save={(users,orgs)=>mutate("share",{users,orgs})}/>}
       </fieldset>
       {busy&&<p role="status" className="pl-feedback">처리 중…</p>}

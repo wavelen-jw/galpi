@@ -1,5 +1,5 @@
 """Permission-filtered cross-tool discovery. Never part of a model request."""
-from . import shared, writing, plugin_store, tool_market_store as store
+from . import shared, writing, plugin_store, tool_bundles, tool_market_store as store
 from secrets import token_hex
 from time import time_ns
 from .backend.store import dump, now
@@ -141,7 +141,10 @@ def _records(db, uid=None):
     if not store.ready(db) or not db.execute("""SELECT 1 FROM pg_attribute
             WHERE attrelid='galpi_market'::regclass AND attname='plugin_review'
               AND atttypid='jsonb'::regtype AND NOT attisdropped AND NOT attnotnull
-              AND to_regclass('galpi_market_pins') IS NOT NULL""").fetchone():
+              AND to_regclass('galpi_market_pins') IS NOT NULL
+              AND to_regclass('galpi_market_bundles') IS NOT NULL
+              AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='galpi_market'::regclass
+                          AND conname='galpi_market_tool_kind_check')""").fetchone():
         raise Problem("업무도구 마켓 DB 업그레이드가 필요합니다.", 503)
     return {(r["kind"], r["source"]): r for r in db.execute("""SELECT kind,source,owner,version,
         revision,status,scope,org,field,tags,example,assets,created,recommended,
@@ -149,7 +152,7 @@ def _records(db, uid=None):
         (int(uid is None), uid))}
 
 
-def _catalog(registry, db, uid, model):
+def _catalog(registry, db, uid, model) -> dict:
     rows = _records(db, uid)
     org = registry.organizations.get(uid, "")
     owner = shared.principal(uid, model, registry.site.models.allowed)
@@ -166,7 +169,13 @@ def _catalog(registry, db, uid, model):
     for item in (*_skills(db, owner, uid, rows, allowed), *_plugins(registry, db, uid)):
         row = rows.get((item["kind"], item["id"]))
         items.append(_decorate(item, row, org))
-    return store.enrich(db, dict(items=items, fields=FIELDS, org=org, admin=registry.site.ops.admin(uid)), uid)
+    bundles, accounts = tool_bundles.catalog(db, uid, org, items)
+    for bundle in bundles:
+        row = rows.get(("bundle", bundle["key"]))
+        items.append(_decorate(_entry("bundle", **bundle), row, org))
+    orgs = sorted({group for group in registry.organizations.values() if group})
+    return store.enrich(db, dict(items=items, fields=FIELDS, org=org, admin=registry.site.ops.admin(uid),
+                                bundleAccounts=accounts, bundleOrgs=orgs), uid)
 
 
 def _target(payload, data) -> dict:
@@ -252,6 +261,18 @@ def user(registry, db, uid, model, data):
     action = data["action"]
     if action == "market.list":
         return payload
+    if action.startswith("market.bundle."):
+        target = None if action == "market.bundle.create" else _target(payload, data)
+        key = tool_bundles.change(db, uid, payload, data, target)
+        # Only a reviewed edition can be public. Retire it and invalidate
+        # outstanding moderation requests atomically with a contents change.
+        if (action == "market.bundle.update" and target and target["revision"]
+                and target["status"] != "stopped"):
+            _stop(registry, db, target)
+        result = _catalog(registry, db, uid, model)
+        if key:
+            result["bundleId"] = key
+        return result
     item = _target(payload, data)
     if action == "market.pin":
         if type(data.get("pinned")) is not bool:
@@ -305,12 +326,15 @@ def _submitted(registry, db, rows):
         JOIN galpi_plugin_versions active ON active.plugin=p.id AND active.version::text=m.version
         JOIN galpi_plugin_versions v ON v.plugin=p.id
             AND v.version::text=coalesce(m.plugin_review->>'version',m.version) WHERE m.kind='plugin'""")}
+    bundles = {r[0]: r for r in db.execute("""SELECT b.id,b.name,b.description,jsonb_array_length(b.members) AS size
+        FROM galpi_market m JOIN galpi_market_bundles b ON b.id=m.source AND b.owner=m.owner
+            AND b.version::text=m.version WHERE m.kind='bundle'""")}
     directory = _Directory(registry.site.plugins, db)
     for (kind, key), row in rows.items():
         if kind == "connector":
             continue
         author = row["owner"]
-        source = (skills if kind == "skill" else apps).get(key)
+        source = {"skill": skills, "plugin": apps, "bundle": bundles}[kind].get(key)
         item = _entry(kind, key, row["version"], source["title" if kind == "skill" else "name"]
                       if source else "판본 변경으로 게시 종료", source["description"] if source else "",
                       authors.get(author, "사용 불가"), available=bool(source and author in authors))
@@ -322,6 +346,9 @@ def _submitted(registry, db, rows):
         if not source:
             if item["status"] in ("public", "pending"):
                 item.update(status="outdated", published=False, recommended=False)
+        elif kind == "bundle":
+            item["materials"] = [f"구성 도구 {source['size']}개"]
+            item["permissions"] = ["개별 도구 권한 별도 확인"]
         elif kind == "skill":
             files = attachments.get(key, [])
             item["materials"] = [_skill_material(a) for a in files]

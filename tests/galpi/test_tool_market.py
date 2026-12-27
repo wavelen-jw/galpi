@@ -401,7 +401,7 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
                                "-v", "ON_ERROR_STOP=1", "-c", use, "-f", str(script)],
                               cwd=tmp_path, capture_output=True, text=True, timeout=20)
 
-    pg.execute("DROP TABLE galpi_market,galpi_market_activity,galpi_market_pins,galpi_market_reports")
+    pg.execute("DROP TABLE galpi_market,galpi_market_activity,galpi_market_pins,galpi_market_reports,galpi_market_bundles")
     assert not ready(pg_session)
     assert "galpi_schema_required" in upgrade("public").stderr
     for _ in range(2):
@@ -412,14 +412,27 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
     # Upgrade a populated 4-2 database. Neither an old pending request nor a
     # stopped edition constitutes evidence of a previously approved release.
     pg.execute("ALTER TABLE galpi_market DROP COLUMN plugin_review")
+    pg.execute("DROP TABLE galpi_market_bundles")
+    pg.execute("ALTER TABLE galpi_market DROP CONSTRAINT galpi_market_tool_kind_check")
+    pg.execute("""ALTER TABLE galpi_market ADD CONSTRAINT galpi_market_kind_check
+        CHECK(kind IN ('skill','plugin','connector'))""")
     pg.execute("""INSERT INTO galpi_accounts
         (email,workspace,display_name,verifier,created,signup_browser,first_login)
         VALUES('creator@example.org',repeat('a',32),'등록자','fixture',0,'browser',1)""")
     pg.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,
         field,tags,example,assets,created) SELECT 'plugin',s,repeat('a',32),'1',7,s,'all','','기타',
         '{}','사용 예','{}',1 FROM unnest(ARRAY['public','pending','rejected','stopped']) s""")
-    for _ in range(2):
+    for attempt in range(2):
         result = upgrade(pg_session.namespace)
         assert result.returncode == 0, result.stderr
         assert pg.execute("""SELECT count(*) FROM galpi_market WHERE source=status AND
             revision=7 AND version='1' AND plugin_review IS NULL""").fetchone()[0] == 4
+        if attempt == 0:
+            pg.execute("""INSERT INTO galpi_market_bundles(id,owner,name,description,members)
+                VALUES ('tools',repeat('a',32),'묶음','설명','[{"kind":"plugin","id":"public"}]'::jsonb)""")
+            pg.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,
+                field,tags,example,assets,created) VALUES
+                ('bundle','tools',repeat('a',32),'1',1,'pending','all','','기타','{}','사용 예','{}',1)""")
+    assert pg.execute("""SELECT b.members,m.status FROM galpi_market_bundles b
+        JOIN galpi_market m ON m.kind='bundle' AND m.source=b.id""").fetchall() == [
+            ([{"kind": "plugin", "id": "public"}], "pending")]

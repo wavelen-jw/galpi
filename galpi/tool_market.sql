@@ -1,7 +1,7 @@
 -- One publication per source. Payloads, secrets, prompts and attachments stay in
 -- the authoritative skill, versioned app or connector stores.
 CREATE TABLE IF NOT EXISTS galpi_market (
-    kind text NOT NULL CHECK(kind IN ('skill','plugin','connector')),
+    kind text NOT NULL CONSTRAINT galpi_market_tool_kind_check CHECK(kind IN ('skill','plugin','connector','bundle')),
     source text NOT NULL,
     owner text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
     version text NOT NULL,
@@ -18,6 +18,20 @@ CREATE TABLE IF NOT EXISTS galpi_market (
     PRIMARY KEY(kind,source)
 );
 CREATE INDEX IF NOT EXISTS galpi_market_status ON galpi_market(status,kind,org);
+
+-- A bundle stores ordered references only. Its audience cannot grant access
+-- to a child tool. Removing a child must leave all other references intact.
+CREATE TABLE IF NOT EXISTS galpi_market_bundles (
+    id text PRIMARY KEY,
+    owner text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    name text NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
+    description text NOT NULL CHECK(length(description) BETWEEN 1 AND 2000),
+    members jsonb NOT NULL CHECK(jsonb_array_length(members) BETWEEN 1 AND 100),
+    version bigint NOT NULL DEFAULT 1,
+    recipients text[] NOT NULL DEFAULT '{}',
+    organizations text[] NOT NULL DEFAULT '{}',
+    share_revision bigint NOT NULL DEFAULT 0
+);
 
 -- Only a live app can have a second, unapproved submission. Access checks
 -- continue to read the ordinary typed publication columns exclusively.

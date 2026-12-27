@@ -29,7 +29,7 @@ MARKET_PANEL = """
 <button id="market-items-tab" class="secondary" aria-pressed="true">게시 관리</button>
 <button id="market-reports-tab" class="secondary" aria-pressed="false">신고 관리</button>
 </div>
-<div><label><input type="checkbox" id="market-approval">스킬·플러그인 게시 전 관리자 승인</label>
+<div><label><input type="checkbox" id="market-approval">스킬·플러그인·묶음 게시 전 관리자 승인</label>
 <p>변경 후 접수한 신청부터 적용됩니다. 이미 대기 중인 건은 직접 처리하세요.</p></div>
 </div>
 <div class="connector-grid">
@@ -40,7 +40,7 @@ MARKET_PANEL = """
 <div class="market-filters">
 <select id="market-kind" aria-label="도구 유형">
 <option value="">전체 유형</option><option value="skill">스킬</option><option value="plugin">플러그인</option>
-<option value="connector">커넥터</option></select>
+<option value="connector">커넥터</option><option value="bundle">묶음</option></select>
 <select id="market-filter" aria-label="처리 상태"></select>
 </div>
 <div id="market-list"></div>
@@ -116,7 +116,7 @@ MARKET_SCRIPT = r"""
   function audience() {
     get('org-box').hidden = get('org').disabled = get('scope').value!=='org';
   }
-  const kinds = {skill:'스킬', plugin:'플러그인', connector:'커넥터'};
+  const kinds = {skill:'스킬', plugin:'플러그인', connector:'커넥터', bundle:'묶음'};
   const permissions = {ai:'AI 호출','chat.read':'대화 읽기','files.read':'첨부 읽기','chat.write':'대화에 전달',
     'sources.read':'자료원 조회','document.propose':'온편집 제안',storage:'개인 저장소'};
   function pluginPermissions(values) {
@@ -225,7 +225,7 @@ MARKET_SCRIPT = r"""
       const added = item.permissions.filter(p=>!item.live.permissions.includes(p));
       if (added.length) line('추가 권한',pluginPermissions(added));
     }
-    line('포함 자료',item.materials);
+    line(item.kind==='bundle'?'구성':'포함 자료',item.materials);
     if (item.status!=='private') line(item.live?'신청 범위':'게시 범위',scopeLabel(item));
     if (!connector) {
       line('업무 분야',item.field);
