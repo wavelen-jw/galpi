@@ -2,6 +2,13 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.5.3
+
+- `7f42ce7bb815` `Isolate editor asset assertions from PostgreSQL fixture activity`
+- `44c01245b1bb` `Verify collection upgrades and editor access against the integrated PostgreSQL store`
+- `1faf12558684` `Release completed browser profiles during integrated editor regressions`
+- `a08cdade76b9` `Merge PLUGIN tools, skill authoring and connectors into Galpi main`
+
 ## 2.5.2
 
 - `a771fac2ae84` `perf: 온편집 2.1.12 연동으로 로컬 글꼴 중복 조회와 취소 후 읽기 방지`
