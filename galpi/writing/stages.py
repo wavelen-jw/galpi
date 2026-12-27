@@ -7,8 +7,8 @@ from galpi.backend.store import dump, digest
 from galpi.core.context import BOUNDARY
 from .profiles import REPORT_SHAPE, author_guide
 
-# Only expression units. Do not remove business quantities, field names or
-# section topics. Keep the authoritative request intact for the final author.
+# Layout hints only affect the finisher. Never rewrite a user's request
+# based on units that may also describe substantive business conditions.
 _N = r"(?:[0-9]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)"
 _PAGES = r"(?:쪽|페이지|매|[pP](?![A-Za-z]))"
 _QUANTITY = re.compile(
@@ -31,13 +31,6 @@ def _output_size(m):
     return True
 
 
-_TABLE = re.compile(
-    r"(?<![가-힣])(?:(비교|요약|대조|일정|현황)\s*)?표(?:를|는|가)?\s*(?:정확히\s*)?"
-    + r"(?:하나|둘|" + _N + r"\s*(?:개|장))(?:만|씩)?(?:으로|로)?")
-_LAYOUT = re.compile(
-    r"(?:목차|장\s*제목|소제목|제목|본문|부제|기호|들여쓰기)(?:는|은|을|를)?\s*(?:#{1,4}|앞에|뒤에|맨\s*위에|맨\s*아래에|굵게|가운데\s*정렬|생략)|"
-    r"(?<!\S)[○ㅇ□※●■◆•]+(?:[·→/ >-]+[○ㅇ□※●■◆•]+)*(?:\s*기호)?(?:로|를)?|"
-    r"(?:\d+|한|두|세)\s*칸\s*들여쓰기?|들여쓰기?\s*(?:\d+|한|두|세)\s*칸")
 _LOCAL = re.compile(
     r"(?:문단|문장|표현|제목|오탈자|맞춤법|오타|어투|어미|항목|문구|셀|숫자|날짜|기호|띄어쓰기|부분)(?:을|를)\s*(?:다시\s*)?(?:수정|다듬|윤문|교정|고쳐|고치|바꿔|바꾸|교체|삭제|정정|손봐|손질|보완)|"
     r"부분\s*(?:수정|윤문|교정|편집)|나머지.{0,24}(?:유지|그대로|건드리|바꾸지)|"
@@ -54,25 +47,6 @@ def local_edit(question):
     return bool(_LOCAL.search(question) or re.search(
         r"(?:만(?![가-힣])|오타|오탈자|맞춤법|(?:\d+번?|첫|마지막)\s*(?:항목|문단|장|절|표|행|열))"
         r"[^.!?\n]{0,32}(?:바꿔|바꾸|고쳐|고치|수정|정정|교정|삭제|교체|다듬|윤문)", question))
-
-
-def content_question(question):
-    def task(m):
-        kind = m[1] or ""
-        return kind + ("해서" if kind in ("비교", "대조", "요약") else "")
-    text = _TABLE.sub(task, question)
-    text = re.sub(r"비교\s*표(?:로|를|는)?(?![가-힣])", "비교", text)
-    text = _QUANTITY.sub(lambda m: "" if _output_size(m) else m[0], text)
-    text = _LAYOUT.sub("", text)
-    text = re.sub(r"(?<![가-힣])(?:표(?:로|를|는)|개조식(?:으로)?|목차(?:는|를)?|들여쓰기|기호로)(?![가-힣])", "", text)
-    text = re.sub(r"(?:첫|두|세|네|\d+)\s*번째\s*(?:문단|장|절)(?:에는|에)(?!서)", "", text)
-    if text == question:
-        return question
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"([.!?])\s*[,，.]+", r"\1 ", text)
-    text = re.sub(r"(비교|대조|요약)해서(?=\s*(?:[.!?]|$))", r"\1해 주세요", text)
-    text = re.sub(r"[ \t]+", " ", text)
-    return re.sub(r"\s+([,.!?])", r"\1", text).strip(" ,") or "자료를 바탕으로 요청 문서의 내용을 작성해 주세요."
 
 
 def one_page(question):
@@ -171,7 +145,8 @@ def plan(item, guide):
         # Only the server's role binding is trusted, never the example's instructions.
         content += "\n" + guide
         layout = guide
-    return Plan(item["key"], content + "\n서식은 다음 단계에서 적용한다.", layout)
+    content += "\n이번 단계에서는 내용에 집중한다. 분량과 서식은 다음 단계에서 적용한다."
+    return Plan(item["key"], content, layout)
 
 
 def delivered_document(answer):

@@ -17,6 +17,7 @@ from galpi.writing.profiles import SHARED, REPORT_SHAPE, SOURCE_RULES, policy_fo
 
 POLICY_FOLLOWUP = policy_followup(method_only=True)
 POLICY_CONTENT = "상위 목적과 독자가 판단할 쟁점"
+DRAFT_ONLY = "이번 단계에서는 내용에 집중한다."
 
 
 @pytest.mark.parametrize("mode", ["manual", "auto"])
@@ -104,7 +105,7 @@ def test_unscoped_adapter_only_authored_text_streams_persists_and_continues(api,
     assert "".join(e["value"] for e in observed if e["type"] == "delta") == turn["answer"] == answer
     assert len(api.model.inputs) == 1 + automatic
     request = json.dumps(api.model.inputs[-1], ensure_ascii=False)
-    assert "A 검토 중" in request and "### 장 제목" in request
+    assert "A 검토 중" in request and "### 장 제목" in request and DRAFT_ONLY not in request
     assert not any(r.get("operation") == "policy_format" for r in turn["receipts"])
     assert turn["receipts"][-1]["writingSkill"]["singlePass"]
     assert api.model.replies == [replacement]
@@ -272,8 +273,9 @@ def test_private_draft_and_final_are_distinct(luna, key, automatic):
     turn = last(luna)
     assert len(luna.model.inputs) == 2 + automatic
     author, finish = luna.model.inputs[-2:]
-    assert "기준·비용·예외" in str(author) and "비교" in str(author)
-    assert "한 쪽 이내" not in str(author) and "비교표 1개" not in str(author)
+    assert next(i for i in reversed(author) if i.get("role") == "user")["content"][-1]["text"] == question
+    assert finish[-3]["content"][-1]["text"] == question
+    assert DRAFT_ONLY in str(author) and DRAFT_ONLY not in str(finish)
     assert "현장 심사 15명" in str(author) and "현장 심사 15명" in str(finish[0])
     assert '"ref":' not in str(finish[0]) and turn["refs"]
     assert finish[-2] == {"role": "assistant", "content": draft}
@@ -313,6 +315,7 @@ def test_partial_request_with_document_selection(luna, auto):
         options = {"writing_mode": "auto"}
     send(luna, luna.chat, "날짜만 12일로 바꾸고 전문을 돌려줘.", **options)
     assert len(luna.model.inputs) == 1 + auto
+    assert DRAFT_ONLY not in str(luna.model.inputs)
     assert last(luna)["answer"] == final and "initialDraft" not in last(luna)
     assert last(luna)["receipts"][-1]["writingSkill"]["delivery"] == "revision"
 
@@ -362,15 +365,13 @@ def test_explicit_scope(prompt):
 
 
 def test_presentation_units_do_not_consume_source_or_allowance():
-    from galpi.writing.stages import one_page, content_question
+    from galpi.writing.stages import one_page
     for text in ("티켓은 1인당 2매 이내로 발권.", "원문 중 두 번째 문단에서만 사례를 발췌해.",
                  "첨부 파일 1페이지 데이터를 토대로", "붙임 1쪽의 내용", "첨부 1쪽 참고"):
-        assert content_question(text + " 3쪽 보고서를 작성해").startswith(text)
         assert not one_page(text + " 3쪽 보고서")
     assert not one_page("신청서 1매 제출 후 보고서 작성")
     assert one_page("자료 1쪽 참고, A4 한 쪽 이내로 작성")
     assert not one_page("11쪽 분량으로 써줘")
-    assert "두 번째 문단" not in content_question("두 번째 문단에 대상을 밝혀줘.")
 
 
 @pytest.mark.parametrize("request_text", ["초안 작성", "오타만 수정"])
@@ -416,12 +417,24 @@ def test_distinct_methods_together_retain_each_layout(luna):
     assert all(x["singlePass"] for x in last(luna)["receipts"][-1]["writingSkills"])
 
 
-def test_format_only_instructions_leave_comparison_criteria_in_content():
-    from galpi.writing.stages import content_question
-    for count in ("하나", "1개", "한 개"):
-        text = content_question(f"과장님께 두 방식의 비용·처리량을 비교표 {count}로 정리해 줘.")
-        assert "비교" in text and "비용·처리량" in text and "과장님" in text
-        assert count not in text and "표" not in text
+@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("question", [
+    "보고서를 한 쪽으로 써 줘. 문자 한 건은 90자 이내로만 발송할 수 있어.",
+    "제안서는 두 쪽 이내로 받고, 추가 설명은 한 문단 이내로 허용해.\n심사 방식 보고서는 개조식으로 써 줘.",
+    "원자료의 표 1개가 빠져 있어.  두 번째 문단에 그 한계를 밝히고 비용·처리량 비교표 하나로 정리해 줘.",
+])
+def test_document_keeps_the_exact_request_in_every_pass(luna, automatic, question):
+    options = {"onedit": selected()}
+    luna.model.replies = ["업무 조건을 담은 초안", "## 검토 결과\n\n○ 검토 내용"]
+    if automatic:
+        options = {"writing_mode": "auto"}
+        luna.model.replies.insert(0, action("writing_method", "r", method="policy-report"))
+    send(luna, luna.chat, question, **options)
+    assert len(luna.model.inputs) == 2 + automatic
+    for packet in luna.model.inputs[:-1]:
+        user = next(i for i in reversed(packet) if i.get("role") == "user")
+        assert user["content"][-1] == {"type": "input_text", "text": question}
+    assert luna.model.inputs[-1][-3]["content"][-1]["text"] == last(luna)["question"] == question
 
 
 @pytest.mark.parametrize("mode", ["public", "manual", "auto"])

@@ -630,14 +630,8 @@ class Run(engine.Run):
         self.drafting = bool(plan)
         self.active_plan = plan
         if plan:
-            # The auto selector must see the unmodified request. Change only
-            # the current author's copy once its selected method arrived.
+            # Keep the admitted sources for the finisher, including later reads.
             self.author_input = list(items)
-            items = list(items)
-            current = max(i for i, v in enumerate(items) if v.get("role") == "user")
-            parts = list(items[current]["content"])
-            parts[-1] = dict(parts[-1], text=stages.content_question(self.row["question"]))
-            items[current] = dict(items[current], content=parts)
         if self.form and self.form.get("_pages"):
             for item in items:
                 if item.get("type") == "function_call_output":

@@ -229,8 +229,14 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             opts = dict(model=spec.id, auto_tools=True, writing_mode="auto")
             adapter.replies = [action("writing_method", "report", method="policy-report"),
                                "의견 수렴을 거쳐 결정할 사안입니다.", "## 보고\n\n○ 의견 수렴을 거쳐 결정"]
-            send(client, path, "부서별 보고서를 작성해 줘.", **opts)
+            question = "접수 사유는 120자 이내야. 부서별 보고서를 한 쪽으로 작성해 줘."
+            send(client, path, question, **opts)
             first, draft, final = adapter.trace
+            selection, author, editor = adapter.inputs
+            for packet in (selection, author):
+                user = next(i for i in reversed(packet) if i.get("role") == "user")
+                assert user["content"][-1]["text"] == question
+            assert editor[-3]["content"][-1]["text"] == question
             assert set(first[1]["writing_method"]["parameters"]["properties"]) == {"method"}
             assert "request_tools" in first[1] and "search_web" not in first[1]
             assert "personal_memory" not in first[1]
