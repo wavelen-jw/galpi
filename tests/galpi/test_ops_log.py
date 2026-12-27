@@ -260,8 +260,15 @@ def test_instruction_admin_permissions_validation_and_restore(browsers, monkeypa
     assert c.post(URL, data=dict(payload, extra="x")).status_code == 400
     assert c.post(URL, data=dict(payload, luna="x"*1501)).status_code == 400
     assert c.post(URL, data=dict(payload, base="x"*2500001)).status_code == 413
-    response = c.post(URL, data=payload)
+    response = c.post(URL + "?item=report", data=payload)
     assert response.status_code == 200 and "저장했습니다" in response.text
+    assert response.url.params["item"] == "report"
+    assert 'data-step="draft" data-focus="1"' in response.text
+    assert response.text.count("<textarea ") == len(defaults)
+    assert response.text.count("<script") == 1
+    from galpi.instruction_ui import CSP
+    assert response.headers["content-security-policy"] == CSP
+    assert "unsafe-inline" not in CSP and "script-src 'sha256-" in CSP
     assert "no-store" in response.headers["cache-control"]
     assert "<script>" not in response.text and "&lt;script&gt;" in response.text
     assert c.post(URL, data=payload).status_code == 409

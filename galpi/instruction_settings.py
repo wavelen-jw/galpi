@@ -1,7 +1,6 @@
 """Site-wide instructions. Only the existing operations administrator may publish changes."""
 import asyncio
 import json
-from html import escape
 from urllib.parse import parse_qsl
 
 from starlette.exceptions import HTTPException
@@ -108,52 +107,19 @@ def registry():
 
 
 def page(groups, values, revision, message="", status=200, active="first", focus=""):
-    from .ops_log import STYLE
-
-    def field(k, label, default, limit, opened):
-        value = values.get(k, default)
-        badge = "기본값" if value == default else "수정됨"
-        rows = min(18, max(3, len(value) // 65 + value.count("\n") + 2))
-        return f'''<details class="entry" {"open" if opened else ""}>
-        <summary>{escape(label)} <em>{badge}</em></summary>
-        <textarea aria-label="{escape(label)}" id="{k}" name="{k}" rows="{rows}" maxlength="{limit}"
-        placeholder="추가 지침 없음" spellcheck="false">{escape(value)}</textarea>
-        <small>최대 {limit:,}자</small>
-        <details><summary>기본값 보기</summary><pre>{escape(default or "추가 지침 없음")}</pre></details>
-        <label><input type="checkbox" name="reset_{k}" value="1"> 저장할 때 이 항목을 기본값으로 복원</label></details>'''
-
-    tabs, panels = [], []
-    for step, fields in groups.items():
-        title, intro = STEPS[step]
-        tabs.append(f'<label><input type="radio" name="step" value="{step}" {"checked" if active == step else ""}>{title}</label>')
-        entries = "".join(field(k, *spec, k == (focus or next(iter(fields)))) for k, spec in fields.items())
-        panels.append(f'<div class="panel {step}"><h2>{title} · {len(fields)}개</h2><p>{intro}</p>{entries}</div>')
-    notice = f'<p role="alert" class="{"bad" if status != 200 else "notice"}">{escape(message)}</p>' if message else ""
-    return HTMLResponse(f'''<!doctype html><html lang="ko"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI 지침 관리 · 모두의 행정AI</title>
-    <style>{STYLE}</style><header><b>모두의 행정AI　/　관리자</b><a href="/work/ops">운영 현황</a></header>
-    <main><h1>AI 지침 관리</h1>{notice}
-    <form class="guides" method="post" action="{URL}">
-    <input type="hidden" name="revision" value="{escape(revision)}">
-    <fieldset class="flow"><legend>작성 흐름에서 단계를 선택하세요</legend>
-    <div class="route">{tabs[0]}<span>공통 기본 지침 ＋ 모델별 지침 ＋ 조건부 인용 지침</span></div>
-    <div class="route"><b>자동 선택</b>{tabs[1]}<span>→</span>{tabs[2]}<span>→</span>{tabs[3]}<span>→ 사용자 검토</span></div>
-    <div class="route"><b>다른 경로</b>{tabs[4]}<span>→ 지정 범위만 처리</span></div>
-    <small>일반 질문 → 첫 호출에서 답변　·　스킬 직접 지정 → 1차 집필부터 시작　·　필요한 도구를 사용하면 추가 호출</small>
-    </fieldset>
-    {"".join(panels)}
-    <p>저장하면 모든 단계의 변경 사항이 전체 사용자의 다음 요청부터 적용됩니다. 외부 모델에 전달되므로 개인정보와 비밀값을 입력하지 마세요.</p>
-    <nav class="publish"><a href="{URL}">변경 취소</a><button type="submit">변경 사항 저장</button></nav>
-    </form></main></html>''', status_code=status)
+    from .instruction_ui import render
+    return HTMLResponse(render(groups, STEPS, values, revision, message, status, active, focus, URL),
+                        status_code=status)
 
 
 async def handle(req, store):
     groups = await asyncio.to_thread(registry)
+    item = req.query_params.get("item", "")
     if req.method == "GET":
         values, revision = await asyncio.to_thread(load, store)
         step = req.query_params.get("step")
         return page(groups, values, revision, "저장했습니다." if revision and req.query_params.get("saved") == revision else "",
-                    active=step if step in groups else "first")
+                    active=step if step in groups else "first", focus=item)
     if req.method != "POST":
         raise HTTPException(405)
     if req.headers.get("content-type", "").partition(";")[0] != "application/x-www-form-urlencoded":
@@ -185,4 +151,6 @@ async def handle(req, store):
     saved = await asyncio.to_thread(save, store, revision, values, defaults)
     if not saved:
         return page(groups, values, revision, "다른 관리자가 먼저 저장했습니다. 입력 내용을 복사한 뒤 최신 설정을 다시 열어 주세요.", 409, fields["step"])
-    return RedirectResponse(URL + "?saved=" + saved + "&step=" + fields["step"], status_code=303)
+    step = fields["step"]
+    selection = "&item=" + item if item in groups[step] else ""
+    return RedirectResponse(URL + "?saved=" + saved + "&step=" + step + selection, status_code=303)

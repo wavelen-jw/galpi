@@ -193,7 +193,10 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
-                if path in ("/work/ops", "/work/ops/instructions"):
+                if path == "/work/ops/instructions":
+                    from .instruction_ui import CSP
+                    headers["Content-Security-Policy"] = CSP
+                elif path == "/work/ops":
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP
                 if self.team_link and path in ("/","/index.html"):
