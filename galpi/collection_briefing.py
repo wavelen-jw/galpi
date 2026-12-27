@@ -148,6 +148,11 @@ def movement(task, facts):
         before=value(start),
         after=value(end),
         net=difference(end - start),
+        # Local identities only. The same display name can have different
+        # changes. Keep the numeric role separate from the rendered table.
+        currentOnly={k: value(after[k]) for k in corrected
+                     if before[k] != after[k] and after[k] != abs(after[k] - before[k])},
+        totalOnly=end != abs(end - start),
         parts={k: difference(v) for k, v in deltas.items() if counts[k]},
         corrections=[
             (new[k]["name"], value(before[k]), value(after[k]))
@@ -177,6 +182,20 @@ def movement(task, facts):
         append("", new, start, end)
         summary["grid"] = grid
     return summary
+
+
+def current_refs(change, facts, data):
+    """Identify verified current values that cannot denote a change in magnitude."""
+    refs = ["M1"] if change.get("totalOnly") else []
+    for fact in facts:
+        current = change.get("currentOnly", {}).get(fact["target"])
+        if current is None:
+            continue
+        labels = data["agencies"].get(fact["agency"], {}).get("values", {})
+        for ref, label in labels.items():
+            if label in (change["label"], change["label"] + " (기관 합계)") and data["slots"][ref] == current:
+                refs.append(ref)
+    return refs
 
 
 def evidence(task, facts, permitted):

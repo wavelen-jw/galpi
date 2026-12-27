@@ -21,6 +21,7 @@ _REASONS = {
     "missing_section": ("format", "필수 항목의 본문이 빠졌습니다."),
     "paragraph": ("format", "본문 문단을 구분하지 못했습니다."),
     "number": ("number", "수치와 단위를 집계 근거에 연결하지 못했습니다."),
+    "change_amount": ("number", "정정 후 전체 값을 증감량으로 표시했습니다. 변동 사유와 현재 값을 구분하세요."),
     "ambiguous_number": ("number", "같은 값의 집계 항목이 여럿이라 수치의 근거를 구분하지 못했습니다."),
     "unit": ("number", "수치의 단위가 제출 자료와 다릅니다."),
     "missing_total": ("number", "주요 집계값이 원고에서 빠졌습니다."),
@@ -68,6 +69,10 @@ _PARTICLE = (
     r"(?=(?:은|는|이|가|을|를|과|와|으로|로|에|의|에서|까지|이다|이며|으로서|만|입니다|이고|으로는|으로도|임|인)?(?![가-힣]))"
 )
 _LITERAL = re.compile(r"(?:(?<![\w.,+~%/−–-])|(?<=총))" + _NUMBER.pattern + _PARTICLE + r"(?![%/~])")
+_DELTA = re.compile(
+    rf"\{{([MA][0-9_]+)\}}\s*(?:{analysis.UNITS})?\s*(?:만큼\s*)?"
+    r"(?:추가|증가|감소|증액|감액|늘어|줄어)"
+)
 
 
 def _lines(text):
@@ -233,7 +238,7 @@ def resolve(text, slots, section=None, paragraph=None):
     return re.sub(SLOT.pattern + r"([」』”’]?)(?:(으로|로|은|는|이|가|을|를|과|와)(?![가-힣]))?", render, text)
 
 
-def manuscript(text, slots, previous=None):
+def manuscript(text, slots, previous=None, *, current_totals=()):
     """Resolve identifiers only in the finished manuscript, never in provider history."""
     lines = _lines(text)
     title = re.sub(r"^#{1,3}\s*", "", next(lines, ""))
@@ -291,6 +296,10 @@ def manuscript(text, slots, previous=None):
         if supplement:
             raw = raw.removeprefix("(부연) ").strip()
         raw = _bind(raw, slots, totals, section, number)
+        # A value can carry a valid source reference and still be the
+        # wrong operand. Transition phrases such as '…으로 증가' are valid.
+        if current_totals and any(m[1] in current_totals for m in _DELTA.finditer(raw)):
+            raise InvalidManuscript("change_amount", section, number)
         # Remove only an exact duplicate caption, never an edited sentence
         # or a parenthesis carrying scope, evidence or a separate judgement.
         lead = re.fullmatch(r"\(([가-힣A-Za-z ·]+)\)\s+(.+)", raw)

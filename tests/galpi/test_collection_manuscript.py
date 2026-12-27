@@ -107,6 +107,20 @@ def test_unspaced_counter_and_different_scale():
     assert error.value.code == "unit"
 
 
+def test_current_figure_cannot_be_reused_as_the_amount_of_change():
+    data = dict(agencies={"A1": {}}, instruction="", stage={"currentTotals": ["A1_1", "M1"]})
+
+    def check(clause):
+        text = TEXT.replace("이수 인원은 {M1}", "전체 {M1}, {A1}은 " + clause)
+        return describe(text, SLOTS, data, {}, [], None, "", {"sha256": "proof"})[1][2]["auto"]
+
+    assert "12명으로 증가" in check("누락분을 반영해 {A1_1}으로 증가")
+    for clause in ("누락분 {A1_1} 추가와 조치 변경", "{A1_1}명 추가", "{A1_1}만큼 감소", "{M1} 증가"):
+        with pytest.raises(InvalidManuscript) as exc:
+            check(clause)
+        assert exc.value.code == "change_amount"
+
+
 @pytest.mark.parametrize("raw", [
     "1036명", "-1035명", "−1035명", "10,35명", "1035명%", "1035명/1035명",
     "1035건", "1035", "서해군 1035명", "{A1} 1035명", "12명",

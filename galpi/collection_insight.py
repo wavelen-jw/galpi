@@ -243,6 +243,8 @@ def packet(store, db, task, facts):
     if context := collection_context.brief(store, db, task, facts, entries):
         data["context"] = context
     data["stage"] = briefing.evidence(task, facts, permitted)
+    if "M1Change" in data["stage"]:
+        data["stage"]["currentTotals"] = briefing.current_refs(task["movement"], facts, data)
     if len(entries) == n:
         majority, responses = revision.responses(facts, slots)
         if majority:
@@ -376,6 +378,7 @@ async def compose(store, task, facts) -> AsyncIterator[tuple[str, list[dict[str,
             "\nM1Change는 직전 확정 당시와 현재 반영본을 대조한 검증된 변동 근거다. "
             "added는 새로 반영된 기관, revised는 기존 기관 정정, removed는 제외에 따른 기여분이다. "
             "갈피가 핵심 결과 뒤에 직전 확정본과의 증감, 정정 전후 값을 넣는다. "
+            "currentTotals는 증감량과 다른 현재 총계 기호다. 정정 사유와 추가된 양을 구분한다. "
             "원고에 이를 위한 별도 기호나 제목은 쓰지 않는다. "
             "서로 다른 요인이 섞였을 때 무엇이 증감을 주도했는지 짧게 짚는다. 표의 수치나 집계 원리를 설명하지 않는다."
         )
@@ -433,6 +436,11 @@ async def compose(store, task, facts) -> AsyncIterator[tuple[str, list[dict[str,
             "\n핵심 결과 바로 아래에 직전 확정본과 비교하는 표와 정정 내역이 들어간다. "
             "표를 위한 공간을 남긴다. 본문은 변동의 의미와 판단이 바뀐 이유에 집중한다."
         )
+    if data["stage"].get("currentTotals"):
+        formatting += (
+            "\ncurrentTotals에 든 기호는 정정 후 전체 값이다. 추가분·누락분·감소량을 나타내지 않는다. "
+            "정정 전후 값은 갈피가 제시하므로 정정 사유만 간단히 쓰고, 수치 정정과 조치 변경의 원인을 구분한다."
+        )
     if data.get("changedAnswers"):
         formatting += (
             "\nchangedAnswers에서 조치가 달라진 기관과 변경 사유를 우선 보존한다. "
@@ -476,6 +484,8 @@ async def compose(store, task, facts) -> AsyncIterator[tuple[str, list[dict[str,
                 "제출 현황 외에는 한 장으로 묶어 옮겨 쓰기 쉬운 짧은 문장으로 쓴다. 문단의 괄호 제목도 뺀다. "
                 "앞의 기호 보존 지침은 선택한 근거에만 적용한다. "
                 "지침에 답하는 비교와 판단, 전체 실적과 순위 변화, 결론을 바꾼 조건과 핵심 조치를 먼저 남긴다. "
+                "보고 목적이 의사결정이면 대상과 실행 조건이 있는 조치를 우선 남긴다. "
+                "유형 나열이나 차이가 있다는 말로 조치를 대체하지 않는다. 비교표에 나오는 증감의 반복부터 뺀다. "
                 "그 밖의 사례와 긴 인용, 내부 처리 절차와 반복되는 실적은 해당 기호와 함께 통째로 덜어낸다. "
                 "관련된 내용은 한 장 제목 아래 묶고, 문단별 소제목과 업무명으로 알 수 있는 조사 개요는 생략한다. "
                 "부연 설명과 세부 현황은 덜어내고 결정에 꼭 필요한 근거와 실행 조건으로 압축한다. "
@@ -503,7 +513,8 @@ async def compose(store, task, facts) -> AsyncIterator[tuple[str, list[dict[str,
 
 
 def describe(result, slots, data, snapshot, facts, prior, signature, proof):
-    title, rows = manuscript(result, slots, data.get("previous"))
+    title, rows = manuscript(result, slots, data.get("previous"),
+                             current_totals=set(data.get("stage", {}).get("currentTotals", ())))
     groups = revision.group_labels(data)
     claims = {r["id"]: r.get("claim") for r in json.loads(prior["lines"])} if prior else {}
     for row in rows:

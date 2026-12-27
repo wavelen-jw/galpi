@@ -52,6 +52,17 @@ def test_decimal_net_reconciles_same_named_agencies_and_exclusions():
     )
 
 
+def test_current_value_and_delta_are_bound_to_the_correct_agency_and_field():
+    old = [item("u", "2"), item("v", "0")]
+    current = [dict(item(k, "7", 2), agency=ref) for k, ref in (("u", "A1"), ("v", "A2"))]
+    change = brief.movement(dict(baseline=old, instruction=""), current)
+    data = dict(
+        agencies={"A1": {"values": {"A1_1": "집행액", "A1_2": "잔액"}}, "A2": {"values": {"A2_1": "집행액"}}},
+        slots={"A1_1": "7억원", "A1_2": "7억원", "A2_1": "7억원"},
+    )
+    assert brief.current_refs(change, current, data) == ["M1", "A1_1"]
+
+
 @pytest.mark.parametrize("cause", ["amounts", "label", "unit", "partial", "missing"])
 def test_no_unverified_delta_when_coverage_or_metric_changes(cause):
     before = [item("u", "2"), item("v", "1")]
