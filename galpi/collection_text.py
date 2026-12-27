@@ -8,7 +8,7 @@ from zipfile import ZipFile
 from .backend.extraction import _hwpx_text, _number, _tag, _xml, _XmlBudget
 from .collection_validation import grid
 
-TEXT_VERSION = 1
+TEXT_VERSION = 2
 MASK = "[개인정보 제외]"
 # Match contact fields, not ordinary mentions such as '주민 편의' or '전화 상담 개선'.
 _PRIVATE = (
@@ -55,13 +55,17 @@ def redact(value):
     return _CONTACT.sub(MASK, _INLINE.sub(r"\1" + MASK, value))
 
 
+def private_label(value):
+    return bool(_LABEL.fullmatch(re.sub(r"[\s*＊:：]|\((?:필수|선택)\)", "", value)))
+
+
 def _private_cells(table):
     """Handle both key/value rows and columns headed by identifying fields."""
     cells = grid(table)
     labels = {
         pos
         for pos, (_, value, _) in cells.items()
-        if _LABEL.fullmatch(re.sub(r"[\s*＊:：]|\((?:필수|선택)\)", "", value))
+        if private_label(value)
     }
     if not labels:
         return set()

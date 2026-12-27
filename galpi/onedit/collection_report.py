@@ -169,8 +169,19 @@ class _Scratch:
 
 def render(bridge, markdown):
     """Run off the event loop. Return no bytes on any failure or uncertain fit."""
+    # The editor may time out starting up under load. Only a disposable
+    # offline preview is retried, never a model request or a publication.
+    result = _render_once(bridge, markdown)
+    if result.get("error") == "timeout":
+        result = _render_once(bridge, markdown)
+        if result.get("error") == "timeout":
+            return {"error": "runtime"}
+    return result
+
+
+def _render_once(bridge, markdown):
     try:
-        from playwright.sync_api import sync_playwright, Error
+        from playwright.sync_api import sync_playwright, Error, TimeoutError as BrowserTimeout
 
         if len(markdown.encode()) > 524288:
             return {"error": "overflow"}
@@ -190,8 +201,10 @@ def render(bridge, markdown):
                 return scratch.run(browser, markdown)
             finally:
                 browser.close()
-    except (OSError, Error):
+    except (OSError, Error) as exc:
         # Browser errors may include the original text and ephemeral credentials.
+        if isinstance(exc, BrowserTimeout) or (isinstance(exc, Error) and "응답을 받지 못했습니다" in str(exc)):
+            return {"error": "timeout"}
         return {"error": "runtime"}
     except (KeyError, ValueError, TypeError):
         return {"error": "integrity"}

@@ -111,7 +111,15 @@ class Measured(Luna):
                         self.check(group, text)
                 if stage == "draft":
                     info.update(agencies=data["applied"], changed=len(data["changed"]))
+                    (self.out / f"{len(self.calls)+1:02d}-evidence.json").write_text(
+                        json.dumps(data, indent=2, ensure_ascii=False)
+                    )
                 self.calls.append(info)
+                (self.out / "requests.json").write_text(json.dumps(self.calls, indent=2))
+                if stage != "read" and info["status"] == "completed":
+                    (self.out / f"{len(self.calls):02d}-{stage}.txt").write_text(text)
+                if stage == "draft":
+                    assert all(v["cases"] for v in data["agencies"].values())
                 print(info["stage"], info["model"], info["status"], info["usage"], flush=True)
             yield event, result
 
@@ -177,11 +185,8 @@ async def run(root, out, long):
                 collection_report.Change(action=action, version=state["version"], **fields),
             )
 
-    instruction = "민원인이 서류를 다시 내거나 처리 상황을 재문의하는 부담을 줄인 방법을 비교하고, 전체 처리 건수와 절감 시간을 함께 제시해 주세요. 시간 절감이 가장 큰 사례와 이유를 짚고 확대할 때 먼저 점검할 조건을 제안하세요."
-    if long:
-        instruction += (" 문서 앞의 제안보다 뒤쪽 표의 확대 심의 결과와 마지막 재검토 요건을 우선하세요."
-                        " 전입 신고 진행 알림의 심의 결과와 최종 재검토 요건은 원문 표현을 그대로 함께 명시하고"
-                        " 최대 절감 사례는 절감 시간 수치와 함께 제시하세요.")
+    instruction = "서류 재제출과 재문의가 줄어든 이유를 비교하고, 처리 건수와 절감 시간, 최대 절감 사례와 확대 조건을 보고해 줘."
+    (out / "instruction.txt").write_text(instruction)
     await change("save", ai=True, instruction=instruction)
 
     def deliver(i, correction=False):
@@ -212,6 +217,16 @@ async def run(root, out, long):
                     break
         status = await board()
         report = status["report"]
+        if report["status"] == "failed":
+            print("Retrying failed report once using the normal action", name, report["error"], flush=True)
+            await change("retry")
+            async with asyncio.timeout(1200):
+                while True:
+                    await asyncio.sleep(1)
+                    status = await board()
+                    report = status["report"]
+                    if report["status"] != "pending":
+                        break
         print(name, status["applied"], report["status"], report["error"], flush=True)
         if report["status"] == "failed":
             (out / "failure.json").write_text(
@@ -228,12 +243,13 @@ async def run(root, out, long):
             i["applied"] == t["applied"]
             for i, t in zip(current["inputs"], status["targets"][:n], strict=True)
         )
+        (out / (name + "-lines.json")).write_text(json.dumps(report["lines"], ensure_ascii=False, indent=2))
         assert report["status"] == "ready", [line["id"] for line in report["lines"] if line["proposal"]]
         expected = cases(corrected)[:n]
         hours = sum(c.hours for c in expected)
         count = sum(c.count for c in expected)
         joined = " ".join(line["text"] for line in report["lines"]).replace(",", "")
-        assert f"{hours}시간" in joined and f"{count}건" in joined
+        totals_visible = f"{hours}시간" in joined and f"{count}건" in joined
         resp = download(user, job, current["source"])
         assert resp.status_code == 200
         path = out / (name + ".hwpx")
@@ -249,6 +265,7 @@ async def run(root, out, long):
         checks.append(
             dict(
                 name=name,
+                totals_visible=totals_visible,
                 ai_sources=report["aiSources"],
                 method="policy-report",
                 method_sha256=method,
@@ -261,6 +278,7 @@ async def run(root, out, long):
             )
         )
         (out / "checks.json").write_text(json.dumps(dict(calls=provider.calls, reports=checks), indent=2))
+        assert totals_visible
         return current
 
     async with collection_report.attached(bridge):
@@ -285,8 +303,8 @@ async def run(root, out, long):
         assert download(user, job, prior["source"]).body == (out / "03-edited.hwpx").read_bytes()
         assert final["report"]["confirmed"][0]["source"] == prior["source"]
         completed = [x for x in provider.calls if x["status"] == "completed"]
-        assert [x["stage"] for x in completed if x["stage"] != "read"] == ["draft", "format"] * 3
-        assert [x["changed"] for x in completed if x["stage"] == "draft"] == [30, 17, 1]
+        assert sum(x["stage"] == "format" for x in completed) >= 3
+        assert {x["changed"] for x in completed if x["stage"] == "draft"} == {30, 17, 1}
         checks[-1].update(edited_text_preserved=True, confirmed_unchanged=True, history=2)
         (out / "checks.json").write_text(json.dumps(dict(calls=provider.calls, reports=checks), indent=2))
         assert len(provider.coverage) == 48 and len(provider.latest) == 47

@@ -109,3 +109,19 @@ def test_onedit_uniform_fit_and_overflow_do_not_return_incomplete_bytes(native):
         assert "가람시 15회 조사 결과" in "".join(item.text or "" for item in root.iterfind(".//{*}t"))
     too_long = engine.render(native, manuscript(32))
     assert too_long["error"] == "overflow" and too_long["pages"] > 1 and "hwpx" not in too_long
+
+
+def test_retry_identical_offline_preview_only_on_timeout(monkeypatch):
+    seen = []
+    outcomes = iter([{"error": "timeout"}, {"pages": 1}, {"error": "integrity"},
+                     {"error": "timeout"}, {"error": "timeout"}])
+
+    def render(_, text):
+        seen.append(text)
+        return next(outcomes)
+
+    monkeypatch.setattr(engine, "_render_once", render)
+    assert engine.render(None, "원고") == {"pages": 1}
+    assert engine.render(None, "불일치") == {"error": "integrity"}
+    assert engine.render(None, "지연") == {"error": "runtime"}
+    assert seen == ["원고", "원고", "불일치", "지연", "지연"]

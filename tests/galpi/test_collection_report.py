@@ -494,13 +494,18 @@ def test_full_body_approval_preexisting_and_corrected_only(manager, project, job
     first = refresh()
     assert first["aiFullText"] and first["aiSources"] == 2 and first["status"] == "ready"
     assert tail in dump_inputs(provider.inputs[0])
-    assert "면제" in dump_inputs(provider.inputs[1]) and "보류" in dump_inputs(provider.inputs[1])
+
+    def summaries(index):
+        packet = json.loads(provider.inputs[index][0]["content"].split("제출 자료(JSON)\n")[-1])
+        return {key: entry["text"] for key, entry in packet["agencies"].items()}
+
+    assert summaries(1) == {"A1": "보류", "A2": "면제"}
     deliver(form("교육 25명", optional="최종 승인"), 3)
     provider.replies.extend(["## A1\n승인", "정정 분석", OUTLINE])
     assert refresh()["status"] == "ready" and len(provider.inputs) == 6
     assert "최종 승인" in dump_inputs(provider.inputs[3])
     assert "나중 신청자" not in dump_inputs(provider.inputs[3])
-    assert "면제" in dump_inputs(provider.inputs[4]) and "보류" not in dump_inputs(provider.inputs[4])
+    assert summaries(4) == {"A1": "승인", "A2": "면제"}
     deliver(form("교육 30명", optional="분석 누락 시험"), 4, agency=second)
     provider.replies.append("## A1\n기록 누락 시험")
     failed = refresh()
@@ -589,3 +594,194 @@ def test_oversized_single_cell_end_to_end(manager, project, job):
     provider.stream = read
     assert refresh()["status"] == "ready"
     assert len(parts) > 1 and phrase in "".join(parts)
+
+
+def test_revision_keeps_line_identity_and_checks_joint_ownership():
+    from galpi.collection_insight import manuscript, resolve, Unavailable
+    from galpi.collection_report import overlay
+
+    slots = {"기한": "내일.", "기준": "현재 기준", "현황": "모두 반영", "M1": "25명",
+             "A1": "여울군", "C1_1": "정책 교육", "A1_1": "25명", "A2": "산들시", "A2_1": "32명"}
+    assert resolve("{기한}. {기준} 기준 {M1}명", slots) == "내일. 현재 기준 25명"
+    assert resolve("기준 {기준}, 현황 {현황} {M1}명을 확인", slots) == "현재 기준, 모두 반영 25명을 확인"
+    old = {"lines": {key: {"section": "주요 결과"} for key in ("analysis", "examples")}}
+    body = OUTLINE.replace("반영 기관의 교육 실적은 {M1}", "[examples] {A1} {C1_1} {A1_1}").replace(
+        "신청 절차의 공통 애로 점검", "[analysis] 교육 실적 {M1}"
+    )
+    _, rows = manuscript(body, slots, old)
+    assert [r["id"] for r in rows[2:4]] == ["examples", "analysis"]
+    edit = dict(text="교육 방식은 현장과 협의", base="교육 실적 20명")
+    out = overlay(rows, dict(analysis=edit))
+    assert out[3]["text"] == edit["text"] and not out[3]["proposal"]
+    assert out[2]["text"] == "여울군 정책 교육 25명"
+    assert overlay(rows, dict(analysis=dict(edit, text="현재 20명 교육")))[3]["proposal"] == "교육 실적 25명"
+    _, changed = manuscript(body.replace("[analysis]", "**(신규)** [!analysis]"), slots, old)
+    assert changed[3]["auto"] == "(신규) 교육 실적 25명"
+    assert overlay(changed, dict(analysis=edit))[3]["proposal"]
+    for invalid in (body.replace("{A1_1}", "{A2_1}"), body.replace("{A1}", "{A2}")):
+        with pytest.raises(Unavailable):
+            manuscript(invalid, slots, old)
+
+
+def test_prior_draft_is_bound_to_approved_sources_and_only_automatic_text(manager, project, job):
+    provider = manager.web.models.allowed["luna"]
+    path, _, _, deliver = project
+    _, change, refresh = job
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    provider.replies.extend(["초안", OUTLINE])
+    refresh()
+    assert change("save", edits=dict(analysis="직접 작성한 비공개 문장")).is_success
+    refresh()
+    deliver(form("교육 25명"), 2)
+    linked = OUTLINE.replace("○ 반영", "○ [analysis] 반영")
+    provider.replies.extend(["정정", linked])
+    assert refresh()["status"] == "ready"
+    data = json.loads(provider.inputs[-2][0]["content"].split("제출 자료(JSON)\n")[-1])
+    old = data["previous"]
+    assert old["oldValues"]["M1"] == "20명" and data["slots"]["M1"] == "25명"
+    assert old["lines"]["analysis"]["sentence"].endswith("{M1}")
+    assert "직접 작성한 비공개 문장" not in dump_inputs(provider.inputs)
+    revoke(manager, path)
+    deliver(form("교육 30명"), 3)
+    provider.replies.extend(["새 자료", OUTLINE])
+    refresh()
+    data = json.loads(provider.inputs[-2][0]["content"].split("제출 자료(JSON)\n")[-1])
+    assert "previous" not in data and "25명" not in dump_inputs(data)
+
+
+def test_ai_reformat_only_after_onedit_overflow(manager, project, job, monkeypatch):
+    provider = manager.web.models.allowed["luna"]
+    _, _, _, deliver = project
+    _, change, refresh = job
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    formats = []
+
+    def render(_, text):
+        formats.append(text)
+        if "긴 원고" in text:
+            return {"error": "overflow"}
+        return sample(text)
+
+    monkeypatch.setattr(report, "render", render)
+    long = OUTLINE.replace("추가 교육", "긴 원고의 추가 교육")
+    provider.replies.extend(["자동 초안", long, OUTLINE])
+    first = refresh()
+    assert first["status"] == "ready" and len(formats) == 2
+    assert len(provider.inputs) == 3 and provider.inputs[2][1]["content"] == long
+    assert change("save", edits={"overview": "총괄자 긴 원고"}).is_success
+    failed = refresh()
+    assert len(provider.inputs) == 3 and failed["status"] == "failed"
+    assert failed["current"] == first["current"]
+
+
+def test_revision_uses_leader_and_ties_from_program(manager, project, job):
+
+    provider = manager.web.models.allowed["luna"]
+    path, _, _, deliver = project
+    second = manager.get(path).json()["targets"][1]["id"]
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    deliver(form("교육 20명"), 2, agency=second)
+    provider.replies.extend(["## A1\n참여\n## A2\n참여", "개요", OUTLINE])
+    assert job[2]()["status"] == "ready"
+
+    def packet():
+        return json.loads(provider.inputs[-2][0]["content"].split("제출 자료(JSON)\n")[-1])
+
+    assert packet()["leaders"]["M1"] == ["A1", "A2"]
+    deliver(form("교육 15명"), 3)
+    provider.replies.extend(["## A1\n정정", "개요", OUTLINE])
+    assert job[2]()["status"] == "ready"
+    assert packet()["leaders"]["M1"] == ["A2"]
+    assert packet()["previous"]["oldLeaders"]["M1"] == ["A1", "A2"]
+
+
+def test_verbatim_condition_belongs_to_the_cited_agency():
+    from galpi.collection_insight import manuscript, Unavailable
+    from galpi.collection_reading import anchors
+
+    original = {"agencies": {"A1": {"text": "신청 조건\n본인 신청부터 시행"}}}
+    notes = {"agencies": {"A1": {"text": "『본인 신청부터 시행』과 『최초 신청』", "cases": []}}}
+    _, quotes = anchors(original, notes)
+    assert quotes == {"Q1_1": "본인 신청부터 시행"}
+    slots = dict(기준="오늘", 기한="내일", 현황="반영", M1="20명", A1="가람시", A2="새봄군",
+                 C1_1="학습 지원", C2_1="현장 교육", **quotes)
+    body = OUTLINE.replace("신청 절차의 공통 애로 점검", "{A1} {C1_1} {Q1_1}, {A2} {C2_1}")
+    assert manuscript(body, slots)[1][3]["auto"] == "가람시 학습 지원 본인 신청부터 시행, 새봄군 현장 교육"
+    for swapped in ("{A1} {C2_1}, {A2} {C1_1}", "{A1} {C1_1}, {A2} {Q1_1}"):
+        with pytest.raises(Unavailable):
+            manuscript(OUTLINE.replace("신청 절차의 공통 애로 점검", swapped), slots)
+
+
+def test_edited_quantities_respect_units_and_changed_claims():
+    from galpi.collection_revision import conflict
+
+    row = dict(auto="교육 25명, 신청 20건", raw="실적", link="status", claim="x", evidence="b")
+    edit = dict(text="교육 20명", base="교육 20명, 신청 20건", claim="x", evidence="a")
+    assert conflict(edit, row)
+    assert not conflict(dict(edit, text="교육 시간 20시간"), row)
+    assert conflict(dict(edit, text="신청이 가장 많음"), dict(row, evidence="a", invalidated=True))
+
+
+def test_planning_formatter_groups_and_inline_addition():
+    from galpi.collection_insight import manuscript
+
+    slots = dict(기준="오늘", 기한="내일", 현황="반영", M1="20명")
+    old = {"lines": {"analysis": {"section": "주요 결과"}, "examples": {"section": "주요 결과"}}}
+    body = OUTLINE.replace("○ 반영", "□ **집계와 조건**\n○ **(결과)** [analysis] 반영").replace(
+        "○ 신청", "○ [examples] 접수 조건 유지. [+] 신청"
+    )
+    _, rows = manuscript(body, slots, old)
+    assert rows[2]["id"] == "analysis" and rows[2]["auto"] == "(결과) 반영 기관의 교육 실적은 20명"
+    assert rows[3]["id"] == "examples" and rows[4]["id"] != "examples"
+    assert all("[" not in r["auto"] for r in rows)
+    _, rows = manuscript(body.replace("[examples]", "[+] [!examples]"), slots, old)
+    assert rows[3]["id"] == "examples" and rows[3]["invalidated"]
+
+
+def test_majority_flips_without_counting_duplicate_or_missing_answers():
+    from galpi.collection_revision import majorities
+    from galpi.collection_insight import resolve
+
+    records = [dict(entries=[("진행", value)], body=["진행", value]) for value in ("보류", "진행", "보류")]
+    slots = {}
+    assert majorities(records, slots)["G1"]["value"] == "보류"
+    assert resolve("{G1}곳", slots) == "2곳"
+    records[0].update(entries=[("진행", "진행")], body=["진행", "진행"])
+    assert majorities(records, slots)["G1"]["value"] == "진행"
+    records[1]["entries"] *= 2
+    assert not majorities(records, slots)
+    records[1]["entries"] = []
+    assert not majorities(records, slots)
+    assert resolve("「{C1_1}」은", {"C1_1": "산불 안내"}) == "「산불 안내」는"
+    assert resolve("{M1}개 사례", {"M1": "42건"}) == "42건 사례"
+    assert resolve("{A1}{Q1_1} 제출 후", {"A1": "노을군", "Q1_1": "대장 제출"}) == "노을군 대장 제출 후"
+    for mark in ".,;":
+        assert resolve("{Q1_1}" + mark, {"Q1_1": "접수 보류."}) == "접수 보류."
+
+
+def test_majorities_cannot_restore_private_answers():
+    from galpi.collection_analysis import analyze
+    from galpi.collection_revision import majorities
+    from galpi.collection_text import MASK
+
+    facts = [analyze(form(rows=[("제출자", name), ("진행 단계", state)])) for name, state in (
+        ("김가상", "시범"), ("김가상", "시범"), ("박합성", "보류")
+    )]
+    for fact in facts:
+        assert MASK in "".join(fact["body"])
+        assert "제출자" not in dict(fact["entries"])
+        fact["entries"].append(["기타", "김가상"])
+    assert majorities(facts, {}) == {"G1": {"field": "진행 단계", "value": "시범", "count": 2}}
+
+
+def test_revision_of_tied_values_keeps_the_unchanged_institution():
+    from galpi.collection_revision import conflict
+
+    names = {"A1": "가람시", "A2": "누리군"}
+    row = dict(auto="누리군 20명, 가람시 25명", raw="실적", subjects=names, link="analysis", claim="x")
+    edit = dict(base="가람시 20명, 누리군 20명", subjects=names, claim="x")
+    assert conflict(dict(edit, text="가람시 20명 유지"), row)
+    assert not conflict(dict(edit, text="누리군 20명 유지"), row)

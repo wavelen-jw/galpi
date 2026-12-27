@@ -231,7 +231,7 @@ function ReportDialog(props:Actions & {report:Report;mode:Dialog;close:()=>void}
           <label><input type="checkbox" aria-describedby="report-transfer report-privacy" checked={ai} disabled={busy||providerChanged} onChange={e=>analyze(e.target.checked)}/>AI 분석으로 보고서 전체 작성</label>
           <p id="report-transfer">이 보고서를 작성하기 위해 {draft.aiModel} 모델에 <strong>현재와 이후 반영본의 본문·표 텍스트 전체</strong>를 보냅니다. 취합명, 기한, 기준 시각, 보고 지침과 집계 수치도 함께 보냅니다.</p>
           <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일과 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
-          <p>반영본이 바뀌면 한 쪽 보고서를 다시 씁니다. 직접 고친 문장은 유지됩니다.</p>
+          <p>갱신할 때는 이전 AI 원고와 변경 전 수치·사업명도 보내 새 근거와 비교합니다. 직접 고친 문장은 보내지 않고 유지합니다.</p>
         </div>}
       </>}
     </div>

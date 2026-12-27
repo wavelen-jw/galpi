@@ -163,7 +163,8 @@ def change(store, db, job, user, data):
             require(key in rows and value.strip() and not re.search(r"[\x00-\x1f\u2028\u2029]", value), 422)
             row = rows[key]
             edits[key] = dict(text=value.strip(), base=row["auto"], section=row["section"],
-                              evidence=row.get("evidence"))
+                              evidence=row.get("evidence"), claim=row.get("claim"),
+                              subjects=row.get("subjects"))
     else:
         key = data.line
         require(key in rows and key in edits, 409)
@@ -172,6 +173,8 @@ def change(store, db, job, user, data):
         if data.action == "keep":
             edits[key]["base"] = rows[key]["auto"]
             edits[key]["evidence"] = rows[key].get("evidence")
+            edits[key]["claim"] = rows[key].get("claim")
+            edits[key]["subjects"] = rows[key].get("subjects")
         else:
             del edits[key]
     require(
@@ -185,13 +188,13 @@ def change(store, db, job, user, data):
 
 
 def overlay(rows, edits):
+    from .collection_revision import conflict as contradicts
+
     out = []
     for row in rows:
         edit = edits.get(row["id"])
         value = edit["text"] if edit else row["auto"]
-        conflict = edit and edit["base"] != row["auto"] and value != row["auto"]
-        if conflict and edit.get("evidence") and edit["evidence"] == row.get("evidence"):
-            conflict = False
+        conflict = edit and contradicts(edit, row)
         out.append(dict(row, text=value, edited=bool(edit), proposal=row["auto"] if conflict else None))
     # An edited observation may no longer have a source (e.g. the sole example was withdrawn).
     for key, edit in edits.items():
@@ -224,7 +227,7 @@ def manuscripts(title, rows):
                 text = row["text"]
                 if not row["edited"] and level:
                     if (
-                        row["id"] == "examples"
+                        row["id"] == "examples" and not row.get("raw")
                         and not any(ref.startswith("M") or ref in ("기한", "기준", "현황") for ref in row.get("refs", []))
                         and level == 2
                         and any(r["id"] in ("metrics", "analysis") for r in rows)
@@ -367,6 +370,26 @@ def render(bridge, markdown):
     return layout(bridge, markdown)
 
 
+async def layouts(store, task, facts):
+    from . import collection_insight
+
+    interim = len(facts) < task["total"]
+    edits = json.loads(task["edits"])
+    if task["destination"]:
+        async for title, draft, expected in collection_insight.compose(store, task, facts):
+            def guard(db, packet=expected):
+                collection_insight.verify(store, db, task, facts, packet)
+
+            if interim:
+                title += " 중간결과"
+            for markdown, selected in manuscripts(title, overlay(draft, edits)):
+                yield markdown, selected, guard
+    else:
+        title = analysis.clean(task["title"]) + (" 중간결과" if interim else " 종합결과")
+        for markdown, selected in manuscripts(title, overlay(analysis.draft(task, facts), edits)):
+            yield markdown, selected, None
+
+
 async def build(bridge, job):
     from .collection_insight import Unavailable
 
@@ -379,29 +402,12 @@ async def build(bridge, job):
     try:
         error = "source"
         facts = await asyncio.to_thread(analysis.collect, store, job, items)
-        if task["destination"]:
-            from . import collection_insight
-
-            error = "ai"
-            title, draft, expected = await collection_insight.compose(store, task, facts)
-
-            def recheck(db):
-                collection_insight.verify(store, db, task, facts, expected)
-            guard = recheck
-        else:
-            guard = None
-            draft = analysis.draft(task, facts)
-            title = analysis.clean(task["title"])
-        error = "layout"
-        rows = overlay(draft, json.loads(task["edits"]))
-        if len(items) < task["total"]:
-            title += " 중간결과"
-        elif not guard:
-            title += " 종합결과"
-        for markdown, selected in manuscripts(title, rows):
+        error = "ai" if task["destination"] else "layout"
+        async for markdown, selected, guard in layouts(store, task, facts):
             with store.db() as db:
                 if not active(db, task):
                     return
+            error = "layout"
             result = await asyncio.to_thread(render, bridge, markdown)
             error = result.get("error")
             if not error:

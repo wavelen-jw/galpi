@@ -8,7 +8,7 @@ import re
 
 from .backend.store import dump
 from .backend.extraction import _tag
-from .collection_text import TEXT_VERSION, paragraphs, redact, roots
+from .collection_text import TEXT_VERSION, paragraphs, private_label, redact, roots
 from .collection_validation import text, grid, entry
 from .collection_messages import clean
 from .teams import original
@@ -113,6 +113,7 @@ def analyze(raw, template=None):
         if (
             not name
             or PRIVATE.search(name)
+            or private_label(name)
             or entry(value)
             or re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I)
         ):
