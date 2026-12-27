@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,type RefObject} from "react";
 import {trackLiveFrame} from "./liveFrame";
 import {prepared,createLiveFrame,prepareLiveFrame} from "./inviteStartup";
-import {canIdleLive,canWarmInParallel} from "./editorResources";
+import {canIdleLive,canWarmInParallel,networkHint} from "./editorResources";
 
 // A link can replace the chat tab before private editor admission finishes.
 // Start the public, blank UI at idle so that the common engine and the
@@ -12,21 +12,24 @@ export function useLiveStandby(origin:string|undefined,account:string|null|undef
   useEffect(()=>{
     if(!account||!origin){warmed.current=undefined;return;}
     if(!eligible||warmed.current===account||!window.requestIdleCallback)return;
-    if(!canIdleLive())return;
+    const connection=networkHint();
     let idle:number|undefined,release:(()=>void)|undefined;
     const schedule=()=>{
       if(idle!==undefined)cancelIdleCallback(idle);
       if(document.hidden){release?.();return;}
       if(warmed.current===account)return;
       idle=requestIdleCallback(()=>{
+        if(!canIdleLive())return;
         release=prepareLiveFrame(origin,true,true);
         if(release)warmed.current=account;
       });
     };
     schedule();
     document.addEventListener("visibilitychange",schedule);
+    connection?.addEventListener?.("change",schedule);
     return ()=>{
       document.removeEventListener("visibilitychange",schedule);
+      connection?.removeEventListener?.("change",schedule);
       if(idle!==undefined)cancelIdleCallback(idle);
       release?.();
     };

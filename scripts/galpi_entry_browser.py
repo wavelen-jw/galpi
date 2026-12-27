@@ -489,6 +489,10 @@ async def cache_reentry(browser, host, state):
 
 async def warm_member(p, host):
     """A slow private frame must not block the public Core or admit a user."""
+    # Chrome also reports 3g on high-latency links with fast body transfers.
+    # Leave the entry module's actual Resource Timing measurements intact.
+    await p.add_init_script("""if(window===top)Object.defineProperty(navigator,'connection',{
+        value:Object.assign(new EventTarget(),{effectiveType:'3g',saveData:false})});""")
     paused = asyncio.Event()
     resume = asyncio.Event()
     resumed = asyncio.Event()
