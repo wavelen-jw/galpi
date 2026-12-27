@@ -16,7 +16,7 @@ import httpx2
 
 from galpi.account_mail import AccountError, address
 from galpi.backend.compaction import Capabilities
-from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, INKLING_ADDITION
 from galpi.backend.store import dump
 from galpi.models import Model
 from .solar import (FUN_FIELDS, OUTPUT, PUBLIC_SUMMARY, ProviderProblem,
@@ -66,7 +66,7 @@ class Inkling:
     native_pdf = False
     reuse_measured_prefix = True
     skip_unavailable_tools = True
-    instruction_suffix = "\n판단에 영향을 주지 않는 설명과 세부 항목은 생략한다. 제시한 수치, 조건 및 실행방안이 서로 모순되지 않는지 점검한다."
+    instruction_suffix = "\n" + INKLING_ADDITION
     instructions = COMMON_INSTRUCTIONS + instruction_suffix
     summary_instructions = PUBLIC_SUMMARY
     capabilities = Capabilities(profile.window, OUTPUT)

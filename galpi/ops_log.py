@@ -326,6 +326,14 @@ td:last-child{white-space:normal;overflow-wrap:anywhere}em{font-style:normal;fon
 button,nav a[aria-current]{background:#5948c5;color:white;cursor:pointer}form{margin:14px 0}
 @media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}article,details,.stats div{padding:12px}body{padding:16px 10px;font-size:13px}td,th{padding:9px 4px}em{padding:3px}h1{margin:10px 0}nav{margin-bottom:15px}}
 """
+STYLE += """
+.guides{display:block}.guides h2{margin:28px 0 4px}.guides nav label{font-size:16px;font-weight:650}
+.guides textarea{display:block;width:100%;resize:vertical;color:inherit;font:inherit;line-height:1.7;
+background:var(--bg);padding:12px;border:1px solid var(--line);border-radius:8px;margin:12px 0}
+.guides details{padding:8px 0;border:0;margin:0}.guides pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.guides .publish{position:sticky;bottom:0;padding:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:18px}
+.notice{color:var(--ok);font-weight:650}
+"""
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
 DASHBOARD_CSP = f"default-src 'none'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
@@ -424,7 +432,7 @@ def dashboard(result,trace,hours):
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>운영 현황 · 모두의 행정AI</title>
     <style>{STYLE}</style><header><b>모두의 행정AI　/　관리자</b><a href="/">서비스로 돌아가기</a></header>
-    <nav><h1>서비스 운영 현황</h1><div>{periods}</div></nav>
+    <nav><h1>서비스 운영 현황</h1><a href="/work/ops/instructions">AI 지침 관리 →</a><div>{periods}</div></nav>
     <div class="stats">{usage}<div>공동편집 연결 끊김<strong>{sum(r[2] for r in result["summary"] if r[0]=="browser.live.drop"):,}</strong></div></div>
     <article><h2>채팅 응답 속도</h2>
     <p>완료된 답변의 서버 측 중앙값입니다. 가장 느린 5%의 경계도 함께 표시합니다.</p>{chat}</article>

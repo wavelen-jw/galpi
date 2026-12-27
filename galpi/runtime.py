@@ -17,7 +17,8 @@ from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import features
 from .tool_menu import ToolMenu, MENU_RESERVE
-from .backend.edit_guidance import BASE_INSTRUCTIONS, COMMON_INSTRUCTIONS
+from .backend.edit_guidance import COMMON_INSTRUCTIONS
+from . import instruction_settings
 from . import search_web
 from . import personal as memory
 from .continuity import fit
@@ -436,21 +437,29 @@ class Run(engine.Run):
                      and not (context or {}).get("writing"))
         self.instruction_suffix = getattr(self.provider, "instruction_suffix", "")
         default_guide = COMMON_INSTRUCTIONS + self.instruction_suffix
-        self.system_draft = bool(profile and profile.compact_first and guide == default_guide
-                                 and (self.writing or (context or {}).get("mode") == "compose"))
-        self.draft_reserve = 0
-        compact = profile and profile.compact_first and guide and (
-            (self.light_menu and guide == default_guide)
-            or (automatic and (self.light_menu or self.limit)))
-        if compact or self.system_draft:
-            # The engine reserves the full author guide. Only this turn's copy changes.
+        # Freeze a single revision for the entire turn, including tool and formatting calls.
+        managed = bool(profile and profile.compact_first and guide == default_guide)
+        self.system_draft = bool(managed and (self.writing or (context or {}).get("mode") == "compose"))
+        config = instruction_settings.load(self.store)[0] if managed else instruction_settings.DEFAULTS
+        self.report_draft = config["report"]
+        self.base_guide = config["base"]
+        self.common_guide = self.base_guide + "\n" + config["citation"]
+        if managed:
+            extra = config[profile.id]
+            self.instruction_suffix = "\n" + extra if extra else ""
+        compact = profile and profile.compact_first and guide and automatic and (self.light_menu or self.limit)
+        if managed or compact:
             self.provider = copy(self.provider)
-            if guide != default_guide:
+            if not managed:
                 self.original_author_guide = guide
-            self.provider.instructions = default_guide
+            self.provider.instructions = self.common_guide + self.instruction_suffix
+            self.overhead += limits(self.provider.instructions) - limits(guide)
             self.conditional_citations = self.light_menu
         if self.writing:
             self.writing.system_draft = self.system_draft
+            self.writing.report_draft = self.report_draft
+            if self.system_draft and self.writing.methods:
+                self.writing.reserve = max(self.writing.reserve, 1024 + limits(self.report_draft))
         self.access.writing = self.writing
         self.access.gateway = search_web.TOOL in self.tools
         if self.light_menu:
@@ -509,7 +518,8 @@ class Run(engine.Run):
             item = dict(key="reference", title="사용자가 지정한 문서")
         else:
             item = dict(key="public-report", title="공공보고서")
-        plan = stages.plan(item, context.get("guide", REPORT), system_draft=self.system_draft)
+        plan = stages.plan(item, context.get("guide", REPORT), system_draft=self.system_draft,
+                           report_draft=self.report_draft)
         if proof:
             plan.record(proof)
         context["guide"] = plan.content
@@ -595,19 +605,9 @@ class Run(engine.Run):
         return self.document_plan
 
     async def measure(self, items, caps, bound, *, formatting=False):
-        # Count and stream with the same role. Only the fixed server text moves
-        # to instructions, never a skill, user-supplied example or tool output.
-        if self.conditional_citations or self.system_draft:
-            guide = BASE_INSTRUCTIONS if self.conditional_citations and not self.evidence.refs else COMMON_INSTRUCTIONS
-            guide += self.instruction_suffix
-            if self.system_draft:
-                reserve = 0
-                if not formatting and self.author_plan(items):
-                    guide += "\n" + stages.DRAFT_ROLE
-                    reserve = limits("\n" + stages.DRAFT_ROLE)
-                self.overhead += reserve - self.draft_reserve
-                self.draft_reserve = reserve
-            self.provider.instructions = guide
+        if self.conditional_citations:
+            guide = self.common_guide if self.evidence.refs else self.base_guide
+            self.provider.instructions = guide + self.instruction_suffix
         if caps.exact_count:
             return await super().measure(items, caps, bound)
         media = [p for item in items if isinstance(item.get("content"), list)

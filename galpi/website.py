@@ -193,7 +193,7 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
-                if path == "/work/ops":
+                if path in ("/work/ops", "/work/ops/instructions"):
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP
                 if self.team_link and path in ("/","/index.html"):
@@ -278,7 +278,7 @@ class Site:
                     response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 elif path == "/work/session":
                     raise HTTPException(405)
-                elif path in ("/work/ops","/work/ops/data","/work/ops/event"):
+                elif path in ("/work/ops","/work/ops/data","/work/ops/event","/work/ops/instructions"):
                     response = await self.operations(req,name)
                 elif path == "/work/model-improvement":
                     if not self.accounts or not name:
@@ -403,7 +403,12 @@ class Site:
             self.ops.record("browser."+event,trace=trace,ms=ms,data=item,
                             status=503 if event in ("editor.closed","live.drop") else 200)
             return Response(status_code=204)
-        if req.method!="GET" or not self.ops.admin(uid):
+        if not self.ops.admin(uid):
+            raise HTTPException(403)
+        if req.url.path == "/work/ops/instructions":
+            from .instruction_settings import handle
+            return await handle(req, self.work.state.store)
+        if req.method!="GET":
             raise HTTPException(403)
         try:
             from .ops_log import dashboard

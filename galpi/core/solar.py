@@ -19,7 +19,7 @@ import time
 import httpx2
 
 from galpi.backend.compaction import Capabilities
-from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, SOLAR_ADDITION
 from galpi.backend.store import dump
 from .solar_stream import ToolTextFilter, clean_tool_text
 
@@ -39,7 +39,7 @@ _V1_SUMMARY = (
 )
 
 
-SOLAR_HINT = "\n현황 설명에 그치지 말고, 개선 요청에 대해서는 문제의 원인과 대안을 검토하여 구체적이고 실행 가능한 추진방안을 제시한다."
+SOLAR_HINT = "\n" + SOLAR_ADDITION
 PUBLIC_GUIDE = COMMON_INSTRUCTIONS + SOLAR_HINT
 PUBLIC_SUMMARY = _V1_SUMMARY
 UPSTAGE = "https://api.upstage.ai/v1"

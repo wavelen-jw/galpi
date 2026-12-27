@@ -195,13 +195,15 @@ def test_one_custom_adapter_needs_no_cloud_adapter(site, monkeypatch, tmp_path):
         assert "scope" in extra.menus[0]["writing_method"]["parameters"]["properties"]
 
 
-def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_path):
+@pytest.mark.parametrize("custom", [False, True])
+def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_path, custom):
+    from galpi.instruction_settings import DEFAULTS, URL
     import json
-    from galpi.backend.edit_guidance import BASE_INSTRUCTIONS, COMMON_INSTRUCTIONS
+    from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
     from galpi.backend.runtime import Luna
     from galpi.core.inkling import Inkling
     from galpi.core.solar import _Provider
-    from galpi.writing.profiles import REPORT_DRAFT, REPORT_SHAPE
+    from galpi.writing.profiles import REPORT_SHAPE
     from galpi.writing.stages import DRAFT_ROLE
     from tests.galpi.test_policy_stages import selected
     from tests.galpi.test_accounts import EMAIL, register
@@ -232,6 +234,12 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
     with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
         client.invite = site.invite
         register(client, EMAIL)
+        settings = DEFAULTS
+        if custom:
+            app.ops.enabled = True
+            monkeypatch.setenv("GALPI_OPS_ADMINS", client.headers["X-Galpi-Workspace"])
+            settings = {k: "custom-" + k for k in DEFAULTS}
+            assert client.post(URL, data=dict(settings, revision="")).status_code == 200
         assert all(m["webFirst"] for m in client.get("/work/session").json()["modelCatalog"])
         for spec, adapter in providers:
             path = _thread(client, f"/work/{spec.id}/api")
@@ -249,13 +257,13 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert set(first[1]["writing_method"]["parameters"]["properties"]) == {"method"}
             assert "request_tools" in first[1] and "search_web" not in first[1]
             assert "personal_memory" not in first[1]
-            base = BASE_INSTRUCTIONS + adapter.instruction_suffix
+            base = settings["base"] + ("\n" + settings[spec.id] if settings[spec.id] else "")
             assert first[0] == base
             assert adapter.instructions == COMMON_INSTRUCTIONS + adapter.instruction_suffix
-            assert draft[0] == base + "\n" + DRAFT_ROLE
+            assert draft[0] == base
             assert final[0] == base
             result = next(i for i in author if i.get("type") == "function_call_output")
-            assert json.loads(result["output"])["guidance"] == REPORT_DRAFT
+            assert json.loads(result["output"])["guidance"] == settings["report"]
             direct = _thread(client, f"/work/{spec.id}/api")
             adapter.replies = ["직접 지정 초안", "## 보고\n\n○ 의견 수렴 후 결정"]
             send(client, direct, question, model=spec.id, auto_tools=True, onedit=selected())
@@ -263,7 +271,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert adapter.trace[-2][0] == draft[0]
             assert adapter.trace[-1][0] == final[0]
             manual, layout = adapter.inputs[-2:]
-            assert manual[-1]["content"][-2]["text"] == REPORT_DRAFT
+            assert manual[-1]["content"][-2]["text"] == settings["report"]
             for packet in (author, manual, editor, layout):
                 assert DRAFT_ROLE not in str(packet)
             for packet in (editor, layout):
@@ -271,6 +279,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             adapter.replies = ["확인", "제한됨"]
             send(client, path, "공식 발표", web_first=True, **opts)
             assert "search_web" in adapter.trace[-1][1]
+            assert settings["report"] not in str(adapter.inputs[-1])
             send(client, path, "이 질문만", web_first=True, current_only=True, **opts)
             assert not {"search", "search_web", "request_tools"} & adapter.trace[-1][1].keys()
         monkeypatch.delenv("GALPI_WEB_SEARCH_URL")
@@ -320,9 +329,9 @@ def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
             send(client, _thread(client, f"/work/{model}/api"), "도서관 개선 보고서 작성해 줘.",
                  model=model, auto_tools=True, files=[upload.json()["id"]], use_attached=True, **opts)
     base = COMMON_INSTRUCTIONS + adapter.instruction_suffix
-    assert ("판단에 영향을 주지 않는" in base) == (model == "inkling")
-    assert ("현황 설명에 그치지 말고" in base) == (model == "solar")
-    draft = base + "\n" + DRAFT_ROLE
+    assert ("분석한 내용을 종합하여" in base) == (model == "inkling")
+    assert ("일반적인 개선 방향을 제시하는" in base) == (model == "solar")
+    draft = base
     assert [batch[0]["content"] for batch in sent] == [base, draft, base, draft, base]
     for batch in sent:
         assert [m["role"] for m in batch].count("system") == 1

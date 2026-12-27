@@ -56,6 +56,7 @@ class Lookup:
         self.scoped = scoped
         self.plans = {}
         self.system_draft = False
+        self.report_draft = stages.REPORT_DRAFT
         self.local_edit = False
         self.methods = {}
         self.failed = False
@@ -175,7 +176,7 @@ class Lookup:
             guide += "\n다른 문서의 작성법\n" + "\n".join(builtin(self.methods[p.key], "auto")[0] for p in previous)
             proof.update(singlePass=True, deliveredSha256=digest(guide.encode()))
         if scope == "document":
-            plan = stages.plan(current, guide, system_draft=self.system_draft)
+            plan = stages.plan(current, guide, system_draft=self.system_draft, report_draft=self.report_draft)
             plan.record(proof)
             self.plans[key] = plan
             guide = plan.content

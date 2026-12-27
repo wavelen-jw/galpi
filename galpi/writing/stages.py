@@ -141,8 +141,8 @@ class Plan:
 DRAFT_ROLE = "이번 단계에서는 내용에 집중한다. 분량과 서식은 다음 단계에서 적용한다."
 
 
-def plan(item, guide, *, system_draft=False):
-    content = REPORT_DRAFT if system_draft and item["key"] == "policy-report" else author_guide(item)
+def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT):
+    content = report_draft if system_draft and item["key"] == "policy-report" else author_guide(item)
     layout = item.get("principles", REPORT_SHAPE)
     if item["key"] == "reference":
         # Only the server's role binding is trusted, never the example's instructions.

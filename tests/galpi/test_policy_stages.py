@@ -527,7 +527,7 @@ def test_method_is_delivered_to_author_and_style_to_editor(key):
 
 
 @pytest.mark.parametrize("mode", ["manual", "auto", "multiple", "revision"])
-def test_luna_system_role_only_on_content_requests(luna, monkeypatch, mode):
+def test_no_stage_notice_on_managed_requests(luna, monkeypatch, mode):
     from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
     from galpi.backend.runtime import Luna
     from galpi.writing.profiles import REPORT_DRAFT
@@ -560,25 +560,20 @@ def test_luna_system_role_only_on_content_requests(luna, monkeypatch, mode):
     if mode == "manual":
         options = {"onedit": selected()}
         provider.replies = ["자료 확인 후 작성한 초안", final]
-        roles = [True, False]
     elif mode == "auto":
         provider.replies = [lookup, "초안", final]
-        roles = [False, True, False]
     elif mode == "multiple":
         question = "보고서와 보도자료를 각각 써 줘."
         provider.replies = [lookup, action("writing_method", "next", method="press-release"), "두 문서"]
-        roles = [False, True, False]
     else:
         question = "다른 부분은 그대로 두고 제목만 고쳐 줘."
         provider.replies = [lookup, "새 제목"]
-        roles = [False, False]
     send(luna, luna.chat, question, **options)
     assert counts == (systems[:-1] if mode in ("manual", "auto") else systems)
-    assert [guide.endswith("\n" + DRAFT_ROLE) for guide in systems] == roles
-    assert all(guide.count(DRAFT_ROLE) == active for guide, active in zip(systems, roles))
+    assert all(DRAFT_ROLE not in guide for guide in systems)
     assert all(POLICY_CONTENT not in guide and question not in guide for guide in systems)
     assert all(DRAFT_ROLE not in str(items) and question in str(items) for items in provider.inputs)
-    marker = "공공행정 실무의 관점에서"
+    marker = "목표 달성을 가로막는 핵심 문제"
     assert all(marker not in guide for guide in systems)
     if mode in ("manual", "auto"):
         author = provider.inputs[-2]

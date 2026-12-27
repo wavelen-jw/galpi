@@ -241,3 +241,31 @@ def test_alert_mail(browsers, monkeypatch):
     monkeypatch.setenv("GALPI_OPS_ADMINS","unknown")
     alerts.deliver("server")
     assert len(sent)==3 and "발송 실패" in alerts.last
+
+
+def test_instruction_admin_permissions_validation_and_restore(browsers, monkeypatch):
+    from galpi.instruction_settings import URL, DEFAULTS, load
+    c = browsers()
+    c.web.ops.enabled = True
+    assert c.get(URL).status_code == 403
+    register(c)
+    monkeypatch.setenv("GALPI_OPS_ADMINS", c.headers["X-Galpi-Workspace"])
+    other = browsers()
+    register(other, SECOND)
+    payload = dict(DEFAULTS, revision="", report="문단 1\r\n</textarea><script>1</script>", solar="")
+    assert other.get(URL).status_code == other.post(URL, data=payload).status_code == 403
+    assert c.post(URL, data=payload, headers={"Origin": "https://other.invalid"}).status_code == 403
+    assert c.post(URL, data=dict(payload, report="  ")).status_code == 400
+    assert c.post(URL, data=dict(payload, extra="x")).status_code == 400
+    assert c.post(URL, data=dict(payload, luna="x"*1501)).status_code == 400
+    assert c.post(URL, data=dict(payload, base="x"*160001)).status_code == 413
+    response = c.post(URL, data=payload)
+    assert response.status_code == 200 and "저장했습니다" in response.text
+    assert "no-store" in response.headers["cache-control"]
+    assert "<script>" not in response.text and "&lt;script&gt;" in response.text
+    assert c.post(URL, data=payload).status_code == 409
+    store = c.web.work.state.store
+    current, rev = load(store)
+    assert current["solar"] == "" and current["report"] == payload["report"].replace("\r\n", "\n")
+    assert c.post(URL, data=dict(payload, revision=rev, reset_solar="1", reset_report="1")).status_code == 200
+    assert load(store)[0] == DEFAULTS
