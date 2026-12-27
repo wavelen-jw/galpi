@@ -9,6 +9,20 @@ from .policy import WRITE, check, exact, fingerprint, ident, ms, record, sha
 
 EDITOR_BYTES = 30 * 1024 * 1024  # Host API 1.0 file transfer limit
 
+def _suggestion(value):
+    """Validate the filename suggestion, including requests from older hosts."""
+    text=value.strip()[:384]
+    if (re.search(r"[|｜@]|(?:\d[().\s-]*){9}|https?://|주민등록번호|계좌번호|비밀번호|"
+                  r"(?:성명|연락처|전화번호|주소|사번)\s*[:：]",text,re.I) or
+            re.match(r"^(?:[-*+]\s|[□■○●•※>\x60]|(?:\d+[.)]|\(\d+\))\s)",text)):
+        return ""
+    text=re.sub(r"\.hwpx?$","",text,flags=re.I)
+    name=" ".join(re.sub(r"[^\w .()_-]+"," ",text).split()).strip(" ._-")[:55].rstrip(" ._-")
+    if not any(c.isalnum() for c in name) or re.match(r"^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)",name,re.I):
+        return ""
+    return name
+
+
 def answer(store, db, s, tid):
     row = db.execute("SELECT head FROM active_chats WHERE id=? AND owner=?", (s.chat,s.owner)).fetchone()
     check(row and tid, 'editor_no_answer',404)
@@ -48,7 +62,8 @@ def plan(store, db, s, data):
         check(len(text.encode())<=524288,"editor_too_long",413)
         check(sha(data['hash'])==digest(text.encode()),"editor_changed",409)
         p['hash']=data['hash']
-        title=(text.strip().splitlines()[0].lstrip('# ').strip() or '새 문서')[:55]
+        heading=text.strip().splitlines()[0]
+        title=_suggestion(heading.lstrip("# ").replace("**","")) if heading.startswith("#") or "\n" in text.strip() else ""
         if 'presentation' in data:
             from .context import REPORT_STYLE
             fmt=exact(data['presentation'], 'style title')
@@ -56,8 +71,11 @@ def plan(store, db, s, data):
                   and type(fmt['title']) is str and 0<len(fmt['title'])<=128)
             # Only suggest a file name. The original turn and the prepared HWPX
             # are still pinned independently by the two existing SHA-256 checks.
-            title=fmt['title']
+            title=_suggestion(fmt['title'])
             p['presentation']=fmt['style']
+        if not title:
+            chat=db.execute("SELECT title FROM active_chats WHERE id=? AND owner=?",(s.chat,s.owner)).fetchone()
+            title=(_suggestion(chat[0]) if chat and chat[0] and chat[0]!="새 대화" else "") or "새 문서"
     else:
         row=record(db,s.owner,ident(data['source']))
         ext=Path(row['name']).suffix.lower().lstrip('.')
@@ -260,8 +278,11 @@ def review(store, db, s, data):
             else:
                 check(digest(answer(store,db,s,d['turn']).encode())==d['hash'])
             subject=ident(preview['candidateId'])
-            parts=[subject,s.current,sha(preview['bytesHash']),d['destination'],
-                   False,expiry,preview['layout'],preview['warnings']]
+            parts=[subject,s.current,sha(preview['bytesHash']),d['destination'],False,expiry]
+            if 'fileName' in preview:
+                check(preview['fileName']==d['name'],'editor_preview_mismatch',409)
+                parts.append(dict(fileName=d['name']))
+            parts.extend((preview['layout'],preview['warnings']))
             # Host 1.0 wire 2 signs the complete list for a merged-grid preview.
             # Never accept an alternative digest or persist the preview text.
             if 'blocks' in preview:
@@ -317,11 +338,16 @@ def allow_target(s,data):
     check(s.active)
     query=data['query']
     if data['method']=='listTargets':
+        fields='kind start count'
+        if isinstance(query,dict) and "exactTextOnly" in query:
+            # The phrase is local to the editor. Authorize one window only.
+            fields+=' exactTextOnly'
+            check(query["exactTextOnly"] is True and {'read','edit','targets-v1'}<=set(s.permissions))
         if isinstance(query,dict) and "includeCellInfo" in query:
-            exact(query,'kind start count includeCellInfo')
+            exact(query,fields+' includeCellInfo')
             check(query["kind"]=="cell" and query["includeCellInfo"] is True)
         else:
-            exact(query,'kind start count')
+            exact(query,fields)
         check(query['kind'] in ('body','cell') and type(query['start']) is int and 1<=query['start']<=100000
               and type(query['count']) is int and 1<=query['count']<=8)
     else:

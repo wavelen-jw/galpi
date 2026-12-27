@@ -95,7 +95,7 @@ class Config:
         stamp = Path('dist/onedit.json').read_bytes()
         info = json.loads(stamp)
         version = info['version']
-        if version not in ("2.0.0", "2.0.1", "2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32") and not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
+        if version not in ("2.0.0", "2.0.1", "2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32","2.1.0","2.1.1","2.1.4") and not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
             raise ValueError("onedit_invalid_version")
         pair = self.kit/'releases'/version
         if pair.resolve() != self.kit.resolve()/'releases'/version or (pair/'release.json').read_bytes() != stamp:
@@ -119,9 +119,9 @@ class Config:
                 f'<meta name="onedit-host-checked-open" content="{self.editor}">'
                 '<meta name="onedit-embed-chrome" content="modern-v1">'
                 '<script defer src="/galpi-frame.js"></script>')
-        if version in ('1.8.1', '2.0.0', '2.0.1', '2.0.2', '2.0.4', '2.0.5', '2.0.7', '2.0.9', '2.0.10', '2.0.17', '2.0.18', '2.0.19', '2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30','2.0.31','2.0.32'):
+        if version in ('1.8.1', '2.0.0', '2.0.1', '2.0.2', '2.0.4', '2.0.5', '2.0.7', '2.0.9', '2.0.10', '2.0.17', '2.0.18', '2.0.19', '2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30','2.0.31','2.0.32','2.1.0','2.1.1','2.1.4'):
             tags += '<meta name="onedit-host-save" content="request-v1">'
-        if version in ("2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"):
+        if version in ("2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32","2.1.0","2.1.1","2.1.4"):
             tags += '<meta name="onedit-host-open" content="request-v1">'
         files['/ai/editor/'] = files.pop('/ai/editor/index.html').replace(b'</head>', tags.encode()+b'</head>', 1)
         if tags.encode() not in files['/ai/editor/']:
@@ -147,6 +147,66 @@ if (window !== parent && location.pathname === '/galpi-connect') {
   addEventListener('message', receive);
   signal('galpi-pending');
 } else if (window !== parent) {
+  function focusDocument() {
+    if (document.hasFocus() && document.activeElement===document.body && !document.querySelector('dialog[open]'))
+      document.getElementById('input')?.focus({preventScroll:true});
+  }
+  // When the host closes a modal, Chrome can restore focus to the frame's
+  // body instead of the editor. Leave any newly focused controls untouched.
+  addEventListener('focus', () => requestAnimationFrame(focusDocument));
+  addEventListener('message', event=>{
+    if (event.source!==parent || event.origin!==host || event.data?.type!=='galpi-editor-focus') return;
+    focusDocument();
+  });
+  // The SDK reserves Save As for standalone documents. Request only the
+  // host's name dialog. No export or write is authorized by this shortcut.
+  if (location.pathname==='/ai/editor/') addEventListener('keydown', event=>{
+    if (!event.isTrusted || event.defaultPrevented || !event.cancelable || event.isComposing ||
+        event.target!==document.getElementById('input') || document.querySelector('dialog[open]') ||
+        !event.shiftKey || event.altKey || event.ctrlKey===event.metaKey || event.code!=='KeyS') return;
+    event.preventDefault();
+    if (!event.repeat) signal('galpi-editor-copy-dialog');
+  });
+  // These built-in help links normally use target=_blank. Keep the popup
+  // sandbox, and never delegate links from user documents to the host.
+  const fontNotices = ['HCR-NOTICE.md','OFL.txt','NotoSerifKR-OFL.txt','NotoSansSymbols2-OFL.txt'];
+  async function showNotice(names, title) {
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-label',title);
+    dialog.className = 'manager-dialog';
+    const close = document.createElement('button');
+    close.textContent = '닫기';
+    close.onclick = () => dialog.close();
+    const text = document.createElement('pre');
+    text.style.cssText = 'max-height:60vh;max-width:70vw;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
+    text.textContent = '글꼴 이용 조건을 불러오는 중입니다.';
+    dialog.append(close,text);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    try {
+      const notices = await Promise.all(names.map(async name=>{
+        const response = await fetch('./public/fonts/'+name,{mode:'same-origin',redirect:'error'});
+        if (!response.ok) throw Error();
+        return name+'\\n'+await response.text();
+      }));
+      text.textContent = notices.join('\\n\\n');
+    } catch { text.textContent = '글꼴 이용 조건을 불러오지 못했습니다. 문서 연결 상태를 확인하세요.'; }
+  }
+  document.addEventListener('click', event=>{
+    if (!event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return;
+    const link = event.target.closest('a[target="_blank"]');
+    if (!link || !link.closest('#product-info[open],#local-font-settings[open],#shortcut-results[open]')) return;
+    event.preventDefault();
+    if (link.origin !== location.origin) {
+      parent.postMessage({type:'galpi-editor-reference',url:link.href},host);
+      return;
+    }
+    // The SDK distributes individual notices, not the standalone summary.
+    const name = link.pathname.split('/').pop();
+    if (name === 'STUDIO-THIRD-PARTY-LICENSES.md') void showNotice(fontNotices,link.textContent);
+    else if (fontNotices.includes(name)) void showNotice([name],link.textContent);
+  });
   // Select the editor's existing view command once, inside the editor origin.
   // This keeps its own resize handling and leaves later user zoom choices alone.
   function initialWidth() {
@@ -165,15 +225,37 @@ if (window !== parent && location.pathname === '/galpi-connect') {
     watch.observe(button, {attributes:true, attributeFilter:['disabled']});
     apply();
   }
-  const observer = new MutationObserver(check);
+  // A failed module can leave startup in "loading" forever. Observe only
+  // the critical files of this blank, same-origin frame, before SDK setup.
+  // Never send a resource URL, a grant or document data to the parent.
+  const observer = new MutationObserver(() => check());
+  const resources = typeof PerformanceObserver === 'function'
+    ? new PerformanceObserver(list => { if (list.getEntries().some(critical)) check(); }) : null;
+  let done = false;
+  function critical(entry) {
+    if (![401,403,502,503,504].includes(entry.responseStatus)) return false;
+    const url = new URL(entry.name);
+    return url.origin === location.origin && url.pathname.startsWith('/ai/editor/assets/')
+      && ['.js','.wasm','.css'].some(ext => url.pathname.endsWith(ext));
+  }
   function check() {
+    if (done) return;
     const s = document.documentElement.dataset.workspaceStartup;
-    if (s === 'loading') return;
+    const errors = performance.getEntriesByType('resource').filter(critical);
+    if (s === 'loading' && !errors.length) return;
+    done = true;
     observer.disconnect();
+    resources?.disconnect();
+    if (errors.some(e => e.responseStatus < 500)) { signal('galpi-denied'); return; }
+    if (errors.length) {
+      parent.postMessage({type:'galpi-asset-unavailable',status:errors[0].responseStatus},host);
+      return;
+    }
     if (!s) initialWidth();
     signal(s ? 'galpi-denied' : 'galpi-ready');
   }
   observer.observe(document.documentElement, {attributes:true,attributeFilter:['data-workspace-startup']});
+  resources?.observe({entryTypes:['resource']});
   check();
 }
 """

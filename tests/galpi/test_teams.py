@@ -49,6 +49,32 @@ def upload(c, path, text, params=None):
     )
 
 
+def test_invitation_badge_matches_visible_pending_grants(browsers):
+    owner, invited, outsider = browsers(), browsers(), browsers()
+    for client, email in [(owner, EMAIL), (invited, SECOND), (outsider, "other@example.org")]:
+        register(client, email)
+    def check(client, expected):
+        directory = client.get(API).json()
+        assert sum(not row["joined"] for row in directory) == expected
+        r = client.get(OTHER+"?invitation_count=true")
+        assert r.json() == {"count":expected} and "no-store" in r.headers["cache-control"]
+        return directory
+
+    check(invited, 0)
+    for role in ["view","edit"]:
+        team = owner.post(API, json={"title": "검토 "+role}).json()["id"]
+        assert owner.post(API+"/"+team+"/members",json={"email":SECOND,"role":role}).is_success
+    check(outsider, 0)
+    check(owner, 0)
+    a,b = check(invited, 2)
+    def grant(entry):
+        return API+"/"+entry["id"]+"/members/"+entry["grantId"]
+    assert invited.put(grant(a), json={"action":"accept"}).is_success
+    check(invited, 1)
+    assert owner.put(grant(b),json={"action":"remove"}).is_success
+    check(invited, 0)
+
+
 def test_published_version_and_revocation(browsers):
     a, b, c, path = group(browsers)
     file = a.post(
@@ -366,7 +392,7 @@ def panel_host(browsers, site, monkeypatch):
     config.write_text(
         json.dumps(
             dict(
-                pin=dict(app=team_panel.DEV_232),
+                pin=dict(app=team_panel.APP_2100),
                 port=1,
                 token="server-only",
                 listenHost="127.0.0.1",
@@ -381,19 +407,19 @@ def panel_host(browsers, site, monkeypatch):
     monkeypatch.setenv("GALPI_LINK_PRIVATE", str(config))
     monkeypatch.setenv("GALPI_LINK_RUNTIME", ".")
     monkeypatch.setattr(
-        team_panel, "KITS", {(team_panel.DEV_232, digest(manifest.encode())): ("sdk", 3)}
+        team_panel, "KITS", {(team_panel.APP_2100, digest(manifest.encode())): ("sdk", 3, "2.1.0")}
     )
     Path("dist/onedit-live.sha256").write_text("sdk")
     stamp = Path("dist/onedit-live.app")
     stamp.write_text("wrong")
     with pytest.raises(ValueError, match="link_panel_app_mismatch"):
         team_link.configured(a.web)
-    stamp.write_text(team_panel.DEV_232)
+    stamp.write_text(team_panel.APP_2100)
     editor = Path("dist/onedit.json")
     editor.write_text(json.dumps({"version": "2.0.31"}))
     with pytest.raises(ValueError, match="link_personal_editor_mismatch"):
         team_link.configured(a.web)
-    editor.write_text(json.dumps({"version": "2.0.32"}))
+    editor.write_text(json.dumps({"version": "2.1.0"}))
     link = team_link.configured(a.web)
     a.web.team_link = a.web.work.state.team_link = (
         a.web.work.state.onedit.team_panel
@@ -823,9 +849,9 @@ def test_closed_workspace_has_no_export_position():
 
 
 def test_panel_extensions_require_kit_and_capability():
-    from galpi.team_panel import DEV_232, KITS, Panel
+    from galpi.team_panel import APP_2100, APP_2101, APP_2104, KITS, Panel
 
-    assert {app for app, _ in KITS} == {DEV_232}
+    assert {app for app, _ in KITS} == {APP_2100, APP_2101, APP_2104}
     panel = Panel.__new__(Panel)
     flags = ["resolve-approval-v1", "refresh-session-v1", "explicit-close-v1"]
     for flag in flags:

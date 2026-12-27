@@ -15,7 +15,7 @@ RUN grep -Ev '^(pytest|iniconfig|pluggy|Pygments)==' /tmp/requirements.lock >/tm
  && pip install --no-cache-dir --only-binary=:all: -r /tmp/runtime.txt -r /tmp/requirements-link.txt \
  && pip check && python -m pip uninstall -y pip && node --version \
  && mkdir /data && chown 10001:10001 /data
-ARG ONEDIT_VERSION=2.0.29
+ARG ONEDIT_VERSION=2.1.0
 COPY galpi/ galpi/
 COPY dist/ dist/
 COPY .onedit/releases/${ONEDIT_VERSION}/ .onedit/releases/${ONEDIT_VERSION}/

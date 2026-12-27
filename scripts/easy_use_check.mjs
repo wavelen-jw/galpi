@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composeHint, editingOriginal, literalChange } from "../web/composeHints.ts";
+import { composeHint, editingOriginal, literalChange, quotedChange } from "../web/composeHints.ts";
 import { reportCopy } from "../web/citations.ts";
 
 test("missing current attachment and local UI questions",()=>{
@@ -22,12 +22,38 @@ test("specific edit requires an explicit pair, with identical units",()=>{
   for (const other of ["12명을 15개로 변경","12명을 15명으로 변경 후 4개를 5개로 변경","36명은 예시. 정원 확대 예정"])
     assert.equal(literalChange(other),undefined);
 });
+test("one exact quoted phrase in the current document, preserving spaces and Unicode",()=>{
+  assert.deepEqual(quotedChange("현재 문서에서 “ 1차  점검 ”을 “3차 점검”으로 바꿔줘. 다른 내용과 서식은 유지해."),
+    {before:" 1차  점검 ",after:"3차 점검"});
+  assert.deepEqual(quotedChange("표에서 ‘점검’만 ‘점검 완료’로 변경"),{before:"점검",after:"점검 완료",kind:"cell"});
+  assert.deepEqual(quotedChange("'가'를 '가'로 수정해 주세요."),{before:"가",after:"가"});
+  for(const q of ["‘원문’을 ‘원문’으로 변경","‘원문’을 ‘제안’으로 변경하지 마","‘원문’을 ‘제안’으로 변경할까요?",
+      "‘다른’을 ‘문구’로 변경하고 ‘원문’을 ‘제안’으로 교체","‘여러\n줄’을 ‘한 줄’로 수정",
+      "지난 보고서에서 ‘가’를 ‘나’로 바꿔줘","‘’를 ‘나’로 수정","‘가’를 ‘ ’로 수정"])
+    assert.equal(quotedChange(q),undefined);
+});
 test("only remove supplied trailing citations and padding, preserve code",()=>{
   const input="첫 줄 [S1] [S2]  \n두 줄 [S1–S2].  \n[S2](link) [S3]\n```\n[S1]  \n```";
   assert.equal(reportCopy(input,2),"첫 줄\n두 줄.\n[S2](link) [S3]\n```\n[S1]  \n```");
 });
 
-import {answerView,documentBody} from "../web/citations.ts";
+import {answerView,displayCitations,documentBody} from "../web/citations.ts";
+test("show supplied CJK-bracket citations without changing literal text or guessing refs",()=>{
+  const refs=Array.from({length:7},(_,n)=>({source:"D1",location:"line "+(n+1)}));
+  assert.equal(displayCitations("장소【S5】 인원【S6，S7】",refs),"장소[S5] 인원[S6，S7]");
+  for (const literal of ["【S0】","【S5，S8】","【S1-S8】","【S5]","【참고】",
+    "\\【S5】", "코드 \x60【S5】\x60","~~~\n【S5】\n~~~","[【S5】](link)"])
+    assert.equal(displayCitations(literal,refs),literal);
+  assert.equal(displayCitations("【S1】",[]),"【S1】");
+});
+test("link only exact file lines in a GFM citation column",()=>{
+  const refs=[{source:"D1",location:"line 5"},{source:"T1",location:"line 5"}];
+  const table="| 품목 | 근거 |\n| --- | --- |\n| S1 (line 5) | S1 (line 5) |";
+  assert.equal(displayCitations(table,refs),table.replace(" | S1 (line 5) |"," | [S1] (line 5) |"));
+  for(const text of [table.replace("근거","품번"),table.replaceAll("line 5","line 6"),table.replaceAll("S1","S2"),
+    table.replaceAll("S1","S8"),"~~~\n"+table+"\n~~~","S1 (line 5)"])
+    assert.equal(displayCitations(text,refs),text);
+});
 test("project only provider tokens, retain resolvable handles and substantive English",()=>{
   const tag="\uE200cite\uE202";
   const note="Wait, need to correct the citation format. Use [S1].";

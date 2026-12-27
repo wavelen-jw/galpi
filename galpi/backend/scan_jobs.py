@@ -5,7 +5,7 @@ import logging
 import time
 from .embeddings import contract
 from .extraction import MAX_BLOCKS, MAX_CHARS, novel_lines
-from .materials import embedding_input
+from .materials import embedding_input, insert_blocks
 from .ocr import ScanBudget
 from .store import digest, dump
 
@@ -91,12 +91,9 @@ def step(store):
             "SELECT body FROM blocks WHERE source=? AND loc LIKE ?",(sid,f"page {page}/%")))
         n, size = db.execute("SELECT coalesce(max(n),0),coalesce(sum(length(body)),0) FROM blocks WHERE source=?",
                              (sid,)).fetchone()[:2]
-        entries = []
-        for i,line in novel_lines(text,native):
-            meta = {"grid_xywh":scans.cells[i]} if i in scans.cells else {}
-            entries.append((sid,n+len(entries)+1,f"page {page}/OCR {i}",line,dump(meta),None,
-                            contract().key,*embedding_input({"text":line})))
-        if n+len(entries)>MAX_BLOCKS or size+sum(len(e[3]) for e in entries)>MAX_CHARS:
+        lines = list(novel_lines(text,native))
+        inserted = 0
+        if n+len(lines)>MAX_BLOCKS or size+sum(len(line) for _,line in lines)>MAX_CHARS:
             marks.add("ocr_limit")
             failed.append(page)
         elif not text:
@@ -104,8 +101,15 @@ def step(store):
             marks.update(notes or {"ocr_failed"})
         else:
             marks.update(notes)
-            if entries:
-                db.executemany("INSERT INTO blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) VALUES(?,?,?,?,?,?,?,?,?)",entries)
+            if lines:
+                key = contract().key
+                entries = []
+                for i,line in lines:
+                    meta = {"grid_xywh":scans.cells[i]} if i in scans.cells else {}
+                    entries.append((sid,n+len(entries)+1,f"page {page}/OCR {i}",line,dump(meta),None,
+                                    key,*embedding_input({"text":line})))
+                insert_blocks(db,entries)
+                inserted = len(entries)
         if not pages:
             marks.discard("ocr_pending")
         if not failed:
@@ -116,9 +120,9 @@ def step(store):
         save(db,sid,pages,failed)
     if (ops:=getattr(store,"ops",None)):
         ops.record("ocr.page",status=422 if page in failed else 200,
-                   ms=(time.monotonic()-started)*1000,data={"pages":1,"count":len(entries)})
+                   ms=(time.monotonic()-started)*1000,data={"pages":1,"count":inserted})
     index = getattr(store,"history_index",None)
-    if index and entries:
+    if index and inserted:
         index.submit_file(owner,sid)
     return True
 

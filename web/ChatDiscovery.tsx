@@ -1,0 +1,42 @@
+import {useState} from "react";
+import {Icon} from "./ui";
+import type {Chat} from "./chatTypes";
+import "./discovery.css";
+
+export function QuickStart({account,upload,open,join,disabled}:{
+  account?:string;upload:()=>void;open?:()=>void;join?:()=>void;disabled:boolean
+}) {
+  const key="galpi:quick-start:" + account;
+  const [hidden,hide]=useState(()=>{
+    try{return !!account && localStorage.getItem(key)==="hidden";}catch{return false;}
+  });
+  function toggle(){
+    hide(!hidden);
+    if(account)try{if(hidden)localStorage.removeItem(key);else localStorage.setItem(key,"hidden");}catch{/* session only */}
+  }
+  return <nav className="quick-start" aria-label="빠른 시작">
+    {!hidden&&<div className="quick-actions">
+      <button disabled={disabled} onClick={upload}><Icon name="clip"/>자료로 보고서 작성</button>
+      {open&&<button disabled={disabled} onClick={open}><Icon name="editor"/>한글 문서 열기</button>}
+      {join&&<button disabled={disabled} onClick={join}><Icon name="people"/>동료와 함께 쓰기</button>}
+    </div>}
+    <div className="quick-tools"><a href="/about/#structure" target="_blank" rel="noreferrer">이용 안내</a>
+      <button aria-expanded={!hidden} onClick={toggle}>빠른 시작 {hidden?"보기":"숨기기"}</button>
+    </div>
+  </nav>;
+}
+
+export function SearchRow({row,open,disabled}:{row:Chat;open:()=>void;disabled:boolean}) {
+  const m=row.match, body=m&&m.kind!=="title";
+  const date=body?m.created:row.updated;
+  const snippet=m&&<>{m.before}<mark>{m.hit}</mark>{m.after}</>;
+  return <button disabled={disabled} className="chat-row search-row" onClick={open}>
+    <Icon name="chat" size={17}/>
+    <div className="search-content">
+      <b>{body||!m?row.title:snippet}</b>
+      {body&&<div className="search-excerpt">{snippet}</div>}
+      <small>{!m?"":body?m.kind==="question"?"내 질문 · ":"AI 답변 · ":"대화 제목 · "}
+        {!!date&&new Date(date*1000).toLocaleString("ko-KR",{dateStyle:"medium",timeStyle:"short"})}</small>
+    </div>
+  </button>;
+}

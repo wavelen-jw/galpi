@@ -5,6 +5,14 @@ export const hosted = import.meta.env.BASE_URL === "/work/";
 export type Model = string;
 export type ModelInfo = { id: Model; name: string; service: string; web: boolean };
 
+// Only describe a model already present in this account’s server catalog.
+export function modelUse(model:ModelInfo) {
+  const task = model.id==="luna" ? "자료 분석·보고서 작성" :
+    model.id==="solar" ? "자료 요약·초안 작성" :
+    model.id==="inkling" ? "문서 비교·검토" : "";
+  return [task,model.web?"웹 검색 지원":""].filter(Boolean).join(" · ");
+}
+
 export function preferredModel(catalog?: ModelInfo[]): Model {
   if (!Array.isArray(catalog) || !catalog.length || catalog.some(m =>
     !m || typeof m.id !== "string" || !/^[a-z][a-z0-9_]*$/.test(m.id) ||

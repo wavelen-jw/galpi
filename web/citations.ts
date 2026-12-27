@@ -84,6 +84,41 @@ export function answerView(text:string, available:number) {
   return {body,broken};
 }
 
+// Display only. Keep the answer, downloads and future-turn authority unchanged.
+export function displayCitations(text:string, refs:ReadonlyArray<{source:string;location:string}>) {
+  if (!refs.length || !/【\s*S|\|\s*S\d+\s*\(line /i.test(text)) return text;
+  let fence="", column=-1;
+  return text.split("\n").map((line, i, lines)=>{
+    const marker=line.match(/^ {0,3}(\x60{3,}|~{3,})/)?.[1];
+    if (marker || fence || /^(?: {4}|\t)/.test(line)) {
+      column=-1;
+      if (marker) {
+        if (!fence) fence=marker;
+        else if (marker.startsWith(fence) && line.trim()===marker) fence="";
+      }
+      return line;
+    }
+    // Plain S numbers are also inventory codes. Require a GFM source
+    // column and an exact location on the supplied file reference.
+    if (!line.includes("|") || line.includes("\\|")) column=-1;
+    else if (/^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/.test(line)) {
+      column=lines[i-1]?.split("|").findIndex(c=>/^(?:근거|출처|원문 근거|source)$/i.test(c.trim())) ?? -1;
+    } else if (column>=0) {
+      const cells=line.split("|");
+      const match=cells[column]?.trim().match(/^S([1-9]\d*)\s*\((line [1-9]\d*)\)$/i);
+      if (match) {
+        const ref=refs[Number(match[1])-1];
+        if (ref?.source.startsWith("D") && ref.location===match[2].toLowerCase()) {
+          cells[column]=cells[column].replace(/S\d+/i,"[S"+match[1]+"]");
+          line=cells.join("|");
+        }
+      }
+    }
+    return line.replace(/(\x60+).*?\1|https?:\/\/\S+|\\.|!?\[[^\]\n]*\]\([^)\n]*\)|【(\s*S\d+(?:[\s,，–—-]+S\d+)*\s*)】/gu,
+      (token,_,label)=>label && citedNumbers("["+label+"]",refs.length).size ? "["+label+"]" : token);
+  }).join("\n");
+}
+
 // A delivery notice has no place in a document, but a technical discussion
 // of file formats or an ordinary introductory paragraph must survive.
 export function documentBody(text:string) {

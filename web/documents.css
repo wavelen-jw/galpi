@@ -122,6 +122,10 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .doc-tabs button { border-radius:20px; color:var(--sub); padding:6px 13px; }
 .doc-tabs [aria-pressed=true] { background:var(--tint); color:var(--strong); font-weight:600; }
 .doc-review.panel { width:min(680px,94vw); }
+.draft-location { display:grid; gap:10px; padding:14px; background:var(--tint); border-radius:12px; }
+.draft-location label { display:grid; grid-template-columns:6rem minmax(0,1fr); align-items:center; gap:8px; }
+.draft-location strong { overflow-wrap:anywhere; font-weight:600; }
+.draft-location select { max-width:100%; min-height:36px; }
 .draft-paper { padding:clamp(12px,3vw,32px); border:1px solid var(--line); margin-bottom:11px; box-shadow:var(--shade); }
 .draft-paper p, .edit-compare p { white-space:pre-wrap; color:var(--ink); margin:0 0 .6em; }
 .doc-review .doc-notes { display:grid; gap:4px; margin-top:12px; line-height:1.6; }

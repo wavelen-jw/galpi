@@ -8,8 +8,8 @@ export function workspaceTitle(spaces:Space[]|undefined,name:string|null|undefin
   if (name===null) return "원래 대화만";
   return name ? spaces?.find(s=>s.name===name)?.title || name : "미분류";
 }
-export function WorkspaceOptions({spaces}:{spaces:Space[]}) {
-  return <><option value="">미분류</option>{spaces.map(s=><option key={s.name} value={s.name}>{s.title||s.name}</option>)}</>;
+export function WorkspaceOptions({spaces,defaultLabel="미분류"}:{spaces:Space[];defaultLabel?:string}) {
+  return <><option value="">{defaultLabel}</option>{spaces.map(s=><option key={s.name} value={s.name}>{s.title||s.name}</option>)}</>;
 }
 export type Decision = {
   id:string; scope:string; source:string; side:"question"|"answer"|"manual"; updated:number;
@@ -22,12 +22,12 @@ export function ChatScope({chat,spaces,save,disabled}:{chat:Chat;spaces:Space[];
   const old=chat.turns.at(-1)?.workspace??"";
   const [name,setName]=useState(old);
   function update() {
-    if(window.confirm("이 대화의 업무공간을 변경할까요? 기존 문답은 보관됩니다."))
+    if(window.confirm("이 대화의 AI 검색 범위를 변경할까요? 기존 문답과 대화 목록의 위치는 유지됩니다."))
       save("/chats/"+chat.id+"/workspace","PUT",{workspace:name,previous:old,head:chat.head});
   }
   return <div className="work-controls current-workspace">
-    <label>현재 대화의 업무공간<select disabled={disabled} value={name} onChange={e=>setName(e.target.value)}>
-      <WorkspaceOptions spaces={spaces}/>
+    <label>AI 검색 범위<select disabled={disabled} value={name} onChange={e=>setName(e.target.value)}>
+      <WorkspaceOptions spaces={spaces} defaultLabel="기본"/>
     </select></label>
     <button className="secondary" disabled={disabled||name===old} onClick={update}>대화 연결 변경</button>
   </div>;

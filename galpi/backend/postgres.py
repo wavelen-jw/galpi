@@ -44,10 +44,12 @@ class Row(tuple):
 
 
 def records(cur):
-    desc = cur.description
-    if not desc:
+    result = cur.pgresult
+    if not result or not result.nfields:
         return tuple
-    names = {c.name: i for i, c in enumerate(desc)}
+    # We only need names, not a Column object for every field in every result.
+    encoding = cur.connection.info.encoding
+    names = {result.fname(i).decode(encoding): i for i in range(result.nfields)}
 
     def build(data):
         row = Row(data)
@@ -203,9 +205,10 @@ def parameters(p):
 
 
 class Session:
-    def __init__(self, conn, ns):
+    def __init__(self, conn, ns, *, file_lookup=False):
         self.pg = conn
         self.namespace = ns
+        self.file_lookup = file_lookup
         self.locked = False
         self.scoped = False
         self.before_commit = []
@@ -320,6 +323,10 @@ class Session:
                 )
                 values.append(values[index])
             params = values
+        if self.file_lookup and not self.scoped and upper.startswith("SELECT"):
+            # File leases repeat a handful of parameterized ownership and version
+            # queries. Let psycopg prepare their plans, never cache the results.
+            return self.pg.cursor(row_factory=records).execute(sql, parameters(params))
         return self.cursor().execute(sql, parameters(params))
 
     def executemany(self, sql, params):
@@ -327,6 +334,15 @@ class Session:
         cur = self.cursor()
         cur.executemany(adapt(sql), map(parameters, params))
         return cur
+
+    def copy_blocks(self, rows):
+        """Stream parsed blocks under the caller's existing atomic publication lock."""
+        self._write()
+        with self.pg.cursor() as cur, cur.copy(
+            "COPY blocks (source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) FROM STDIN"
+        ) as stream:
+            for row in rows:
+                stream.write_row(row)
 
 
 class Admission:
@@ -389,7 +405,7 @@ class Primary:
             raise StorageUnavailable("pg_pool_timeout")
         token = self.depth.set(nested + 1)
         try:
-            with self._lease(nested) as session:
+            with self._lease(nested, file_lookup) as session:
                 yield session
         except import_module("psycopg").OperationalError as error:
             # Let maintenance loops retry on their next tick. A write may have
@@ -401,7 +417,7 @@ class Primary:
                 self.slots.release()
 
     @contextmanager
-    def _lease(self, nested):
+    def _lease(self, nested, file_lookup):
         if self.pid != os.getpid():
             raise RuntimeError("start_pg_store_after_fork")
         try:
@@ -426,10 +442,11 @@ class Primary:
             except BaseException:
                 conn.close()
                 raise
-        lease = Session(conn, self.marker["schema"])
+        lease = Session(conn, self.marker["schema"], file_lookup=file_lookup)
         try:
             yield lease
-            lease.commit()
+            if not file_lookup or lease.in_transaction or lease.before_commit:
+                lease.commit()
         except BaseException:
             conn.close()
             raise

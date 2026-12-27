@@ -14,19 +14,18 @@ https://galpi.localhost:18443/work/collections/works/callback
 
 ## 시험 서버 준비
 
-[갈피 설치](INSTALL.md)와 [온편집 공동편집 2.0.32 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 Python 3.12 가상환경, `requirements.lock`, `requirements-link.txt`, Node.js 22, 2.0.32용 웹 빌드와 검증된 `onedit-link-workspace.tar.gz`를 준비합니다. Linux에서 PostgreSQL 16, pgvector, pg_trgm, OpenSSL이 필요합니다. 자동 확인은 Chrome을 사용합니다. 전용 시험 서버에는 실사용자 메일함이나 운영 설정을 복사하지 않습니다.
+[갈피 설치](INSTALL.md)와 [온편집 공동편집 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 Python 3.12 가상환경, `requirements.lock`, `requirements-link.txt`, Node.js 22, 같은 키트로 만든 웹 빌드와 `onedit-link-workspace.tar.gz`를 준비합니다. Linux에서 PostgreSQL 16, pgvector, pg_trgm, OpenSSL이 필요합니다. 자동 확인은 Chrome을 사용합니다. 전용 시험 서버에는 실사용자 메일함이나 운영 설정을 복사하지 않습니다.
 
 ### 1. 앱 등록 전에 확인할 수 있는 항목
 
-아래 명령은 저장소 루트에서 실행합니다. PostgreSQL은 TCP 연결을 만들지 않고 실행할 때마다 임시 디렉터리에서 초기화합니다. 기존 설치의 전환 검사는 [1차부터 필요한 SQL](HWPX-COLLECTION.md#기존-postgresql-설치-전환)을 임시 스키마에 순서대로 실행해 기존 제출 이력이 남는지 확인합니다.
+공동편집 키트 준비 단계에서 사용한 `KIT`와 `BUILD`를 유지하고 저장소 루트에서 실행합니다. 실행기는 웹 빌드의 온편집 버전·앱·SDK와 공동편집 서버 압축 파일의 SHA-256을 검증합니다. 서로 다른 키트가 섞이면 서버를 시작하지 않습니다. PostgreSQL은 TCP 연결을 만들지 않고 실행할 때마다 임시 디렉터리에서 초기화합니다. 기존 설치의 전환 검사는 [1차부터 필요한 SQL](HWPX-COLLECTION.md#기존-postgresql-설치-전환)을 임시 스키마에 순서대로 실행해 기존 제출 이력이 남는지 확인합니다.
 
 ```bash
-export KIT=/path/to/verified/onedit-kit
 bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -q \
   tests/galpi/test_collection_works_setup.py tests/galpi/test_collection_works_login.py \
   tests/galpi/test_collection_mail.py::test_upgrade_existing_postgres_with_active_phase_one_collection
 bash scripts/isolated_postgres.sh .venv/bin/python -m scripts.galpi_works_trial smoke \
-  --archive "$KIT/onedit-link-workspace.tar.gz"
+  --dist "$BUILD/dist" --archive "$KIT/onedit-link-workspace.tar.gz"
 ```
 
 `smoke`는 로컬에서만 합성 인증 서버를 생성합니다. Chrome에서 갈피 가입, 로그인, 네이버웍스 모의 인증, HTTPS 콜백, 연결 해제를 실행하고 자동 종료합니다. 인증 창과 원래 창의 연결이 끊긴 경우와 새 탭에서 재시작한 뒤 이전 창이 늦게 돌아온 경우도 검사합니다. 결과의 `live_provider`는 `NOT_RUN`입니다. 실제 등록정보는 읽지 않습니다. [47개 기관과 합성 HWPX 전체 시연 검사](HWPX-COLLECTION.md#격리-검증-재현)도 별도 계정 없이 실행할 수 있습니다.
@@ -49,7 +48,7 @@ bash scripts/isolated_postgres.sh .venv/bin/python -m scripts.galpi_works_trial 
 
 ```bash
 bash scripts/isolated_postgres.sh .venv/bin/python -m scripts.galpi_works_trial serve \
-  --archive "$KIT/onedit-link-workspace.tar.gz"
+  --dist "$BUILD/dist" --archive "$KIT/onedit-link-workspace.tar.gz"
 ```
 
 `serve`는 등록한 시험 앱을 사용합니다. 사용자가 브라우저에서 직접 연결하기 전에는 네이버웍스에 인증을 시도하지 않습니다. 시험 중에는 다음 절차를 따릅니다.

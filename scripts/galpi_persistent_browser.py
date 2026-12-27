@@ -11,6 +11,7 @@ from playwright.sync_api import expect
 
 from galpi_panel_181 import explicit_room_status, room_row, sync
 from galpi_panel_browser import btn, find, title
+from galpi_file_menu_check import check_frame_policy, check_guest_commands
 
 
 def check_renewal(site):
@@ -73,7 +74,9 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
 
     def editor(p):
         expect(p.locator(".editor-status:visible")).to_contain_text("동기화됨", timeout=25000)
-        return p.frame_locator('iframe[title="온편집 공동편집"]')
+        frame = p.frame_locator('iframe[title="온편집 공동편집"]')
+        check_frame_policy(frame)
+        return frame
 
     def create(name, password=""):
         a.bring_to_front()
@@ -179,8 +182,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     if renew:
         check_renewal(site)
         assert sync(explicit_room_status(site.team_link, room))["closed"] is False
-    title(g, fg)
-    g.keyboard.type("GuestDraft")
+    check_guest_commands(g, fg)
     find(a, fa, "GuestDraft")
     find(b, fb, "GuestDraft")
     g.screenshot(path=out / "guest.png")

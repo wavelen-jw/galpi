@@ -3,7 +3,7 @@ import type {TeamClient} from "./Teams";
 import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { answerView, citedNumbers, reportCopy } from "./citations";
+import { answerView, citedNumbers, displayCitations, reportCopy } from "./citations";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
 import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
@@ -18,6 +18,30 @@ function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
   if (ref.source.startsWith("M")) return ref.title;
   return ref.title + (doc ? " · v"+doc.version+(doc.final||doc.confirmed===doc.id?" · 확정본":"") : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + sourceLocation(ref.location));
+}
+
+// These are the two inputs the user can check. They never change the
+// model's own citations, the copied Markdown or the exported document.
+function SourceComparison({turn, source}: Pick<Props, "turn" | "source">) {
+  const receipt = turn.receipts?.at(-1);
+  const pair = receipt?.sourceComparison;
+  if (!pair || turn.status !== "completed" || !receipt?.contextReferences?.includes(pair.original)) return null;
+  const original = turn.refs[pair.original - 1];
+  const correction = turn.refs[pair.correction - 1];
+  if (!original?.source.startsWith("D") || !correction?.source.startsWith("T")
+      || correction.source !== turn.parent || !/^question(?::0-\d+)?$/.test(correction.location)) return null;
+  const location = sourceLocation(original.location);
+  return <div className="source-comparison" role="group" aria-label="원문 대조">
+    <small>원문 대조</small>
+    <button type="button" className="ref" data-source-kind="original" data-reference={pair.original}
+      title={original.title + " · " + location} onClick={()=>source(pair.original - 1)}>
+      <Icon name="file" size={15}/><span>원본 · {location}</span>
+    </button>
+    <button type="button" className="ref" data-source-kind="correction" data-reference={pair.correction}
+      onClick={()=>source(pair.correction - 1)}>
+      <Icon name="chat" size={15}/>내 수정 요청
+    </button>
+  </div>;
 }
 
 const statusText: Record<string, string> = {
@@ -57,6 +81,8 @@ type Props = {
 
 type TranscriptProps = Pick<Props,"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
+  spotlight?: Turn;
+  gap?: React.ReactNode;
   label: string;
   documents?: ReturnType<typeof useDocumentActions>;
   copied: string | null;
@@ -77,7 +103,7 @@ export function Transcript(p: TranscriptProps) {
 }
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
-  return p.turns.map((t,index)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
+  const item=(t:Turn,index:number)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
@@ -85,7 +111,8 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
     download={p.download} source={i=>p.source(t,i)} showText={p.showText}
-    save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>);
+    save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>;
+  return <>{p.spotlight && item(p.spotlight,-1)}{p.gap}{p.turns.map(item)}</>;
 });
 
 function Message(p: Props) {
@@ -115,15 +142,16 @@ function Message(p: Props) {
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
-  const {answer, clean, preview, cited, broken} = useMemo(() => {
+  const {answer, clean, preview, display, cited, broken} = useMemo(() => {
     const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
     const clean=reportCopy(answer,t.refs.length);
     const report = t.receipts?.some(r => r.reportMethodSha256 ||
       (r.operation === "policy_format" && r.result === "completed"));
     const fenced = fencedMarkdown(answer);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
-    return {answer, clean, preview, broken, cited: citedNumbers(preview ?? answer, t.refs.length)};
-  }, [t.answer,t.refs.length,t.receipts]);
+    const display = displayCitations(preview ?? answer, t.refs);
+    return {answer, clean, preview, display, broken, cited: citedNumbers(display, t.refs.length)};
+  }, [t.answer,t.refs,t.receipts]);
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
@@ -135,7 +163,10 @@ function Message(p: Props) {
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
         {p.readOnly && <small>{p.index + 1}번째 질문</small>}
-        <Question text={t.question}/>
+        {t.receipts?.[0]?.retryOf ? <details className="retry-question">
+          <summary>{t.status==="completed"?"같은 질문으로 다시 받은 답변":"같은 질문으로 다시 요청"} · 질문 보기</summary>
+          <Question text={t.question}/>
+        </details> : <Question text={t.question}/>}
         {p.archiveFiles && t.archive_files?.map(file => (
           <div className="archive-attachment" key={file.id}>
             <a className="document" href={"/api/demo/archive/files/" + encodeURIComponent(file.id)}
@@ -160,10 +191,11 @@ function Message(p: Props) {
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
-      {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={preview ?? answer}/>}
+      {full ? <Body text={display} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={display}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">
+        {!p.readOnly && <SourceComparison turn={t} source={p.source}/>}
         {p.memories && t.status === "completed" && !!changes?.length &&
           <button className="ref" type="button" onClick={p.memories}>
             {changes.length === 1 && t.receipts?.some(r=>r.memoryReason==="repeated_preference")

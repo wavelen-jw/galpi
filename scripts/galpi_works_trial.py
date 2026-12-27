@@ -8,6 +8,7 @@ import argparse
 import base64
 from contextlib import contextmanager, nullcontext
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -30,7 +31,6 @@ from scripts import galpi_works_setup as setup
 
 HOST, EDITOR = setup.HOST, setup.EDITOR
 PORT = urlsplit(HOST).port
-ARCHIVE_HASH = "2efeadec73ab400e6e311413fc79bb5cb58afb411882f527edf3922ccf5a109c"
 
 
 def isolate():
@@ -55,7 +55,6 @@ def isolate():
         HF_HUB_OFFLINE="1",
         GALPI_ONEDIT_HOST_ORIGIN=HOST,
         GALPI_ONEDIT_EDITOR_ORIGIN=EDITOR,
-        GALPI_ONEDIT_DEV_KIT="2.0.32",
     )
 
 
@@ -94,13 +93,29 @@ def tls(tmp):
     return cert, key
 
 
+def verified_version(dist, payload):
+    """Check the built editor and the exact server bytes before extracting or running anything."""
+    from galpi.team_panel import KITS
+    from scripts.stage_onedit import DEV_LINKS
+
+    version = json.loads((dist / "onedit.json").read_bytes())["version"]
+    app = (dist / "onedit-live.app").read_text().strip()
+    manifest = (dist / "onedit-live.sha256").read_text().strip()
+    if not any(
+        (app, manifest, version) == (key[0], pin[0], pin[2]) for key, pin in KITS.items()
+    ) or hashlib.sha256(payload).hexdigest() != DEV_LINKS.get(version):
+        raise ValueError("Onedit build and server must use the same verified collaboration kit")
+    return version
+
+
 @contextmanager
 def onedit(tmp, archive):
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != ARCHIVE_HASH:
-        raise ValueError("Onedit 2.0.32 archive required")
+    payload = archive.read_bytes()
+    version = verified_version(tmp / "dist", payload)
     work = tmp / "onedit"
-    with tarfile.open(archive) as bundle:
+    with tarfile.open(fileobj=io.BytesIO(payload)) as bundle:
         bundle.extractall(work, filter="data")
+    del payload
     child = subprocess.Popen(
         ["node", "start-workspace.mjs", "--new"],
         cwd=work,
@@ -113,7 +128,7 @@ def onedit(tmp, archive):
             files = list(work.glob("local-runs/work-*/private.json"))
             if files:
                 os.environ.update(GALPI_LINK_PRIVATE=str(files[0]), GALPI_LINK_RUNTIME=str(work / "runtime"))
-                yield
+                yield version
                 return
             if child.poll() is not None:
                 break
@@ -188,7 +203,7 @@ def https(site, cert, key):
             thread.join(10)
 
 
-def smoke(lab, cert, invite):
+def smoke(lab, cert, invite, version):
     from playwright.sync_api import sync_playwright, expect
 
     pins = pin(cert) + "," + pin(Path(lab.ca))
@@ -286,7 +301,7 @@ def smoke(lab, cert, invite):
                         editor=EDITOR,
                         database="isolated PostgreSQL",
                         browser=browser.version,
-                        onedit="2.0.32",
+                        onedit=version,
                         provider="local HTTPS mock",
                         login="PASS",
                         coop_wait="PASS",
@@ -331,11 +346,11 @@ def launch(options):
         (tmp / "dist").symlink_to(dist)
         os.chdir(tmp)
         cert, key = tls(tmp)
-        with onedit(tmp, archive):
+        with onedit(tmp, archive) as version:
             site, invite = member_site(tmp)
             with https(site, cert, key) as running:
                 if lab is not None:
-                    smoke(lab, cert, invite)
+                    smoke(lab, cert, invite, version)
                 else:
                     with open("/dev/tty", "w", encoding="utf-8") as tty:
                         print(startup_message(pin(cert), invite), file=tty, flush=True)
@@ -349,7 +364,7 @@ def launch(options):
 def main():
     parser = argparse.ArgumentParser(description="네이버웍스 연동용 임시 회원 웹")
     parser.add_argument("action", choices=("smoke", "serve"))
-    parser.add_argument("--archive", type=Path, required=True, help="온편집 2.0.32 공동편집 서버 압축 파일")
+    parser.add_argument("--archive", type=Path, required=True, help="웹 빌드와 같은 키트의 온편집 공동편집 서버 압축 파일")
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--directory", type=Path, default=setup.directory())
     try:

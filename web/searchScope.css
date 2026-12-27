@@ -1,0 +1,13 @@
+.page-title .chat-membership {
+  flex:0 1 auto; max-width:48%; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:12px; font-weight:500; color:var(--sub);
+}
+.active-tools .search-range {
+  max-width:100%; min-width:0; font-size:12px;
+}
+.active-tools .search-range strong {
+  border-left:1px solid var(--line); padding:0 4px 0 8px;
+  white-space:nowrap; font-weight:600;
+}
+.active-tools > span.search-range { color:var(--sub); align-self:center; }

@@ -1,16 +1,20 @@
+import {editorFeatures,editorSandbox} from "./editorFrame";
 import {liveInAnotherTab} from "./liveTab";
+import {traceId} from "./operations";
 import {EditorHistory} from "./Versions";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
+import {restriction} from "./selectionStatus";
 import {flushSync} from "react-dom";
 import {GuestLink} from "./Coauthor";
 import {bindShare,type TeamLink as SharingTarget} from "./Teams";
 type ShareAction={share?:(link:SharingTarget)=>void};
 import {friendly} from "./editorErrors";
+import {quotedChange} from "./composeHints";
 import {workspaceTitle,WorkspaceOptions, type Space} from "./workspace";
 import {notifyLibraryChanged,useLibraryPages} from "./libraryPages";
-import {useHostSave} from "./useHostSave";
+import {useEditorFocus,useHostSave} from "./useHostSave";
 import { Review } from "./DocumentPanels";
 export { DocumentActions } from "./DocumentPanels";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -28,7 +32,7 @@ import type {PanelTarget,ReviewDrafts} from "./Teams";
 declare const __ONEDIT_REPORT__: boolean;
 
 type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice | null;
-type Send = { context?: ModelSelection; pin?: Pin; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
+type Send = { context?: ModelSelection; pin?: Pin; exactReplacement?:string; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
 type WarmEditor = {
   frame?:Editor;
   ready:Promise<Editor>;
@@ -38,12 +42,15 @@ type WarmEditor = {
 };
 type Options = {
   saveSpace:string;
+  restoreScope:(scope:string)=>void;
   importLocal:(file:File,space:string)=>Promise<string>;
   read:Parameters<typeof useLibraryPages>[0];
   remember:(files:Doc[])=>void;
   leftTeam:(target:import("./Teams").TeamLink)=>void;
   spaces?:Space[];
   enabled: boolean;
+  chatVisible: boolean;
+  signingOut: boolean;
   common?: boolean;
   chat: Chat | null;
   auth: HostAccess;
@@ -96,6 +103,7 @@ export function useDocuments(o: Options) {
   const requestedMode=useRef<Pin["mode"] | undefined>(undefined);
   const [composed, mark] = useState("");
   const waiting = useRef<Choice | "blank" | null>(null);
+  const [failedOpen,setFailedOpen]=useState<{editor:Editor;id:string;name:string}>();
   const [standby, setStandby] = useState<Editor|null>(null);
   const warm = useRef<WarmEditor|null>(null);
   const opening=useRef(false);
@@ -127,8 +135,9 @@ export function useDocuments(o: Options) {
   // Load the real frame only after the chat has painted. Keep it unbound until
   // the user opens it. No empty thread, file or draft is created at sign-in.
   useEffect(()=>{
-    if (!available || e || shared || opening.current) return;
+    if (!available || e || shared || opening.current || o.signingOut) return;
     let stopped=false,begun=false,connecting=false;
+    const startRequest=new AbortController();
     let resolveReady!:(frame:Editor)=>void, rejectReady!:(err:unknown)=>void;
     const ready=new Promise<Editor>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
     // Observe background failures even when the user never opens the editor.
@@ -144,7 +153,7 @@ export function useDocuments(o: Options) {
       begin:()=>{
         if(stopped||begun)return;
         begun=true;
-        void Editor.start(o.auth,"",redraw).then(frame=>{
+        void Editor.start(o.auth,"",redraw,startRequest.signal).then(frame=>{
           if(stopped)return frame.close();
           slot.frame=frame;
           setStandby(frame);
@@ -156,16 +165,40 @@ export function useDocuments(o: Options) {
         connecting=true;
         void frame.connect(element).then(()=>resolveReady(frame)).catch(fail);
       },
-      cancel:()=>fail(Error("편집 연결이 취소됐습니다.")),
+      cancel:()=>{
+        startRequest.abort();
+        fail(Error("편집 연결이 취소됐습니다."));
+      },
     };
     warm.current=slot;
-    const timer=window.setTimeout(slot.begin,350);
     return ()=>{
-      window.clearTimeout(timer);
       if(warm.current===slot)slot.cancel();
     };
-  },[available,e,shared,o.auth.apiRoot,owner]);
+  },[available,e,shared,o.auth.apiRoot,owner,o.signingOut]);
+  // A new tab used only for the library need not download an unused editor.
+  // Keep an existing warm frame, and let an explicit open bypass the timer.
+  useEffect(()=>{
+    const slot=warm.current;
+    if (!slot || !o.chatVisible || o.signingOut) return;
+    let timer:number|undefined;
+    const schedule=()=>{
+      window.clearTimeout(timer);
+      if (!document.hidden) timer=window.setTimeout(slot.begin,350);
+    };
+    schedule();
+    document.addEventListener("visibilitychange",schedule);
+    return ()=>{
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange",schedule);
+    };
+  },[available,e,shared,o.auth.apiRoot,owner,o.chatVisible,o.signingOut]);
   const scope=o.writingFiles.workspace;
+  // A scope change alone is not an HWPX edit. Never export or switch locations for it.
+  useEffect(()=>{
+    if (!e || e.closed || e.working || e.review || e.operation || e.chat!==o.chat?.id ||
+        o.chat.head || !e.draftLocation || scope===e.draftLocation.scope) return;
+    e.changeDraftScope(scope);
+  },[scope,e,e?.working,e?.review,e?.operation,o.chat?.id,o.chat?.head]);
   const [templates,listTemplates]=useState<TemplateFile[]>([]);
   const [layoutSource,rememberLayout]=useState<{turn:string;handle:string}>();
   const [templateError,templateIssue]=useState("");
@@ -263,13 +296,14 @@ export function useDocuments(o: Options) {
         return false;
     } else if (e?.unsaved) {
       if(e.canBackUp) {
-        if(!window.confirm("변경 내용을 계정 임시본으로 남기고 닫을까요? 정식 저장은 문서에서 저장을 눌러 주세요.")) return false;
+        if(!window.confirm(e.unchanged?"저장본과 내용이 같습니다. 문서를 닫을까요?":"변경 내용을 계정 임시본으로 남기고 닫을까요? 정식 저장은 문서에서 저장을 눌러 주세요.")) return false;
         try { await e.run(()=>e.flushDraft()); }
         catch (err) { o.issue(explain(err)); return false; }
       } else if (!window.confirm("마지막으로 보관한 이후의 변경 내용은 사라집니다. 별도 다운로드 없이 닫을까요?")) return false;
     }
     if (e) refreshDesk();
     e?.close();
+    setFailedOpen(undefined);
     requestedMode.current=undefined;
     setEditor(null);
     setSolo(false);
@@ -285,7 +319,9 @@ export function useDocuments(o: Options) {
       await e.run(action);
     } catch (err) {
       if (!e.connected) setIntent(null);
-      if (!visible || narrow()) o.issue(explain(err));
+      // The editor owns this error. In mobile view the chat can be hidden
+      // for the entire operation. Never copy it into a permanent chat alert.
+      if (!visible && !e.saveError) o.issue(explain(err));
     }
   }
   function reveal() {
@@ -407,14 +443,22 @@ export function useDocuments(o: Options) {
     if(o.common && !shared && choice!=="blank" && !("answer" in choice) && choice.openDirect &&
        !choice.resume && !choice.template && /\.hwpx$/i.test(choice.name)){
       opening.current=true;
+      const trace=traceId();
       try{
-        const [draft]=await hostApi<(DeskItem & {chat:string})[]>(o.auth,"workspace-drafts",{source:choice.id});
+        const access={...o.auth,headers:{...o.auth.headers,"X-Galpi-Trace":trace}};
+        const [draft]=await hostApi<(DeskItem & {chat:string;workspace?:string})[]>(access,"workspace-drafts",{source:choice.id});
         if(draft){
           choice={...choice,resume:draft};
           resumeChat=draft.chat;
+          space=undefined; // Applying the real search scope waits for explicit restore.
+        }else if(space===undefined){
+          const id=choice.id;
+          space=o.docs.find(f=>f.id===id)?.workspace??undefined;
         }
-      }catch{
-        o.issue("임시본을 확인하지 못했습니다. 문서를 다시 열어 주세요.");
+      }catch(error){
+        const reason=(error as Error).message==="login_required" ? friendly.login_required :
+          "임시본을 확인하지 못했습니다. 문서를 다시 열어 주세요.";
+        o.issue(reason+" 작업번호 "+trace);
         return;
       }finally{opening.current=false;}
     }
@@ -435,6 +479,11 @@ export function useDocuments(o: Options) {
   }
   async function open(choice: Choice | "blank") {
     if (starting || opening.current || e?.working) return;
+    if(o.common && !e && !shared && choice!=="blank" && !("answer" in choice) &&
+       choice.openDirect && !choice.change && !choice.template && !choice.resume && o.chat){
+      // A saved card must offer the same reviewed recovery as the workspace.
+      return openWorkspace(choice,o.chat.id);
+    }
     if (shared) {
       if(choice==="blank")return reveal();
       if(!await departure())return;
@@ -484,12 +533,14 @@ export function useDocuments(o: Options) {
   }
   const openingAt=useRef(0);
   async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string,space?:string) {
+    setFailedOpen(undefined);
     openingAt.current=performance.now();
     setSolo(false);
     opening.current=true;
     start(true);
     try {
       const id = standalone && o.common ? await o.ensureChat(true,resumeChat,space) : o.chat?.id || await o.ensureChat();
+      const location=standalone ? {place:space??"",scope:space??""} : {place:o.saveSpace,scope};
       const cached=warm.current;
       if (cached) {
         try {
@@ -499,6 +550,7 @@ export function useDocuments(o: Options) {
           const frame=await cached.ready;
           if (frame.connected && !frame.closed) {
             await frame.bindChat(id);
+            frame.draftLocation=location;
             warm.current=null;
             setEditor(frame);
             setStandby(null);
@@ -507,10 +559,15 @@ export function useDocuments(o: Options) {
             await initialize(frame,choice);
             return;
           }
-        } catch { /* Fall back to a fresh authenticated session. */ }
+        } catch (err) {
+          // Do not retry an admission denial or repeat the asset retry.
+          if(err instanceof Error && ["editor_admission_denied","editor_asset_unavailable"].includes(err.message))throw err;
+          // Otherwise fall back to a fresh authenticated session.
+        }
         cached.cancel();
       }
       const fresh = await Editor.start(o.auth, id, redraw);
+      fresh.draftLocation=location;
       waiting.current = choice;
       setIntent(null);
       reveal();
@@ -536,9 +593,28 @@ export function useDocuments(o: Options) {
         setEditor(null);
         show(false);
         o.issue(explain(err));
-      } else if (narrow()) o.issue(explain(err));
+      } else {
+        const code=(err as {code?:string})?.code || (err as Error).message;
+        if(!("answer" in choice) && choice.openDirect && !choice.change && !choice.resume &&
+           !choice.template && current.canRestartOpen &&
+           (err instanceof TypeError || ["PERMISSION_DENIED","TIMEOUT","editor_session"].includes(code))){
+          // A failed first open has no document to restore. Keep only the
+          // requested version, never an approval, grant or downloaded bytes.
+          current.invalid=err instanceof TypeError ? "문서 전송이 중단되어 열지 못했습니다." :
+            "문서를 열지 못했습니다. 다시 연결해 로그인과 문서 권한을 확인하세요.";
+          setFailedOpen({editor:current,id:choice.id,name:choice.name});
+        }else if(narrow())o.issue(explain(err));
+      }
     } finally { opening.current=false;start(false); }
   }
+  const retryOpen=failedOpen && e && e===failedOpen.editor && e.chat===o.chat?.id &&
+    e.canRestartOpen && !shared ? async()=>{
+      if(opening.current || starting || !e.canRestartOpen)return;
+      e.close();
+      setEditor(null);
+      o.issue("");
+      await startEditor({id:failedOpen.id,name:failedOpen.name,openDirect:true},false);
+    }:undefined;
   function attach(frame: HTMLIFrameElement, mounted:Editor) {
     if(returning.current?.editor===mounted)return returning.current.mount(frame);
     if (!e) {
@@ -560,12 +636,17 @@ export function useDocuments(o: Options) {
       }
     });
   }
-  async function approve() {
+  const restoreScope=useAction((current:Editor,scope:string)=>{
+    if(e===current && !e.closed && o.chat?.id===e.chat && !o.chat.head)o.restoreScope(scope);
+  });
+  async function approve(location?:import("./onedit").DraftLocation) {
     if (!e?.review) return;
     const keep = intent==="working" && e.review.kind==="edit";
     await work(async () => {
       const item=e.review;
-      await e.approve();
+      await e.approve(location);
+      if(item?.kind==="open" && item.plan.recovered && item.location && e.draftLocation===item.location)
+        restoreScope(e,item.location.scope);
       if(item?.kind==="edit"&&item.turn&&e.lastEdit?.turn===item.turn){
         const id=item.turn;
         markUnapplied(undefined);
@@ -600,9 +681,9 @@ export function useDocuments(o: Options) {
   function capture(ordinal?: number,memo?:MemoChoice) {
     if (!e) return;
     void work(async () => {
-      const selection=await (ordinal===undefined?e.capture(undefined,memo):e.captureEntry(ordinal));
+      const selection=await (ordinal===undefined?e.capture(undefined,memo,requestedMode.current):e.captureEntry(ordinal));
       if(memo)o.suggestMemo(!!memo.batch);
-      if(!memo&&requestedMode.current) selection.mode=requestedMode.current;
+      if(ordinal!==undefined&&requestedMode.current) selection.mode=requestedMode.current;
       requestedMode.current=undefined;
       detached.current=selection.snapshot.binding.documentInstanceId;
       useChat();
@@ -635,7 +716,15 @@ export function useDocuments(o: Options) {
     let saved=false;
     await work(async () => {
       try {
+        const original=e.state?.binding.documentInstanceId;
         const result=await e.save(fileName,keepHistory,place);
+        const reopened=e.state?.binding.documentInstanceId;
+        if(original && reopened && original!==reopened && e.source===result.hostVersion && !e.copyNeedsOpen){
+          // Re-evaluate the new file's permission. Never carry over the old
+          // instance, selected range or an explicit opt-out as an opt-in.
+          if(detached.current===original)detached.current=reopened;
+          if(intent==="working" || intent==="file" || intent==="form")setIntent(null);
+        }
         if(o.common && result) {
           void o.read("/account/library/lookup","POST",{ids:[result.hostVersion]})
             .then(rows=>o.remember(rows as Doc[])).catch(()=>{});
@@ -690,15 +779,17 @@ export function useDocuments(o: Options) {
   async function download() {
     if (!e) return;
     await work(async () => {
-      const x = await e.export();
+      const x = await e.export("download");
+      let delivered=false;
       try {
         const filename=e.source && e.unsaved ? e.name.replace(/(?:\.hwpx?)?$/i," (수정본).hwpx") : e.name;
         o.download(new Blob([x.bytes], { type: "application/hwp+zip" }), filename);
+        delivered=true;
         e.message = !e.unsaved && e.source && !e.state?.source?.conversionRequired
           ? "업무공간에 저장된 HWPX 다운로드를 시작했습니다."
           : "HWPX 다운로드를 시작했습니다. 업무공간에 저장하려면 저장을 누르세요.";
       } finally {
-        await e.releaseExport(x);
+        await e.releaseExport(x,delivered);
       }
     });
   }
@@ -747,7 +838,7 @@ export function useDocuments(o: Options) {
     setOff(false);
     if (writing) setIntent(null);
   }
-  async function beforeSend(id: string, retry?: Turn): Promise<Send> {
+  async function beforeSend(id: string, retry?: Turn, question=""): Promise<Send> {
     if (!available) return {};
     if (shared?.pin) {
       if(retry)throw Error("STALE_DOCUMENT");
@@ -780,7 +871,23 @@ export function useDocuments(o: Options) {
     if (intent === "compose") return { context: { mode: intent }, writingMode };
     if (!e || !e.connected || e.chat !== id || e.operation || needsGrant)
       throw Error(needsGrant ? "editor_file_permission" : "STALE_DOCUMENT");
+    const change = !pin && intent==="working" ? quotedChange(question) : undefined;
+    if (change) {
+      return e.run(async()=>{
+        if (e.copyNeedsOpen) throw Error("STALE_DOCUMENT");
+        const selected=await e.captureExact(normalizedRange,instance.current,change.before,change.kind);
+        try {
+          const context=await e.context(selected,true);
+          setIntent(null);
+          return {context,pin:selected,editor:e,exactReplacement:change.after};
+        } catch(err) {
+          if (e.pin===selected) await e.release();
+          throw err;
+        }
+      });
+    }
     const context = await e.run(async () => {
+      if (e.copyNeedsOpen) throw Error("사본의 연결을 확인하지 못했습니다. 변경 내용을 보관하고 업무공간에서 사본을 다시 열어 주세요.");
       if (pin) return e.context(pin);
       if (intent === "working") return e.workingContext(normalizedRange,instance.current);
       if (intent === "form") return e.formContext(parseScope(range),instance.current);
@@ -788,8 +895,8 @@ export function useDocuments(o: Options) {
     });
     return { context, pin, editor: e, writingMode:context.mode==="file" ? writingMode : undefined };
   }
-  async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit) {
-    if (s.context?.mode !== "working") setIntent(null);
+  async function afterSend(s: Send, turn?: Turn, proposal?: WorkingEdit, retry=false) {
+    if (!retry && s.context?.mode !== "working") setIntent(null);
     if (turn?.status !== "completed" || !s.context) return;
     if(s.pin?.memoBatch){
       const batch=new MemoBatch(turn.id,s.pin.snapshot.binding,s.pin.memoBatch,turn.answer);
@@ -833,6 +940,8 @@ export function useDocuments(o: Options) {
           return {ref:"F"+(++n),kind,ordinal,label};
         })).filter(p=>refs.has(p.ref));
         e.reference={turn:turn.id,binding:doc.binding,positions};
+        if (!proposal && [doc.body,doc.cell].some(lane=>lane.entries.some(row=>row.text===null)))
+          e.message="자동으로 읽을 수 없는 문단이 있습니다. 문서에 반영하려면 바꿀 부분만 선택하고 ‘선택한 글로 대화 → 수정’을 누르세요.";
         redraw();
       }
       if (proposal?.turn===turn.id && e && s.editor===e && !e.closed) {
@@ -855,6 +964,11 @@ export function useDocuments(o: Options) {
       await e.release();
       return;
     }
+    if(s.exactReplacement!==undefined && turn.answer!==s.exactReplacement) {
+      if(e.pin===s.pin)await e.release();
+      o.issue("답변과 요청한 변경 문구가 달라 문서를 변경하지 않았습니다. 원문과 수정안을 확인하세요.");
+      return;
+    }
     reveal();
     await work(() => e.propose(s.pin!, turn.answer,undefined,turn.id));
   }
@@ -866,7 +980,7 @@ export function useDocuments(o: Options) {
     },
     unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
-    editor: e, reopenSaved,
+    editor: e, topic:o.chat?.title, reopenSaved, retryOpen,
     otherTab:otherTab?.account===owner?otherTab:undefined,
     dismissOther:()=>setOtherTab(undefined),
     readOther:()=>{if(otherTab&&otherTab.account===owner)o.leftTeam(otherTab.doc);setOtherTab(undefined);},
@@ -932,21 +1046,27 @@ export function useDocuments(o: Options) {
     shorten:()=>{useChat();o.suggestShorter();},
     repeatMode:(mode:"ask"|"edit"|"working")=>{
       requestedMode.current=mode==="working" ? undefined : mode;
-      if(e?.pin && mode!=="working") e.pin={...e.pin,mode};
+      if(e?.pin && !e.pin.selection && mode!=="working") e.pin={...e.pin,mode};
     },
     unpin,
     intent,
     attached, stale, invalidRange,
     needsGrant,
-    current,saveSpace:o.saveSpace, destination:workspaceTitle(o.spaces,current?.workspace),
+    current,saveSpace:e?.draftLocation?.place??o.saveSpace, destination:workspaceTitle(o.spaces,current?.workspace),
     blocked: starting || !!shared?.checkingExit || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
     starting,
     changeMode: (mode: Pin["mode"]) => {
       if (shared?.pin && !shared.review && !shared.unknown && !shared.busy) {
-        shared.pin = {...shared.pin, mode};
-        shared.refresh();
-        o.focus();
+        void shared.changeMode(mode).then(o.focus);
       } else if (pin && e) {
+        const gate=e.selection;
+        if(gate&&pin.selection&&mode!==pin.mode){
+          void work(async()=>{
+            await gate.switchMode(pin,mode,120,()=>e.pin===pin&&e.connected&&!e.closed);
+            o.focus();
+          });
+          return;
+        }
         e.pin = { ...pin, mode };
         redraw();
         o.focus();
@@ -966,7 +1086,8 @@ export type Control = ReturnType<typeof useDocuments>;
 // The working copy can mutate without changing the Editor object's identity.
 export function useDocumentActions(d: Control) {
   const {auth, unapplied, dismissed, composed, links, desk, checking, show, saveMarkdown} = d;
-  const {source, sourceTurn} = d.editor?.connected ? d.editor : {};
+  const {source, sourceTurn, name:editorName} = d.editor?.connected ? d.editor : {};
+  const topic=d.topic;
   const {current, layoutSource} = d.shelf;
   const home = d.writingFiles.home;
   const open = useAction(d.open);
@@ -992,8 +1113,8 @@ export function useDocumentActions(d: Control) {
   });
   return useMemo(() => ({
     lastEdit, undoEdit, unapplied, retry, reviewing, reopen, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
-    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate,
-  }), [lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
+    current, layoutSource, home, open, resume, openTemplate, refreshFiles, reference, locate, topic, editorName,
+  }), [topic, editorName, lastEdit, undoEdit, unapplied, retry, reviewing, reopen, reference, locate, auth, dismissed, composed, links, desk, checking, show, saveMarkdown, source, sourceTurn,
        current, layoutSource, home, open, resume, openTemplate, refreshFiles]);
 }
 
@@ -1012,6 +1133,14 @@ export function SelectionCard({
       <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>현재 문서에 연결</button>
     </div></div> : null;
   const multiple=(d.shared?.pin??pin)?.memoBatch;
+  const attached=d.shared?.pin??pin;
+  const gate=(d.shared??d.editor)?.selection;
+  const checked=!!attached?.selection;
+  const matched=checked&&gate?.matches(attached!.snapshot);
+  const status=matched?gate?.status:undefined;
+  const noEdit=disabled||d.blocked||checked&&!status?.canEdit;
+  const noAsk=disabled||d.blocked||checked&&!status?.canAsk;
+  const limit=checked&&!matched?"선택을 바꾸려면 문서에서 글을 다시 선택하세요.":restriction(status);
   if(multiple)return <div className="doc-selection">
     <button disabled={disabled} onClick={d.unpin}>선택 해제</button>
     <details><summary>검토 메모 {multiple.length}개 · 반영 전 개별 확인</summary>
@@ -1019,12 +1148,14 @@ export function SelectionCard({
   </div>;
   if (d.shared?.pin)return <div className="doc-selection">
     <div><div className="selection-mode" role="group" aria-label="공동 문서 선택 영역">
-        <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="edit"} onClick={()=>d.changeMode("edit")}>
+        <button disabled={noEdit} aria-pressed={d.shared.pin.mode==="edit"} onClick={()=>d.changeMode("edit")}>
           <Icon name="pen" size={14}/>수정</button>
-        <button disabled={disabled||d.blocked} aria-pressed={d.shared.pin.mode==="ask"} onClick={()=>d.changeMode("ask")}>
+        <button disabled={noAsk} aria-pressed={d.shared.pin.mode==="ask"} onClick={()=>d.changeMode("ask")}>
           <Icon name="chat" size={14}/>질문</button>
       </div><small>공동 문서 · {d.shared.pin.mode==="ask"?"답변만 받기":"선택 수정"}</small>
       <button className="icon-btn" disabled={disabled} aria-label="선택 영역 해제" onClick={d.unpin}><Icon name="cross" size={16}/></button></div>
+    {!d.stale&&limit&&<small role="status">{limit}</small>}
+    {!checked&&!d.stale&&d.shared.pin.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
     {!d.stale&&d.shared.changedSinceSelection&&<small role="status">선택 이후 변경 있음 · 전송 전 선택 원문 재확인</small>}
     {d.shared.pin.memo&&<small>함께 전달할 메모 · {d.shared.pin.memo}</small>}
     <p>{d.stale?"선택이 만료되었거나 문서가 바뀌었습니다. 다시 선택하세요.":d.shared.pin.read.text}</p>
@@ -1038,10 +1169,10 @@ export function SelectionCard({
       <div>
         {pin ? <>
           <div className="selection-mode" role="group" aria-label="선택한 글 사용 방법">
-            <button disabled={disabled} aria-pressed={pin.mode==="edit"} onClick={() => d.changeMode("edit")}>
+            <button disabled={noEdit} aria-pressed={pin.mode==="edit"} onClick={() => d.changeMode("edit")}>
               <Icon name="pen" size={14}/>수정
             </button>
-            <button disabled={disabled} aria-pressed={pin.mode==="ask"} onClick={() => d.changeMode("ask")}>
+            <button disabled={noAsk} aria-pressed={pin.mode==="ask"} onClick={() => d.changeMode("ask")}>
               <Icon name="chat" size={14}/>질문
             </button>
           </div>
@@ -1057,6 +1188,8 @@ export function SelectionCard({
           <Icon name="cross" size={16} />
         </button>
       </div>
+      {limit&&<small role="status">{limit}</small>}
+      {!limit&&pin?.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
       {pin?.memo&&<small>함께 전달할 메모 · {pin.memo}</small>}
       {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
@@ -1345,13 +1478,56 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     if (frame.current) d.attach(frame.current,e);
   }, [e]);
   const active=d.visible&&!d.shared&&d.editor===e;
+  useEditorFocus(frame,e.session.editorOrigin,active&&e.connected&&!!e.name&&!d.starting&&!d.candidate&&!d.standby);
   const locked = d.blocked || busy || !e.connected || !e.name || e.recoveryRequired;
   const state = e.state;
   const selected = state?.hasSelection && !state.composition && !e.operation && !e.pendingSave &&
     (!e.pin || e.pin.snapshot.selectionRevision !== state.selectionRevision);
   const weekly = d.weeklyTurn;
-  const saveDisabled = locked || (!e.pendingSave && !e.unsaved && !!e.source && !state?.source?.conversionRequired);
+  const saveDisabled = locked || (!e.pendingSave && (e.unchanged ||
+    (!e.unsaved && !!e.source && !state?.source?.conversionRequired)));
   const [sharingAfterSave,setSharingAfterSave]=useState(false);
+  const [shareCheck,reviewShare]=useState<{binding:NonNullable<Editor["state"]>["binding"];save:boolean}>();
+  const proposing=useRef(false);
+  async function prepareShare(){
+    if(!share||locked||proposing.current||e.pendingSave)return;
+    proposing.current=true;
+    try{
+      await d.work(async()=>{
+        const before=await e.sync(), source=e.source;
+        if(before.composition)throw Error("COMPOSITION_IN_PROGRESS");
+        // Lookup is read-only. /bind would persist a team before consent.
+        if(source && e.versionBase){
+          const docs=await d.read("/account/library/lookup","POST",{ids:[source]}) as Doc[];
+          const doc=docs.find(x=>x.id===source);
+          if(!doc||doc.newest!==source)throw Error("editor_save_conflict");
+          if(e.closed||!same(before.binding,(await e.sync()).binding))throw Error("STALE_DOCUMENT");
+          if(doc.sharedTeam){
+            share({team:doc.sharedTeam,doc:"",source:""});
+            return;
+          }
+        }
+        reviewShare({binding:before.binding,save:!source||e.unsaved||!e.versionBase});
+      });
+    }finally{proposing.current=false;}
+  }
+  async function confirmShare(){
+    if(!shareCheck||locked||proposing.current)return;
+    proposing.current=true;
+    reviewShare(undefined);
+    try{
+      const current=await e.sync();
+      if(!active||e.closed||current.composition||e.pendingSave||!same(shareCheck.binding,current.binding))
+        throw Error("STALE_DOCUMENT");
+      if(!shareCheck.save){await inviteSaved();return;}
+      if(e.source&&e.versionBase){await saveCurrent(true);return;}
+      setSharingAfterSave(true);
+      setSaveMode("first");
+      pickPlace(d.current?.workspace??d.saveSpace);
+      setSaveName(e.name);
+    }catch(err){if(!e.closed)await d.work(async()=>{throw err;});}
+    finally{proposing.current=false;}
+  }
   async function inviteSaved(){
     const source=e.source;
     if(!share||!source||e.unsaved||e.pendingSave)return;
@@ -1381,15 +1557,27 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     if(e.pendingSave || (e.versionBase && e.source))void saveCurrent();
     else {pickPlace(d.current?.workspace??d.saveSpace);setSaveName(e.name);}
   }
+  function showNameDialog(mode:"copy"|"rename"|"first"){
+    setOptions(false);setOpenAfterCopy(false);setSharingAfterSave(false);
+    setSaveMode(mode);pickPlace(d.current?.workspace??d.saveSpace);
+    setSaveName(mode==="copy"?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
+  }
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
     active && !saveDisabled && saveName===undefined ? requestSave : undefined,
-    active&&e.caps?.notes.includes("host-open-request-v1")&&!locked&&!d.chooser&&saveName===undefined ? ()=>d.choose("open") : undefined);
+    active&&e.caps?.notes.includes("host-open-request-v1")&&!locked&&!d.chooser&&saveName===undefined ? ()=>d.choose("open") : undefined,
+    active&&!locked&&!d.chooser&&!e.pendingSave&&!state?.composition&&saveName===undefined
+      ? ()=>showNameDialog(e.versionBase&&e.source?"copy":"first") : undefined);
   const stored = d.current || d.links.find(l=>l.id===e.source);
+  useEffect(()=>{
+    if (e.unchanged && d.links.some(l=>l.id===e.source && l.latest && l.latest.id!==e.source))
+      e.clearSavedMatch();
+  },[e,e.unchanged,e.source,d.links]);
   const destination = d.current ? d.destination : "업무공간";
   const confirmed=d.current?.final ? d.current : d.docs.find(f=>f.id===d.current?.confirmed);
-  const versionLabel = !e.name ? "" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
+  const versionLabel = !e.name ? "" : e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
     : stored ? destination+" · v"+stored.version+" 저장됨"+(d.current?.final?" · 확정본":"") : "";
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
+  const warning=e.invalid||e.saveError;
   return (
     <>
       <aside
@@ -1399,7 +1587,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
         aria-hidden={!active}
         inert={!active||!!d.candidate||!!d.standby}
       >
-        {d.standby!==e&&<div className={"editor-status" + (e.invalid ? " warn" : "")}>
+        {d.standby!==e&&<div className={"editor-status" + (warning ? " warn" : "")}>
           <button className="mobile-back" aria-label="대화로 돌아가기" onClick={() => d.show(false)}>
             <Icon name="chat" size={16} />대화
           </button>
@@ -1416,21 +1604,24 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             (e.batch?<BatchDialog batch={e.batch} disabled={locked||!!e.operation||!!e.pendingSave} check={i=>void d.work(()=>e.reviewMemo(i))}
               finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
           {selected && (
-            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title="선택한 글로 대화" disabled={locked}
+            <button className="use-selection quote-selection" aria-label="선택한 글로 대화" title={e.selection?.hint||"수정하려면 한 문단이나 한 셀에서 서식이 같은 글을 선택하세요."} disabled={locked||e.selection?.disabled}
               onPointerDown={(ev) => ev.preventDefault()} onClick={() => d.capture()}>
               <Icon name="quote" size={15} />선택한 글로 대화
             </button>
           )}
           {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
-          <EditorStatus alert={!!(e.invalid||e.draftIssue)} urgent={!!(e.operation||e.pendingSave)}>
-            {e.invalid ? <>{e.invalid} {e.trace && <small>작업번호 {e.trace}</small>}</> : <>
-              {versionLabel && <span className="stored-version" data-short={e.unsaved?"미저장":"v"+stored?.version}>
+          <EditorStatus alert={!!(warning||e.draftIssue)} urgent={!!(e.operation||e.pendingSave)}>
+            {warning ? <>{warning} {e.invalid&&e.trace && <small>작업번호 {e.trace}</small>}</> : <>
+              {selected&&e.selection?.hint&&<small>{e.selection.hint} </small>}
+              {versionLabel && <span className="stored-version" data-short={e.unchanged?"변경 없음":e.unsaved?"미저장":"v"+stored?.version}>
                 {versionLabel}{(e.draftLabel||notice)?" · ":""}</span>}
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}
               {!e.draftIssue && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
           </EditorStatus>
+          {d.retryOpen && <button className="secondary" disabled={busy||d.blocked}
+            onClick={()=>void d.retryOpen?.()}>다시 연결</button>}
           {e.draftIssue&&e.source&&!e.invalid&&!e.working&&!e.pendingSave&&
             <button className="secondary" onClick={()=>d.setConflict(e.session.sessionId)}>변경 비교</button>}
           {e.operation && !e.working && (
@@ -1449,19 +1640,15 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <button className="icon-btn receive" aria-label="한글 파일 받기" title="한글 파일 받기" disabled={locked} onClick={()=>void d.download()}>
             <Icon name="download" size={16}/>
           </button>
-          {share&&<button className="icon-btn" aria-label="파일 공유" title="파일 공유" disabled={locked} onClick={()=>{
-            if(e.pendingSave){void d.save().then(ok=>{if(ok)void inviteSaved();});return;}
-            if(e.source&&e.versionBase&&e.unsaved){void saveCurrent(true);return;}
-            if(!e.source||e.unsaved){requestSave();setSharingAfterSave(true);return;}
-            void inviteSaved();
-          }}><Icon name="people" size={18}/></button>}
+          {share&&<button className="icon-btn" aria-label="파일 공유" title={e.pendingSave?"저장 결과를 먼저 확인하세요":"파일 공유"}
+            disabled={locked||!!e.pendingSave} onClick={()=>void prepareShare()}><Icon name="people" size={18}/></button>}
           <div className="doc-save-group">
           <button
             className="primary"
             disabled={saveDisabled}
             onClick={requestSave}
           >
-            {e.pendingSave && !e.working ? "저장 확인" : retrySave?"다시 저장":"저장"}
+            {e.pendingSave && !e.working ? "저장 확인" : retrySave&&e.saveError?"다시 저장":"저장"}
           </button>
           {e.versionBase && e.source && <div style={{position:"relative"}} onBlur={ev=>{
             if(!ev.currentTarget.contains(ev.relatedTarget))setOptions(false);
@@ -1470,10 +1657,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               aria-expanded={options} onClick={()=>setOptions(!options)}><Icon name="down" size={15}/></button>
             {options && <div className="doc-save-options">
               {d.importLocal&&<button onClick={()=>{setOptions(false);setHistory(e.source);}}>버전 기록</button>}
-              {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave} onClick={()=>{
-                setOptions(false);setOpenAfterCopy(false);setSharingAfterSave(false);setSaveMode(copy?"copy":"rename");pickPlace(d.current?.workspace??d.saveSpace);
-                setSaveName(copy?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
-              }}>{copy?"사본으로 저장":"이름 변경"}</button>)}
+              {[true,false].map(copy=><button key={String(copy)} disabled={locked||!!e.pendingSave}
+                onClick={()=>showNameDialog(copy?"copy":"rename")}>{copy?"사본으로 저장":"이름 변경"}</button>)}
             </div>}
           </div>}
           </div>
@@ -1504,8 +1689,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             loading="eager"
             ref={frame}
             referrerPolicy="no-referrer"
-            sandbox={"allow-scripts allow-same-origin"+(e.printAllowed?" allow-modals":"")}
-            allow="clipboard-read 'none'; clipboard-write 'none'"
+            sandbox={editorSandbox(e.printAllowed)}
+            allow={editorFeatures}
           />
           {(d.starting || !e.name) && (
             <div className="editor-placeholder">
@@ -1530,6 +1715,20 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
         selectLine(line);
         setOpenAfterCopy(openLatest);setSharingAfterSave(false);setSaveMode("copy");pickPlace("");setSaveName(e.name.replace(/\.hwpx?$/i," 사본.hwpx"));
       }}/>}
+      {active&&shareCheck&&<Modal title="파일 공유 시작" variant="member-invite" close={()=>reviewShare(undefined)}>
+        <div className="panel-body team-panel">
+          <div className="invite-scope">
+            <strong><Icon name="file" size={18}/>{e.name}</strong>
+            <p>이 파일과 이후 저장본만 공유합니다. 다른 파일과 개인 대화는 포함되지 않습니다.</p>
+          </div>
+          <p>{shareCheck.save?"문서를 저장하고 ":""}공유 문서로 등록합니다. 회원 초대나 링크 발급은 다음 화면에서 선택하세요.</p>
+          <small>기존 파일의 AI 설정은 유지됩니다. 새 공동 저장본은 AI 검색·첨부가 기본 제한되며, 공유 관리에서 저장본별로 모델 사용을 허용할 수 있습니다.</small>
+          <div className="organize-actions">
+            <button className="secondary" data-initial-focus onClick={()=>reviewShare(undefined)}>취소</button>
+            <button className="primary" disabled={locked} onClick={()=>void confirmShare()}>{shareCheck.save?"저장하고 공유 시작":"공유 시작"}</button>
+          </div>
+        </div>
+      </Modal>}
       {history&&history===e.source&&<Modal title="버전 기록" variant="doc-library" close={()=>setHistory(undefined)}>
         <EditorHistory source={history} read={d.read} locked={!!(locked||e.unsaved||e.pendingSave)} changed={(rows,restored)=>{
           if(restored)setHistory(undefined);
@@ -1571,7 +1770,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           </div>
         </form>
       </Modal>}
-      {e.review && !(e.working && e.openingDirect) && <Review d={d} e={e} />}
+      {e.review && !(e.working && e.openingDirect) && <Review key={e.review.grant?.reviewId} d={d} e={e} />}
       {e.candidates && !e.review && <Modal title="바꿀 위치 선택" close={()=>{e.clearSelection();}}>
         <div className="panel-body">
           <p>{e.candidates.change.before} → {e.candidates.change.after} · 선택한 한 곳만 수정합니다.</p>

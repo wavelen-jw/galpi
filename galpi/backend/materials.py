@@ -244,6 +244,19 @@ def next_file_version(db,owner,name):
     return max(active,int(removed[0]) if removed else 0)+1
 
 
+def insert_blocks(db, rows):
+    """Keep the single-row and scoped-view paths unchanged."""
+    if len(rows) >= 32:
+        from .postgres import Session
+        if isinstance(db, Session) and not db.scoped:
+            db.copy_blocks(rows)
+            return
+    db.executemany(
+        "INSERT INTO blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) VALUES(?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+
+
 def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
            upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False,
            allow_empty_hwpx=False, reuse_workspace=None, reuse_lookup=None):
@@ -318,10 +331,7 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
         )
         if index_file := getattr(store, "index_file", None):
             index_file(db, sid, name)
-        db.executemany(
-            "insert into blocks(source,n,loc,body,structure,vec,vec_contract,vec_digest,vec_plain) values(?,?,?,?,?,?,?,?,?)",
-            prepared,
-        )
+        insert_blocks(db, prepared)
         if scans and (scans.pending or scans.failed):
             from .scan_jobs import save
             save(db, sid, scans.pending, scans.failed)

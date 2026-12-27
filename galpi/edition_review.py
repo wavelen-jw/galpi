@@ -1,5 +1,6 @@
 """Filename index and user-requested, local comparisons of parsed originals."""
 from difflib import SequenceMatcher
+from itertools import batched
 from pathlib import Path
 import re
 import unicodedata
@@ -8,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from .backend.store import dump
-from .editions import Member, checked, family, stamp
+from .editions import Member, checked, families, stamp
 
 
 class Compare(BaseModel):
@@ -89,6 +90,36 @@ def backfill(db):
                 index_file(db,sid,name)
 
 
+def _candidates(db, owner, recent):
+    # Bound each read even for a long upload list. Resolve overlapping revision
+    # histories together, scoped to the caller and this read transaction.
+    for batch in batched(recent, 10):
+        options = {}
+        anchors = set()
+        for key in batch:
+            sid = key["source"]
+            choices = [r[0] for r in db.execute("""SELECT source FROM galpi_file_keys
+                WHERE owner=? AND space=? AND title=? AND source<>?
+                ORDER BY created DESC,seq DESC LIMIT 8""",(owner,key["space"],key["title"],sid))]
+            if choices:
+                options[sid] = choices
+                anchors.add(sid)
+                anchors.update(choices)
+        if not anchors:
+            continue
+        groups = {row["id"]: group for group in families(db, owner, anchors=list(anchors))
+                  for row in group if row["id"] in anchors}
+        for key in batch:
+            if key["source"] in options:
+                yield key, options[key["source"]], groups
+
+
+def _required(groups, sid):
+    if sid not in groups:
+        raise HTTPException(404, "file_unavailable")
+    return groups[sid]
+
+
 def suggestions(db, owner, ids):
     """Look up a few exact title keys. Never read blocks or score document pairs."""
     if not isinstance(owner,Member):
@@ -98,24 +129,20 @@ def suggestions(db, owner, ids):
         ORDER BY k.created DESC,k.seq DESC""",(dump(list(dict.fromkeys(ids))),owner))
     found = []
     used = set()
-    for key in recent:
+    for key, options, groups in _candidates(db, owner, recent):
         sid = key["source"]
         if sid in used:
             continue
-        options = db.execute("""SELECT source FROM galpi_file_keys
-            WHERE owner=? AND space=? AND title=? AND source<>?
-            ORDER BY created DESC,seq DESC LIMIT 8""",(owner,key["space"],key["title"],sid)).fetchall()
-        if not options:
-            continue
-        group = family(db,owner,sid)
-        own = {r["id"] for r in group}
+        group = _required(groups, sid)
         a = group[0]
         if a["id"]!=sid or a["workspace"]!=key["space"]:
             continue
-        for (candidate,) in options:
-            if candidate in used or candidate in own:
+        for candidate in options:
+            if candidate in used:
                 continue
-            others = family(db,owner,candidate)
+            others = _required(groups, candidate)
+            if others is group:
+                continue
             b = others[0]
             if (b["id"]!=candidate or a["workspace"]!=b["workspace"] or
                     unicodedata.normalize("NFC",a["name"])==unicodedata.normalize("NFC",b["name"])):

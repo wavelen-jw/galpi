@@ -45,11 +45,15 @@ def test_greeting_keeps_profile_and_current_context_but_no_archive_scan(browsers
     assert row["vectorMs"] is None and row["searchMs"] is None
     assert row["profileMs"] is not None and row["memoryReadMs"] is not None
     assert all(x not in str(row) for x in ("a42", "p63", "b78", "별숲", "안녕", "example.org"))
-    # Do not mistake a short work name or a mixed request for a greeting.
+    # A short work name or mixed greeting can match a saved fact. Since
+    # scoped recall, a new chat needs a source cue to search the library.
     doc = upload(client, SOLAR, "별숲교육관은 서관 2층", "destination.txt")
     for question in ("안녕하세요, 별숲교육관 예산과 위치는?", "별숲교육관", "별숲"):
         say(client, _thread(client, SOLAR), "solar", question)
         assert "55만원" in str(solar.inputs[-1])
+        assert "서관 2층" not in str(solar.inputs[-1])
+        assert samples(capsys)[0]["historyMs"] is None
+        say(client, _thread(client, SOLAR), "solar", "업무공간에서 찾아줘. " + question)
         if question != "별숲":
             assert "서관 2층" in str(solar.inputs[-1])
         assert samples(capsys)[0]["historyMs"] is not None

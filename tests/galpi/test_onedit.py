@@ -253,6 +253,78 @@ def test_save_requires_verified_bytes_and_one_receipt(api):
     assert not gate("getState",binding=dict(live,hostVersion=r["hostVersion"]))
 
 
+@pytest.mark.parametrize("answer,topic,presented,expected",[
+    ("| 구분 | 일정 |\n|---|---|\n| 제출 | 금요일 |","문서 검토",None,"문서 검토"),
+    ("- 청소\n- 정비","청사 점검",None,"청사 점검"),
+    ("확인했습니다.","010-1111-2222",None,"새 문서"),
+    ("# 자료 검토\n\n내용","청사 점검",None,"자료 검토"),
+    ("안내","안전관리","자료: 안내/검토?","자료 안내 검토"),
+    ("안내","안전관리","홍길동 user@example.org","안전관리"),
+    ("안내","안전관리","LPT1","안전관리"),
+    ("안내","안전관리","가"*80,"가"*55),
+])
+def test_new_document_filename_is_separate_from_original_response(api,answer,topic,presented,expected):
+    api.model.replies=[answer]
+    turn=send(api,api.chat,topic)
+    sid,_=start(api)
+    data=dict(kind="create",binding=LOCAL,sessionId=sid,turn=turn,hash=digest(answer.encode()))
+    if presented:
+        data["presentation"]=dict(style="document-v1",title=presented)
+    result=post(api,"plan",**data).json()
+    assert result["name"]==expected+".hwpx"
+    assert api.get(api.chat).json()["turns"][0]["answer"]==answer and len(api.model.inputs)==1
+
+
+def test_named_create_preview_binds_suggested_file_name(api):
+    sid,gate=start(api)
+    plan=post(api,"plan",kind="create",blank=True,binding=LOCAL,sessionId=sid).json()
+    assert gate("prepareDocument",binding=LOCAL)
+    preview=dict(bytesHash=digest(b"test"),candidateId="prepared1",expiresAt=ms()+55000,
+                 replaceDirty=False,destination=plan["destination"],layout={"pageCount":1},
+                 warnings=[],fileName=plan["name"])
+    parts=["prepared1",LOCAL,preview["bytesHash"],plan["destination"],False,preview["expiresAt"]]
+    req=dict(kind="create",binding=LOCAL,sessionId=sid,operationId=plan["operationId"])
+    def submit(name):
+        signed=fingerprint(parts+[dict(fileName=name),preview["layout"],[]])
+        return post(api,"review",**req,preview=dict(preview,previewDigest=signed,fileName=name))
+    assert submit("다른 문서.hwpx").status_code==409
+    assert submit(plan["name"]).is_success
+
+
+def test_named_receipt_cannot_be_replayed_with_a_different_name(api):
+    sid,gate,b=create(api)
+    data,_,save=fake_export(api,sid,b)
+    assert gate("exportDocument",binding=b)
+    first=save(fileName="가상 점검결과 최종",namedReceipt=True).json()
+    ref={k:data[k] for k in ('sessionId','binding','exportId','sha256')}
+    restored=post(api,"save-state",**ref).json()
+    assert restored["name"]==first["name"]=="가상 점검결과 최종.hwpx"
+    receipt=dict(exportId=data['exportId'],binding=b,sha256=data['sha256'],
+                 newVersion=first['hostVersion'],proof=restored['proof'])
+    assert not gate("acknowledgeSaved",binding=b,receipt=receipt)
+    assert not gate("acknowledgeSaved",binding=b,receipt=dict(receipt,fileName="다른 문서.hwpx"))
+    assert gate("acknowledgeSaved",binding=b,receipt=dict(receipt,fileName=first["name"]))
+
+
+def test_newer_edit_preserves_the_saved_revision_without_replaying_its_title(api):
+    sid,gate,b=create(api)
+    data,_,save=fake_export(api,sid,b)
+    assert gate("exportDocument",binding=b)
+    saved=save(fileName="원래 이름",namedReceipt=True).json()
+    ref={k:data[k] for k in ('sessionId','binding','exportId','sha256')}
+    assert post(api,"save-state",**ref,advanced=True).status_code==409
+    moved=dict(b,mutationRevision=b['mutationRevision']+1)
+    assert gate("getState",binding=moved)
+    receipt=dict(exportId=data['exportId'],binding=b,sha256=data['sha256'],
+                 newVersion=saved['hostVersion'],proof=saved['proof'])
+    assert not gate("acknowledgeSaved",binding=moved,receipt=dict(receipt,fileName=saved["name"]))
+    verified=post(api,"save-state",**ref,advanced=True).json()
+    assert verified['proof']!=saved['proof']
+    assert verified['hostVersion']==saved['hostVersion']
+    assert not gate("acknowledgeSaved",binding=moved,receipt=receipt)
+    assert gate("acknowledgeSaved",binding=moved,receipt=dict(receipt,proof=verified["proof"]))
+
+
 def test_named_save_preserves_existing_versions_and_rejects_collisions(api):
     c=api
     sid,gate,b=create(c)

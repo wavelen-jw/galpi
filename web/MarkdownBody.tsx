@@ -44,6 +44,12 @@ export default function MarkdownBody({ text,source:open,count=0 }: {text:string;
       },
       img: ({ alt }) => <span>{alt}</span>,
       a: ({href,children}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+      td: ({node, ...props}) => {
+        // Let the browser size the whole column from its longest cells.
+        const start=node?.position?.start.offset, end=node?.position?.end.offset;
+        const length=start!==undefined && end!==undefined ? end-start : 0;
+        return <td {...props} className={length>=36?"long-cell":length>=20?"medium-cell":undefined}/>;
+      },
       table: ({node: _node, ...props}) => <div className="table-view" tabIndex={0} role="region" aria-label="표"><table {...props}/></div>,
     }}>{source}</Markdown>
   </div>;

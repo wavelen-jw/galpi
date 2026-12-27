@@ -1,6 +1,6 @@
 # 자료 취합 · 공동작성, 메일 회신, 한 쪽 보고서와 전체취합본
 
-온편집 2.0.32 공동편집을 사용하는 갈피 회원 웹에서 **자료 취합**을 엽니다. 모델 호출이나 외부 메일 연결 없이 진행할 수 있습니다.
+온편집 공동편집을 사용하는 갈피 회원 웹에서 **자료 취합**을 엽니다. 모델 호출이나 외부 메일 연결 없이 진행할 수 있습니다.
 
 ## 시연하기
 
@@ -68,7 +68,7 @@
 
 ### 서버의 조판 환경
 
-온편집 2.0.32의 검증된 SDK와 같은 버전의 웹 빌드, `requirements.lock`의 Playwright, 한국어 글꼴과 Chrome 또는 Chromium이 필요합니다. 서버 계정에서 브라우저 격리 기능이 동작해야 합니다. 실행 파일이 기본 경로에 없으면 `CHROME_BIN`으로 지정할 수 있습니다. 컨테이너는 일치하는 키트를 준비한 뒤 `--build-arg ONEDIT_VERSION=2.0.32`로 빌드하고 실행 환경에서도 격리 기능을 확인합니다. 조판용 브라우저는 외부 통신과 회원 쿠키 없이 실행합니다. 조판을 사용할 수 없어도 기존 제출과 전체취합본은 독립적으로 처리합니다.
+[검증된 온편집 공동편집 키트](../galpi/SHARING.md#공동편집-키트-준비)와 같은 버전으로 만든 웹 빌드, `requirements.lock`의 Playwright, 한국어 글꼴과 Chrome 또는 Chromium이 필요합니다. 서버 계정에서 브라우저 격리 기능이 동작해야 합니다. 실행 파일이 기본 경로에 없으면 `CHROME_BIN`으로 지정할 수 있습니다. 컨테이너 빌드 시 `--build-arg ONEDIT_VERSION`에 `dist/onedit.json`의 `version` 값을 지정합니다. 컨테이너 안에서도 브라우저 격리 기능을 확인합니다. 조판용 브라우저는 외부 통신과 회원 쿠키 없이 실행합니다. 조판을 사용할 수 없어도 기존 제출과 전체취합본은 독립적으로 처리합니다.
 
 ## 메일로 받은 HWPX 함께 취합하기
 
@@ -169,7 +169,7 @@ export GALPI_LINK_FIXTURE=/path/to/fixtures/team-v1.hwpx
 export GALPI_QA_OUT="$BUILD"
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -q \
   tests/galpi/test_collection*.py tests/galpi/test_sharing.py tests/galpi/test_teams.py \
-  tests/galpi/test_onedit.py tests/galpi/test_weekly_compilation.py
+  tests/galpi/test_onedit.py tests/galpi/test_weekly_compilation.py tests/galpi/test_draft_places_upgrade.py
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
   scripts/galpi_teams_browser.py "$KIT" --open --collection
 ```
@@ -241,7 +241,7 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 
 ### 전체 원고 실모델 검증
 
-격리된 시험 환경에 온편집 2.0.32 빌드와 승인된 갈피 OpenAI 인증 경로를 준비한 뒤 실행합니다. 실제 모델 호출 비용이 발생합니다. 전용 시험 스크립트에서 생성한 합성 사례만 전송합니다. 운영 자료, 실제 메일함과 추가 도구는 사용하지 않습니다.
+격리된 시험 환경에 [공동편집 키트로 만든 웹 빌드](../galpi/SHARING.md#공동편집-키트-준비)와 승인된 갈피 OpenAI 인증 경로를 준비한 뒤 실행합니다. 실제 모델 호출 비용이 발생합니다. 전용 시험 스크립트에서 생성한 합성 사례만 전송합니다. 운영 자료, 실제 메일함과 추가 도구는 사용하지 않습니다.
 
 ```bash
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m scripts.galpi_collection_report_live \

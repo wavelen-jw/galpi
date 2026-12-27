@@ -1,4 +1,4 @@
-"""Isolated 2.0.32 checks. Do not log URLs, proof values or request bodies."""
+"""Isolated 2.1.0 checks. Do not log URLs, proof values or request bodies."""
 
 import json
 

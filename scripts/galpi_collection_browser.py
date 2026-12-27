@@ -1,4 +1,4 @@
-"""Isolated --collection acceptance check for galpi_teams_browser.py with Onedit 2.0.32."""
+"""Isolated --collection acceptance check for galpi_teams_browser.py with the pinned Onedit kit."""
 
 import hashlib
 import json

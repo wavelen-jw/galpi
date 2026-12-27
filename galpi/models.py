@@ -90,11 +90,13 @@ class Destinations:
         if not specs:
             raise ValueError("empty_work_destinations")
         self.profiles = tuple(specs.values())
+        self.account_schema = False
         self._specs = specs
         self.allowed = MappingProxyType(providers)
         self._keys = {name: provider.key for name, provider in providers.items()}
 
     def bind(self, store):
+        self.account_schema = False
         disabled = set()
         # New ids have their own empty library. Never reassign a retired
         # id's data to another endpoint on a later restart. No schema change.
@@ -133,14 +135,17 @@ class Destinations:
                 if m.accounts is None or email in m.accounts}
 
     def for_workspace(self, db, uid):
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_accounts'").fetchone():
+        if not self.account_schema and not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='galpi_accounts'"
+        ).fetchone():
             return self.available()
-        row = db.execute("SELECT email FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL",
-                         (uid,)).fetchone()
-        if row:
-            override=db.execute("SELECT value FROM settings WHERE name=?",("work.models."+uid,)).fetchone()
-            if override:
-                return {k:v for k,v in self.allowed.items() if k in override[0].split(",")}
+        row = db.execute("""SELECT email, s.value FROM galpi_accounts
+                            LEFT JOIN settings s ON s.name=?
+                            WHERE workspace=? AND first_login IS NOT NULL""",
+                         ("work.models."+uid, uid)).fetchone()
+        if row and row[1] is not None:
+            ids = row[1].split(",")
+            return {k:v for k,v in self.allowed.items() if k in ids}
         return self.available(row[0] if row else None)
 
     def get(self, owner):

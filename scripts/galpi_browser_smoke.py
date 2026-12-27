@@ -35,6 +35,112 @@ def btn(p, name):
     return p.get_by_role("button", name=name, exact=True)
 
 
+def check_editor_clipboard(p):
+    from scripts.galpi_file_menu_check import check_frame_policy
+
+    frame = p.frame_locator("iframe")
+    check_frame_policy(frame)
+    # Exercise Chrome's real clipboard across tabs. A failed copy can otherwise
+    # look successful when paste reuses the previous clipboard contents.
+    pad = p.context.new_page()
+    try:
+        pad.set_content("<textarea>한글</textarea>")
+        field = pad.locator("textarea")
+        field.press("Control+a")
+        field.press("Control+c")
+        p.bring_to_front()
+        frame.locator("#pages .page").first.click(position={"x": 120, "y": 121})
+        p.keyboard.press("Control+v")
+        expect(frame.locator("#pages svg text").filter(has_text="글").first).to_be_visible()
+        p.keyboard.type("123")
+        p.keyboard.press("Shift+Home")
+        p.keyboard.press("Control+c")
+        pad.bring_to_front()
+        field.fill("")
+        field.press("Control+v")
+        expect(field).to_have_value("한글123")
+    finally:
+        pad.close()
+        p.bring_to_front()
+    print("PASS personal editor cross-tab paste and copy", flush=True)
+
+
+def check_editor_http(context):
+    # Fail the module itself, before Onedit can announce startup success or
+    # failure. Only the empty editor GET may be repeated, never the ticket.
+    for codes in ([502], [502, 504], [403]):
+        p = context.new_page()
+        paths, failed = [], []
+
+        def fault(route):
+            req = route.request
+            path = urlsplit(req.url).path
+            paths.append((req.method, path))
+            if (path.startswith("/ai/editor/assets/") and "workspace-startup-" in path
+                    and len(failed) < len(codes)):
+                failed.append(codes[len(failed)])
+                return route.fulfill(status=failed[-1], body="")
+            route.fallback()
+
+        p.route("**/*", fault)
+        if codes == [502]:
+            p.goto(SITE)
+            expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready", "true")
+            btn(p,"온편집 열기").click()
+            expect(p.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
+            check_editor_clipboard(p)
+        else:
+            with p.expect_request(lambda req: req.url.endswith("/onedit/close")):
+                p.goto(SITE)
+            expect(p.locator("iframe")).to_have_count(0)
+        assert failed == codes
+        assert paths.count(("GET", "/ai/editor/")) == (1 if codes == [403] else 2)
+        assert paths.count(("POST", "/galpi-connect")) == 1
+        assert sum(path.endswith("/onedit/session") for _, path in paths) == 1
+        p.close()
+    print("PASS editor startup 502 recovers once, repeated failure stops, 403 never retries", flush=True)
+
+    # A fresh tab for the library does not need an editor. Hold the startup
+    # script on return to chat and check the frame is gone *before* DELETE.
+    p = context.new_page()
+    held, leaving, errors, frames = [], [], [], []
+    def leave(route):
+        req = route.request
+        path = urlsplit(req.url).path
+        if "workspace-startup-" in path:
+            frames.append(req.frame)
+            if not held:
+                held.append(route)
+                return
+        if path == "/work/session" and req.method == "DELETE":
+            leaving.append(frames[-1].is_detached())
+            if len(leaving) == 1:
+                return route.fulfill(status=503, body="{}")
+        route.fallback()
+
+    p.route("**/*", leave)
+    p.on("response", lambda r: errors.append(r.status) if r.status in (401,403) else None)
+    p.goto(SITE)
+    btn(p,"업무공간").click()
+    expect(p.locator("#library")).to_be_visible()
+    p.wait_for_timeout(500)
+    assert not held and not p.locator("iframe").count()
+    with p.expect_request(lambda req:"workspace-startup-" in req.url):
+        p.keyboard.press("Escape")
+    for attempt in range(2):
+        p.locator("#chat-sidebar .identity").click()
+        with p.expect_response(lambda r:r.request.method=="DELETE" and urlsplit(r.url).path=="/work/session"):
+            btn(p,"로그아웃").click()
+        if attempt == 0:
+            assert leaving == [True]
+            held[0].abort()
+            expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready","true")
+    expect(p.get_by_role("link",name="로그인",exact=True)).to_be_visible()
+    assert leaving == [True, True] and not errors, (leaving, errors)
+    p.close()
+    print("PASS library defers preload, logout cancels startup before DELETE and failed logout restores preload", flush=True)
+
+
 def save_doc(page, name=None):
     if btn(page,"저장 옵션").count():
         if not name:
@@ -441,6 +547,7 @@ def run(root, browser):
     faults = set()
     held_sidebar = []
     held_preload = []
+    held_download = []
     sends = []
     increments = []
     visits = []
@@ -488,6 +595,16 @@ def run(root, browser):
             if "set-cookie" in response:
                 response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
             body = res.content
+            if u.path == "/api/onedit-ai/authorize" and req.method == "POST":
+                method = req.post_data_json.get("method")
+                if "watch_export" in faults and method == "exportDocument":
+                    faults.remove("watch_export")
+                    faults.add("delay_export_cleanup")
+                elif "delay_export_cleanup" in faults and method == "getState":
+                    # Hold the real decision after the server saw the old revision.
+                    faults.remove("delay_export_cleanup")
+                    held_download.append(lambda: route.fulfill(status=res.status_code, headers=response, body=body))
+                    return
             if "/chats/" in u.path and u.query.startswith("after="):
                 increments.append(res.json())
             if u.path.endswith("/send"):
@@ -584,7 +701,7 @@ def run(root, browser):
         expect(greeting).to_have_text(current_greeting)
         p.get_by_label("메시지", exact=True).fill("")
         btn(p,"업무공간").click()
-        expect(p.locator(".files-empty")).to_be_visible()
+        expect(p.locator("#library .hub-empty")).to_be_visible()
         expect(p.locator(".workspace-field")).to_be_hidden()
         p.keyboard.press("Escape")
         expect(p.frame_locator("iframe").locator("#pages")).to_be_attached(timeout=60000)
@@ -648,6 +765,30 @@ def run(root, browser):
         expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
         assert "Galpi" in "".join(blank.locator("text").all_text_contents())
         expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+        faults.add("watch_export")
+        with p.expect_download() as earlier:
+            btn(p,"한글 파일 받기").click()
+        for _ in range(100):
+            if held_download:
+                break
+            p.wait_for_timeout(20)
+        assert held_download
+        blank.click(position={"x":140,"y":130},force=True)
+        p.keyboard.press("Home")
+        p.keyboard.type("RaceMarker ")
+        held_download.pop()()
+        expect(btn(p,"한글 파일 받기")).to_be_enabled()
+        expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+        expect(p.locator(".editor-status")).not_to_contain_text("권한")
+        with p.expect_download() as later:
+            btn(p,"한글 파일 받기").click()
+        for download, changed in ((earlier, False), (later, True)):
+            with ZipFile(download.value.path()) as z:
+                assert z.testzip() is None
+                section = z.read("Contents/section0.xml")
+                assert b"Galpi" in section and (b"RaceMarker" in section) == changed
+        expect(btn(p,"한글 파일 받기")).to_be_enabled()
+        print("PASS typing during download cleanup preserves both snapshots and draft saving",flush=True)
         combo = p.get_by_role("combobox", name="대화 모델")
         combo.select_option("luna")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
@@ -687,6 +828,7 @@ def run(root, browser):
         btn(dialog,"사본으로 저장").click()
         expect(dialog).to_have_count(0)
         expect(p.locator(".editor-status")).to_contain_text("독립 사본.hwpx")
+        expect(p.frame_locator("iframe").locator("body")).to_contain_text("독립 사본.hwpx")
         btn(p,"문서 닫기").click()
         expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready","true",timeout=60000)
         print("PASS private preload, no idle chat, reuse, blank editor and persistent sidebar",flush=True)
@@ -866,7 +1008,9 @@ def run(root, browser):
         expect(btn(p,"아래로 이동")).to_have_count(0)
         btn(p,"업무공간으로 이동").click()
         p.locator("dialog .move-to").filter(has_text="독서회").click()
-        expect(p.locator(".section-threads .chat-row")).to_contain_text("독서 모임")
+        # Saved documents and their copies also appear under the workspace.
+        moved_chat = p.locator(".section-threads .thread-item[data-anchor] .chat-row")
+        expect(moved_chat).to_contain_text("독서 모임")
         faults.add("hold_sidebar")
         btn(p,"독서회 접기").click()
         expect(p.get_by_role("navigation",name="대화 목록")).to_have_attribute("aria-busy","true")
@@ -875,7 +1019,7 @@ def run(root, browser):
         dispatch(held_sidebar.pop())
         expect(p.locator(".section-threads")).to_have_count(0)
         btn(p,"독서회 펼치기").click()
-        expect(p.locator(".section-threads .chat-row")).to_be_visible()
+        expect(moved_chat).to_be_visible()
         print("PASS library reuse, pin, section move and fold without disabling composer; disabled future actions",flush=True)
         faults.add("drop")
         before = len(sends)
@@ -1080,8 +1224,14 @@ def run(root, browser):
         print("PASS disconnected mobile working copy recovered from verified checkpoint and saved",flush=True)
         assert not issues, issues
         print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
-        expect(combo.locator('option[value="inkling"]')).to_contain_text("복잡한 작업")
-        expect(combo.locator('option[value="solar"]')).to_contain_text("간결한 답변")
+        expect(combo.locator('option[value="inkling"]')).to_contain_text("문서 비교·검토")
+        expect(combo.locator('option[value="solar"]')).to_contain_text("자료 요약·초안 작성")
+        expect(combo.locator('option[value="luna"]')).to_contain_text("자료 분석·보고서 작성")
+        combo.focus()
+        p.keyboard.press("Tab")
+        assessment=p.get_by_role("link",name="모델 종합평가",exact=True)
+        expect(assessment).to_be_focused()
+        expect(assessment).to_have_attribute("href","/model-assessment/")
         combo.select_option("inkling")
         expect(combo).to_have_value("inkling")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
@@ -1243,7 +1393,12 @@ def run(root, browser):
         btn(p.locator("article").first,"재생성").click()
         expect(p.locator("article .markdown").last).to_have_text("다시 답변")
         expect(p.locator("article")).to_have_count(3)
-        expect(p.locator("article .question").last).to_have_text(first_question)
+        expect(msg).to_have_value("")
+        expect(btn(p,"전송")).to_be_disabled()
+        again=p.locator("article .retry-question")
+        expect(again.locator("summary")).to_contain_text("같은 질문으로 다시 받은 답변")
+        again.locator("summary").click()
+        expect(again.locator(".question")).to_have_text(first_question)
         expect(p.locator("article .markdown").first).to_have_text("첫 답변")
         expect(p.locator(".topbar .page-title")).to_have_text(title)
         expect(rows).to_have_count(count)
@@ -1272,6 +1427,11 @@ def run(root, browser):
             library.get_by_label("업무공간 이름",exact=True).fill(name)
             btn(library,"만들기").click()
             expect(library.get_by_role("heading",name=name,exact=True)).to_be_visible()
+        def show_folders():
+            folders = library.locator(".folder-switch")
+            if folders.get_attribute("aria-expanded") != "true":
+                folders.click()
+        show_folders()
         first=library.locator(".workspace-folder").filter(has_text="업무공간 시험")
         second=library.locator(".workspace-folder").filter(has_text="검토 공간")
         transfer=p.evaluate_handle("""() => {
@@ -1281,21 +1441,25 @@ def run(root, browser):
         }""")
         first.dispatch_event("dragover",{"dataTransfer":transfer})
         first.dispatch_event("drop",{"dataTransfer":transfer})
+        show_folders()
         first.click()
         file=library.locator(".file-entry").filter(has_text="업무공간시험.txt")
         expect(file).to_be_visible()
-        expect(file).to_contain_text("업무공간 시험")
+        expect(library.get_by_role("heading",name="업무공간 시험",exact=True)).to_be_visible()
         expect(p.locator(".uploads")).to_have_count(0)
+        show_folders()
         file.locator(".file-line").drag_to(second)
         expect(file).to_have_count(0)
+        show_folders()
         second.click()
         expect(file).to_be_visible()
+        show_folders()
         btn(library,"검토 공간 옵션").click()
         btn(library,"이름 변경").click()
         library.get_by_label("업무공간 이름",exact=True).fill("새 검토 공간")
         btn(library,"저장").click()
         expect(library.get_by_role("heading",name="새 검토 공간",exact=True)).to_be_visible()
-        expect(file).to_contain_text("새 검토 공간")
+        expect(file).to_be_visible()
         check_versions(p,library,visits)
         p.set_viewport_size({"width":390,"height":844})
         assert library.evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -1310,6 +1474,7 @@ def run(root, browser):
             {"name":f"문서{i} 자료.txt","mimeType":"text/plain","buffer":f"metadata {i}".encode()} for i in range(44)])
         expect(library.locator(".workspace-feedback")).to_contain_text("44개 등록",timeout=30000)
         assert not any(m=="GET" and u.endswith(("/files","/memories","/me","/versions")) for m,u in visits[start:])
+        show_folders()
         second.click()
         expect(library.locator(".file-entry")).to_have_count(2)
         start=len(visits)
@@ -1320,10 +1485,14 @@ def run(root, browser):
         expect(file).to_be_visible()
         assert sum(u.endswith("/library/page") for _,u in visits[start:])>=2
         print("PASS 44 uploads without account reload, 40 document cursor, history and compare on demand",flush=True)
+        show_folders()
         first.click()
         p.once("dialog",lambda dialog:dialog.accept())
+        show_folders()
         btn(library,"업무공간 시험 옵션").click()
         btn(library,"삭제").click()
+        expect(library.get_by_role("heading",name="업무공간 시험",exact=True)).to_have_count(0)
+        show_folders()
         expect(first).to_have_count(0)
         p.keyboard.press("Escape")
         expect(library).to_have_count(0)
@@ -1431,6 +1600,7 @@ def run(root, browser):
         expect(early.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
         assert len(editor_requests)==1
         print("PASS mobile opening during preload uses one editor session and frame",flush=True)
+        check_editor_http(p.context)
 
 
 if __name__ == "__main__":

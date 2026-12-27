@@ -1,6 +1,7 @@
 """Trial setup security checks with synthetic values, no external requests."""
 
 import getpass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -131,3 +132,25 @@ def test_trial_pin_is_last_field_on_its_own_line():
             "이번 실행의 갈피 가입 코드 test-invite",
         ]
         assert lines[1].rsplit(" ", 1)[-1] == pin
+
+
+def test_trial_accepts_only_the_server_paired_with_the_built_editor(tmp_path, monkeypatch):
+    from galpi.team_panel import KITS
+    from scripts.galpi_works_trial import verified_version
+    from scripts.stage_onedit import DEV_LINKS
+
+    for (app, _), (manifest, _, version) in KITS.items():
+        assert version in DEV_LINKS
+        payload = version.encode()
+        monkeypatch.setitem(DEV_LINKS, version, hashlib.sha256(payload).hexdigest())
+        (tmp_path / "onedit.json").write_text(json.dumps({"version": version}))
+        (tmp_path / "onedit-live.app").write_text(app)
+        (tmp_path / "onedit-live.sha256").write_text(manifest)
+        assert verified_version(tmp_path, payload) == version
+        with pytest.raises(ValueError):
+            verified_version(tmp_path, b"other archive")
+        for name, value in (("onedit-live.app", app), ("onedit-live.sha256", manifest)):
+            (tmp_path / name).write_text("other")
+            with pytest.raises(ValueError):
+                verified_version(tmp_path, payload)
+            (tmp_path / name).write_text(value)

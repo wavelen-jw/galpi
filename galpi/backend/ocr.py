@@ -135,10 +135,13 @@ class ScanBudget:
                 with Image.open(io.BytesIO(data)) as image:
                     if image.width * image.height > 24_000_000:
                         raise ValueError
-                    image = ImageOps.exif_transpose(image)
+                    # This image is private to this request. Avoid a second
+                    # full-resolution copy before downscaling a large scan.
+                    ImageOps.exif_transpose(image, in_place=True)
                     image.thumbnail((3200, 3200))
                     out = io.BytesIO()
-                    image.convert("RGBA").save(out, "PNG")
+                    # This lossless raster only crosses a local pipe.
+                    image.convert("RGBA").save(out, "PNG", compress_level=1)
                     data = out.getvalue()
             result = _infer(data, self.deadline)
             if result and result[1]:

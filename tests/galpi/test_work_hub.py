@@ -43,6 +43,13 @@ def test_hub(browsers):
     assert result.is_success,result.text
     assert [d["id"] for d in result.json()["documents"]]==[last]
     assert b.put(hub,json={"workspace":w,"source":sid}).status_code==404
+    # Without pins, a confirmed historical version precedes the recent fallback.
+    assert a.put(hub,json={"workspace":w,"source":last,"enabled":False}).is_success
+    saved = a.get(LUNA+"/files/"+sid+"/versions").json()
+    assert a.post(LUNA+"/files/"+sid+"/versions",json={
+        "action":"confirm","token":saved[0]["historyToken"],"others":{}
+    }).is_success
+    assert [d["id"] for d in a.get(hub,params={"workspace":w}).json()["documents"]]==[sid]
 
 
 def test_review_grants(browsers):

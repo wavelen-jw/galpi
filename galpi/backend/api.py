@@ -1,6 +1,7 @@
 from . import runs
 from .chat_timing import ChatTiming
 from .compaction import context_settings
+from .download import attachment_response
 from .embeddings import EmbeddingError
 import asyncio
 import json
@@ -12,7 +13,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
-from .store import search_text, Store, uid, dump, digest, now
+from .store import match_excerpt, search_text, Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
@@ -203,19 +204,34 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         else:
             invalidate(db, owner)
 
+    def model_profile(o):
+        provider = app.state.provider_for_owner(o)
+        context: dict[str, Any] = context_settings(provider)
+        if direct_chat:
+            context.update(summary=True, summary_mode="extractive")
+        return {"provider": provider.key, "context": context}
+
+    def account_profile(o):
+        with store.db() as db:
+            row = db.execute("select org,personalize from users where id=?", (o,)).fetchone()
+            if not row:
+                raise HTTPException(401, "login_required")
+            result = dict(row)
+            if direct_chat:
+                result.update(direct_chat=True, upload_bytes=upload_limit)
+            if hasattr(app.state, "onedit") and not preview:
+                result["onedit"] = True
+            if hasattr(app.state, "work"):
+                result["workspaces"] = app.state.work.catalog(db, o)
+                result.update(app.state.work.accounts.options(db, o))
+            return result
+
     @app.get("/api/me")
     def me(o: Annotated[str, authenticated]):
-        provider = app.state.provider_for_owner(o)
-        with store.db() as db:
-            return dict(
-                db.execute(
-                    "select org,personalize from users where id=?", (o,)
-                ).fetchone()
-            ) | {"provider": provider.key, "context": context_settings(provider) | (
-                dict(summary=True, summary_mode="extractive") if direct_chat else {})} | (
-                {"direct_chat": True, "upload_bytes": upload_limit} if direct_chat else {}) | (
-                {"onedit": True} if hasattr(app.state, "onedit") and not preview else {}) | (
-                {"workspaces": app.state.work.catalog(db, o), **app.state.work.accounts.options(db, o)} if hasattr(app.state, "work") else {})
+        return model_profile(o) | account_profile(o)
+
+    app.state.model_profile = model_profile
+    app.state.account_profile = account_profile
 
     @app.get("/api/embedding-index")
     def embedding_index(o: Annotated[str, authenticated]):
@@ -250,10 +266,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             needle = search_text(q.strip())
             if not needle:
                 return ordered
-            titles = {r["id"] for r in ordered if needle in search_text(r["title"])}
+            titles = {r["id"]: dict(excerpt, kind="title") for r in ordered
+                      if (excerpt := match_excerpt(r["title"], needle))}
             heads = [r["head"] for r in ordered if r["id"] not in titles and r["head"]]
             matched = store.matching_heads(db, o, heads, needle)
-            return [r for r in ordered if r["id"] in titles or r["head"] in matched]
+            return [r | {"match": titles.get(r["id"]) or matched.get(r["head"])}
+                    for r in ordered if r["id"] in titles or r["head"] in matched]
 
     @app.post("/api/chats")
     def new(o: Annotated[str, authenticated], document: bool = False):
@@ -281,12 +299,17 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
     @app.get("/api/chats/{cid}")
     def chat(cid: str, o: Annotated[str, authenticated], after: str | None = None,
-             before: str | None = None, snapshot: str | None = None,
+             before: str | None = None, snapshot: str | None = None, at: str | None = None,
              limit: Annotated[int | None, Query(ge=1,le=100)] = None):
         with store.db() as db:
             db.execute("BEGIN")
             c = one(db, "chats", cid, o)
             head = c["head"]
+            if at is not None:
+                if (limit != 1 or after or before or snapshot != head or
+                        at not in store.reachable(db, o, [head])):
+                    raise HTTPException(409, "refresh_chat")
+                head = at
             if before:
                 if not limit or after or snapshot != head or before not in store.reachable(db,o,[head]):
                     raise HTTPException(409,"refresh_chat")
@@ -801,14 +824,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return {"ok": True}
 
     @app.get("/api/files/{sid}/download")
-    def download(sid: str, o: Annotated[str, authenticated]):
+    def download(sid: str, request: Request, o: Annotated[str, authenticated]):
         with store.file_db() as db:
-            s = one(db, "sources", sid, o)
-        return FileResponse(
-            store.file_dir / s["hash"],
-            filename=s["name"],
-            media_type="application/octet-stream",
-        )
+            row = db.execute("SELECT hash, name FROM sources WHERE id=? AND owner=?", (sid, o)).fetchone()
+            if not row:
+                raise HTTPException(404, "not_found")
+        return attachment_response(request, store.file_dir / row["hash"], row["name"])
 
     @app.get("/api/files/{sid}/passages")
     def passages(sid: str, o: Annotated[str, authenticated], start: int = 1):

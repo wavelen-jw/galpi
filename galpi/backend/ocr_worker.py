@@ -80,11 +80,13 @@ def grid(image, result):
     import numpy as np
     binary = cv2.threshold(image, 185, 255, cv2.THRESH_BINARY_INV)[1]
 
-    def lines(x, y):
-        return cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((y, x), np.uint8))
+    def lines(pixels, x, y):
+        return cv2.morphologyEx(pixels, cv2.MORPH_OPEN, np.ones((y, x), np.uint8))
 
-    mask = cv2.dilate(lines(40, 1) | lines(1, 40), np.ones((3, 3), np.uint8))
+    mask = cv2.dilate(lines(binary, 40, 1) | lines(binary, 1, 40), np.ones((3, 3), np.uint8))
+    del binary
     _, labels, stats, _ = cv2.connectedComponentsWithStats(255 - mask)
+    del mask
     cells = {i: [int(v) for v in (x, y, w, h)]
              for i, (x, y, w, h, area) in enumerate(stats)
              if i and w >= 20 and h >= 15 and area > w*h*.85 and x > 0 and y > 0}
@@ -126,6 +128,7 @@ def main():
         if len(data) != size:
             break
         image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+        del data
         try:
             if model is None:
                 model = load(cuda)
@@ -137,7 +140,10 @@ def main():
             model = load(False)
             result = model(image)
         rows, degraded = grid(image, result) if result.txts else ([], False)
+        # Keep the models warm, not the previous user's raster or recognized rows.
+        del image, result
         print(json.dumps([cuda, rows, degraded], ensure_ascii=True), flush=True)
+        del rows
 
 
 if __name__ == "__main__":

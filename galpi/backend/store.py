@@ -13,6 +13,30 @@ def search_text(value):
     return unicodedata.normalize("NFC", value).casefold()
 
 
+def match_excerpt(value, needle):
+    """Match within one speaker. Slice the NFC text, never casefolded offsets."""
+    text = unicodedata.normalize("NFC", value or "")
+    folded = text.casefold()
+    start = folded.find(needle)
+    if start < 0:
+        return None
+    end = start + len(needle)
+    if len(folded) != len(text):
+        # Some letters expand when folded. Highlight complete letters only.
+        pos, left = 0, None
+        for index, char in enumerate(text):
+            pos += len(char.casefold())
+            if left is None and pos > start:
+                left = index
+            if pos >= end:
+                start, end = left if left is not None else index, index + 1
+                break
+    end = min(end, start + 90)
+    return {"before": ("…" if start > 42 else "") + text[max(0, start-42):start],
+            "hit": text[start:end],
+            "after": text[end:end+60] + ("…" if len(text) > end+60 else "")}
+
+
 def uid(prefix=""):
     return prefix + uuid4().hex[:16]
 
@@ -229,7 +253,7 @@ class Store:
     def matching_heads(db, owner, heads, needle):
         """Search only reachable messages. A fork can share a prefix with other chats."""
         if not heads:
-            return set()
+            return {}
         # UNION visits each ancestor once, even across branches. Avoid pulling
         # receipts, citations, attachments and opaque provider data into search.
         rows = db.execute(
@@ -239,15 +263,18 @@ class Store:
                   SELECT t.parent FROM branch b JOIN turns t ON t.id=b.id
                   WHERE t.owner=? AND t.parent IS NOT NULL
                )
-               SELECT t.id,t.parent,t.question,t.answer
+               SELECT t.id,t.parent,t.question,t.answer,t.created
                FROM branch b JOIN turns t ON t.id=b.id WHERE t.owner=?""",
             (dump(heads), owner, owner),
         )
-        parents, matched = {}, set()
-        for tid, parent, question, answer in rows:
+        parents, matched = {}, {}
+        for tid, parent, question, answer, created in rows:
             parents[tid] = parent
-            if needle in search_text(question + " " + answer):
-                matched.add(tid)
+            for role, value in (("answer", answer), ("question", question)):
+                excerpt = match_excerpt(value, needle)
+                if excerpt:
+                    matched[tid] = dict(excerpt, kind=role, turnId=tid, created=created)
+                    break
         # Resolve from the requested heads, memoizing both hits and misses.
         for head in heads:
             path = []
@@ -255,7 +282,7 @@ class Store:
                 path.append(head)
                 head = parents.pop(head)
             if head in matched:
-                matched.update(path)
+                matched.update(dict.fromkeys(path, matched[head]))
         return matched
 
     def invalidate(self, db, owner):
