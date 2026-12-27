@@ -37,6 +37,8 @@ def test_manager_list_combines_unapplied_and_pending_review_once(manager, browse
     refresh()
     summary(2, 0, "ready", 2)
     deliver(form(" ", optional="잘못된 정정"), 4)
+    summary(2, 1, "pending", 2)
+    refresh()
     summary(2, 1, "ready", 2)
     deliver(form("교육 25명"), 5)
     summary(2, 0, "pending", 2)
@@ -96,3 +98,32 @@ def test_ready_state_requires_exact_current_publication(manager, project, job, f
     replacement = refresh()
     assert replacement["status"] == "ready" and replacement["current"]["source"] != source
     assert manager.get(JOBS).json()[0]["reportStatus"] == "ready"
+
+
+def test_resubmitting_the_applied_original_clears_a_held_notice_without_changing_edition(manager, project, job):
+    from galpi.collection_submit import Send, Submission
+
+    path, key, target, deliver = project
+    status, change, refresh = job
+    deliver(form("교육 20명"), 1)
+    first = refresh()
+    assert change("confirm").is_success
+    deliver(form(), 2)
+    held = refresh()
+    action, = (r for r in held["lines"] if r["id"] == "correction")
+    assert action["section"] == "향후 조치" and "가람시에 수정본 보완 요청" in action["text"]
+    point = manager.get(path).json()["targets"][0]
+    data = Send(sessionId="editor", room="0"*36, requestId="match", previous=point["applied"],
+                generation=1, edition=1, head=1, revision=1, reviewId=point["review"])
+    with manager.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        original = db.execute(
+            """SELECT s.id,s.hash,h.number FROM sources s JOIN hwpx_submissions h ON h.source=s.id
+               WHERE h.id=?""", (point["applied"],)
+        ).fetchone()
+        Submission(data, target, "", "", key).record(db, original, [])
+    assert status()["status"] == "pending"
+    updated = refresh()
+    assert updated["current"]["inputs"] == first["current"]["inputs"]
+    assert updated["confirmed"][0]["source"] == first["current"]["source"]
+    assert not any("이전본 반영" in r["text"] or r["id"] in ("comparison", "correction") for r in updated["lines"])

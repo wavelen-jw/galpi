@@ -12,7 +12,7 @@ READ = """아래 기관의 제출 문서를 처음부터 끝까지 각각 분석
 출력은 입력의 각 기관 기호를 제목으로 한 일반 텍스트다. 제목은 항목마다 별도 줄에 ## A1 형식으로
 쓴다. 입력 기호를 하나도 빠뜨리거나 합치지 않는다. 각 제목 아래에 해당 기관의 근거만 담는다.
 사업·과제명이 있으면 원문 명칭과 해당 근거를 묶는다. 본문과 표의 항목·단위·조건·예외·후반부 결론을 연결해 무엇이 바뀌었고 어떤 판단이 가능한지 쓴다.
-계획과 실적, 잠정안과 최종 결정을 구분하고 앞뒤 내용이 다르면 근거와 함께 정정·제외 사항을 명시한다.
+작성란의 필수·선택은 입력 여부 표시다. 계획과 실적, 잠정안과 최종 결정을 구분하고 앞뒤 내용이 다르면 근거와 함께 정정·제외 사항을 명시한다.
 특히 표에 기록된 최종 결정 문구와 문서 끝의 필수 이행 조건·재검토 요건은 해당 핵심 어구를 원문 그대로 『 』로 묶어 남긴다.
 장문 문단 전체를 옮기지 않는다. 기관 간 비교, 합계, 순위, 종합 의견은 이후 별도 작성하므로 여기서는
 다른 기관을 언급하지 않는다. 각 기관의 실적과 이유, 최종 결정과 조건을 한 문단으로 정리한다.
@@ -76,12 +76,14 @@ def groups(provider, prefix, documents):
 
 
 def notes(raw, group):
-    from .collection_insight import Unavailable
+    from .collection_manuscript import InvalidManuscript
 
-    chunks = re.split(r"(?m)^##[ \t]+(A[0-9]+)[ \t]*\r?$", raw)
-    result = {k: v.strip() for k, v in zip(chunks[1::2], chunks[2::2], strict=True)}
+    # Normalise Markdown decoration on headings only. An unexpected heading
+    # must never become part of the preceding agency's evidence.
+    chunks = re.split(r"(?m)^[ \t]*#{1,6}[ \t]*([^\r\n]*)\r?$", raw)
+    result = {k.strip().strip("*").strip(): v.strip() for k, v in zip(chunks[1::2], chunks[2::2], strict=True)}
     if len(result) != len(chunks) // 2 or result.keys() != group.keys() or not all(result.values()):
-        raise Unavailable
+        raise InvalidManuscript("reading")
     return result
 
 

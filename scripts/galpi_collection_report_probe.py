@@ -59,7 +59,8 @@ class SyntheticReportModel(Luna):
         elif len(inputs) == 1 and "제출 자료(JSON)\n" in text:
             data = json.loads(text.split("제출 자료(JSON)\n", 1)[1])
             trace = dict(stage="draft", applied=data["applied"], changed=data["changed"],
-                         prior="previous" in data, total=data["slots"]["M1"])
+                         prior="previous" in data, total=data["slots"]["M1"],
+                         comparison=data["stage"].get("M1Change"))
         elif len(inputs) == 3 and inputs[1]["role"] == "assistant":
             trace = dict(stage="format")
         else:

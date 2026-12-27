@@ -174,8 +174,6 @@ def render(bridge, markdown):
     result = _render_once(bridge, markdown)
     if result.get("error") == "timeout":
         result = _render_once(bridge, markdown)
-        if result.get("error") == "timeout":
-            return {"error": "runtime"}
     return result
 
 

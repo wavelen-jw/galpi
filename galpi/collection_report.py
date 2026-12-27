@@ -11,6 +11,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import collection_analysis as analysis, collection_compile as compilation, shared
+from . import collection_recovery as recovery
+from . import collection_briefing as briefing
 from .backend.materials import ingest
 from .backend.store import dump, digest, now, uid
 from .teams import require
@@ -172,8 +174,9 @@ def describe(store, db, job, user):
     # Even a failed layout leaves the user's text editable. Never present it as the published file.
     if status == "failed":
         lines = overlay(lines, json.loads(run["edits"]))
-    error = run["problem"] or ""
+    error, progress = recovery.describe(run, prior)
     if status != run["state"]:
+        progress = None
         error = "보고서가 현재 반영본과 일치하지 않습니다. 다시 작성해 주세요."
     name, pin, _ = model(store, db, user)
     return dict(
@@ -182,6 +185,7 @@ def describe(store, db, job, user):
         requested=run["requested"],
         waiting=waiting,
         error=error,
+        recovery=progress,
         instruction=run["instruction"],
         current=current,
         confirmed=confirmed,
@@ -203,7 +207,11 @@ def change(store, db, job, user, data):
                       VALUES(?,1,0,0,'waiting')""", (job,))
         run = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
     require(run)
-    require(run["version"] == data.version and run["state"] != "pending", 409)
+    withdrawing = bool(
+        data.action == "save" and data.ai is False and not data.edits
+        and run["destination"] and recovery.events(run["problem"])
+    )
+    require(run["version"] == data.version and (run["state"] != "pending" or withdrawing), 409)
     prior = latest(db, job)
     status, _, _ = publication(run, prior, compilation.manifest(db, job))
     if data.action == "confirm":
@@ -326,13 +334,16 @@ def backfill(store):
 
 
 def due(store):
+    # claim() repeats this filter atomically. An unclaimed new revision bypasses
+    # an older retry delay, but an active worker still owns its lease.
     with store.db() as db:
         return [
             r[0]
             for r in db.execute(
                 """SELECT job FROM collection_report_runs
-          WHERE state='pending' AND (lease IS NULL OR expires<=?) AND requested<=?
-          ORDER BY requested,rowid""",
+                   WHERE state='pending'
+                   AND ((lease IS NULL AND (problem IS NULL OR expires IS NULL)) OR expires<=?)
+                   AND requested<=? ORDER BY requested,rowid""",
                 (now(), now() - 2),
             )
         ]
@@ -343,7 +354,7 @@ def claim(store, job):
         db.execute("BEGIN IMMEDIATE")
         if not db.execute(
             """UPDATE collection_report_runs SET lease=?,expires=? WHERE job=? AND state='pending'
-            AND (lease IS NULL OR expires<=?)""",
+               AND ((lease IS NULL AND (problem IS NULL OR expires IS NULL)) OR expires<=?)""",
             (uid("R"), now() + 300, job, now()),
         ).rowcount:
             return
@@ -354,6 +365,8 @@ def claim(store, job):
                 (job,),
             ).fetchone()
         )
+        history = recovery.events(task["problem"])
+        task["recovery"] = history[-1] if history else None
         task["total"] = db.execute("SELECT count(*) FROM hwpx_targets WHERE collection=?", (job,)).fetchone()[
             0
         ]
@@ -363,6 +376,7 @@ def claim(store, job):
             WHERE t.collection=? AND q.state='pending'""",
             (job,),
         ).fetchone()[0]
+        task.update(briefing.context(db, task))
         return task, compilation.manifest(db, job)
 
 
@@ -387,9 +401,9 @@ def publish(store, task, records, rows, result, ai_used, guard=None):
             not active(db, task)
             or records != compilation.manifest(db, job)
             or not db.execute(
-                """UPDATE collection_report_runs SET state=?,lease=NULL,expires=NULL,problem=NULL
+                """UPDATE collection_report_runs SET state=?,lease=NULL,expires=NULL,problem=?
             WHERE job=? AND version=? AND lease=?""",
-                (state, job, task["version"], task["lease"]),
+                (state, task["problem"], job, task["version"], task["lease"]),
             ).rowcount
         ):
             raise compilation.Superseded
@@ -413,6 +427,7 @@ def publish(store, task, records, rows, result, ai_used, guard=None):
                 int(ai_used),
             ),
         )
+        briefing.sync_workload(db, job)
 
     name = re.sub(r"[\\/\x00-\x1f]", "_", task["title"])[:164] + " 한 쪽 종합보고서.hwpx"
     ingest(
@@ -423,17 +438,6 @@ def publish(store, task, records, rows, result, ai_used, guard=None):
         reserve_version=reserve,
         defer_vectors=True,
     )
-
-
-ERRORS = {
-    "overflow": "원고를 줄여도 한 쪽을 넘습니다. 직접 수정한 문장이나 보고 지침을 조정하세요.",
-    "ai": "AI 보고서 작성을 완료하지 못했습니다. 모델 연결과 자료 전송 권한을 확인한 뒤 다시 작성하세요.",
-    "manuscript": "AI 원고의 구성이나 근거를 확인할 수 없어 새 판본을 저장하지 않았습니다. 다시 작성하세요.",
-    "runtime": "온편집 조판 환경을 확인한 뒤 다시 작성하세요.",
-    "integrity": "저장한 HWPX를 다시 열어 원고와 일치하는지 확인할 수 없습니다.",
-    "layout": "온편집에서 한 쪽과 내용 넘침 여부를 확인하지 못했습니다.",
-    "source": "반영본 원문을 확인하지 못했습니다. 파일 상태를 확인하고 다시 작성하세요.",
-}
 
 
 def render(bridge, markdown):
@@ -462,64 +466,75 @@ async def layouts(store, task, facts):
             def guard(db, packet=expected):
                 collection_insight.verify(store, db, task, facts, packet)
 
-            if interim:
+            # The approved job title retains the period and the scope. Digits in
+            # free model text cannot be treated as trusted calendar data.
+            name = analysis.clean(task["title"])
+            if re.search(r"\d", name):
+                title = result_title(name, interim)
+            elif interim:
                 title = result_title(title, interim)
-            for markdown, selected in manuscripts(title, overlay(draft, edits)):
+            for markdown, selected in manuscripts(title, overlay(briefing.integrate(task, draft), edits)):
                 yield markdown, selected, guard
     else:
         title = result_title(analysis.clean(task["title"]), interim)
-        for markdown, selected in manuscripts(title, overlay(analysis.draft(task, facts), edits)):
+        draft = briefing.integrate(task, analysis.draft(task, facts))
+        for markdown, selected in manuscripts(title, overlay(draft, edits)):
             yield markdown, selected, None
 
 
 async def build(bridge, job):
-    from .collection_insight import InvalidManuscript, Unavailable
-
     store = bridge.store
     work = await asyncio.to_thread(claim, store, job)
     if not work:
         return
     task, items = work
-    error = None
+    failure = None
+    stage = "source"
     try:
-        error = "source"
         facts = await asyncio.to_thread(analysis.collect, store, job, items)
-        error = "ai" if task["destination"] else "layout"
+        task["movement"] = briefing.movement(task, facts)
+        stage = "ai" if task["destination"] else "layout"
+        error = "overflow"
         async for markdown, selected, guard in layouts(store, task, facts):
             with store.db() as db:
                 if not active(db, task):
                     return
-            error = "layout"
+            stage = "layout"
             result = await asyncio.to_thread(render, bridge, markdown)
+            if (result.get("error") == "layout" and guard
+                    and len(recovery.events(task["problem"])) < len(recovery.DELAYS)):
+                # Keep the validated AI text in memory for a one-off retry of
+                # the offline renderer. Never send it to another model.
+                with store.db() as db:
+                    if not active(db, task):
+                        return
+                event, _ = recovery.failure("layout")
+                task["problem"] = dump([*recovery.events(task["problem"]), event])
+                result = await asyncio.to_thread(render, bridge, markdown)
             error = result.get("error")
             if not error:
                 if result.get("pages") != 1 or result.get("overflow") is not False:
-                    error = "layout"
+                    error = "integrity"
                     break
-                error = "integrity"
+                stage = "integrity"
                 await asyncio.to_thread(publish, store, task, items, selected, result, guard is not None, guard)
-                error = None
                 return
             if error != "overflow":
                 break
+            stage = "ai" if guard else "layout"
+        failure = recovery.failure(error)
     except compilation.Superseded:
-        error = None
+        return
     except Exception as exc:
-        if isinstance(exc, InvalidManuscript):
-            error = "manuscript"
-        elif isinstance(exc, Unavailable):
-            error = "ai"
-        log.warning("Report generation failed (%s)", type(exc).__name__)
-        error = error or "layout"
+        failure = recovery.failure(stage, exc)
+        log.warning("Report generation failed (%s)", failure[0]["code"])
     finally:
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            if error:
-                db.execute(
-                    """UPDATE collection_report_runs SET state='failed',problem=?
-                    WHERE job=? AND version=? AND lease=?""",
-                    (ERRORS.get(str(error), ERRORS["layout"]), job, task["version"], task["lease"]),
-                )
+            if failure:
+                recovery.record(db, task, *failure)
+            # Only the holder can release a lease. A newer submission may
+            # have superseded this version while the outside work ran.
             db.execute(
                 "UPDATE collection_report_runs SET lease=NULL,expires=NULL WHERE job=? AND lease=?",
                 (job, task["lease"]),

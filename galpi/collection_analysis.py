@@ -5,11 +5,13 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
+from typing import Any
 
 from .backend.store import dump
 from .backend.extraction import _tag
-from .collection_text import TEXT_VERSION, paragraphs, private_label, redact, roots
+from .collection_text import MASK, TEXT_VERSION, paragraphs, private_label, redact, roots
 from .collection_validation import text, grid, entry
+from .collection_context import from_form
 from .collection_messages import clean
 from .teams import original
 
@@ -29,6 +31,18 @@ TOTAL = re.compile(r"^(?:소계|총계|합계|계)$")
 
 def field(value):
     return clean(MARKERS.sub("", value).strip(" :："))
+
+
+def safe_measure(label, value):
+    # A numeric answer can move its free-text prefix into the metric label.
+    # Test the whole field, including contacts made up entirely of digits.
+    field_text = f"{label} {value}"
+    return MASK not in field_text and redact(field_text) == field_text
+
+
+def safe_amounts(amounts):
+    """Old cached measurements predate the field check. Keep the redacted reading."""
+    return [row for row in amounts if safe_measure(row[0], row[1] + row[2])]
 
 
 def measurement(label, value):
@@ -52,8 +66,9 @@ def measurement(label, value):
     prefix = prefix.strip()
     if prefix and prefix not in label:
         label = clean(label + " " + prefix)
-    if label and not TOTAL.match(label):
-        return label, number.replace(",", ""), unit
+    number = number.replace(",", "")
+    if label and not TOTAL.match(label) and safe_measure(label, number + unit):
+        return label, number, unit
 
 
 def pairs(table):
@@ -166,11 +181,19 @@ def collect(store, job, items):
     inserts = []
     for item in items:
         row = cached.get(item["applied"])
-        facts = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
-        if facts.get("textVersion") != TEXT_VERSION or "body" not in facts:
+        facts: dict[str, Any] = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
+        needs_text = facts.get("textVersion") != TEXT_VERSION or "body" not in facts
+        needs_context = needs_text or "formContext" not in facts
+        if needs_context:
             if template is None:
                 template = dict(fields(original(store, source)))
-            facts = analyze(original(store, item), template)
+            if needs_text:
+                facts = analyze(original(store, item), template)
+            facts["formContext"] = from_form(template, facts["body"], field)
+        amounts = facts["amounts"]
+        if not needs_text:
+            facts["amounts"] = safe_amounts(amounts)
+        if needs_context or amounts != facts["amounts"]:
             inserts.append((job, item["target"], item["applied"], item["hash"], dump(facts)))
         out.append(dict(item, agency=keys[item["target"]], **facts))
     if inserts:

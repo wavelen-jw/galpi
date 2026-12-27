@@ -8,7 +8,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import guest_edit, team_panel, collection_review, collection_validation
+from . import guest_edit, team_panel, collection_review, collection_validation, collection_briefing
 from .backend.store import digest, now, uid
 from .teams import document, require, source_row
 
@@ -102,6 +102,8 @@ def register(
     if issues:
         collection_review.supersede(db, target)
         collection_review.flag(db, saved["id"], issues, "pending")
+        job = db.execute("SELECT collection FROM hwpx_targets WHERE id=?", (target,)).fetchone()[0]
+        collection_briefing.sync_workload(db, job)
     else:
         collection_review.apply(db, target, key, previous, override=override)
     return dict(id=key, time=submitted, number=saved["number"])
@@ -186,8 +188,9 @@ class Submission:
             )
         if prior:
             require(prior["id"] == data.previous or (review and review["id"] == prior["id"]), 409)
-            if not issues and prior["id"] == data.previous:
+            if review and not issues and prior["id"] == data.previous:
                 collection_review.supersede(db, self.target)
+                collection_briefing.sync_workload(db, self.job)
             db.execute(
                 """INSERT INTO collection_points(submission,target,request_id,room,point,revision,source,number,submitted)
                    VALUES(?,?,?,?,?,?,?,?,?)""",

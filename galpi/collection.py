@@ -228,10 +228,15 @@ async def dashboard(store, panel, user, job):
             revising=bool(applied and edited),
         ))
     if dirty:
+        from . import collection_briefing
+
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.executemany("""UPDATE hwpx_targets SET dirty=1 WHERE id=? AND applied IS ?
                                AND EXISTS(SELECT 1 FROM team_docs WHERE id=hwpx_targets.doc AND head=?)""", dirty)
+            if any(not applied for _, applied, _ in dirty):
+                collection_briefing.sync_workload(db, job)
+                report = collection_report.describe(store, db, job, user)
     return dict(id=job, title=item["title"], deadline=item["deadline"], total=len(rows),
                 applied=sum(bool(r["applied"]) for r in rows), targets=targets,compilation=compilation,report=report,
                 delayed=sum(value is None for value,_ in changes),mail=mail,candidates=candidates)

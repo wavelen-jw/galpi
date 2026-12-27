@@ -7,7 +7,12 @@ import "./CollectionReport.css";
 
 export {isCurrentReport};
 type Line={id:string;section:string;text:string;edited:boolean;proposal:string|null};
+type Recovery={
+  state:"scheduled"|"running"|"stopped"|"recovered";nextAt:number|null;completedAt:number|null;
+  events:{time:number;code:string;category:string;reason:string}[];
+};
 export type Report={
+  recovery?:Recovery|null;
   status:"waiting"|"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
   instruction:string;current:ReportFile|null;confirmed:ReportFile[];lines:Line[];
   ai:boolean;aiRequested:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;aiFullText?:boolean;
@@ -82,6 +87,23 @@ function ReportLinks({board,item,label,view,save}:Pick<Actions,"board"|"view"|"s
   </div>;
 }
 
+function RecoveryNotice({progress}:{progress:Recovery}){
+  const {state,events,nextAt,completedAt}=progress;
+  const count=events.length,pending=state==="scheduled"||state==="running";
+  const label=state==="recovered"?"자동 복구 완료 · "+stamp(completedAt!):
+    state==="stopped"?(count>1?"자동 복구 "+(count-1)+"회 후 중단":"실패 내역"):
+      state==="scheduled"?"자동 복구 예정"+(nextAt?" · "+stamp(nextAt)+" 이후":""):"자동 복구 중 · "+count+"차";
+  return <div className="report-recovery" data-state={state}>
+    {pending&&<div role="status">{events[count-1].reason} {label}</div>}
+    {(!pending||count>1)&&<details>
+      <summary>{pending?"복구 경과":label}</summary>
+      <ol>{events.map((event,i)=><li key={i}>
+        {stamp(event.time)} · {i?"자동 복구 "+i+"차":"최초 작성"} · {event.reason}
+      </li>)}</ol>
+    </details>}
+  </div>;
+}
+
 export function CollectionReport(props:Actions & {initialSettings?:boolean;onSettingsClose?:()=>void}){
   const {board,busy,act}=props;
   const report=board.report;
@@ -117,18 +139,21 @@ export function CollectionReport(props:Actions & {initialSettings?:boolean;onSet
       {current&&<ReportLinks {...props} item={current} label={reading}/>}
     </div>
     {outdated&&<div className="report-update" role="status">
-      {stamp(report.requested)} 기준 · {waiting?waiting+"곳 반영 대기":"보고서 갱신 대기"}
-      {pending&&<div>{mismatch?"현재 반영본과 보고서가 달라 최신 판본을 확인하고 있습니다.":"작성이 끝나면 이 화면에서 바로 열 수 있습니다."}</div>}
+      {stamp(report.requested)} 기준 · {status==="failed"?
+        <>{waiting>0&&waiting+"곳 변경 미반영 · "}{current?"이전 보고서 유지":"보고서 생성 안 됨"}</>:
+        waiting?waiting+"곳 반영 대기":"보고서 갱신 대기"}
+      {pending&&!report.recovery&&<div>{mismatch?"현재 반영본과 보고서가 달라 최신 판본을 확인하고 있습니다.":"작성이 끝나면 이 화면에서 바로 열 수 있습니다."}</div>}
     </div>}
     {report.aiRequested&&!report.ai?<small>보고 지침에서 AI 모델과 전송 범위를 다시 확인하세요.</small>:
       status==="waiting"&&<small>{report.ai?"첫 제출이 반영되면 AI가 보고서를 작성합니다.":"첫 제출이 반영되면 자동 집계로 보고서를 만듭니다."}</small>}
     {status==="review"&&<div className="report-warning" role="status">직접 쓴 문장과 새 자료가 달라졌습니다. 보고서 검토에서 변경안을 확인하세요.</div>}
     {status==="failed"&&<div role="alert">{report.error}</div>}
+    {report.recovery&&<RecoveryNotice progress={report.recovery}/>}
     <div className="report-options">
       {(current||report.lines.length>0)&&<button className="collection-more" disabled={busy||pending} onClick={()=>show("review")}>
         <Icon name="memoEdit" size={15}/>보고서 검토</button>}
       <button className="collection-more report-settings" aria-label="보고 지침" aria-description={report.aiModel?"AI 작성 설정 및 전송 범위 확인":undefined}
-        disabled={busy||pending} onClick={()=>show("instruction")}>
+        disabled={busy||pending&&!(report.aiRequested&&report.recovery)} onClick={()=>show("instruction")}>
         <Icon name="personalize" size={15}/>{(report.aiModel||report.aiRequested)&&"AI 작성 설정 · "}보고 지침</button>
       {latest&&current&&board.compilation?.status==="ready"&&
         <button className="collection-more" disabled={busy||combining} onClick={()=>void combine(current.source)}>
@@ -178,7 +203,8 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
   const staleModel=!editing&&draft.aiRequested&&!draft.ai;
   const providerChanged=draft.aiBinding!==report.aiBinding||draft.aiModel!==report.aiModel;
   const changed=draft.version!==report.version||draft.current?.source!==report.current?.source||providerChanged;
-  const blocked=busy||changed||report.status==="pending";
+  const withdrawing=!editing&&report.aiRequested&&report.recovery&&!ai;
+  const blocked=busy||changed||report.status==="pending"&&!withdrawing;
   const dirty=Object.keys(edits).length>0||instruction!==draft.instruction||ai!==draft.ai;
   const invalid=Object.values(edits).some(text=>!text.trim()||/[\r\n]/.test(text));
   const canRebase=Object.keys(edits).every(id=>report.lines.some(line=>line.id===id));
@@ -256,6 +282,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
       </div>:<>
         {reloaded&&instruction!==draft.instruction&&<div className="report-update">새 판본의 지침 · {draft.instruction||"없음"}</div>}
         <h3>한 쪽 보고서 작성 방식</h3>
+        {report.status==="pending"&&report.recovery&&<p>자동 복구 중에는 AI 작성을 해제해 자동 집계로 전환할 수 있습니다.</p>}
         <p>기본은 자동 집계입니다. 갈피가 기관 수와 실적을 계산해 보고서를 만들며, 원문을 AI에 보내지 않습니다.</p>
         {staleModel&&<p role="alert">{draft.aiModel?"모델이나 전송 범위가 변경됐습니다. 아래 내용을 확인하고 AI 작성을 다시 선택하거나 자동 집계로 전환하세요.":"기존 AI 연결을 사용할 수 없습니다. 자동 집계로 전환할 수 있습니다."}</p>}
         {draft.aiModel?<div className="report-ai">
@@ -286,7 +313,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
           <button className="secondary" disabled={blocked||dirty} onClick={()=>void action("confirm")}>현재 판본 확정</button>}
         {props.start&&!editing&&!ai&&!dirty&&<button className="secondary" disabled={busy} onClick={close}>자동 집계로 계속</button>}
         <button className="primary" disabled={(!dirty&&!staleModel)||blocked||invalid} onClick={()=>void action("save")}>
-          {busy?"저장 중…":editing?"수정 저장":activating?"동의하고 AI 작성":staleModel&&!ai?"자동 집계로 전환":"지침 저장"}
+          {busy?"저장 중…":editing?"수정 저장":activating?"동의하고 AI 작성":(staleModel&&!ai||withdrawing)?"자동 집계로 전환":"지침 저장"}
         </button>
       </div>
     </div>

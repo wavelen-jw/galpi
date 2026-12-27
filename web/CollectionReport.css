@@ -34,6 +34,9 @@
 .collection-report-review .report-line h3 {margin:20px 0 0}
 .report-line textarea,.collection-report-instruction textarea {word-break:keep-all;overflow-wrap:anywhere;line-height:1.6;field-sizing:content;max-height:24dvh}
 .report-update {margin-top:6px;padding:6px 9px;color:var(--strong);border-radius:8px;background:var(--tint);font-size:13px}
+.report-recovery {margin-top:6px;font-size:13px;color:var(--strong);line-height:1.55;word-break:keep-all}
+.report-recovery summary {color:var(--sub);cursor:pointer}
+.report-recovery ol {padding-left:20px;margin:4px 0}
 .report-edited {display:flex;align-items:center;justify-content:space-between;margin-top:8px}
 .report-proposal,.report-ai {background:var(--well);margin-top:8px;border-radius:9px;padding:12px 15px}
 .report-proposal b {color:var(--strong)}

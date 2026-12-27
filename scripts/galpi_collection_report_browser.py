@@ -377,9 +377,14 @@ def verify_collection_report(browser, host, code, site, out):
                 JOIN hwpx_collections j ON t.collection=j.id WHERE j.title=? AND t.name=?""", (TITLE, name)
             ).fetchone()[0]
 
-    def settled(panel, retry, *, prior=None):
-        # A temporarily unavailable editor can leave a previous publication
-        # in place. Record the failure and exercise the actual retry control.
+    def record_request(req):
+        if req.method == "POST" and req.url.endswith("/report") and req.post_data_json.get("action") == "retry":
+            retries.append(len(applied))
+
+    page.context.on("request", record_request)
+
+    def settled(panel, *, prior=None):
+        # Observe production recovery without pressing a retry control.
         expect(panel).to_be_visible(timeout=60000)
         if prior:
             expect(panel.and_(page.locator(
@@ -388,19 +393,14 @@ def verify_collection_report(browser, host, code, site, out):
         expect(panel).to_have_attribute("data-status", re.compile(r"ready|failed|review"), timeout=publication_timeout)
         if panel.get_attribute("data-status") == "failed":
             error = panel.get_by_role("alert").first.inner_text()
-            retries.append(dict(action=retry, error=error, count=len(applied)))
             checkpoint()
-            print("Retry", retry, error, flush=True)
-            shot(f"retry-{len(retries)}")
-            btn(panel, retry).click()
-            expect(panel).not_to_have_attribute("data-status", "failed")
-            expect(panel).to_have_attribute("data-status", re.compile(r"ready|review|failed"), timeout=publication_timeout)
-            assert panel.get_attribute("data-status") != "failed", panel.get_by_role("alert").first.inner_text()
+            shot("stopped")
+            raise AssertionError(error)
         if prior:
             expect(panel).not_to_have_attribute("data-source", prior)
 
     def ready(prior=None):
-        settled(card, "다시 작성", prior=prior)
+        settled(card, prior=prior)
         assert card.get_attribute("data-status") == "ready", card.inner_text()
         expect(card).to_contain_text(f"{len(applied)}/47곳 반영 · 1쪽")
         expect(card).to_contain_text("기준")
@@ -468,6 +468,7 @@ def verify_collection_report(browser, host, code, site, out):
                 AGENCIES[i][0] for i in sorted(applied)
             ]
         checked.update(
+            recovery=card.locator(".report-recovery").all_text_contents(),
             agencies=len(manifest),
             version=report["version"],
             generation=report["generation"],
@@ -484,7 +485,7 @@ def verify_collection_report(browser, host, code, site, out):
         # ordered editions, including their common cut-off, not only counts.
         count = len(applied)
         expect(tally).to_have_text(f"{count}/47")
-        settled(aggregate, "다시 만들기")
+        settled(aggregate)
         expect(aggregate).to_contain_text(f"{count}/47곳 반영 · {count}쪽")
         expect(aggregate.locator("ol li")).to_have_text([AGENCIES[i][0] for i in sorted(applied)])
         if peek:
@@ -643,7 +644,6 @@ def verify_collection_report(browser, host, code, site, out):
     deliver(15, 29)
     scan()
     first_guest(29)
-    second, _ = snapshot("04-report-30", changed, peek=True)
     for i in (30, 31):
         guest, frame = join(links[AGENCIES[i][0]])
         enter_name(guest, frame, AGENCIES[i][0])
@@ -652,6 +652,7 @@ def verify_collection_report(browser, host, code, site, out):
         guest.context.close()
     expect(btn(board, "작성 중 2")).to_be_visible()
     expect(btn(board, "미제출 15")).to_be_visible()
+    second, _ = snapshot("04-report-30", changed, "미제출 15곳", "작성 중 2곳", peek=True)
     btn(board, "미반영·보완 17곳").click()
     expect(board.locator(".collection-row>strong")).to_have_text([n for n, _ in AGENCIES[30:]])
     shot("03-attention-17")
@@ -705,7 +706,7 @@ def verify_collection_report(browser, host, code, site, out):
     scan()
     pending_source = edited
     if not live:
-        settled(card, "다시 작성", prior=edited)
+        settled(card, prior=edited)
         expect(card).to_have_attribute("data-status", "review")
         expect(card.locator("strong")).to_contain_text("검토 필요")
         expect(card.locator(".report-warning")).to_be_visible()
@@ -737,10 +738,15 @@ def verify_collection_report(browser, host, code, site, out):
     # The first late correction omits the required value. Retain its own
     # submission for review without replacing either published result.
     row = board.locator(".collection-row").filter(has_text=A)
+    call_count = len(provider.calls) if live else 0
     reply(201, 0, "blank", correction=True)
     scan()
     expect(row).to_contain_text("보완 필요 · 이전본 반영 중")
-    assert editions(A) == 2 and ready() == latest
+    assert editions(A) == 2
+    prior = closed
+    latest, closed = snapshot("09-kept-47", latest, overview, "이전본 반영 중", "정정본 별도 확인", A, peek=True)
+    assert files[closed.name]["source_hashes"] == files[prior.name]["source_hashes"]
+    assert not live or len(provider.calls) == call_count
     row.scroll_into_view_if_needed()
     expect(board.locator(".collection-held")).to_contain_text(A)
     btn(board, "미반영·보완 1곳").click()
@@ -748,10 +754,9 @@ def verify_collection_report(browser, host, code, site, out):
     shot("09-incomplete-47")
     compare([], "09-blank-comparison")
     btn(board, "전체 47").click()
-    assert download(btn(card, "한 쪽 보고서 다운로드"), "09-kept-47").read_bytes() == closed.read_bytes()
     kept = compilation(latest, closed, "09-kept-submissions-47")
     assert kept.read_bytes() == initial_book.read_bytes()
-    passed("A blank correction was recorded. The 20-person original, report and book stayed byte-identical.")
+    passed("A blank correction was recorded. Report status updated locally. The 20-person original and book stayed byte-identical.")
 
     corrections = [25, 28] if "fix-28" in docs else [25]
     for number, count in enumerate(corrections, start=1):
@@ -782,10 +787,14 @@ def verify_collection_report(browser, host, code, site, out):
                 # this generation actually reaches layout, even on a fast UI.
                 assert rendering.wait(90), "report worker did not start layout"
         if interrupt:
-            expect(card).to_have_attribute("data-status", "failed")
-            expect(card.get_by_role("alert")).to_be_visible()
+            recovery = card.locator(".report-recovery")
+            expect(recovery).to_be_visible(timeout=30000)
             expect(btn(card, "이전 보고서 열기")).to_be_visible()
-            shot("10-failed")
+            shot("10-recovering")
+            expect(recovery).to_have_attribute("data-state", "recovered", timeout=publication_timeout)
+            expect(recovery).to_contain_text("자동 복구 완료")
+            shot("10-recovered")
+            passed("A one-off layout failure recovered automatically with no new receipt or retry click.")
         assert editions(A) == 2 + number
         expect(tally).to_have_text("47/47")
         shot(f"10-auto-{count}")
@@ -807,6 +816,9 @@ def verify_collection_report(browser, host, code, site, out):
     revised, final = snapshot("11-current-47", latest, overview, peek=True)
     total = 2021 + (corrections[-1] - 20) + (26 - 21)
     assert files[final.name]["people"] == total
+    text = _compact("".join(files[final.name]["text"]))
+    for value in (f"{total-1035}명 증가", "추가 제출 17곳 986명 증가", f"정정 2곳 {total-2021}명 증가"):
+        assert _compact(value) in text, value
     changed_only(closed, final, 1)
     passed(
         f"Mail and coauthor receipts of 21 shared one edition. A guest revision to 26 brought 47 agencies to {total:,}."
@@ -873,6 +885,29 @@ def verify_collection_report(browser, host, code, site, out):
         "The report plus originals downloaded as 48 pages. The full first page, all 47 tables and the HTTPS response matched."
     )
 
+    if not live:
+        # A lasting outage must stop, leave the last success accessible and
+        # explain what failed. Do not shorten the service's retry schedule.
+        with patch("galpi.collection_report.render", return_value={"error": "layout"}) as broken:
+            btn(card, "보고 지침").click()
+            preferences.get_by_label("보고 지침", exact=True).fill("제출 현황 중심")
+            btn(preferences, "지침 저장").click()
+            expect(preferences).not_to_be_visible()
+            recovery = card.locator(".report-recovery")
+            expect(recovery).to_have_attribute("data-state", "stopped", timeout=90000)
+            expect(card).to_have_attribute("data-status", "failed")
+            expect(card).to_have_attribute("data-source", revised)
+            expect(card.get_by_role("alert")).to_contain_text("온편집")
+            expect(card.locator(".report-update")).to_contain_text("이전 보고서 유지")
+            expect(btn(card, "이전 보고서 열기")).to_be_visible()
+            expect(btn(card, "한 쪽 보고서 열기")).to_have_count(0)
+            recovery.locator("summary").click()
+            expect(recovery.locator("li")).to_have_count(3)
+            assert broken.call_count == 3
+            card.scroll_into_view_if_needed()
+            shot("14-recovery-stopped")
+            passed("A persistent failure stopped after two automatic retries and retained the last success.")
+
     # Independently reopen the file from disk in the standard editor.
     page.set_viewport_size({"width": 1640, "height": 1360})
     page.goto(host + "/", wait_until="domcontentloaded")
@@ -903,6 +938,7 @@ def verify_collection_report(browser, host, code, site, out):
     else:
         assert not provider.inputs
     assert (site.work.state.store.root / ".galpi-primary").is_file()
+    assert not retries
     results = dict(
         browser=browser.version,
         onedit=json.loads((out / "dist/onedit.json").read_bytes())["version"],
@@ -921,7 +957,6 @@ def verify_collection_report(browser, host, code, site, out):
         compilations=books,
         downloads_sha256={name: data["sha256"] for name, data in (files | books).items()}
         | {
-            "09-kept-47.hwpx": files["09-accepted-47.hwpx"]["sha256"],
             original.name: source_hash,
             old.name: old_hash,
             covered_file.name: covered["sha256"],

@@ -123,5 +123,5 @@ def test_retry_identical_offline_preview_only_on_timeout(monkeypatch):
     monkeypatch.setattr(engine, "_render_once", render)
     assert engine.render(None, "원고") == {"pages": 1}
     assert engine.render(None, "불일치") == {"error": "integrity"}
-    assert engine.render(None, "지연") == {"error": "runtime"}
+    assert engine.render(None, "지연") == {"error": "timeout"}
     assert seen == ["원고", "원고", "불일치", "지연", "지연"]

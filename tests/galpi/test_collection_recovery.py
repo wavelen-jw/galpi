@@ -1,0 +1,235 @@
+"""One report version at a time. All providers and HWPX inputs here are synthetic."""
+
+import asyncio
+import os
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from galpi import collection_recovery as recovery, collection_report as report
+from tests.galpi.test_collection import browsers, manager, site
+from tests.galpi.test_collection_report import (
+    OUTLINE, advance_report, dump_inputs, enable, job, line, revoke, sample,
+)
+from tests.galpi.test_collection_review import form, project
+
+
+def test_worker_recovers_first_invalid_manuscript_without_another_action(manager, project, job, advance_report):
+    provider = manager.web.models.allowed["luna"]
+    status, _, refresh = job
+    enable(job)
+    project[-1](form("교육 20명"), 1)
+    provider.replies.extend(["초안", OUTLINE.replace("{M1}", "9999명"), "재작성", OUTLINE])
+    first = refresh()
+    assert not first["current"] and first["recovery"]["events"][0]["category"] == "number"
+    advance_report(first)
+
+    async def observe():
+        async with report.attached(manager.web.work.state.onedit), asyncio.timeout(20):
+            while (state := await asyncio.to_thread(status))["status"] == "pending":
+                await asyncio.sleep(0.05)
+            return state
+
+    ready = asyncio.run(observe())
+    assert ready["status"] == "ready" and ready["recovery"]["state"] == "recovered"
+    assert ready["version"] == first["version"] and "20명" in line(ready, "analysis")["text"]
+    assert len(provider.inputs) == 4 and "9999명" not in dump_inputs(provider.inputs[2:])
+    assert first["recovery"]["events"][0]["reason"] in dump_inputs(provider.inputs[2])
+
+
+def test_automatic_retries_stop_with_previous_confirmed_file_and_manual_fallback(
+    manager, project, job, advance_report, monkeypatch
+):
+    path, key, _, deliver = project
+    status, change, refresh = job
+    store = manager.web.work.state.store
+    deliver(form("교육 20명"), 1)
+    refresh()
+    assert change("confirm").is_success
+    previous = status()["current"]
+    url = path + "/files/" + previous["source"] + "/download"
+    saved = manager.get(url).content
+    deliver(form("교육 25명"), 2)
+    monkeypatch.setattr(report, "render", lambda *_: dict(error="layout"))
+    for n, delay in enumerate(recovery.DELAYS, 1):
+        scheduled = refresh()
+        progress = scheduled["recovery"]
+        assert scheduled["status"] == "pending" and progress["state"] == "scheduled"
+        assert len(progress["events"]) == n and progress["nextAt"] == progress["events"][-1]["time"] + delay
+        assert scheduled["current"] == previous and scheduled["waiting"] == 1
+        assert change("confirm").status_code == change("retry").status_code == 409
+        assert report.claim(store, key) is None and key not in report.due(store)
+        advance_report(scheduled)
+        assert key in report.due(store)
+    stopped = refresh()
+    assert stopped["status"] == "failed" and stopped["recovery"]["state"] == "stopped"
+    assert len(stopped["recovery"]["events"]) == len(recovery.DELAYS) + 1
+    assert "온편집" in stopped["error"] and "다시 작성" in stopped["error"]
+    assert stopped["current"] == previous and manager.get(url).content == saved
+    assert key not in report.due(store) and refresh() == stopped
+    assert change("retry").is_success and not status()["recovery"]
+    monkeypatch.setattr(report, "render", lambda _, text: sample(text))
+    fixed = refresh()
+    assert fixed["status"] == "ready" and "25명" in line(fixed, "metrics")["text"]
+    assert fixed["confirmed"] == [previous] and manager.get(url).content == saved
+
+
+def test_new_edition_cancels_old_delay_and_late_failure(manager, project, job, monkeypatch):
+    _, key, _, deliver = project
+    status, _, refresh = job
+    store = manager.web.work.state.store
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(report, "render", lambda *_: dict(error="layout"))
+    old = refresh()
+    assert old["recovery"]["state"] == "scheduled"
+    deliver(form("교육 25명"), 2)
+    assert not status()["recovery"]
+
+    def delayed_failure(_, text):
+        assert "25명" in text
+        deliver(form("교육 30명"), 3)
+        return dict(error="layout")
+
+    monkeypatch.setattr(report, "render", delayed_failure)
+    changed = refresh()
+    assert changed["version"] == old["version"] + 2 and not changed["recovery"]
+    monkeypatch.setattr(report, "render", lambda _, text: sample(text))
+    ready = refresh()
+    assert ready["status"] == "ready" and "30명" in line(ready, "metrics")["text"]
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM collection_reports WHERE job=?", (key,)).fetchone()[0] == 1
+
+
+def test_retry_claim_is_exclusive_and_old_lease_cannot_publish_failure(manager, project, job, advance_report, monkeypatch):
+    _, key, _, deliver = project
+    status, _, refresh = job
+    store = manager.web.work.state.store
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(report, "render", lambda *_: dict(error="timeout"))
+    scheduled = refresh()
+    assert scheduled["recovery"]["events"][0]["code"] == "timeout"
+    advance_report(scheduled)
+    old, _ = report.claim(store, key)
+    assert old["recovery"] == scheduled["recovery"]["events"][0]
+    assert status()["recovery"]["state"] == "running"
+    assert report.claim(store, key) is None and key not in report.due(store)
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE collection_report_runs SET expires=0 WHERE job=?", (key,))
+    monkeypatch.setattr(report, "render", lambda _, text: sample(text))
+    ready = refresh()
+    assert ready["status"] == "ready" and ready["recovery"]["state"] == "recovered"
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        recovery.record(db, old, *recovery.failure("layout"))
+    assert status() == ready
+
+
+def test_retry_rechecks_access_and_never_persists_transport_details(
+    manager, project, job, advance_report, monkeypatch, caplog
+):
+    path, key, _, deliver = project
+    _, _, refresh = job
+    store = manager.web.work.state.store
+    provider = manager.web.models.allowed["luna"]
+    original = provider.stream
+    enable(job)
+    deliver(form("교육 20명", optional="철회한 자료"), 1)
+
+    async def broken(*args):
+        yield "delta", "작성 중"
+        raise TimeoutError("노출 금지 오류 상세")
+
+    monkeypatch.setattr(provider, "stream", broken)
+    scheduled = refresh()
+    assert scheduled["recovery"]["events"][0]["code"] == "connection"
+    with store.db() as db:
+        problem = db.execute("SELECT problem FROM collection_report_runs WHERE job=?", (key,)).fetchone()[0]
+    assert "노출 금지" not in problem + dump_inputs(scheduled) + caplog.text
+    revoke(manager, path)
+    advance_report(scheduled)
+    monkeypatch.setattr(provider, "stream", original)
+    provider.replies.extend(["재작성", OUTLINE])
+    ready = refresh()
+    assert ready["status"] == "ready" and ready["aiSources"] == 0
+    assert "철회한 자료" not in dump_inputs(provider.inputs)
+
+
+def test_layout_retry_keeps_verified_manuscript_without_new_ai_call(manager, project, job, monkeypatch):
+    provider = manager.web.models.allowed["luna"]
+    enable(job)
+    project[-1](form("교육 20명"), 1)
+    provider.replies.extend(["초안", OUTLINE])
+    rendered = []
+
+    def temporary(_, text):
+        rendered.append(text)
+        return dict(error="layout") if len(rendered) == 1 else sample(text)
+
+    monkeypatch.setattr(report, "render", temporary)
+    ready = job[2]()
+    assert ready["status"] == "ready" and ready["recovery"]["state"] == "recovered"
+    assert len(provider.inputs) == len(rendered) == 2 and rendered[0] == rendered[1]
+
+
+@pytest.mark.parametrize("reply,category,retry", [
+    (None, "empty", True),
+    ([], "empty", True),
+    ([{"type": "refusal", "refusal": "거절"}], "refused", False),
+])
+def test_no_terminal_response_or_empty_text_can_retry_but_refusal_cannot(
+    manager, project, job, monkeypatch, reply, category, retry
+):
+    provider = manager.web.models.allowed["luna"]
+    enable(job)
+    project[-1](form("교육 20명"), 1)
+
+    async def stream(*args):
+        if reply is not None:
+            yield "response", dict(status="completed", output=[dict(role="assistant", type="message", content=reply)])
+
+    monkeypatch.setattr(provider, "stream", stream)
+    result = job[2]()
+    assert result["recovery"]["events"][0]["category"] == category
+    assert result["status"] == ("pending" if retry else "failed") and not result["current"]
+
+
+@pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="isolated PostgreSQL only")
+def test_retry_schedule_survives_postgres_migration_and_restart(manager, project, job, advance_report, monkeypatch):
+    from galpi.backend.store import Store
+    from galpi.pg_primary import promote
+    from galpi.pg_transfer import postgres, statement
+
+    _, key, _, deliver = project
+    root = manager.web.work.state.store.root
+    owner = manager.headers["X-Galpi-Workspace"]
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(report, "render", lambda *_: dict(error="layout"))
+    scheduled = job[2]()
+    namespace = "galpi_recovery" + uuid4().hex
+
+    def restart():
+        store = Store(root)
+        report.backfill(store)
+        with store.db() as db:
+            status = report.describe(store, db, key, owner)
+        assert status["recovery"] == scheduled["recovery"] and key not in report.due(store)
+        advance_report(status)
+        assert key in report.due(store)
+        asyncio.run(report.build(SimpleNamespace(store=store), key))
+        with store.db() as db:
+            return report.describe(store, db, key, owner)
+
+    with postgres() as pg:
+        promote(root, pg, namespace)
+        try:
+            scheduled = restart()
+            assert scheduled["status"] == "pending" and len(scheduled["recovery"]["events"]) == 2
+            monkeypatch.setattr(report, "render", lambda _, text: sample(text))
+            ready = restart()
+            assert ready["status"] == "ready" and ready["recovery"]["state"] == "recovered"
+            assert "20명" in line(ready, "metrics")["text"]
+        finally:
+            pg.rollback()
+            pg.execute(statement("DROP SCHEMA {} CASCADE", namespace))

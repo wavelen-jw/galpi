@@ -34,6 +34,22 @@ def job(manager, project, monkeypatch):
     return status, change, refresh
 
 
+@pytest.fixture
+def advance_report(monkeypatch):
+    from galpi import collection_review
+
+    clock = [report.now()]
+    for mod in (report, report.recovery, collection_review):
+        monkeypatch.setattr(mod, "now", lambda: clock[0])
+
+    def advance(state):
+        scheduled = state["recovery"]["nextAt"]
+        assert scheduled > clock[0]
+        clock[0] = scheduled
+
+    return advance
+
+
 def line(state, key):
     return next(x for x in state["lines"] if x["id"] == key)
 
@@ -98,8 +114,15 @@ def test_reviewed_editions_and_recontact_do_not_trigger_unnecessary_work(manager
     first = refresh()
     assert first["status"] == "ready" and first["current"]["pages"] == 1
     deliver(twenty, 3)
-    deliver(form(" ", optional="정정"), 4)
     assert status() == first
+    deliver(form(" ", optional="정정"), 4)
+    flagged = refresh()
+    assert flagged["status"] == "ready" and flagged["current"]["inputs"] == first["current"]["inputs"]
+    assert line(flagged, "metrics") == line(first, "metrics")
+    assert "이전본 반영" in line(flagged, "tracking")["text"]
+    assert len(calls) == 1
+    with manager.web.work.state.store.db() as db:
+        assert db.execute("SELECT count(DISTINCT generation) FROM collection_reports WHERE job=?", (key,)).fetchone()[0] == 1
     other = manager.get(path).json()["targets"][1]["id"]
     deliver(form("교육 0명"), 5, agency=other)
     assert status()["waiting"] == 1
@@ -262,12 +285,13 @@ def test_opt_in_model_grant_and_unsupported_claim(manager, project, job):
     deliver(form("교육 25명"), 2)
     provider.replies.extend(["두 번째 초안", OUTLINE.replace("{M1}", "1000명")])
     second = refresh()
-    assert second["status"] == "failed" and "AI" in second["error"]
+    assert second["status"] == "pending" and second["recovery"]["state"] == "scheduled"
+    assert second["recovery"]["events"][0]["category"] == "number"
     assert second["current"] == assisted["current"] and second["waiting"] == 1
     assert len(provider.inputs) == 4
     assert change("save", ai=False).is_success
     third = refresh()
-    assert not third["aiUsed"] and "25명" in line(third, "metrics")["text"] and len(provider.inputs) == 4
+    assert not third["aiUsed"] and not third["recovery"] and "25명" in line(third, "metrics")["text"] and len(provider.inputs) == 4
 
 
 def test_full_report_edit_correction_and_confirmation(manager, project, job):
@@ -354,9 +378,10 @@ def test_revocation_during_layout_preserves_previous(manager, project, job, monk
     assert refresh()["aiUsed"] and "시험 문장" not in dump_inputs(provider.inputs[2])
 
 
-def test_rejected_draft_keeps_previous_and_retries_without_reauthorization(manager, project, job):
-    _, _, _, deliver = project
-    _, change, refresh = job
+def test_rejected_draft_keeps_previous_and_retries_without_reauthorization(manager, project, job, advance_report):
+    _, key, _, deliver = project
+    status, change, refresh = job
+    store = manager.web.work.state.store
     provider = manager.web.models.allowed["luna"]
     enable(job)
     deliver(form("교육 20명"), 1)
@@ -366,12 +391,21 @@ def test_rejected_draft_keeps_previous_and_retries_without_reauthorization(manag
     deliver(form("교육 25명"), 2)
     provider.replies.extend(["정정", OUTLINE.replace("{M1}", "{M999}")])
     rejected = refresh()
-    assert rejected["status"] == "failed" and rejected["error"] == report.ERRORS["manuscript"]
-    assert rejected["current"] == first["current"]
-    assert change("retry").is_success
+    assert rejected["status"] == "pending" and rejected["recovery"]["state"] == "scheduled"
+    assert rejected["recovery"]["events"][0]["reason"] and rejected["current"] == first["current"]
+    assert "M999" not in dump_inputs(rejected)
+    assert change("retry").status_code == 409
+    report.backfill(store)
+    assert key not in report.due(store) and refresh() == rejected and len(provider.inputs) == 4
+    advance_report(rejected)
+    assert key in report.due(store)
     provider.replies.extend(["재작성", OUTLINE])
     revised = refresh()
     assert revised["status"] == "ready" and revised["current"]["source"] != first["current"]["source"]
+    assert revised["recovery"]["state"] == "recovered" and not revised["error"]
+    assert revised["recovery"]["events"] == rejected["recovery"]["events"]
+    assert revised["recovery"]["completedAt"] == revised["current"]["created"]
+    assert key not in report.due(store) and status() == revised and len(provider.inputs) == 6
 
 
 def test_provider_unavailable_never_silently_downgrades(manager, project, job, monkeypatch):
@@ -514,7 +548,7 @@ def test_only_empty_length_failure_gets_existing_provider_budget(manager, projec
         assert budgets[0] == budgets[2] < budgets[1] == provider.empty_recovery_output_cap
 
 
-def test_full_body_approval_preexisting_and_corrected_only(manager, project, job):
+def test_full_body_approval_preexisting_and_corrected_only(manager, project, job, advance_report):
     path, _, _, deliver = project
     provider = manager.web.models.allowed["luna"]
     status, change, refresh = job
@@ -543,8 +577,14 @@ def test_full_body_approval_preexisting_and_corrected_only(manager, project, job
     deliver(form("교육 30명", optional="분석 누락 시험"), 4, agency=second)
     provider.replies.append("## A1\n기록 누락 시험")
     failed = refresh()
-    assert failed["status"] == "failed" and failed["current"]["source"] != first["current"]["source"]
+    assert failed["status"] == "pending" and failed["current"]["source"] != first["current"]["source"]
+    assert failed["recovery"]["events"][0]["code"] == "reading"
     assert "분석 누락 시험" in dump_inputs(provider.inputs[-1])
+    advance_report(failed)
+    provider.replies.extend(["## A2\n누락 보완", "정정 분석", OUTLINE])
+    assert refresh()["status"] == "ready"
+    assert "최종 승인" not in dump_inputs(provider.inputs[-3])
+    assert summaries(-2) == {"A1": "승인", "A2": "누락 보완"}
 
 
 def test_large_document_partition_preserves_every_character_and_keys():
@@ -562,7 +602,11 @@ def test_large_document_partition_preserves_every_character_and_keys():
     assert len(parts) > 3
     assert all(room(Small, request("읽기" + dump(g))) >= 0 for g in parts)
     assert {k: "".join(g.get(k, "") for g in parts) for k in docs} == docs
-    for reply in ("## A1\n검토", "## A1\n검토\n## A2\n", "## A1\n검토\n## A1\n중복\n## A2\n참고"):
+    assert notes(" ### **A1**\r\n검토\r\n## A2\n참고", docs) == {"A1": "검토", "A2": "참고"}
+    for reply in (
+        "## A1\n검토", "## A1\n검토\n### 잘못된 기관\n오류\n## A2\n참고",
+        "## A1\n검토\n## A2\n", "## A1\n검토\n## A1\n중복\n## A2\n참고",
+    ):
         with pytest.raises(Unavailable):
             notes(reply, docs)
 

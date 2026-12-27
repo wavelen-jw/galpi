@@ -5,7 +5,7 @@ import json
 import re
 
 from .backend.store import digest
-from .collection_analysis import UNITS
+from .collection_analysis import UNITS, safe_measure
 from .collection_text import MASK
 
 
@@ -70,6 +70,11 @@ def previous(record, task, data, allowed):
             or not set(old.get("lineage", [])) <= allowed
             or not set(old["sources"].values()) <= allowed):
         return
+    # Legacy snapshots may have copied a masked contact into a metric name.
+    # The old prose can quote that name too. Retain the archive only locally.
+    for labels in (old["metrics"], *old["labels"].values()):
+        if any(not safe_measure(name, old["slots"][ref]) for ref, name in labels.items()):
+            return
     # Never use text, edit, or the locally resolved auto field. The old data
     # are comparison material, not another set of submissions to aggregate.
     prior = {r["id"]: dict(section=r["section"], sentence=r["raw"]) for r in rows}
