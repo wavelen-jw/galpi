@@ -93,8 +93,8 @@ def blocked(db, key, version):
                            (key, version)).fetchone())
 
 
-def log_event(db, uid, action, kind, key, version, name, scope="", reason="", *, revision=0):
+def log_event(db, uid, action, kind, key, version, name, scope="", reason="", *, revision=0, feedback=""):
     return db.execute("""INSERT INTO galpi_market_events
-        (created,actor,action,kind,source,version,revision,name,scope,reason)
-        VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id""",
-        (time_ns() // 1000, uid, action, kind, key, str(version), revision, name, scope, reason)).fetchone()[0]
+        (created,actor,action,kind,source,version,revision,name,scope,reason,feedback)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",
+        (time_ns() // 1000, uid, action, kind, key, str(version), revision, name, scope, reason, feedback)).fetchone()[0]

@@ -6,7 +6,8 @@ from starlette.exceptions import HTTPException
 from .backend.store import dump, now
 from .connectors import Problem, _all
 from .plugins import _Directory
-from .writing import personal
+from .writing import personal, market_editions as skill_versions
+from . import market_inbox
 
 FIELDS = ["보고서·문서작성", "법령·제도", "예산·회계", "인사·복무", "회의·일정", "민원·상담", "데이터 분석", "업무 자동화", "기타"]
 ROLES = {"knowledge": "지식 자료", "example": "모범 사례", "template": "출력 서식"}
@@ -41,11 +42,13 @@ def _decorate(item, row, org, *, admin=False):
     if not current and not (admin or item["owned"] or item.get("marketVersion") == row["version"]):
         return item
     status = row["status"]
-    if item["kind"] == "bundle":
+    if item["kind"] == "bundle" or ((admin or item["owned"]) and item["kind"] in ("plugin","skill")):
         if status == "public":
             item["marketVersion"] = row["version"]
         elif status in ("pending", "rejected"):
             item["reviewVersion"] = row["version"]
+        if item["kind"] == "skill" and not row["snapshot"] and status in ("pending","public"):
+            status = "outdated"
     elif not current and item.get("marketVersion") != row["version"] and status in ("public", "pending"):
         status = "outdated"
     # Older listings used whole seconds. Break same-second ties on new submissions.
@@ -56,6 +59,9 @@ def _decorate(item, row, org, *, admin=False):
                 example=row["example"], tags=row["tags"], org=row["org"])
     item["published"] = item["status"] == "public"
     item["recommended"] = item["published"] and row["recommended"]
+    if admin or item["owned"]:
+        item["feedback"] = row["feedback"]
+        item["draftChanged"] = item["version"] != (row["review"] or row)["version"]
     # Only the author and the reviewer see the requested edition. Everyone
     # else gets the live metadata, including its original recommendation.
     if (admin or item["owned"]) and (review := row["review"]):
@@ -89,28 +95,43 @@ def _skills(db, owner, uid, rows, allowed):
                          example=skill["inputs"], permissions=["사용자가 선택한 자료"])
     names = db.execute("SELECT display_name FROM galpi_accounts WHERE workspace=?", (uid,)).fetchone()
     visible = list(personal._visible(db, owner, discovery=True))
-    # One metadata query for all visible skills, never original content, chat or evidence.
+    global_share = store.allow_global_sharing(db)
+    # Read metadata in batches. Never look up the author's newer private
+    # attachments for the recipient of a different, published edition.
     assets: dict[str, list] = {}
-    if any(s["attached"] for s in visible):
+    current = [s["key"] for s in visible if s["attached"] and not s.get("_snapshot")]
+    snapshots = [s for s in visible if s["attached"] and s.get("_snapshot")]
+    if current:
         for a in db.execute("""SELECT skill,id,role,name,published FROM galpi_skill_assets
-                WHERE skill=ANY(?::text[]) ORDER BY skill,position""", ([s["key"] for s in visible if s["attached"]],)):
+                WHERE skill=ANY(?::text[]) ORDER BY skill,position""", (current,)):
+            assets.setdefault(a["skill"], []).append(a)
+    if snapshots:
+        for a in db.execute("""SELECT f.skill,f.id,f.role,f.name FROM galpi_market_skill_assets f
+                JOIN unnest(?::text[],?::text[]) AS v(skill,version) USING(skill,version)
+                JOIN galpi_market m ON m.kind='skill' AND m.source=f.skill AND m.version=f.version
+                    AND m.status='public' AND f.id=ANY(m.assets)
+                ORDER BY f.skill,f.position""",
+                ([s["key"] for s in snapshots],[s["sha256"] for s in snapshots])):
             assets.setdefault(a["skill"], []).append(a)
     for s in visible:
         key = s["key"]
         row = rows.get(("skill", key))
         own = s["owned"]
-        selected = row["assets"] if row and row["version"] == s["sha256"] else []
+        offer = (row["review"] or row) if row and own else row
+        selected = offer["assets"] if offer and offer["version"] == s["sha256"] else []
         materials = [_skill_material(a) for a in assets.get(key, [])
                      if (a["id"] in selected if own else
                          ((s.get("direct") and a["published"]) or a["id"] in s.get("_marketAssets", [])))]
         item = _entry("skill", key, s["sha256"], s["title"], s["description"],
                       (names[0] or "사용자") if own else s["author"], installed=own or s["added"], owned=own,
                       direct=s.get("direct", False), available=s["available"],
+                      _offerTime=s.get("_offerTime", 0),
                       updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"], materials=materials,
                       example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.",
                       conditions=["대화에 적용하면 지침과 허용한 자료만 사용합니다."],
                       permissions=["작성 지침", *(["공유 자료의 관련 구간"] if materials else [])])
         if own:
+            item["sharing"] = s["audience"] != "private" and (s["audience"] != "all" or global_share)
             item["assetChoices"] = [dict(id=a["id"], name=_skill_material(a), selected=a["id"] in selected)
                                     for a in assets.get(key, [])]
         if conn := s.get("connection"):
@@ -138,11 +159,13 @@ def _plugins(registry, db, uid):
             conditions.append(app["url"])
         latest = app["latest"] if any(v["version"] == app["latest"] and not v.get("blocked") for v in app["versions"]) else app["version"]
         service = directory.apps.get(app.get("url"))
+        offer_time = next((v["created"] for v in app["versions"] if v["version"] == latest),0)
         yield _entry("plugin", app["id"], app["version"], app["name"], app["description"], app["author"],
                      requiresLogin=bool(service and service.login),
                      blocked=app.get("blocked", False), available=not app.get("blocked") and directory.allowed(uid, app.get("url")),
                      installed=app["installed"], owned=app["owned"],
                      direct=app["direct"], permissions=app["permissions"], materials=[included[mode]],
+                     sharing=bool(app.get("users") or app.get("orgs")), _offerTime=offer_time,
                      marketVersion=str(app.get("marketVersion", "")), latest=str(latest),
                      workKey=app.get("workKey"), workUpdated=app.get("workUpdated"), conditions=conditions,
                      example="미리보기 후 내 도구에 추가하고 @" + app["name"] + "으로 실행하세요.")
@@ -155,6 +178,9 @@ def _records(db, uid=None):
               AND atttypid='jsonb'::regtype AND NOT attisdropped AND NOT attnotnull
               AND to_regclass('galpi_market_pins') IS NOT NULL
               AND to_regclass('galpi_market_events') IS NOT NULL
+              AND to_regclass('galpi_market_inbox') IS NOT NULL
+              AND to_regclass('galpi_market_update_reads') IS NOT NULL
+              AND to_regclass('galpi_market_skill_files') IS NOT NULL
               AND to_regclass('galpi_market_blocks') IS NOT NULL""").fetchone():
         raise Problem("업무도구 마켓 DB 업그레이드가 필요합니다.", 503)
     if bundles and not db.execute("""SELECT 1 WHERE
@@ -167,11 +193,14 @@ def _records(db, uid=None):
                           AND conname='galpi_market_tool_kind_check')""").fetchone():
         raise Problem("업무도구 묶음을 사용하려면 마켓 DB 업그레이드가 필요합니다.", 503)
     # With bundles off, the existing three-tool market needs no bundle columns.
-    review = "coalesce(plugin_review,bundle_review)" if bundles else "plugin_review"
+    review = "coalesce(plugin_review,skill_review,bundle_review)" if bundles else "coalesce(plugin_review,skill_review)"
     return {(r["kind"], r["source"]): r for r in db.execute(f"""SELECT kind,source,owner,version,
         revision,status,scope,org,field,tags,example,assets,created,recommended,
+        CASE WHEN ?=1 OR owner=? THEN feedback ELSE '' END AS feedback,
+        EXISTS (SELECT 1 FROM galpi_market_skills s WHERE s.skill=m.source AND s.version=m.version
+            AND s.owner=m.owner) AS snapshot,
         CASE WHEN ?=1 OR owner=? THEN {review} END AS review FROM galpi_market
-        WHERE ?=1 OR kind<>'bundle'""", (int(uid is None), uid, int(bundles)))}
+        m WHERE ?=1 OR kind<>'bundle'""", (int(uid is None),uid,int(uid is None),uid,int(bundles)))}
 
 
 def _visible_tools(registry, db, uid, model, rows):
@@ -206,7 +235,7 @@ def _catalog(registry, db, uid, model) -> dict:
             items.append(_decorate(_entry("bundle", **bundle), row, org))
         payload.update(bundleAccounts=accounts,
                        bundleOrgs=sorted({group for group in registry.organizations.values() if group}))
-    return store.enrich(db, payload, uid)
+    return market_inbox.attach(db, uid, store.enrich(db, payload, uid))
 
 
 def _target(payload, data) -> dict:
@@ -227,20 +256,22 @@ def _strings(values, maximum, length):
 
 
 def _review_column(kind):
-    return "bundle_review" if kind == "bundle" else "plugin_review"
+    return {"bundle":"bundle_review", "skill":"skill_review"}.get(kind, "plugin_review")
 
 
 def _queue_update(registry, db, uid, kind, key, review):
     # BEGIN IMMEDIATE serializes requests, moderation, releases and stops.
     # Keep the intersection of approved and requested audiences. A reduction
     # takes effect now and is never undone by rejection or withdrawal.
-    live = db.execute("""SELECT scope,org FROM galpi_market
-        WHERE kind=? AND source=? AND owner=? AND status='public'""", (kind, key, uid)).fetchone()
+    live = db.execute("""SELECT scope,org FROM galpi_market m
+        WHERE kind=? AND source=? AND owner=? AND status='public'
+          AND (kind<>'skill' OR EXISTS (SELECT 1 FROM galpi_market_skills e
+            WHERE e.skill=m.source AND e.version=m.version AND e.owner=m.owner))""", (kind, key, uid)).fetchone()
     if not live or (live["scope"] == review["scope"] == "org" and live["org"] != review["org"]):
         return False
     narrow = live["scope"] == "all" and review["scope"] == "org"
     db.execute(f"""UPDATE galpi_market SET {_review_column(kind)}=?::jsonb,
-              revision=revision+1,scope=?,org=? WHERE kind=? AND source=?""",
+              revision=revision+1,scope=?,org=?,feedback='' WHERE kind=? AND source=?""",
         (dump(review), "org" if narrow else live["scope"], review["org"] if narrow else live["org"], kind, key))
     if narrow and kind == "plugin":
         plugin_store.revoke_market(db, key, registry.organizations)
@@ -268,11 +299,15 @@ def _publish(registry, db, uid, data, item, *, admin=False):
     status = "pending" if approval else "public"
     review.log(db, uid, "게시 신청" if approval else "마켓 게시", dict(item, scope=scope, org=org))
     edition = tool_bundles.edition(db, uid, key, item["version"]) if kind == "bundle" else None
-    if kind in ("plugin", "bundle") and approval:
+    if kind == "skill":
+        skill_versions.capture(db,uid,key,item["version"],assets)
+    if kind in ("plugin", "bundle", "skill") and approval:
         request: dict = dict(status=status, version=item["version"], scope=scope, org=org,
                             field=field, tags=tags, example=example.strip())
         if edition:
             request["edition"] = edition
+        if kind == "skill":
+            request["assets"] = assets
         if _queue_update(registry, db, uid, kind, key, request):
             return
     db.execute(f"""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,
@@ -280,7 +315,7 @@ def _publish(registry, db, uid, data, item, *, admin=False):
         ON CONFLICT(kind,source) DO UPDATE SET version=excluded.version,owner=excluded.owner,
         revision=galpi_market.revision+1,status=excluded.status,scope=excluded.scope,org=excluded.org,
         field=excluded.field,tags=excluded.tags,example=excluded.example,assets=excluded.assets,
-        created=excluded.created,recommended=false,{_review_column(kind)}=NULL""",
+        created=excluded.created,recommended=false,feedback='',{_review_column(kind)}=NULL""",
         (kind, key, uid, item["version"], status, scope, org, field, tags, example.strip(), assets,
          time_ns() // 1_000_000))
     if kind == "bundle":
@@ -348,6 +383,8 @@ def user(registry, db, uid, model, data):
     payload = _catalog(registry, db, uid, model)
     if action == "market.list":
         return payload
+    if action == "market.read":
+        return market_inbox.mark(db, uid, payload, data)
     if action.startswith("market.bundle."):
         target = None if action == "market.bundle.create" else _target(payload, data)
         key = tool_bundles.change(db, uid, payload, data, target)
@@ -381,7 +418,7 @@ def user(registry, db, uid, model, data):
         if item["status"] != "pending" or (not item.get("live") and item["kind"] != "bundle"):
             raise Problem(STALE, 409)
         if item.get("live"):
-            db.execute(f"""UPDATE galpi_market SET {_review_column(item["kind"])}=NULL,revision=revision+1
+            db.execute(f"""UPDATE galpi_market SET {_review_column(item["kind"])}=NULL,revision=revision+1,feedback=''
                 WHERE kind=? AND source=?""", (item["kind"], item["id"]))
         else:
             _stop(registry, db, item)
@@ -392,6 +429,8 @@ def user(registry, db, uid, model, data):
     if action in ("market.stop", "market.withdraw"):
         event = "신청 취소" if action == "market.withdraw" or not item["published"] else "게시 중지"
         review.log_listing(db, uid, event, item, withdraw=action == "market.withdraw" and bool(item.get("live")))
+    if item["kind"] == "skill" and action in ("market.stop","market.withdraw","market.publish"):
+        skill_versions.prune(db,item["id"])
     return _catalog(registry, db, uid, model)
 
 
@@ -401,15 +440,7 @@ def _submitted(registry, db, rows):
     authors = {r[0]: r[1] or "사용자" for r in db.execute("""SELECT workspace,display_name FROM galpi_accounts
         WHERE workspace IN (SELECT owner FROM galpi_market) AND first_login IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM settings WHERE name='work.suspended.'||workspace AND value='1')""")}
-    skills = {r[0]: r for r in db.execute("""SELECT p.id,p.title,p.description FROM galpi_market m
-        JOIN galpi_writing_skills p ON p.id=m.source AND p.pin=m.version AND p.owner='@account-'||m.owner
-        WHERE m.kind='skill'""")}
-    attachments: dict[str, list] = {}
-    for a in db.execute("""SELECT f.skill,f.name,f.role,f.available FROM galpi_market m
-            JOIN galpi_skill_files f ON f.skill=m.source AND f.id=ANY(m.assets)
-            JOIN galpi_writing_skills p ON p.id=f.skill AND p.pin=m.version AND p.owner='@account-'||m.owner
-            WHERE m.kind='skill' ORDER BY f.skill,f.position"""):
-        attachments.setdefault(a["skill"], []).append(a)
+    skills, attachments = skill_versions.submitted(db)
     apps = {r[0]: r for r in db.execute("""SELECT v.plugin,v.name,v.description,v.kind,v.permissions,v.address,
             coalesce(b.active,false) AS blocked,
             active.name AS live_name,active.permissions AS live_permissions
@@ -452,7 +483,7 @@ def _submitted(registry, db, rows):
             files = attachments.get(key, [])
             item["materials"] = [_skill_material(a) for a in files]
             item["permissions"] = ["작성 지침"]
-            if len(files) != len(row["assets"]) or not all(f["available"] for f in files):
+            if len(files) != len((row["review"] or row)["assets"]) or not all(f["available"] for f in files):
                 item["available"] = False
         else:
             item["permissions"] = source["permissions"]
@@ -525,6 +556,8 @@ def _moderate(registry, db, uid, data, item):
             # Promote exactly what the operator reviewed, never the author's
             # latest upload. The database transaction also reconciles grants.
             edition = "bundle_edition=bundle_review->'edition'," if kind == "bundle" else ""
+            if kind == "skill":
+                edition = "assets=ARRAY(SELECT jsonb_array_elements_text(skill_review->'assets')),"
             db.execute(f"""UPDATE galpi_market SET revision=revision+1, {edition}{column}=NULL,
                     version=?,scope=?,org=?,field=?,tags=?,example=?,created=?,recommended=false
                     WHERE kind=? AND source=?""",
@@ -594,7 +627,14 @@ def admin(registry, db, uid, data, name):
             label = {"market.stop":"게시 중지", "market.approve":"승인", "market.reject":"반려",
                      "market.recommend":"추천" if data.get("recommended") else "추천 해제"}[action]
             if action in ("market.stop", "market.recommend"):
-                review.log_listing(db, uid, label, item, reason)
+                event = review.log_listing(db, uid, label, item, reason)
             else:
-                review.log(db, uid, label, item, reason)
+                feedback = review.feedback(data, required=action == "market.reject")
+                db.execute("UPDATE galpi_market SET feedback=? WHERE kind=? AND source=?",
+                           (feedback,item["kind"],item["id"]))
+                event = review.log(db, uid, label, item, reason, feedback=feedback)
+            if action != "market.recommend":
+                market_inbox.deliver(db,event)
+                if item["kind"] == "skill":
+                    skill_versions.prune(db,item["id"])
     return _dashboard(registry, db, uid)

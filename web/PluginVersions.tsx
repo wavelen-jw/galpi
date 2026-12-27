@@ -2,6 +2,7 @@ import {useState} from "react";
 import type {PluginItem, Version} from "./PluginLibrary";
 import {permissionHelp, pluginPermissions} from "./pluginPermissions";
 import {Icon} from "./ui";
+import {EditionCompatibility} from "./PluginCompatibility";
 
 export const kinds = {html:"HTML",zip:"ZIP",url:"내부 서비스"};
 export const expanded = (before:string[],after:string[])=>after.some(p=>!before.includes(p));
@@ -31,8 +32,8 @@ export function PermissionDiff({before,after,checked,change}:{
 }
 
 export type VersionChange = {target:number;permissions:string[];confirm:boolean};
-export function PluginVersions({item,keep,change}:{
-  item:PluginItem;keep:()=>void;change:(action:"switch"|"restore",data:VersionChange)=>void;
+export function PluginVersions({account,item,keep,change}:{
+  account:string;item:PluginItem;keep:()=>void;change:(action:"switch"|"restore",data:VersionChange)=>void;
 }) {
   const [selection,select]=useState(item.versions.find(v=>v.version!==item.version&&!v.blocked)?.version??item.version);
   const [approved,approve]=useState(false);
@@ -68,6 +69,7 @@ export function PluginVersions({item,keep,change}:{
       <p>긴급 차단된 판본은 실행하거나 복원할 수 없습니다.</p>
       <button className="secondary" onClick={keep}>상세로 돌아가기</button>
     </div>:<>
+    <EditionCompatibility account={account} id={item.id} version={target.version}/>
     <PermissionDiff before={item.permissions} after={target.permissions} checked={approved} change={approve}/>
     {target.version!==item.version&&<small>새 버전에서 호환되는 계정 작업과 같은 탭의 임시 작업을 복원할 수 있습니다. 저장본은 판본별로 유지됩니다.
       {(item.kind==="url"||target.kind==="url")&&" 내부 서비스 주소·설정·로그인 계정이 바뀌면 이전 작업에 접근할 수 없습니다. 변경 전 현재 앱에서 저장본을 내려받으세요."}</small>}

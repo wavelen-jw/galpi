@@ -191,7 +191,7 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
             </select>
           </label>
           {paused && <p className="writing-need" role="alert">전체 직접 공유가 중지되었습니다. 다른 범위를 선택하면 저장할 수 있습니다.</p>}
-          <small>직접 공유 범위만 바꾸면 기존 마켓 게시는 유지됩니다. 지침이나 자료를 바꾸면 업무도구에서 다시 게시하세요.</small>
+          <small>수정한 지침과 자료는 직접 공유 대상에게 적용됩니다. 마켓에는 기존 게시본이 유지됩니다. 변경본은 업무도구에서 별도로 게시하세요.</small>
           {skill.audience==="people" && <label>공유할 이메일
             <textarea aria-label="공유할 이메일" value={emails} onChange={e=>{addresses(e.target.value);touched(true);issue("");}}
               placeholder="갈피에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>

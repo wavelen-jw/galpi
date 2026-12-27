@@ -15,6 +15,7 @@ from galpi.backend.runtime import limits
 from galpi.backend.store import digest, dump, now, uid
 from galpi.recall import terms
 from galpi.shared import Member
+from . import market_editions
 
 GUIDE_LIMIT = 16_384
 # Each file may require a full passage scan or a copy. Keep enough room per
@@ -164,21 +165,31 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
     # discovery is for the explicit library, never an account-wide auto scan.
     # Market access is a separate grant for an exact edition and a specific
     # list of asset IDs. Only discovery may start from all publications.
-    grants = """SELECT source,version,owner,assets FROM galpi_market
-        WHERE kind='skill' AND status='public' AND (scope='all' OR org=:org)
-        AND (:discover=1 OR source=:key OR source IN
-            (SELECT skill FROM galpi_skill_additions WHERE owner=:owner))""" if tool_market_store.ready(db) else (
-        "SELECT '' AS source,'' AS version,'' AS owner,ARRAY[]::text[] AS assets WHERE FALSE")
+    grants = """SELECT m.source,m.version,m.owner,m.assets,s.title,s.description,s.cost,s.updated,s.meta
+        FROM galpi_market m JOIN galpi_market_skills s
+            ON s.skill=m.source AND s.version=m.version AND s.owner=m.owner
+        WHERE m.kind='skill' AND m.status='public' AND (m.scope='all' OR m.org=:org)
+        AND (:discover=1 OR m.source=:key OR m.source IN
+            (SELECT skill FROM galpi_skill_additions WHERE owner=:owner))
+        AND cardinality(m.assets)=(SELECT count(*) FROM galpi_market_skill_files f
+            WHERE f.skill=m.source AND f.version=m.version AND f.id=ANY(m.assets) AND f.available=1)
+        """ if market_editions.ready(db) else (
+        """SELECT '' AS source,'' AS version,'' AS owner,ARRAY[]::text[] AS assets,'' AS title,
+        '' AS description,0 AS cost,0 AS updated,'' AS meta WHERE FALSE""")
+    # A direct recipient can access the editable revision. If their installed
+    # version is still approved, keep that exact grant until it is superseded.
     rows = db.execute("""WITH grants AS (""" + grants + """), wanted(id) AS (
             SELECT :key WHERE :key<>''
             UNION SELECT skill FROM galpi_skill_additions WHERE owner=:owner AND :key=''
             UNION SELECT id FROM galpi_writing_skills
                 WHERE audience IN ('all','people','workspace') AND :key='' AND :auto=0
             UNION SELECT source FROM grants WHERE :discover=1),
-        visible AS (
+        entitled AS (
         SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,p.updated,u.display_name,
         m.value AS market, disabled.name IS NULL AS automatic, x.pin AS added,
-        g.assets AS granted, ((p.audience='all' AND :global_share=1) OR
+        g.version,g.title AS public_title,g.description AS public_description,g.meta AS public_meta,
+        g.cost AS public_cost,g.updated AS public_updated,g.assets,
+        ((p.audience='all' AND :global_share=1) OR
           (p.audience='people' AND EXISTS (
             SELECT 1 FROM galpi_skill_people WHERE skill=p.id AND account=:account)) OR
           (p.audience='workspace' AND EXISTS (
@@ -186,18 +197,34 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
             AND EXISTS (SELECT 1 FROM team_members WHERE team=p.team AND account=u.workspace AND joined=1))) AS direct
         FROM wanted w JOIN galpi_writing_skills p ON p.id=w.id
         JOIN galpi_accounts u ON u.workspace=substr(p.owner,10) AND p.owner=('@account-' || u.workspace)
-        LEFT JOIN grants g ON g.source=p.id AND g.version=p.pin AND g.owner=u.workspace
+        LEFT JOIN grants g ON g.source=p.id AND g.owner=u.workspace
         LEFT JOIN galpi_skill_additions x ON x.skill=p.id AND x.owner=:owner
         LEFT JOIN settings m ON m.name=:market||p.id
         LEFT JOIN settings disabled ON disabled.name=:manual||p.id||'.'||:owner
-        WHERE p.owner<>:owner AND (:auto=0 OR (x.pin=p.pin AND disabled.name IS NULL))
+        WHERE p.owner<>:owner AND (:auto=0 OR (x.pin IS NOT NULL AND disabled.name IS NULL))
         AND u.first_login IS NOT NULL AND NOT EXISTS (
-            SELECT 1 FROM settings WHERE name=('work.suspended.' || u.workspace) AND value='1'))
-        SELECT v.*, EXISTS(SELECT 1 FROM galpi_skill_assets a WHERE a.skill=v.id AND
-            ((v.direct AND a.published=1) OR a.id=ANY(v.granted))) AS attached
-        FROM visible v WHERE (v.direct OR v.granted IS NOT NULL)
-        AND NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=v.id AND f.available=0
-            AND ((v.direct AND f.published=1) OR f.id=ANY(v.granted)))
+            SELECT 1 FROM settings WHERE name=('work.suspended.' || u.workspace) AND value='1')),
+        choice AS (
+            SELECT *,version IS NOT NULL AND version<>pin AND
+                (NOT direct OR coalesce(version=added,false)) AS snapshot FROM entitled),
+        visible AS (
+            SELECT id,display_name,automatic,added,snapshot,
+                CASE WHEN snapshot THEN public_title ELSE title END AS title,
+                CASE WHEN snapshot THEN public_description ELSE description END AS description,
+                CASE WHEN snapshot THEN public_meta ELSE market END AS market,
+                CASE WHEN snapshot THEN public_cost ELSE cost END AS cost,
+                CASE WHEN snapshot THEN public_updated ELSE updated END AS updated,
+                CASE WHEN snapshot THEN version ELSE pin END AS pin,
+                CASE WHEN snapshot THEN 'private' ELSE audience END AS audience,
+                CASE WHEN snapshot OR version=pin THEN assets END AS granted,
+                direct AND NOT snapshot AS direct
+            FROM choice)
+        SELECT v.*,CASE WHEN v.snapshot THEN cardinality(v.granted)>0 ELSE
+            EXISTS(SELECT 1 FROM galpi_skill_assets a WHERE a.skill=v.id AND
+                ((v.direct AND a.published=1) OR a.id=ANY(v.granted))) END AS attached
+        FROM visible v WHERE (v.direct OR v.granted IS NOT NULL) AND (:auto=0 OR v.added=v.pin)
+        AND (v.snapshot OR NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=v.id AND f.available=0
+            AND ((v.direct AND f.published=1) OR f.id=ANY(v.granted))))
         ORDER BY v.updated DESC,v.id""", dict(owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
                               discover=int(discovery), market=_MARKET, manual=_MANUAL,
                               global_share=int(tool_market_store.allow_global_sharing(db))))
@@ -206,9 +233,11 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         if not auto and not r["direct"]:
             summary["viaMarket"] = True
         if discovery:
-            summary.update(direct=bool(r["direct"]), author=r["display_name"] or "사용자")
+            summary.update(direct=bool(r["direct"]), author=r["display_name"] or "사용자",
+                           _offerTime=r["updated"])
         if (key or discovery) and r["granted"] is not None:
             summary["_marketAssets"] = r["granted"]
+            summary["_snapshot"] = r["snapshot"]
             summary["_direct"] = bool(r["direct"])
         yield summary
 
@@ -247,14 +276,19 @@ def _read(db, owner, key, pin=None):
 
 
 def _assets(db, item):
+    if item.get("_snapshot"):
+        return db.execute("""SELECT * FROM galpi_market_skill_files WHERE skill=? AND version=?
+            AND id=ANY(?::text[]) ORDER BY position""",
+            (item["key"], item["sha256"], item["_marketAssets"])).fetchall()
     return db.execute("""SELECT * FROM galpi_skill_files
         WHERE skill=? AND (?=1 OR (published=1 AND ?=1) OR id=ANY(?::text[])) ORDER BY position""",
         (item["key"], int(item["owned"]), int(item.get("_direct", True)), item.get("_marketAssets", []))).fetchall()
 
 
 def _content(db, item):
-    row = db.execute("SELECT prompt,team FROM galpi_writing_skills WHERE id=? AND pin=?",
-                     (item["key"], item["sha256"])).fetchone()
+    query = ("SELECT prompt,'' AS team FROM galpi_market_skills WHERE skill=? AND version=?" if item.get("_snapshot")
+             else "SELECT prompt,team FROM galpi_writing_skills WHERE id=? AND pin=?")
+    row = db.execute(query, (item["key"], item["sha256"])).fetchone()
     if not row:
         raise HTTPException(409, "editor_writing_changed")
     return row
@@ -282,12 +316,7 @@ def _detail(db, item):
 
 def _remove_asset(db, asset):
     db.execute("DELETE FROM galpi_skill_assets WHERE id=?", (asset["id"],))
-    material = asset["material"]
-    if material:
-        db.execute("""DELETE FROM galpi_skill_vectors WHERE kind='material' AND item=? AND NOT EXISTS
-            (SELECT 1 FROM galpi_skill_assets WHERE material=?)""", (material, material))
-        db.execute("""DELETE FROM galpi_skill_passages WHERE material=? AND NOT EXISTS
-            (SELECT 1 FROM galpi_skill_assets WHERE material=?)""", (material, material))
+    market_editions.release(db, asset["material"])
 
 
 def _file(db, owner, source):
@@ -350,7 +379,6 @@ def _save(db, owner, data, *, copy_from=None):
     if bool(data.key) != bool(data.sha256) or "\\u0000" in data.model_dump_json():
         raise HTTPException(422, "editor_writing_selection")
     old = []
-    same_content = False
     prior = None
     key = data.key or uid("personal-")
     if data.key:
@@ -358,19 +386,10 @@ def _save(db, owner, data, *, copy_from=None):
         if not prior["owned"]:
             raise HTTPException(403, "editor_skill_access")
         old = _assets(db, prior)
-        # Direct audience changes rotate the normal edit token. Carry over an
-        # independent publication only for byte-equivalent instructions and the
-        # same ordered, immutable materials. Never infer new market asset grants.
-        same_content = (
-            data.title == prior["title"] and data.description == prior["description"]
-            and data.prompt == _content(db, prior)["prompt"]
-            and data.tags == prior["tags"] and data.outputType == prior["outputType"]
-            and (data.connection.model_dump() if data.connection else None) == prior.get("connection")
-            and [(a.id, a.role) for a in data.attachments] == [(a["id"], a["role"]) for a in old]
-        )
     people = _people(db, owner, data)
     cost = guide_cost(data.prompt, bool(data.attachments))
-    # Rotate the opaque revision on every edit, including a change of audience.
+    # Even an audience-only edit rotates the draft token. Neither a submitted
+    # edition nor an independent publication follows direct sharing edits.
     pin = digest(dump([uid(), key, data.model_dump()]).encode())
     team = data.team if data.audience == "workspace" else ""
     db.execute("""INSERT INTO galpi_writing_skills VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -393,9 +412,6 @@ def _save(db, owner, data, *, copy_from=None):
         _copy_assets(db, key, copy_from)
     else:
         _replace_assets(db, owner, key, old, data.attachments)
-    if same_content and tool_market_store.ready(db):
-        db.execute("""UPDATE galpi_market SET version=?,revision=revision+1
-            WHERE kind='skill' AND source=? AND version=? AND owner=?""", (pin, key, data.sha256, _account(owner)))
     result = _detail(db, _read(db, owner, key))
     if prior and prior["audience"] == "all":
         if data.audience != "all":
@@ -465,6 +481,8 @@ def _action(db, owner, name, d):
         db.execute("DELETE FROM galpi_skill_additions WHERE skill=?", (request.key,))
         db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (request.key,))
         tool_market_store.remove_source(db, "skill", request.key)
+        if market_editions.ready(db):
+            market_editions.prune(db, request.key)
         db.execute("DELETE FROM galpi_writing_skills WHERE id=? AND owner=?", (request.key, owner))
     else:
         raise HTTPException(403, "editor_skill_access")

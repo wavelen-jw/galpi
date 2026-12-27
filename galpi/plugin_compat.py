@@ -153,6 +153,25 @@ def _sharing_hints(files):
     return hints
 
 
+_WORK_METHOD = re.compile(rb"\bgalpiWork\s*\??\.\s*(save|onRestore)\s*(?:\?\.)?\(")
+
+
+def restore_scope(files: dict[str, bytes]) -> str:
+    """Advisory only. Confirm a working round trip at runtime in the isolated frame."""
+    budget = _MAX_BYTES
+    methods = set()
+    for path, data in files.items():
+        if not path.lower().endswith((".js",".mjs",".htm",".html")):
+            continue
+        methods.update(m[1] for m in _WORK_METHOD.finditer(data,0,budget))
+        if len(methods) == 2:
+            return "results"
+        budget -= len(data)
+        if budget < 0:
+            return "unknown"
+    return "inputs" if not methods else "unknown"
+
+
 def inspect_files(files: dict[str, bytes], *, remote=False, sharing=False) -> list[dict]:
     """Never fetch, execute, or include URLs or source snippets in findings."""
     findings: list[dict] = _sharing_hints(files) if sharing else []

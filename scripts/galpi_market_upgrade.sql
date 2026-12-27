@@ -9,6 +9,11 @@
 --   galpi_work01.galpi_market_activity, galpi_work01.galpi_market_reports, galpi_work01.galpi_market_pins TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE ON galpi_work01.galpi_market_blocks TO galpi_web;
 -- GRANT SELECT, INSERT ON galpi_work01.galpi_market_events TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE ON galpi_work01.galpi_market_inbox,
+--   galpi_work01.galpi_market_update_reads TO galpi_web;
+-- GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_market_skills,
+--   galpi_work01.galpi_market_skill_assets TO galpi_web;
+-- GRANT SELECT ON galpi_work01.galpi_market_skill_files TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -31,6 +36,7 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(target,0));
 END $scope$;
 \ir ../galpi/tool_market.sql
+\ir ../galpi/market_skill_editions.sql
 DO $verify$
 BEGIN
     -- 4-2 accepted three kinds. Replace just that constraint under the

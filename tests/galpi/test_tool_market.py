@@ -45,6 +45,8 @@ def market(c, action="list", item=None, *, ops=False, status=200, **kw):
     payload = dict(action="market." + action, model="luna")
     if item:
         payload.update(key(item))
+        if action == "reject" and ops and status == 200:
+            kw.setdefault("feedback", "수정 후 다시 신청하세요.")
         if action == "approve" and ops and status == 200 and item.get("inspectable") and "reviewToken" not in kw:
             payload["reviewToken"] = market(c, "inspect", item, ops=True)["reviewToken"]
     response = c.post(ADMIN if ops else MARKET, json={**payload, **kw})
@@ -108,10 +110,11 @@ def test_published_skill_never_exposes_revised_contents(four):
     publish(a, find(a, source), scope="all")
     assert find(b, source) and find(c, source)
     changed = act(a, "save", **pin(skill), **{**SKILL, "title": "미게시 원고"}).json()
-    assert not find(b, source)
-    assert find(a, source)["status"] == "outdated"
-    assert act(c, "get", key=source).status_code == 403
-    assert act(c, "add", **pin(changed), added=True).status_code == 403
+    assert find(b, source)["name"] == SKILL["title"]
+    assert find(a, source)["marketVersion"] == skill["sha256"]
+    assert find(a, source)["draftChanged"]
+    assert act(c, "get", key=source).json()["title"] == SKILL["title"]
+    assert act(c, "add", **pin(changed), added=True).status_code == 409
     assert "미게시 원고" not in str(market(admin, ops=True))
 
 
@@ -409,7 +412,7 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
                                "-v", "ON_ERROR_STOP=1", "-c", use, "-f", str(script)],
                               cwd=tmp_path, capture_output=True, text=True, timeout=20)
 
-    pg.execute("DROP TABLE galpi_market_events,galpi_market_blocks")
+    pg.execute("DROP TABLE galpi_market_inbox,galpi_market_update_reads,galpi_market_events,galpi_market_blocks")
     pg.execute("DROP TABLE galpi_market,galpi_market_activity,galpi_market_pins,galpi_market_reports,galpi_market_bundles")
     assert not ready(pg_session)
     assert "galpi_schema_required" in upgrade("public").stderr

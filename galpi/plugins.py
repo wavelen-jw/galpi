@@ -373,7 +373,7 @@ class PluginHost:
             if action == "run":
                 item, content = store.resolve(db, uid, self.orgs, data.get("id"), data.get("version"))
                 kind = item["kind"]
-            elif action == "preview-release":
+            elif action in ("preview-release", "compatibility"):
                 # A published package can be tried before installation. Keep
                 # run.item empty to withhold bridge, draft, storage and POST.
                 edition = store.preview(db, uid, self.orgs, data.get("id"), data.get("version"), content=True)
@@ -390,6 +390,24 @@ class PluginHost:
                 raise HTTPException(400, "지원하지 않는 요청입니다.")
 
             directory = _Directory(self, db) if kind == "url" else None
+
+        if action == "compatibility":
+            # This is a read-only check. Never fetch a service, log in, issue
+            # a frame or count usage while the user is comparing versions.
+            if preview is None:
+                raise HTTPException(403, _DENIED)
+            if directory:
+                address, _ = package.url_reference(content)
+                if not directory.allowed(uid, address):
+                    raise HTTPException(403, _DENIED)
+                return dict(issues=[], restoreScope="unknown")
+            files = package.files(None,kind,bytes(content))
+            result = dict(issues=plugin_compat.inspect_files(files,sharing=True),
+                          restoreScope=plugin_compat.restore_scope(files))
+            with self.site.db() as db:
+                _identity(db,name,uid)
+                store.preview(db,uid,self.orgs,*preview)
+            return result
 
         # Never hold a DB transaction while expanding an archive or reading a pinned site.
         if not item and not preview:
@@ -445,6 +463,7 @@ class PluginHost:
         ticket = self._issue(name, uid, item, files, upstream, preview, work)
         if issues is not None:
             ticket["issues"] = issues
+            ticket["restoreScope"] = plugin_compat.restore_scope(files)
         return ticket
 
     async def request(self, req, name):

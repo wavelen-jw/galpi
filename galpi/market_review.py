@@ -1,7 +1,8 @@
 """Operator checks on the submitted edition only, never on private drafts."""
 from starlette.exceptions import HTTPException
 
-from . import plugin_compat, plugin_package, tool_market_store as store
+from . import plugin_compat, plugin_package, tool_market_store as store, market_diff, market_inbox
+from .writing import market_editions as skill_versions
 from .backend.store import now
 from .connectors import Problem
 
@@ -16,10 +17,17 @@ def note(data, *, required=False):
     return value.strip()
 
 
-def log(db, uid, action, item, reason=""):
+def feedback(data, *, required):
+    value = data.get("feedback", "")
+    if not isinstance(value, str) or "\0" in value or len(value)>500 or (required and not value.strip()):
+        raise Problem("제작자에게 전달할 보완 의견을 1~500자로 입력하세요.")
+    return value.strip()
+
+
+def log(db, uid, action, item, reason="", *, feedback=""):
     scope = item.get("org") if item.get("scope") == "org" else "갈피 전체"
     return store.log_event(db, uid, action, item["kind"], item["id"], item["version"], item["name"],
-                           scope, reason, revision=item["revision"])
+                           scope, reason, revision=item["revision"], feedback=feedback)
 
 
 def log_listing(db, uid, action, item, reason="", *, withdraw=False):
@@ -38,16 +46,21 @@ def log_listing(db, uid, action, item, reason="", *, withdraw=False):
                                (item["id"], int(target["version"]))).fetchone()
             if title:
                 target["name"] = title[0]
-    log(db, uid, action, target, reason)
+        elif item["kind"] == "skill":
+            title = db.execute("SELECT title FROM galpi_market_skills WHERE skill=? AND version=?",
+                               (item["id"], target["version"])).fetchone()
+            if title:
+                target["name"] = title[0]
+    return log(db, uid, action, target, reason)
 
 
 def history(db):
     # The full event ID is a short-lived inspection receipt, never a list field.
     return [dict(id=r["id"][:12], actor=r["actor"], action=r["action"], kind=r["kind"],
                  name=r["name"], source=r["source"], version=r["version"], scope=r["scope"],
-                 created=r["created"] / 1_000_000, reason=r["reason"])
+                 created=r["created"] / 1_000_000, reason=r["reason"], feedback=r["feedback"])
             for r in db.execute("""SELECT e.id,e.created,e.action,e.kind,e.name,e.source,
-                e.version,e.scope,e.reason,coalesce(nullif(a.display_name,''),'이전 계정') AS actor
+                e.version,e.scope,e.reason,e.feedback,coalesce(nullif(a.display_name,''),'이전 계정') AS actor
                 FROM galpi_market_events e LEFT JOIN galpi_accounts a ON a.workspace=e.actor
                 WHERE ?=1 OR e.kind<>'bundle' ORDER BY e.created DESC,e.id LIMIT 200""",
                 (int(store.bundles_enabled()),))]
@@ -100,8 +113,9 @@ def control(db, uid, payload, data):
             WHERE plugin=? AND version=?""", (key, version))
     db.execute("""UPDATE galpi_market SET revision=revision+1 WHERE kind='plugin' AND source=?
         AND (version=? OR plugin_review->>'version'=?)""", (key, str(version), str(version)))
-    store.log_event(db, uid, "긴급 차단" if active else "차단 해제", "plugin", key, version,
-                    item["name"], "모든 실행 경로", reason, revision=row[0])
+    event = store.log_event(db, uid, "긴급 차단" if active else "차단 해제", "plugin", key, version,
+                            item["name"], "모든 실행 경로", reason, revision=row[0])
+    market_inbox.deliver(db,event,block=True)
 
 
 def check_preview(db, key, version, revision):
@@ -147,18 +161,12 @@ def _material_page(db, asset, offset):
         (asset["source"], asset["material"], offset, offset+PAGE+1)).fetchone()
 
 
-def _skill(db, item, index, offset):
+def _skill(db, item, index, offset) -> dict:
     key = item["id"]
-    row = db.execute("""SELECT p.prompt FROM galpi_market m JOIN galpi_writing_skills p
-        ON p.id=m.source AND p.pin=m.version AND p.owner='@account-'||m.owner
-        WHERE m.kind='skill' AND m.source=? AND m.version=? AND m.revision=?""",
-        (key, item["version"], item["revision"])).fetchone()
-    if not row:
+    row, assets = skill_versions.read(db,key,item["version"])
+    if not row or any(not a["available"] for a in assets):
         raise Problem(STALE, 409)
-    prompt = row[0]
-    assets = list(db.execute("""SELECT f.name,f.role,f.source,f.material FROM galpi_skill_files f
-        JOIN galpi_market m ON m.kind='skill' AND m.source=f.skill AND f.id=ANY(m.assets)
-        WHERE m.source=? AND f.available=1 ORDER BY f.position""", (key,)))
+    prompt = row["prompt"]
     if len(assets) != len(item["materials"]):
         raise Problem(STALE, 409)
     files = []
@@ -180,7 +188,7 @@ def _skill(db, item, index, offset):
                 summary="게시할 지침과 선택한 자료의 추출문입니다. 개인 대화와 제작 근거는 제외됩니다.")
 
 
-def _plugin(registry, db, name, uid, item, index, offset, preview):
+def _plugin(registry, db, name, uid, item, index, offset, preview) -> dict:
     key, version = item["id"], int(item["version"])
     r = db.execute("""SELECT kind,notes,address,content FROM galpi_plugin_versions
                     WHERE plugin=? AND version=?""", (key, version)).fetchone()
@@ -210,9 +218,12 @@ def _plugin(registry, db, name, uid, item, index, offset, preview):
     for path, body in sorted(package.items()):
         text = path.lower().endswith(plugin_compat.REVIEW_TEXT)
         files.append(dict(name=path, role="앱 파일", size=len(body), text=text))
-    return dict(instructions=r["notes"], files=files, warnings=warnings, canPreview=True,
+    result: dict = dict(instructions=r["notes"], files=files, warnings=warnings, canPreview=True,
                 summary="정적 앱 전체가 공유됩니다. 민감정보 점검은 텍스트 파일별 앞 128 KiB, 합계 2 MiB까지입니다. "
                         "동적 코드와 이미지도 확인하세요. 미리보기에는 갈피 연계 권한이 없습니다.")
+    if item.get("live"):
+        result["comparison"] = market_diff.compare(db,item,package=package)
+    return result
 
 
 def inspect(registry, db, name, uid, item, data):
@@ -233,5 +244,7 @@ def inspect(registry, db, name, uid, item, data):
     else:
         result = _plugin(registry, db, name, uid, item, index, offset, preview)
     if index is None and not preview:
+        if item.get("live") and "comparison" not in result:
+            result["comparison"] = market_diff.compare(db,item)
         result["reviewToken"] = log(db, uid, "검수 열람", item)
     return result

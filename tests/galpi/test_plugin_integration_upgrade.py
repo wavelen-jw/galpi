@@ -96,6 +96,7 @@ def test_plugin_upgrade_matches_fresh_install_and_preserves_members(pg_session, 
             galpi_connectors,galpi_connector_results,galpi_connector_citations,
             galpi_plugins,galpi_plugin_versions,galpi_plugin_installs,galpi_plugin_data,
             galpi_plugin_work,galpi_plugin_history,galpi_market,galpi_market_bundles,
+            galpi_market_skills,galpi_market_skill_assets,galpi_market_inbox,galpi_market_update_reads,
             galpi_market_activity,galpi_market_pins,galpi_market_reports CASCADE;
     """)
     _check_upgrade(pg, pg_session.namespace, tmp_path / "data", fresh)

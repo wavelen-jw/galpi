@@ -7,6 +7,7 @@ import {PluginFrame} from "./PluginFrame";
 import {blockedNotice,pluginRequest,usePluginLaunch,usePluginWatch,type PluginTicket} from "./PluginService";
 import {permissionHelp, pluginPermissions} from "./pluginPermissions";
 import {expanded, kinds, PermissionDiff, PluginVersions} from "./PluginVersions";
+import {Compatibility,EditionCompatibility} from "./PluginCompatibility";
 import "./pluginLibrary.css";
 
 type Edition = {
@@ -66,18 +67,6 @@ function releasePreview(account:string,run:string) {
   if(run)void pluginRequest(account,{action:"release",run}).catch(()=>{ /* Tickets also expire on the server. */ });
 }
 
-function Compatibility({issues}:{issues:NonNullable<PluginTicket["issues"]>}) {
-  return <div className="pl-compat" role="status" aria-label="호환성 점검">
-    <b>{issues.length?"호환성 점검 · 확인할 항목 "+issues.length+"건":"호환성 점검 · 알려진 문제 없음"}</b>
-    {issues.map((issue,i)=><details key={i} open={i===0}>
-      <summary>{issue.reason}</summary>
-      <small><bdi>{issue.file}</bdi>{issue.line>0?" · "+issue.line+"행":""}</small>
-      <p>{issue.fix}</p>
-    </details>)}
-    <small>정적 검사로 확인한 범위입니다. 미리보기에서 실제 동작도 확인하세요.</small>
-  </div>;
-}
-
 function StoredPreview({account,item}:{account:string;item:PluginItem}){
   const connection=usePluginLaunch(account);
   const [preview,setPreview]=useState<PluginTicket>();
@@ -106,7 +95,7 @@ function StoredPreview({account,item}:{account:string;item:PluginItem}){
     </div>:error?<div className="pl-line"><small role="alert">{error}</small>
       <button className="secondary" onClick={()=>{fail("");reload(v=>v+1);}}>다시 시도</button></div>:
       <small role="status">미리보기를 여는 중입니다…</small>}
-    {!!preview?.issues?.length&&<Compatibility issues={preview.issues}/>}
+    {preview&&<Compatibility issues={preview.issues} restoreScope={preview.restoreScope}/>}
   </section>;
 }
 
@@ -227,7 +216,7 @@ function Register({account,item,services=[],run,created}:{
         </div>
       </div>
       {item&&<PermissionDiff before={item.permissions} after={permissions} checked={approved} change={approve}/>}
-      {preview?.issues&&<Compatibility key={preview.run} issues={preview.issues}/>}
+      {preview&&<Compatibility key={preview.run} issues={preview.issues} restoreScope={preview.restoreScope}/>}
       <div className="pl-actions">
         <button className="secondary" disabled={!source} onClick={()=>request("preview")}>
           {preview?"미리보기 새로고침":"미리보기"}
@@ -445,7 +434,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
           setMine(true);setFilter("전체");search("");show("detail",created.id);changed();
           say(page==="publish"?"새 버전을 등록했습니다. 마켓 게시 상태는 유지됩니다.":"등록했습니다. 현재 나만 사용할 수 있습니다.");
         }}/>}
-        {page==="versions"&&item&&<PluginVersions item={item}
+        {page==="versions"&&item&&<PluginVersions account={account} item={item}
           keep={()=>{show("detail");if(!item.blocked)say("v"+item.version+"을 계속 사용합니다.");}} change={mutate}/>}
         {page==="detail" && item && <>
           <div className="pl-heading">
@@ -456,7 +445,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
           {item.marketVersion&&<small>업무도구 마켓 게시 중 · v{item.marketVersion}</small>}
           {item.blocked?<div role="status" className="pl-danger"><p>{blockedNotice}</p>
             <button className="secondary" onClick={()=>show("data")}>내 저장 데이터</button></div>:
-            preview&&<StoredPreview account={account} item={item}/>}
+            preview?<StoredPreview account={account} item={item}/>:<EditionCompatibility account={account} id={item.id} version={item.version}/>}
           {item.url&&<small>{item.url}<br/>내부 서비스가 로그인을 요구하면 각자 본인 계정으로 연결합니다.</small>}
           {current?.notes&&<p className="pl-full-description"><b>v{current.version} 변경 내용</b>{"\n"}{current.notes}</p>}
           {item.installed&&(item.owned||item.versions.length>1)&&<div className="pl-line pl-version-tools">

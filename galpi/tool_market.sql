@@ -108,3 +108,23 @@ CREATE TABLE IF NOT EXISTS galpi_market_events (
     name text NOT NULL, scope text NOT NULL, reason text NOT NULL CHECK(length(reason)<=500)
 );
 CREATE INDEX IF NOT EXISTS galpi_market_recent_events ON galpi_market_events(created DESC,id);
+
+-- Feedback is authored separately from the operator-only reason. An inbox
+-- delivery points at an event, never at the full review or a user's work.
+ALTER TABLE galpi_market ADD COLUMN IF NOT EXISTS feedback text NOT NULL DEFAULT ''
+    CHECK(length(feedback)<=500);
+ALTER TABLE galpi_market_events ADD COLUMN IF NOT EXISTS feedback text NOT NULL DEFAULT ''
+    CHECK(length(feedback)<=500);
+CREATE TABLE IF NOT EXISTS galpi_market_inbox (
+    account text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    event text NOT NULL REFERENCES galpi_market_events(id) ON DELETE CASCADE,
+    seen boolean NOT NULL DEFAULT false,
+    PRIMARY KEY(account,event)
+);
+-- Update notices are derived from current offers. A read receipt is never
+-- a grant and only the most recent acknowledgment per account/tool is kept.
+CREATE TABLE IF NOT EXISTS galpi_market_update_reads (
+    account text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    kind text NOT NULL, source text NOT NULL, version text NOT NULL,
+    PRIMARY KEY(account,kind,source)
+);
