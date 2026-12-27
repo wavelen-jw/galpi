@@ -148,6 +148,11 @@ function exclusionNotice(doc:Doc) {
 }
 
 function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
+  // A new visit, sign-in or invitation always has its own destination.
+  const [reloadTab]=useState(()=>hosted && !reader && !invitationDoc && !location.hash && !location.search &&
+    (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming|undefined)?.type==="reload");
+  const resumeId=useRef<string|undefined>(undefined);
+  const [recovered,setRecovered]=useState<string>();
   const [demo, setDemo] = useState<Demo | null>(null);
   const [welcomeIndex, setWelcomeIndex] = useState(()=>Math.floor(Math.random()*welcomeMessages.length));
   const canRead = reader && !!(demo?.accountLogin ? demo.archiveOpen : demo?.workspace);
@@ -329,10 +334,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       window.history.replaceState(null, "", item ? "#example=" + item.id : window.location.pathname);
     }
   };
-  const req = React.useCallback(async (path: string, method = "GET", body?: unknown, home = storage) => {
+  const req = React.useCallback(async (path: string, method = "GET", body?: unknown, home = storage, signal?:AbortSignal) => {
     const moving=method==="PUT"&&/^\/files\/[^/]+\/workspace$/.test(path);
     const r = await fetch(apiFor(home) + path, {
-      signal:moving?AbortSignal.timeout(20000):undefined,
+      signal:signal ?? (moving || path==="/account/library/page" ? AbortSignal.timeout(20000) : undefined),
       method,
       headers: {
         ...auth,
@@ -621,11 +626,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       config.enabled=false;
       if(!config.workspace&&teamLocation())window.history.replaceState(null,"","#login");
       if(config.workspace && !reader){
-        const initial=preferredModel(config.modelCatalog);
+        const preferred=preferredModel(config.modelCatalog);
+        const resume=reloadTab && signal && !sharedVersion
+          ? composerDrafts(config.workspace).resume(config.modelCatalog!.map(m=>m.id)) : undefined;
+        resumeId.current=resume?.id;
+        const initial=resume?.home ?? preferred;
         const binding=startup?.models[initial];
         if(startup && binding)initialProfile.current={session:config,model:initial,profile:{...startup.profile,...binding}};
         setStorage(initial);
-        setModel(initial);
+        setModel(preferred);
       }
       setGate(reader && config.accountLogin ? !config.archiveOpen : !config.workspace);
     } else if(config.enabled || config.archive) {
@@ -717,6 +726,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
   const session = hosted ? demo?.workspace : token;
   const [signingOut,setSigningOut]=useState(false);
+  const activeChat=acceptedChat ?? chat?.id;
+  useLayoutEffect(()=>{
+    if(!directChat || signingOut)return;
+    draftStore.remember(example || chat?.studio ? undefined : activeChat,storage);
+  },[directChat,signingOut,draftStore,example,chat?.studio,activeChat,storage]);
+  useEffect(()=>{
+    if(recovered===undefined)return;
+    if(recovered!==(activeChat??"") || !input){setRecovered(undefined);return;}
+    const timer=window.setTimeout(()=>setRecovered(undefined),5000);
+    return ()=>window.clearTimeout(timer);
+  },[recovered,activeChat,input]);
   const [otherTabLeaving,setOtherTabLeaving]=useState(false);
   useLayoutEffect(()=>{
     enableOps(!!demo?.diagnostics && !signingOut && !otherTabLeaving);
@@ -733,7 +753,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         setOtherTabLeaving(!!e.newValue);
         if(e.newValue)resumeTimer=window.setTimeout(()=>setOtherTabLeaving(false),15000);
       }
-      if(e.key==="galpi-lock" && e.newValue?.startsWith("logout:"))clearPluginWork();
+      if(e.key==="galpi-lock" && e.newValue?.startsWith("logout:")){
+        clearPluginWork();
+        composerDrafts(demo?.workspace).clear();
+      }
       if ((e.key === "galpi-lock" && (demo?.workspace || canRead)) ||
           (e.key === "galpi-archive-lock" && canRead)) location.reload();
     };
@@ -759,7 +782,26 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         if(sharedVersion){setTeamView(true);showSettings("library");}
         if(sharedVersion||["#new","#login","#signup","#home","#features"].includes(location.hash))
           window.history.replaceState(null,"",location.pathname + location.search);
-        if(user.direct_chat) I(composerDrafts(demo.workspace).read(""));
+        if(user.direct_chat) {
+          const id=resumeId.current;
+          resumeId.current=undefined;
+          let current="";
+          if(id){
+            // Recheck ownership and read the current head before exposing a draft.
+            // Never submit text, attach files or reconnect an editor on reload.
+            try {
+              const saved:Chat=await req(recentChatPath(id),"GET",undefined,storage,AbortSignal.timeout(8000));
+              if(saved.id!==id || saved.studio)throw Error();
+              current=id;
+              setChat(saved);
+            } catch {
+              E("이전 대화를 열 수 없습니다. 대화 목록에서 다시 확인해 주세요.");
+            }
+          }
+          const text=composerDrafts(demo.workspace).read(current);
+          I(text);
+          if(text)setRecovered(current);
+        }
         drafts.current.clear();
         setMe(user);
         fetchList();
@@ -1960,7 +2002,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         <div className="top-actions">
           {!!linkedFiles?.length&&<LinkedFiles key={focusChat} files={linkedFiles} blocked={navigationBlocked}
             open={d=>void visitDocument({...d,chat:focusChat})}/>}
-          {!example&&tasks.length>0&&<TaskUpdates tasks={tasks} load={openChat} blocked={blocked}/>}
+          {!example&&tasks.length>0&&<TaskUpdates tasks={tasks} current={activeChat} load={openChat} blocked={navigationBlocked}/>}
           {work.visible && !mobile && (work.shared||work.editor) &&
             <select aria-label="화면 배치" className="pane-layout" value="" onChange={e=>{
               const value=e.currentTarget.value;
@@ -2167,6 +2209,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 </button>)}
             </div>}
             {summaryMissing && <small role="alert">빠진 제출본을 다시 첨부하거나 취합 목록에서 요약을 다시 요청하세요.</small>}
+            {recovered===(activeChat??"") && input && <small className="sheet-notice" role="status">보내지 않은 글을 복구했습니다.</small>}
             {resetDraft && !input && !chat && !acceptedChat && !selected.length &&
               <div className="compose-help" role="status">입력한 글을 지웠습니다.
                 <button type="button" disabled={blocked} onClick={()=>{
@@ -2180,6 +2223,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             <textarea disabled={!me || navigating || signingIn || (busy ? !acceptedChat : work.blocked)} ref={inputEl} aria-label="메시지" rows={1} {...slash.aria}
               value={busy && !acceptedChat ? "" : input} onChange={e => {
                 bundleLink.edited(e.target.value);
+                setRecovered(undefined);
                 setHint(undefined);
                 setResetDraft("");
                 slash.update(e.target.value);

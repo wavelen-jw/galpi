@@ -13,6 +13,7 @@ import httpx2
 from fastapi.testclient import TestClient
 
 from galpi.backend.runtime import Luna
+from scripts import galpi_instruction_scope as instruction_scope
 from scripts.galpi_eval_store import evaluation_provider as provider
 from galpi.models import LUNA, SOLAR
 from galpi.standalone import initialize
@@ -93,6 +94,7 @@ SKILLS = {
 DENSE_CASES = SYNONYMS | CASES
 # Explicit control only. Keep the original prompt in the paired comparison.
 ALL_CASES = DENSE_CASES | {
+    "instruction_scope": instruction_scope.QUESTIONS,
     "library_year": [LIBRARY.replace("6월", "내년 6월"), *CASES["library"][1:]],
 }
 ALL_SKILLS = EXTRA_SKILLS | SKILLS
@@ -213,6 +215,8 @@ def evaluate(root, adapters, model, case, save, *, dense=False):
                           linked=any(r.get("writingSource") for r in turn["receipts"]))
             if turn["status"] != "completed":
                 result["error"] = event.get("value", {}).get("error")
+            elif case == "instruction_scope":
+                result.update(instruction_scope.assess(i, turn["answer"]))
             print(json.dumps(result, ensure_ascii=False), file=save, flush=True)
             print(case, i, active, turn["status"], used, [t["cap"] for t in trace], result.get("error"), flush=True)
             if turn["status"] != "completed":

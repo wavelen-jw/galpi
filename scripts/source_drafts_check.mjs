@@ -19,9 +19,20 @@ test("unsent text is local to the tab, account and chat, and can be cleared",()=
     assert.equal(composerDrafts(null).read("c"),"");
     assert.equal(b.read(""),"");
     assert.equal(a.read(""),"메모");
+    a.remember("C0123456789abcdef","luna");
+    assert.deepEqual(composerDrafts("a").resume(["luna"]),{id:"C0123456789abcdef",home:"luna"});
+    assert.equal(a.resume(["solar"]),undefined);
+    assert.equal(b.resume(["luna"]),undefined);
+    a.remember("../other","luna");
+    assert.equal(a.resume(["luna"]),undefined);
+    a.remember("C0123456789abcdef","luna");
+    a.remember(undefined,"luna");
+    assert.equal(a.resume(["luna"]),undefined);
+    a.remember("C0123456789abcdef","luna");
     a.write("","");
     assert.equal(a.read(""),"");
     a.clear();
+    assert.equal(a.resume(["luna"]),undefined);
     assert.equal(a.read("c"),"");
     assert.equal(b.read("c"),"기타");
   } finally {

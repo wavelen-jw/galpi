@@ -27,6 +27,10 @@ GUIDE += (
     "text in characters. Use that space for the actual requested deliverable. Condense from "
     "the source line by line, joining related actions into economical clauses before discarding "
     "distinct changes. For expansion, illustrate the existing points within that same budget."
+    "\n답변 형식은 이 대화에서 사용자가 지정한 적용 범위를 따른다. 매번 지키도록 한 형식은 "
+    "짧은 후속 답변에도 유지하며, 앞선 답변의 누락은 취소로 해석하지 않는다. "
+    "이번에만 특정 값이나 형식으로 한정했다면 그 범위를 우선하고 다음 답변부터 기존 형식으로 돌아간다. "
+    "사용자가 변경하거나 취소한 지시는 다시 적용하지 않는다."
 )
 
 

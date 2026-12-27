@@ -42,8 +42,8 @@ function taskLabel(task:Activity) {
   }
 }
 
-export function TaskUpdates({tasks, load, blocked}:{
-  tasks:Activity[]; load:(chat:Chat)=>void; blocked:boolean;
+export function TaskUpdates({tasks, current, load, blocked}:{
+  tasks:Activity[]; current?:string; load:(chat:Chat)=>void; blocked:boolean;
 }) {
   const [anchor, setAnchor]=useState<HTMLElement|null>(null);
   const running=tasks.some(t=>t.head_status==="running");
@@ -55,6 +55,14 @@ export function TaskUpdates({tasks, load, blocked}:{
   },[running]);
   const reports=tasks.filter(t=>t.kind.startsWith("policy_")&&t.head_status==="completed").length;
   const label=tasks.length===1 ? taskLabel(tasks[0]) : reports ? "보고서 "+reports+"건 완료" : "작업 알림 "+tasks.length;
+  // Keep an open menu stable if a task finishes while the user is choosing.
+  if(!anchor && tasks.length===1 && tasks[0].id!==current){
+    const task=tasks[0];
+    const title=label+" · "+task.title+" 대화로 이동";
+    return <button className="task-updates" title={title} aria-label={title} disabled={blocked} onClick={()=>load(task)}>
+      <span role="status">{label}</span><Icon name="arrow" size={14}/>
+    </button>;
+  }
   return <>
     <button className="task-updates" aria-expanded={!!anchor} aria-label={"작업 내역 · "+label}
       onClick={e=>setAnchor(anchor ? null : e.currentTarget)}>
