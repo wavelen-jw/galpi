@@ -81,7 +81,7 @@
 
   // A later edition may have rearranged its controls. Never infer a match
   // from document order or the index of a repeated name across editions.
-  function targets(keys, version) {
+  function targets(keys, version, samePackage) {
     if (version !== undefined && (!versionNumber(version) || !restore || (versions && !versions.has(version)))) return;
     if (!Array.isArray(keys) || keys.length > 128 ||
         keys.some(k => typeof k !== "string" || k.length > 256)) return;
@@ -89,21 +89,21 @@
     if (wanted.size !== keys.length) return;
     const matched = new Map();
     if (!wanted.size) return matched;
-    for (const field of document.querySelectorAll(controls)) {
-      if (!field.id && !field.name) continue;
-      const name = key(field);
+    for (const [index,field] of document.querySelectorAll(controls).entries()) {
+      if (!field.id && !field.name && samePackage !== true) continue;
+      const name = key(field, index);
       if (!wanted.has(name)) continue;
       if (!eligible(field) || matched.has(name)) return;
       if (field.id) {
         if (document.querySelectorAll("#" + CSS.escape(field.id)).length !== 1) return;
-      } else if (document.getElementsByName(field.name).length !== 1) return;
+      } else if (samePackage !== true && document.getElementsByName(field.name).length !== 1) return;
       matched.set(name, field);
     }
     return matched.size === wanted.size ? matched : undefined;
   }
 
-  function plan(fields, version) {
-    const matched = targets(Object.keys(fields), version);
+  function plan(fields, version, samePackage) {
+    const matched = targets(Object.keys(fields), version, samePackage);
     if (!matched) return;
     // Try each value on a detached copy first. A removed choice or a new
     // range constraint must not silently clear or clamp an unfinished edit.
@@ -183,7 +183,7 @@
     if (data?.type === "galpi.work.probe") {
       let compatible = false;
       try {
-        compatible = !applying && !!targets(data.keys, data.version);
+        compatible = !applying && !!targets(data.keys, data.version, data.samePackage);
       } catch { /* A malformed or ambiguous field is not a match. */ }
       send({type:"galpi.work.compatible", request:data.request, compatible});
       return;
@@ -222,12 +222,12 @@
         const stateful = Object.hasOwn(data, "state");
         const version = data.state?.v;
         if (stateful && !versionNumber(version)) return;
-        let matched = plan(fields, version);
+        let matched = plan(fields, version, data.samePackage);
         if (!matched) return;
         if (stateful) {
           if (restore(data.state) !== true) return;
           // A successful result render can replace the form itself.
-          matched = plan(fields, version);
+          matched = plan(fields, version, data.samePackage);
           if (!matched) return;
         }
         for (const [name, field] of matched) {

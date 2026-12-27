@@ -133,7 +133,7 @@ def _plugins(registry, db, uid):
                      available=directory.allowed(uid, app.get("url")), installed=app["installed"], owned=app["owned"],
                      direct=app["direct"], permissions=app["permissions"], materials=[included[mode]],
                      marketVersion=str(app.get("marketVersion", "")), latest=str(latest),
-                     workKey=app.get("workKey"), conditions=conditions,
+                     workKey=app.get("workKey"), workUpdated=app.get("workUpdated"), conditions=conditions,
                      example="미리보기 후 내 도구에 추가하고 @" + app["name"] + "으로 실행하세요.")
 
 

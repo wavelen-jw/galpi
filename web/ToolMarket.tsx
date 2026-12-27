@@ -12,7 +12,7 @@ export type MarketItem={
   tags:string[];field:string;example:string;permissions:string[];conditions:string[];materials:string[];
   scope?:Scope;org?:string;status?:"private"|"public"|"pending"|"stopped"|"rejected"|"outdated";
   live?:{version:string;scope:Scope;org:string};reviewVersion?:string;
-  latest?:string;workKey?:string;revision:number;
+  latest?:string;workKey?:string;workUpdated?:number|null;revision:number;
   uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
   updatedEdition?:boolean;automatic?:boolean;
   assetChoices?:{id:string;name:string;selected:boolean}[];
@@ -189,8 +189,8 @@ function Detail({item,continued,catalog,open,act,skills,busy,submit}:Omit<FormPr
       {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
     </dl>
     {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
-      {continued&&" 이 탭에서 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
-    {kind==="plugin"&&continued&&!newer(item)&&<p className="tm-help">이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요.</p>}
+      {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
+    {kind==="plugin"&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 계정 작업에서 복원하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
     {kind==="skill"&&!item.builtin&&(item.updatedEdition?
       <p className="tm-help">원본이 바뀌어 자동 선택이 중지됐습니다. 스킬 관리에서 지침과 자료를 확인한 뒤 새 판본으로 다시 추가하세요.</p>:
       !mine(item)?<p>추가하면 관련 질문에서 이 판본을 자동으로 사용할 수 있습니다.</p>:
@@ -262,7 +262,7 @@ function MarketSession({account,model,workspace,skills,close,onAction}:Props){
   const body=useRef<HTMLDivElement>(null);
   const backTo=useRef("");
   const [drafts]=useState(()=>recentWork(account));
-  const continued=(item:MarketItem)=>!!item.workKey&&drafts.has(item.workKey);
+  const continued=(item:MarketItem)=>!!item.workKey&&(!!item.workUpdated||drafts.has(item.workKey));
   const item=catalog?.items.find(it=>identity(it)===selection);
 
   function go(next:Page){

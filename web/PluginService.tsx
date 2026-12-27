@@ -15,12 +15,14 @@ type Pending={service:Service;data:RequestData;finish:(ticket?:PluginTicket)=>vo
 class PluginError extends Error {
   constructor(readonly status:number,message:string){super(message);}
 }
-export async function pluginRequest<T>(account:string, data:RequestData,signal?:AbortSignal):Promise<T> {
+export async function pluginRequest<T>(account:string, data:RequestData,signal?:AbortSignal,finishOnClose=false):Promise<T> {
   const form=data instanceof FormData;
+  const bodyData=form?data:JSON.stringify(data);
   const response=await fetch("/work/plugins",{
     method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,
+    keepalive:finishOnClose&&typeof bodyData==="string"&&new TextEncoder().encode(bodyData).length<=65536,
     headers:{"X-Galpi-Workspace":account,...(form?{}:{"Content-Type":"application/json"})},
-    body:form?data:JSON.stringify(data),
+    body:bodyData,
   });
   const body=await response.json().catch(()=>undefined);
   if(!response.ok||body===undefined)

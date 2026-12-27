@@ -14,6 +14,7 @@ import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
 import {clearPluginWork} from "./PluginWork";
+import {flushPluginWork} from "./pluginAccount";
 import {PluginCard,usePlugins,usePluginTickets} from "./Plugins";
 import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from "./ConnectorSources";
 import { StatisticsEvidence, StatisticsSummary, type ConnectorEvidence } from "./StatisticsEvidence";
@@ -1584,6 +1585,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   async function logout(){
         if(!await work.departure())return;
         if (hosted) {
+          if(!await flushPluginWork()&&!window.confirm("플러그인 변경을 계정에 저장하지 못했습니다. 로그아웃하면 이 탭의 임시저장이 삭제됩니다. 계속할까요?"))return;
           void act(async () => {
             const result = reader && demo?.accountLogin
               ? await fetch("/api/demo/archive/lock", {method:"POST",redirect:"error"})

@@ -48,6 +48,23 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_data (
     CONSTRAINT galpi_plugin_data_set_pkey PRIMARY KEY(account,plugin,data_key,name)
 );
 
+-- A user's resumable work is managed by the host only. It survives removal
+-- of the app, grant or creator, but never deletion of the user's account.
+CREATE TABLE IF NOT EXISTS galpi_plugin_work (
+    account text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    id text NOT NULL DEFAULT gen_random_uuid()::text,
+    plugin text NOT NULL,
+    work_key text NOT NULL,
+    version bigint NOT NULL CHECK (version > 0),
+    scope text NOT NULL,
+    app_name text NOT NULL,
+    updated bigint NOT NULL,
+    revision text NOT NULL DEFAULT gen_random_uuid()::text,
+    payload text NOT NULL CHECK (octet_length(payload) <= 65536),
+    PRIMARY KEY(account,id),
+    UNIQUE(account,plugin,work_key,version,scope)
+);
+
 -- Only versions actually selected during this installation are available
 -- for rollback. Sharing an app does not disclose the author's old releases.
 CREATE TABLE IF NOT EXISTS galpi_plugin_history (

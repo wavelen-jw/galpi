@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {pluginRequest} from "./PluginService";
+import {AccountWorkDialog} from "./AccountWorkDialog";
 import "./pluginData.css";
 
 type Dataset={
@@ -31,6 +32,7 @@ export function PluginData({account,back,changed}:{account:string;back:()=>void;
   const [items,list]=useState<Dataset[]>();
   const [record,view]=useState<Content>();
   const [choice,confirm]=useState<Choice>();
+  const [work,showWork]=useState(false);
   const [query,search]=useState("");
   const [limit,extend]=useState(20);
   const [busy,wait]=useState(true);
@@ -83,7 +85,11 @@ export function PluginData({account,back,changed}:{account:string;back:()=>void;
         <Icon name="refresh" size={17}/>
       </button>
     </div>
-    {!record?<p>갈피의 개인 저장소에 저장한 값입니다. 공유가 끝나거나 앱이 삭제돼도 여기서 내용을 확인하고 내려받을 수 있습니다.</p>:
+    {!record?<><p>공유가 끝나거나 앱이 삭제돼도 내 작업과 앱에서 저장한 값을 확인하고 내려받을 수 있습니다.</p>
+      <div className="pl-line"><b>작업 결과와 미완성 입력</b>
+        <button className="secondary" onClick={()=>showWork(true)}>저장한 작업</button></div>
+      {work&&<AccountWorkDialog account={account} close={()=>showWork(false)} changed={changed}/>}
+      <b>앱에서 저장한 값</b></>:
       <>
         <div className="pl-heading"><span className="pl-badge"><Icon name="archive"/></span>
           <div><h3>{record.name}</h3><small>{status(record)} · {record.count}개 · {size(record.bytes)} · {date(record.updated)}</small></div>

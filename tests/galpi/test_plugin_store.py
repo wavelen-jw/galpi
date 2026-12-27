@@ -94,19 +94,24 @@ def test_organization_and_account_checks_always_apply(db):
         db.execute("DELETE FROM settings WHERE name=?", ("work.suspended."+uid,))
 
 
+def upgrade_plugins(pg, namespace, tmp_path):
+    script = Path(__file__).resolve().parents[2] / "scripts/galpi_plugins_upgrade.sql"
+    use = statement("SET search_path TO {},public,pg_temp", namespace).as_string(pg)
+    return subprocess.run(
+        ["psql", "-X", "-w", "-h", str(isolated_host()), "-d", "postgres",
+         "-v", "ON_ERROR_STOP=1", "-c", use, "-f", str(script)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=20,
+    )
+
+
 def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
     pg = pg_session.pg
-    script = Path(__file__).resolve().parents[2] / "scripts/galpi_plugins_upgrade.sql"
 
     def upgrade(namespace):
-        use = statement("SET search_path TO {},public,pg_temp", namespace).as_string(pg)
-        return subprocess.run(
-            ["psql", "-X", "-w", "-h", str(isolated_host()), "-d", "postgres",
-             "-v", "ON_ERROR_STOP=1", "-c", use, "-f", str(script)],
-            cwd=tmp_path, capture_output=True, text=True, timeout=20,
-        )
+        return upgrade_plugins(pg, namespace, tmp_path)
 
-    pg.execute("DROP TABLE galpi_plugin_history, galpi_plugin_data, galpi_plugin_installs, galpi_plugin_versions, galpi_plugins")
+    pg.execute("""DROP TABLE galpi_plugin_work, galpi_plugin_history, galpi_plugin_data,
+                galpi_plugin_installs, galpi_plugin_versions, galpi_plugins""")
     with pytest.raises(HTTPException) as err:
         apps.catalog(pg_session, OWNER, ORGS)
     assert err.value.status_code == 503

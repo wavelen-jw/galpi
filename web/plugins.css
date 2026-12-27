@@ -30,6 +30,10 @@ iframe.plugin-loading {visibility:hidden;}
 .plugin-archive .plugin-actions {flex-wrap:wrap}
 .plugin-archive p {margin:0;color:var(--sub)}
 .plugin-archive textarea {overflow-wrap:anywhere}
+.plugin-archive .work-replace {display:flex;gap:8px;align-items:baseline;color:var(--ink)}
+.plugin-archive .work-replace input {flex:none;accent-color:var(--brand)}
+.plugin-archive .work-info {overflow-wrap:anywhere;margin-top:-6px}
+.plugin-archive [role=alert] {color:var(--bad)}
 
 .plugin-work {display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;color:var(--sub);font-size:12px;padding:4px 12px;
   border-bottom:1px solid var(--line);background:var(--well)}

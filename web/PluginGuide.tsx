@@ -79,7 +79,7 @@ const workSpec=`작업 결과 이어가기
 - 사용자가 추가·삭제·정렬·상태 변경을 마칠 때마다 화면과 입력란 초기화까지 마치고 window.galpiWork?.save({v:1, rows})를 호출하세요. rows, validRows, render는 앱에 맞게 구현하세요. 첫 실행이나 복원 중에는 저장하지 마세요.
 - 임시저장은 일반 입력값과 작업 상태를 합쳐 메타데이터 포함 64 KiB 이내의 JSON 객체로 구성하세요. v는 1 이상의 정수이며 일반 입력란은 최대 128개입니다. 로그인 정보·비밀번호·토큰·개인정보·파일·원문 문서·대화·HTML·전송 대기 요청은 담지 마세요. 앱 상태에서 직접 관리하는 동적 입력과 민감한 입력은 data-galpi-private 속성으로 자동 입력 저장에서 제외하세요.
 - 복원 중에는 조회·전송·제출·AI 호출·문서 생성·이벤트 재실행을 하지 마세요. 모델·대화 전환 후 앱을 다시 열어 목록과 순서, 계산 결과를 확인하고 복원한 내용에 이어서 작업할 수 있어야 합니다.
-- 탭을 닫은 뒤에도 보관해야 한다면 위에서 개인 저장소 권한을 선택한 경우에만 별도 저장·불러오기를 제공하세요.`;
+- 사용자는 갈피 카드의 계정에 저장에서 작업과 입력을 보관하고 로그인 뒤 계정 작업에서 직접 복원합니다. 이를 위해 앱에 개인 저장소 권한을 요청할 필요는 없습니다. 앱 자체의 별도 저장·불러오기가 필요한 경우에만 개인 저장소 권한을 사용하세요.`;
 
 function materials(kind:Kind,selected:string[]){
   const example=examples[kind];
@@ -173,7 +173,7 @@ function GuideContent({account,remote,permissions}:Props){
       <button type="button" className="pl-link" disabled={busy} onClick={()=>void download()}>
         <Icon name="download" size={16}/>예제 내려받기
       </button>
-      {kind!=="bridge"&&kind!=="url"&&<small>등록 후 대화에서 실행하고, 같은 탭에서 다시 열어 작업 결과를 복원해 보세요.</small>}
+      {kind!=="bridge"&&kind!=="url"&&<small>등록 후 대화에서 실행하고, 계정에 저장한 작업을 새 탭에서 복원해 보세요.</small>}
     </div>
     <p>지시문에는 선택한 권한과 작업 결과 복원 규격이 포함됩니다. 외부 AI에 붙여넣고 업무 내용만 바꿔 요청하세요.</p>
     <small>{selected.length?"선택한 권한 · "+selected.map(key=>pluginPermissions[key]).join(", "):

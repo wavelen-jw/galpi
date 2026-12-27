@@ -3,12 +3,13 @@ import {Icon, useAction} from "./ui";
 import {PluginLibrary, type PluginItem, type LibraryEntry} from "./PluginLibrary";
 import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
+import {flushPluginWork} from "./pluginAccount";
 import "./plugins.css";
 
-const expiredNotice="실행 시간이 지났거나 접근 권한이 바뀌었습니다. + 메뉴나 @이름으로 다시 여세요. 같은 권한으로 열면 이 탭에 임시저장한 작업을 복원할 수 있습니다.";
+const expiredNotice="실행 시간이 지났거나 접근 권한이 바뀌었습니다. + 메뉴나 @이름으로 다시 여세요. 계정에 저장한 작업은 내 저장 데이터에서 확인할 수 있습니다.";
 type Running=PluginTicket & {item:PluginItem;binding:string};
 function release(account:string,run:string) {
-  void pluginRequest(account,{action:"release",run}).catch(()=>{}); // expired tickets are reclaimed by the server
+  void flushPluginWork(run).then(()=>pluginRequest(account,{action:"release",run})).catch(()=>{});
 }
 
 // A pending Onedit review needs its original grant until approval or dismissal.

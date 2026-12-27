@@ -14,7 +14,7 @@ type Edition = {
 };
 export type Version = Edition & {notes:string;created:number};
 export type PluginItem = Edition & {
-  id:string; owned:boolean; installed:boolean; workKey?:string; author:string; users?:string[]; orgs?:string[];
+  id:string; owned:boolean; installed:boolean; workKey?:string; workUpdated?:number; author:string; users?:string[]; orgs?:string[];
   latest:number; versions:Version[]; direct:boolean; marketVersion?:number;
 };
 type ServiceChoice = {name:string;url:string;login:boolean};
@@ -305,7 +305,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
   const [mine,setMine]=useState(true);
   const [filter,setFilter]=useState<Filter|"이어서 작업">("전체");
   const recent=useMemo(()=>recentWork(account),[account,catalog,page]);
-  const stamp=(app:PluginItem)=>app.installed&&app.workKey?recent.get(app.workKey)??0:0;
+  const stamp=(app:PluginItem)=>app.installed&&app.workKey?Math.max(app.workUpdated??0,recent.get(app.workKey)??0):0;
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState("");
   const [notice,say]=useState("");
@@ -422,7 +422,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
                 {it.description&&<span className="pl-description">{it.description}</span>}
                 <span className="pl-tags">
                   <span>{it.owned?(sharing(it)?"공유 중":"나만 사용"):(it.installed?"추가됨":"추가 전")}</span>
-                  {!!stamp(it)&&<strong>이 탭에 임시저장</strong>}
+                  {!!stamp(it)&&<strong>{it.workUpdated?"계정에 저장":"이 탭에 임시저장"}</strong>}
                   {updates(it)&&<strong>v{it.latest} 업데이트</strong>}
                 </span>
               </button>)}
@@ -454,7 +454,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
               <Icon name="plus" size={16}/>새 버전 등록</button>}
           </div>}
           <PermissionSummary permissions={item.permissions} installed={item.installed}/>
-          {!!stamp(item)&&<p className="pl-info">이 탭에 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""} 복원하세요.</p>}
+          {!!stamp(item)&&<p className="pl-info">{item.workUpdated?"계정에":"이 탭에"} 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""}{item.workUpdated?" 계정 작업에서":""} 복원하세요.</p>}
           {item.installed&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
           {item.owned&&<div className="pl-line"><span>
             {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 직접 공유 중":item.marketVersion?"직접 공유 없음":"나만 사용"}

@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 from .accounts import COOKIE as ACCOUNT_COOKIE
 from .plugin_service import Session, Service
-from . import plugin_admin, plugin_compat, plugin_examples, tool_market_store
+from . import plugin_admin, plugin_compat, plugin_examples, plugin_saved_work, tool_market_store
 from . import plugin_package as package, plugin_store as store, web_access
 
 PREFIX = "/work/plugin-frame/"
@@ -37,8 +37,8 @@ def _describe(service):
     return fields
 
 
-def _work_handles(uid, item, history, principal, upstream, network):
-    """Opaque tab identifiers only, never credentials or a grant for an earlier version."""
+def _work_handles(uid, item, history, principal, upstream, network, mode):
+    """Only opaque tab identifiers are returned to the browser. Keep the account target private."""
     key, versions = history
     binding = []
     if upstream:
@@ -54,8 +54,13 @@ def _work_handles(uid, item, history, principal, upstream, network):
         scope = [uid, item["id"], version, key, principal, *binding]
         return sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
 
-    return dict(resume=handle(item["version"]),
-                previousWork=[dict(version=v, resume=handle(v)) for v in versions])
+    # Match static packages to one another. A URL handoff also requires the
+    # same entry point, service policy, login mode and authenticated user.
+    identity = [uid, item["id"], item.get("url"), mode, principal, *binding]
+    target = plugin_saved_work.Target(item["id"], item["name"], item["version"], key,
+        sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest())
+    return target, dict(resume=handle(item["version"]),
+                        previousWork=[dict(version=v, resume=handle(v)) for v in versions])
 
 
 def _client(url):
@@ -94,6 +99,7 @@ class Run:
     expires: float
     upstream: Session | None = None
     preview: tuple[str, int] | None = None
+    target: plugin_saved_work.Target | None = None
     started: Event = field(default_factory=Event)
 
 
@@ -194,10 +200,11 @@ class PluginHost:
                 del self._runs[old]
             if len(self._runs) >= 512 or sum(r.size for r in self._runs.values()) + size > MAX_CACHE:
                 raise HTTPException(503, "실행 중인 앱이 많습니다. 잠시 후 다시 시도하세요.")
-            self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream, preview)
+            self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream, preview,
+                                  target=work[0] if work else None)
         ticket: dict = {"src": PREFIX + key + "/index.html", "run": key}
         if work:
-            ticket.update(work)
+            ticket.update(work[1])
         if upstream:
             ticket["service"] = _describe(upstream.service)
         return ticket
@@ -309,6 +316,21 @@ class PluginHost:
             if action == "authorize":
                 self.permission(db, uid, data.get("run"), data.get("method"), name)
                 return True
+            if action == "work":
+                if data.get("method") in ("save", "delete"):
+                    db.execute("BEGIN IMMEDIATE")
+                    _identity(db, name, uid)
+                target = None
+                if "run" in data:
+                    run = self._lookup(data["run"])
+                    if not run.target or run.uid != uid or run.session != name:
+                        raise HTTPException(403, _DENIED)
+                    self._authorize(db, run)
+                    if run.upstream:
+                        # Check local login expiry without making an HTTP request.
+                        run.upstream.headers(run.upstream.service.url)
+                    target = run.target
+                return plugin_saved_work.manage(db, uid, data, target)
             if action == "personal":
                 if data.get("method") in ("delete", "restore"):
                     db.execute("BEGIN IMMEDIATE")
@@ -391,7 +413,7 @@ class PluginHost:
             _identity(db, name, uid)
             if item:
                 store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
-                work = _work_handles(uid, item, store.work_history(db, uid, item), principal, upstream, self.network)
+                work = _work_handles(uid, item, store.work_history(db, uid, item), principal, upstream, self.network, mode)
             if preview:
                 store.preview(db, uid, self.orgs, *preview)
             if directory:

@@ -203,6 +203,21 @@ def test_update_probes_only_stable_controls_and_declared_versions(sandbox):
     assert frame.locator("#item").input_value() == ""
 
 
+def test_same_package_can_resume_unnamed_fields_after_closing_tab(sandbox):
+    page, open_files = sandbox
+    frame = open_files({"index.html": b'<textarea></textarea><input name="topic"><input name="topic"><input type="password">'})
+    assert frame.locator("textarea").input_value() == ""
+    fields = {"textarea:position:0": "in progress", "text:name:topic:1": "second"}
+    assert not exchange(page, "galpi.work.probe", keys=list(fields))["compatible"]
+    assert exchange(page, "galpi.work.probe", keys=list(fields), samePackage=True)["compatible"]
+    assert not exchange(page, "galpi.work.probe", keys=["text:position:3"], samePackage=True)["compatible"]
+    assert not exchange(page, "galpi.restore.v1", fields=fields, upgrade=True)["restored"]
+    response = exchange(page, "galpi.restore.v1", fields=fields, upgrade=True, samePackage=True)
+    assert response["restored"] and response["count"] == 2
+    assert frame.locator("textarea").input_value() == "in progress"
+    assert frame.locator("input").nth(1).input_value() == "second"
+
+
 def test_update_validates_entire_draft_before_touching_inputs(sandbox):
     page, open_files = sandbox
     frame = open_files({"index.html": b"""

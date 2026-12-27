@@ -33,7 +33,8 @@ def permissions(value):
 def _ready(db):
     try:
         db.require_tables("galpi_plugins", "galpi_plugin_versions", "galpi_plugin_installs",
-                          "galpi_plugin_data", "galpi_plugin_history", "galpi_plugin_data_set_pkey")
+                          "galpi_plugin_data", "galpi_plugin_history", "galpi_plugin_data_set_pkey",
+                          "galpi_plugin_work")
     except RuntimeError as exc:
         if not str(exc).startswith("upgrade_schema_required:"):
             raise
@@ -209,6 +210,11 @@ def _item(uid, row) -> dict:
 def catalog(db, uid, orgs, *, allow_url=None):
     _ready(db)
     rows = _visible(db, uid, orgs).fetchall()
+    # The library needs only a timestamp. Do not load work contents, expose
+    # service identities or advertise detached records to a new installation.
+    updated = dict(db.execute("""SELECT i.plugin,max(w.updated) FROM galpi_plugin_installs i
+        JOIN galpi_plugin_work w USING(account,plugin,work_key)
+        WHERE i.account=? GROUP BY i.plugin""", (uid,)))
     selected = {account for r in rows if r["owner"] == uid for account in r["recipients"]}
     labels = {}
     if selected:
@@ -218,6 +224,8 @@ def catalog(db, uid, orgs, *, allow_url=None):
     items = []
     for row in rows:
         item = _item(uid, row)
+        if item["installed"] and row["id"] in updated:
+            item["workUpdated"] = updated[row["id"]] // 1000
         if allow_url and not item["owned"]:
             if not allow_url(uid, item.get("url")):
                 continue

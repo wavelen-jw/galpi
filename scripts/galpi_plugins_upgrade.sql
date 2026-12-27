@@ -3,6 +3,7 @@
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_plugins, galpi_work01.galpi_plugin_installs, galpi_work01.galpi_plugin_data TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_plugin_work TO galpi_web;
 -- GRANT SELECT, INSERT ON galpi_work01.galpi_plugin_versions, galpi_work01.galpi_plugin_history TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;
@@ -28,6 +29,8 @@ END $scope$;
 ALTER TABLE IF EXISTS galpi_plugin_versions ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
 ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS grant_key text NOT NULL DEFAULT gen_random_uuid()::text;
 ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS data_key text NOT NULL DEFAULT gen_random_uuid()::text;
+-- Also installs the account-owned work table. Tab-only drafts are private to
+-- the browser until their owner chooses to save them.
 \ir ../galpi/plugins.sql
 
 -- A pre-upgrade tab used the unprefixed grant for its local work namespace.
