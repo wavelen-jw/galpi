@@ -487,6 +487,33 @@ async def cache_reentry(browser, host, state):
     await asyncio.gather(a.context.close(), g.context.close())
 
 
+async def warm_member(p, host):
+    """A slow private frame must not block the public Core or admit a user."""
+    paused = asyncio.Event()
+    resume = asyncio.Event()
+    resumed = asyncio.Event()
+
+    async def hold(route):
+        paused.set()
+        await resume.wait()
+        await route.continue_()
+        resumed.set()
+
+    await p.route("**/galpi-connect", hold, times=1)
+    try:
+        await p.goto(host + "/", wait_until="domcontentloaded")
+        await asyncio.wait_for(paused.wait(), 12)
+        await p.wait_for_function("()=>!!window.trial?.ready", timeout=20000)
+        assert p.counts["live"] == p.counts["engine"] == p.counts["engineOK"] == 1
+        assert not p.counts["lookup"] and not p.counts["redeem"]
+    finally:
+        resume.set()
+        if paused.is_set():
+            await asyncio.wait_for(resumed.wait(), 5)
+    await p.goto("about:blank")
+    p.counts.update(dict.fromkeys(p.counts, 0))
+
+
 async def trial(browser, host, states, args, run, site):
     password = secrets.token_urlsafe(12) if args.protected else ""
     a = await page(browser, states[0], args.constrained)
@@ -496,10 +523,16 @@ async def trial(browser, host, states, args, run, site):
         assert not a.counts["live"] and not a.counts["engine"]
     report([await enter(a, open_doc, "owner", "Own", glyph=args.glyph)], run)
     b = await page(browser, states[1], args.constrained)
+    if args.warm_member:
+        await warm_member(b, host)
     go = await visit(b, link, "", password)
     if args.constrained:
         assert not b.counts["live"]
-    report([await enter(b, go, "member", "Mbr", a, glyph=args.glyph)], run)
+    member = await enter(b, go, "member", "Mbr", a, glyph=args.glyph)
+    report([member], run)
+    if args.warm_member:
+        assert member["live"] == 1 and not member["engine"] and not member["engineBytes"]
+        print("PASS invite reused verified engine across navigation despite pending personal admission")
     g = await page(browser, constrained=args.constrained)
     go = await visit(g, link, "참여자", password)
     if args.constrained:
@@ -804,6 +837,8 @@ if __name__ == "__main__":
     opts.add_argument("--slow", action="store_true")
     opts.add_argument("--timings", action="store_true")
     opts.add_argument("--during", action="store_true")
+    opts.add_argument("--warm-member", action="store_true",
+                      help="Verify a signed-in desktop opens the invitation without a second Core request")
     opts.add_argument("--save", action="store_true")
     opts.add_argument("--check-pages", type=int, default=0, help="Minimum pages to expect in a long text fixture")
     opts.add_argument("--revisit", action="store_true")
@@ -825,6 +860,8 @@ if __name__ == "__main__":
     )
     opts.add_argument("--runs", type=int, default=1)
     args = opts.parse_args()
+    if args.warm_member and (args.constrained or args.cache_check or args.group or args.timeout_case):
+        opts.error("--warm-member needs a regular desktop entry run")
     if args.runs < 1 or min(args.idle, args.vacant, args.think, args.down_mbps) < 0:
         opts.error("Choose at least one run and nonnegative delays")
     if args.down_mbps and args.delay:

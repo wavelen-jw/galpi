@@ -16,3 +16,11 @@ export function canIdleLive(){
   return canPrepareEditor() && (device.hardwareConcurrency||4)>=4 &&
     !/2g|3g/.test(device.connection?.effectiveType??"") && matchMedia("(min-width:961px)").matches;
 }
+
+// The two frame routes can share the SDK's verified bytes only with the
+// matching kit and storage partition. The SDK owns both the lock and cache.
+export function canWarmInParallel(){
+  try{
+    return __ONEDIT_SHARED_CORE__ && !!navigator.locks?.request && !!window.indexedDB;
+  }catch{return false;}
+}

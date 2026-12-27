@@ -1,16 +1,17 @@
 import {useEffect,useLayoutEffect,useRef,type RefObject} from "react";
 import {trackLiveFrame} from "./liveFrame";
 import {prepared,createLiveFrame,prepareLiveFrame} from "./inviteStartup";
-import {canIdleLive} from "./editorResources";
+import {canIdleLive,canWarmInParallel} from "./editorResources";
 
-// The personal standby already warms the engine. Only after it is ready
-// can the desktop briefly pre-assemble one blank live UI, once per login.
-// Keep this optional on constrained devices and never contact a room here.
-export function useLiveStandby(origin:string|undefined,account:string|null|undefined,enabled:boolean){
+// A link can replace the chat tab before private editor admission finishes.
+// Start the public, blank UI at idle so that the common engine and the
+// versioned live assets survive that navigation. No room or document here.
+export function useLiveStandby(origin:string|undefined,account:string|null|undefined,enabled:boolean,personalReady:boolean){
   const warmed=useRef<string|undefined>(undefined);
+  const eligible=enabled && (personalReady || canWarmInParallel());
   useEffect(()=>{
     if(!account||!origin){warmed.current=undefined;return;}
-    if(!enabled||warmed.current===account||!window.requestIdleCallback)return;
+    if(!eligible||warmed.current===account||!window.requestIdleCallback)return;
     if(!canIdleLive())return;
     let idle:number|undefined,release:(()=>void)|undefined;
     const schedule=()=>{
@@ -29,7 +30,7 @@ export function useLiveStandby(origin:string|undefined,account:string|null|undef
       if(idle!==undefined)cancelIdleCallback(idle);
       release?.();
     };
-  },[origin,account,enabled]);
+  },[origin,account,eligible]);
 }
 
 export function LiveEditorFrame({frame,origin,sandbox,retry}:{

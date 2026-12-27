@@ -831,8 +831,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [recentFiles,displayRecent]=useState<{client:typeof teams;items:RecentDocument[]}>();
   const [pinRevision,refreshPins]=useState(0);
   const directory=teams?.openPanel?teams:undefined;
-  useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !work.shared && !!work.standby?.connected &&
-    !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !openingInvite);
+  useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !work.shared && !work.editor &&
+    !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !openingInvite,
+    !!work.standby?.connected);
   const entered=useRef(false);
   useEffect(()=>{
     if(!invitationDoc||!directory||busy||entered.current||demo?.workspace!==invitationDoc.account)return;
