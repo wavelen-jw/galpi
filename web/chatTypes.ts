@@ -41,7 +41,7 @@ export type Memory = {
   active: number;
   confirmed: number;
 };
-export type Ref = { article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
+export type Ref = { url?:string; article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
 type MethodReceipt = {
   materials?:{name:string;role:"example"|"knowledge"|"template";location:string;excerpt:string}[];
   deliveredSha256?:string;

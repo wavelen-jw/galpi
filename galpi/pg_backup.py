@@ -38,6 +38,7 @@ def _links(pg, links, quiesced):
 # confirmed file history is independent of the live room's transient state.
 TRANSIENT = (
     "editor_transient",
+    "galpi_connector_results",
     "team_live_approvals",
     "team_panels",
     "team_entries",
@@ -154,6 +155,15 @@ def restore(src, dest, expected):
         )
         select_schema(pg, marker)
         copy_objects(pg, stage / "work")
+        # Server credentials are not part of the object snapshot. Require an
+        # operator to bind a fresh credential and test it before reuse.
+        if pg.execute("SELECT to_regclass('galpi_connectors')").fetchone()[0]:
+            for key, raw in pg.execute("SELECT id,config FROM galpi_connectors").fetchall():
+                item = json.loads(raw)
+                if item.pop("_secret", None):
+                    item.update(enabled=False, tested=False, has_secret=False, revision=item["revision"]+1,
+                                error="복원 후 인증정보를 다시 입력하고 연결을 시험하세요.")
+                    pg.execute("UPDATE galpi_connectors SET config=%s WHERE id=%s", (json.dumps(item), key))
         # A snapshot cannot cover spending or tighter limits set after it was
         # taken. Freeze a pre-existing ledger without changing any of its rows.
         # Older archives can predate both ledger tables.

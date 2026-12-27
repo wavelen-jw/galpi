@@ -438,7 +438,8 @@ def dashboard(result,trace,hours):
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>운영 현황 · 모두의 행정AI</title>
     <style>{STYLE}</style><header><b>모두의 행정AI　/　관리자</b><a href="/">서비스로 돌아가기</a></header>
-    <nav><h1>서비스 운영 현황</h1><a href="/work/ops/usage">모델 사용량과 예상 비용 →</a><div>{periods}</div></nav>
+    <nav><h1>서비스 운영 현황</h1><a href="/work/ops/usage">모델 사용량과 예상 비용 →</a>
+    <a href="/work/ops/connectors">API·MCP 커넥터 →</a><div>{periods}</div></nav>
     <div class="stats">{usage}<div>공동편집 연결 끊김<strong>{sum(r[2] for r in result["summary"] if r[0]=="browser.live.drop"):,}</strong></div></div>
     <article><h2>채팅 응답 속도</h2>
     <p>완료된 답변의 서버 측 중앙값입니다. 가장 느린 5%의 경계도 함께 표시합니다.</p>{chat}</article>

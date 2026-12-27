@@ -401,6 +401,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             work = getattr(app.state, "work", None)
             if work and not work.reference(db, store, o, t, r, app.state.provider_for_owner(o).key):
                 raise HTTPException(404, "reference_unavailable")
+            if work and r["source"].startswith("C."):
+                from ..connectors import citation
+                return citation(db, store, o, t, r)
             if r["source"].startswith("M"):
                 m = one(db, "memories", r["source"], o)
                 if not m["active"] or not m["confirmed"]:
@@ -616,6 +619,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     turn_store.studio = True
             elif work:
                 turn_store = work.view(store, db, o, p, epoch, key, workspace)
+            if isinstance(p, DirectSend) and p.connector is not None:
+                registry = getattr(getattr(store, "live_sources", None), "registry", None)
+                if not common or not registry or not selected or studio or p.web or retry_of or p.correction:
+                    raise HTTPException(400, "incompatible_connector")
+                registry.bind(db, turn_store, p.connector, selected)
             if p.target and (
                 p.correction
                 or not any(

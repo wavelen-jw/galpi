@@ -113,8 +113,10 @@ class ThreadView:
         self.explicit_target = bool(params.target or params.correction or
                                     params.onedit and params.onedit.get("mode") in ("edit", "ask", "form", "working"))
         self.blocked = shared.blocked(db, owner, self.destinations.get(provider.partition("/history=")[0]))
-        self.blocked |= shared.blocked_live(db,owner,getattr(store,"live_sources",()),
-                                            provider.partition("/history=")[0],workspace)
+        self.connector_grants = {}
+        self.blocked |= shared.blocked_live(db, owner, getattr(store, "live_sources", ()),
+                                            provider.partition("/history=")[0], workspace,
+                                            managed_into=self.connector_grants)
         self.auto_memory = shared.options(db, owner).get("autoMemory", True)
         self.rows = store.admitted(db, *self.scope, share_with=pair, visible_policies=self.visible_policies,
                                    remainder=None if thread_only or params.web else personal.remainder)

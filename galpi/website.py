@@ -104,6 +104,8 @@ class Site:
         from .model_usage import ModelUsage
         self.usage = ModelUsage(work.state.store, institution) if self.ops.enabled and accounts else None
         work.state.store.model_usage = self.usage
+        from .connectors import Registry
+        self.connectors = Registry(self) if accounts else None
         from .daily import Daily
         self.daily = Daily(work) if accounts else None
         self.static = StaticFiles(directory="dist")
@@ -197,6 +199,9 @@ class Site:
                         "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
+                if path == "/work/ops/connectors":
+                    from .connector_dashboard import CSP
+                    headers["Content-Security-Policy"] = CSP
                 if path in ("/work/ops", "/work/ops/usage"):
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP
@@ -282,6 +287,8 @@ class Site:
                     response.delete_cookie(ARCHIVE_COOKIE, secure=True, httponly=True, samesite="strict")
                 elif path == "/work/session":
                     raise HTTPException(405)
+                elif path in ("/work/ops/connectors", "/work/connectors"):
+                    response = await self.connector_request(req, name)
                 elif path in ("/work/ops","/work/ops/data","/work/ops/event",
                               "/work/ops/usage","/work/ops/usage/data"):
                     response = await self.operations(req,name)
@@ -370,6 +377,43 @@ class Site:
             response = JSONResponse({"detail": "work_access" if exc.status_code == 401 else "work_request"},
                                     status_code=exc.status_code)
         await response(scope, receive, protect)
+
+    async def connector_request(self, req, name):
+        from .connectors import Problem
+        from .connector_dashboard import dashboard
+        from starlette.requests import ClientDisconnect
+        if not self.connectors or not name:
+            raise HTTPException(403)
+
+        def identify():
+            with self.db() as db:
+                return access.identify(db, name)
+        uid = await asyncio.to_thread(identify)
+        admin = req.url.path == "/work/ops/connectors"
+        if not uid or (admin and not self.ops.admin(uid)):
+            raise HTTPException(403)
+        operation = self.connectors.admin if admin else self.connectors.user
+        try:
+            if admin and req.method == "GET":
+                data = await asyncio.to_thread(operation, name, uid, {"action":"list"})
+                return Response(await asyncio.to_thread(dashboard, uid, data), media_type="text/html")
+            if req.method != "POST" or req.headers.get("x-galpi-workspace") != uid:
+                raise HTTPException(403)
+            if req.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+                raise HTTPException(415)
+            body = bytearray()
+            async for chunk in req.stream():
+                if len(body)+len(chunk) > (512_000 if admin else 8192):
+                    raise HTTPException(413)
+                body.extend(chunk)
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise HTTPException(400)
+            return JSONResponse(await asyncio.to_thread(operation, name, uid, payload))
+        except Problem as error:
+            return JSONResponse({"error":str(error)}, status_code=error.status)
+        except (ClientDisconnect, ValueError, RecursionError):
+            raise HTTPException(400) from None
 
     async def operations(self,req,name):
         from .ops_log import BROWSER, TRACE

@@ -1,0 +1,42 @@
+.panel.connector-sources {width:min(690px,94vw)}
+.connector-sources .panel-body {padding-bottom:21px}
+.connector-label {display:grid;gap:7px;font-weight:650}
+.connector-sources :is(input,select) {
+  width:100%;max-width:100%;min-height:43px;background:var(--canvas);border:1px solid var(--border);
+  color:var(--body);font-weight:400;border-radius:11px;padding:9px 12px;
+}
+.connector-sources p.connector-description {margin:7px 0 0}
+.connector-destination {
+  margin:14px 0;display:flex;align-items:flex-start;gap:8px;padding:11px 13px;border-radius:12px;
+  font-size:13px;color:var(--sub);background:var(--well);word-break:keep-all;
+}
+.connector-destination b {color:var(--ink)}
+.connector-destination svg {margin-top:2px;color:var(--strong)}
+.connector-sources form {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.connector-sources [role=alert] {margin:12px 0}
+.connector-sources .connector-empty {text-align:center;padding:10px}
+.connector-count {font-size:15px;font-weight:650;margin-top:20px}
+.connector-consent {display:block;margin-top:5px;word-break:keep-all}
+.connector-sources article {margin-top:16px;padding:16px 0 0;border-top:1px solid var(--line)}
+.connector-sources article h3 {margin:0 0 4px}
+.connector-meta {display:flex;gap:4px 14px;flex-wrap:wrap;color:var(--sub);font-size:12px}
+.connector-meta a {display:inline-flex;gap:2px;align-items:center;color:var(--strong)}
+.connector-text {
+  color:var(--body);font-size:14px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;
+  max-height:13em;overflow:auto;margin:10px 0 12px;
+}
+.connector-actions {display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.connector-actions button {min-height:38px;padding:7px 12px;gap:5px;font-size:13px}
+.connector-attach {background:var(--tint);color:var(--strong);border-radius:11px;font-weight:650}
+.connector-attach:hover:not(:disabled) {background:var(--strong);color:var(--canvas)}
+.connector-detail .connector-actions {justify-content:space-between}
+.connector-detail .connector-consent {margin-top:12px}
+.connector-detail .connector-text {max-height:none;overflow:visible;margin-bottom:0;font-size:15px;line-height:1.8}
+@media(max-width:520px){
+  .connector-sources .panel-body {padding:14px}
+  .connector-sources :is(input,select) {font-size:16px;padding-inline:9px}
+  .connector-sources form button {padding-inline:12px}
+  .connector-sources .connector-actions button {padding-inline:9px;min-height:42px}
+}
+
+.active-tools .source-pick-title{min-width:0;max-width:min(52vw,440px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

@@ -87,6 +87,8 @@ python -m galpi.model_usage --upgrade "$GALPI_HOME/work"
 
 이 명령은 저장소 표식을 확인하고 월별 통계 테이블 생성과 보존된 회원 대화의 모델 호출 집계를 한 트랜잭션으로 처리합니다. 테이블이 이미 있으면 재집계하지 않습니다. 웹 계정이 별도라면 `galpi_model_usage`에 SELECT, INSERT, UPDATE 권한을 부여하고 새 버전으로 시작하세요. 새 설치에는 테이블이 포함됩니다. 이전 Solar 원장과 미정산 예약은 보존하며 운영 웹에서 읽거나 쓰지 않습니다.
 
+기존 회원 DB는 새 웹 버전을 시작하기 전에 [API·MCP 커넥터 설치와 보관](CONNECTORS.md#설치와-보관)에 따라 회원 스키마를 갱신하세요. 새 설치에는 기본으로 포함됩니다.
+
 기존 게스트 기록이 있으면 새 저장소로 자동 전환하지 않습니다. 예전 파일을 보존하고 이관 또는 별도 보관 여부를 먼저 결정하세요.
 
 1. PostgreSQL에 갈피 전용 DB를 만들고 해당 DB에서 관리자가 `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`을 실행합니다. 선택 기능인 벡터 후보 검색에는 pgvector도 필요합니다.

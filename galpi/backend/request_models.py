@@ -69,6 +69,7 @@ class DirectSend(Send):
     writing_mode: Literal["auto", "off"] | None = None
     # Reuse a visible request in the same chat without creating a new chat.
     retry_of: str | None = Field(default=None, max_length=40)
+    connector: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
 
 
 class Fork(BaseModel):

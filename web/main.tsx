@@ -13,6 +13,7 @@ import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
+import { ConnectorSources, type ConnectorPick } from "./ConnectorSources";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
 import { useSkillShortcuts } from "./WritingSkills";
@@ -723,6 +724,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const visible = example || chat;
   const studio = !example && !!chat?.studio;
   const chatScope = chat?.turns.at(-1)?.workspace;
+  const sourceSpace = chat?.head ? chatScope ?? "" : workspace.trim();
+  const canConsult = hosted && common && !threadOnly && !!demo?.accountLogin && !!demo.workspace &&
+    !studio && !example && !web && !correction;
+  const sourceBinding = JSON.stringify([demo?.workspace, chat?.id, sourceSpace, model, canConsult]);
+  const [sourceDialog, setSourceDialog] = useState("");
+  const [sourcePick, setSourcePick] = useState<(ConnectorPick & {binding:string})>();
+  const selectedSource = sourcePick?.binding === sourceBinding ? sourcePick : undefined;
+  useEffect(()=>{
+    setSourceDialog(current=>current===sourceBinding ? current : "");
+    setSourcePick(current=>current?.binding===sourceBinding ? current : undefined);
+  }, [sourceBinding]);
   // A skill can refer to editions that were never attached to this chat.
   // Reopen the full picker after an account refresh replaces the hot set.
   const writingRead=useRef(0);
@@ -1177,7 +1189,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       questionTarget.current=undefined;
     }
     if (!retry && directChat && !example && !work.editor?.pin && !work.shared?.pin) {
-      const kind=composeHint(text,!!files.length || !!(work.editor?.name && !work.editor.untouched) ||
+      const kind=composeHint(text,!!selectedSource || !!files.length || !!(work.editor?.name && !work.editor.untouched) ||
         !!chat?.turns.some(t=>t.status==="completed" && t.attachments.length>0));
       if (kind) {setHint({kind,text,chat:id}); return;}
     }
@@ -1224,6 +1236,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         model: hosted ? model : undefined,
         parent,
         files:requestFiles,
+        connector:retry ? undefined : selectedSource?.token,
         current_only:only || undefined,
         onedit:edit.pin?.memoBatch ? {...edit.context,memoBatch:edit.pin.memoBatch.map(memoPayload)}:edit.context,
         writing_mode:requestWeb || requestCorrection ? undefined : edit.writingMode,
@@ -1243,6 +1256,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (directChat) {
         if(!retry) {
           draftStore.write(chat?.id ?? "","");
+          setSourcePick(undefined);
           I("");
         }
         setAcceptedChat(id);
@@ -1467,7 +1481,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const range=/^(?:question|answer):(\d+)-(\d+)$/.exec(r.location);
       const where=range ? (Number(range[1])+1)+"~"+range[2]+"자" : sourceLocation(r.location);
       const position=[r.title,r.article,r.slideNumber ? "슬라이드 "+r.slideNumber : where].filter(Boolean).join(" · ");
-      EV([label,position,cellText(r.location,r.excerpt)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides);
+      EV([label,position,r.source.startsWith("C.") && r.url,cellText(r.location,r.excerpt)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides);
       return;
     }
     if (r.source.startsWith("https://") || r.source.startsWith("http://")) {
@@ -1903,6 +1917,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {[...new Set(outgoing.map(id => attachmentNotice(filesById.get(id))))].map(note =>
               note && <small key={note} role="status" className="sheet-notice">{note}</small>)}
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
+            {selectedSource && <div className="active-tools" role="group" aria-label="선택한 자료원">
+              <button disabled={blocked} type="button" title={selectedSource.title}
+                onClick={()=>setSourcePick(undefined)} aria-label={selectedSource.title+" 첨부 해제"}>
+                <Icon name="external" size={15}/><span className="source-pick-title">{selectedSource.name} · {selectedSource.title}</span>
+                <Icon name="cross" size={14}/></button>
+              <small>이번 질문에만 첨부</small>
+            </div>}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
@@ -1972,6 +1993,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
                   {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
+                  {canConsult && <button onClick={()=>{addMenu(null);setSourceDialog(sourceBinding);}}>
+                    <Icon name="external"/>자료원 검색</button>}
                   <AttachmentFormats/>
                 </Popover>}
               </>}
@@ -2032,6 +2055,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           </div>
         </div>
       </Modal>}
+    {canConsult && sourceDialog===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
+      model={model} workspace={sourceSpace} close={()=>setSourceDialog("")}
+      pick={p=>setSourcePick({...p,binding:sourceBinding})}/>}
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">
         <label className="search-field"><Icon name="search"/>
