@@ -513,6 +513,13 @@ class Registry:
         if isinstance(action, str) and action.startswith("web."):
             from . import plugin_admin
             return plugin_admin.admin(self, name, uid, data)
+        if isinstance(action, str) and action.startswith("market."):
+            from . import tool_market
+            with self.store.db() as db:
+                if action != "market.list":
+                    db.execute("BEGIN IMMEDIATE")
+                self._admin(db, name, uid)
+                return tool_market.admin(self, db, uid, data)
         if action == "discover":
             with self.store.db() as db:
                 self._admin(db, name, uid)
@@ -575,6 +582,8 @@ class Registry:
                 if action == "enable":
                     self._require_route(item)
                 if action == "delete":
+                    from .tool_market_store import remove_source
+                    remove_source(db, "connector", key)
                     db.execute("DELETE FROM galpi_connectors WHERE id=?", (key,))
                     retire_key = item.get("_secret")
                     message = "삭제했습니다."
@@ -662,7 +671,13 @@ class Registry:
         space = label(_text(data.get("workspace", ""), 200, required=False))
         action = data.get("action")
         with self.store.db() as db:
+            market = isinstance(action, str) and action.startswith("market.")
+            if market:
+                db.execute("BEGIN" if action == "market.list" else "BEGIN IMMEDIATE")
             scope = self._scope(db, name, uid, model, space)
+            if market:
+                from . import tool_market
+                return tool_market.user(self, db, uid, model, data)
             if action == "list":
                 eligible = [c for c in _all(db) if self.allowed(c, uid, model)]
                 result: dict = dict(items=[

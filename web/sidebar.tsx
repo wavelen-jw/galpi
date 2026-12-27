@@ -82,6 +82,7 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
+  market?:()=>void;
   coauthor?:()=>void;
   more:()=>void; trash?:()=>void;
   invitations:number; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
@@ -201,7 +202,8 @@ function useReorder(commit:Props["change"],enabled:boolean) {
 
 export function Sidebar(p: Props) {
   const start=useAction(()=>p.coauthor?.());
-  return <SidebarView {...p} visit={useAction(p.visit)} coauthor={p.coauthor?start:undefined}
+  const tools=useAction(()=>p.market?.());
+  return <SidebarView {...p} market={p.market?tools:undefined} visit={useAction(p.visit)} coauthor={p.coauthor?start:undefined}
     logout={useAction(p.logout)} unlock={useAction(p.unlock)} lock={useAction(p.lock)}
     show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
     settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
@@ -486,6 +488,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
     {!p.demo.enabled && <div className="side-library">
+      {p.market&&<button className="side-item" disabled={p.blocked} onClick={p.market}>
+        <Icon name="panel" size={18}/>업무도구</button>}
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="people" size={18}/>함께 쓰기</button>}
       <div className="team-entry">

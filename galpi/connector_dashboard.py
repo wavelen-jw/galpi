@@ -6,6 +6,7 @@ import json
 
 from .connector_editor import EDITOR_CSS, EDITOR_HTML, EDITOR_SCRIPT
 from .connector_operations import STATISTICS_KEYS
+from .market_dashboard import MARKET_CSS, MARKET_PANEL, MARKET_SCRIPT
 from .ops_log import STYLE
 from .plugin_dashboard import WEB_CSS, WEB_PANEL, WEB_SCRIPT
 
@@ -60,7 +61,7 @@ dt{color:var(--sub)}dd{margin:0}
  h1{margin:14px 0 0;font-size:22px}input,select{font-size:16px}
  aside h2{margin:0 0 6px}dl{grid-template-columns:5em minmax(0,1fr)}
 }
-""" + EDITOR_CSS + WEB_CSS
+""" + EDITOR_CSS + WEB_CSS + MARKET_CSS
 
 _SCRIPT = r"""
 'use strict';
@@ -458,8 +459,33 @@ el('delete').onclick = () => {
 addEventListener('beforeunload',event=>{
   if (dirty || busy) { event.preventDefault(); event.returnValue = true; }
 });
+// Share tab changes and discard protection across all three administration views.
+let panel = 'source';
+const panels = new Map();
+function registerPanel(key, label, enter, leave) {
+  const tab = el(key+'-tab'), area = el(key+'-panel');
+  const info = el(key==='source' ? 'network' : key+'-network');
+  panels.set(key,{tab,area,info,leave});
+  tab.onclick = () => {
+    if (panel === key) return;
+    change(() => {
+      panels.get(panel).leave();
+      dirty = false;
+      panel = key;
+      el('manager-heading').textContent = label;
+      for (const [id, item] of panels) {
+        item.tab.setAttribute('aria-pressed',String(id===panel));
+        item.area.hidden = item.info.hidden = id!==panel;
+      }
+      enter();
+    });
+  };
+}
+registerPanel('source','API·MCP 커넥터',focusPanel,() => {
+  if (!form.hidden) show(current.id ? current : data.items[0]);
+});
 show(data.items[0]);
-""" + WEB_SCRIPT
+""" + WEB_SCRIPT + MARKET_SCRIPT
 
 
 def _hash(text):
@@ -512,9 +538,11 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="line" role="group" aria-label="연결 유형">
 <button class="secondary" id="source-tab" aria-pressed="true" aria-controls="source-panel">API·MCP</button>
 <button class="secondary" id="web-tab" aria-pressed="false" aria-controls="web-panel">내부 웹앱</button>
+<button class="secondary" id="market-tab" aria-pressed="false" aria-controls="market-panel">업무도구 마켓</button>
 </div>
 <p id="web-network" hidden>내부 HTTPS 서버의 주소와 IP를 지정하세요. 연결 시험 후 활성화하면 허용된 사용자가 해당 주소로 플러그인을 등록할 수 있습니다.</p>
 <p id="network"></p>
+<p id="market-network" hidden>마켓에 게시해도 원래 허용한 사용자와 모델만 이용할 수 있습니다. 게시를 중지해도 직접 공유와 커넥터 설정은 유지됩니다.</p>
 <noscript>커넥터를 관리하려면 자바스크립트를 켜세요.</noscript>
 <div role="status" id="notice" aria-live="polite"></div>
 <main id="manager" data-uid="{escape(uid)}" data-initial="{initial}">
@@ -531,6 +559,7 @@ def dashboard(uid: str, data: dict) -> str:
 <p id="blocked" class="error" hidden>현재 서버 설정에서 허용한 주소가 아닙니다. 연결 주소와 내부망 허용 목록을 확인하세요.</p>
 <div class="line">
 <button id="enable">활성화</button><button id="pause" hidden>중지</button>
+<button id="market-open" class="secondary">마켓 게시 관리</button>
 <button id="modify" class="secondary">수정</button><button id="delete" class="delete">삭제</button>
 </div>
 <div class="block"><h3>연결 시험</h3>
@@ -584,5 +613,6 @@ def dashboard(uid: str, data: dict) -> str:
 </article></form>
 </div></div>
 {WEB_PANEL}
+{MARKET_PANEL}
 </main>
 <script>{_SCRIPT}</script></body></html>"""

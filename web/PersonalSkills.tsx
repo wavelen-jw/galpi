@@ -13,7 +13,7 @@ type Audience = keyof typeof audiences;
 export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
 export type Fields = {title:string; description:string; prompt:string};
 export type PersonalSummary = MarketFields & {
-  automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
+  viaMarket?:boolean; automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
 export type PersonalCatalog = {
@@ -201,7 +201,7 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
       </fieldset> : <div className="skill-details">
         <h3>{skill.title}</h3><p>{skill.description}</p>
         <div className="market-meta">
-          <span>{audiences[skill.audience]}</span>
+          <span>{skill.viaMarket?"업무도구 마켓":audiences[skill.audience]}</span>
           {skill.outputType && <span>{skill.outputType}</span>}
           {skill.tags?.map(t=><span key={t}>#{t}</span>)}
         </div>

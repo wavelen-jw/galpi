@@ -116,33 +116,15 @@ WEB_SCRIPT = r"""
   const trustTypes = {system:'시스템', server:'갈피 서버 설정', pem:'기관 CA 인증서'};
   let items = [], options, active;
 
-  function panel(web) {
-    const title = web ? '내부 웹앱' : 'API·MCP 커넥터';
-    el('manager-heading').textContent = title;
-    el('source-tab').setAttribute('aria-pressed', String(!web));
-    get('tab').setAttribute('aria-pressed', String(web));
-    el('source-panel').hidden = el('network').hidden = web;
-    get('panel').hidden = get('network').hidden = !web;
-  }
-  el('source-tab').onclick = () => {
-    if (!get('panel').hidden) change(() => {
-      tester.reset();
-      editor.reset();
-      dirty = false;
-      panel(false);
-      focusPanel();
-    });
-  };
-  get('tab').onclick = () => {
-    if (get('panel').hidden) change(() => {
-      if (!form.hidden) show(current.id ? current : data.items[0]);
-      panel(true);
-      get('detail').hidden = editor.hidden = true;
-      get('new').disabled = true;
-      get('list').replaceChildren();
-      sendWeb('list');
-    });
-  };
+  registerPanel('web', '내부 웹앱', () => {
+    get('detail').hidden = editor.hidden = true;
+    get('new').disabled = true;
+    get('list').replaceChildren();
+    sendWeb('list');
+  }, () => {
+    tester.reset();
+    editor.reset();
+  });
 
   function appStatus(item) {
     return item.enabled && item.error ? node('span','활성 · 최근 시험 실패','badge bad') : status(item);

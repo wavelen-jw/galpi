@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from "react";
-import {Icon, Modal} from "./ui";
+import {Icon, Modal, useAction} from "./ui";
 import {recentWork} from "./pluginDraft";
 import {PluginData} from "./PluginData";
 import {PluginGuide} from "./PluginGuide";
@@ -15,15 +15,16 @@ type Edition = {
 export type Version = Edition & {notes:string;created:number};
 export type PluginItem = Edition & {
   id:string; owned:boolean; installed:boolean; workKey?:string; author:string; users?:string[]; orgs?:string[];
-  latest:number; versions:Version[];
+  latest:number; versions:Version[]; direct:boolean; marketVersion?:number;
 };
 type ServiceChoice = {name:string;url:string;login:boolean};
 type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
-type LibraryProps = {account:string; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
+export type LibraryEntry={action:"manage"|"register"|"preview"|"added";id?:string;version:number};
+type LibraryProps = {account:string;entry?:LibraryEntry; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
 type Page = "list"|"register"|"detail"|"share"|"publish"|"versions"|"data";
 const updates = (item:PluginItem)=>item.installed&&item.latest>item.version&&item.versions.some(v=>v.version===item.latest);
-const sharing = (item:PluginItem)=>!!item.users?.length || !!item.orgs?.length;
+const sharing = (item:PluginItem)=>!!item.marketVersion||!!item.users?.length||!!item.orgs?.length;
 const filters = {
   "전체":()=>true,
   "내가 등록":(item:PluginItem)=>item.owned,
@@ -75,6 +76,34 @@ function Compatibility({issues}:{issues:NonNullable<PluginTicket["issues"]>}) {
     </details>)}
     <small>정적 검사로 확인한 범위입니다. 미리보기에서 실제 동작도 확인하세요.</small>
   </div>;
+}
+
+function StoredPreview({account,item}:{account:string;item:PluginItem}){
+  const connection=usePluginLaunch(account);
+  const [preview,setPreview]=useState<PluginTicket>();
+  const [error,fail]=useState("");
+  const [retry,reload]=useState(0);
+  const launch=useAction(connection.launch);
+  useEffect(()=>{
+    let active=true,run="";
+    void launch({action:"preview-release",id:item.id,version:item.version}).then(result=>{
+      if(!active){if(result)releasePreview(account,result.run);return;}
+      if(!result){fail("내부 서비스 연결을 취소했습니다.");return;}
+      run=result.run;
+      setPreview(result);
+    }).catch(e=>{if(active)fail(message(e));});
+    return ()=>{active=false;releasePreview(account,run);};
+  },[account,item.id,item.version,launch,retry]);
+  return <section className="pl-stack" aria-label="등록된 앱 미리보기">
+    <small>미리보기에서는 갈피 연계와 임시저장을 사용하지 않습니다. 내부 서비스에는 조회 요청만 가능합니다.</small>
+    {connection.dialog}
+    {preview?<div className="pl-preview">
+      <PluginFrame key={preview.run} {...preview} account={account} preview title={item.name+" 미리보기"}/>
+    </div>:error?<div className="pl-line"><small role="alert">{error}</small>
+      <button className="secondary" onClick={()=>{fail("");reload(v=>v+1);}}>다시 시도</button></div>:
+      <small role="status">미리보기를 여는 중입니다…</small>}
+    {!!preview?.issues?.length&&<Compatibility issues={preview.issues}/>}
+  </section>;
 }
 
 function Register({account,item,services=[],run,created}:{
@@ -267,8 +296,9 @@ export function PluginLibrary(props:LibraryProps) {
   return <LibrarySession key={props.account} {...props}/>;
 }
 
-function LibrarySession({account,close,launch,changed}:LibraryProps) {
+function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
   const [catalog,setCatalog]=useState<Catalog>();
+  const [preview,setPreview]=useState(false);
   const [page,setPage]=useState<Page>("list");
   const [key,select]=useState("");
   const [query,search]=useState("");
@@ -287,9 +317,21 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
       if(!active)return;
       setCatalog(data);
       if(data.items.length&&!data.items.some(item=>item.installed))setMine(false);
+      if(entry?.action==="register")setPage("register");
+      else if(entry?.id){
+        const app=data.items.find(item=>item.id===entry.id);
+        if(!app||entry.action==="preview"&&((app.installed&&app.version!==entry.version)||
+            !app.versions.some(v=>v.version===entry.version))){
+          fail("사용할 수 없는 플러그인입니다. 게시 상태와 이용 권한을 확인하세요.");
+          return;
+        }
+        select(app.id);setPage("detail");setMine(app.installed);
+        if(entry.action==="preview")setPreview(true);
+        if(entry.action==="added")say("내 플러그인에 추가했습니다.");
+      }
     }).catch(e=>{if(active)fail(message(e));});
     return ()=>{active=false;};
-  },[account]);
+  },[account,entry]);
   useEffect(()=>{body.current?.scrollTo(0,0);},[page]);
   async function run(work:()=>Promise<void>) {
     if(busy)return;
@@ -297,9 +339,11 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
     try{await work();} catch(e){fail(message(e));} finally{setBusy(false);}
   }
   function show(next:Page,id=key) {
-    setPage(next);select(id);fail("");say("");confirm(false);
+    setPage(next);select(id);fail("");say("");confirm(false);setPreview(false);
   }
-  const item=catalog?.items.find(it=>it.id===key);
+  const selected=catalog?.items.find(it=>it.id===key);
+  const offered=preview&&entry?.id===key&&!selected?.installed?selected?.versions.find(v=>v.version===entry.version):undefined;
+  const item=offered&&selected?{...selected,url:undefined,...offered}:selected;
   function mutate(action:"add"|"remove"|"share"|"delete"|"switch"|"restore", extra:Record<string,unknown>={}) {
     if(!item)return;
     void run(async()=>{
@@ -316,7 +360,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
     });
   }
   const words=normalize(query).split(/\s+/);
-  const tabItems=catalog?.items.filter(it=>mine?it.installed:!it.owned)??[];
+  const tabItems=catalog?.items.filter(it=>mine?it.installed:it.direct)??[];
   const items=tabItems.filter(it=>{
     if(filter==="이어서 작업"?!stamp(it):!filters[filter](it))return false;
     const latest=it.versions.find(v=>v.version===it.latest);
@@ -398,6 +442,8 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
             <div><h3>{item.name}</h3><small>{item.owned?"내가 등록":item.author} · {kinds[item.kind]} · v{item.version}</small></div>
           </div>
           {item.description&&<p className="pl-full-description">{item.description}</p>}
+          {item.marketVersion&&<small>업무도구 마켓 게시 중 · v{item.marketVersion}</small>}
+          {preview&&<StoredPreview account={account} item={item}/>}
           {item.url&&<small>{item.url}<br/>내부 서비스가 로그인을 요구하면 각자 본인 계정으로 연결합니다.</small>}
           {current?.notes&&<p className="pl-full-description"><b>v{current.version} 변경 내용</b>{"\n"}{current.notes}</p>}
           {item.installed&&(item.owned||item.versions.length>1)&&<div className="pl-line pl-version-tools">
@@ -411,13 +457,14 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
           {!!stamp(item)&&<p className="pl-info">이 탭에 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""} 복원하세요.</p>}
           {item.installed&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
           {item.owned&&<div className="pl-line"><span>
-            {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 공유 중":"나만 사용"}
+            {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 직접 공유 중":item.marketVersion?"직접 공유 없음":"나만 사용"}
           </span><button className="secondary" onClick={()=>show("share")}><Icon name="people" size={16}/>공유 설정</button></div>}
           {removing?<div className="pl-danger">
             <p>{item.owned?"삭제하면 나와 공유받은 동료 모두 이 앱을 실행할 수 없습니다. 각자 저장한 값은 본인의 ‘내 저장 데이터’에 남습니다. 삭제할까요?":"저장한 값은 ‘내 저장 데이터’에 남습니다. 이 앱을 내 플러그인에서 제거할까요?"}</p>
             <div className="pl-actions"><button className="secondary" onClick={()=>confirm(false)}>취소</button>
               <button className="primary" onClick={()=>mutate(item.owned?"delete":"remove")}>{item.owned?"삭제하기":"제거하기"}</button></div>
           </div>:<div className="pl-actions">
+            {!preview&&<button className="secondary" onClick={()=>{setPreview(true);body.current?.scrollTo(0,0);}}>미리보기</button>}
             {item.installed?<><button className="pl-text-danger" onClick={()=>confirm(true)}>
               <Icon name="trash" size={16}/>{item.owned?"삭제":"내 플러그인에서 제거"}</button>
               <button className="primary" onClick={()=>launch(item)}><Icon name="chat" size={17}/>대화에서 실행</button></>:

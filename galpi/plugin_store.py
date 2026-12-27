@@ -9,6 +9,7 @@ from starlette.exceptions import HTTPException
 
 from .backend.store import digest, now
 from .teams import matching_people
+from . import tool_market_store
 from .plugin_package import url_reference
 
 
@@ -78,45 +79,113 @@ def _recipients(db, uid, keys):
     return selected
 
 
-def _visible(db, uid, orgs, key=None, *, content=False, history=True):
-    # A single statement checks the current audience, active accounts and pinned
-    # edition. A catalog or authorization check never reads the package bytes.
-    sql = """SELECT p.id,p.owner,p.recipients,p.organizations,p.latest,a.display_name,
-        v.version,v.name,v.description,v.kind,v.permissions,v.address,
-        i.grant_key,i.data_key,i.permissions=v.permissions AS installed"""
-    if history:
-        # Keep history inside the same snapshot as the audience. The recipient
-        # may only see the current release and past choices of this installation.
-        sql += """,(SELECT json_agg(json_build_object(
-            'version',r.version,'name',r.name,'description',r.description,'kind',r.kind,
-            'address',r.address,'permissions',r.permissions,'notes',r.notes,'created',r.created)
-            ORDER BY r.version DESC) FROM galpi_plugin_versions r
-            WHERE r.plugin=p.id AND (p.owner=:uid OR r.version=p.latest OR EXISTS(
-                SELECT 1 FROM galpi_plugin_history h WHERE h.plugin=p.id
-                AND h.account=:uid AND h.version=r.version))) AS versions"""
-    if content:
-        sql += ",v.content"
-    sql += """
+def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=None):
+    # A market release never grants discovery of later private releases. The
+    # publication and any separate direct share are checked in the same snapshot.
+    scope = "NULL::bigint"
+    market = ""
+    if tool_market_store.ready(db):
+        scope = "published.version"
+        market = """LEFT JOIN galpi_market m ON m.source=p.id AND m.kind='plugin'
+                AND m.owner=p.owner AND m.status='public'
+                AND (m.scope='all' OR (m.scope='org' AND m.org=:org))
+            LEFT JOIN galpi_plugin_versions published ON published.plugin=p.id
+                AND published.version::text=m.version"""
+    sql = """WITH audience AS (
+        SELECT p.*,a.display_name,coalesce(:uid=ANY(p.recipients) OR :org=ANY(p.organizations),false) AS shared,
+            """ + scope + """ AS publication
         FROM galpi_plugins p JOIN galpi_accounts a ON a.workspace=p.owner
-        LEFT JOIN galpi_plugin_installs i ON i.plugin=p.id AND i.account=:uid
-        JOIN galpi_plugin_versions v ON v.plugin=p.id AND v.version=coalesce(i.version,p.latest)
+        """ + market + """
         WHERE a.first_login IS NOT NULL
         AND EXISTS (SELECT 1 FROM galpi_accounts WHERE workspace=:uid AND first_login IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM settings WHERE value='1'
-            AND name IN ('work.suspended.'||:uid,'work.suspended.'||p.owner))
-        AND (p.owner=:uid OR :uid=ANY(p.recipients) OR :org=ANY(p.organizations))"""
+            AND name IN ('work.suspended.'||:uid,'work.suspended.'||p.owner))"""
     params = dict(uid=uid, org=orgs.get(uid))
     if key is not None:
         sql += " AND p.id=:key"
         params["key"] = key
+    sql += """), available AS (
+        SELECT *, CASE WHEN owner=:uid OR shared THEN latest ELSE publication END AS offered
+        FROM audience WHERE owner=:uid OR shared OR publication IS NOT NULL)
+        SELECT p.id,p.owner,p.recipients,p.organizations,p.offered AS latest,p.display_name,p.shared,p.publication,
+        v.version,v.name,v.description,v.kind,v.permissions,v.address,
+        replace(i.grant_key,'market.','') AS grant_key,i.data_key,
+        (i.version=v.version AND i.permissions=v.permissions) AS installed"""
+    if history:
+        # A direct grantee can also roll back releases they previously used.
+        # A market grantee sees just the pinned and currently offered versions.
+        sql += """,(SELECT json_agg(json_build_object(
+            'version',r.version,'name',r.name,'description',r.description,'kind',r.kind,
+            'address',r.address,'permissions',r.permissions,'notes',r.notes,'created',r.created)
+            ORDER BY r.version DESC) FROM galpi_plugin_versions r
+            WHERE r.plugin=p.id AND (p.owner=:uid OR r.version IN (p.offered,p.publication,i.version)
+                OR (p.shared AND EXISTS(SELECT 1 FROM galpi_plugin_history h WHERE h.plugin=p.id
+                AND h.account=:uid AND h.version=r.version)))) AS versions"""
+    if content:
+        sql += ",v.content"
+    sql += """
+        FROM available p LEFT JOIN galpi_plugin_installs i ON i.plugin=p.id AND i.account=:uid
+            AND (p.owner=:uid OR p.shared OR i.version=p.publication OR i.grant_key LIKE 'market.%')
+        JOIN galpi_plugin_versions v ON v.plugin=p.id"""
+    if edition is None:
+        sql += " AND v.version=coalesce(i.version,p.offered)"
+    else:
+        params["edition"] = edition
+        sql += """ AND v.version=:edition AND (p.owner=:uid OR v.version IN (p.offered,p.publication,i.version))"""
     return db.execute(sql+" ORDER BY v.name,p.id", params)
+
+
+def revoke_market(db, key, orgs):
+    """Reconcile access after either route changes. Account data is independent."""
+    owner, users, groups = db.execute(
+        "SELECT owner,recipients,organizations FROM galpi_plugins WHERE id=?", (key,)
+    ).fetchone() or (None, [], [])
+    if not owner:
+        return
+    direct = {owner, *users, *(u for u, group in orgs.items() if group in groups)}
+    release = None
+    if tool_market_store.ready(db):
+        release = db.execute("""SELECT version,scope,org FROM galpi_market
+            WHERE kind='plugin' AND source=? AND owner=? AND status='public'""", (key,owner)).fetchone()
+    # Keep market pins across a public update, never across withdrawal.
+    # The rotating UUID (used for tickets, drafts and data) is unchanged
+    # while another route, e.g. a direct share, still grants this edition.
+    audience = [u for u, group in orgs.items() if release and release["scope"] == "org" and group == release["org"]]
+    args = dict(key=key, owner=owner, everyone=int(bool(release and release["scope"] == "all")),
+                audience=audience)
+    db.execute("""UPDATE galpi_plugin_installs SET grant_key=substr(grant_key,8)
+        WHERE plugin=:key AND grant_key LIKE 'market.%'
+        AND :everyone=0 AND NOT (account=ANY(:audience::text[]))""", args)
+    if release:
+        # A colleague may have installed this edition through direct sharing
+        # before publication. It is now covered by both grants.
+        db.execute("""UPDATE galpi_plugin_installs SET grant_key='market.'||grant_key
+            WHERE plugin=:key AND account<>:owner AND grant_key NOT LIKE 'market.%'
+            AND version::text=:version AND (:everyone=1 OR account=ANY(:audience::text[]))""",
+            dict(args, version=release["version"]))
+    db.execute("""DELETE FROM galpi_plugin_installs WHERE plugin=? AND grant_key NOT LIKE 'market.%'
+        AND NOT (account=ANY(?::text[]))""", (key, sorted(direct)))
+
+
+def preview(db, uid, orgs, key, version, *, content=False):
+    """Look up an immutable offered edition, without issuing any app capability."""
+    _ready(db)
+    if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key) or type(version) is not int:
+        raise HTTPException(400, _UNAVAILABLE)
+    row = _visible(db, uid, orgs, key, edition=version, history=False, content=content).fetchone()
+    if not row:
+        raise HTTPException(403, _UNAVAILABLE)
+    return row
 
 
 def _item(uid, row) -> dict:
     own = row["owner"] == uid
     item = dict(id=row["id"], name=row["name"], description=row["description"], kind=row["kind"],
                 version=row["version"], latest=row["latest"], permissions=row["permissions"], owned=own,
-                installed=bool(row["installed"]), author=row["display_name"] or "사용자")
+                direct=bool(row["shared"] and not own), installed=bool(row["installed"]),
+                author=row["display_name"] or "사용자")
+    if row["publication"] is not None:
+        item["marketVersion"] = row["publication"]
     if item["installed"]:
         # The library can identify local drafts for this installation without
         # learning the grant itself or the authenticated service principal.
@@ -150,6 +219,8 @@ def catalog(db, uid, orgs, *, allow_url=None):
             if not allow_url(uid, item.get("url")):
                 continue
             item["versions"] = [v for v in item["versions"] if allow_url(uid, v.get("url"))]
+            if not any(v["version"] == item.get("marketVersion") for v in item["versions"]):
+                item.pop("marketVersion", None)
         items.append(item)
     return dict(items=items, accounts=labels, orgs=sorted(set(orgs.values())))
 
@@ -187,11 +258,14 @@ def resolve(db, uid, orgs, key, version):
     return dict(_item(uid, row), _grant=row["grant_key"]), row["content"]
 
 
-def _install(db, uid, key, version, requested):
-    db.execute("""INSERT INTO galpi_plugin_installs(account,plugin,version,permissions)
-        VALUES(?,?,?,?) ON CONFLICT (account,plugin) DO UPDATE
+def _install(db, uid, key, version, requested, *, market=False):
+    # A server-only marker keeps existing market pins through an approved
+    # update. A newer release seen only through direct sharing never gets it.
+    prefix = "market." if market else ""
+    db.execute("""INSERT INTO galpi_plugin_installs(account,plugin,version,permissions,grant_key)
+        VALUES(?,?,?,?,?||gen_random_uuid()::text) ON CONFLICT (account,plugin) DO UPDATE
         SET version=excluded.version,permissions=excluded.permissions,grant_key=excluded.grant_key""",
-        (uid,key,version,requested))
+        (uid,key,version,requested,prefix))
     db.execute("""INSERT INTO galpi_plugin_history(account,plugin,version)
         VALUES(?,?,?) ON CONFLICT DO NOTHING""", (uid,key,version))
 
@@ -268,7 +342,7 @@ def _select(db, uid, orgs, row, data, allow_url):
         meta = dict(release, notes=f"v{target}에서 복원", confirm=data.get("confirm"))
         _release(db, uid, orgs, meta, content, previous=row)
     else:
-        _install(db, uid, row["id"], target, requested)
+        _install(db, uid, row["id"], target, requested, market=target == row["publication"])
 
 
 def change(db, uid, orgs, data, *, allow_url=None):
@@ -280,17 +354,20 @@ def change(db, uid, orgs, data, *, allow_url=None):
     _ready(db)
     db.execute("BEGIN IMMEDIATE")
     key, version = data.get("id"), data.get("version")
-    row = _current(db, uid, orgs, key, version)
+    row = preview(db, uid, orgs, key, version) if action == "add" else _current(db, uid, orgs, key, version)
     if "latest" in data:
         _latest(row, data)
     if action == "add":
         if allow_url and not allow_url(uid, row["address"]):
             raise HTTPException(403, _UNAVAILABLE)
-        if row["installed"]:
+        if row["grant_key"]:
             raise HTTPException(409, _CHANGED)
         if permissions(data.get("permissions", [])) != row["permissions"]:
             raise HTTPException(409, "추가할 플러그인의 권한을 다시 확인하세요.")
-        _install(db, uid, key, version, row["permissions"])
+        # Retire an inaccessible stale pin (e.g. after a change of institution)
+        # without reconnecting its data or history to this new installation.
+        db.execute("DELETE FROM galpi_plugin_installs WHERE account=? AND plugin=?", (uid, key))
+        _install(db, uid, key, version, row["permissions"], market=version == row["publication"])
     elif action in ("switch", "restore"):
         _select(db, uid, orgs, row, data, allow_url)
     elif action == "remove":
@@ -303,11 +380,10 @@ def change(db, uid, orgs, data, *, allow_url=None):
         if not set(groups) <= set(orgs.values()):
             raise HTTPException(400, "공유할 조직을 다시 확인하세요.")
         db.execute("UPDATE galpi_plugins SET recipients=?,organizations=? WHERE id=?", (users,groups,key))
-        # Re-sharing later must never silently reinstall a revoked app.
-        allowed = {uid, *users, *(u for u, group in orgs.items() if group in groups)}
-        db.execute("DELETE FROM galpi_plugin_installs WHERE plugin=? AND NOT (account=ANY(?::text[]))",
-                   (key, sorted(allowed)))
+        revoke_market(db, key, orgs)
     elif action == "delete":
+        if tool_market_store.ready(db):
+            tool_market_store.remove_source(db, "plugin", key)
         db.execute("DELETE FROM galpi_plugins WHERE id=?", (key,))
     else:
         raise HTTPException(400, "지원하지 않는 플러그인 요청입니다.")
@@ -415,7 +491,8 @@ def personal(db, uid, orgs, data, *, allow_url=None):
         if type(data.get("version")) is not int or data["version"] != item["version"]:
             raise HTTPException(409, _CHANGED)
         # Switch without merging or overwriting another set, even on key collisions.
-        db.execute("""UPDATE galpi_plugin_installs SET data_key=?,grant_key=gen_random_uuid()::text
+        db.execute("""UPDATE galpi_plugin_installs SET data_key=?,grant_key=
+            (CASE WHEN grant_key LIKE 'market.%' THEN 'market.' ELSE '' END)||gen_random_uuid()::text
             WHERE account=? AND plugin=?""", (dataset,uid,plugin))
     else:
         sql = "DELETE FROM galpi_plugin_data WHERE account=? AND plugin=? AND data_key=?"
@@ -428,6 +505,7 @@ def personal(db, uid, orgs, data, *, allow_url=None):
         else:
             db.execute(sql, target)
         # A running app must not save the deleted values back in the background.
-        db.execute("""UPDATE galpi_plugin_installs SET grant_key=gen_random_uuid()::text
+        db.execute("""UPDATE galpi_plugin_installs SET grant_key=
+            (CASE WHEN grant_key LIKE 'market.%' THEN 'market.' ELSE '' END)||gen_random_uuid()::text
             WHERE account=? AND plugin=? AND data_key=?""", target)
     return dict(items=_datasets(db, uid, orgs, allow_url))

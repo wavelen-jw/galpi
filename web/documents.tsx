@@ -79,7 +79,7 @@ export function useDocuments(o: Options) {
     screen.addEventListener("change",restore);
     return ()=>screen.removeEventListener("change",restore);
   },[solo]);
-  const [chooser, choose] = useState<false|"skill"|"weekly"|"open"|"studio">(false);
+  const [chooser, choose] = useState<false|"skill"|"weekly"|"open"|"studio"|"newSkill"|{skill:string}>(false);
   // Retain only the return address. Re-read the current skill and the
   // private draft after leaving the editor, including any changed grants.
   const [trialOrigin,rememberTrial]=useState<{chat:string;key:string}>();
@@ -1269,8 +1269,9 @@ function OpenDocument({d}:{d:Control}){
 }
 function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
-  if (skills || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
-    resumeKey={d.chooser==="studio"?d.trialOrigin?.key:undefined}
+  if (skills || typeof d.chooser==="object" || d.chooser==="newSkill" || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
+    detailKey={typeof d.chooser==="object"?d.chooser.skill:undefined}
+    resumeKey={d.chooser==="newSkill"?"new":d.chooser==="studio"?d.trialOrigin?.key:undefined}
     openTrial={({chat,turn},key)=>{
       d.rememberTrial({chat,key});
       showSkills(false);d.choose(false);

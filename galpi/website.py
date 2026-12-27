@@ -376,6 +376,8 @@ class Site:
                     allowed = await asyncio.to_thread(self.account_models, uid)
                     inner["galpi.owner"] = (shared.principal(uid, match[1], allowed) if self.accounts
                                             else match[1] + "-" + uid)
+                    if isinstance(inner["galpi.owner"], shared.Member) and self.connectors:
+                        inner["galpi.owner"].organization = self.connectors.organizations.get(uid, "")
                     if isinstance(inner["galpi.owner"], shared.Member) and getattr(self.team_link, "panel", None):
                         inner["galpi.owner"].panel_login = name
                     inner["galpi.session"] = name

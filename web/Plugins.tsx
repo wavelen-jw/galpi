@@ -1,6 +1,6 @@
 import {useState, useEffect, useRef, type KeyboardEvent,type Dispatch,type SetStateAction} from "react";
 import {Icon, useAction} from "./ui";
-import {PluginLibrary, type PluginItem} from "./PluginLibrary";
+import {PluginLibrary, type PluginItem, type LibraryEntry} from "./PluginLibrary";
 import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
 import "./plugins.css";
@@ -27,7 +27,7 @@ export function usePluginTickets(account:string,active?:string,review?:string) {
 }
 
 export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>) {
-  const [library,open]=useState(false);
+  const [library,open]=useState<boolean|LibraryEntry>(false);
   const [running,setRunning]=useState<Running>();
   const connection=usePluginLaunch(account,binding);
   const [dismissed,hide]=useState("");
@@ -108,6 +108,30 @@ export function usePlugins(account:string, binding:string, text:string, setText:
       if(current===generation.current)fail(e instanceof Error?e.message:"앱을 열지 못했습니다.");
     } finally {if(current===generation.current)start(false);}
   }
+  async function market(action:"manage"|"register"|"preview"|"add"|"run",id?:string,version?:string|number,permissions?:string[]){
+    if(!account||pending)return;
+    const number=Number(version);
+    if(action!=="add"&&action!=="run"){
+      open({action,id,version:number});
+      return;
+    }
+    const current=++generation.current;
+    start(true);
+    try{
+      // Resolve against the same library used by @ and the + menu. Consent
+      // applies to the immutable version and exact permission set shown.
+      const response=await pluginRequest<{items:PluginItem[]}>(account,action==="add"?
+        {action:"add",id,version:number,permissions}:{action:"list"});
+      if(current!==generation.current)return;
+      const item=response.items.find(app=>app.id===id&&app.installed&&app.version===number);
+      if(!item)throw Error("플러그인 버전이나 이용 대상이 변경됐습니다. 다시 확인하세요.");
+      if(action==="run")return await launch(item);
+      refresh(v=>v+1);
+      open({action:"added",id,version:number});
+    }catch(e){
+      if(current===generation.current)fail(e instanceof Error?e.message:"플러그인을 사용할 수 없습니다.");
+    }finally{if(current===generation.current)start(false);}
+  }
   function select(){
     if(!matching)return false;
     if(choices?.[index])void launch(choices[index]);
@@ -127,8 +151,8 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   function bindDocument(next:string) {
     setRunning(prev=>prev?.binding===binding?{...prev,binding:next}:prev);
   }
-  return {key,select,close,expired,bindDocument,open:()=>open(true),active,pending,
-    dialog:connection.dialog||(account && library && <PluginLibrary account={account} close={()=>open(false)} launch={launch}
+  return {key,select,close,expired,market,bindDocument,open:()=>open(true),active,pending,
+    dialog:connection.dialog||(account && library && <PluginLibrary account={account} entry={library===true?undefined:library} close={()=>open(false)} launch={launch}
       changed={()=>refresh(v=>v+1)}/>),
     menu:matching && !library && <div ref={shortcuts} className="plugin-shortcuts" aria-label="플러그인 바로 실행">
       <small>내 플러그인</small>

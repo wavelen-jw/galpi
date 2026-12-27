@@ -1,12 +1,12 @@
 """Account-bound plugin library and short-lived, opaque-origin static app frames."""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import secrets
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
 
 from starlette.exceptions import HTTPException
@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 from .accounts import COOKIE as ACCOUNT_COOKIE
 from .plugin_service import Session, Service
-from . import plugin_admin, plugin_compat, plugin_examples
+from . import plugin_admin, plugin_compat, plugin_examples, tool_market_store
 from . import plugin_package as package, plugin_store as store, web_access
 
 PREFIX = "/work/plugin-frame/"
@@ -72,6 +72,8 @@ class Run:
     size: int
     expires: float
     upstream: Session | None = None
+    preview: tuple[str, int] | None = None
+    started: Event = field(default_factory=Event)
 
 
 def _identity(db, name, uid):
@@ -158,7 +160,7 @@ class PluginHost:
         self._runs: dict[str, Run] = {}
         self._lock = Lock()
 
-    def _issue(self, session, uid, item, files, upstream=None, principal=""):
+    def _issue(self, session, uid, item, files, upstream=None, principal="", preview=None):
         now = monotonic()
         key = secrets.token_urlsafe(32)
         size = sum(map(len, files.values()))
@@ -171,7 +173,7 @@ class PluginHost:
                 del self._runs[old]
             if len(self._runs) >= 512 or sum(r.size for r in self._runs.values()) + size > MAX_CACHE:
                 raise HTTPException(503, "실행 중인 앱이 많습니다. 잠시 후 다시 시도하세요.")
-            self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream)
+            self._runs[key] = Run(session, uid, item, files, size, now + LIFETIME, upstream, preview)
         ticket: dict = {"src": PREFIX + key + "/index.html", "run": key}
         if item:
             # An opaque draft namespace, never accepted as a credential. Reinstalling,
@@ -201,6 +203,10 @@ class PluginHost:
 
     def _authorize(self, db, run):
         _identity(db, run.session, run.uid)
+        if run.preview:
+            edition = store.preview(db, run.uid, self.orgs, *run.preview)
+            if edition["address"] and not run.upstream:
+                _Directory(self, db).require(run.uid, edition["address"], None)
         if run.upstream:
             app = run.upstream.service
             _Directory(self, db).require(run.uid, app.url, app)
@@ -257,9 +263,9 @@ class PluginHost:
         if action == "service":
             return self._service(name, uid, data)
         connecting = bool(data.keys() & {"credentials", "serviceUrl", "serviceRevision"})
-        if connecting and action not in ("run", "preview"):
+        if connecting and action not in ("run", "preview", "preview-release"):
             raise HTTPException(400, _DENIED)
-        item = None
+        item = preview = None
         with self.site.db() as db:
             _identity(db, name, uid)
             if action == "example":
@@ -307,6 +313,12 @@ class PluginHost:
             if action == "run":
                 item, content = store.resolve(db, uid, self.orgs, data.get("id"), data.get("version"))
                 kind = item["kind"]
+            elif action == "preview-release":
+                # A published package can be tried before installation. Keep
+                # run.item empty to withhold bridge, draft, storage and POST.
+                edition = store.preview(db, uid, self.orgs, data.get("id"), data.get("version"), content=True)
+                preview = (edition["id"], edition["version"])
+                kind, content = edition["kind"], edition["content"]
             elif action in ("preview", "create", "publish"):
                 kind = data.get("kind")
             elif action in ("share", "people", "add", "remove", "delete", "switch", "restore"):
@@ -320,7 +332,7 @@ class PluginHost:
             directory = _Directory(self, db) if kind == "url" else None
 
         # Never hold a DB transaction while expanding an archive or reading a pinned site.
-        if not item:
+        if not item and not preview:
             address = data.get("url", "")
             profile = directory.apps.get(address) if directory and isinstance(address, str) else None
             content = package.prepare(profile.network if profile else self.network, kind, content, address)
@@ -362,11 +374,13 @@ class PluginHost:
             _identity(db, name, uid)
             if item:
                 store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
+            if preview:
+                store.preview(db, uid, self.orgs, *preview)
             if directory:
                 _Directory(self, db).require(uid, url, app)
         # Inspect only the already isolated preview package, never a normal launch.
         issues = plugin_compat.inspect_files(files, remote=kind == "url") if not item else None
-        ticket = self._issue(name, uid, item, files, upstream, principal)
+        ticket = self._issue(name, uid, item, files, upstream, principal, preview)
         if issues is not None:
             ticket["issues"] = issues
         return ticket
@@ -413,13 +427,21 @@ class PluginHost:
                 raise HTTPException(403)
         elif req.headers.get("origin", "null") != "null" or (run.upstream and path == "index.html"):
             raise HTTPException(403)
+        prefix = PREFIX + key + "/"
         with self.site.db() as db:
             self._authorize(db, run)
-        prefix = PREFIX + key + "/"
-        try:
-            body, mime = package.resource(run.files, path, prefix)
-        except ValueError:
-            raise HTTPException(404) from None
+            try:
+                body, mime = package.resource(run.files, path, prefix)
+            except ValueError:
+                raise HTTPException(404) from None
+            # Only a successfully served installed app counts. Ticket issuance,
+            # previews, subresources and reloading the same frame never count.
+            if dest == "iframe" and run.item:
+                with self._lock:
+                    first = not run.started.is_set()
+                    run.started.set()
+                if first:
+                    tool_market_store.record_use(db, run.uid, "plugin", run.item["id"])
         if dest == "iframe":
             # Only the service entry page can use the host's authenticated relay.
             client = _client(run.upstream.service.url) if run.upstream else b""

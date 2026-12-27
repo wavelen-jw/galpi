@@ -67,6 +67,7 @@ class Member(str):
     """The database sees one owner id. Routing still uses the authenticated URL."""
 
     panel_login: str
+    organization: str = ""
     model: str
     destinations: dict[str, str]
 

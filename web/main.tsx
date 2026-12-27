@@ -19,7 +19,8 @@ import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from 
 import { StatisticsEvidence, StatisticsSummary, type ConnectorEvidence } from "./StatisticsEvidence";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
 import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./documents";
-import { useSkillShortcuts } from "./WritingSkills";
+import {ToolMarket} from "./ToolMarket";
+import { useSkillShortcuts,marketSkill } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
@@ -744,12 +745,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const sourceBinding = bindingFor(chat?.id);
   const plugins=usePlugins(canConsult ? demo?.workspace??"" : "",sourceBinding,input,
     value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value); I(value);},E);
-  const [sourceDialog, setSourceDialog] = useState<{binding:string;review?:string}>();
+  const [marketBinding,showMarket]=useState("");
+  const [sourceDialog, setSourceDialog] = useState<{binding:string;review?:string;source?:string}>();
   const [sourcePicks, setSourcePicks] = useState<{binding:string;items:ConnectorPick[]}>();
   const selectedSources = sourcePicks?.binding===sourceBinding ? sourcePicks.items : [];
   const showSources = (review?:string)=>setSourceDialog({binding:sourceBinding,review});
   const changeSources = (items:ConnectorPick[])=>setSourcePicks(items.length?{binding:sourceBinding,items}:undefined);
   useEffect(()=>{
+    showMarket(current=>current===sourceBinding?current:"");
     setSourceDialog(current=>current?.binding===sourceBinding ? current : undefined);
     setSourcePicks(current=>current?.binding===sourceBinding ? current : undefined);
   }, [sourceBinding]);
@@ -1083,6 +1086,31 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   // the files the user personally attached untouched.
   const linked = work.writing?.fromLibrary;
   const skillSource = work.writing?.connection;
+  const marketContext=useAction(()=>canConsult&&!blocked?sourceBinding:"");
+  const performTool:React.ComponentProps<typeof ToolMarket>["onAction"]=async(action,kind,item)=>{
+    showMarket("");
+    if(marketContext()!==sourceBinding)return;
+    if(kind==="plugin"){
+      if(action!=="query"&&action!=="apply")void plugins.market(action,item?.id,item?.version,item?.permissions);
+      return;
+    }
+    if(kind==="connector"){
+      if(action==="manage"){window.open("/work/ops/connectors#market","_blank","noopener");return;}
+      if(skillSource&&skillSource.id!==item?.id){E("선택한 스킬의 연결 자료원이 다릅니다. 먼저 스킬을 해제하세요.");return;}
+      setSourceDialog({binding:sourceBinding,source:item?.id});
+      return;
+    }
+    if(!canPickSkill)return;
+    if(action==="register")return work.choose("newSkill");
+    if(!item||action==="manage")return work.choose(item&&!item.builtin?{skill:item.id}:"skill");
+    try{
+      const result=await marketSkill(work.auth,item.id,item.version,action==="add");
+      if(marketContext()!==sourceBinding)return;
+      if(action==="add")work.choose({skill:item.id});
+      else if(result)work.compose(result);
+      else work.choose("weekly");
+    }catch(error){if(marketContext()===sourceBinding)E(explain(error));}
+  };
   const wrongSource = !!skillSource && selectedSources.some(item=>item.id!==skillSource.id);
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
   const awaitingPermission = outgoing.some(unavailable);
@@ -1759,6 +1787,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   return <div className={docked?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar
+      market={canConsult?()=>{if(mobile)setMobileOpen(false);showMarket(sourceBinding);}:undefined}
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
@@ -2106,9 +2135,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           </div>
         </div>
       </Modal>}
+    {canConsult && marketBinding===sourceBinding && demo?.workspace && <ToolMarket
+      account={demo.workspace} workspace={sourceSpace} model={model} skills={canPickSkill}
+      close={()=>showMarket("")} onAction={performTool}/>}
     {plugins.dialog}
     {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
-      model={model} workspace={sourceSpace} onlyId={skillSource?.id} close={()=>setSourceDialog(undefined)}
+      model={model} workspace={sourceSpace} onlyId={skillSource?.id??sourceDialog.source} close={()=>setSourceDialog(undefined)}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">

@@ -196,7 +196,7 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
         setSources(visible);
         if (onlyId) {
           select(visible.length ? onlyId : "");
-          if (!visible.length && !data.offline) warn("이 스킬의 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
+          if (!visible.length && !data.offline) warn("선택한 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
         }
       }
       else if (request.action==="search" || request.action==="aggregate") show(data.records);

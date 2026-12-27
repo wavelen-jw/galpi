@@ -38,6 +38,18 @@ function choice(m:Entry):WritingChoice {
   if ("owned" in m) return skillChoice(m);
   return {spec:{key:m.key,sha256:m.sha256},title:"작성 스킬 · "+m.title,files:[],hint:m.inputs};
 }
+export async function marketSkill(auth:HostAccess,id:string,sha256:string,add:boolean) {
+  if(id.startsWith("personal-")){
+    const item=await hostApi<Skill>(auth,"personal-get",{key:id});
+    if(item.sha256!==sha256)throw Error("editor_writing_changed");
+    if(add)await hostApi(auth,"personal-add",{key:id,sha256,added:true});
+    return choice(item);
+  }
+  const item=(await hostApi<Method[]>(auth,"writing-skills",{})).find(m=>m.key===id&&m.sha256===sha256);
+  if(!item)throw Error("editor_writing_changed");
+  return item.operation==="compile-hwpx"?undefined:choice(item);
+}
+
 function useCatalog(auth?:HostAccess) {
   const [methods,setMethods] = useState<Method[]>();
   const [personal,setPersonal] = useState<PersonalCatalog>();
@@ -222,26 +234,27 @@ function matchText(text:string,query:string) {
   return index<0 ? text : <>{text.slice(0,index)}<mark>{text.slice(index,index+word.length)}</mark>{text.slice(index+word.length)}</>;
 }
 
-export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download,openTrial,resumeKey}:{
+export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download,openTrial,resumeKey,detailKey}:{
   auth:HostAccess; pick:Pick; files:WritingFiles; back?:()=>void; close:()=>void;
   mode:"auto"|"manual"|"off"; chooseMode:(disable:boolean)=>void;
-  resumeKey?:string; openTrial:(answer:TrialAnswer,key:string)=>void; weekly:boolean;open:(id:string,name:string)=>void;download:(data:Blob,name:string)=>void;
+  detailKey?:string; resumeKey?:string; openTrial:(answer:TrialAnswer,key:string)=>void; weekly:boolean;open:(id:string,name:string)=>void;download:(data:Blob,name:string)=>void;
 }) {
   const {methods,error,personal,personalError,reload}=useCatalog(auth);
   const [selected,select]=useState<PersonalSummary>();
   const [studio,enter]=useState<"new"|Skill|undefined>(resumeKey==="new"?"new":undefined);
-  const [resuming,resume]=useState(!!resumeKey && resumeKey!=="new");
+  const [resuming,resume]=useState(!!detailKey || !!resumeKey && resumeKey!=="new");
   const [resumeError,failResume]=useState("");
   useEffect(()=>{
-    if(!resumeKey || resumeKey==="new")return;
+    if(!detailKey&&(!resumeKey || resumeKey==="new"))return;
     let active=true;
-    hostApi<Skill>(auth,"personal-get",{key:resumeKey}).then(item=>{
+    hostApi<Skill>(auth,"personal-get",{key:detailKey??resumeKey}).then(item=>{
       if(!active)return;
+      if(detailKey){select(item);return;}
       if(!item.owned)throw Error("editor_skill_access");
       select(item);enter(item);
     }).catch(e=>{if(active)failResume(explain(e));}).finally(()=>{if(active)resume(false);});
     return ()=>{active=false;};
-  },[auth,resumeKey]);
+  },[auth,resumeKey,detailKey]);
   const [current,setCurrent] = useState<Method>();
   const [direct,setDirect] = useState(weekly);
   const [query,search] = useState("");
