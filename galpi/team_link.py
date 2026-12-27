@@ -26,7 +26,7 @@ from .backend.store import digest, now
 from .ops_log import emit
 from .teams import document, end_authority, member, original, panel_member, require, source_row
 from .web_access import identify
-from .web_assets import editor_response, packed_engine
+from .web_assets import editor_response, packed_editor_code, packed_engine
 
 COOKIE = "__Host-galpi-link"
 REFRESH_WINDOW_SECONDS = 600
@@ -135,6 +135,7 @@ def configured(site):
                 link.static[key] = data
     link.live_hints = live_startup_hints(link.inventory, link.static, shared_core=link.shared_core)
     link.engine = packed_engine(link.static)
+    link.packed_code = packed_editor_code(link.static)
     return link
 
 
@@ -144,7 +145,7 @@ class Link:
     bundle_prefix: str | None = None
     extended = False
     host_open = False
-    shared_core = parallel_redeem = False
+    shared_core = parallel_redeem = entry_metrics = False
 
     def __init__(self, site, port, token):
         self.connect = import_module("websockets.asyncio.client").connect
@@ -157,6 +158,7 @@ class Link:
         self.primary = self.add_node(port, token)
         self.inventory = {}
         self.static: dict[str, bytes] = {}
+        self.packed_code: dict[str, tuple[bytes, bytes]] = {}
         self._starting: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Event] = {}
         # Avoid rebuilding the TLS trust store on every local asset/RPC request.
         self.ssl_context = ssl.create_default_context()
@@ -212,6 +214,11 @@ class Link:
                     **headers,
                 },
             )
+        # HTTPX's timing stream refers back to its response, including the
+        # request body. Our RPCs are fully buffered. Drop the closed stream
+        # so source and export files can be freed without waiting for GC.
+        if isinstance(r, httpx.Response) and r.is_closed and r.is_stream_consumed:
+            r.stream = httpx.ByteStream(r.content)
         if relay:
             return r
         if not r.is_success:
@@ -353,6 +360,9 @@ class Link:
                     raise
                 # A lost response can be reconciled without submitting a second start.
             finally:
+                # The next status check may take a full network timeout.
+                # It only needs the original's digest, never its bytes.
+                del data
                 stats["engineMs"] = round(1000 * (monotonic() - t), 1)
             from .team_panel import position
 
@@ -516,6 +526,8 @@ class Link:
                 tags += '<meta name="onedit-host-save" content="request-v1">'
             if self.host_open:
                 tags += '<meta name="onedit-host-open" content="request-v1">'
+            if self.entry_metrics and self.store.ops.enabled:
+                tags += '<meta name="onedit-entry-metrics" content="timing-v1">'
             if self.parallel_redeem:
                 # Inert until the trusted parent completes /link/open. A guest
                 # receives a cookie only on redemption and stays sequential.
@@ -529,7 +541,8 @@ class Link:
         )
         return editor_response(
             data,
-            engine=self.engine if request_headers is not None else None,
+            engine=self.engine,
+            code=self.packed_code.get(key),
             request_headers=request_headers,
             media_type=mimetypes.guess_type(key)[0] or "application/octet-stream",
             headers={

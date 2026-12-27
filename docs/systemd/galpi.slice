@@ -1,0 +1,11 @@
+[Unit]
+Description=Galpi production web, collaboration and database
+
+[Slice]
+CPUWeight=150
+MemoryAccounting=yes
+MemoryLow=1536M
+MemoryHigh=4G
+MemoryMax=5G
+MemorySwapMax=1G
+TasksMax=1024

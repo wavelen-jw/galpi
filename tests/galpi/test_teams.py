@@ -978,8 +978,11 @@ def test_panel_extensions_require_kit_and_capability():
     from galpi.team_panel import LIVE_KITS, KITS, Panel
 
     assert {"2.1.0", "2.1.1", "2.1.4", "2.1.5", "2.1.6", "2.1.7"} <= LIVE_KITS.keys()
-    assert LIVE_KITS["2.1.7"]["coreCache"] == "shared-sha256-v1"
-    assert LIVE_KITS["2.1.7"]["transport"] == "parallel-redeem-v1"
+    for version in ("2.1.7", "2.1.8"):
+        assert LIVE_KITS[version]["coreCache"] == "shared-sha256-v1"
+        assert LIVE_KITS[version]["transport"] == "parallel-redeem-v1"
+    assert "entryMetrics" not in LIVE_KITS["2.1.7"]
+    assert LIVE_KITS["2.1.8"]["entryMetrics"] == "timing-v1"
     assert {app for app, _ in KITS} == {pin["app"] for pin in LIVE_KITS.values()}
     panel = Panel.__new__(Panel)
     flags = ["resolve-approval-v1", "refresh-session-v1", "explicit-close-v1"]

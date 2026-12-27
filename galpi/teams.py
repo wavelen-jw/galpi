@@ -18,6 +18,7 @@ from . import document_memos, edition_review, shared, sharing
 from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
+from .storage import checksum
 
 SCHEMA = sharing.SCHEMA + """
 CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY,title TEXT NOT NULL);
@@ -253,10 +254,19 @@ def source_row(db, doc, source):
     return row
 
 
-def original(store, row):
+def _original_path(store, row):
     path = store.file_dir / row["hash"]
     require(path.is_file(), 409)
-    data = path.read_bytes()
+    return path
+
+
+def verify_original(store, row):
+    """Check a saved version without retaining its full contents."""
+    require(checksum(_original_path(store, row)) == row["hash"], 409)
+
+
+def original(store, row):
+    data = _original_path(store, row).read_bytes()
     require(digest(data) == row["hash"], 409)
     return data
 

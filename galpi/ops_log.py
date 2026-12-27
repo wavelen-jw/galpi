@@ -14,10 +14,11 @@ import secrets
 import threading
 import time
 from . import __version__
+from . import entry_timing
 from .ops_alerts import Alerts, classify
 
 current: ContextVar[tuple["Operations", str] | None] = ContextVar("galpi_operations", default=None)
-BROWSER = {"live.sdk","editor.sdk","editor.open", "editor.closed", "editor.resume", "editor.asset",
+BROWSER = {"live.startup","live.sdk","editor.sdk","editor.open", "editor.closed", "editor.resume", "editor.asset",
            "live.enter", "live.sync", "live.drop", "live.slow", "chat.paint"}
 FIELDS = set("""totalMs admissionMs firstTextMs setupMs contextMs memoryReadMs profileMs vectorMs
 documentsMs vectorQueueMs vectorEncodeMs vectorReused vectorCold vectorMajorFaults historyMs
@@ -94,6 +95,7 @@ class Operations:
         if re.fullmatch("[0-9a-f]{7,40}",rev):
             self.build += "/" + rev[:10]
         self.q = queue.Queue(maxsize=5000)
+        self.guest_reports = entry_timing.GuestReports()
         self.stop = threading.Event()
         self.dropped = self.failures = 0
         self.ready = False
@@ -139,7 +141,8 @@ class Operations:
         if not self.enabled:
             return
         try:
-            metrics = numbers(data or {}, ROOM_TIMINGS if event.startswith("live.room.") else FIELDS)
+            allowed = ROOM_TIMINGS if event.startswith("live.room.") else FIELDS
+            metrics = numbers(data or {}, entry_timing.FIELDS if event == entry_timing.EVENT else allowed)
             if self.alerts:
                 self.alerts.note(classify(event,status,metrics))
             row = (int(time.time()*1000),trace or secrets.token_hex(12),event,status,
@@ -305,6 +308,18 @@ class Operations:
             slow = pg.execute("""SELECT stamp,trace,model,ms,metrics FROM events
                 WHERE stamp>=%s AND event='chat.timing' AND status=200
                 ORDER BY ms DESC,stamp DESC LIMIT 10""",(since,)).fetchall()
+            entries = pg.execute("""SELECT (metrics->>'entryRole')::int,
+                count(*) FILTER (WHERE status=200),
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE status=200),
+                percentile_cont(0.95) WITHIN GROUP (ORDER BY ms) FILTER (WHERE status=200),
+                count(*) FILTER (WHERE status=200 AND ms >= %s),
+                count(*) FILTER (WHERE status=408), count(*) FILTER (WHERE status=422)
+                FROM events WHERE stamp>=%s AND event=%s GROUP BY 1 ORDER BY 1""",
+                (entry_timing.SLOW_MS, since, entry_timing.EVENT)).fetchall()
+            long_entries = pg.execute("""SELECT stamp,trace,status,ms,metrics FROM events
+                WHERE stamp>=%s AND event=%s AND (status<>200 OR ms >= %s)
+                ORDER BY stamp DESC LIMIT 20""",
+                (since, entry_timing.EVENT, entry_timing.SLOW_MS)).fetchall()
             telemetry = {}
             for event,_,*values in summary:
                 for field,value in zip(("bytes","blocks","reused","peers","missing","render","ack"),values[4:]):
@@ -312,6 +327,7 @@ class Operations:
                         telemetry[field] = (telemetry.get(field,0)+value if event != "browser.live.sdk"
                                             else max(telemetry.get(field,0),value))
             return dict(chat=[r[:7] for r in timings],usage=[[r[0],*r[7:]] for r in timings],
+                        entries=entries, longEntries=long_entries,
                         telemetry=telemetry,slow=slow,alerts=self.alerts.last if self.alerts else "꺼짐",auth=auth,summary=[[*r[:4],float(r[4]),float(r[5])] for r in summary],
                         rows=rows.fetchall(),latest=latest,queued=self.q.qsize(),
                         dropped=self.dropped,failures=self.failures,build=self.build)
@@ -391,6 +407,18 @@ def dashboard(result,trace,hours):
         return f'<a href="?trace={safe(key)}&amp;hours={hours}#trace">{when}</a>'
     def cells(*items):
         return "<tr>"+"".join(f"<td>{item}</td>" for item in items)+"</tr>"
+    def long_entries():
+        for stamp,key,status,elapsed,data in result.get("longEntries",[]):
+            stage = data.get("longest",0)
+            phase = entry_timing.STAGES[stage-1] if stage else "미확인"
+            length = data.get(entry_timing.PHASES[stage-1]) if stage else None
+            yield cells(when_link(stamp,key), entry_timing.ROLES.get(data.get("entryRole"),"기타"),
+                        {408:"시간 초과",422:"실패"}.get(status,"입장 완료"), seconds(elapsed),
+                        phase, seconds(length), entry_timing.ENGINES[data.get("engine",0)],
+                        seconds(data.get("verifiedMs")), seconds(data.get("compileMs")))
+    starts = table(["구분","완료","중앙값","95백분위","6초 이상 완료","시간 초과","실패"],(
+        cells(entry_timing.ROLES.get(role,"기타"), done, seconds(median), seconds(tail), slow, expired, failed)
+        for role, done, median, tail, slow, expired, failed in result.get("entries",[])))
     def usage_rows():
         for model,prep,vector,model_ms,calls,inputs,outputs,reasoning,reported,total in result.get("usage",[]):
             yield cells(names.get(model,"기타"),seconds(prep),seconds(vector),seconds(model_ms),
@@ -445,6 +473,14 @@ def dashboard(result,trace,hours):
     <details><summary>파일·문자 인식·기억 정리 · 업로드 {counts.get("files.upload",0):,}건</summary>
     <p>업로드 {size} · 색인 처리 {number(t.get("blocks"))}구간 · 벡터 재사용 {number(t.get("reused"))}개</p>
     {files}<small>인식 요청과 백그라운드 처리 쪽은 겹칠 수 있습니다. 구간당 최대 두 벡터를 사용합니다.</small></details>
+    <details><summary>공동편집 입장 · 6초 이상 완료 {sum(r[4] for r in result.get("entries",[])):,}건 ·
+    시간 초과 {sum(r[5] for r in result.get("entries",[])):,}건</summary>
+    <p>문서 열기 또는 참여 요청부터 첫 동기화까지 측정합니다. 시간 통계에는 입장을 완료한 건만 포함합니다.</p>
+    {starts}
+    <h3>최근 지연과 실패</h3>
+    {table(["시각 (한국)","구분","결과","전체","가장 긴 단계","단계 시간","엔진","읽기·검증","컴파일"],long_entries())}
+    <small>방 확인과 빈 편집기 준비는 동시에 진행됩니다. 엔진은 참여 전에 준비될 수 있습니다.
+    브라우저 요청에는 HTTP 캐시도 포함됩니다. 게스트는 입장 허용 후 받은 표본만 집계합니다.</small></details>
     <details><summary>화면 응답과 공동편집 · 동기화 2초 이상 {counts.get("browser.live.slow",0):,}건</summary>
     <p>편집기 보고 구간별 최댓값 · 참여자 {number(t.get("peers"))}명 · 서버 응답 {seconds(t.get("ack"))} ·
     수신 후 표시 {seconds(t.get("render"))} · 구간 내 커서 누락 {seconds(t.get("missing"))}</p>

@@ -297,6 +297,8 @@ class Site:
                 if path == "/work/guest":
                     from .guest_edit import entry
                     response = await entry(self.team_link, req, name if self.accounts else "")
+                elif path == "/work/ops/guest-entry":
+                    response = await self.guest_timing(req)
                 elif self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",
                                               "/work/account/recovery-code", "/work/account/recover"):
                     response = await self.account_request(req, name, browser)
@@ -409,6 +411,33 @@ class Site:
                                     status_code=exc.status_code)
         await response(scope, receive, protect)
 
+    async def guest_timing(self, req):
+        # This receipt can report one fixed event. It conveys no document,
+        # account, dashboard or general-purpose operations permissions.
+        from .entry_timing import EVENT, parse
+        from starlette.requests import ClientDisconnect
+        if not self.ops.enabled or req.method != "POST" or req.headers.get("content-type") != "application/json":
+            raise HTTPException(403)
+        trace = self.ops.guest_reports.take(req.headers.get("x-galpi-entry", ""))
+        if not trace:
+            raise HTTPException(403)
+        raw = bytearray()
+        try:
+            async for part in req.stream():
+                if len(raw) + len(part) > 1024:
+                    raise HTTPException(413)
+                raw.extend(part)
+            item = json.loads(raw)
+            if not isinstance(item, dict):
+                raise ValueError()
+            status, duration, values = parse(item, guest=True)
+        except ClientDisconnect:
+            return Response(status_code=204)
+        except (TypeError, ValueError, RecursionError):
+            raise HTTPException(400) from None
+        self.ops.record(EVENT, trace=trace, ms=duration, status=status, data=values)
+        return Response(status_code=204)
+
     async def operations(self,req,name):
         from .ops_log import BROWSER, TRACE
         if not self.accounts or not name or not self.ops.enabled:
@@ -444,7 +473,11 @@ class Site:
                 status = 503 if event in ("editor.closed", "live.drop") else 200
                 asset_status = item.pop("assetStatus", None)
                 retry = item.pop("retry", 0)
-                if event == "editor.asset":
+                if event == "live.startup":
+                    from .entry_timing import parse
+                    item["retry"] = retry
+                    status, ms, item = parse(item)
+                elif event == "editor.asset":
                     if type(asset_status) is not int or asset_status not in (502, 503, 504):
                         raise ValueError()
                     if type(retry) is not int or retry not in (0, 1):

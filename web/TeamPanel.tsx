@@ -1,3 +1,4 @@
+import {connectionError,connectionTimedOut,LiveTiming} from "./liveTiming";
 import {LiveEditorFrame} from "./LiveEditorFrame";
 import {editorSandbox} from "./editorFrame";
 import {watchLiveFrame} from "./liveFrame";
@@ -58,13 +59,16 @@ export class SharedEditor {
   readonly sessionId=crypto.randomUUID();
   readonly path:string;
   private client?:OneditHostClient;
+  readonly timing:LiveTiming;
   private joined=false;
   private loaded=false;
+  get blankFinished(){return this.loaded||this.closing||this.expired||!!this.error;}
   private admissionRequest?:Promise<Admission|undefined>;
   stage="편집기 준비 중";
   private since=performance.now();
   private endMetrics?:ReturnType<typeof diagnostics>;
   private startedAt=this.since;
+  private connectingHost=false;
   private lastSample=0;
   private pendingSince=0;
   private advance(next:string){
@@ -128,8 +132,11 @@ export class SharedEditor {
   pin?:Pin;
   review?:Change;
   unknown?:{pin:Pin;review:Change};
-  constructor(readonly target:PanelTarget,private access:TeamClient,private redraw:()=>void){
+  constructor(readonly target:PanelTarget,private access:TeamClient,private redraw:()=>void,clickedAt=performance.now()){
     this.access={...access,onExpired:()=>this.expire(),headers:{...access.headers,"X-Galpi-Trace":traceId()}};
+    this.timing=new LiveTiming(clickedAt,values=>measureOps(this.access.headers,"live.startup",{
+      ...values,entryRole:target.owner?1:2,
+    }));
     this.reviewMemos=!!target.reviewMemos;
     this.path="/"+target.team+"/docs/"+target.doc.id;
     this.version=target.doc.head;
@@ -187,6 +194,7 @@ export class SharedEditor {
   }
   expire(){
     if(this.closing||this.expired)return;
+    this.timing.finish("error");
     this.expired=true;
     this.admissionRequest=undefined;
     this.selection?.close();
@@ -222,9 +230,11 @@ export class SharedEditor {
     if(!v || !a || a.room!==v.room || v.documentId!==this.target.doc.id || v.role!==a.role ||
        v.generation!==a.linkGeneration || v.edition!==a.edition){
       this.live=undefined;
+      this.timing.finish("error");
       this.error="공동 작업본이 바뀌었습니다. 창을 닫고 다시 열어 주세요.";
       this.client?.close();
     }else{
+      if(v.status==="revoked"||v.status==="error")this.timing.finish("error");
       if(v.status==="revoked"&&this.live?.status!=="revoked")
         accessChanged();
       if(v.status==="online" && this.stage==="동기화 연결 중")this.advance("동기화됨");
@@ -235,6 +245,7 @@ export class SharedEditor {
       const now=performance.now();
       if(v.status==="online" && !this.lastSample){
         this.lastSample=now;
+        this.timing.start("displayMs");
         measureOps(this.access.headers,"live.enter",{durationMs:now-this.startedAt,peers:v.peers.length});
       }
       if(this.live?.status==="online" && ["reconnecting","error","revoked"].includes(v.status))
@@ -267,7 +278,12 @@ export class SharedEditor {
     this.busy=true;this.error="";this.notice="";this.selectionHint=false;this.redraw();
     try{await fn();}
     catch(e){
-      if((e as {code?:string})?.code==="NO_SELECTION")this.selectionHint=true;
+      if(!this.live&&this.loaded&&connectionTimedOut(e)){
+        this.timing.finish("timeout");
+        this.error="공동 문서 연결 시간이 초과됐습니다. 다시 연결해 주세요.";
+      }else if(this.connectingHost&&!this.client){
+        this.error=connectionError(e);
+      }else if((e as {code?:string})?.code==="NO_SELECTION")this.selectionHint=true;
       else this.error=detail(e,this.rich);
     }
     finally{this.busy=false;if(!this.closing)this.redraw();}
@@ -281,6 +297,7 @@ export class SharedEditor {
     const start=performance.now();
     this.admissionRequest=this.rpc("join",{base:this.version}).then((grant:Admission)=>{
       performance.measure("공동편집 · 입장 처리",{start,end:performance.now()});
+      this.timing.grant();
       this.joined=true;
       if(this.closing||this.expired||this.error){
         void this.release();
@@ -293,7 +310,8 @@ export class SharedEditor {
       return undefined;
     });
   }
-  startupFailure(message:string){
+  startupFailure(message:string,timeout=false){
+    this.timing.finish(timeout?"timeout":"error");
     this.admissionRequest=undefined;
     if(!this.closing&&!this.expired&&!this.error){
       this.error=message;
@@ -303,6 +321,7 @@ export class SharedEditor {
   }
   async connect(frame:HTMLIFrameElement){
     if(this.loaded||this.error||this.closing||this.expired||!this.admissionRequest)return;
+    this.timing.blankReady();
     const pending=this.admissionRequest;
     this.admissionRequest=undefined;
     this.loaded=true;
@@ -320,14 +339,17 @@ export class SharedEditor {
         this.checkpoint={point:info.savedPoint,revision:info.savedRevision,number:this.target.doc.number};
       this.canFinalize=!!info.canFinalize;
       this.previousOperation=info.previousOperation;
+      this.timing.start("ticketMs");
       this.advance("공동 문서 여는 중");
       const res=await fetch(origin+"/link/open",{method:"POST",credentials:"include",redirect:"error",body:new URLSearchParams({ticket})});
       if(!res.ok)throw Error("공동편집에 입장할 수 없습니다. 다시 열어 주세요.");
       if(this.closing||this.expired||!frame.isConnected)return this.release();
+      this.timing.start("bridgeMs");
       this.advance("편집기 연결 중");
       // Same target and message queue as the SDK handshake. No document,
       // identity, ticket or guest credentials travel with this host signal.
       frame.contentWindow?.postMessage({type:"galpi-live-admitted"},origin);
+      this.connectingHost=true;
       const {client}=await sdk.OneditHostClient.connect(frame,origin,{
         ...(this.printAllowed&&info.role==="editor"?{print:true}:{}),
         ...memoOptions(),
@@ -349,13 +371,16 @@ export class SharedEditor {
         && caps.notes.includes("live-apply-v1") && ["captureSelection","readSelection","releaseSnapshot","previewEdits",
           "applyProposal","discardProposal","getOperation"].every(m=>caps.methods.some(x=>x===m));
       this.canSave=phase>=3 && info.role==="editor" && caps.notes.includes("live-server-export-v1");
+      this.timing.start("syncMs");
       this.advance("동기화 연결 중");
       client.subscribe(event=>{if(event.state)this.update(event.state);});
       this.update(await client.request("getState",{}));
       if(this.canEdit&&!this.closing&&!this.expired)this.selection=watchSelection(client,caps,this.redraw);
       if(info.previousApply)this.notice=info.previousApply==="committed"?"이전 수정이 반영됐습니다.":"이전 수정의 반영 여부가 불확실합니다. 최신 문서와 이력을 확인해 주세요.";
     });
+    this.connectingHost=false;
     if(this.error&&!this.live){
+      this.timing.finish("error");
       if(this.error===staleMessage)this.error="공동편집 연결에 실패했습니다.";
       this.client?.close();await this.release();this.redraw();
     }
@@ -390,7 +415,11 @@ export class SharedEditor {
     guard(await from.sync());
     const until=performance.now()+25000;
     while(!this.ready||this.busy){
-      if(this.error||this.closing||from.closed||performance.now()>until)throw stop();
+      // The SDK applies its own admission, verified document-load and request
+      // deadlines. Do not abandon a valid connection mid-handshake. Keep the
+      // original cap on stalled preparation, and honor cancellation throughout.
+      if(this.error||this.closing||this.expired||this.ended||from.closed||
+        (!this.connectingHost&&performance.now()>until))throw stop();
       await new Promise(resolve=>setTimeout(resolve,40));
     }
     const to=this.client!;
@@ -439,6 +468,7 @@ export class SharedEditor {
     await this.rpc("leave").catch(()=>{});
   }
   async close(){
+    this.timing.cancel();
     this.closing=true;
     this.admissionRequest=undefined;
     this.selection?.close();
@@ -749,6 +779,10 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
     return ()=>{document.removeEventListener("visibilitychange",visibleAgain);clearInterval(timer);controller.abort();window.removeEventListener("online",check);window.removeEventListener("focus",check);};
   },[e,expired,disconnected,pending]);
   const status=e.live?labels[e.live.status]:e.stage;
+  const synced=!expired&&e.live?.status==="online";
+  useLayoutEffect(()=>{
+    if(synced)e.timing.finish("success");
+  },[e,synced]);
   const others=e.live?.peers.map(p=>p.name).join(", ");
   const text=expired?"로그인이 만료되었거나 계정이 변경됐습니다. "+(e.stopNotice||"미반영 입력을 백업하고 원래 계정으로 다시 접속하세요.") :e.checkingExit?"동기화 확인 중":
     e.ended&&e.backupNeeded?status+" · "+e.syncMessage:
@@ -780,11 +814,12 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
   useLayoutEffect(()=>{
     const el=frame.current;
     if(!el||expired)return;
+    e.timing.begin(el);
     e.prepareAdmission();
     return watchLiveFrame(el,e.target.origin,{
       ready:()=>void e.connect(el),
       retry:attempt?undefined:()=>{if(!e.error&&!e.closing&&!e.expired){e.stage="편집기 준비 재시도 중";setAttempt(1);}},
-      failed:message=>e.startupFailure(message),
+      failed:(message,timeout)=>e.startupFailure(message,timeout),
     },startupBudget);
   },[e,attempt,expired]);
   return <>
@@ -818,7 +853,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {controls}
       </div>
       <div className="frame-stage" inert={e.checkingExit||e.retiring||expired} style={e.retiring||expired?{visibility:"hidden"}:undefined}>
-        {!e.closing&&(!e.ended||e.backupNeeded)&&<LiveEditorFrame key={attempt} frame={frame} retry={!!attempt}
+        {!e.closing&&(e.live||!e.error)&&(!e.ended||e.backupNeeded)&&<LiveEditorFrame key={attempt} frame={frame} retry={!!attempt}
           origin={e.target.origin} sandbox={editorSandbox(e.printAllowed,e.target.liveSync)}/>}
         {(!e.live||(e.ended&&!e.backupNeeded))&&<div className="editor-placeholder">
           {!e.error&&!e.ended&&<progress aria-hidden="true"/>}

@@ -271,13 +271,12 @@ async def entry(panel, req, login=""):
                 proof=digest(proof["sessionProof"].encode()),
             )
             write(db, doc, rec)
-        return JSONResponse(
-            dict(
-                origin=panel.config.editor,
-                sessionId=sid,
-                sessionProof=proof["sessionProof"],
-            )
-        )
+        result = dict(origin=panel.config.editor, sessionId=sid, sessionProof=proof["sessionProof"])
+        from .ops_log import current
+        context = current.get()
+        if context and context[0].enabled:
+            result["entryPermit"] = context[0].guest_reports.issue(context[1])
+        return JSONResponse(result)
     except (ValueError, RecursionError, UnicodeError):
         raise HTTPException(400) from None
     except (OSError, httpx.HTTPError):

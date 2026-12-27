@@ -150,6 +150,7 @@ if (window !== parent && location.pathname === '/galpi-connect') {
   signal('galpi-pending');
 } else if (window !== parent) {
   const liveFrame = location.pathname === '/ai/live/';
+  let rememberFontSetup;
   if (liveFrame) {
     // This marker only selects an ordering. The socket proxy verifies the
     // active account before upgrade and the redeemed ticket before forwarding.
@@ -169,9 +170,22 @@ if (window !== parent && location.pathname === '/galpi-connect') {
       ['public/fonts/HANBatang.woff', ['함초롬바탕','함초롬 바탕','HCR Batang','HCRBatang']],
       ['public/fonts/HCRDotum.woff', ['함초롬돋움','함초롬 돋움','HCR Dotum','HCRDotum']],
     ]);
-    for (const tag of document.querySelectorAll('meta[name="galpi-live-font"]')) {
+    // Preloading bypasses the SDK's verified font cache. After this exact
+    // public bundle has started once let the SDK check the cache first.
+    // The hint contains only release hashes; it never supplies font bytes
+    // or changes signature checks, and a cache miss still fetches normally.
+    const fonts = [...document.querySelectorAll('meta[name="galpi-live-font"]')].filter(
+      t=>names.has(t.dataset.file) && /^[a-f0-9]{64}$/.test(t.content));
+    const version = fonts.map(t=>t.content).join('.');
+    const key = 'galpi-live-public-fonts-v1';
+    let seen = false;
+    try { seen = !!version && localStorage.getItem(key) === version; } catch {}
+    if (!seen && version) rememberFontSetup = () => {
+      try { localStorage.setItem(key, version); } catch {}
+    };
+    for (const tag of seen ? [] : fonts) {
       const path = tag.dataset.file, aliases = names.get(path);
-      if (!aliases || !/^[a-f0-9]{64}$/.test(tag.content) || !window.FontFace) continue;
+      if (!window.FontFace) continue;
       const source = aliases.map(n=>'local("'+n+'")').join(',');
       new FontFace('GalpiLocalCheck',source).load().catch(()=>{
         // Fetch only the missing fallback, with the same integrity key and
@@ -288,7 +302,10 @@ if (window !== parent && location.pathname === '/galpi-connect') {
       parent.postMessage({type:'galpi-asset-unavailable',status:errors[0].responseStatus},host);
       return;
     }
-    if (!s) initialWidth();
+    if (!s) {
+      rememberFontSetup?.();
+      initialWidth();
+    }
     signal(s ? 'galpi-denied' : 'galpi-ready');
   }
   observer.observe(document.documentElement, {attributes:true,attributeFilter:['data-workspace-startup']});
@@ -367,8 +384,10 @@ class FrameBoundary:
             if not self.bridge.has_asset_grant(cookie):
                 raise HTTPException(403)
             mime = mimetypes.guess_type(path)[0] if path != '/ai/editor/' else 'text/html'
-            engine = getattr(getattr(self.bridge, "team_panel", None), "engine", None)
-            return editor_response(self.bridge.assets[path], mime or 'application/octet-stream', engine, req.headers)
+            panel = getattr(self.bridge, "team_panel", None)
+            code = getattr(panel, "packed_code", {}).get(path.removeprefix("/ai/editor/"))
+            return editor_response(self.bridge.assets[path], mime or 'application/octet-stream',
+                                   getattr(panel, "engine", None), req.headers, code=code)
         raise HTTPException(404)
 
     async def __call__(self, scope, receive, send):

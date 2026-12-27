@@ -16,7 +16,7 @@ from .backend.store import digest, now
 from .onedit.assets import LIVE_KITS
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
-from .teams import document, end_authority, original, panel_member, require, save, source_row
+from .teams import document, end_authority, panel_member, require, save, source_row, verify_original
 from .web_access import identify, session_owner
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
@@ -151,6 +151,7 @@ class Panel(Link):
         super().__init__(site, state["port"], state["token"])
         kit = LIVE_KITS[pin[2]]
         self.shared_core = kit.get("coreCache") == "shared-sha256-v1"
+        self.entry_metrics = kit.get("entryMetrics") == "timing-v1"
         self.parallel_redeem = kit.get("transport") == "parallel-redeem-v1"
         self.bundle_prefix = f"assets/{app}-"
         self.panel = dict(origin=self.config.editor, phase=self.phase, hostOpen=True,
@@ -690,11 +691,12 @@ class Panel(Link):
                     login=session,
                 )
             )["source"]
+            del copy
         with self.store.db() as db:
             check(db, sid)
             saved = source_row(db, doc, sid)
             require(not exported or saved["hash"] == exported, 409)
-        await asyncio.to_thread(original, self.store, saved)
+        await asyncio.to_thread(verify_original, self.store, saved)
         if end and not finished:
             fresh = (await self.rpc(state, "status")).json()
             require(position(fresh, room, sha) == point, 409)

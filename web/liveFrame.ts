@@ -48,16 +48,47 @@ function observe(frame:HTMLIFrameElement,origin:string){
 }
 
 const pending=new WeakMap<HTMLIFrameElement,ReturnType<typeof observe>>();
+// This optional event is diagnostic only. It never resolves the observer
+// above, so a timing message cannot authorize an action or fake readiness.
+const timings=new WeakMap<HTMLIFrameElement,Record<string,number>>();
+export function frameTimings(frame:HTMLIFrameElement){return timings.get(frame);}
+function observeTimings(frame:HTMLIFrameElement,origin:string){
+  const stop=()=>{
+    window.removeEventListener("message",receive);
+    clearTimeout(timer);
+  };
+  function receive(event:MessageEvent){
+    if(event.origin!==origin||!frame.isConnected||!frame.contentWindow||event.source!==frame.contentWindow)return;
+    const t=event.data;
+    if(t?.type!=="onedit-entry-metrics-v1" || (t.phase!=="ready"&&t.phase!=="failed"))return;
+    const engine=["unknown","network","cache","failed"].indexOf(t.engine);
+    if(engine<0||t.elapsedMs==null)return;
+    const data:Record<string,number>={engine};
+    for(const key of ["coreStartMs","verifiedMs","compileMs","elapsedMs"]){
+      const value=t[key];
+      if(value===null)continue;
+      if(!Number.isInteger(value)||value<0||value>86400000||value%5!==0)return;
+      data[key==="elapsedMs"?"frameElapsedMs":key]=value;
+    }
+    timings.set(frame,data);
+    stop();
+  }
+  const timer=window.setTimeout(stop,60000);
+  window.addEventListener("message",receive);
+  return stop;
+}
+
 export function trackLiveFrame(frame:HTMLIFrameElement,origin:string){
   const observer=observe(frame,origin);
+  const stopTiming=observeTimings(frame,origin);
   pending.set(frame,observer);
-  return ()=>{observer.stop();pending.delete(frame);};
+  return ()=>{stopTiming();observer.stop();pending.delete(frame);};
 }
 
 export function watchLiveFrame(frame:HTMLIFrameElement,origin:string,handlers:{
   ready:()=>void;
   retry?:()=>void;
-  failed:(message:string)=>void;
+  failed:(message:string,timeout?:boolean)=>void;
 },budget:{current:number}){
   const observer=pending.get(frame);
   if(!observer||observer.origin!==origin){
@@ -73,12 +104,12 @@ export function watchLiveFrame(frame:HTMLIFrameElement,origin:string,handlers:{
   const timer=window.setTimeout(()=>{
     active=false;
     observer.stop();
-    handlers.failed("편집기 준비 시간이 초과됐습니다.");
+    handlers.failed("편집기 준비 시간이 초과됐습니다.",true);
   },Math.max(0,budget.current-performance.now()));
   void observer.result.then(result=>{
     clearTimeout(timer);
     if(!active||!frame.isConnected)return;
-    if(performance.now()>=budget.current)handlers.failed("편집기 준비 시간이 초과됐습니다.");
+    if(performance.now()>=budget.current)handlers.failed("편집기 준비 시간이 초과됐습니다.",true);
     else if(result.kind==="ready")handlers.ready();
     else if(result.temporary&&handlers.retry)handlers.retry();
     else handlers.failed(result.message);

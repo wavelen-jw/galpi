@@ -831,14 +831,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [recentFiles,displayRecent]=useState<{client:typeof teams;items:RecentDocument[]}>();
   const [pinRevision,refreshPins]=useState(0);
   const directory=teams?.openPanel?teams:undefined;
-  useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !!work.standby?.connected &&
+  useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !work.shared && !!work.standby?.connected &&
     !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !openingInvite);
   const entered=useRef(false);
   useEffect(()=>{
     if(!invitationDoc||!directory||busy||entered.current||demo?.workspace!==invitationDoc.account)return;
     entered.current=true;
     void invitationPanel(directory,invitationDoc,demo?.liveOrigin)
-      .then(panel=>directory.openPanel?.(panel))
+      .then(panel=>directory.openPanel?.(panel,invitationDoc.clickedAt))
       .catch(()=>E("참여 문서를 열 수 없습니다. 함께 쓰기에서 권한을 확인해 주세요."))
       .finally(()=>setOpeningInvite(false));
   },[invitationDoc,directory,busy,demo?.workspace,demo?.liveOrigin]);
@@ -875,10 +875,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
       setMobileOpen(false);
       if(d.team&&d.doc){
+        const clickedAt=performance.now();
         const current=await teamRequest(directory,"/"+d.team+"?focus="+d.doc);
         const doc=current.docs.find((v:{id:string})=>v.id===d.doc);
         if(!doc||!current.live||!current.panel||!["owner","edit"].includes(current.role))throw Error();
-        await directory.openPanel?.({...current.panel,team:d.team,doc,owner:current.role==="owner",allowPrint:true});
+        await directory.openPanel?.({...current.panel,team:d.team,doc,owner:current.role==="owner",allowPrint:true},clickedAt);
       }else if(d.source)await work.openWorkspace({id:d.source,name:d.name,openDirect:true},d.chat);
     }catch{E("문서 상태와 접근 권한을 확인해 주세요.");refreshPins(n=>n+1);}
   }

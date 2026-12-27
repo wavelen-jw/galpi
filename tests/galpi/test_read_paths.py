@@ -98,6 +98,7 @@ def test_entry_hints_only_use_current_public_entrypoints(site, tmp_path):
     (dist/"index.html").write_text("""
         <script type="module" crossorigin src="https://example.org/work/assets/index-12345678.js"></script>
         <script type="module" crossorigin src="/work/assets/index-previous.js"></script>
+        <script type="module" async crossorigin src="/work/assets/index-98765432.js"></script>
         <script type="module" crossorigin src="/work/assets/index-12345678.js"></script>
         <link rel="stylesheet" crossorigin href="/work/assets/index-12345678.css">
         <link rel="icon" href="/work/session">

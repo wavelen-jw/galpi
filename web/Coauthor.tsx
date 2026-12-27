@@ -1,5 +1,8 @@
-import {LiveEditorFrame,prepareLiveFrame} from "./LiveEditorFrame";
+import {LiveEditorFrame} from "./LiveEditorFrame";
+import {inspectInvitation,lookup,prepareLiveFrame} from "./inviteStartup";
 import {editorSandbox} from "./editorFrame";
+import {connectionError,connectionTimedOut,LiveTiming} from "./liveTiming";
+import {measureGuestEntry} from "./operations";
 import {watchLiveFrame} from "./liveFrame";
 import {useEditorFocus,useHostSave} from "./useHostSave";
 import {InviteCopy} from "./InviteCopy";
@@ -11,7 +14,7 @@ import {LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,typ
 import "./coauthor.css";
 
 type Target={team:string;doc:string;panelTarget?:PanelTarget;receivedAt?:number};
-export type JoinedDocument=Target & {account:string};
+export type JoinedDocument=Target & {account:string;clickedAt:number};
 type Created=Target & {url:string;protected:boolean};
 // Only the authenticated creation / participation response includes a hint.
 // A long pause on the invitation screen or a different host needs a fresh read.
@@ -85,6 +88,7 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
   },[client]);
   async function enter(target?:Target,fields?:FormData){
     if(busy||!client.openPanel)return;
+    const clickedAt=performance.now();
     lock(true);fail("");
     try{
       if(!target && fields){
@@ -102,7 +106,7 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
       if(!target)return;
       const panel=await invitationPanel(client,target,liveOrigin,true);
       if("url" in target)invitations.set(panel,target as Created);
-      await client.openPanel(panel);
+      await client.openPanel(panel,clickedAt);
       close();
     }catch(e){fail((e as Error).message);}
     finally{lock(false);}
@@ -250,7 +254,7 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
   </>;
 }
 
-type Entry={origin:string;sessionId:string;sessionProof:string};
+type Entry={origin:string;sessionId:string;sessionProof:string;timing:LiveTiming};
 export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=>void}){
   const [needsPassword,requirePassword]=useState<boolean>();
   const [account,setAccount]=useState<string>();
@@ -261,26 +265,30 @@ export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=
   useEffect(()=>{
     let active=true;
     let release:(()=>void)|undefined;
-    lookup({doc,token}).then(v=>{
+    inspectInvitation(code).then(v=>{
       if(!active)return;
       if(v.liveOrigin&&!v.password)release=prepareLiveFrame(v.liveOrigin,!!v.account);
       setAccount(v.account);requirePassword(v.password);
     }).catch(e=>{if(active)say(e.message);});
     return ()=>{active=false;release?.();};
-  },[doc,token]);
+  },[code]);
   async function join(fields:FormData){
+    const clickedAt=performance.now();
     lock(true);say("");
     try{
       const result=await lookup({doc,token,...(account?{account}:{name:String(fields.get("name")).trim()}),
         password:fields.get("password")??""});
       if(account)open({team:result.team,doc:result.doc,panelTarget:result.panelTarget,
-        receivedAt:performance.now(),account});
-      else admit(result);
+        receivedAt:performance.now(),account,clickedAt});
+      else {
+        const {entryPermit,...grant}=result;
+        admit({...grant,timing:new LiveTiming(clickedAt,data=>measureGuestEntry(entryPermit,data))});
+      }
     }
     catch(e){say((e as Error).message);}
     finally{lock(false);}
   }
-  if(entry)return <GuestEditor entry={entry}/>;
+  if(entry)return <GuestEditor entry={entry} retry={()=>admit(undefined)}/>;
   return <main className="guest-page"><div className="organize coauthor">
     <strong>모두의 행정AI</strong><h2>함께 쓰기</h2>
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();void join(new FormData(e.currentTarget));}}>
@@ -294,17 +302,10 @@ export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=
   </div></main>;
 }
 
-async function lookup(data:object){
-  const r=await fetch("/work/guest",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
-  if(!r.ok)throw Error(r.status===410?"공동편집이 종료되었거나 해제된 링크입니다.":r.status===403?"입장 암호 또는 참여 권한을 확인해 주세요.":
-    r.status===409||r.status===401?"로그인 또는 문서 상태가 바뀌었습니다. 링크를 다시 열어 주세요.":
-    r.status===429?"잠시 후 다시 시도해 주세요.":r.status===422?"이름은 한글, 영문, 숫자, 공백 등 10자 이내로 입력하세요.":"공동 문서를 열 수 없습니다. 작성자에게 확인해 주세요.");
-  return r.json();
-}
-
-function GuestEditor({entry}:{entry:Entry}){
+function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
   const frame=useRef<HTMLIFrameElement>(null);
   const [attempt,setAttempt]=useState(0);
+  const [failed,setFailed]=useState(false);
   const startupBudget=useRef(0);
   const [note,say]=useState("공동 문서를 여는 중…");
   const [hint,setHint]=useState("");
@@ -317,29 +318,57 @@ function GuestEditor({entry}:{entry:Entry}){
     const timer=setTimeout(()=>setHint(""),6000);
     return ()=>clearTimeout(timer);
   },[hint]);
+  useEffect(()=>()=>entry.timing.cancel(),[entry]);
+  useLayoutEffect(()=>{
+    if(note==="동기화됨")entry.timing.finish("success");
+  },[entry,note]);
   useLayoutEffect(()=>{
     const el=frame.current;
     if(!el)return;
     let client:OneditHostClient|undefined,active=true;
-    const fail=(message:string)=>{if(active)say(message+" 초대 링크를 다시 열어 주세요.");};
+    const timing=entry.timing;
+    timing.begin(el,true);
+    const fail=(message:string,timeout=false)=>{
+      if(!active)return;
+      timing.finish(timeout?"timeout":"error");
+      // A port timeout alone cannot cancel an in-flight admission. Remove
+      // only the unopened frame and return to the form for a fresh grant.
+      if(!client)setFailed(true);
+      say(client?message+" 초대 링크를 다시 열어 주세요.":message);
+    };
     const stop=watchLiveFrame(el,entry.origin,{
       retry:attempt?undefined:()=>{say("편집기 준비 재시도 중…");setAttempt(1);},
       failed:fail,
       ready:async()=>{
         try{
+          timing.blankReady();timing.start("bridgeMs");
           const result=await OneditHostClient.connect(el,entry.origin,{
             sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:["read","edit"]
           });
           client=result.client;
           if(!active)return client.close();
-          const update=(status?:string)=>say(status==="online"?"동기화됨":status==="revoked"||status==="ended"?"공동작성이 종료되었습니다.":"연결 확인 중…");
+          timing.start("syncMs");
+          const update=(status?:string)=>{
+            if(!active)return;
+            const ended=status==="revoked"||status==="ended";
+            if(status==="online")timing.start("displayMs");
+            else if(ended||status==="error")timing.finish("error");
+            say(status==="online"?"동기화됨":ended?"공동작성이 종료되었습니다.":"연결 확인 중…");
+          };
           client.subscribe(e=>{if(e.state)update(e.state.live?.status);});
           update((await client.request("getState",{})).live?.status);
-        }catch{fail("연결할 수 없습니다.");}
+        }catch(error){
+          if(connectionTimedOut(error))fail("공동 문서 연결 시간이 초과됐습니다.",true);
+          else fail(connectionError(error));
+        }
       },
     },startupBudget);
     return ()=>{active=false;stop();client?.close();};
-  },[entry,attempt]);
+  },[entry,attempt,failed]);
+  if(failed)return <main className="guest-page"><div className="organize coauthor">
+    <h2>함께 쓰기</h2><p role="status">{note}</p>
+    <button className="primary" onClick={retry}>다시 참여</button>
+  </div></main>;
   return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note==="동기화됨"&&hint?hint:note}</span></header>
     <LiveEditorFrame key={attempt} frame={frame} retry={!!attempt} origin={entry.origin} sandbox={editorSandbox(false,true)}/>
   </main>;

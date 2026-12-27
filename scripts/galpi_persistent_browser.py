@@ -15,28 +15,29 @@ from galpi_panel_browser import btn, find, title
 from galpi_file_menu_check import check_frame_policy, check_guest_commands
 
 
+def leases(site):
+    with site.db() as db:
+        member = {row[0]: row[1] for row in db.execute("SELECT sid,expires FROM team_panels")}
+        guest = {}
+        for row in db.execute("SELECT value FROM settings WHERE name LIKE 'galpi.guest.%'"):
+            record = json.loads(row[0])
+            assert record["expires"] is None
+            guest.update((sid, m["until"]) for sid, m in record["sessions"].items())
+        return member, guest
+
+
 def check_renewal(site):
     """Advance the renewal window only. Verify the actual host and persisted leases."""
     from galpi import team_link
 
-    def leases():
-        with site.db() as db:
-            member = {row[0]: row[1] for row in db.execute("SELECT sid,expires FROM team_panels")}
-            guest = {}
-            for row in db.execute("SELECT value FROM settings WHERE name LIKE 'galpi.guest.%'"):
-                record = json.loads(row[0])
-                assert record["expires"] is None
-                guest.update((sid, m["until"]) for sid, m in record["sessions"].items())
-            return member, guest
-
     original = team_link.REFRESH_WINDOW_SECONDS
-    before = leases()
+    before = leases(site)
     assert tuple(map(len, before)) == (2, 1)
     try:
         team_link.REFRESH_WINDOW_SECONDS = 3599
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            after = leases()
+            after = leases(site)
             counts = tuple(
                 sum(new.get(k, 0) > expiry for k, expiry in old.items())
                 for old, new in zip(before, after, strict=True)
@@ -48,6 +49,33 @@ def check_renewal(site):
         raise AssertionError(("renewed member and guest counts", counts))
     finally:
         team_link.REFRESH_WINDOW_SECONDS = original
+
+
+def edit_across_expiry(site, participants):
+    """Opt-in, real elapsed time. Keep the standard leases and same three tabs."""
+    before = leases(site)
+    assert tuple(map(len, before)) == (2, 1)
+    start = time.monotonic()
+    tokens = []
+    for i in range(62):
+        page, frame = participants[i % len(participants)]
+        remaining = start + 60 * i - time.monotonic()
+        if remaining > 0:
+            page.wait_for_timeout(remaining * 1000)
+        title(page, frame)
+        token = f"Q{i:02}x"
+        page.keyboard.type(token, delay=35)
+        for tab, view in participants:
+            find(tab, view, token)
+        tokens.append(token)
+        if not i % 10 or i == 61:
+            print("soak synchronized", i + 1, "elapsed", round(time.monotonic()-start, 1), flush=True)
+    now = time.time() * 1000
+    for old, new in zip(before, leases(site), strict=True):
+        assert set(old) == set(new)
+        assert all(expiry < now < new[sid] for sid, expiry in old.items())
+    print("PASS all three original leases renewed under normal timing after explicit edits")
+    return tokens
 
 
 def verify_persistent_link(browser, host, code, site, out, watch, renew):
@@ -240,7 +268,14 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
             btn(b, "참여하기").click()
         assert preparing.value.ok
         expect(b.locator(".shared-pane .joint-close")).to_be_enabled()
-        assert len(held) == 1 and not redeemed
+        # Server admission and the iframe boot in parallel. A fast admission
+        # can complete before Playwright has dispatched the intercepted script.
+        deadline = time.monotonic() + 5
+        if not held:
+            print("join response preceded the browser's startup script interception")
+        while not held and not redeemed and time.monotonic() < deadline:
+            b.wait_for_timeout(20)
+        assert len(held) == 1 and not redeemed, (len(held), len(redeemed))
         with b.expect_response(lambda r: urlsplit(r.url).path.endswith("/panel/leave")) as leaving:
             b.locator(".shared-pane .joint-close").click()
         assert leaving.value.ok and not redeemed
@@ -311,6 +346,11 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     g.screenshot(path=out / "guest.png")
     print("PASS two signed-in accounts and guest, password rejection, guest edit and sync")
 
+    tokens = []
+    if "--lease-soak" in sys.argv:
+        assert not renew, "real-time lease test cannot use the accelerated renewal window"
+        tokens = edit_across_expiry(site, [(a, fa), (b, fb), (g, fg)])
+
     a.bring_to_front()
     btn(a, "공동작성 링크").click()
     btn(a, "링크 해제").click()
@@ -370,7 +410,9 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     blocked.goto(second_url, wait_until="domcontentloaded")
     blocked.get_by_label("이름", exact=True).fill("테스트")
     btn(blocked, "참여하기").click()
-    expect(blocked.locator(".guest-editor .editor-status")).to_contain_text("승인이 거절", timeout=15000)
+    expect(blocked.get_by_role("status")).to_contain_text("승인이 거절", timeout=15000)
+    expect(blocked.locator("iframe")).to_have_count(0)
+    expect(btn(blocked, "다시 참여")).to_be_visible()
     assert attempts == ["blocked"]
     blocked.context.close()
     print("PASS startup denied without retry or proof redemption")
@@ -393,6 +435,9 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     assert verdict == [503] and admitted == [1] and time.monotonic() - started < 45
     print("PASS transient startup failure recovered with one admission", round(time.monotonic()-started, 2))
     find(g, fg, "MemberDraft")
+    if tokens:
+        find(g, fg, tokens[0])
+        find(g, fg, tokens[-1])
     tab, d = finish(name)
     expect(g.get_by_role("status")).not_to_have_text("동기화됨", timeout=10000)
     expect(b.locator(".shared-pane .editor-status")).not_to_contain_text("동기화됨", timeout=10000)
@@ -402,6 +447,9 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         assert doc.testzip() is None
         text = doc.read("Contents/section0.xml")
         assert text.count(b"GuestDraft") == text.count(b"MemberDraft") == 1
+        if tokens:
+            assert all(text.count(token.encode()) == 1 for token in tokens)
+            print("PASS all", len(tokens), "edits retained exactly once after revocation and re-entry")
     tab.screenshot(path=out / "ended-saved.png")
     tab.close()
     denied(g, second_url)

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { brotliCompressSync, brotliDecompressSync, constants } from "node:zlib";
+import { brotliCompressSync, brotliDecompressSync, constants, gzipSync } from "node:zlib";
 
 // Resolve the pair once. The running server selects the same immutable release
 // from the built stamp, never from a symlink a later build might have moved.
@@ -45,6 +45,24 @@ export default {
   define: { __ONEDIT_210__: paired, __ONEDIT_MEMOS__: paired || ["2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_HOST_OPEN__: paired || ["2.0.9","2.0.10","2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
   plugins: [{
     name: "galpi-onedit-release",
+    config(config) {
+      if (config.base !== "/work/") return;
+      return {build: {rollupOptions: {output: {
+        manualChunks(id) {
+          if (id.endsWith("/web/inviteStartup.ts")) return "invitation";
+        },
+      }}}};
+    },
+    transformIndexHtml(html, context) {
+      if (!context.bundle || !html.includes('src="/work/assets/')) return;
+      const start = Object.values(context.bundle).find(x => x.type === "chunk" && x.name === "invitation");
+      if (!start || start.imports.length) throw Error("Invitation startup must be independent");
+      // Static imports in the main bundle share this module instance. Keep
+      // the CSP intact and let the browser run it before chat and CSS finish.
+      return [{tag: "script", attrs: {
+        type: "module", async: true, crossorigin: true, src: "/work/" + start.fileName,
+      }, injectTo: "head"}];
+    },
     generateBundle(_options, bundle) {
       // Only carry forward explicitly selected, trusted releases. Never copy
       // HTML, runtime stamps or maps. Exclude previously retained chunks.
@@ -81,6 +99,20 @@ export default {
         this.emitFile({ type: "asset", fileName: "onedit-live.wasm.br", source: br });
         this.emitFile({ type: "asset", fileName: "onedit-live.encoding.json",
           source: JSON.stringify({wasm:meta.editor.wasm, br:sha(br)}) });
+        // No compression work per editor request. Only immutable runtime code,
+        // never generated HTML, document bytes or an entry credential.
+        const assets = join(kit, "runtime/assets");
+        const emitted = new Set();
+        for (const entry of readdirSync(assets, {withFileTypes:true})) {
+          if (!entry.isFile() || !/^[a-f0-9]{64}-[\w.-]+\.(js|css)$/.test(entry.name)) continue;
+          const code = readFileSync(join(assets, entry.name));
+          if (code.length < 1024) continue;
+          const fileName = "onedit-live." + sha(code) + ".gz";
+          if (emitted.has(fileName)) continue;
+          emitted.add(fileName);
+          const zipped = gzipSync(code, {level:9});
+          if (zipped.length < code.length) this.emitFile({type:"asset", fileName, source:zipped});
+        }
       }
     },
   }],

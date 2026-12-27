@@ -1,4 +1,5 @@
 import {editorFeatures,editorSandbox} from "./editorFrame";
+import {canPrepareEditor} from "./editorResources";
 import {liveInAnotherTab} from "./liveTab";
 import {traceId} from "./operations";
 import {EditorHistory} from "./Versions";
@@ -134,8 +135,12 @@ export function useDocuments(o: Options) {
   },[shared,shared?.live?.status,shared?.busy,available,owner]);
   // Load the real frame only after the chat has painted. Keep it unbound until
   // the user opens it. No empty thread, file or draft is created at sign-in.
+  // When switching directly to live, keep an already downloading, empty
+  // standby alive just long enough for the shared engine cache to settle.
+  // Never wait for it on the live path, or retain it across account changes.
+  const blockWarm=!!shared && (!standby || standby.connected || shared.blankFinished || !canPrepareEditor());
   useEffect(()=>{
-    if (!available || e || shared || opening.current || o.signingOut) return;
+    if (!available || e || blockWarm || opening.current || o.signingOut) return;
     let stopped=false,begun=false,connecting=false;
     const startRequest=new AbortController();
     let resolveReady!:(frame:Editor)=>void, rejectReady!:(err:unknown)=>void;
@@ -174,16 +179,24 @@ export function useDocuments(o: Options) {
     return ()=>{
       if(warm.current===slot)slot.cancel();
     };
-  },[available,e,shared,o.auth.apiRoot,owner,o.signingOut]);
+  },[available,e,blockWarm,o.auth.apiRoot,owner,o.signingOut]);
+  useEffect(()=>{
+    const slot=warm.current;
+    if(!shared || !slot?.frame || slot.frame!==standby)return;
+    // Match the verified Core loader's maximum wait for an existing fetch.
+    const timer=window.setTimeout(()=>{if(warm.current===slot)slot.cancel();},12000);
+    void slot.ready.then(()=>{if(warm.current===slot)redraw();},()=>{});
+    return ()=>window.clearTimeout(timer);
+  },[shared,standby]);
   // A new tab used only for the library need not download an unused editor.
   // Keep an existing warm frame, and let an explicit open bypass the timer.
   useEffect(()=>{
     const slot=warm.current;
-    if (!slot || !o.chatVisible || o.signingOut) return;
+    if (!slot || shared || !o.chatVisible || o.signingOut) return;
     let timer:number|undefined;
     const schedule=()=>{
       window.clearTimeout(timer);
-      if (!document.hidden) timer=window.setTimeout(slot.begin,350);
+      if (!document.hidden) timer=window.setTimeout(()=>{if(canPrepareEditor())slot.begin();},350);
     };
     schedule();
     document.addEventListener("visibilitychange",schedule);
@@ -336,7 +349,7 @@ export function useDocuments(o: Options) {
     }
   },[available,owner,candidate,e]);
   const [otherTab,setOtherTab]=useState<{account:string;doc:SharingTarget;number:number}>();
-  const openPanel=useAction(async (target:PanelTarget)=>{
+  const openPanel=useAction(async (target:PanelTarget,clickedAt:number=performance.now())=>{
     if(!available||!o.common||starting||opening.current)return;
     if(shared?.target.doc.id===target.doc.id&&!shared.closing && shared.live?.status==="online"){
       setSolo(false);
@@ -348,7 +361,7 @@ export function useDocuments(o: Options) {
       return;
     }
     if(target.handoff && e?.source && (e.source===target.doc.head||e.state?.binding.documentId===target.doc.id)){
-      const next=new SharedEditor(target,o.auth,redraw);
+      const next=new SharedEditor(target,o.auth,redraw,clickedAt);
       opening.current=true;
       try{
         await e.run(()=>next.transferView(e,()=>flushSync(()=>setCandidate(next))));
@@ -371,7 +384,7 @@ export function useDocuments(o: Options) {
     }
     if(!await departure())return;
     setSolo(false);
-    setShared(new SharedEditor(target,o.auth,redraw));
+    setShared(new SharedEditor(target,o.auth,redraw,clickedAt));
     reveal();
   });
   const drafts=useMemo<ReviewDrafts>(()=>new Map(),[o.auth.headers]);

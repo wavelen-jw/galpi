@@ -1,5 +1,6 @@
 """Run with the pinned Onedit 2.1 kit and a Galpi development build, in temporary local storage."""
 
+import asyncio
 import os
 import tarfile
 import sys
@@ -9,6 +10,7 @@ import time
 import json
 import zipfile
 import hashlib
+import select
 import threading
 import socket
 from pathlib import Path
@@ -49,8 +51,32 @@ for env_key in tuple(os.environ):
         del os.environ[env_key]
 
 
+def _workspace_ready(proc, expected):
+    assert proc.stdout is not None
+    if not select.select([proc.stdout], [], [], 24)[0]:
+        raise TimeoutError("Timed out waiting for the test workspace")
+    if proc.stdout.read1(len(expected)) != expected:
+        raise RuntimeError("Unexpected test workspace startup response")
+
+
+def _stop_workspace(proc):
+    try:
+        proc.communicate(b"q\n" if proc.poll() is None else None, timeout=8)
+    except subprocess.TimeoutExpired:
+        # Reap only the child launched by this test, even if close() hangs.
+        proc.terminate()
+        try:
+            proc.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+        raise
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, proc.args)
+
+
 @contextmanager
-def init(tmp):
+def init(tmp, wrap=None):
     path = KIT / "onedit-link-workspace.tar.gz"
     assert hashlib.sha256(path.read_bytes()).hexdigest() == DEV_LINKS[KIT_VERSION]
     kit = tmp / "server"
@@ -71,19 +97,28 @@ def init(tmp):
 import {createInterface} from 'node:readline';
 const warm=process.argv.includes('--warm')?{warmIdleMs:300000,warmReserveMiB:1024,warmRssMiB:768}:{};
 const open=resume=>startWorkspace('./local-runs',{workers:1,cacheMiB:64,resume,...warm});
-let s=await open(false); console.log('started');
-for await (const line of createInterface({input:process.stdin})){
-  await s.close();
-  if(line!=='restart')process.exit(0);
-  s=await open(true);console.log('resumed')
-}""")
+// Watch the pipe even during startup. If the parent dies, nobody else can
+// enforce a deadline on a stuck open() or close().
+const lines=createInterface({input:process.stdin})[Symbol.asyncIterator]();
+process.stdin.once('end',()=>setTimeout(()=>process.exit(1),10000).unref());
+for(let resume=false;;resume=true){
+  const s=await open(resume);
+  try {
+    if(!process.stdin.readableEnded)console.log(resume?'resumed':'started');
+    const {done,value}=await lines.next();
+    if(done||value!=='restart')break;
+  } finally {
+    await s.close();
+  }
+}
+process.exit(0);""")
     proc = subprocess.Popen(
         ["node", str(js), *(["--warm"] if warm else [])],
         cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     )
     private_file = kit / "local-runs/private.json"
     try:
-        assert proc.stdout and proc.stdout.readline() == b"started\n"
+        _workspace_ready(proc, b"started\n")
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -151,19 +186,14 @@ for await (const line of createInterface({input:process.stdin})){
         site.recorders = (one, two)
 
         def restart():
-            import select
-
             proc.stdin.write(b"restart\n")
             proc.stdin.flush()
-            assert (
-                select.select([proc.stdout], [], [], 24)[0]
-                and proc.stdout.readline() == b"resumed\n"
-            )
+            _workspace_ready(proc, b"resumed\n")
 
         site.restart = restart
         server = uvicorn.Server(
             uvicorn.Config(
-                site,
+                wrap(site) if wrap else site,
                 host="127.0.0.1",
                 port=port,
                 access_log=False,
@@ -189,8 +219,13 @@ for await (const line of createInterface({input:process.stdin})){
             server.should_exit = True
             thr.join(6)
     finally:
-        if proc.poll() is None:
-            proc.communicate(b"q\n", timeout=8)
+        failure = sys.exception()
+        try:
+            _stop_workspace(proc)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+            if failure is None:
+                raise
+            failure.add_note(f"Test workspace shutdown failed: {exc}")
 
 
 def btn(p, label):
@@ -1725,7 +1760,15 @@ def run(kit, host, code, site, browser):
                     return
                 if "--handoff-mobile" in sys.argv:
                     b.set_viewport_size({"width":390,"height":844})
-                g=enter(b)
+                handoff_started=time.monotonic()
+                if "--late-handoff" in sys.argv:
+                    b.bring_to_front()
+                    btn(b, "공동편집").click()
+                    expect(b.locator(".shared-pane .editor-status")).to_contain_text("동기화됨", timeout=45000)
+                    assert time.monotonic() - handoff_started >= 26
+                    g=b.frame_locator('iframe[title="온편집 공동편집"]')
+                else:
+                    g=enter(b)
                 expect(b.locator(".shared-pane .editor-status")).to_contain_text("읽던 위치",timeout=5000)
                 expect(b.locator('iframe[title="온편집"]')).to_have_count(0)
                 assert personal.is_detached()
@@ -2484,20 +2527,45 @@ def run(kit, host, code, site, browser):
     return verify(a, b, c, site, OUT)
 
 
-with (
-    tempfile.TemporaryDirectory(prefix="galpi-test-") as tmp,
-    init(Path(tmp)) as args,
-    sync_playwright() as pw,
-):
-    browser = pw.chromium.launch(
-        headless="--native-print" not in sys.argv,
-        executable_path=os.environ.get("CHROME_BIN", "/usr/bin/google-chrome"),
-        args=[
-            "--host-resolver-rules=MAP *.galpi.test 127.0.0.1,MAP galpi.test 127.0.0.1",
-            "--no-proxy-server",
-        ],
-    )
-    try:
-        run(*args, browser)
-    finally:
-        browser.close()
+def slow_handoff(site):
+    """The host has begun the switch, but the SDK's connection clock starts later."""
+    ticket = False
+    snapshot = False
+
+    async def serve(scope, receive, send):
+        async def delayed(event):
+            nonlocal ticket, snapshot
+            if (not ticket and scope.get("path", "").endswith("/link/open")
+                    and event["type"] == "http.response.start" and 200 <= event["status"] < 300):
+                ticket = True
+                print("hold handoff ticket response")
+                await asyncio.sleep(13)
+            elif ticket and not snapshot and event["type"] == "websocket.send":
+                snapshot = True
+                print("hold first handoff socket response")
+                await asyncio.sleep(13.4)
+            await send(event)
+
+        await site(scope, receive, delayed)
+
+    return serve
+
+
+if __name__ == "__main__":
+    with (
+        tempfile.TemporaryDirectory(prefix="galpi-test-") as tmp,
+        init(Path(tmp), slow_handoff if "--late-handoff" in sys.argv else None) as args,
+        sync_playwright() as pw,
+    ):
+        browser = pw.chromium.launch(
+            headless="--native-print" not in sys.argv,
+            executable_path=os.environ.get("CHROME_BIN", "/usr/bin/google-chrome"),
+            args=[
+                "--host-resolver-rules=MAP *.galpi.test 127.0.0.1,MAP galpi.test 127.0.0.1",
+                "--no-proxy-server",
+            ],
+        )
+        try:
+            run(*args, browser)
+        finally:
+            browser.close()

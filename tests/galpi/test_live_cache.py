@@ -1,4 +1,5 @@
 """Only pinned, static editor resources are reusable in a shared frame."""
+import gzip
 import json
 from pathlib import Path
 
@@ -164,3 +165,51 @@ def test_private_engine_keeps_asset_grant_and_no_store(panel_host, monkeypatch):
     assert result.content == raw and result.headers["cache-control"] == "no-store"
     assert result.headers["vary"] == "Accept-Encoding"
     assert c.get(private + "x").status_code == 404
+
+
+def test_editor_code_requires_exact_bounded_gzip_variant(tmp_path):
+    from galpi.web_assets import packed_editor_code
+
+    data = b"body{color:#343434}" * 512
+    key = f"assets/{digest(data)}-workspace-ui.css"
+    static = {key: data}
+    path = tmp_path / f"onedit-live.{digest(data)}.gz"
+    packed = gzip.compress(data, mtime=0)
+    assert not packed_editor_code(static, tmp_path)
+    for blob in (b"broken", gzip.compress(data * 10), packed[:-1], packed + packed, gzip.compress(b"x" * len(data))):
+        path.write_bytes(blob)
+        assert not packed_editor_code(static, tmp_path)
+    path.write_bytes(packed)
+    assert not packed_editor_code(static, tmp_path, len(data) - 1)
+    other = {n: data for n in ("index.html", "assets/live.js", key + ".hwpx", "public/" + key, key[:-3] + "wasm")}
+    assert packed_editor_code({**static, **other}, tmp_path) == {key: (data, packed)}
+    target = path.rename(tmp_path / "other")
+    path.symlink_to(target)
+    assert not packed_editor_code(static, tmp_path)
+
+
+def test_editor_code_preserves_both_grants_cache_and_content(panel_host, monkeypatch):
+    c = panel_host.a
+    link = c.web.team_link
+    bridge = c.web.work.state.onedit
+    raw = b"const editor = {};" * 150
+    key = f"assets/{digest(raw)}-ui-ABCD.js"
+    packed = gzip.compress(raw, mtime=0)
+    link.static[key] = bridge.assets["/ai/editor/" + key] = raw
+    link.inventory[key] = digest(raw)
+    link.packed_code[key] = raw, packed
+    private = FRAME + "/ai/editor/" + key
+    public = FRAME + "/ai/live/" + key
+    assert c.get(private, headers={"Accept-Encoding": "gzip"}).status_code == 403
+    monkeypatch.setattr(bridge, "has_asset_grant", lambda cookie: True)
+    for url, cache in ((public, "immutable"), (private, "no-store")):
+        encoded = c.get(url, headers={"Accept-Encoding": "br, gzip"})
+        assert encoded.content == raw and encoded.headers["content-encoding"] == "gzip"
+        assert encoded.headers["content-length"] == str(len(packed))
+        assert cache in encoded.headers["cache-control"] and encoded.headers["vary"] == "Accept-Encoding"
+        for headers in ({"Accept-Encoding": "gzip;q=0"}, {"Accept-Encoding": "gzip", "Range": "bytes=0-4"}):
+            plain = c.get(url, headers=headers)
+            assert plain.content == raw and "content-encoding" not in plain.headers
+    link.static[key] = b"changed"
+    result = c.get(public, headers={"Accept-Encoding": "gzip"})
+    assert result.content == b"changed" and "content-encoding" not in result.headers

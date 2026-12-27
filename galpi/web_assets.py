@@ -9,6 +9,7 @@ from mimetypes import guess_type
 from pathlib import Path
 import re
 from stat import S_ISREG
+import zlib
 
 from starlette.responses import Response
 from starlette.staticfiles import NotModifiedResponse
@@ -26,7 +27,7 @@ class _EntryLinks(HTMLParser):
         values = dict(attrs)
         if "crossorigin" not in values or values["crossorigin"] not in (None, "", "anonymous"):
             return
-        if tag == "script" and values.get("type") == "module":
+        if tag == "script" and values.get("type") == "module" and "async" not in values:
             path, suffix, hint = values.get("src"), ".js", "modulepreload"
         elif tag == "link" and values.get("rel") == "stylesheet" and "media" not in values:
             path, suffix, hint = values.get("href"), ".css", "preload; as=style"
@@ -121,15 +122,48 @@ def packed_engine(static, directory=Path("dist")):
     return None
 
 
-def editor_response(raw, media_type, engine, request_headers, headers=None):
+def packed_editor_code(static, directory=Path("dist"), budget=8 * 1024 * 1024):
+    """Verify each optional transport copy against the already pinned runtime."""
+    packed = {}
+    for key, raw in static.items():
+        if not 1024 <= len(raw) <= budget or not re.fullmatch(
+            r"assets/[a-f0-9]{64}-[\w.-]+\.(?:js|css)", key, re.ASCII
+        ):
+            continue
+        path = directory / ("onedit-live." + sha256(raw).hexdigest() + ".gz")
+        try:
+            info = path.lstat()
+            if not S_ISREG(info.st_mode) or not 0 < info.st_size < len(raw):
+                continue
+            with path.open("rb") as stream:
+                body = stream.read(info.st_size + 1)
+            if len(body) != info.st_size:
+                continue
+            decoder = zlib.decompressobj(zlib.MAX_WBITS | 16)
+            if decoder.decompress(body, len(raw)+1) != raw or not decoder.eof or decoder.unused_data:
+                continue
+        except (OSError, zlib.error):
+            continue
+        packed[key] = raw, body
+        budget -= len(raw)
+    return packed
+
+
+def editor_response(raw, media_type, engine, request_headers, headers=None, *, code=None):
     """Only after the caller's own authorization and inventory checks."""
-    if engine is None or raw is not engine[0]:
+    if request_headers is None:
         return Response(raw, media_type=media_type, headers=headers)
-    use_br = "range" not in request_headers and encoding_allowed(request_headers, "br")
-    response = Response(engine[1] if use_br else raw, media_type=media_type, headers=headers)
+    if engine is not None and raw is engine[0]:
+        coding, variant = "br", engine[1]
+    elif code is not None and raw is code[0]:
+        coding, variant = "gzip", code[1]
+    else:
+        return Response(raw, media_type=media_type, headers=headers)
+    encoded = "range" not in request_headers and encoding_allowed(request_headers, coding)
+    response = Response(variant if encoded else raw, media_type=media_type, headers=headers)
     response.headers.add_vary_header("Accept-Encoding")
-    if use_br:
-        response.headers["Content-Encoding"] = "br"
+    if encoded:
+        response.headers["Content-Encoding"] = coding
     return response
 
 

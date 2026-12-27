@@ -4,7 +4,7 @@ export function enableOps(active:boolean){enabled=active;}
 export function traceId(){
   return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,"0")).join("");
 }
-type Kind="live.sdk"|"editor.sdk"|"editor.open"|"editor.asset"|"editor.closed"|"editor.resume"|"live.enter"|"live.sync"|"live.drop"|"live.slow"|"chat.paint";
+type Kind="live.startup"|"live.sdk"|"editor.sdk"|"editor.open"|"editor.asset"|"editor.closed"|"editor.resume"|"live.enter"|"live.sync"|"live.drop"|"live.slow"|"chat.paint";
 export function measureOps(headers:Record<string,string>, event:Kind, values:Record<string,number|boolean>={}){
   if(!enabled)return;
   const workspace=headers["X-Galpi-Workspace"],trace=headers["X-Galpi-Trace"];
@@ -12,6 +12,16 @@ export function measureOps(headers:Record<string,string>, event:Kind, values:Rec
   void fetch("/work/ops/event",{method:"POST",redirect:"error",keepalive:true,
     headers:{"X-Galpi-Workspace":workspace,"Content-Type":"application/json"},
     body:JSON.stringify({event,trace,...values})}).catch(()=>{});
+}
+
+// The permit is single-use and independent of the guest's editor proof.
+// No account cookies, document identifiers or URLs are attached.
+export function measureGuestEntry(permit:string|undefined,values:Record<string,number>){
+  if(!permit||!/^[0-9a-f]{48}$/.test(permit))return;
+  void fetch("/work/ops/guest-entry",{method:"POST",redirect:"error",keepalive:true,
+    credentials:"omit",referrerPolicy:"no-referrer",
+    headers:{"X-Galpi-Entry":permit,"Content-Type":"application/json"},
+    body:JSON.stringify(values)}).catch(()=>{});
 }
 
 type Report = Record<string,unknown>;

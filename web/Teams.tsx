@@ -21,7 +21,7 @@ type History={head:string;final:string|null;versions:{number:number;source:strin
   notes:{id:string;number:number;body:string;author:string;done:number}[]};
 // One cache per signed-in workspace, never persisted or sent before submission.
 export type ReviewDrafts=Map<string,{source:string;byVersion:Map<string,string>}>;
-export type TeamClient={onExpired?:()=>void;apiRoot:string;headers:Record<string,string>;drafts?:ReviewDrafts;openPanel?:(target:PanelTarget)=>Promise<void>};
+export type TeamClient={onExpired?:()=>void;apiRoot:string;headers:Record<string,string>;drafts?:ReviewDrafts;openPanel?:(target:PanelTarget,clickedAt?:number)=>Promise<void>};
 export type TeamLink={token?:string;invited?:boolean;invite?:boolean;team:string;doc:string;source:string};
 export async function bindShare(client:TeamClient, payload:{source:string;invitation?:ReturnType<typeof invitationFields>}|{workspace:string;invitation?:ReturnType<typeof invitationFields>}):Promise<TeamLink>{
   const {team}=await request(client,"/bind","POST",payload);
@@ -405,11 +405,12 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
   const linkRows=linked.items.filter(t=>matches(t.doc.name+" "+(t.inviter??"")));
   function openRow(t:Team){
     if((publish&&!sent)||t.kind!=="file"||!t.doc||!client.openPanel||!canEdit(t.role)||!t.title.toLowerCase().endsWith(".hwpx"))return choose(t);
+    const clickedAt=performance.now();
     void run(async()=>{
       const current:Library=await request(client,"/"+t.id+"?focus="+t.doc);
       const doc=current.docs.find(d=>d.id===t.doc);
       if(!doc||!current.live||!current.panel||!canEdit(current.role))return choose(t);
-      await client.openPanel!({...current.panel,team:t.id,doc,owner:current.role==="owner",allowPrint:true});
+      await client.openPanel!({...current.panel,team:t.id,doc,owner:current.role==="owner",allowPrint:true},clickedAt);
     });
   }
   function row(t:Team){
@@ -588,6 +589,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
     const title=blankName?.trim();
     if(!edit||!title||!data?.panel||!client.openPanel||creatingBlank.current)return;
     const open=client.openPanel;
+    const clickedAt=performance.now();
     void run(async()=>{
       creatingBlank.current=true;
       try {
@@ -597,7 +599,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         say("새 문서를 팀에 저장했습니다. 편집창이 열리지 않으면 목록에서 공동편집을 누르세요.");
         const current:Library=await request(client,url+"?focus="+saved.doc);
         const doc=current.docs.find(d=>d.id===saved.doc);
-        if(doc && current.live && current.panel && canEdit(current.role))await open({team:team.id,doc,...current.panel,owner,allowPrint:true});
+        if(doc && current.live && current.panel && canEdit(current.role))await open({team:team.id,doc,...current.panel,owner,allowPrint:true},clickedAt);
       } finally {creatingBlank.current=false;}
     });
   }
