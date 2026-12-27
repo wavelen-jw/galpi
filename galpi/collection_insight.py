@@ -63,6 +63,10 @@ class OutputLimit(Unavailable):
     """An unfinished answer cannot be used as an analysis."""
 
 
+class InvalidManuscript(Unavailable):
+    """A completed draft failed structure or evidence checks."""
+
+
 def packet(store, db, task, facts):
     from .collection_report import active, model
 
@@ -410,7 +414,10 @@ async def compose(store, task, facts):
 
 
 def describe(result, slots, data, snapshot, facts, prior, signature, proof):
-    title, rows = manuscript(result, slots, data.get("previous"))
+    try:
+        title, rows = manuscript(result, slots, data.get("previous"))
+    except Unavailable as exc:
+        raise InvalidManuscript from exc
     claims = {r["id"]: r.get("claim") for r in json.loads(prior["lines"])} if prior else {}
     for row in rows:
         # Compare the actual grounds of a protected statement, not word choice.

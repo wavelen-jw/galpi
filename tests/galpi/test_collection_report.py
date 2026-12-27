@@ -38,6 +38,18 @@ def line(state, key):
     return next(x for x in state["lines"] if x["id"] == key)
 
 
+@pytest.mark.parametrize("title,interim,expected", [
+    ("추진 현황", True, "추진 현황 중간결과"),
+    ("실적 취합 결과", True, "실적 취합 중간결과"),
+    ("성과 중간 결과", True, "성과 중간결과"),
+    ("성과 중간결과", False, "성과 종합결과"),
+    ("결과 분석", False, "결과 분석 종합결과"),
+])
+def test_result_title_has_one_stage_label(title, interim, expected):
+    assert report.result_title(title, interim) == expected
+    assert report.result_title(expected, interim) == expected
+
+
 def test_preprinted_totals_and_comments_are_not_responses():
     base = form(rows=[("참고 인원", "100명"), ("실적", ""), ("안내", "기준일에 맞춰 작성")])
     reply = form(rows=[("참고 인원", "100명"), ("실적", "0명"), ("안내", "기준일에 맞춰 작성")])
@@ -338,6 +350,26 @@ def test_revocation_during_layout_preserves_previous(manager, project, job, monk
     assert change("retry").is_success
     provider.replies.extend(["재작성", OUTLINE])
     assert refresh()["aiUsed"] and "시험 문장" not in dump_inputs(provider.inputs[2])
+
+
+def test_rejected_draft_keeps_previous_and_retries_without_reauthorization(manager, project, job):
+    _, _, _, deliver = project
+    _, change, refresh = job
+    provider = manager.web.models.allowed["luna"]
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    provider.replies.extend(["초안", OUTLINE])
+    first = refresh()
+    assert first["status"] == "ready" and first["aiUsed"]
+    deliver(form("교육 25명"), 2)
+    provider.replies.extend(["정정", OUTLINE.replace("{M1}", "{M999}")])
+    rejected = refresh()
+    assert rejected["status"] == "failed" and rejected["error"] == report.ERRORS["manuscript"]
+    assert rejected["current"] == first["current"]
+    assert change("retry").is_success
+    provider.replies.extend(["재작성", OUTLINE])
+    revised = refresh()
+    assert revised["status"] == "ready" and revised["current"]["source"] != first["current"]["source"]
 
 
 def test_provider_unavailable_never_silently_downgrades(manager, project, job, monkeypatch):

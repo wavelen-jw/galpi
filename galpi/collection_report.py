@@ -357,6 +357,7 @@ def publish(store, task, records, rows, result, ai_used, guard=None):
 ERRORS = {
     "overflow": "원고를 줄여도 한 쪽을 넘습니다. 직접 수정한 문장이나 보고 지침을 조정하세요.",
     "ai": "AI 보고서 작성을 완료하지 못했습니다. 모델 연결과 자료 전송 권한을 확인한 뒤 다시 작성하세요.",
+    "manuscript": "AI 원고의 구성이나 근거를 확인할 수 없어 새 판본을 저장하지 않았습니다. 다시 작성하세요.",
     "runtime": "온편집 조판 환경을 확인한 뒤 다시 작성하세요.",
     "integrity": "저장한 HWPX를 다시 열어 원고와 일치하는지 확인할 수 없습니다.",
     "layout": "온편집에서 한 쪽과 내용 넘침 여부를 확인하지 못했습니다.",
@@ -370,6 +371,16 @@ def render(bridge, markdown):
     return layout(bridge, markdown)
 
 
+def result_title(title, interim):
+    """Use one stage label even when the supplied title already ends in 결과."""
+    label = "중간결과" if interim else "종합결과"
+    title = title.strip()
+    if title.endswith(label):
+        return title
+    stem = re.sub(r"(?:^|\s+)(?:중간\s*|종합\s*)?결과$", "", title)
+    return f"{stem} {label}".strip()
+
+
 async def layouts(store, task, facts):
     from . import collection_insight
 
@@ -381,17 +392,17 @@ async def layouts(store, task, facts):
                 collection_insight.verify(store, db, task, facts, packet)
 
             if interim:
-                title += " 중간결과"
+                title = result_title(title, interim)
             for markdown, selected in manuscripts(title, overlay(draft, edits)):
                 yield markdown, selected, guard
     else:
-        title = analysis.clean(task["title"]) + (" 중간결과" if interim else " 종합결과")
+        title = result_title(analysis.clean(task["title"]), interim)
         for markdown, selected in manuscripts(title, overlay(analysis.draft(task, facts), edits)):
             yield markdown, selected, None
 
 
 async def build(bridge, job):
-    from .collection_insight import Unavailable
+    from .collection_insight import InvalidManuscript, Unavailable
 
     store = bridge.store
     work = await asyncio.to_thread(claim, store, job)
@@ -423,7 +434,9 @@ async def build(bridge, job):
     except compilation.Superseded:
         error = None
     except Exception as exc:
-        if isinstance(exc, Unavailable):
+        if isinstance(exc, InvalidManuscript):
+            error = "manuscript"
+        elif isinstance(exc, Unavailable):
             error = "ai"
         log.warning("Report generation failed (%s)", type(exc).__name__)
         error = error or "layout"
