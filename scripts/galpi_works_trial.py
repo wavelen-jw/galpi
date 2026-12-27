@@ -226,6 +226,18 @@ def smoke(lab, cert, invite, version):
             button("가입하고 비밀번호 받기").click()
             button("보관했어요. 시작하기").click()
             button("자료 취합").click()
+            start = button("보낸 메일에서 회신 모으기")
+            picker = page.get_by_role("dialog", name="보낸 요청 메일 선택", exact=True)
+            account = page.locator(".collection-account")
+            settings = account.locator("details")
+
+            def manage():
+                # A completed grant replaces the pending controls with a collapsed menu.
+                expect(settings).to_be_visible(timeout=15000)
+                expect(picker).to_have_count(0)
+                if settings.get_attribute("open") is None:
+                    settings.locator("summary").click()
+                expect(button("네이버웍스 재인증")).to_be_enabled()
 
             # A provider can sever the opener's window reference before the user approves.
             def pause_login(route):
@@ -242,13 +254,13 @@ def smoke(lab, cert, invite, version):
             page.context.route(
                 lambda url: url.startswith(lab.settings["authorize_url"] + "?"), pause_login, times=1
             )
+            expect(start).to_contain_text("네이버웍스에 연결")
             with page.expect_popup() as opened:
-                button("네이버웍스 연결").click()
+                start.click()
             popup = opened.value
             proceed = popup.get_by_role("button", name="계속", exact=True)
             expect(proceed).to_be_visible()
             page.bring_to_front()
-            account = page.locator(".collection-account")
             for _ in range(2):
                 response = page.wait_for_event(
                     "response", predicate=lambda r: r.url.endswith("/collections/mail"), timeout=10000
@@ -263,8 +275,11 @@ def smoke(lab, cert, invite, version):
             if not popup.is_closed():
                 popup.wait_for_event("close", timeout=15000)
             page.bring_to_front()
-            expect(account).to_contain_text("네이버웍스 연결됨")
-            expect(button("네이버웍스 재인증")).to_be_enabled()
+            # Only a sign-in started from the task card should open the sent-mail picker.
+            expect(picker).to_be_visible(timeout=15000)
+            expect(picker).to_contain_text("선택할 수 있는 요청 메일이 없습니다.")
+            picker.get_by_role("button", name="닫기", exact=True).click()
+            manage()
             # A retry must replace the old state. A late redirect from the
             # abandoned window cannot exchange a second code or undo success.
             page.context.route(
@@ -280,7 +295,7 @@ def smoke(lab, cert, invite, version):
             if not current.value.is_closed():
                 current.value.wait_for_event("close", timeout=15000)
             page.bring_to_front()
-            expect(button("네이버웍스 재인증")).to_be_enabled()
+            manage()
             late.click()
             expect(stale.value.locator("body[data-error]")).to_be_visible()
             stale.value.close()
@@ -291,7 +306,8 @@ def smoke(lab, cert, invite, version):
                 button("네이버웍스 연결 해제").click()
             if not outcome.value.ok:
                 raise RuntimeError("disconnect_failed")
-            expect(button("네이버웍스 연결")).to_be_visible(timeout=15000)
+            expect(start).to_contain_text("네이버웍스에 연결", timeout=15000)
+            expect(settings).to_have_count(0)
             if (lab.calls["authorize"], lab.calls["authorization_code"], lab.calls["revoke"]) != (3, 2, 2):
                 raise RuntimeError("OAuth lifecycle failed")
             print(

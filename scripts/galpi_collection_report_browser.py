@@ -209,6 +209,13 @@ def verify_collection_report(browser, host, code, site, out):
     _worker(worker, loop)  # Control mail batches. Leave reporting running throughout.
     requested = datetime(2026, 12, 21, tzinfo=timezone.utc)
     lab.add(REQUEST, requested, TITLE, docs["request"], recipients=AGENCIES)
+    expired_title = "기한이 지난 별도 업무 서식"
+    missing_title = "한글 서식 없는 요청"
+    if not live:
+        lab.add(REQUEST - 2, requested - timedelta(days=1), expired_title, docs["request"],
+                recipients=AGENCIES[:1], limited="expired")
+        key = lab.add(REQUEST - 3, requested - timedelta(days=2), missing_title, b"notice", recipients=AGENCIES[:1])
+        lab.mail[lab.account][key]["file"].update(filename="notice.txt", contentType="text/plain")
     page = _member(browser, host, code, *MANAGER, enter=False, login_form=out / "login-form.png")
     download_names = {}
     timings = []
@@ -687,6 +694,21 @@ def verify_collection_report(browser, host, code, site, out):
         popup.value.wait_for_event("close", timeout=30000)
     expect(page.locator(".collection-sent").first).to_be_visible()
     shot("sent-picker")
+    if not live:
+        page.locator(".collection-sent").filter(has_text=expired_title).click()
+        expired = dialog.get_by_label("메일 첨부 서식")
+        expect(expired).to_be_visible()
+        expect(expired).to_have_value("", timeout=3000)
+        expect(btn(dialog, "취합 시작")).to_be_disabled()
+        expect(expired.locator("option:disabled")).to_contain_text("만료")
+        expired.select_option(label="교육실적-서식.hwpx · v1 · 대화 첨부")
+        expect(btn(dialog, "취합 시작")).to_be_enabled()
+        btn(dialog, "요청 메일 변경").click()
+        page.locator(".collection-sent").filter(has_text=missing_title).click()
+        expect(dialog.locator(".collection-source")).to_contain_text("메일에 HWPX가 없어")
+        expect(btn(dialog, "취합 시작")).to_be_disabled()
+        btn(dialog, "요청 메일 변경").click()
+        passed("Expired or missing mail forms never silently substitute a chat HWPX across requests.")
     page.locator(".collection-sent").filter(has_text=TITLE).click()
     expect(dialog.get_by_label("취합명", exact=True)).to_have_value(TITLE)
     expect(dialog.get_by_label("제출 기한", exact=True)).to_have_value("2027-01-08")

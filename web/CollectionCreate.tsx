@@ -48,7 +48,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const files=composer?.files??[];
   const defaultForm=files.length===1?"chat:"+files[0].id:"";
   const [manual,pick]=useState<File|Doc>();
-  const [choice,chooseSource]=useState(defaultForm);
+  const [choice,chooseSource]=useState(initialProvider?"":defaultForm);
   const [provider,browse]=useState<Provider|null>();
   const mailPicker=provider===undefined?initialProvider:provider;
   const [mail,setMail]=useState<Sent>();
@@ -87,10 +87,12 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     requestId.current="";browse(null);fail("");setMail(item);
     if(!editedTitle?.trim())rename(undefined);
     if(!editedDeadline)due(undefined);
-    const available=item?.files.filter(f=>!f.expired)??[];
-    if(choice!=="manual"&&(available.length||!source)){
-      chooseSource(available.length===1?"mail:"+available[0].id:available.length?"":defaultForm);
-    }
+    // Only an explicit local/library choice survives switching requests.
+    // A chat attachment is not a substitute for a missing or expired mail form.
+    if(choice==="manual")return;
+    if(!item){chooseSource(defaultForm);return;}
+    const available=item.files.filter(f=>!f.expired);
+    chooseSource(available.length===1?"mail:"+available[0].id:"");
   }
   function choose(file:File|Doc){
     select(false);fail("");requestId.current="";

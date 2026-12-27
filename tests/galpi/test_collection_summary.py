@@ -59,6 +59,28 @@ def test_manager_list_combines_unapplied_and_pending_review_once(manager, browse
     assert [j["id"] for j in manager.get(JOBS).json()] == [another["id"], key]
 
 
+def test_saved_report_without_headline_still_opens(manager, project, job):
+    path, key, _, deliver = project
+    status, change, refresh = job
+    deliver(form("교육 20명"), 1)
+    current = refresh()["current"]
+    assert change("confirm").is_success
+    url = path + "/files/" + current["source"] + "/download"
+    original = manager.get(url)
+    assert original.is_success and original.content
+    # Editions published before the manager list gained totals have no headline.
+    with manager.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        lines = json.loads(db.execute("SELECT lines FROM collection_reports WHERE job=?", (key,)).fetchone()[0])
+        assert lines[0].pop("headline").endswith("20명")
+        db.execute("UPDATE collection_reports SET lines=? WHERE job=?", (json.dumps(lines), key))
+    listed, = manager.get(JOBS).json()
+    assert listed["reportStatus"] == "ready" and "headline" not in listed
+    reopened = status()
+    assert reopened["current"]["source"] == reopened["confirmed"][0]["source"] == current["source"]
+    assert manager.get(url).content == original.content
+
+
 def test_review_and_retry_status_in_list(manager, project, job, monkeypatch):
     from galpi import collection_report
 
