@@ -29,20 +29,34 @@
 .collection-source button {flex:1}
 .collection-create small {display:block;margin-top:6px}
 .collection-create .primary {width:100%;margin-top:20px}
-.collection-board {font-variant-numeric:tabular-nums}
-.collection-overview {margin-top:6px;align-items:flex-end;flex-wrap:wrap}
+.panel-body.collection-board {font-variant-numeric:tabular-nums;padding-top:0}
+.collection-board>.collection-overview {padding-top:16px}
+.collection-overview {flex-wrap:wrap}
+.collection-overview>div:first-of-type {flex:1;min-width:12em}
+.collection-overview .collection-back {border-right:1px solid var(--line);padding-right:12px}
 .collection-overview h3 {font-size:22px;letter-spacing:-.04em}
 .collection-overview span {display:block;margin-top:3px;color:var(--sub)}
 .collection-total {font-size:32px;line-height:1.2;color:var(--strong);letter-spacing:-.04em}
-.collection-board progress {display:block;appearance:none;width:100%;height:7px;border:0;background:var(--hover);border-radius:6px;overflow:hidden;margin:14px 0 22px}
+.collection-board progress {display:block;appearance:none;width:100%;height:7px;border:0;background:var(--hover);border-radius:6px;overflow:hidden;margin:10px 0}
 .collection-board progress::-webkit-progress-bar {background:var(--hover)}
 .collection-board progress::-webkit-progress-value {background:var(--brand);border-radius:6px}
 .collection-board progress::-moz-progress-bar {background:var(--brand)}
+.collection-board>.collection-notice {position:absolute;inset:auto 12px 6px;margin:0 auto;width:fit-content;max-width:95%;z-index:2;box-shadow:0 2px 12px #0002}
+.collection-controls {background:var(--canvas);padding-top:8px;z-index:1}
+.collection-controls .collection-search {padding-bottom:8px}
+@media(min-height:580px) {
+  .collection-controls {position:sticky;top:0}
+  .collection-row {scroll-margin-top:160px}
+}
+.collection-search {display:flex;align-items:center;gap:8px;margin-top:8px}
+.collection .collection-search input {width:min(34%,20em);margin:0;min-width:0;padding:7px 10px}
+.collection-search span {margin-right:auto;color:var(--sub);font-size:13px;white-space:nowrap}
+.collection-search :is(.primary,.secondary) {font-size:13px;min-height:34px;padding:6px 10px;white-space:nowrap}
 .collection-filter {display:flex;gap:7px;flex-wrap:wrap}
 .collection-filter button {border-radius:20px;padding:7px 15px;font-weight:600;color:var(--sub);background:var(--well)}
 .collection-filter button:hover {background:var(--hover)}
 .collection-filter button[aria-pressed=true] {background:var(--tint);color:var(--strong);box-shadow:inset 0 0 0 1px var(--brand)}
-.collection p.collection-guide {margin:12px 0 18px;font-size:13px}
+.collection p.collection-guide {margin:9px 0 0;font-size:13px}
 .collection-heading,.collection-row {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 186px 146px 172px;gap:12px;padding:12px}
 .collection-heading {background:var(--well);color:var(--sub);border-radius:9px;font-size:13px;font-weight:600}
 .collection-heading span:last-child {text-align:center}
@@ -75,6 +89,7 @@
 .collection-reader-issues .collection-issues {margin-bottom:2px}
 @media(max-width:800px){
   .collection-heading {display:none}
+  .collection-row {scroll-margin-top:160px}
   .collection-row {grid-template-columns:1fr auto;gap:7px;padding:14px 2px;border-top:1px solid var(--line);border-bottom:0}
   .collection-state {justify-self:end}
   .collection-row>div {gap:10px}
@@ -87,6 +102,17 @@
 @media(max-width:490px){
   .collection-source button,.collection-filter button {padding:7px;font-size:12px}
   .collection-fields {grid-template-columns:1fr}
+  .collection-overview {gap:6px}
+  .collection-overview .collection-back {border:0;order:-2}
+  .collection-overview>div:last-child {order:-1}
+  .collection-overview>div:first-of-type {flex-basis:100%}
+  .collection-overview h3 {font-size:18px}
+  .collection-total {font-size:24px}
+  .collection-search {display:grid;grid-template-columns:1fr 1fr;gap:5px}
+  .collection .collection-search input {width:100%;font-size:16px;grid-column:1/-1;padding-right:4em}
+  .collection-search span {grid-row:1;grid-column:2;justify-self:end;margin-right:2.5em;pointer-events:none}
+  .collection-search input {grid-row:1}
+  .collection-row {scroll-margin-top:190px}
   .collection-reader .collection-tools {padding:9px 12px;flex-wrap:wrap}
   .collection-detail-actions .secondary {padding:7px 9px;font-size:13px}
   .collection-create :is(input,textarea) {font-size:16px}
@@ -211,7 +237,8 @@
 .collection-held .secondary {font-size:13px;min-height:32px;padding:4px 10px}
 .collection-reader .report-comparison {margin:0;padding:9px 20px;max-height:32dvh;overflow:auto;background:var(--well);border-bottom:1px solid var(--line)}
 .collection-reader .report-comparison summary {cursor:pointer}
-.collection-reader .collection-old-report {color:var(--bad);background:var(--bad-bg)}
+.collection-reader .collection-old-report {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 20px;font-size:14px;color:var(--strong);background:var(--tint)}
+.collection-old-report button {flex:none;font-size:13px;padding:6px 10px}
 @media(max-width:540px){
   .collection-task>button {width:100%}
   .collection-held span {flex-basis:100%}

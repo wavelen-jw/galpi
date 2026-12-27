@@ -26,7 +26,7 @@ A, B, C = (name for name, _ in ROSTER)
 REQUEST = 9007199254740993  # A valid int64, deliberately unsafe as a JS number.
 
 
-def _member(browser, host, code, name, email, *, enter=True):
+def _member(browser, host, code, name, email, *, enter=True, login_form=None):
     page = _page(browser)
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)
     page.goto(host + "/")
@@ -35,8 +35,23 @@ def _member(browser, host, code, name, email, *, enter=True):
     page.locator("#account-name").fill(name)
     page.locator("#signup-code").fill(code)
     btn(page, "가입하고 비밀번호 받기").click()
+    if login_form:
+        password = page.locator("#issued-password").input_value()
     btn(page, "보관했어요. 시작하기").click()
     expect(page.locator("#chat-sidebar .identity")).to_contain_text(name)
+    if login_form:
+        # Exercise login from a clean profile. Never save the password or session in the evidence.
+        page.context.close()
+        page = _page(browser)
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.goto(host + "/")
+        page.get_by_role("link", name="로그인", exact=True).click()
+        page.screenshot(path=login_form)
+        page.locator("#account-email").fill(email)
+        page.locator("#account-password").fill(password)
+        btn(page, "로그인").click()
+        expect(page.locator("#chat-sidebar .identity")).to_contain_text(name)
     if enter:
         btn(page, "자료 취합").click()
     return page

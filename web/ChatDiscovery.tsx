@@ -3,8 +3,8 @@ import {Icon} from "./ui";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
 
-export function QuickStart({account,upload,open,join,disabled}:{
-  account?:string;upload:()=>void;open?:()=>void;join?:()=>void;disabled:boolean
+export function QuickStart({account,upload,open,join,collections,disabled}:{
+  account?:string;upload:()=>void;open?:()=>void;join?:()=>void;collections?:()=>void;disabled:boolean
 }) {
   const key="galpi:quick-start:" + account;
   const [hidden,hide]=useState(()=>{
@@ -17,6 +17,7 @@ export function QuickStart({account,upload,open,join,disabled}:{
   return <nav className="quick-start" aria-label="빠른 시작">
     {!hidden&&<div className="quick-actions">
       <button disabled={disabled} onClick={upload}><Icon name="clip"/>자료로 보고서 작성</button>
+      {collections&&<button disabled={disabled} onClick={collections}><Icon name="report"/>기관 자료 취합</button>}
       {open&&<button disabled={disabled} onClick={open}><Icon name="editor"/>한글 문서 열기</button>}
       {join&&<button disabled={disabled} onClick={join}><Icon name="people"/>동료와 함께 쓰기</button>}
     </div>}

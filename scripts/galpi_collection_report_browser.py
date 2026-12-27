@@ -207,9 +207,10 @@ def verify_collection_report(browser, host, code, site, out):
     worker = site.work.state.collection_mail
     loop = worker.task.get_loop()
     _worker(worker, loop)  # Control mail batches. Leave reporting running throughout.
-    start = datetime(2026, 12, 21, tzinfo=timezone.utc)
-    lab.add(REQUEST, start, TITLE, docs["request"], recipients=AGENCIES)
-    page = _member(browser, host, code, *MANAGER, enter=False)
+    requested = datetime(2026, 12, 21, tzinfo=timezone.utc)
+    lab.add(REQUEST, requested, TITLE, docs["request"], recipients=AGENCIES)
+    page = _member(browser, host, code, *MANAGER, enter=False, login_form=out / "login-form.png")
+    download_names = {}
     timings = []
     dialog = page.get_by_role("dialog", name="자료 취합", exact=True)
     board = page.locator(".collection-board")
@@ -244,7 +245,7 @@ def verify_collection_report(browser, host, code, site, out):
     def reply(key, i, doc, correction=False):
         lab.add(
             key,
-            start + timedelta(minutes=key),
+            requested + timedelta(minutes=key),
             "Re: " + TITLE + (" 정정" if correction else ""),
             docs[doc],
             author=AGENCIES[i],
@@ -269,6 +270,7 @@ def verify_collection_report(browser, host, code, site, out):
         dest = out / (label + ".hwpx")
         with page.expect_download(timeout=60000) as captured:
             trigger.click()
+        download_names[label] = captured.value.suggested_filename
         captured.value.save_as(dest)
         return dest
 
@@ -594,8 +596,14 @@ def verify_collection_report(browser, host, code, site, out):
         summary.click()
 
     deliver(0, 15)
+    start = btn(page, "기관 자료 취합")
+    expect(start).to_be_in_viewport(ratio=1)
     shot("start-login")
-    btn(page, "자료 취합").click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(start).to_be_in_viewport(ratio=1)
+    shot("start-login-mobile")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    start.click()
     expect(btn(dialog, "네이버웍스 연결")).to_be_visible()
     shot("start-list")
     with page.expect_popup() as popup:
@@ -605,14 +613,50 @@ def verify_collection_report(browser, host, code, site, out):
     expect(btn(dialog, "네이버웍스 재인증")).to_be_enabled()
     shot("start-connected")
     btn(dialog, "보낸 메일로 시작").click()
+    expect(page.locator(".collection-sent").first).to_be_visible()
+    shot("sent-picker")
     page.locator(".collection-sent").filter(has_text=TITLE).click()
     expect(dialog.get_by_label("취합명", exact=True)).to_have_value(TITLE)
     expect(dialog.get_by_label("제출 기한", exact=True)).to_have_value("2027-01-08")
     expect(dialog.locator(".collection-roster summary")).to_contain_text("47곳")
     expect(dialog.locator(".collection-source")).to_contain_text("교육실적.hwpx")
     expect(dialog.get_by_role("radio", name="자동 집계")).to_be_checked()
+    launch = btn(dialog, "취합 시작")
+    expect(launch).to_be_in_viewport(ratio=1)
     shot("start-mail")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(launch).to_be_in_viewport(ratio=1)
+    for mode in ("자동 집계", "AI 한 쪽 작성"):
+        expect(dialog.get_by_role("radio", name=mode)).to_be_in_viewport(ratio=1)
+    assert dialog.evaluate("e => e.scrollWidth<=e.clientWidth")
+    shot("start-mail-mobile")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    roster = dialog.locator(".collection-roster")
+    roster.locator("summary").click()
+    last = roster.get_by_label(AGENCIES[-1][1] + " 기관명", exact=True)
+    last.fill("  " + A + " ")
+    expect(roster.locator("summary")).to_contain_text("46곳")
+    expect(roster.locator(".collection-duplicates")).to_contain_text(A)
+    btn(roster, "중복 수신자만 보기").click()
+    expect(roster.locator("input")).to_have_count(2)
+    expect(roster.locator("em")).to_have_count(2)
+    shot("duplicated")
+    last.fill(AGENCIES[-1][0])
+    expect(last).to_be_focused()
+    btn(roster, "수신자 전체 보기").click()
+    expect(roster.locator("input")).to_have_count(47)
+    expect(roster.locator("summary")).to_contain_text("47곳")
+    roster.locator("summary").click()
+    with page.expect_file_chooser() as chooser:
+        btn(dialog, "기기에서 선택").click()
+    chooser.value.set_files({"name": "empty.hwpx", "mimeType": "application/octet-stream", "buffer": b""})
+    expect(launch).to_be_disabled()
+    expect(dialog.get_by_role("alert")).to_contain_text("내용이 있는 HWPX")
+    dialog.get_by_label("메일 첨부 서식").select_option(index=1)
+    expect(launch).to_be_enabled()
+    passed("Fresh login, quick start, visible desktop/mobile action, duplicate recipient correction and attachment recovery.")
     dialog.get_by_role("radio", name="AI 한 쪽 작성").check()
+    expect(launch).to_be_in_viewport(ratio=1)
     btn(dialog, "취합 시작").click()
     preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
     checkbox = preferences.get_by_role("checkbox", name="AI 분석으로 보고서 전체 작성")
@@ -646,6 +690,7 @@ def verify_collection_report(browser, host, code, site, out):
     assert list(links) == [x[0] for x in AGENCIES] and len(set(links.values())) == 47
     first, initial = snapshot("02-first-15", peek=True)
     compilation(first, initial, "02-submissions-15")
+    page.set_viewport_size({"width": 1366, "height": 768})
     shot("01-board-15")
     passed("15 of 47 synthetic agencies submitted 405 people. The board and the first one-page report agree.")
 
@@ -670,13 +715,49 @@ def verify_collection_report(browser, host, code, site, out):
     second, _ = snapshot("04-report-30", changed, "미제출 15곳", "작성 중 2곳", peek=True)
     btn(board, "미반영·보완 17곳").click()
     expect(board.locator(".collection-row>strong")).to_have_text([n for n, _ in AGENCIES[30:]])
+    assert board.locator(".collection-heading").evaluate(
+        "head => head.getBoundingClientRect().bottom <= head.parentNode.nextElementSibling.getBoundingClientRect().top + 1"
+    )
     shot("03-attention-17")
+    scope = [name for name, _ in AGENCIES[30:]]
+    btn(board, "기관명 복사").click()
+    notice = board.locator(".collection-notice")
+    expect(notice).to_contain_text("17곳")
+    expect(notice).to_be_in_viewport(ratio=1)
+    assert page.evaluate("navigator.clipboard.readText()").splitlines() == scope
+    btn(board, "17곳 링크 복사").click()
+    expect(notice).to_contain_text("17개")
+    selected = page.evaluate("navigator.clipboard.readText()").splitlines()
+    assert selected == [name + "\t" + links[name] for name in scope]
+    shot("03-copy-17")
+    btn(board, "미제출 15").click()
+    btn(board, "15곳 링크 복사").click()
+    expect(notice).to_contain_text("15개")
+    assert page.evaluate("navigator.clipboard.readText()").splitlines() == [n + "\t" + links[n] for n in scope[2:]]
+    search = board.get_by_label("기관명 검색")
+    search.fill(" " + scope[-1] + " ")
+    expect(board.locator(".collection-row")).to_have_count(1)
+    btn(board, "1곳 링크 복사").click()
+    expect(notice).to_contain_text("1개")
+    assert page.evaluate("navigator.clipboard.readText()") == scope[-1] + "\t" + links[scope[-1]]
+    shot("03-find")
+    search.fill(A)
+    expect(btn(board, "기관명 복사")).to_be_disabled()
+    btn(board, "전체 기관 보기").click()
+    expect(search).to_have_value("")
+    expect(board.locator(".collection-row")).to_have_count(47)
+    passed("Clipboard matched only 17 attention names/links, 15 missing links and one search hit. Reset restored all 47.")
     btn(board, "전체 47").click()
+    board.locator(".collection-overview").scroll_into_view_if_needed()
     shot("03-board-30")
     page.set_viewport_size({"width": 390, "height": 844})
     card.scroll_into_view_if_needed()
     assert card.evaluate("e => e.scrollWidth<=e.clientWidth")
     shot("03-board-30-mobile")
+    btn(board, "미반영·보완 17곳").click()
+    expect(btn(board, "17곳 링크 복사")).to_be_in_viewport(ratio=1)
+    assert board.evaluate("e => e.scrollWidth<=e.clientWidth")
+    shot("03-attention-mobile")
     page.set_viewport_size({"width": 1360, "height": 980})
     btn(board, "취합 목록").click()
     expect(btn(dialog, "한 쪽 보고서 열기")).to_be_visible()
@@ -779,6 +860,12 @@ def verify_collection_report(browser, host, code, site, out):
     corrections = [25, 28] if "fix-28" in docs else [25]
     for number, count in enumerate(corrections, start=1):
         previous_time = row.locator(".collection-when").inner_text()
+        if count == 25:
+            btn(row, "보완 확인").click()
+            btn(page.locator(".collection-detail"), "이전 반영본 열기").click()
+            expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
+            expect(reader).to_contain_text("현재 반영본")
+            _rendered(reader.frame_locator("iframe"), "교육 20명")
         reply(201 + number, 0, f"fix-{count}", correction=True)
         applied[0] = count
         # Let the real background poller discover the correction, without
@@ -791,6 +878,13 @@ def verify_collection_report(browser, host, code, site, out):
                 expect(row.locator(".collection-state")).to_have_text("반영 완료", timeout=120000)
             finally:
                 _worker(worker, loop)
+            if count == 25:
+                expect(reader).to_contain_text("이전 제출본")
+                _rendered(reader.frame_locator("iframe"), "교육 20명")
+                shot("10-kept-open")
+                btn(reader, "제출본 닫기").click()
+                btn(page.locator(".collection-detail"), "상세 닫기").click()
+                passed("An open 20-person source kept its text and changed from current to previous when 25 arrived.")
             if interrupt:
                 expect(card.locator(".report-update")).to_contain_text("1곳 반영 대기")
                 expect(btn(card, "한 쪽 보고서 열기")).to_have_count(0)
@@ -864,7 +958,14 @@ def verify_collection_report(browser, host, code, site, out):
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
     _rendered(reader.frame_locator("iframe"), "1,035명")
     expect(reader.frame_locator("iframe").locator("#pages .page")).to_have_count(1)
+    expect(reader).to_contain_text("이전 확정본을 보고 있습니다")
     shot("11-previous")
+    btn(reader, "최신 보고서 열기").click()
+    expect(reader.locator(".collection-old-report")).to_have_count(0)
+    expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
+    _rendered(reader.frame_locator("iframe"), f"{total:,}명")
+    expect(reader.frame_locator("iframe").locator("#pages .page")).to_have_count(1)
+    shot("11-return-to-current")
     btn(reader, "보고서 닫기").click()
     card.locator(".report-comparison summary").click()
     passed("Compared 17 added, two replaced and zero excluded against the preceding confirmation. Opened the 1,035-person original.")
@@ -882,6 +983,7 @@ def verify_collection_report(browser, host, code, site, out):
     btn(evidence, "원문 열기").click()
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
     _rendered(reader.frame_locator("iframe"), f"교육 {corrections[-1]}명")
+    expect(reader).to_contain_text("현재 반영본")
     shot("12-current-evidence")
     original = download(btn(reader, "HWPX 다운로드"), "12-current-evidence")
     source_hash = sha256(original.read_bytes()).hexdigest()
@@ -899,6 +1001,9 @@ def verify_collection_report(browser, host, code, site, out):
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
     _rendered(reader.frame_locator("iframe"), "교육 20명")
     old = download(btn(reader, "HWPX 다운로드"), "13-confirmed-evidence")
+    expect(reader).to_contain_text("이전 제출본")
+    assert download_names["12-current-evidence"] != download_names["13-confirmed-evidence"]
+    shot("13-confirmed-evidence")
     old_hash = sha256(old.read_bytes()).hexdigest()
     assert old.read_bytes() == docs["0"] and old_hash == files[signed.name]["source_hashes"][0]
     btn(reader, "제출본 닫기").click()

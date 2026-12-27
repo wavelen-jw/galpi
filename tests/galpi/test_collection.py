@@ -134,8 +134,9 @@ def test_workspace_isolation_same_filename_independent_rounds(manager, browsers)
         download = team + "/docs/" + doc["id"] + "/" + doc["head"] + "/download"
         assert manager.get(download).content == FORM and other.get(download).status_code == 404
     assert start(manager, "empty", names=[" \t"]).status_code == 422
-    assert manager.post(JOBS, data=dict(title="자료", names='["가"]', deadline="2027-01-01", requestId="bad"),
-                        files={"file": ("form.hwpx", b"wrong")}).status_code == 422
+    invalid = manager.post(JOBS, data=dict(title="자료", names='["가"]', deadline="2027-01-01", requestId="bad"),
+                           files={"file": ("form.hwpx", b"wrong")})
+    assert invalid.status_code == 422 and invalid.json()["detail"] == "collection_template"
 
 
 def test_guest_submission_replay_version_order_and_revocation(panel_host, browsers, monkeypatch):

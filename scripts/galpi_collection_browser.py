@@ -153,7 +153,20 @@ def verify_collection(browser, host, code, site, out, fixture):
             expect(deadline).to_have_value(friday.isoformat())
         chosen = deadline.input_value()
         expect(dialog).to_contain_text(f"{len(names)}곳 · 중복 1개 제외")
+        expect(dialog.locator(".collection-duplicates")).to_contain_text(names[0])
         if not workspace:
+            with manager.expect_file_chooser() as choose:
+                btn(dialog, "기기에서 선택").click()
+            choose.value.set_files({"name": "bad.hwpx", "mimeType": "application/octet-stream", "buffer": b"bad"})
+            btn(dialog, "취합 시작").click()
+            expect(dialog.get_by_role("alert")).to_contain_text("한글에서 HWPX로 다시 저장")
+            manager.screenshot(path=out / "01-invalid.png")
+            with manager.expect_file_chooser() as choose:
+                btn(dialog, "기기에서 선택").click()
+            choose.value.set_files(fixture)
+            expect(field).to_have_value(name)
+            expect(deadline).to_have_value(chosen)
+            expect(dialog.get_by_role("alert")).to_have_count(0)
             manager.screenshot(path=out / "01-create.png")
         started = time.monotonic()
         btn(dialog, "취합 시작").click()

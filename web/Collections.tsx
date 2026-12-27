@@ -5,7 +5,7 @@ import {Editor,explain} from "./onedit";
 import {Back,Create} from "./CollectionCreate";
 import type {Space} from "./workspace";
 import {DiffSummary,type Difference} from "./Versions";
-import {MailBox,MailDraft,applied,channels,edition,failure as message,submitted,
+import {MailBox,MailDraft,agency,applied,channels,edition,submissionLabel,failure as message,submitted,
   type Candidate,type MailInfo,type Preview} from "./CollectionMail";
 import {WorksAccount,useMailbox,type Mailbox,type Provider} from "./WorksMail";
 import {Issues,type Issue} from "./CollectionIssues";
@@ -87,8 +87,10 @@ export function Collections(props:Props){
         {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>}
         {!jobs&&!error?<p role="status">취합 목록을 불러오는 중…</p>:jobs?.length===0?
           <div className="collection-empty">
-            <b>기관별 링크를 복사해 각 기관에 직접 전달하세요.</b>
-            <p>공동편집 제출과 메일 회신을 한곳에 모읍니다. 반영한 자료로 한 쪽 보고서와 전체취합본을 만듭니다.</p>
+            <b>{fromMail?"이미 요청 메일을 보냈나요?":mailbox.works?.available?"이미 받은 회신도 모을 수 있습니다.":"한글 서식 한 개로 시작하세요."}</b>
+            {fromMail?<p>‘보낸 메일로 시작’에서 요청 메일을 고르면 기존 회신과 새 회신을 함께 확인합니다.</p>:
+              mailbox.works?.available&&<p>네이버웍스에 연결하고 보낸 요청 메일을 고르면 서식과 대상 기관을 불러옵니다.</p>}
+            <p>새로 요청할 때는 HWPX 서식을 선택하세요. 취합을 시작하면 기관별 작성 링크가 생깁니다. 각 기관에 해당 링크만 직접 보내세요.</p>
           </div>:jobs&&<h3>내 취합 업무</h3>}
         {jobs?.map(job=><div className="collection-task" role="group" aria-label={job.title} key={job.id}>
           <div>
@@ -113,6 +115,8 @@ export function Collections(props:Props){
 function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
   const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":"all");
+  const [query,search]=useState("");
+  const controls=useRef<HTMLDivElement>(null);
   const [checkOnStart,check]=useState(entry==="created"&&!!initial.mail);
   const [settings,configure]=useState(entry==="settings");
   const first=useRef(true);
@@ -124,7 +128,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   const [stale,warn]=useState(false);
   const [busy,lock]=useState(false);
   const [notice,say]=useState("");
-  const [manual,copyByHand]=useState("");
+  const [manual,copyByHand]=useState<{text:string;label:string}>();
   const chat=useRef<Promise<string>|undefined>(undefined);
   const path="/collections/"+board.id;
   const current=board.targets.find(t=>t.id===detail);
@@ -155,6 +159,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     // Read the full board again on entry. A list count cannot identify an edition.
     if(!first.current)return;
     first.current=false;
+    if(entry==="attention")controls.current?.scrollIntoView({block:"start"});
     if(entry==="report"){
       if(initial.report?.current&&isCurrentReport(initial))view(reportPreview(initial,initial.report.current));
       else changedReport(true);
@@ -162,13 +167,18 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   },[entry,initial]);
 
   function clear(){fail("");say("");changedReport(false);}
-  async function copy(target?:Target){
+  async function copy(kind:"names"|"links"|Target){
     clear();
-    const text=target?url(target):board.targets.filter(url).map(t=>t.name+"\t"+url(t)).join("\n");
+    const names=kind==="names";
+    const text=names?rows.map(t=>t.name).join("\n"):kind==="links"?
+      linked.map(t=>t.name+"\t"+url(t)).join("\n"):url(kind);
+    if(!text)return;
     try{
       await navigator.clipboard.writeText(text);
-      say(target?target.name+" 링크를 복사했습니다. 해당 기관에 직접 전달하세요.":"링크 "+(board.total-missing)+"개를 복사했습니다. 기관별로 해당 링크만 보내세요.");
-    }catch{copyByHand(text);}
+      say(names?rows.length+"곳의 기관명만 복사했습니다.":kind==="links"?
+        "링크 "+linked.length+"개를 복사했습니다. 기관별로 해당 링크만 보내세요.":
+        kind.name+" 링크를 복사했습니다. 해당 기관에 직접 전달하세요.");
+    }catch{copyByHand({text,label:names?"기관명":"작성 링크"});}
   }
   async function change(t:Target,action:"retry"|"reissue"){
     if(busy)return;
@@ -255,10 +265,25 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
       t.status==="editing"?<button className="secondary" disabled={busy} onClick={()=>void draft(t)}>작성본 보기</button>:link(t);
   }
   const attention=board.targets.filter(t=>!t.applied||t.status==="review");
-  const rows=filter==="attention"?attention:board.targets.filter(t=>filter==="all"||t.status===filter);
+  const group=filter==="attention"?attention:board.targets.filter(t=>filter==="all"||t.status===filter);
+  const term=agency(query).toLowerCase();
+  const rows=term?group.filter(t=>agency(t.name).toLowerCase().includes(term)):group;
+  const linked=rows.filter(url);
+  const all=filter==="all"&&!term;
+  function choose(next:typeof filter){
+    say("");select(next);
+    if(next==="all")search("");
+    controls.current?.scrollIntoView({block:"start"});
+  }
   const held=attention.filter(t=>t.applied);
+  // Polling may replace the applied receipt while its immutable file is still open.
+  const receipt=preview?.receipt;
+  const owner=receipt&&board.targets.find(t=>t.id===receipt.target);
+  const version=owner?.history.find(s=>s.id===receipt?.id&&s.source===preview?.source);
+  const label=receipt&&(stale||!owner||!version?"반영 상태 확인 중":submissionLabel(owner,version));
   const viewed=preview?.report&&preview.source===board.report?.current?.source;
   const historical=preview?.report&&board.report?.confirmed.some(file=>file.source===preview.source);
+  const latest=preview?.report&&board.report?.current&&isCurrentReport(board)?board.report.current:undefined;
   const missing=board.targets.filter(t=>!url(t)).length;
   const alerts=<>
     {error&&<div role="alert">{error}</div>}
@@ -267,25 +292,16 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     {stale&&<div role="alert">갱신이 지연되어 마지막으로 확인한 현황을 표시합니다. 자동으로 다시 시도합니다.</div>}
   </>;
   return <div className="panel-body collection-board">
-    <div className="collection-tools">
-      <Back home={home} disabled={busy}/>
-      <button className="primary" disabled={busy||missing===board.total} onClick={()=>void copy()}><Icon name="copy" size={16}/>{missing?"발급된 링크 복사":"전체 링크 복사"}</button>
-    </div>
     <div className="collection-overview">
+      <Back home={home} disabled={busy}/>
       <div><h3>{board.title}</h3><span>제출 기한 {board.deadline}</span></div>
       <div><b className="collection-total">{board.applied}/{board.total}</b> 기관 반영</div>
     </div>
     <progress value={board.applied} max={board.total} aria-label="반영 기관 수"/>
-    <div className="collection-filter" role="group" aria-label="제출 상태 필터">
-      <button aria-pressed={filter==="all"} onClick={()=>{say("");select("all");}}>전체 {board.total}</button>
-      <button className="collection-attention" aria-pressed={filter==="attention"} onClick={()=>{say("");select("attention");}}>미반영·보완 {attention.length}곳</button>
-      {(Object.keys(statuses) as Target["status"][]).map(status=><button key={status} aria-pressed={filter===status}
-        onClick={()=>{say("");select(status);}}>{statuses[status]} {board.targets.filter(t=>t.status===status).length}</button>)}
-    </div>
     {held.length>0&&<div className="collection-held" role="status">
       <b>보완 필요 · 이전본 반영 중 {held.length}곳</b>
       <span>{held.map(t=>t.name).join(", ")}</span>
-      <button className="secondary" onClick={()=>{clear();if(held.length===1)show(held[0].id);else select("review");}}>
+      <button className="secondary" onClick={()=>{clear();if(held.length===1)show(held[0].id);else{search("");choose("review");}}}>
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
     <MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
@@ -294,11 +310,29 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
       <CollectionReport initialSettings={settings} onSettingsClose={settingsClosed} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
       <Aggregate board={board} busy={busy} act={mailAction} view={view} save={save}/>
     </div>
-    <p className="collection-guide">공동편집은 링크를 복사해 해당 기관에만 직접 보내세요. 누구나 링크로 작성·제출할 수 있습니다. 메일 회신도 같은 기관에 한 번만 반영됩니다.</p>
+    <p className="collection-guide">링크를 가진 사람은 누구나 작성·제출할 수 있습니다. 각 기관에 해당 링크만 직접 보내세요. 메일 회신도 한 번만 집계합니다.</p>
     {missing>0&&<div role="alert">{missing}곳에 작성 링크가 없습니다. 해당 기관에서 생성 재시도 또는 링크 재발급을 선택하세요.</div>}
     {!current&&alerts}
-    <div className="collection-heading" aria-hidden="true"><span>기관명</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
-    {!rows.length&&<p className="collection-no-rows">이 상태의 기관이 없습니다.</p>}
+    <div ref={controls} aria-hidden="true"/>
+    <div className="collection-controls">
+      <div className="collection-filter" role="group" aria-label="제출 상태 필터">
+        <button aria-pressed={filter==="all"} onClick={()=>choose("all")}>전체 {board.total}</button>
+        <button className="collection-attention" aria-pressed={filter==="attention"} onClick={()=>choose("attention")}>미반영·보완 {attention.length}곳</button>
+        {(Object.keys(statuses) as Target["status"][]).map(status=><button key={status} aria-pressed={filter===status}
+          onClick={()=>choose(status)}>{statuses[status]} {board.targets.filter(t=>t.status===status).length}</button>)}
+      </div>
+      <div className="collection-search">
+        <input type="search" aria-label="기관명 검색" placeholder="기관명 검색" value={query}
+          onChange={e=>{say("");search(e.target.value);}}/>
+        <span role="status">{rows.length}곳</span>
+        <button className="secondary" disabled={busy||!rows.length} onClick={()=>void copy("names")}>기관명 복사</button>
+        <button className="primary" disabled={busy||!linked.length} onClick={()=>void copy("links")}><Icon name="copy" size={15}/>
+          {all&&!missing?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
+      </div>
+      <div className="collection-heading" aria-hidden="true"><span>기관명</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
+    </div>
+    {!rows.length&&<p className="collection-no-rows">{term?"조건에 맞는 기관이 없습니다.":"이 상태의 기관이 없습니다."}
+      <button className="collection-more" onClick={()=>choose("all")}>전체 기관 보기</button></p>}
     {rows.map(t=>{
       const used=applied(t),latest=pending(t)??used;
       const candidates=board.candidates?.filter(c=>c.target===t.id).length;
@@ -327,8 +361,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
         {!current.history.length&&<p>아직 제출하지 않았습니다.</p>}
         {current.history.map(s=>{
           const active=s.id===current.applied;
-          const title=active?"현재 반영본":s.id===current.review?"보완 필요":s.state==="candidate"?"확인할 후보":
-            s.state==="ignored"?"제외한 후보":s.issues?.length&&!s.overridden?"이전 보완본":"이전 제출본";
+          const title=submissionLabel(current,s);
           return <div className="collection-submission" key={s.id} data-current={active}>
             <span><b>{title} · {edition(s)}{s.overridden&&" · 정상 처리"}</b><small>{when(s)} · {channels(s)}</small>
               {s.mailTime&&s.number>0?<small>메일 발송 {hhmm.format(s.mailTime*1000)}</small>:null}
@@ -348,22 +381,27 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     </Modal>}
     {repair&&<MailDraft {...repair} act={mailAction} preview={view} busy={busy} live={()=>void draft(repair.target)}
       close={()=>prepare(undefined)}/>}
-    {preview&&chat.current&&<Reader key={preview.source} item={preview} client={client} chat={chat.current} save={save} close={()=>open(undefined)}>
+    {preview&&chat.current&&<Reader key={preview.source} label={label} item={preview} client={client} chat={chat.current} save={save} close={()=>open(undefined)}>
       {viewed&&<ReportComparison board={board} view={view}/>}
-      {preview.report&&!historical&&(!viewed||!isCurrentReport(board))&&
-        <div className="collection-old-report" role="status">지금 보는 문서는 이전 판본이거나 검토 중인 초안입니다. 최신 상태는 현황판에서 확인하세요.</div>}
+      {preview.report&&(!viewed||!latest)&&
+        <div className="collection-old-report" role="status">
+          <span>{historical?"이전 확정본":"이전 판본 또는 검토 중인 초안"}을 보고 있습니다.
+            {stale?" 최신 상태를 확인하지 못했습니다.":!latest&&" 현황판에서 갱신 상태를 확인하세요."}</span>
+          {!stale&&latest&&
+            <button className="secondary" disabled={busy} onClick={()=>void viewReport(reportPreview(board,latest))}>최신 보고서 열기</button>}
+        </div>}
     </Reader>}
-    {manual&&<Modal title="링크 직접 복사" variant="collection" close={()=>copyByHand("")}>
+    {manual&&<Modal title={manual.label+" 직접 복사"} variant="collection" close={()=>copyByHand(undefined)}>
       <div className="panel-body">
         <p>브라우저가 복사를 허용하지 않았습니다. 선택된 내용을 직접 복사하세요.</p>
-        <textarea aria-label="작성 링크" data-initial-focus readOnly rows={5} value={manual} onFocus={e=>e.target.select()}/>
+        <textarea aria-label={manual.label} data-initial-focus readOnly rows={5} value={manual.text} onFocus={e=>e.target.select()}/>
       </div>
     </Modal>}
   </div>;
 }
 
-function Reader({client,chat,item,save,close,children}:Pick<Props,"client"|"close">&{
-  children:React.ReactNode;chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;
+function Reader({client,chat,item,save,close,children,label}:Pick<Props,"client"|"close">&{
+  children:React.ReactNode;label?:string;chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;
 }){
   const {source,filename:name,title,time,issues,compilation}=item;
   const kind=item.report?"한 쪽 보고서":compilation?"전체취합본":"제출본";
@@ -395,7 +433,7 @@ function Reader({client,chat,item,save,close,children}:Pick<Props,"client"|"clos
     try{await save(item);}
     catch(e){report(message(e));}
   }
-  return <Modal title={title} variant="collection-reader" close={close} closeLabel={item.report?"보고서 닫기":kind+" 닫기"}>
+  return <Modal title={label?title+" · "+label:title} variant="collection-reader" close={close} closeLabel={item.report?"보고서 닫기":kind+" 닫기"}>
     <div className="collection-tools">
       <span>읽기 전용{scope?" · "+scope:time?" · "+hhmm.format(time*1000)+" 제출":""}</span>
       <button className="secondary" onClick={()=>void download()}><Icon name="download" size={16}/>HWPX 다운로드</button>

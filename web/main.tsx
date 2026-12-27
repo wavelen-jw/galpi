@@ -851,6 +851,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [recentFiles,displayRecent]=useState<{client:typeof teams;items:RecentDocument[]}>();
   const [pinRevision,refreshPins]=useState(0);
   const directory=teams?.openPanel?teams:undefined;
+  const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !work.shared && !work.editor &&
     !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !collections && !openingInvite,
     !!work.standby?.connected);
@@ -1755,7 +1756,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     {sidebar && <Sidebar
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
-      collections={directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined}
+      collections={openCollections}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
       demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
@@ -2047,7 +2048,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             </div>
           </div>
           {empty && directChat && !demo.enabled && !adding && !input && !selected.length && !web && !work.visible && !work.attached &&
-            <QuickStart key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
+            <QuickStart collections={openCollections} key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
               upload={()=>filePicker.current?.click()} open={work.enabled?()=>work.choose("open"):undefined}
               join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
           {empty && demo.enabled && !demo.archive && <div className="example-cards">

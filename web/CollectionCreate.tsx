@@ -63,7 +63,12 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const friday=nextFriday();
   const recipients=mappings(mail?.recipients??[]);
   const lines=[...recipients.map(r=>r.name),...text.split(/\r?\n/).map(agency).filter(Boolean)];
-  const names=[...new Set(lines)];
+  const unique=new Set<string>(),duplicates=new Set<string>();
+  for(const name of lines){
+    if(unique.has(name))duplicates.add(name);
+    unique.add(name);
+  }
+  const names=[...unique];
   const stale=staleSelection(mailbox,mail);
   const missing=[!source&&!selected&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
   const ready=!stale&&!missing.length;
@@ -76,11 +81,13 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   }
   function choose(file:File|Doc){
     select(false);fail("");requestId.current="";
+    attach("");
     if(!/\.hwpx$/i.test(file.name)||(file instanceof File&&!file.size)){
+      pick(undefined);
       fail("내용이 있는 HWPX 파일을 선택하세요.");return;
     }
     if(!editedTitle?.trim())rename(undefined);
-    attach("");pick(file);
+    pick(file);
   }
   async function submit(){
     if(!ready||busy)return;
@@ -102,74 +109,78 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     finally{lock(false);}
   }
   const count=<span aria-live="polite">{names.length}곳{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
+  const merged=duplicates.size>0&&<small className="collection-duplicates">한 곳으로 합칠 기관명 · {[...duplicates].join(", ")}</small>;
   const extra=<label>{mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
     <textarea required={!recipients.length} aria-label="대상 기관" value={text} onChange={e=>write(e.target.value)}
       rows={mail?2:4} placeholder="기관명을 한 줄에 하나씩 붙여 넣으세요."/>
   </label>;
   const unnamed=recipients.filter(r=>r.name===r.email).length;
-  return <div className="panel-body collection-setup">
-    <div className="collection-tools">
-      <Back home={home} disabled={busy}/>
-      <MailStart mailbox={mailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
-    </div>
-    <form className="collection-create" onSubmit={e=>{e.preventDefault();void submit();}}>
-      <fieldset disabled={busy} onChange={()=>{requestId.current="";}}>
-        {mail&&<div className="collection-request">
-          <strong>{mail.title||"제목 없는 요청 메일"}</strong>
-          <button className="collection-more" type="button" onClick={()=>loadMail()}>선택 해제</button>
-          {stale?<small role="alert">{stale}</small>:<small>취합을 시작하면 지금까지 온 회신과 이후 회신을 자동으로 확인합니다.</small>}
-        </div>}
-        <strong>원본 HWPX</strong>
-        <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
-          const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
-        }}/>
-        <div className="collection-source">
-          {mail&&mail.files.length>0&&(mail.files.length>1||!selected||source)?
-            <select aria-label="메일 첨부 서식" value={attachment} onChange={e=>attach(e.target.value)}>
-              <option value="">{source?source.name+" · 직접 선택":"메일 첨부 서식 선택"}</option>
-              {mail.files.map(f=><option key={f.id} disabled={f.expired} value={f.id}>{attachmentName(f)} · 메일 첨부</option>)}
-            </select>:
-            selected?<b><Icon name="file"/>{attachmentName(selected)} · 메일 첨부</b>:
-              source?<b><Icon name="file"/>{source.name}{!(source instanceof File)&&" · v"+source.version}</b>:null}
-          {mail&&!mail.files.length&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
-          {mail?.files.some(f=>f.expired)&&<small>만료된 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
-          <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
-          <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
+  return <>
+    <form className="collection-create collection-setup" onSubmit={e=>{e.preventDefault();void submit();}}>
+      <div className="panel-body">
+        <div className="collection-tools">
+          <Back home={home} disabled={busy}/>
+          <MailStart mailbox={mailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
         </div>
-        <div className="collection-fields">
-          <label>취합명<input required aria-label="취합명" value={title} onChange={e=>rename(e.target.value)} placeholder="파일명으로 제안합니다"/></label>
-          <div className="collection-due">
-            <label>제출 기한<input type="date" required aria-label="제출 기한" value={deadline} onChange={e=>due(e.target.value)}/></label>
-            {!mail?.deadline&&<button className="collection-more" type="button" onClick={()=>{requestId.current="";due(friday);}}>
-              금요일 {Number(friday.slice(5,7))}/{Number(friday.slice(8))}
-            </button>}
+        <fieldset disabled={busy} onChange={()=>{requestId.current="";}}>
+          {mail&&<div className="collection-request">
+            <strong>{mail.title||"제목 없는 요청 메일"}</strong>
+            <button className="collection-more" type="button" onClick={()=>loadMail()}>선택 해제</button>
+            {stale?<small role="alert">{stale}</small>:<small>취합을 시작하면 지금까지 온 회신과 이후 회신을 자동으로 확인합니다.</small>}
+          </div>}
+          <strong>원본 HWPX</strong>
+          <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
+            const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
+          }}/>
+          <div className="collection-source">
+            {mail&&mail.files.length>0&&(mail.files.length>1||!selected||source)?
+              <select aria-label="메일 첨부 서식" value={attachment} onChange={e=>{fail("");attach(e.target.value);}}>
+                <option value="">{source?source.name+" · 직접 선택":"메일 첨부 서식 선택"}</option>
+                {mail.files.map(f=><option key={f.id} disabled={f.expired} value={f.id}>{attachmentName(f)} · 메일 첨부</option>)}
+              </select>:
+              selected?<b><Icon name="file"/>{attachmentName(selected)} · 메일 첨부</b>:
+                source?<b><Icon name="file"/>{source.name}{!(source instanceof File)&&" · v"+source.version}</b>:null}
+            {mail&&!mail.files.length&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
+            {mail?.files.some(f=>f.expired)&&<small>만료된 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
+            <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
+            <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
           </div>
-        </div>
-        {mail?.recipients.length?<details className="collection-roster" key={mail.id}>
-          <summary>대상 기관 {count} · 확인 및 추가</summary>
-          <Recipients items={mail.recipients} change={recipients=>setMail({...mail,recipients})}/>
-          {extra}
-        </details>:extra}
-        {unnamed>0&&<small>받는 사람 {unnamed}명의 메일 주소가 기관명으로 표시됩니다. 대상 기관을 펼쳐 수정할 수 있습니다.</small>}
-        {!mail?.recipients.length&&<small>빈 줄과 중복된 기관명은 제외합니다.</small>}
-      </fieldset>
-      <fieldset className="collection-mode" disabled={busy}>
-        <legend>한 쪽 보고서</legend>
-        <div>
-          <label><input type="radio" name="report" aria-label="자동 집계" checked={!openAi} onChange={()=>configure(false)}/>
-            <b>자동 집계</b><small>AI 전송 없이 제출 현황과 수치를 정리합니다.</small></label>
-          <label><input type="radio" name="report" aria-label="AI 한 쪽 작성" checked={openAi} onChange={()=>configure(true)}/>
-            <b>AI 한 쪽 작성</b><small>본문과 표를 분석해 주요 결과와 후속 조치까지 작성합니다.</small></label>
-        </div>
-        {openAi&&<small role="status">취합 시작 후 모델과 전송 범위를 확인하고 동의해야 AI 작성을 시작합니다. 보고 지침은 선택 사항입니다.</small>}
-      </fieldset>
+          <div className="collection-fields">
+            <label>취합명<input required aria-label="취합명" value={title} onChange={e=>rename(e.target.value)} placeholder="파일명으로 제안합니다"/></label>
+            <div className="collection-due">
+              <label>제출 기한<input type="date" required aria-label="제출 기한" value={deadline} onChange={e=>due(e.target.value)}/></label>
+              {(!mail?.deadline||!deadline)&&<button className="collection-more" type="button" onClick={()=>{requestId.current="";due(friday);}}>
+                금요일 {Number(friday.slice(5,7))}/{Number(friday.slice(8))}
+              </button>}
+            </div>
+          </div>
+          {mail?.recipients.length?<details className="collection-roster" key={mail.id}>
+            <summary>대상 기관 {count} · 확인 및 추가{merged}</summary>
+            <Recipients items={mail.recipients} duplicates={duplicates} change={recipients=>setMail({...mail,recipients})}/>
+            {extra}
+          </details>:<>{extra}{merged||<small>빈 줄과 중복된 기관명은 제외합니다.</small>}</>}
+          {unnamed>0&&<small>받는 사람 {unnamed}명의 메일 주소가 기관명으로 표시됩니다. 대상 기관을 펼쳐 수정할 수 있습니다.</small>}
+        </fieldset>
+        <fieldset className="collection-mode" disabled={busy}>
+          <legend>한 쪽 보고서</legend>
+          <div>
+            <label><input type="radio" name="report" aria-label="자동 집계" checked={!openAi} onChange={()=>configure(false)}/>
+              <b>자동 집계</b><small>AI 전송 없이 제출 현황과 수치를 정리합니다.</small></label>
+            <label><input type="radio" name="report" aria-label="AI 한 쪽 작성" checked={openAi} onChange={()=>configure(true)}/>
+              <b>AI 한 쪽 작성</b><small>본문과 표를 분석해 주요 결과를 씁니다.</small></label>
+          </div>
+          {openAi&&<small role="status">취합 시작 후 모델과 전송 범위를 확인하고 동의해야 AI 작성을 시작합니다. 보고 지침은 선택 사항입니다.</small>}
+        </fieldset>
+      </div>
       <div className="collection-start">
-        <small>원본은 보존합니다. 시작 후 기관별 작성 링크를 복사해 해당 기관에만 직접 전달하세요.</small>
-        {error?<div role="alert">{error}</div>:missing.length>0&&<small>시작에 필요한 항목 · {missing.join(", ")}</small>}
+        <div>
+          <small>원본은 보존합니다. 작성 링크는 해당 기관에만 직접 보내세요.</small>
+          {error?<div role="alert">{error}</div>:missing.length>0&&<small>시작에 필요한 항목 · {missing.join(", ")}</small>}
+        </div>
         <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":"취합 시작"}</button>
       </div>
     </form>
     {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox} choose={loadMail} close={()=>browse(undefined)}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
-  </div>;
+  </>;
 }
