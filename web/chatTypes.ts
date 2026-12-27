@@ -77,7 +77,7 @@ export type Example = Chat & {
   documents: { name: string; text: string }[];
   kind?: "reference" | "chatnext" | "direct" | "gemma" | "inkling" | "solar";
 };
-export type Demo = { enabled: boolean; examples: Example[]; archive?: boolean; workspace?: string | null;
+export type Demo = { liveOrigin?:string; enabled: boolean; examples: Example[]; archive?: boolean; workspace?: string | null;
   emailLogin?:boolean; verified?:boolean; manageAccounts?:boolean; modelImprovement?:boolean; diagnostics?:boolean; operations?:boolean; accountLogin?: boolean; institutionLogin?:boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
   modelCatalog?: ModelInfo[] };
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;

@@ -1,4 +1,6 @@
-import {editorFeatures,editorSandbox} from "./editorFrame";
+import {LiveEditorFrame} from "./LiveEditorFrame";
+import {editorSandbox} from "./editorFrame";
+import {watchLiveFrame} from "./liveFrame";
 import {accessChanged} from "./accessChange";
 import {announceLiveTab,listenForLeave} from "./liveTab";
 import {traceId,measureOps,diagnostics} from "./operations";
@@ -58,6 +60,7 @@ export class SharedEditor {
   private client?:OneditHostClient;
   private joined=false;
   private loaded=false;
+  private admissionRequest?:Promise<Admission|undefined>;
   stage="편집기 준비 중";
   private since=performance.now();
   private endMetrics?:ReturnType<typeof diagnostics>;
@@ -185,6 +188,7 @@ export class SharedEditor {
   expire(){
     if(this.closing||this.expired)return;
     this.expired=true;
+    this.admissionRequest=undefined;
     this.selection?.close();
     void this.suspend();
     accessChanged();
@@ -268,27 +272,62 @@ export class SharedEditor {
     }
     finally{this.busy=false;if(!this.closing)this.redraw();}
   }
+  // Only a mounted, explicitly opened document can start an admission. A
+  // speculative frame must never create a room or take another tab's seat.
+  // Keep one request through a retry of the *blank* frame. Redemption and
+  // the SDK handshake still require that frame's authenticated ready signal.
+  prepareAdmission(){
+    if(this.loaded||this.admissionRequest||this.closing||this.expired||this.error)return;
+    const start=performance.now();
+    this.admissionRequest=this.rpc("join",{base:this.version}).then((grant:Admission)=>{
+      performance.measure("공동편집 · 입장 처리",{start,end:performance.now()});
+      this.joined=true;
+      if(this.closing||this.expired||this.error){
+        void this.release();
+        return;
+      }
+      return grant;
+    },error=>{
+      const message=detail(error,this.rich);
+      this.startupFailure(message===staleMessage?"공동편집 연결에 실패했습니다.":message);
+      return undefined;
+    });
+  }
+  startupFailure(message:string){
+    this.admissionRequest=undefined;
+    if(!this.closing&&!this.expired&&!this.error){
+      this.error=message;
+      this.redraw();
+    }
+    void this.release();
+  }
   async connect(frame:HTMLIFrameElement){
-    if(this.loaded)return;
+    if(this.loaded||this.error||this.closing||this.expired||!this.admissionRequest)return;
+    const pending=this.admissionRequest;
+    this.admissionRequest=undefined;
     this.loaded=true;
+    // A preloaded frame can beat a slow room start. Keep Close available
+    // until the grant actually arrives and we begin redeeming its ticket.
+    this.advance("입장 권한 확인 중");
+    const grant=await pending;
+    if(!grant)return;
+    if(this.closing||this.expired||!frame.isConnected)return this.release();
     await this.job(async()=>{
       const {origin,phase}=this.target;
-
-      if(this.closing)return;
-      this.advance("입장 권한 확인 중");
-      const {ticket,sessionProof,...info}:Admission=await this.rpc("join",{base:this.version});
-      this.joined=true;
+      const {ticket,sessionProof,...info}=grant;
       this.admission=info;
       if(info.savedPoint!=null&&info.savedRevision!=null)
         this.checkpoint={point:info.savedPoint,revision:info.savedRevision,number:this.target.doc.number};
       this.canFinalize=!!info.canFinalize;
       this.previousOperation=info.previousOperation;
-      if(this.closing)return this.release();
       this.advance("공동 문서 여는 중");
       const res=await fetch(origin+"/link/open",{method:"POST",credentials:"include",redirect:"error",body:new URLSearchParams({ticket})});
       if(!res.ok)throw Error("공동편집에 입장할 수 없습니다. 다시 열어 주세요.");
-      if(this.closing)return;
+      if(this.closing||this.expired||!frame.isConnected)return this.release();
       this.advance("편집기 연결 중");
+      // Same target and message queue as the SDK handshake. No document,
+      // identity, ticket or guest credentials travel with this host signal.
+      frame.contentWindow?.postMessage({type:"galpi-live-admitted"},origin);
       const {client}=await sdk.OneditHostClient.connect(frame,origin,{
         ...(this.printAllowed&&info.role==="editor"?{print:true}:{}),
         ...memoOptions(),
@@ -401,6 +440,7 @@ export class SharedEditor {
   }
   async close(){
     this.closing=true;
+    this.admissionRequest=undefined;
     this.selection?.close();
     await this.endMetrics?.("close").catch(()=>false);
     this.endMetrics=undefined;
@@ -682,6 +722,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
   editor:SharedEditor;openFile?:()=>void;sharing:React.ReactNode;controls:React.ReactNode;visible:boolean;busy:boolean;hide:()=>void;focus:(memo?:boolean,batch?:boolean)=>void;leave:()=>void;retry:()=>void;
 }){
   const [attempt,setAttempt]=useState(0);
+  const startupBudget=useRef(0);
   const expired=e.expired;
   useLayoutEffect(()=>{
     if(!expired&&!e.closing&&e.live?.status==="online")
@@ -738,27 +779,14 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
   },[e,deadline]);
   useLayoutEffect(()=>{
     const el=frame.current;
-    if(!el)return;
-    function fail(denied=false){
-      stop();
-      // The host has not requested an admission ticket or created a room yet.
-      if(!denied&&!attempt){
-        e.stage="편집기 준비 재시도 중";setAttempt(1);return;
-      }
-      e.error=denied?"편집기 연결 승인이 거절되었습니다.":"편집기 준비 시간이 초과됐습니다.";
-      e.refresh();
-    }
-    function ready(event:MessageEvent){
-      if(!el||event.source!==el.contentWindow||event.origin!==e.target.origin)return;
-      if(event.data?.type==="galpi-denied")return fail(true);
-      if(event.data?.type!=="galpi-ready")return;
-      stop();void e.connect(el);
-    }
-    const timer=window.setTimeout(()=>fail(),45000);
-    function stop(){clearTimeout(timer);window.removeEventListener("message",ready);}
-    window.addEventListener("message",ready);
-    return stop;
-  },[e,attempt]);
+    if(!el||expired)return;
+    e.prepareAdmission();
+    return watchLiveFrame(el,e.target.origin,{
+      ready:()=>void e.connect(el),
+      retry:attempt?undefined:()=>{if(!e.error&&!e.closing&&!e.expired){e.stage="편집기 준비 재시도 중";setAttempt(1);}},
+      failed:message=>e.startupFailure(message),
+    },startupBudget);
+  },[e,attempt,expired]);
   return <>
     <aside className={"onedit-pane shared-pane"+(visible?"":" tucked")} aria-label="공동편집기" inert={!visible} aria-hidden={!visible}>
       <div className={"editor-status"+(e.error?" warn":"")}>
@@ -790,9 +818,8 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {controls}
       </div>
       <div className="frame-stage" inert={e.checkingExit||e.retiring||expired} style={e.retiring||expired?{visibility:"hidden"}:undefined}>
-        {!e.closing&&(!e.ended||e.backupNeeded)&&<iframe key={attempt} title="온편집 공동편집" src={e.target.origin+"/ai/live/"} sandbox={editorSandbox(e.printAllowed,e.target.liveSync)}
-          referrerPolicy="no-referrer" allow={editorFeatures}
-          ref={frame}/>}
+        {!e.closing&&(!e.ended||e.backupNeeded)&&<LiveEditorFrame key={attempt} frame={frame} retry={!!attempt}
+          origin={e.target.origin} sandbox={editorSandbox(e.printAllowed,e.target.liveSync)}/>}
         {(!e.live||(e.ended&&!e.backupNeeded))&&<div className="editor-placeholder">
           {!e.error&&!e.ended&&<progress aria-hidden="true"/>}
           {!e.live&&e.error&&<button className="primary" disabled={locked} onClick={retry}>다시 연결</button>}

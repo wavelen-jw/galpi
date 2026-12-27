@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
 from tests.core.test_app import Recorder
-from scripts.stage_onedit import DEV_LINKS
+from scripts.stage_onedit import DEV_LINKS, LIVE_KITS
 from galpi.backend import api
 from galpi.backend.preview import ConversationArchive, new_access_codes
 from galpi.backend.runtime import Luna
@@ -27,7 +27,7 @@ from galpi.website import Site, private
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 KIT = Path(sys.argv[1]).resolve()
 KIT_VERSION = json.loads((OUT / "dist/onedit.json").read_bytes())["version"]
-assert KIT_VERSION in ("2.1.0", "2.1.1", "2.1.4")
+assert KIT_VERSION in LIVE_KITS
 pin = json.loads((KIT / "PIN.json").read_bytes())
 assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
 if "--open" in sys.argv:
@@ -64,9 +64,13 @@ def init(tmp):
     (kit / "공동작성.hwpx").write_bytes(original)
     (OUT / "공동작성-v1.hwpx").write_bytes(original)
     js = kit / "test-only.mjs"
+    warm = "--warm" in sys.argv
+    if warm:
+        assert LIVE_KITS[KIT_VERSION].get("coreCache") == "shared-sha256-v1"
     js.write_text("""import {startWorkspace} from './workspace-server.mjs';
 import {createInterface} from 'node:readline';
-const open=resume=>startWorkspace('./local-runs',{workers:1,cacheMiB:64,resume});
+const warm=process.argv.includes('--warm')?{warmIdleMs:300000,warmReserveMiB:1024,warmRssMiB:768}:{};
+const open=resume=>startWorkspace('./local-runs',{workers:1,cacheMiB:64,resume,...warm});
 let s=await open(false); console.log('started');
 for await (const line of createInterface({input:process.stdin})){
   await s.close();
@@ -74,7 +78,8 @@ for await (const line of createInterface({input:process.stdin})){
   s=await open(true);console.log('resumed')
 }""")
     proc = subprocess.Popen(
-        ["node", str(js)], cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ["node", str(js), *(["--warm"] if warm else [])],
+        cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     )
     private_file = kit / "local-runs/private.json"
     try:

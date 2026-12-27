@@ -10,6 +10,27 @@ from tests.galpi.test_accounts import browsers, register, SECOND
 from tests.galpi.test_teams import panel_host
 
 
+def test_live_room_stage_times_are_anonymous(panel_host):
+    host = panel_host
+    ops = host.a.web.ops
+    ops.enabled = True
+    host.failures["rejection"] = "OPEN_INVALID_XML"
+    assert host.join(host.a, "PRIVATE-FAIL").status_code == 422
+    assert not host.link._starting
+    del host.failures["rejection"]
+    assert host.join(host.a, "PRIVATE-A").is_success
+    assert host.join(host.b, "PRIVATE-B").is_success
+    assert not host.link._starting
+    rows = [r for r in ops.q.queue if r[2].startswith("live.room.")]
+    assert [r[2:4] for r in rows] == [
+        ("live.room.failure", 422), ("live.room.new", 200), ("live.room.existing", 200)]
+    times = json.loads(rows[1][-1])
+    assert set(times) == {"reservationMs", "sourceMs", "roomMs", "engineMs", "statusMs"}
+    assert all(0 <= v <= rows[1][4] for v in times.values())
+    assert not json.loads(rows[-1][-1])
+    assert not any(v in str(rows) for v in ("PRIVATE", host.room, "owner-key", "OPEN_INVALID_XML"))
+
+
 def test_editor_asset_errors_are_content_free(panel_host, monkeypatch):
     c, link = panel_host.a, panel_host.link
     ops = c.web.ops

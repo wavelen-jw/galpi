@@ -1,4 +1,6 @@
-import {editorFeatures,editorSandbox} from "./editorFrame";
+import {LiveEditorFrame,prepareLiveFrame} from "./LiveEditorFrame";
+import {editorSandbox} from "./editorFrame";
+import {watchLiveFrame} from "./liveFrame";
 import {useEditorFocus,useHostSave} from "./useHostSave";
 import {InviteCopy} from "./InviteCopy";
 import {createPortal} from "react-dom";
@@ -8,8 +10,24 @@ import {Icon,Modal} from "./ui";
 import {LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,type TeamClient,type PanelTarget} from "./Teams";
 import "./coauthor.css";
 
-type Target={team:string;doc:string};
+type Target={team:string;doc:string;panelTarget?:PanelTarget;receivedAt?:number};
+export type JoinedDocument=Target & {account:string};
 type Created=Target & {url:string;protected:boolean};
+// Only the authenticated creation / participation response includes a hint.
+// A long pause on the invitation screen or a different host needs a fresh read.
+export async function invitationPanel(client:TeamClient,target:Target,origin?:string,creating=false){
+  const {team,doc:docId,panelTarget:hint,receivedAt}=target;
+  if(hint&&origin&&hint.origin===origin&&hint.team===team&&hint.doc?.id===docId&&
+     hint.doc.head&&(!creating||hint.owner)&&receivedAt!==undefined&&performance.now()-receivedAt<15000){
+    return {...hint,checkTab:true};
+  }
+  const current=await request(client,"/"+team+"?focus="+docId);
+  const doc=current.docs.find((d:PanelTarget["doc"])=>d.id===docId);
+  if(!doc||!current.live||!current.panel||(creating&&!["owner","edit"].includes(current.role)))
+    throw Error("공동작성 권한과 문서 상태를 확인해 주세요.");
+  const panel:PanelTarget={...current.panel,team,doc,allowPrint:true,owner:current.role==="owner"};
+  return panel;
+}
 function LinkScope({protectedLink}:{protectedLink:boolean}){
   return <>
     <p>{protectedLink?"링크와 암호를 받은 사람은":"링크를 받은 사람은 누구나"} 이 문서만 함께 편집할 수 있습니다.
@@ -29,7 +47,8 @@ const invitations=new WeakMap<PanelTarget,Created>();
 const guestUrl=(result:{doc:string;token:string})=>location.origin+"/#join="+result.doc+"."+result.token;
 type Recent=Target & {name:string;number:number;space:string};
 
-export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>void;refresh:()=>void}){
+export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;client:TeamClient;close:()=>void;refresh:()=>void}){
+  useEffect(()=>liveOrigin?prepareLiveFrame(liveOrigin,true):undefined,[liveOrigin]);
   const [upload,choose]=useState(true);
   const [file,setFile]=useState<File>();
   const [drag,highlight]=useState(false);
@@ -76,16 +95,12 @@ export function Coauthor({client,close,refresh}:{client:TeamClient;close:()=>voi
         const saved=await request(client,upload?"/coauthor/upload":"/coauthor","POST",upload?fields:{
           title:String(fields.get("title")).trim(),guest:protectedLink?{password:fields.get("password")}:{}
         });
-        const made={team:saved.team,doc:saved.doc,url:guestUrl(saved),protected:protectedLink};
+        const made={team:saved.team,doc:saved.doc,url:guestUrl(saved),protected:protectedLink,
+          panelTarget:saved.panelTarget,receivedAt:performance.now()};
         setSecret("");remember(made);refresh();return;
       }
       if(!target)return;
-      const {team,doc:docId}=target;
-      const current=await request(client,"/"+team+"?focus="+docId);
-      const doc=current.docs.find((d:PanelTarget["doc"])=>d.id===docId);
-      if(!doc||!current.live||!current.panel||!["owner","edit"].includes(current.role))
-        throw Error("공동작성 권한과 문서 상태를 확인해 주세요.");
-      const panel:PanelTarget={...current.panel,team,doc,allowPrint:true,owner:current.role==="owner"};
+      const panel=await invitationPanel(client,target,liveOrigin,true);
       if("url" in target)invitations.set(panel,target as Created);
       await client.openPanel(panel);
       close();
@@ -236,7 +251,7 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
 }
 
 type Entry={origin:string;sessionId:string;sessionProof:string};
-export function GuestPage({code,open}:{code:string;open:(target:Target & {account:string})=>void}){
+export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=>void}){
   const [needsPassword,requirePassword]=useState<boolean>();
   const [account,setAccount]=useState<string>();
   const [entry,admit]=useState<Entry>();
@@ -245,15 +260,21 @@ export function GuestPage({code,open}:{code:string;open:(target:Target & {accoun
   const [doc,token]=code.split(".");
   useEffect(()=>{
     let active=true;
-    lookup({doc,token}).then(v=>{if(active){setAccount(v.account);requirePassword(v.password);}}).catch(e=>{if(active)say(e.message);});
-    return ()=>{active=false;};
+    let release:(()=>void)|undefined;
+    lookup({doc,token}).then(v=>{
+      if(!active)return;
+      if(v.liveOrigin&&!v.password)release=prepareLiveFrame(v.liveOrigin,!!v.account);
+      setAccount(v.account);requirePassword(v.password);
+    }).catch(e=>{if(active)say(e.message);});
+    return ()=>{active=false;release?.();};
   },[doc,token]);
   async function join(fields:FormData){
     lock(true);say("");
     try{
       const result=await lookup({doc,token,...(account?{account}:{name:String(fields.get("name")).trim()}),
         password:fields.get("password")??""});
-      if(account)open({...result,account});
+      if(account)open({team:result.team,doc:result.doc,panelTarget:result.panelTarget,
+        receivedAt:performance.now(),account});
       else admit(result);
     }
     catch(e){say((e as Error).message);}
@@ -283,6 +304,8 @@ async function lookup(data:object){
 
 function GuestEditor({entry}:{entry:Entry}){
   const frame=useRef<HTMLIFrameElement>(null);
+  const [attempt,setAttempt]=useState(0);
+  const startupBudget=useRef(0);
   const [note,say]=useState("공동 문서를 여는 중…");
   const [hint,setHint]=useState("");
   useEditorFocus(frame,entry.origin,note==="동기화됨");
@@ -295,29 +318,29 @@ function GuestEditor({entry}:{entry:Entry}){
     return ()=>clearTimeout(timer);
   },[hint]);
   useLayoutEffect(()=>{
+    const el=frame.current;
+    if(!el)return;
     let client:OneditHostClient|undefined,active=true;
-    const fail=()=>{if(active)say("연결할 수 없습니다. 초대 링크를 다시 열어 주세요.");};
-    const timer=setTimeout(fail,45000);
-    async function ready(e:MessageEvent){
-      if(!frame.current||e.source!==frame.current.contentWindow||e.origin!==entry.origin||e.data?.type!=="galpi-ready")return;
-      window.removeEventListener("message",ready);
-      try{
-        const result=await OneditHostClient.connect(frame.current,entry.origin,{
-          sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:["read","edit"]
-        });
-        client=result.client;
-        if(!active)return client.close();
-        clearTimeout(timer);
-        const update=(status?:string)=>say(status==="online"?"동기화됨":status==="revoked"||status==="ended"?"공동작성이 종료되었습니다.":"연결 확인 중…");
-        client.subscribe(e=>{if(e.state)update(e.state.live?.status);});
-        update((await client.request("getState",{})).live?.status);
-      }catch{fail();}
-    }
-    window.addEventListener("message",ready);
-    return ()=>{active=false;clearTimeout(timer);window.removeEventListener("message",ready);client?.close();};
-  },[entry]);
+    const fail=(message:string)=>{if(active)say(message+" 초대 링크를 다시 열어 주세요.");};
+    const stop=watchLiveFrame(el,entry.origin,{
+      retry:attempt?undefined:()=>{say("편집기 준비 재시도 중…");setAttempt(1);},
+      failed:fail,
+      ready:async()=>{
+        try{
+          const result=await OneditHostClient.connect(el,entry.origin,{
+            sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:["read","edit"]
+          });
+          client=result.client;
+          if(!active)return client.close();
+          const update=(status?:string)=>say(status==="online"?"동기화됨":status==="revoked"||status==="ended"?"공동작성이 종료되었습니다.":"연결 확인 중…");
+          client.subscribe(e=>{if(e.state)update(e.state.live?.status);});
+          update((await client.request("getState",{})).live?.status);
+        }catch{fail("연결할 수 없습니다.");}
+      },
+    },startupBudget);
+    return ()=>{active=false;stop();client?.close();};
+  },[entry,attempt]);
   return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note==="동기화됨"&&hint?hint:note}</span></header>
-    <iframe ref={frame} title="온편집 공동편집" sandbox={editorSandbox(false,true)} src={entry.origin+"/ai/live/"}
-      referrerPolicy="no-referrer" allow={editorFeatures}/>
+    <LiveEditorFrame key={attempt} frame={frame} retry={!!attempt} origin={entry.origin} sandbox={editorSandbox(false,true)}/>
   </main>;
 }

@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, Response
 
 from .accounts import _matches, _verifier
 from .backend.store import digest, now
-from .teams import document, member, require, source_row
+from .teams import document, member, panel_hint, require, source_row
 from .web_access import identify
 
 _slots = BoundedSemaphore(2)
@@ -196,6 +196,8 @@ async def entry(panel, req, login=""):
             row, rec = read(db, doc, key)
             if "name" not in body and "account" not in body:
                 response = dict(password=bool(rec["verifier"]))
+                if not rec["verifier"] and panel.panel.get("origin"):
+                    response["liveOrigin"] = panel.panel["origin"]
                 if user:
                     response["account"] = user
                 return JSONResponse(response)
@@ -223,7 +225,8 @@ async def entry(panel, req, login=""):
             with panel.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 register(db, doc, key, login, user, room["room"])
-            return JSONResponse(dict(team=row["team"], doc=doc))
+                hint = panel_hint(db, panel.panel, row["team"], doc, user)
+            return JSONResponse(dict(team=row["team"], doc=doc, **hint))
         sid = "guest-" + secrets.token_hex(18)
         identity = secrets.token_hex(24)
         expires = ms() + 3600000

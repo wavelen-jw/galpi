@@ -340,7 +340,6 @@ def test_document_draft_discovery_and_room_exclusion(draft,browsers):
     from tests.galpi.test_sharing import API
     from galpi.team_link import Link
     import asyncio
-    from types import SimpleNamespace
     c,bridge,s=draft
     folder=c.post(LUNA+"/workspaces",json={"title":"업무"}).json()["name"]
     s.observed.add("exportDocument")
@@ -387,5 +386,12 @@ def test_document_draft_discovery_and_room_exclusion(draft,browsers):
     other=browsers()
     register(other,SECOND)
     assert other.post(path,json={"source":sid}).json()==[]
+    # Use the actual entry implementation, without a running upstream. A
+    # private draft must block the reservation before any transport is needed.
+    link = Link.__new__(Link)
+    link.store = bridge.store
     with pytest.raises(HTTPException,match="history_draft"):
-        asyncio.run(Link.start(SimpleNamespace(store=bridge.store),team,doc,c.headers["X-Galpi-Workspace"],sid))
+        asyncio.run(link.start(team, doc, c.headers["X-Galpi-Workspace"], sid))
+    with c.web.db() as db:
+        assert not db.execute("SELECT 1 FROM team_rooms WHERE doc=?", (doc,)).fetchone()
+    assert c.post(path,json={}).json()==[row,recovery]

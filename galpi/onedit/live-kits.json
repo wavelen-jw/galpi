@@ -1,0 +1,58 @@
+{
+  "2.1.0": {
+    "sdk": "5a27df4009ac45543a2a6d8bb689ce5c037c6e94d8f100ec30668d72952c5c6e",
+    "runtime": "cab1b7ac6f71590f492ce53ad6cd80821af6a90f528ead9dce5fb1f992eac1a1",
+    "server": "1d1390aa91fb50f7819227f6e0cd491b5765ac6ead85cebf60dafd406f8db5a0",
+    "productionSource": "f75614ba6ae3d0976f56535a1948ce66dbab03b1",
+    "app": "6804d4564a9ac9dff2944f5a69145b7e20b8eb68c1d7e460d255452d8287a5b2",
+    "inventory": "2d77d685bb9a94581facb54df176a4965b19bdfaaec7a0483721071ddb9420ae",
+    "sdkManifest": "9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa"
+  },
+  "2.1.1": {
+    "sdk": "3ca9a99bc415ea241fdd40420a9a9ff8825fb17ced8ad73c8b02e71f6ee332dc",
+    "runtime": "e2c8103346b1a3b69dfde6bc13a38a99923adf79d43f37d8edac37db5b3380c7",
+    "server": "0e2c882593232cbd56a220bc637f31a59f30468d310e21f13e55865fbbe79de8",
+    "productionSource": "2ede1c26433849267da217535d39db4581f1de2c",
+    "app": "e9bcced6977fdfbc7027f78cfc77ba9540c65a3e533ba991572dc4364be2174b",
+    "inventory": "4daff63ae18f78d230179dfbacd182b2a65dcdf548e38b2185a46b04bddb8a5b",
+    "sdkManifest": "9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa"
+  },
+  "2.1.4": {
+    "sdk": "5024e6cf12d4de0fd4d8f6980689219c0508cf00585c12317c4a486d1524fc7e",
+    "runtime": "5a5cc4d2b412c7bc31f8ce51c4e9f7fbc7a53b4f1ec09a5fe65fb33c27e1e41b",
+    "server": "f005982040fb4e7a13f0b4269dace3620ffd7177c046318758705e0296336cec",
+    "developmentSource": "95a2050e6bbb9698f4f49366e2656820980b0eac",
+    "app": "8d1d049858b18f9cb69c52e86b0e6d9f7a53529bbb3f05f4d70027d4f5a47ac7",
+    "inventory": "ee2ec851e6c7cf96f4f1e2a22734485f8ccb4225e70555909020fdc631043742",
+    "sdkManifest": "9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa"
+  },
+  "2.1.5": {
+    "sdk": "35880e5d23a9bbcbc5598fff83df336fd6a6dfded8d85bfa31bacb874dd42e41",
+    "runtime": "d55d65941f2b3a90e4810b291e2baa1fbe44e39bb5a906d08053c7c7d1d6c346",
+    "server": "4f7020da26ded66790f99bfd510a68fa486f34a60be2d4303307929a7afd00ca",
+    "developmentSource": "c8c6b866d268a1af78b231b6dfad73adad94fed5",
+    "app": "b0e4d1e9f1fd824c1945d1bb0dfdaae1bfd71b7e072ad3925a600c0071c7ea91",
+    "inventory": "5a8272af989da8f27e835dac14f7d05bdbf0103471bb4da39fab15b56a7187cc",
+    "sdkManifest": "9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa"
+  },
+  "2.1.6": {
+    "sdk": "086e08ad944afbc439e53b838085df4cf568ae8cb9a94f91b0b4b942d087ada9",
+    "runtime": "9564a026fa17f9b09a691155d18410ec8baf6380d4c908e968703fb63a503941",
+    "server": "ff17128d064f4fbacfdab0021dfd4020c3226a5165a2850671ad2de7f16ea9eb",
+    "developmentSource": "9e794eb68697cc31d331c3a95bee0ea583cff461",
+    "app": "56cad7acec48f29bec6d8269c4610e8811e4aec8eece64f1d78f60d0577c6a6d",
+    "inventory": "c894d6c4e51169d98397092b41afb83c13999bc8df407a1dbce188f0f8b4fbc4",
+    "sdkManifest": "9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa"
+  },
+  "2.1.7": {
+    "sdk": "9fee9b76b6ac3798aba7626c7c567a3583fd56cdaf48e5b36725f521de528380",
+    "runtime": "5147141ab55d9c93b91d7cf8cb8e734cc0c3dad2ec196c3866f08b4bc7f0eb2c",
+    "server": "b9acb50c08651b98cd8e9f86882d84405be45ca878212536813f74dfbb261bf9",
+    "developmentSource": "4b3c09ddfbdb389ac3232900330c646bbbcc50c4",
+    "app": "62c51e04f1f619849cc6ec7add2a78e75927a9c18f0ef3b3d9d2917170968aeb",
+    "inventory": "6abbde0217e67419d7d61824e3e2e0be8f2db22a79721c969240c1bb7c659790",
+    "sdkManifest": "9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa",
+    "coreCache": "shared-sha256-v1",
+    "transport": "parallel-redeem-v1"
+  }
+}

@@ -30,7 +30,8 @@ import "./searchScope.css";
 
 import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
 import { FileLibrary, fileStatus, AttachmentFormats, attachmentNotice, sameFiles } from "./FileLibrary";
-import {Coauthor,GuestPage} from "./Coauthor";
+import {Coauthor,GuestPage,invitationPanel,type JoinedDocument} from "./Coauthor";
+import {useLiveStandby} from "./LiveEditorFrame";
 import type {RecentDocument} from "./sidebar";
 import {request as teamRequest,teamLocation,useInvitationCount} from "./Teams";
 import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
@@ -110,7 +111,6 @@ function Progress({step,start}:{step:string;start:number}) {
   return <span className="progress"><span role="status">{step}</span>
     {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}</span>;
 }
-type JoinedDocument={team:string;doc:string;account:string};
 function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [demo, setDemo] = useState<Demo | null>(null);
   const [welcomeIndex, setWelcomeIndex] = useState(()=>Math.floor(Math.random()*welcomeMessages.length));
@@ -219,6 +219,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const approvedForSend = demo?.enabled || directChat || approve;
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
+  const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState(false);
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
@@ -762,7 +763,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     spaces:me?.workspaces,
     saveSpace:navigation.projects.find(f=>f.id===(chat?list.find(c=>c.id===chat.id)?.project:newProject))?.space??chatScope??workspace,
     enabled:!!me?.onedit && demo?.enabled===false && !gate && !reader && !example && !signingOut, chat, common,
-    chatVisible:!settings && !sharedVersion,
+    chatVisible:!settings && !sharedVersion && !coauthor && !openingInvite,
     signingOut:signingOut||otherTabLeaving,
     writingFiles:{
       weekly,
@@ -830,16 +831,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [recentFiles,displayRecent]=useState<{client:typeof teams;items:RecentDocument[]}>();
   const [pinRevision,refreshPins]=useState(0);
   const directory=teams?.openPanel?teams:undefined;
+  useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !!work.standby?.connected &&
+    !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !openingInvite);
   const entered=useRef(false);
   useEffect(()=>{
     if(!invitationDoc||!directory||busy||entered.current||demo?.workspace!==invitationDoc.account)return;
     entered.current=true;
-    void teamRequest(directory,"/"+invitationDoc.team+"?focus="+invitationDoc.doc).then(current=>{
-      const doc=current.docs.find((d:{id:string})=>d.id===invitationDoc.doc);
-      if(!doc||!current.panel||!current.live)throw Error();
-      return directory.openPanel?.({...current.panel,team:invitationDoc.team,doc,owner:current.role==="owner",allowPrint:true});
-    }).catch(()=>E("참여 문서를 열 수 없습니다. 함께 쓰기에서 권한을 확인해 주세요."));
-  },[invitationDoc,directory,busy,demo?.workspace]);
+    void invitationPanel(directory,invitationDoc,demo?.liveOrigin)
+      .then(panel=>directory.openPanel?.(panel))
+      .catch(()=>E("참여 문서를 열 수 없습니다. 함께 쓰기에서 권한을 확인해 주세요."))
+      .finally(()=>setOpeningInvite(false));
+  },[invitationDoc,directory,busy,demo?.workspace,demo?.liveOrigin]);
   const liveDoc=work.shared?.live?.status==="online"?work.shared.target.doc.id:undefined;
   useEffect(()=>{
     if(!directory){displayRecent(undefined);return;}
@@ -2073,7 +2075,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>)}
       </div>
     </Modal>}
-    {coauthor && teams?.openPanel && <Coauthor client={teams} close={()=>showCoauthor(false)}
+    {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFiles().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
     {settings && me && !demo.enabled && <Modal docked={docked} key={settings} title={settings==="library"?"업무공간":"개인화"}
       close={()=>{resetMemory();setSharedVersion(undefined);setTeamView(false);showSettings(null);}} variant={"settings "+settings+(settings==="library"&&!picking?" hub-full":"")}>

@@ -13,22 +13,17 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from .backend.store import digest, now
+from .onedit.assets import LIVE_KITS
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
 from .teams import document, end_authority, original, panel_member, require, save, source_row
 from .web_access import identify, session_owner
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
-APP_2100 = "6804d4564a9ac9dff2944f5a69145b7e20b8eb68c1d7e460d255452d8287a5b2"
-APP_2101 = "e9bcced6977fdfbc7027f78cfc77ba9540c65a3e533ba991572dc4364be2174b"
-APP_2104 = "8d1d049858b18f9cb69c52e86b0e6d9f7a53529bbb3f05f4d70027d4f5a47ac7"
+APP_2100 = LIVE_KITS["2.1.0"]["app"]
 KITS = {
-    (APP_2104, "ee2ec851e6c7cf96f4f1e2a22734485f8ccb4225e70555909020fdc631043742"):
-        ("9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa", 3, "2.1.4"),
-    (APP_2101, "4daff63ae18f78d230179dfbacd182b2a65dcdf548e38b2185a46b04bddb8a5b"):
-        ("9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa", 3, "2.1.1"),
-    (APP_2100, "2d77d685bb9a94581facb54df176a4965b19bdfaaec7a0483721071ddb9420ae"):
-        ("9b6556f8b07e8043ef1260c5335d0f9c502c1223f0431907923242f9df9c7faa", 3, "2.1.0"),
+    (pin["app"], pin["inventory"]): (pin["sdkManifest"], 3, version)
+    for version, pin in LIVE_KITS.items()
 }
 ROUTE = re.compile(r"/r/([0-9a-f]{36})/shared/(redeem|preview|apply|operation)")
 SCHEMA = """
@@ -154,6 +149,9 @@ class Panel(Link):
             raise ValueError("link_personal_editor_mismatch")
         self.phase = pin[1]
         super().__init__(site, state["port"], state["token"])
+        kit = LIVE_KITS[pin[2]]
+        self.shared_core = kit.get("coreCache") == "shared-sha256-v1"
+        self.parallel_redeem = kit.get("transport") == "parallel-redeem-v1"
         self.bundle_prefix = f"assets/{app}-"
         self.panel = dict(origin=self.config.editor, phase=self.phase, hostOpen=True,
                           rich=True, extended=True, handoff=True, liveSync=True)
@@ -296,6 +294,12 @@ class Panel(Link):
                     403,
                 )
                 if action == "leave":
+                    # The user may have closed the panel while its blank frame
+                    # was loading, before the single-use ticket was redeemed.
+                    db.execute(
+                        "DELETE FROM team_entries WHERE seat=? AND session=?",
+                        (row["seat"], login),
+                    )
                     db.execute("DELETE FROM team_panels WHERE sid=?", (sid,))
                     db.execute(
                         "DELETE FROM team_connections WHERE seat=?", (row["seat"],)
@@ -842,7 +846,7 @@ class Panel(Link):
         if path.startswith("/ai/live/") and req.method == "GET":
             key = path[len("/ai/live/") :]
             require((key or not req.url.query) and key != "index.html")
-            return await self.asset(key or "index.html", panel=not key)
+            return await self.asset(key or "index.html", panel=not key, request_headers=req.headers)
         match = ROUTE.fullmatch(path)
         if not match or req.method != "POST":
             raise HTTPException(404)

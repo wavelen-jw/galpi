@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { brotliCompressSync, brotliDecompressSync, constants } from "node:zlib";
 
 // Resolve the pair once. The running server selects the same immutable release
 // from the built stamp, never from a symlink a later build might have moved.
@@ -15,10 +16,14 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 // build still uses the same import alias but emits no live admission stamps.
 if (process.env.GALPI_ONEDIT_PEER_RUNTIME || process.env.GALPI_LINK_SDK)
   throw Error("Use the paired Onedit 2.1 kit for collaboration");
-const paired = ["2.1.0", "2.1.1", "2.1.4"].includes(JSON.parse(stamp).version);
+const liveKits = JSON.parse(readFileSync("galpi/onedit/live-kits.json", "utf8"));
+const version = JSON.parse(stamp).version;
+const paired = Object.hasOwn(liveKits, version);
 const liveDir = paired ? join(kit, "sdk") : undefined;
 const liveManifest = liveDir && join(liveDir, "SDK-DIST-SHA256.json");
 if (liveManifest) {
+  if (hash(liveManifest) !== liveKits[version].sdkManifest)
+    throw Error("Mismatched live editor manifest");
   const contents = JSON.parse(readFileSync(liveManifest, "utf8"));
   if (!contents["index.js"] || Object.entries(contents).some(([file, sha]) =>
     hash(join(liveDir, "dist", file)) !== sha)) throw Error("Invalid live editor SDK");
@@ -63,7 +68,19 @@ export default {
       if (liveManifest) {
         this.emitFile({ type: "asset", fileName: "onedit-live.sha256", source: hash(liveManifest) });
         const meta = JSON.parse(readFileSync(join(liveDir, "METADATA.json"), "utf8"));
+        if (meta.editor.app !== liveKits[version].app || !/^[a-f0-9]{64}$/.test(meta.editor.wasm))
+          throw Error("Mismatched live editor build");
         this.emitFile({ type: "asset", fileName: "onedit-live.app", source: meta.editor.app });
+        // Keep this transport variant outside the public /work/assets/ route.
+        // Never rewrite the signed SDK or serve compressed bytes as a new URL.
+        const raw = readFileSync(join(kit, "runtime/assets", meta.editor.wasm + "-rhwp_bg.wasm"));
+        const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+        const br = brotliCompressSync(raw, {params:{[constants.BROTLI_PARAM_QUALITY]:10}});
+        if (sha(raw) !== meta.editor.wasm || !brotliDecompressSync(br).equals(raw))
+          throw Error("Invalid compressed editor engine");
+        this.emitFile({ type: "asset", fileName: "onedit-live.wasm.br", source: br });
+        this.emitFile({ type: "asset", fileName: "onedit-live.encoding.json",
+          source: JSON.stringify({wasm:meta.editor.wasm, br:sha(br)}) });
       }
     },
   }],

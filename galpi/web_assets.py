@@ -2,6 +2,7 @@
 
 from email.utils import formatdate
 import gzip
+import json
 from hashlib import sha256
 from html.parser import HTMLParser
 from mimetypes import guess_type
@@ -80,11 +81,11 @@ def precompress(static, paths, budget=8 * 1024 * 1024):
     return packed
 
 
-def _gzip_allowed(headers):
+def encoding_allowed(headers, coding):
     for line in headers.getlist("accept-encoding"):
         for item in line.split(","):
             token, sep, q = item.lower().strip().partition(";")
-            if token.strip() == "gzip":
+            if token.strip() == coding:
                 if not sep:
                     return True
                 weight = re.fullmatch(r"q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)", q.strip())
@@ -92,9 +93,49 @@ def _gzip_allowed(headers):
     return False
 
 
+def packed_engine(static, directory=Path("dist")):
+    """Bind one optional build output to the already verified, common engine.
+
+    Older packages, missing files and stale encodings fall back to the original.
+    A deployment stamp cannot add a path or introduce a new editor asset.
+    """
+    try:
+        stamp = json.loads((directory / "onedit-live.encoding.json").read_bytes())
+        if not isinstance(stamp, dict):
+            return None
+        sha = stamp.get("wasm")
+        if not isinstance(sha, str) or not re.fullmatch("[a-f0-9]{64}", sha):
+            return None
+        key = f"assets/{sha}-rhwp_bg.wasm"
+        raw = static.get(key)
+        if not raw or sha256(raw).hexdigest() != sha:
+            return None
+        path = directory / "onedit-live.wasm.br"
+        if path.is_symlink() or not 0 < path.stat().st_size < len(raw):
+            return None
+        packed = path.read_bytes()
+        if sha256(packed).hexdigest() == stamp.get("br"):
+            return raw, packed
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def editor_response(raw, media_type, engine, request_headers, headers=None):
+    """Only after the caller's own authorization and inventory checks."""
+    if engine is None or raw is not engine[0]:
+        return Response(raw, media_type=media_type, headers=headers)
+    use_br = "range" not in request_headers and encoding_allowed(request_headers, "br")
+    response = Response(engine[1] if use_br else raw, media_type=media_type, headers=headers)
+    response.headers.add_vary_header("Accept-Encoding")
+    if use_br:
+        response.headers["Content-Encoding"] = "br"
+    return response
+
+
 async def asset_response(static, packed, path, request):
     if (path in packed and request.method in ("GET", "HEAD")
-            and "range" not in request.headers and _gzip_allowed(request.headers)):
+            and "range" not in request.headers and encoding_allowed(request.headers, "gzip")):
         body, headers = packed[path]
         response = Response(body if request.method == "GET" else b"", headers=headers)
         if static.is_not_modified(response.headers, request.headers):

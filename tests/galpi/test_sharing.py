@@ -347,7 +347,8 @@ def test_quick_password_link_is_created_with_document(browsers, monkeypatch):
 
     owner, guest = browsers(), browsers()
     register(owner)
-    panel = SimpleNamespace(panel={"phase": 3}, store=owner.web.work.state.store)
+    panel = SimpleNamespace(panel={"phase": 3, "origin":"https://editor.example.org"},
+                            store=owner.web.work.state.store)
     monkeypatch.setattr(owner.web, "team_link", panel)
     monkeypatch.setattr(owner.web.work.state, "team_link", panel)
     path = API + "/coauthor"
@@ -356,6 +357,10 @@ def test_quick_password_link_is_created_with_document(browsers, monkeypatch):
     assert owner.get(path).json() == []
     payload["guest"] = {"password": "example-123"}
     result = owner.post(path, json=payload).json()
+    hint = result["panelTarget"]
+    assert hint["owner"] and hint["team"] == result["team"]
+    assert hint["doc"]["id"] == result["doc"] and hint["doc"]["number"] == 1
+    assert "token" not in hint and "members" not in hint and not hint["doc"]["opened"]
     assert "token" not in owner.get(path).json()[0]
     link = {"doc": result["doc"], "token": result["token"]}
     assert guest.post("/work/guest", json=link).json() == {"password": True}

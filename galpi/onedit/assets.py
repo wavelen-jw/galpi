@@ -12,7 +12,9 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from galpi.backend.store import digest
+from galpi.web_assets import editor_response
 
+LIVE_KITS: dict[str, dict[str, str]] = json.loads(Path(__file__).with_name("live-kits.json").read_bytes())
 COOKIE = "__Host-galpi-editor"
 CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -95,7 +97,7 @@ class Config:
         stamp = Path('dist/onedit.json').read_bytes()
         info = json.loads(stamp)
         version = info['version']
-        if version not in ("2.0.0", "2.0.1", "2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32","2.1.0","2.1.1","2.1.4") and not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
+        if version not in ("2.0.0", "2.0.1", "2.0.2", "2.0.4", "2.0.5", "2.0.7", "2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32",*LIVE_KITS) and not re.fullmatch(r'1\.[0-9]{1,8}\.[0-9]{1,8}', version):
             raise ValueError("onedit_invalid_version")
         pair = self.kit/'releases'/version
         if pair.resolve() != self.kit.resolve()/'releases'/version or (pair/'release.json').read_bytes() != stamp:
@@ -119,9 +121,9 @@ class Config:
                 f'<meta name="onedit-host-checked-open" content="{self.editor}">'
                 '<meta name="onedit-embed-chrome" content="modern-v1">'
                 '<script defer src="/galpi-frame.js"></script>')
-        if version in ('1.8.1', '2.0.0', '2.0.1', '2.0.2', '2.0.4', '2.0.5', '2.0.7', '2.0.9', '2.0.10', '2.0.17', '2.0.18', '2.0.19', '2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30','2.0.31','2.0.32','2.1.0','2.1.1','2.1.4'):
+        if version in ('1.8.1', '2.0.0', '2.0.1', '2.0.2', '2.0.4', '2.0.5', '2.0.7', '2.0.9', '2.0.10', '2.0.17', '2.0.18', '2.0.19', '2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30','2.0.31','2.0.32',*LIVE_KITS):
             tags += '<meta name="onedit-host-save" content="request-v1">'
-        if version in ("2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32","2.1.0","2.1.1","2.1.4"):
+        if version in ("2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32",*LIVE_KITS):
             tags += '<meta name="onedit-host-open" content="request-v1">'
         files['/ai/editor/'] = files.pop('/ai/editor/index.html').replace(b'</head>', tags.encode()+b'</head>', 1)
         if tags.encode() not in files['/ai/editor/']:
@@ -147,6 +149,40 @@ if (window !== parent && location.pathname === '/galpi-connect') {
   addEventListener('message', receive);
   signal('galpi-pending');
 } else if (window !== parent) {
+  const liveFrame = location.pathname === '/ai/live/';
+  if (liveFrame) {
+    // This marker only selects an ordering. The socket proxy verifies the
+    // active account before upgrade and the redeemed ticket before forwarding.
+    const transport = document.head.querySelector('meta[name="galpi-live-transport"]');
+    if (transport?.content === 'parallel-redeem-v1') {
+      const activate = e => {
+        if (e.source !== parent || e.origin !== host || e.data?.type !== 'galpi-live-admitted') return;
+        removeEventListener('message', activate);
+        transport.name = 'onedit-live-transport';
+      };
+      addEventListener('message', activate);
+    }
+    signal('galpi-live-boot');
+    // Mirror the editor's Regular face aliases. Never enumerate local fonts,
+    // send names to the host, or substitute a different face for the document.
+    const names = new Map([
+      ['public/fonts/HANBatang.woff', ['함초롬바탕','함초롬 바탕','HCR Batang','HCRBatang']],
+      ['public/fonts/HCRDotum.woff', ['함초롬돋움','함초롬 돋움','HCR Dotum','HCRDotum']],
+    ]);
+    for (const tag of document.querySelectorAll('meta[name="galpi-live-font"]')) {
+      const path = tag.dataset.file, aliases = names.get(path);
+      if (!aliases || !/^[a-f0-9]{64}$/.test(tag.content) || !window.FontFace) continue;
+      const source = aliases.map(n=>'local("'+n+'")').join(',');
+      new FontFace('GalpiLocalCheck',source).load().catch(()=>{
+        // Fetch only the missing fallback, with the same integrity key and
+        // credentials mode as verifiedAssetBytes. The editor validates it.
+        const link = document.createElement('link');
+        link.rel='preload'; link.as='fetch'; link.crossOrigin='anonymous';
+        link.href=path+'?rhwp-sha256='+tag.content;
+        document.head.append(link);
+      });
+    }
+  }
   function focusDocument() {
     if (document.hasFocus() && document.activeElement===document.body && !document.querySelector('dialog[open]'))
       document.getElementById('input')?.focus({preventScroll:true});
@@ -233,9 +269,10 @@ if (window !== parent && location.pathname === '/galpi-connect') {
     ? new PerformanceObserver(list => { if (list.getEntries().some(critical)) check(); }) : null;
   let done = false;
   function critical(entry) {
-    if (![401,403,502,503,504].includes(entry.responseStatus)) return false;
+    const status = entry.responseStatus;
+    if (![401,403,502,503,504].includes(status) && !(liveFrame && status >= 500 && status < 600)) return false;
     const url = new URL(entry.name);
-    return url.origin === location.origin && url.pathname.startsWith('/ai/editor/assets/')
+    return url.origin === location.origin && url.pathname.startsWith(liveFrame ? '/ai/live/assets/' : '/ai/editor/assets/')
       && ['.js','.wasm','.css'].some(ext => url.pathname.endsWith(ext));
   }
   function check() {
@@ -330,7 +367,8 @@ class FrameBoundary:
             if not self.bridge.has_asset_grant(cookie):
                 raise HTTPException(403)
             mime = mimetypes.guess_type(path)[0] if path != '/ai/editor/' else 'text/html'
-            return Response(self.bridge.assets[path], media_type=mime or 'application/octet-stream')
+            engine = getattr(getattr(self.bridge, "team_panel", None), "engine", None)
+            return editor_response(self.bridge.assets[path], mime or 'application/octet-stream', engine, req.headers)
         raise HTTPException(404)
 
     async def __call__(self, scope, receive, send):

@@ -13,8 +13,7 @@ git diff --quiet HEAD -- LICENSE.md galpi scripts web requirements.lock package.
 version=2.0.2
 if [[ -n "${GALPI_LINK_ARCHIVE:-}" ]]; then
     version=$(.venv/bin/python -c 'import json; print(json.load(open("dist/onedit.json"))["version"])')
-    [[ "$version" == 2.1.0 || "$version" == 2.1.1 || "$version" == 2.1.4 ]]
-    link_sha=$(.venv/bin/python -c 'import sys; from scripts.stage_onedit import DEV_LINKS; print(DEV_LINKS[sys.argv[1]])' "$version")
+    link_sha=$(.venv/bin/python -c 'import sys; from scripts.stage_onedit import LIVE_KITS; print(LIVE_KITS[sys.argv[1]]["server"])' "$version")
     test -s dist/onedit-live.sha256
     test -s dist/onedit-live.app
 fi

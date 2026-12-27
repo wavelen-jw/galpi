@@ -195,6 +195,35 @@ def panel_member(db, team, doc, account, roles=("owner", "edit", "read", "view")
     return row
 
 
+def panel_hint(db, panel, team, doc, account, *, creating_status=None):
+    """Metadata for opening one just-created or accepted document.
+
+    Do not return a roster, a room credential or a source body. The regular
+    panel join still verifies the current login, grant and exact document head.
+    """
+    if not isinstance(panel, dict) or not panel.get("origin"):
+        return {}
+    grant = panel_member(db, team, doc, account)
+    # For a new document the reservation runs immediately before the sources
+    # insert, in the same transaction. No hint leaves the server until commit.
+    row = db.execute(
+        """SELECT d.id,d.name,d.head,d.final,v.number,coalesce(s.status,?) AS status,r.opened,
+                  r.reservation AS generation,
+                  (SELECT count(*) FROM team_notes n WHERE n.doc=d.id AND NOT n.done) AS notes,
+                  EXISTS(SELECT 1 FROM team_room_access a WHERE a.room=r.room
+                         AND a.kind='starter' AND a.account=? AND a.grant_id=?) AS starter
+           FROM team_docs d JOIN team_versions v ON v.doc=d.id AND v.source=d.head
+           LEFT JOIN sources s ON s.id=d.head LEFT JOIN team_rooms r ON r.doc=d.id
+           WHERE d.team=? AND d.id=?""", (creating_status, account, grant["grant_id"], team, doc)
+    ).fetchone()
+    if not row or row["status"] is None:
+        return {}
+    owner = grant["role"] == "owner"
+    item = dict(row)
+    item["canEnd"] = bool(item.pop("starter") or owner)
+    return {"panelTarget": dict(panel, team=team, doc=item, owner=owner, allowPrint=True)}
+
+
 def end_authority(db, team, doc, user):
     grant = member(db, team, user, ("owner", "edit"))
     if grant["role"] != "owner":
@@ -833,6 +862,8 @@ def install(app, routes):
             result.update(team=team,doc=sharing.binding(db,team)["doc"])
             if change.guest:
                 result.update(guest_edit.issue(db, team, result["doc"], user, verifier))
+                result.update(panel_hint(db, app.state.team_link.panel, team, result["doc"], user,
+                                         creating_status=status))
 
         try:
             ingest(store, owner, name, data, reserve_version=reserve, upload_limit=MAX_UPLOAD, defer_vectors=True, allow_empty_hwpx=True)

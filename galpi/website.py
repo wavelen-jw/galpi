@@ -545,6 +545,8 @@ class Site:
             profile = await asyncio.to_thread(self.startup_profile, uid, grants)
             if profile:
                 details["startup"] = profile
+        if uid and getattr(self.team_link, "panel", None):
+            details["liveOrigin"] = self.config.editor
         response = JSONResponse(dict(enabled=False, archive=True, examples=[],
                                      workspace=uid, version=__version__, models=list(allowed),
                                      modelCatalog=[m.public() for m in self.models.profiles if m.id in allowed] if uid else [],

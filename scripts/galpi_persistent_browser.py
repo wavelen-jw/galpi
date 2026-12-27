@@ -3,6 +3,7 @@
 import json
 import re
 import secrets
+import sys
 import time
 import zipfile
 from urllib.parse import urlsplit
@@ -50,9 +51,23 @@ def check_renewal(site):
 
 
 def verify_persistent_link(browser, host, code, site, out, watch, renew):
+    startup = "--startup" in sys.argv
+    engines = []
+
     def page():
         ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1340, "height": 860})
         ctx.on("page", watch)
+        if startup:
+            # Record only timestamps and public engine counts, never room URLs.
+            ctx.add_init_script("""if(location.pathname==='/ai/live/'){
+              window.firstLiveSocket=0;
+              window.WebSocket=new Proxy(window.WebSocket,{construct(target,args){
+                if(!window.firstLiveSocket)window.firstLiveSocket=performance.now();
+                return Reflect.construct(target,args);
+              }});
+            }""")
+            ctx.on("request", lambda r: engines.append(True)
+                   if urlsplit(r.url).path.endswith("-rhwp_bg.wasm") else None)
         return ctx.new_page()
 
     def account(email, name, password=None):
@@ -170,13 +185,121 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         p.keyboard.press("Escape")
 
     a, _ = account("a@example.org", "김하늘")
+    if startup:
+        a.bring_to_front()
+        idle = a.locator('iframe[title="온편집 공동편집"][hidden][inert]')
+        expect(idle).to_have_count(1, timeout=20000)
+        frame = idle.element_handle().content_frame()
+        frame.wait_for_selector("#pages svg", state="attached", timeout=20000)
+        assert frame.evaluate("()=>!performance.getEntriesByType('resource').some("
+                              "r=>/[/]r[/]|[/]link[/]open/.test(new URL(r.name).pathname))")
+        with site.db() as db:
+            assert not db.execute("SELECT 1 FROM team_panels").fetchone()
+            assert not db.execute("SELECT 1 FROM team_entries").fetchone()
+            assert not db.execute("SELECT 1 FROM team_rooms").fetchone()
+        if site.team_link.shared_core:
+            assert len(engines) == 1, "personal standby and live frame fetched the same engine twice"
+            print("PASS personal standby then live startup transferred one verified engine")
+        print("PASS idle blank frame created without any admission, room or document")
+        idle_handle = idle.element_handle()
     b, login = account("b@example.org", "이강민")
     g = page()
+    if startup:
+        reads = []
+
+        def focused(request):
+            url = urlsplit(request.url)
+            if "/teams/" in url.path and "focus=" in url.query:
+                reads.append(True)
+
+        for participant in (a, b):
+            participant.on("request", focused)
     name = "지속참여.hwpx"
     password = secrets.token_urlsafe(12)
     url, fa = create(name, password)
+    if startup:
+        assert idle_handle.evaluate("el=>el.isConnected&&!el.hidden&&!el.inert")
+        assert idle_handle.content_frame() is frame
+        print("PASS adopted the existing blank frame without a second navigation")
+        # Pause the real editor boot. Membership and room preparation may run now,
+        # but neither the editor cookie nor the document may be redeemed yet.
+        held = []
+        redeemed = []
+
+        def capture(request):
+            if urlsplit(request.url).path.endswith(("/link/open", "/shared/redeem")):
+                redeemed.append(1)
+
+        b.bring_to_front()
+        b.goto("about:blank")
+        b.route("**/ai/live/assets/*-workspace-startup-*.js", lambda r: held.append(r), times=1)
+        b.on("request", capture)
+        b.goto(url, wait_until="domcontentloaded")
+        b.get_by_label("입장 암호", exact=True).fill(password)
+        with b.expect_response(lambda r: urlsplit(r.url).path.endswith("/panel/join")) as preparing:
+            btn(b, "참여하기").click()
+        assert preparing.value.ok
+        expect(b.locator(".shared-pane .joint-close")).to_be_enabled()
+        assert len(held) == 1 and not redeemed
+        with b.expect_response(lambda r: urlsplit(r.url).path.endswith("/panel/leave")) as leaving:
+            b.locator(".shared-pane .joint-close").click()
+        assert leaving.value.ok and not redeemed
+        # Reverse the race. The editor is already ready, but the browser has
+        # not received the server's successful approval. Closing must release
+        # only this seat when the delayed response eventually arrives.
+        b.goto("about:blank")
+        b.goto(url, wait_until="domcontentloaded")
+        b.get_by_label("입장 암호", exact=True).fill(password)
+        b.evaluate("""() => {
+          const original=window.fetch;
+          window.fetch=async (...args)=>{
+            const res=await original.apply(window,args);
+            if(new URL(res.url).pathname.endsWith('/panel/join')){
+              window.fetch=original;
+              window.granted=res.ok;
+              await new Promise(resolve=>{window.releaseGrant=resolve});
+            }
+            return res;
+          };
+        }""")
+        btn(b, "참여하기").click()
+        expect(b.locator(".shared-pane .editor-status")).to_contain_text("입장 권한 확인 중")
+        close = b.locator(".shared-pane .joint-close")
+        expect(close).to_be_enabled()
+        b.wait_for_function("window.granted === true")
+        assert not redeemed
+        close.click()
+        expect(b.locator(".shared-pane")).to_have_count(0)
+        with b.expect_response(lambda r: urlsplit(r.url).path.endswith("/panel/leave")) as leaving:
+            b.evaluate("() => window.releaseGrant()")
+        assert leaving.value.ok and not redeemed
+        print("PASS close while approval pending releases the delayed grant without opening a document")
+        b.remove_listener("request", capture)
+        with site.db() as db:
+            assert db.execute("SELECT count(*) FROM team_entries").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM team_panels").fetchone()[0] == 1
+        print("PASS join overlaps real boot, early close retires unused admission without redemption")
     fb = join(b, url, password=password)
+    if startup:
+        for participant in (a, b):
+            participant.remove_listener("request", focused)
+        assert not reads, "redundant team read on new or invited document"
+        print("PASS opened new and accepted documents without an extra team listing")
     fg = join(g, url, guest=True, password=password)
+    if startup:
+        for label, view in (("owner", fa), ("member", fb), ("guest", fg)):
+            timing = view.locator("body").evaluate("""()=>{
+              const redeem=performance.getEntriesByType("resource")
+                .filter(t=>new URL(t.name).pathname.endsWith("/shared/redeem"));
+              return [redeem.length,window.firstLiveSocket,redeem[0]?.responseEnd,
+                !!document.head.querySelector('meta[name="onedit-live-transport"]')];
+            }""")
+            count, socket, received, opted_in = timing
+            parallel = site.team_link.parallel_redeem and label != "guest"
+            assert count == 1 and socket > 0 and received > 0, (label, timing)
+            assert opted_in == parallel and (socket < received) == parallel, (label, timing)
+            print("PASS transport", label, "parallel" if parallel else "sequential",
+                  "socket minus receipt ms", round(socket-received, 1))
     room = room_row(site.team_link)
     assert sync(explicit_room_status(site.team_link, room))["closed"] is False
     if renew:
@@ -233,7 +356,42 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     second_url = a.get_by_label("공동작성 초대 링크").input_value()
     assert second_url.startswith(host + "/#join=") and second_url != url
     a.keyboard.press("Escape")
+    # A blocked module cannot be replayed as a transient asset failure.
+    blocked = page()
+    blocked.bring_to_front()
+    attempts = []
+
+    def forbidden(route):
+        attempts.append("blocked")
+        route.fulfill(status=403, body="Denied", content_type="text/plain")
+
+    blocked.route("**/ai/live/assets/*-workspace-startup-*.js", forbidden)
+    blocked.on("request", lambda r: attempts.append("redeem") if urlsplit(r.url).path.endswith("/shared/redeem") else None)
+    blocked.goto(second_url, wait_until="domcontentloaded")
+    blocked.get_by_label("이름", exact=True).fill("테스트")
+    btn(blocked, "참여하기").click()
+    expect(blocked.locator(".guest-editor .editor-status")).to_contain_text("승인이 거절", timeout=15000)
+    assert attempts == ["blocked"]
+    blocked.context.close()
+    print("PASS startup denied without retry or proof redemption")
+
+    # Inject a transient failure in the verified entry module. A retry must
+    # reload only the blank frame, never resubmit an invitation or a grant.
+    g.context.close()
+    g = page()
+    verdict = []
+    admitted = []
+
+    def unavailable(route):
+        verdict.append(503)
+        route.fulfill(status=503, body="Unavailable", content_type="text/plain")
+
+    g.route("**/ai/live/assets/*-workspace-startup-*.js", unavailable, times=1)
+    g.on("request", lambda r: admitted.append(1) if urlsplit(r.url).path.endswith("/shared/redeem") else None)
+    started = time.monotonic()
     fg = join(g, second_url, guest=True)
+    assert verdict == [503] and admitted == [1] and time.monotonic() - started < 45
+    print("PASS transient startup failure recovered with one admission", round(time.monotonic()-started, 2))
     find(g, fg, "MemberDraft")
     tab, d = finish(name)
     expect(g.get_by_role("status")).not_to_have_text("동기화됨", timeout=10000)

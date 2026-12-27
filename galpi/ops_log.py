@@ -28,6 +28,7 @@ recoveryPending hidden dirty durationMs version assetStatus retry""".split())
 FIELDS.update("participantsMax cursorMissingMs reconnects holds conflicts failures loadSlow renderSlow queueSlow ackSlow receiveSlow disconnects".split())
 FIELDS.update(f"{key}.{stat}" for key in ("load","render","queue","ack","receiveToFrame")
               for stat in ("count","p50","p95","max"))
+ROOM_TIMINGS = {"reservationMs", "sourceMs", "roomMs", "engineMs", "statusMs"}
 ACTIONS = set("""login register session recover sidebar send chats stop restore files download permission
 memories personalize teams members invite-link redeem-link bind binding ai docs versions comments
 live join open save leave end approve apply review preview checkpoint checkpoint-start checkpoint-open
@@ -63,8 +64,8 @@ def auth_event(scope, status):
     return f"auth.{stage}.{outcome}"
 
 
-def numbers(data):
-    return {k:v for k,v in data.items() if k in FIELDS and
+def numbers(data, fields=FIELDS):
+    return {k:v for k,v in data.items() if k in fields and
             (type(v) is bool or (type(v) in (float,int) and 0 <= v <= 10**12 and math.isfinite(v)))}
 
 
@@ -138,7 +139,7 @@ class Operations:
         if not self.enabled:
             return
         try:
-            metrics = numbers(data or {})
+            metrics = numbers(data or {}, ROOM_TIMINGS if event.startswith("live.room.") else FIELDS)
             if self.alerts:
                 self.alerts.note(classify(event,status,metrics))
             row = (int(time.time()*1000),trace or secrets.token_hex(12),event,status,
@@ -414,7 +415,9 @@ def dashboard(result,trace,hours):
                       ("memory.daily.changed","정리 대상 변경"),("memory.daily.incomplete","기억 정리 미완료"),
                       ("memory.daily.failed","기억 정리 실패")])
     editing = activity([("browser.chat.paint","채팅 첫 화면 출력"),("browser.editor.open","개인 편집기 열기"),
-                        ("browser.live.enter","공동편집 입장"),("browser.live.slow","동기화 2초 이상")])
+                        ("browser.live.enter","공동편집 입장"),("live.room.new","새 공동편집방 준비"),
+                        ("live.room.existing","열린 공동편집방 확인"),("live.room.failure","공동편집방 준비 실패"),
+                        ("browser.live.slow","동기화 2초 이상")])
     t = result.get("telemetry",{})
     size = f"{t['bytes']/1048576:,.2f} MiB" if "bytes" in t else "—"
     def attempts():

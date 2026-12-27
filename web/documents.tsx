@@ -343,7 +343,7 @@ export function useDocuments(o: Options) {
       return reveal();
     }
     const account=o.auth.headers["X-Galpi-Workspace"];
-    if(account&&target.doc.opened&&!target.reviewMemos&&await liveInAnotherTab(account,target.doc.id)){
+    if(account&&(target.doc.opened||target.checkTab)&&!target.reviewMemos&&await liveInAnotherTab(account,target.doc.id)){
       setOtherTab({account,number:target.doc.number,doc:{team:target.team,doc:target.doc.id,source:target.doc.head}});
       return;
     }

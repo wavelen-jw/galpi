@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import ssl
+from time import monotonic
 from urllib.parse import quote, parse_qs
 
 import httpx
@@ -22,8 +23,10 @@ from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .backend.store import digest, now
+from .ops_log import emit
 from .teams import document, end_authority, member, original, panel_member, require, source_row
 from .web_access import identify
+from .web_assets import editor_response, packed_engine
 
 COOKIE = "__Host-galpi-link"
 REFRESH_WINDOW_SECONDS = 600
@@ -42,6 +45,44 @@ CREATE TRIGGER IF NOT EXISTS team_revoke_connections AFTER DELETE ON team_seats 
 """
 
 
+def live_startup_hints(inventory, static, *, shared_core=False):
+    """Start the engine and the default faces alongside the live UI.
+
+    Only pinned, public resources of this kit qualify. Keep the same URLs and
+    request modes as the SDK so it still validates the bytes without a second
+    transfer. Never preload private fonts, arbitrary manifest paths or rooms.
+    """
+    # Follow only static imports. Shortcut help and other optional modules
+    # must not consume startup bandwidth or turn their failure into a blocker.
+    roots = [key for key in static if re.fullmatch(
+        r"assets/[a-f0-9]{64}-(?:ui|workspace-startup)-[A-Z0-9]+\.js", key
+    )]
+    dependencies = set()
+    while roots:
+        for name in re.findall(
+            rb'(?:from|import)\s*"\./([a-f0-9]{64}-chunk-[A-Z0-9]+\.js)"', static[roots.pop()]
+        ):
+            key = "assets/" + name.decode("ascii")
+            if key in static and key not in dependencies:
+                dependencies.add(key)
+                roots.append(key)
+    tags = []
+    for key, sha in inventory.items():
+        if key not in static or not re.fullmatch("[a-f0-9]{64}", sha):
+            continue
+        if key in ("public/fonts/HCRDotum.woff", "public/fonts/HANBatang.woff"):
+            tags.append(f'<meta name="galpi-live-font" data-file="{key}" content="{sha}">')
+        # A newer SDK checks its cross-route digest cache and coordinates
+        # concurrent loads. A speculative fetch here would bypass both.
+        if not shared_core and key == f"assets/{sha}-rhwp_bg.wasm":
+            tags.append(
+                f'<link rel="preload" as="fetch" crossorigin href="{key}?rhwp-sha256={sha}">'
+            )
+        if key in dependencies:
+            tags.append(f'<link rel="modulepreload" href="{key}">')
+    return "".join(tags)
+
+
 def configured(site):
     path = os.getenv("GALPI_LINK_PRIVATE")
     if not path or not site.accounts:
@@ -54,7 +95,8 @@ def configured(site):
     state = json.loads(config.read_bytes())
     if state["listenHost"] != "127.0.0.1" or state["publicOrigin"] or state["tls"]:
         raise ValueError("link_requires_pinned_private_workspace")
-    manifest = Path(os.environ["GALPI_LINK_RUNTIME"], "runtime-files.json").read_bytes()
+    runtime = Path(os.environ["GALPI_LINK_RUNTIME"])
+    manifest = (runtime / "runtime-files.json").read_bytes()
     from .team_panel import Panel
 
     link = Panel(site, state, digest(manifest))
@@ -74,20 +116,35 @@ def configured(site):
             raise ValueError("link_peer_mismatch")
         link.add_node(extra["port"], extra["token"])
     link.inventory = json.loads(manifest)
+    # The personal HTML already contains its own admission tags. Use only the
+    # original live shell, verified against the pinned inventory above.
+    index = runtime / "index.html"
+    if index.is_symlink():
+        raise ValueError("link_panel_index_mismatch")
+    if index.is_file():
+        data = index.read_bytes()
+        if digest(data) != link.inventory.get("index.html"):
+            raise ValueError("link_panel_index_mismatch")
+        link.static["index.html"] = data
     # Reuse only immutable editor bytes that also match the live distribution.
     assets = getattr(getattr(site.work.state, "onedit", None), "assets", {})
     for key, sha in link.inventory.items():
-        if key.startswith("assets/") and ".." not in key:
+        if key.startswith(("assets/", "public/fonts/")) and ".." not in key:
             data = assets.get("/ai/editor/" + key)
             if data and digest(data) == sha:
                 link.static[key] = data
+    link.live_hints = live_startup_hints(link.inventory, link.static, shared_core=link.shared_core)
+    link.engine = packed_engine(link.static)
     return link
 
 
 class Link:
+    engine: tuple[bytes, bytes] | None = None
+    live_hints = ""
     bundle_prefix: str | None = None
     extended = False
     host_open = False
+    shared_core = parallel_redeem = False
 
     def __init__(self, site, port, token):
         self.connect = import_module("websockets.asyncio.client").connect
@@ -100,6 +157,7 @@ class Link:
         self.primary = self.add_node(port, token)
         self.inventory = {}
         self.static: dict[str, bytes] = {}
+        self._starting: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Event] = {}
         # Avoid rebuilding the TLS trust store on every local asset/RPC request.
         self.ssl_context = ssl.create_default_context()
         with self.store.db() as db:
@@ -209,10 +267,25 @@ class Link:
         return room
 
     async def start(self, team, doc, user, base, *, link_key=None):
+        # One anonymous row per room check. Never attach room identifiers,
+        # paths, source names or Onedit's authorization/response headers.
+        began = monotonic()
+        stats = {}
+        try:
+            created = await self._start(team, doc, user, base, link_key, began, stats)
+        except (HTTPException, httpx.HTTPError, OSError, ValueError) as exc:
+            emit("live.room.failure", status=getattr(exc, "status_code", 503),
+                 ms=1000 * (monotonic() - began), data=stats)
+            raise
+        emit("live.room.new" if created else "live.room.existing",
+             ms=1000 * (monotonic() - began), data=stats)
+
+    async def _start(self, team, doc, user, base, link_key, began, stats):
         from .guest_edit import read
         # A short database reservation covers two browsers racing to open the same document.
         key = secrets.token_hex(18)
-        for _ in range(120):
+        local = asyncio.get_running_loop(), doc
+        while True:
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if link_key:
@@ -241,18 +314,35 @@ class Link:
                     )
                     break
                 if existing[0]:
-                    return
-            await asyncio.sleep(0.25)
-        else:
-            raise HTTPException(409, "room_starting")
+                    return False
+            # Waiters on this worker can wake on commit or failure. A different
+            # worker still needs bounded polling. Always recheck the DB grant.
+            remaining = 30 - (monotonic() - began)
+            if remaining <= 0:
+                raise HTTPException(409, "room_starting")
+            ready = self._starting.get(local)
+            if ready is None:
+                await asyncio.sleep(min(remaining, 0.25))
+            else:
+                try:
+                    await asyncio.wait_for(ready.wait(), remaining)
+                except asyncio.TimeoutError:
+                    raise HTTPException(409, "room_starting") from None
+        self._starting[local] = ready = asyncio.Event()
         try:
+            t = monotonic()
+            stats["reservationMs"] = round(1000 * (t - began), 1)
             data = await asyncio.to_thread(original, self.store, row)
+            stats["sourceMs"] = round(1000 * (monotonic() - t), 1)
             # Rendezvous hashing affects new rooms only. Never redirect a live
             # document to an empty replica if the original server disappears.
             node = max(self.nodes, key=lambda k: digest((doc + k).encode()))
+            t = monotonic()
             room = await self.new_room(node)
+            stats["roomMs"] = round(1000 * (monotonic() - t), 1)
             require(re.fullmatch("[a-f0-9]{36}", room["id"]), 502)
             path = "/r/" + room["id"] + "/shared/"
+            t = monotonic()
             try:
                 await self.post(
                     path + "start", room["owner"], data, node=node,
@@ -262,13 +352,17 @@ class Link:
                 if isinstance(error, HTTPException) and error.status_code < 500:
                     raise
                 # A lost response can be reconciled without submitting a second start.
+            finally:
+                stats["engineMs"] = round(1000 * (monotonic() - t), 1)
             from .team_panel import position
 
+            t = monotonic()
             status = (await self.post(
                 path + "status", room["owner"], b"{}", relay=False, node=node,
                 **{"Content-Type": "application/json"},
             )).json()
             position(status, room["id"], row["hash"])
+            stats["statusMs"] = round(1000 * (monotonic() - t), 1)
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 require(member(db, team, user, ("owner", "edit"))["grant_id"] == starter["grant_id"], 403)
@@ -284,12 +378,18 @@ class Link:
                 db.execute("INSERT INTO team_routes VALUES(?,?)", (room["id"], node))
                 db.execute("INSERT INTO team_room_access(room,account,grant_id,kind) VALUES(?,?,?,'starter')",
                            (room["id"], user, starter["grant_id"]))
+            return True
         finally:
-            with self.store.db() as db:
-                db.execute(
-                    "DELETE FROM team_rooms WHERE doc=? AND reservation=? AND room IS NULL",
-                    (doc, key),
-                )
+            try:
+                with self.store.db() as db:
+                    db.execute(
+                        "DELETE FROM team_rooms WHERE doc=? AND reservation=? AND room IS NULL",
+                        (doc, key),
+                    )
+            finally:
+                if self._starting.get(local) is ready:
+                    del self._starting[local]
+                ready.set()
 
     async def operation(self, team, doc, user, base, action, session, generation):
         try:
@@ -390,7 +490,7 @@ class Link:
         response.set_cookie(COOKIE, key, secure=True, httponly=True, samesite="strict")
         return response
 
-    async def asset(self, key, *, panel=False):
+    async def asset(self, key, *, panel=False, request_headers=None):
         data = self.static.get(key)
         if data is None:
             if not self.inventory:
@@ -416,15 +516,21 @@ class Link:
                 tags += '<meta name="onedit-host-save" content="request-v1">'
             if self.host_open:
                 tags += '<meta name="onedit-host-open" content="request-v1">'
+            if self.parallel_redeem:
+                # Inert until the trusted parent completes /link/open. A guest
+                # receives a cookie only on redemption and stays sequential.
+                tags += '<meta name="galpi-live-transport" content="parallel-redeem-v1">'
             require(b"</head>" in data, 502)
-            data = data.replace(b"</head>", tags.encode() + b"</head>", 1)
+            data = data.replace(b"</head>", (self.live_hints + tags).encode() + b"</head>", 1)
         # Some verified JS chunks use the release fingerprint, not their own hash.
         cacheable = key.startswith("assets/" + self.inventory[key] + "-") or (
             self.bundle_prefix is not None and key in self.static
             and key.startswith(self.bundle_prefix) and key.endswith(".js")
         )
-        return Response(
+        return editor_response(
             data,
+            engine=self.engine if request_headers is not None else None,
+            request_headers=request_headers,
             media_type=mimetypes.guess_type(key)[0] or "application/octet-stream",
             headers={
                 "Cache-Control": "private, max-age=31536000, immutable" if cacheable else "no-store",
@@ -464,11 +570,20 @@ class Link:
             except HTTPException:
                 pass  # Expired guest cookies must not block account sessions.
         grant = guest or self.access(ws, room)
+        if not grant["credential"]:
+            require(self.parallel_redeem and guest is None, 403)
         await ws.accept()
         first = await asyncio.wait_for(ws.receive_json(), 15)
         require(isinstance(first, dict) and first.get("type") == "enter", 403)
         if guest and isinstance(first.get("ticket"), str) and digest(first["ticket"].encode()) != guest["credential"]:
             grant = self.access(ws, room)
+        if not grant["credential"] and self.parallel_redeem and not guest:
+            # The upgrade raced /shared/redeem. Accept exactly the previously
+            # authenticated seat and session, never a replacement in this tab.
+            completed = self.access(ws, room)
+            require(all(completed[k] == grant[k] for k in
+                        ("seat", "session", "sid", "account", "role", "room", "doc")), 403)
+            grant = completed
         seat = grant["seat"]
         require(
             grant["credential"]
@@ -587,10 +702,24 @@ class Link:
             res = Response("DENIED", status_code=e.status_code)
         except (httpx.HTTPError, OSError, ValueError):
             res = Response("OFFLINE", status_code=503)
+        path = scope["path"]
+        cache = "no-store"
+        if path.startswith("/ai/live/assets/"):
+            cache = res.headers.get("Cache-Control", cache)
+        elif (
+            scope["method"] == "GET"
+            and res.status_code == 200
+            and path.startswith("/ai/live/public/fonts/")
+            and path.endswith((".woff", ".woff2", ".ttf", ".otf"))
+        ):
+            # Font filenames are stable across releases. Only the exact URL
+            # pinned by the verified runtime can be kept across upgrades.
+            sha = self.inventory.get(path.removeprefix("/ai/live/"))
+            if sha and scope.get("query_string") == ("rhwp-sha256=" + sha).encode():
+                cache = "private, max-age=31536000, immutable"
         res.headers.update(
             {
-                "Cache-Control": res.headers.get("Cache-Control", "no-store")
-                if scope["path"].startswith("/ai/live/assets/") else "no-store",
+                "Cache-Control": cache,
                 "Referrer-Policy": "no-referrer",
                 "X-Content-Type-Options": "nosniff",
                 "Cross-Origin-Resource-Policy": "same-origin",

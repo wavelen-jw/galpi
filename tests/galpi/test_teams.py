@@ -436,6 +436,88 @@ def panel_host(browsers, site, monkeypatch):
     )
 
 
+def test_closing_before_ready_retires_only_own_unused_ticket(panel_host):
+    from tests.galpi.test_website import FRAME
+
+    host = panel_host
+    first = host.join(host.a, "cancel").json()
+    other = host.join(host.b, "other").json()
+    assert host.a.post(host.doc + "/panel/leave", json={"sessionId": "cancel"}).is_success
+    assert host.a.post(FRAME + "/link/open", data={"ticket": first["ticket"]}).status_code == 403
+    assert host.b.post(FRAME + "/link/open", data={"ticket": other["ticket"]}).is_success
+    replacement = host.join(host.a, "next").json()
+    assert host.a.post(host.doc + "/panel/leave", json={"sessionId": "cancel"}).status_code == 403
+    assert host.a.post(FRAME + "/link/open", data={"ticket": replacement["ticket"]}).is_success
+
+
+def test_signed_link_hint_is_metadata_only_and_respects_viewer(panel_host):
+    host = panel_host
+    link = host.a.post(host.doc + "/guest-link", json={}).json()
+    code = dict(doc=link["doc"], token=link["token"])
+    path = "/work/guest"
+    assert "panelTarget" not in host.c.post(path, json=code).json()
+    assert host.join(host.a, "creator").is_success
+    note = dict(source=host.item["source"], body="검토 전용 메모")
+    assert host.a.post(host.doc + "/notes", json=note).is_success
+    entry = host.c.post(path, json=dict(code, account=host.c.headers["X-Galpi-Workspace"]))
+    hint = entry.json()["panelTarget"]
+    assert hint["doc"]["id"] == code["doc"] and hint["doc"]["head"] == host.item["source"]
+    assert hint["owner"] is False and hint["doc"]["canEnd"] is False
+    assert hint["doc"]["notes"] == 1 and note["body"] not in entry.text
+    assert not any(s in entry.text for s in (link["token"], host.room, "ticket", "members", "sessionProof"))
+    assert host.join(host.c, "viewer").json()["role"] == "viewer"
+    grant = host.c.get(API).json()[0]["grantId"]
+    assert host.a.put(host.path + "/members/" + grant, json={"action":"remove"}).is_success
+    assert not host.join(host.c, "removed").is_success
+
+
+def test_same_worker_waiter_rechecks_room_after_cancel(panel_host, monkeypatch):
+    import asyncio
+
+    host = panel_host
+    link = host.link
+    team = host.path.rsplit("/", 1)[1]
+    doc, source = host.item["doc"], host.item["source"]
+    create = link.new_room
+
+    async def scenario():
+        opening = asyncio.Event()
+
+        async def hold(node):
+            if not opening.is_set():
+                opening.set()
+                await asyncio.Event().wait()
+            return await create(node)
+
+        monkeypatch.setattr(link, "new_room", hold)
+        def start(c):
+            return asyncio.create_task(link.start(
+                team, doc, c.headers["X-Galpi-Workspace"], source
+            ))
+        first = start(host.a)
+        await asyncio.wait_for(opening.wait(), 5)
+        # The waiting entry must be notified even if the creator is cancelled.
+        event = link._starting[asyncio.get_running_loop(), doc]
+        waiting = asyncio.Event()
+        wait = event.wait
+
+        async def observed():
+            waiting.set()
+            return await wait()
+
+        monkeypatch.setattr(event, "wait", observed)
+        second = start(host.b)
+        await asyncio.wait_for(waiting.wait(), 5)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        await asyncio.wait_for(second, 5)
+        assert event.is_set() and not link._starting
+
+    asyncio.run(scenario())
+    assert host.calls.count("new") == host.calls.count("start") == 1
+
+
 def test_join_race_ticket_and_removed_routes(panel_host):
     from tests.galpi.test_website import FRAME, HOST
 
@@ -769,7 +851,39 @@ def test_live_rich_ranges_and_review_signature():
         preview_key(dict(p, layout=dict(beforePages=1, afterPages=False)), True)
 
 
-def check_relay(client, link, room):
+@pytest.mark.parametrize("change", ["unchanged", "leave", "replace"])
+def test_parallel_transport_requires_completed_redemption(panel_host, change):
+    from tests.galpi.test_website import FRAME, HOST
+
+    host = panel_host
+    host.link.parallel_redeem = True
+    ticket = host.join(host.a, "early").json()["ticket"]
+    assert host.a.post(FRAME + "/link/open", data={"ticket": ticket}).is_success
+
+    def redeem():
+        response = host.a.post(
+            FRAME + "/r/" + host.room + "/shared/redeem",
+            headers={"origin": FRAME, "X-Onedit-Room": "1", "Authorization": "Bearer embed"},
+            json={"sessionId": "early", "origin": HOST},
+        )
+        assert response.content == host.first
+        if change == "leave":
+            assert host.a.post(host.doc + "/panel/leave", json={"sessionId": "early"}).is_success
+        if change == "replace":
+            replacement = host.join(host.a, "new").json()["ticket"]
+            assert host.a.post(FRAME + "/link/open", data={"ticket": replacement}).is_success
+            # Even with the same fake upstream credential, the old transport
+            # must not pick up the replacement tab's approved seat.
+            assert host.a.post(
+                FRAME + "/r/" + host.room + "/shared/redeem",
+                headers={"origin": FRAME, "X-Onedit-Room": "1", "Authorization": "Bearer embed"},
+                json={"sessionId": "new", "origin": HOST},
+            ).content == host.first
+
+    check_relay(host.a, host.link, host.room, redeem, reject=change != "unchanged")
+
+
+def check_relay(client, link, room, redeem=None, *, reject=False):
     """Exercise the actual browser relay and echo only the upstream transport."""
     import asyncio
     from contextlib import asynccontextmanager
@@ -789,20 +903,32 @@ def check_relay(client, link, room):
         async def __anext__(self):
             return await asyncio.wait_for(self.queue.get(), timeout=5)
 
+    connected = []
+
     @asynccontextmanager
     async def socket(name):
         assert name == room
+        connected.append(True)
         yield Echo()
 
     link.socket = socket
     url = FRAME.replace("https://", "wss://") + "/r/" + room + "/live"
     headers = {"origin": FRAME, "cookie": COOKIE + "=" + client.cookies.get(COOKIE)}
     with client.websocket_connect(url, headers=headers) as ws:
-        ws.send_json({"type": "enter", "ticket": "invalid"})
+        ws.send_json({"type": "enter", "ticket": "ws-key" if redeem else "invalid"})
         assert ws.receive()["code"] == 4003
+    assert not connected
     with client.websocket_connect(url, headers=headers) as ws:
+        if redeem:
+            redeem()
+            assert not connected
         ws.send_json({"type": "enter", "ticket": "ws-key"})
+        if reject:
+            assert ws.receive()["code"] == 4003
+            assert not connected
+            return
         assert ws.receive_json()["type"] == "enter"
+        assert len(connected) == 1
         ws.send_json({"type": "alias", "alias": "other"})
         ws.send_bytes(b"delta")
         assert ws.receive_bytes() == b"delta"
@@ -849,9 +975,12 @@ def test_closed_workspace_has_no_export_position():
 
 
 def test_panel_extensions_require_kit_and_capability():
-    from galpi.team_panel import APP_2100, APP_2101, APP_2104, KITS, Panel
+    from galpi.team_panel import LIVE_KITS, KITS, Panel
 
-    assert {app for app, _ in KITS} == {APP_2100, APP_2101, APP_2104}
+    assert {"2.1.0", "2.1.1", "2.1.4", "2.1.5", "2.1.6", "2.1.7"} <= LIVE_KITS.keys()
+    assert LIVE_KITS["2.1.7"]["coreCache"] == "shared-sha256-v1"
+    assert LIVE_KITS["2.1.7"]["transport"] == "parallel-redeem-v1"
+    assert {app for app, _ in KITS} == {pin["app"] for pin in LIVE_KITS.values()}
     panel = Panel.__new__(Panel)
     flags = ["resolve-approval-v1", "refresh-session-v1", "explicit-close-v1"]
     for flag in flags:
