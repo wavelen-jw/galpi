@@ -199,7 +199,7 @@ def scope_limits(command):
         "--collection", "--collection-mail", "--collection-works",
         "--collection-review", "--collection-report",
     }.intersection(command):
-        return 2176, 2432
+        return 2560, 2816
     if os.getenv("GALPI_QA_LIGHT") == "1":
         return 768, 1024
     # A three-profile Chrome restart briefly exceeded 1536 MiB. Reclaiming

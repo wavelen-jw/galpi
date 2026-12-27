@@ -288,7 +288,9 @@ async def entry(panel, req, login=""):
                 rec["sessions"][sid]["submit"] = digest(credential.encode())
                 collection["credential"] = credential
             write(db, doc, rec)
-        result = dict(origin=panel.config.editor, sessionId=sid, sessionProof=proof["sessionProof"])
+        result: dict[str, str | dict[str, object]] = dict(
+            origin=panel.config.editor, sessionId=sid, sessionProof=proof["sessionProof"]
+        )
         if collection:
             result["collection"] = collection
         context = current.get()

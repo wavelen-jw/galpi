@@ -92,7 +92,7 @@ def test_collection_browser_reserves_its_own_peak(monkeypatch, suffix):
     monkeypatch.setenv("GALPI_QA_LIGHT", "1")
     runner = ["python", "scripts/galpi_teams_browser.py", "--open"]
     mode = "--collection" + suffix
-    assert qa.scope_limits([*runner, mode]) == (2176, 2432)
+    assert qa.scope_limits([*runner, mode]) == (2560, 2816)
     assert qa.scope_limits([*runner, mode, "--group"]) == (3840, 5120)
     assert qa.scope_limits([*runner, "--coauthor"]) == (768, 1024)
     assert qa.scope_limits(["pytest", mode]) == (768, 1024)
