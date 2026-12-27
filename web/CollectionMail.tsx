@@ -13,7 +13,8 @@ export type Sent=Letter & {generation?:string;deadline:string;recipients:Recipie
 export type MailInfo={provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
 export type Candidate={id:string;source:string;time:number;sender:string;subject:string;filename:string;reason:string;
   target:string|null;difference:Difference|null;issues?:Issue[]};
-export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string};
+export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string;
+  receipt?:{target:string;id:string}};
 type Action=(suffix:string,body?:object)=>Promise<Board>;
 type MailActions={board:Board;busy:boolean;act:Action;preview:(item:Preview)=>void};
 export const failure=(e:unknown)=>e instanceof Error&&!(e instanceof TypeError)?e.message:"네트워크 연결을 확인하고 다시 시도하세요.";
@@ -28,9 +29,17 @@ export function staleSelection(mailbox:Mailbox,mail?:Sent){
 export const applied=(t:Target)=>t.history.find(s=>s.id===t.applied);
 export const edition=(s:Submission)=>s.number?"v"+s.number:"메일";
 export const channels=(s:Submission)=>s.channels.map(c=>c==="mail"?"메일":"공동편집").join(" · ");
-export const submitted=(t:Target,s:Submission):Preview=>({
-  title:t.name+" · 제출본 "+edition(s),filename:t.name+"_제출본_"+edition(s)+".hwpx",source:s.source,time:s.time,issues:s.issues,
-});
+export const submissionLabel=(t:Target,s:Submission)=>s.id===t.applied?"현재 반영본":s.id===t.review?"보완 필요":
+  s.state==="candidate"?"확인할 후보":s.state==="ignored"?"제외한 후보":s.issues?.length&&!s.overridden?"이전 보완본":"이전 제출본";
+export function submitted(t:Target,s:Submission):Preview{
+  const version=edition(s);
+  // Mail has no shared-editing version number. Use submission time in Korea and
+  // the stable receipt to disambiguate attachments arriving in the same second.
+  const time=new Date((s.time+9*3600)*1000).toISOString().slice(0,19).replace(/:|-/g,"").replace("T","-");
+  const fileVersion=s.number?version:version+"_"+time+"_"+s.id.slice(-8);
+  return {title:t.name+" · 제출본 "+version,receipt:{target:t.id,id:s.id},
+    filename:t.name+"_제출본_"+fileVersion+".hwpx",source:s.source,time:s.time,issues:s.issues};
+}
 export const agency=(s:string)=>s.normalize("NFC").trim().replace(/\s+/g," ");
 export function mappings(recipients:Recipient[]){
   return recipients.map(r=>({...r,name:agency(r.name)})).filter(r=>r.name);
@@ -88,14 +97,23 @@ export function MailPicker({client,provider,mailbox,choose,close}:{client:TeamCl
   </Modal>;
 }
 
-export function Recipients({items,targets,change}:{items:Recipient[];targets?:Target[];change:(rows:Recipient[])=>void}){
+export function Recipients({items,targets,duplicates,change}:{
+  items:Recipient[];targets?:Target[];duplicates?:Set<string>;change:(rows:Recipient[])=>void;
+}){
+  // Keep both rows in view while a name is being corrected, including during Korean composition.
+  const [subset,show]=useState<Set<string>>();
+  const repeated=items.filter(r=>duplicates?.has(agency(r.name)));
   function edit(index:number,name:string){change(items.map((r,i)=>i===index?{...r,name}:r));}
   if(!items.length)return <p>받는 사람 정보를 찾지 못했습니다. 기관이 불분명한 회신은 후보에서 확인하세요.</p>;
   return <div className="collection-recipients">
     <strong>받는 사람별 기관명</strong>
+    {(subset||repeated.length>0)&&<button type="button" className="collection-more"
+      onClick={()=>show(subset?undefined:new Set(repeated.map(r=>r.email)))}>
+      {subset?"수신자 전체 보기":"중복 수신자만 보기"}
+    </button>}
     <small>같은 기관명은 한 곳으로 합칩니다. 기관을 모르면 비워 두고 회신 후보에서 확인하세요.</small>
-    <div>{items.map((r,i)=><label key={i}>
-      <span>{r.email}</span>
+    <div>{items.map((r,i)=>(!subset||subset.has(r.email))&&<label key={i}>
+      <span>{r.email}{duplicates?.has(agency(r.name))&&<em>중복</em>}</span>
       {targets?<select aria-label={r.email+" 기관명"} value={r.name} onChange={e=>edit(i,e.target.value)}>
         <option value="">미지정</option>
         {targets.map(t=><option key={t.id} value={t.name}>{t.name}</option>)}
@@ -153,9 +171,12 @@ export function MailBox({client,mailbox,board,busy,act,preview,initialCheck}:Mai
       <MailStart mailbox={mailbox} busy={busy} label="요청 메일 연결" pick={pick}/>
     </div>:<>
       <div className="collection-tools">
-        <div><strong><Icon name="mail" size={16}/>{mail.title||"제목 없음"}</strong>
-          <small>{mail.provider==="works"&&"네이버웍스 · "}{initialCheck?"지금까지 온 회신을 확인하고 있습니다.":mail.last?"마지막 확인 "+stamp(mail.last):"메일 확인을 누르면 이미 도착한 회신부터 확인합니다."}
-            {mail.ignored>0&&" · 제외 "+mail.ignored+"건"}</small>
+        <div className="collection-sync">
+          <Icon name="mail" size={16}/>
+          <span>{mail.provider==="works"?"네이버웍스":"메일"} · {working?"회신 확인 중…":mail.last?"마지막 확인 "+stamp(mail.last):"‘메일 확인’을 눌러 기존 회신을 불러오세요."}
+            {mail.ignored>0&&" · 제외 "+mail.ignored+"건"}
+            {mail.title&&mail.title!==board.title&&<small>{mail.title}</small>}
+          </span>
         </div>
         <div className="collection-mail-actions">
           {board.candidates.length>0&&<button className="secondary" aria-label="후보 확인" onClick={()=>show(true)}>

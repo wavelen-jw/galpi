@@ -126,16 +126,19 @@ export function WorksButton({mailbox,busy}:Controls){
 
 export function WorksAccount({mailbox,busy}:Controls){
   const {works,error}=mailbox;
-  if(!works?.available&&!error)return null;
+  const connected=works?.connected&&!works.reauth;
+  // The task card already offers sign-in when this is the only mailbox.
+  const controls=works?.available&&(connected||works.reauth||mailbox.imap||mailbox.pending);
+  if(!controls&&!error&&!mailbox.notice)return null;
+  const actions=<div className="collection-mail-actions">
+    <WorksButton mailbox={mailbox} busy={busy}/>
+    {(works?.connected||works?.reauth)&&<button type="button" className="collection-more" disabled={busy||mailbox.starting}
+      aria-label="네이버웍스 연결 해제" onClick={()=>void mailbox.disconnect()}>연결 해제</button>}
+  </div>;
   return <div className="collection-account">
-    {works?.available&&<div className="collection-tools">
-      <span>{works.reauth?"네이버웍스 재인증 필요":works.connected?"네이버웍스 연결됨":"보낸 메일을 선택해 HWPX 회신을 취합하세요."}</span>
-      <div className="collection-mail-actions">
-        <WorksButton mailbox={mailbox} busy={busy}/>
-        {(works.connected||works.reauth)&&<button type="button" className="collection-more" disabled={busy||mailbox.starting}
-          aria-label="네이버웍스 연결 해제" onClick={()=>void mailbox.disconnect()}>연결 해제</button>}
-      </div>
-    </div>}
+    {controls&&(connected&&!mailbox.pending&&!error?
+      <details><summary>네이버웍스 연결됨 · 관리</summary>{actions}</details>:
+      <div className="collection-tools">{works?.reauth&&<span>네이버웍스 재인증 필요</span>}{actions}</div>)}
     {mailbox.notice&&<div className="collection-notice" role="status">{mailbox.notice}</div>}
     {error&&<div role="alert">{error} <button className="secondary" onClick={mailbox.refresh}>다시 확인</button></div>}
   </div>;

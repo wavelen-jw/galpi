@@ -16,7 +16,7 @@ from zipfile import ZipFile
 from defusedxml import ElementTree as ET
 from playwright.sync_api import expect
 
-from galpi_collection_browser import _document, _editor, _rendered
+from galpi_collection_browser import _document, _editor, _expand_links, _rendered
 from galpi_collection_mail_browser import MANAGER, TITLE, _page, _worker
 from galpi_collection_report_probe import TRIAL_HASHES, SyntheticReportModel
 from galpi_collection_review_browser import HEADER, LABEL, _REOPEN, _SEED, _cell, _native, _readback
@@ -207,9 +207,10 @@ def verify_collection_report(browser, host, code, site, out):
     worker = site.work.state.collection_mail
     loop = worker.task.get_loop()
     _worker(worker, loop)  # Control mail batches. Leave reporting running throughout.
-    start = datetime(2026, 12, 21, tzinfo=timezone.utc)
-    lab.add(REQUEST, start, TITLE, docs["request"], recipients=AGENCIES)
-    page = _member(browser, host, code, *MANAGER, enter=False)
+    requested = datetime(2026, 12, 21, tzinfo=timezone.utc)
+    lab.add(REQUEST, requested, TITLE, docs["request"], recipients=AGENCIES)
+    page = _member(browser, host, code, *MANAGER, enter=False, login_form=out / "login-form.png")
+    download_names = {}
     timings = []
     dialog = page.get_by_role("dialog", name="자료 취합", exact=True)
     board = page.locator(".collection-board")
@@ -244,7 +245,7 @@ def verify_collection_report(browser, host, code, site, out):
     def reply(key, i, doc, correction=False):
         lab.add(
             key,
-            start + timedelta(minutes=key),
+            requested + timedelta(minutes=key),
             "Re: " + TITLE + (" 정정" if correction else ""),
             docs[doc],
             author=AGENCIES[i],
@@ -269,6 +270,7 @@ def verify_collection_report(browser, host, code, site, out):
         dest = out / (label + ".hwpx")
         with page.expect_download(timeout=60000) as captured:
             trigger.click()
+        download_names[label] = captured.value.suggested_filename
         captured.value.save_as(dest)
         return dest
 
@@ -428,6 +430,12 @@ def verify_collection_report(browser, host, code, site, out):
         expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
         shot(label)
 
+    def report_action(name):
+        action = btn(card, name)
+        if not action.is_visible():
+            card.locator(".report-extras:not([open]) > summary").click()
+        return action
+
     def preview(trigger, label, markers):
         page.set_viewport_size({"width": 1160, "height": 1480})
         trigger.click()
@@ -436,7 +444,8 @@ def verify_collection_report(browser, host, code, site, out):
         expect(frame.locator("#pages .page")).to_have_count(1)
         for value in markers:
             _rendered(frame, value)
-        full_sheet(frame, label)
+        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+        shot(label)
         path = download(btn(reader, "HWPX 다운로드"), label)
         btn(reader, "보고서 닫기").click()
         page.set_viewport_size({"width": 1360, "height": 980})
@@ -449,7 +458,7 @@ def verify_collection_report(browser, host, code, site, out):
         if peek:
             path = preview(btn(card, "한 쪽 보고서 열기"), label, (scope, *markers))
         else:
-            path = download(btn(card, "한 쪽 보고서 다운로드"), label)
+            path = download(report_action("한 쪽 보고서 다운로드"), label)
         checked = _inspect(
             assets, path, (f"{amount}명", scope, *markers)
         )
@@ -503,6 +512,8 @@ def verify_collection_report(browser, host, code, site, out):
         settled(aggregate)
         expect(aggregate).to_contain_text(f"{count}/47곳 반영 · {count}쪽")
         expect(aggregate.locator("ol li")).to_have_text([AGENCIES[i][0] for i in sorted(applied)])
+        if not aggregate.locator(".collection-book[open]").count():
+            aggregate.locator(".collection-book > summary").click()
         if peek:
             btn(aggregate, "전체취합본 열기").click()
             expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
@@ -553,6 +564,7 @@ def verify_collection_report(browser, host, code, site, out):
         context = page.context
         page.close()
         page = context.new_page()
+        page.set_viewport_size({"width": 1366, "height": 768})
         page.goto(host + "/", wait_until="domcontentloaded")
         expect(page.locator("#chat-sidebar .identity")).to_contain_text(MANAGER[0])
         start = btn(page, "자료 취합")
@@ -560,6 +572,7 @@ def verify_collection_report(browser, host, code, site, out):
         before = time.perf_counter()
         start.click()
         job = page.locator(".collection-task").filter(has_text=TITLE)
+        expect(job.locator(".collection-headline")).to_contain_text("1,035명")
         btn(job, "한 쪽 보고서 열기").click()
         reader = page.locator(".collection-reader")
         expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
@@ -570,7 +583,20 @@ def verify_collection_report(browser, host, code, site, out):
         print("TIMED", timings, flush=True)
         (out / "timed.json").write_text(json.dumps(timings))
         expect(frame.locator("#pages .page")).to_have_count(1)
+        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
         shot(f"timed-{len(timings)}")
+        if len(timings) == 1:
+            btn(reader, "크게 읽기").click()
+            expect(reader.locator(".collection-sheet")).to_have_attribute("data-fit", "false")
+            _rendered(frame, "1,035명")
+            shot("read-large")
+            btn(reader, "한 쪽 전체").click()
+            expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+            expect(btn(reader, "크게 읽기")).to_be_in_viewport(ratio=1)
+            shot("read-phone")
+            page.set_viewport_size({"width": 1366, "height": 768})
         btn(reader, "보고서 닫기").click()
         dialog = page.get_by_role("dialog", name="자료 취합", exact=True)
         board = page.locator(".collection-board")
@@ -594,64 +620,166 @@ def verify_collection_report(browser, host, code, site, out):
         summary.click()
 
     deliver(0, 15)
+    start = btn(page, "기관 자료 취합")
+    expect(start).to_be_in_viewport(ratio=1)
     shot("start-login")
-    btn(page, "자료 취합").click()
-    expect(btn(dialog, "네이버웍스 연결")).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(start).to_be_in_viewport(ratio=1)
+    shot("start-login-mobile")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    box = page.get_by_label("메시지", exact=True)
+    task = "이 한글 서식으로 금요일까지 47개 부처 자료를 취합해 줘. 지금까지 온 메일도 확인하고, 한 장으로 보고할 수 있게 준비해 줘."
+    box.fill(task)
+    expect(start).to_be_in_viewport(ratio=1)
+    shot("start-typed")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(start).to_be_in_viewport(ratio=1)
+    shot("start-typed-mobile")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    box.fill("")
+    with page.expect_file_chooser() as picker:
+        btn(page, "자료로 보고서 작성").click()
+    picker.value.set_files(out / "교육실적-서식.hwpx")
+    expect(page.get_by_text("본문 추출 완료").first).to_be_visible(timeout=30000)
+    box.fill(task)
+    expect(start).to_be_in_viewport(ratio=1)
+    shot("start-chat-file")
+    start.click()
+    btn(dialog, "첨부한 서식으로 시작").click()
+    expect(dialog.locator(".collection-source b")).to_contain_text("교육실적-서식.hwpx · v1")
+    expect(dialog.get_by_label("취합명", exact=True)).to_have_value("교육실적-서식")
+    shot("start-form")
+    if not live:
+        # A distinct empty job can grant and withdraw consent without involving a real provider.
+        dialog.get_by_label("대상 기관", exact=True).fill("시험 기관")
+        dialog.get_by_label("제출 기한", exact=True).fill("2027-01-08")
+        dialog.get_by_role("radio", name="AI 한 쪽 작성").check()
+        btn(dialog, "취합 시작").click()
+        grant = page.get_by_role("dialog", name="AI로 보낼 자료 확인", exact=True)
+        expect(grant).to_be_visible(timeout=60000)
+        expect(grant.get_by_label("보고 지침", exact=True)).to_have_value("")
+        assert not provider.inputs
+        with page.expect_response(lambda r: r.url.endswith("/report") and r.request.method == "POST") as result:
+            btn(grant, "동의하고 AI 작성").click()
+        submitted = result.value.request.post_data_json
+        assert result.value.ok and submitted["ai"] and submitted["aiFullText"]
+        assert submitted["aiBinding"] and submitted["aiModel"] and not submitted["instruction"]
+        expect(card).to_contain_text("AI가 보고서를 작성합니다.")
+        report_action("보고 지침").click()
+        settings = page.get_by_role("dialog", name="보고 지침", exact=True)
+        enabled = settings.get_by_role("checkbox", name="AI 분석으로 보고서 전체 작성")
+        expect(enabled).to_be_checked()
+        enabled.uncheck()
+        btn(settings, "자동 집계로 전환").click()
+        expect(card).to_contain_text("자동 집계로 보고서를 만듭니다.")
+        assert not provider.inputs
+        passed("Created from the chat attachment, granted full-text consent for one empty job and withdrew it.")
+    btn(dialog, "취합 목록").click()
+    btn(dialog, "닫기").click()
+    expect(box).to_have_value(task)
+    start.click()
+    expect(btn(dialog, "보낸 메일에서 회신 모으기")).to_be_visible()
     shot("start-list")
+    passed("First-use action survives typing and upload. Attached HWPX version and suggested title survived handoff.")
     with page.expect_popup() as popup:
-        btn(dialog, "네이버웍스 연결").click()
+        btn(dialog, "보낸 메일에서 회신 모으기").click()
     if not popup.value.is_closed():
         popup.value.wait_for_event("close", timeout=30000)
-    expect(btn(dialog, "네이버웍스 재인증")).to_be_enabled()
-    shot("start-connected")
-    btn(dialog, "보낸 메일로 시작").click()
+    expect(page.locator(".collection-sent").first).to_be_visible()
+    shot("sent-picker")
     page.locator(".collection-sent").filter(has_text=TITLE).click()
     expect(dialog.get_by_label("취합명", exact=True)).to_have_value(TITLE)
     expect(dialog.get_by_label("제출 기한", exact=True)).to_have_value("2027-01-08")
     expect(dialog.locator(".collection-roster summary")).to_contain_text("47곳")
-    expect(dialog.locator(".collection-source")).to_contain_text("교육실적.hwpx")
+    source = dialog.get_by_label("메일 첨부 서식")
+    expect(source.locator("option:checked")).to_contain_text("교육실적.hwpx")
+    expect(source.locator("option:checked")).to_contain_text("메일 첨부")
     expect(dialog.get_by_role("radio", name="자동 집계")).to_be_checked()
+    launch = btn(dialog, "취합 시작")
+    expect(launch).to_be_in_viewport(ratio=1)
     shot("start-mail")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(launch).to_be_in_viewport(ratio=1)
+    for mode in ("자동 집계", "AI 한 쪽 작성"):
+        expect(dialog.get_by_role("radio", name=mode)).to_be_in_viewport(ratio=1)
+    assert dialog.evaluate("e => e.scrollWidth<=e.clientWidth")
+    shot("start-mail-mobile")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    roster = dialog.locator(".collection-roster")
+    roster.locator("summary").click()
+    last = roster.get_by_label(AGENCIES[-1][1] + " 기관명", exact=True)
+    last.fill("  " + A + " ")
+    expect(roster.locator("summary")).to_contain_text("46곳")
+    expect(roster.locator(".collection-duplicates")).to_contain_text(A)
+    btn(roster, "중복 수신자만 보기").click()
+    expect(roster.locator("input")).to_have_count(2)
+    expect(roster.locator("em")).to_have_count(2)
+    shot("duplicated")
+    last.fill(AGENCIES[-1][0])
+    expect(last).to_be_focused()
+    btn(roster, "수신자 전체 보기").click()
+    expect(roster.locator("input")).to_have_count(47)
+    expect(roster.locator("summary")).to_contain_text("47곳")
+    roster.locator("summary").click()
+    with page.expect_file_chooser() as chooser:
+        btn(dialog, "기기에서 선택").click()
+    chooser.value.set_files({"name": "empty.hwpx", "mimeType": "application/octet-stream", "buffer": b""})
+    expect(launch).to_be_disabled()
+    expect(dialog.get_by_role("alert")).to_contain_text("내용이 있는 HWPX")
+    dialog.get_by_label("메일 첨부 서식").select_option(index=1)
+    expect(launch).to_be_enabled()
+    passed("Fresh login, quick start, visible desktop/mobile action, duplicate recipient correction and attachment recovery.")
     dialog.get_by_role("radio", name="AI 한 쪽 작성").check()
+    expect(launch).to_be_in_viewport(ratio=1)
     btn(dialog, "취합 시작").click()
-    preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
-    checkbox = preferences.get_by_role("checkbox", name="AI 분석으로 보고서 전체 작성")
-    expect(checkbox).to_be_visible(timeout=60000)
-    expect(checkbox).not_to_be_checked()
-    expect(preferences).to_contain_text("본문·표 텍스트 전체")
-    expect(preferences.get_by_label("보고 지침", exact=True)).to_have_value("")
+    consent = page.get_by_role("dialog", name="AI로 보낼 자료 확인", exact=True)
+    expect(consent).to_be_visible(timeout=60000)
+    expect(tally).to_have_count(0)
+    expect(consent.get_by_role("checkbox")).to_have_count(0)
+    expect(consent).to_contain_text("본문·표 텍스트 전체")
+    expect(consent.get_by_label("보고 지침", exact=True)).to_have_value("")
+    expect(btn(consent, "동의하고 AI 작성")).to_be_enabled()
     shot("start-settings")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(btn(consent, "동의하고 AI 작성")).to_be_in_viewport(ratio=1)
+    assert consent.evaluate("el => el.scrollWidth <= el.clientWidth")
+    shot("start-settings-mobile")
+    page.set_viewport_size({"width": 1366, "height": 768})
     assert not (provider.calls if live else provider.inputs)
-    checkbox.check()
-    assert not (provider.calls if live else provider.inputs)
-    if live:
-        # The default brief must work without an extra prompt.
-        shot("00-consent")
-        btn(preferences, "동의하고 AI 작성").click()
-    else:
-        # No consent is granted by selecting a mode or ticking a box without saving.
-        checkbox.uncheck()
-        btn(preferences, "자동 집계로 계속").click()
-    expect(preferences).not_to_be_visible()
+    # Hold only the first response so a fast local mailbox cannot skip the loading state.
+    held_check = []
+    page.route("**/check", lambda route: held_check.append(route), times=1)
+    btn(consent, "동의하고 AI 작성" if live else "자동 집계만 사용").click()
+    expect(consent).not_to_be_visible()
+    expect(board.locator(".collection-loading")).to_contain_text("기존 회신 확인 중")
+    expect(board.locator(".collection-row")).to_have_count(0)
+    expect(board).not_to_contain_text("미제출 47")
+    shot("start-checking")
+    assert len(held_check) == 1
+    held_check[0].continue_()
+    preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
     expect(tally).to_have_text("15/47", timeout=120000)
     expect(board.locator(".collection-mail")).to_contain_text("마지막 확인")
     passed("Sent request supplied title, HWPX, deadline and all recipients. Existing replies loaded without a manual check.")
     if not live:
         assert not provider.inputs
         passed("Opening AI settings and closing without consent sent no documents to the model.")
+    _expand_links(board)
     btn(board, "전체 링크 복사").click()
     expect(board.locator(".collection-notice")).to_contain_text("링크")
     pairs = page.evaluate("navigator.clipboard.readText()").splitlines()
     links = dict(line.split("\t", 1) for line in pairs)
     assert list(links) == [x[0] for x in AGENCIES] and len(set(links.values())) == 47
+    board.locator(".collection-links summary").click()
     first, initial = snapshot("02-first-15", peek=True)
     compilation(first, initial, "02-submissions-15")
+    page.set_viewport_size({"width": 1366, "height": 768})
     shot("01-board-15")
     passed("15 of 47 synthetic agencies submitted 405 people. The board and the first one-page report agree.")
 
     changed = first
     if not live:
-        btn(card, "보고 지침").click()
+        report_action("보고 지침").click()
         preferences.get_by_label("보고 지침", exact=True).fill(instruction)
         btn(preferences, "지침 저장").click()
         expect(preferences).not_to_be_visible()
@@ -665,19 +793,75 @@ def verify_collection_report(browser, host, code, site, out):
         page.bring_to_front()
         expect(board.locator(".collection-row").filter(has_text=AGENCIES[i][0])).to_contain_text("작성 중")
         guest.context.close()
-    expect(btn(board, "작성 중 2")).to_be_visible()
-    expect(btn(board, "미제출 15")).to_be_visible()
+    states = board.get_by_label("상태별 보기")
+    expect(states).to_contain_text("작성 중 2")
+    expect(states).to_contain_text("미제출 15")
     second, _ = snapshot("04-report-30", changed, "미제출 15곳", "작성 중 2곳", peek=True)
     btn(board, "미반영·보완 17곳").click()
     expect(board.locator(".collection-row>strong")).to_have_text([n for n, _ in AGENCIES[30:]])
+    assert board.locator(".collection-heading").evaluate(
+        "head => head.getBoundingClientRect().bottom <= head.parentNode.nextElementSibling.getBoundingClientRect().top + 1"
+    )
     shot("03-attention-17")
+    scope = [name for name, _ in AGENCIES[30:]]
+    _expand_links(board)
+    btn(board, "기관명 복사").click()
+    notice = board.locator(".collection-notice")
+    expect(notice).to_contain_text("17곳")
+    expect(notice).to_be_in_viewport(ratio=1)
+    assert page.evaluate("navigator.clipboard.readText()").splitlines() == scope
+    btn(board, "17곳 링크 복사").click()
+    expect(notice).to_contain_text("17개")
+    selected = page.evaluate("navigator.clipboard.readText()").splitlines()
+    assert selected == [name + "\t" + links[name] for name in scope]
+    shot("03-copy-17")
+    states.select_option(label="미제출 15")
+    btn(board, "15곳 링크 복사").click()
+    expect(notice).to_contain_text("15개")
+    assert page.evaluate("navigator.clipboard.readText()").splitlines() == [n + "\t" + links[n] for n in scope[2:]]
+    search = board.get_by_label("기관명 검색")
+    search.fill(" " + scope[-1] + " ")
+    expect(board.locator(".collection-row")).to_have_count(1)
+    btn(board, "1곳 링크 복사").click()
+    expect(notice).to_contain_text("1개")
+    assert page.evaluate("navigator.clipboard.readText()") == scope[-1] + "\t" + links[scope[-1]]
+    shot("03-find")
+    search.fill(A)
+    expect(btn(board, "기관명 복사")).to_be_disabled()
+    btn(board, "전체 기관 보기").click()
+    expect(search).to_have_value("")
+    expect(board.locator(".collection-row")).to_have_count(47)
+    passed("Clipboard matched only 17 attention names/links, 15 missing links and one search hit. Reset restored all 47.")
     btn(board, "전체 47").click()
+    # Compare the default dashboard with no disclosures left open by earlier checks.
+    page.set_viewport_size({"width": 1366, "height": 768})
+    btn(board, "취합 목록").click()
+    dialog.locator(".collection-job").filter(has_text=TITLE).click()
+    expect(btn(card, "한 쪽 보고서 열기")).to_be_in_viewport(ratio=1)
+    expect(btn(board, "미반영·보완 17곳")).to_be_in_viewport(ratio=1)
+    expect(board.locator(".collection-controls details[open], .collection-results details[open]")).to_have_count(0)
     shot("03-board-30")
+    # Count visible, unoccluded controls on a fresh dashboard, including disclosures.
+    actions = board.locator("button,summary,select").evaluate_all("""xs => xs.filter(b=>{
+        const r=b.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
+        return r.width && r.height && b.contains(document.elementFromPoint(x,y));
+    }).map(b=>b.tagName==="SELECT"?b.getAttribute("aria-label"):b.innerText.trim())""")
+    (out / "actions.json").write_text(json.dumps(actions, ensure_ascii=False, indent=2))
     page.set_viewport_size({"width": 390, "height": 844})
     card.scroll_into_view_if_needed()
     assert card.evaluate("e => e.scrollWidth<=e.clientWidth")
     shot("03-board-30-mobile")
-    page.set_viewport_size({"width": 1360, "height": 980})
+    btn(board, "미반영·보완 17곳").click()
+    _expand_links(board)
+    expect(btn(board, "17곳 링크 복사")).to_be_in_viewport(ratio=1)
+    assert board.evaluate("e => e.scrollWidth<=e.clientWidth")
+    first_row = board.locator(".collection-row").first
+    expect(first_row).to_contain_text(AGENCIES[30][0])
+    assert first_row.evaluate(
+        "e => e.getBoundingClientRect().top >= e.previousElementSibling.getBoundingClientRect().bottom - 1"
+    )
+    shot("03-attention-mobile")
+    page.set_viewport_size({"width": 1366, "height": 768})
     btn(board, "취합 목록").click()
     expect(btn(dialog, "한 쪽 보고서 열기")).to_be_visible()
     shot("03-list-30")
@@ -687,7 +871,7 @@ def verify_collection_report(browser, host, code, site, out):
         close_and_reopen()
     passed("Two drafts and 15 missing in one filter. Closed the manager page three times and opened the one-page 1,035 report in two clicks.")
     preferences = page.get_by_role("dialog", name="보고 지침", exact=True)
-    btn(card, "보고 지침").click()
+    report_action("보고 지침").click()
     expect(preferences.get_by_label("보고 지침", exact=True)).to_have_value(instruction)
     btn(preferences, "지침 닫기").click()
     passed("30 of 47 now cover 1,035 people. Report instructions persisted after reload.")
@@ -779,6 +963,12 @@ def verify_collection_report(browser, host, code, site, out):
     corrections = [25, 28] if "fix-28" in docs else [25]
     for number, count in enumerate(corrections, start=1):
         previous_time = row.locator(".collection-when").inner_text()
+        if count == 25:
+            btn(row, "보완 확인").click()
+            btn(page.locator(".collection-detail"), "이전 반영본 열기").click()
+            expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
+            expect(reader).to_contain_text("현재 반영본")
+            _rendered(reader.frame_locator("iframe"), "교육 20명")
         reply(201 + number, 0, f"fix-{count}", correction=True)
         applied[0] = count
         # Let the real background poller discover the correction, without
@@ -791,6 +981,13 @@ def verify_collection_report(browser, host, code, site, out):
                 expect(row.locator(".collection-state")).to_have_text("반영 완료", timeout=120000)
             finally:
                 _worker(worker, loop)
+            if count == 25:
+                expect(reader).to_contain_text("이전 제출본")
+                _rendered(reader.frame_locator("iframe"), "교육 20명")
+                shot("10-kept-open")
+                btn(reader, "제출본 닫기").click()
+                btn(page.locator(".collection-detail"), "상세 닫기").click()
+                passed("An open 20-person source kept its text and changed from current to previous when 25 arrived.")
             if interrupt:
                 expect(card.locator(".report-update")).to_contain_text("1곳 반영 대기")
                 expect(btn(card, "한 쪽 보고서 열기")).to_have_count(0)
@@ -798,6 +995,7 @@ def verify_collection_report(browser, host, code, site, out):
                 btn(board, "취합 목록").click()
                 expect(btn(dialog, "보고서 갱신 중")).to_be_visible()
                 expect(btn(dialog, "한 쪽 보고서 열기")).to_have_count(0)
+                expect(dialog.locator(".collection-headline")).to_have_count(0)
                 shot("10-stale-same-count")
                 btn(dialog, "보고서 갱신 중").click()
                 expect(card).to_have_attribute("data-status", "pending")
@@ -864,7 +1062,14 @@ def verify_collection_report(browser, host, code, site, out):
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
     _rendered(reader.frame_locator("iframe"), "1,035명")
     expect(reader.frame_locator("iframe").locator("#pages .page")).to_have_count(1)
+    expect(reader).to_contain_text("이전 확정본을 보고 있습니다")
     shot("11-previous")
+    btn(reader, "최신 보고서 열기").click()
+    expect(reader.locator(".collection-old-report")).to_have_count(0)
+    expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
+    _rendered(reader.frame_locator("iframe"), f"{total:,}명")
+    expect(reader.frame_locator("iframe").locator("#pages .page")).to_have_count(1)
+    shot("11-return-to-current")
     btn(reader, "보고서 닫기").click()
     card.locator(".report-comparison summary").click()
     passed("Compared 17 added, two replaced and zero excluded against the preceding confirmation. Opened the 1,035-person original.")
@@ -882,6 +1087,7 @@ def verify_collection_report(browser, host, code, site, out):
     btn(evidence, "원문 열기").click()
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
     _rendered(reader.frame_locator("iframe"), f"교육 {corrections[-1]}명")
+    expect(reader).to_contain_text("현재 반영본")
     shot("12-current-evidence")
     original = download(btn(reader, "HWPX 다운로드"), "12-current-evidence")
     source_hash = sha256(original.read_bytes()).hexdigest()
@@ -899,6 +1105,9 @@ def verify_collection_report(browser, host, code, site, out):
     expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
     _rendered(reader.frame_locator("iframe"), "교육 20명")
     old = download(btn(reader, "HWPX 다운로드"), "13-confirmed-evidence")
+    expect(reader).to_contain_text("이전 제출본")
+    assert download_names["12-current-evidence"] != download_names["13-confirmed-evidence"]
+    shot("13-confirmed-evidence")
     old_hash = sha256(old.read_bytes()).hexdigest()
     assert old.read_bytes() == docs["0"] and old_hash == files[signed.name]["source_hashes"][0]
     btn(reader, "제출본 닫기").click()
@@ -916,7 +1125,7 @@ def verify_collection_report(browser, host, code, site, out):
     with page.expect_response(
         lambda r: r.url.endswith(f"/report/{revised}/download"), timeout=90000
     ) as response:
-        covered_file = download(btn(board, "보고서 포함 전체취합본 받기"), "14-with-report-48")
+        covered_file = download(report_action("보고서 포함 전체취합본 받기"), "14-with-report-48")
     assert response.value.ok and covered_file.read_bytes() == response.value.body()
     covered = _covered(assets, covered_file, files[final.name], checked)
     passed(
@@ -927,7 +1136,7 @@ def verify_collection_report(browser, host, code, site, out):
         # A lasting outage must stop, leave the last success accessible and
         # explain what failed. Do not shorten the service's retry schedule.
         with patch("galpi.collection_report.render", return_value={"error": "layout"}) as broken:
-            btn(card, "보고 지침").click()
+            report_action("보고 지침").click()
             preferences.get_by_label("보고 지침", exact=True).fill("제출 현황 중심")
             btn(preferences, "지침 저장").click()
             expect(preferences).not_to_be_visible()

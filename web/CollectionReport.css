@@ -1,12 +1,11 @@
-.collection-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));column-gap:12px}
-.collection-results:has(.collection-report) .collection-aggregate ol {grid-template-columns:repeat(2,minmax(0,1fr))}
-.collection-results:has(.collection-report) .collection-aggregate summary {padding:6px 0}
+.collection-results {display:grid;grid-template-columns:minmax(0,1fr)}
 .collection-report {border:1px solid var(--border);border-radius:12px;margin-top:12px;padding:12px 15px 9px;min-width:0}
 .collection-report>.collection-tools,.report-footer .collection-tools,.report-confirmed .collection-tools {
   margin:0;flex-wrap:wrap;gap:8px 12px
 }
 .collection-report>.collection-tools strong {display:flex;align-items:center;gap:6px}
-.collection-report>.collection-tools svg,.report-edited b {color:var(--brand)}
+.collection-report>.collection-tools strong svg,.report-edited b {color:var(--brand)}
+.collection-report>.collection-tools .collection-mail-actions:empty {display:none}
 .collection-report>.collection-tools strong span,.report-edited b {
   padding:2px 7px;font-size:12px;font-weight:600;background:var(--tint);color:var(--strong);border-radius:6px
 }
@@ -26,8 +25,8 @@
 .report-comparison dl,.report-comparison dd {margin:0}
 .report-comparison dl>div {padding:6px 0}
 .report-comparison dt {font-weight:600}
-.report-options {display:flex;align-items:center;gap:5px 18px;flex-wrap:wrap;margin-top:4px}
-.report-options .secondary {margin-left:auto}
+.report-extras summary {cursor:pointer;color:var(--strong);font-size:13px;font-weight:500;padding:7px 0 3px}
+.report-options {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin:6px 0}
 .report-warning {margin-top:9px;color:var(--bad);font-size:13px}
 .panel.collection.collection-report-review {width:min(740px,95vw)}
 .collection-report-review .panel-body p,.collection-report-instruction .panel-body p {margin:6px 0 12px}
@@ -43,7 +42,7 @@
 .report-proposal .collection-mail-actions {justify-content:flex-end}
 .report-ai label {display:flex;align-items:center;gap:8px;font-weight:600}
 .report-ai input[type=checkbox] {width:16px;height:16px;margin:0;padding:0;accent-color:var(--brand)}
-.collection-report-instruction .report-ai {margin-bottom:16px}
+.collection-report-instruction .report-ai {margin-bottom:16px;word-break:keep-all;overflow-wrap:anywhere}
 .collection-report-instruction .report-ai:has(:checked) {box-shadow:inset 0 0 0 1px var(--brand);background:var(--tint)}
 .collection-report-instruction .report-ai p {font-size:14px;line-height:1.55;margin:8px 0}
 .collection-report-instruction .report-ai p:last-child {margin-bottom:0}
@@ -68,6 +67,8 @@
   .collection-report .collection-mail-actions button {flex:1 0 auto}
   .collection-report :is(.primary,.secondary) {font-size:12px;padding:6px 8px}
   .report-footer {padding:12px}
+  .collection-report-instruction .report-footer button {padding:8px 10px;font-size:14px}
+  .collection-report-instruction .report-footer .collection-tools button {flex:1 0 auto}
   .report-line textarea,.collection-report-instruction textarea {font-size:16px}
   .report-options {gap:6px 9px}
   .panel.collection.collection-report-review,.panel.collection-report-review>.panel-inner {width:100vw;height:100dvh;max-height:100dvh;border-radius:0}

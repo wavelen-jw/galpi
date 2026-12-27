@@ -31,6 +31,13 @@ def _editor(p):
     return p.frame_locator('iframe[title="온편집 공동편집"]')
 
 
+def _expand_links(board):
+    controls = board.locator(".collection-links")
+    if controls.get_attribute("open") is None:
+        controls.locator("summary").click()
+    expect(btn(board, "기관명 복사")).to_be_visible()
+
+
 def _rendered(frame, token):
     # The editor renders runs and individual glyphs in separate SVG text nodes.
     pattern = re.compile(r"\s*".join(map(re.escape, token.replace(" ", ""))))
@@ -99,6 +106,7 @@ def verify_collection(browser, host, code, site, out, fixture):
     dialog = manager.get_by_role("dialog", name="자료 취합", exact=True)
     board = manager.locator(".collection-board")
     rows = board.locator(".collection-row")
+    statuses = board.get_by_label("상태별 보기", exact=True)
     detail = manager.locator(".collection-detail")
     history = detail.locator(".collection-submission")
     tally = board.locator(".collection-total")
@@ -127,7 +135,7 @@ def verify_collection(browser, host, code, site, out, fixture):
 
     def create(name, names, workspace=False):
         manager.bring_to_front()
-        btn(dialog, "새 취합").click()
+        btn(dialog, "새 한글 서식으로 요청하기").click()
         if workspace:
             btn(dialog, "업무공간에서 선택").click()
             picker = manager.locator(".collection-picker")
@@ -153,7 +161,20 @@ def verify_collection(browser, host, code, site, out, fixture):
             expect(deadline).to_have_value(friday.isoformat())
         chosen = deadline.input_value()
         expect(dialog).to_contain_text(f"{len(names)}곳 · 중복 1개 제외")
+        expect(dialog.locator(".collection-duplicates")).to_contain_text(names[0])
         if not workspace:
+            with manager.expect_file_chooser() as choose:
+                btn(dialog, "기기에서 선택").click()
+            choose.value.set_files({"name": "bad.hwpx", "mimeType": "application/octet-stream", "buffer": b"bad"})
+            btn(dialog, "취합 시작").click()
+            expect(dialog.get_by_role("alert")).to_contain_text("한글에서 HWPX로 다시 저장")
+            manager.screenshot(path=out / "01-invalid.png")
+            with manager.expect_file_chooser() as choose:
+                btn(dialog, "기기에서 선택").click()
+            choose.value.set_files(fixture)
+            expect(field).to_have_value(name)
+            expect(deadline).to_have_value(chosen)
+            expect(dialog.get_by_role("alert")).to_have_count(0)
             manager.screenshot(path=out / "01-create.png")
         started = time.monotonic()
         btn(dialog, "취합 시작").click()
@@ -260,7 +281,8 @@ def verify_collection(browser, host, code, site, out, fixture):
     expect(member.locator(".collection-empty")).to_be_visible()
     btn(member.get_by_role("dialog", name="자료 취합"), "닫기").click()
     manager.bring_to_front()
-    expect(btn(board, "미제출 3")).to_be_visible()
+    expect(statuses).to_be_visible()
+    expect(statuses.locator('option[value="waiting"]')).to_have_text("미제출 3")
     _cell(guest, g)
     guest.keyboard.insert_text("교육 20명")
     _rendered(g, "교육 20명")
@@ -331,9 +353,9 @@ def verify_collection(browser, host, code, site, out, fixture):
         text = frame.locator("#pages .page").first.locator("svg").first.text_content()
         assert excluded not in "".join(text.split())
     manager.bring_to_front()
-    expect(btn(board, "작성 중 1")).to_be_visible(timeout=15000)
+    expect(statuses.locator('option[value="editing"]')).to_have_text("작성 중 1", timeout=15000)
     for state, org in zip(("반영 완료", "작성 중", "미제출"), small, strict=True):
-        btn(board, state + " 1").click()
+        statuses.select_option(label=state + " 1")
         expect(rows).to_have_count(1)
         expect(rows).to_contain_text(org)
     btn(board, "전체 3").click()

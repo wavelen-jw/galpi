@@ -130,7 +130,9 @@ def test_restart_and_uid_reuse_do_not_skip_or_double_count(manager, inbox):
     a = reply("first", table(2, "교육 20명"))
     b = reply("second", table(2, "교육 21명"), sender="누리군 <nuri@example.org>")
     lab.append("inbox", a)
+    assert manager.get(JOBS).json()[0]["mailPending"] is True
     initial = manager.post(path + "/check").json()
+    assert not manager.get(JOBS).json()[0].get("mailPending")
     assert initial["applied"] == 1 and initial["mail"]["last"]
     n = lab.append("inbox", b)
     lab.drop_next("inbox", n)

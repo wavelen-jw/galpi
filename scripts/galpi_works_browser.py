@@ -14,7 +14,7 @@ import time
 
 from playwright.sync_api import expect
 
-from galpi_collection_browser import _cell, _document, _rendered
+from galpi_collection_browser import _cell, _document, _expand_links, _rendered
 from galpi_collection_mail_browser import (
     MANAGER, OLD, ROSTER, SECOND, TITLE, _page, _ready_results, _start_from_mail, _worker,
 )
@@ -26,7 +26,7 @@ A, B, C = (name for name, _ in ROSTER)
 REQUEST = 9007199254740993  # A valid int64, deliberately unsafe as a JS number.
 
 
-def _member(browser, host, code, name, email, *, enter=True):
+def _member(browser, host, code, name, email, *, enter=True, login_form=None):
     page = _page(browser)
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)
     page.goto(host + "/")
@@ -35,8 +35,23 @@ def _member(browser, host, code, name, email, *, enter=True):
     page.locator("#account-name").fill(name)
     page.locator("#signup-code").fill(code)
     btn(page, "가입하고 비밀번호 받기").click()
+    if login_form:
+        password = page.locator("#issued-password").input_value()
     btn(page, "보관했어요. 시작하기").click()
     expect(page.locator("#chat-sidebar .identity")).to_contain_text(name)
+    if login_form:
+        # Exercise login from a clean profile. Never save the password or session in the evidence.
+        page.context.close()
+        page = _page(browser)
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=host)
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.goto(host + "/")
+        page.get_by_role("link", name="로그인", exact=True).click()
+        page.screenshot(path=login_form)
+        page.locator("#account-email").fill(email)
+        page.locator("#account-password").fill(password)
+        btn(page, "로그인").click()
+        expect(page.locator("#chat-sidebar .identity")).to_contain_text(name)
     if enter:
         btn(page, "자료 취합").click()
     return page
@@ -79,6 +94,9 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
     mail = board.locator(".collection-mail")
     tally = board.locator(".collection-total")
     detail = page.locator(".collection-detail")
+    picker = page.locator(".collection-mail-picker")
+    sent = picker.locator(".collection-sent")
+    settings = dialog.locator(".collection-account > details")
 
     def passed(label):
         print("PASS", label, flush=True)
@@ -92,13 +110,27 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
         assert not any(secret in visible for secret in (lab.secret, *lab.access, *lab.refresh, *lab.files))
         active.screenshot(path=out / (label + ".png"))
 
-    def connect(label="네이버웍스 연결", server=lab):
+    def manage():
+        # A grant requiring reauthorization exposes its controls directly.
+        expect(dialog.locator(".collection-account")).to_be_visible()
+        if settings.is_visible() and settings.get_attribute("open") is None:
+            settings.locator("summary").click()
+
+    def connect(*, reauth=False, server=lab):
+        if reauth:
+            manage()
         count = server.calls["authorization_code"]
         with page.expect_popup() as opening:
-            btn(dialog, label).click()
+            btn(dialog, "네이버웍스 재인증" if reauth else "보낸 메일에서 회신 모으기").click()
         if not opening.value.is_closed():
             opening.value.wait_for_event("close", timeout=15000)
-        expect(btn(dialog, "네이버웍스 재인증")).to_be_enabled(timeout=10000)
+        # Starting from mail resumes the original action. Account maintenance
+        # stays on the jobs screen instead of opening an unsolicited picker.
+        expect(settings if reauth else picker).to_be_visible(timeout=10000)
+        if reauth:
+            manage()
+            expect(btn(settings, "네이버웍스 재인증")).to_be_enabled()
+            expect(picker).to_have_count(0)
         assert server.calls["authorize"] == server.calls["authorization_code"] == count + 1
 
     def row(name):
@@ -127,6 +159,7 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
         return {r["name"]: (r["hash"], r["n"]) for r in rows}
 
     def links():
+        _expand_links(board)
         btn(board, "전체 링크 복사").click()
         expect(board.locator(".collection-notice")).to_contain_text("링크")
         result = dict(line.split("\t", 1) for line in page.evaluate("navigator.clipboard.readText()").splitlines())
@@ -148,12 +181,13 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
         downloads[path.name] = file_sha
         btn(reader, "제출본 닫기").click()
 
+    expect(btn(dialog, "보낸 메일에서 회신 모으기")).to_be_enabled()
+    expect(btn(dialog, "새 한글 서식으로 요청하기")).to_be_visible()
+    expect(dialog.locator(".collection-empty")).to_be_visible()
+    shot("00-start")
     connect()
-    shot("01-connected")
-    btn(dialog, "보낸 메일로 시작").click()
-    picker = page.locator(".collection-mail-picker")
-    sent = picker.locator(".collection-sent")
     expect(sent.filter(has_text=OLD)).to_be_visible()
+    shot("01-connected")
     picker.get_by_label("보낸 메일 검색").fill("2027년 1월")
     expect(sent).to_have_count(1)
     assert lab.calls["search"] > 0
@@ -336,7 +370,7 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
     lab.account = "other@example.org"
     lab.add(REQUEST, start, TITLE, template, recipients=AGENCIES)
     reply(306, 3, new, topic=correction)
-    connect("네이버웍스 재인증")
+    connect(reauth=True)
     reopen()
     scan()
     expect(mail.get_by_role("alert")).to_be_visible()
@@ -344,14 +378,16 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
     shot("16-wrong-account")
     lab.account = account
     btn(board, "취합 목록").click()
-    connect("네이버웍스 재인증")
+    connect(reauth=True)
     reopen()
     scan()
     expect(mail.get_by_role("alert")).to_have_count(0)
     assert records() == completed and urls == links()
 
     other = _member(browser, host, code, "시험관리자", "other@example.org")
-    expect(btn(other, "네이버웍스 연결")).to_be_visible()
+    expect(btn(other, "보낸 메일에서 회신 모으기")).to_contain_text("네이버웍스에 연결")
+    expect(other.locator(".collection-empty")).to_be_visible()
+    expect(other.locator(".collection-account > details")).to_have_count(0)
     expect(other.locator(".collection-job")).to_have_count(0)
     with site.db() as db:
         job = db.execute("SELECT id FROM hwpx_collections WHERE manager=? AND title=?", (user, TITLE)).fetchone()[0]
@@ -376,7 +412,11 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
         page.goto(host + "/", wait_until="domcontentloaded")
         btn(page, "자료 취합").click()
         connect(server=alternate)
-        btn(dialog, "새 취합").click()
+        expect(sent).to_have_count(1)
+        expect(sent).to_contain_text("별도 환경")
+        btn(picker, "닫기").click()
+        expect(settings).to_be_visible()
+        btn(dialog, "새 한글 서식으로 요청하기").click()
         btn(dialog, "요청 메일 선택").click()
         expect(sent).to_have_count(1)
         expect(sent).to_contain_text("별도 환경")
@@ -393,13 +433,15 @@ def verify_collection_works(browser, host, code, site, out, fixture, inputs):
 
     # Disconnect then reconnect inside an existing independent collection.
     btn(board, "취합 목록").click()
+    manage()
     page.once("dialog", lambda dialog: dialog.accept())
     btn(dialog, "네이버웍스 연결 해제").click()
-    expect(btn(dialog, "네이버웍스 연결")).to_be_visible()
+    expect(btn(dialog, "보낸 메일에서 회신 모으기")).to_contain_text("네이버웍스에 연결")
+    expect(settings).to_have_count(0)
     assert records() == completed and lab.calls["revoke"] >= 1
     lab.add(102, start, SECOND, template, recipients=ROSTER[:1])
     reply(307, 0, topic="Re: " + SECOND, thread=102)
-    btn(dialog, "새 취합").click()
+    btn(dialog, "새 한글 서식으로 요청하기").click()
     with page.expect_file_chooser() as upload:
         btn(dialog, "기기에서 선택").click()
     upload.value.set_files(fixture)

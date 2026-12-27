@@ -14,8 +14,8 @@ from defusedxml import ElementTree as ET
 from playwright.sync_api import expect
 
 from galpi.onedit import weekly
-from galpi_collection_browser import _document, _editor, _rendered
-from galpi_collection_mail_browser import MANAGER, TITLE, _page, _ready_results, _start_from_mail, _worker
+from galpi_collection_browser import _document, _editor, _expand_links, _rendered
+from galpi_collection_mail_browser import MANAGER, TITLE, _expand_book, _page, _ready_results, _start_from_mail, _worker
 from galpi_panel_browser import btn
 from galpi_works_browser import A, B, C, AGENCIES, REQUEST, _member
 
@@ -163,6 +163,8 @@ def verify_collection_review(browser, host, code, site, out):
     board = page.locator(".collection-board")
     total = board.locator(".collection-total")
     filters = board.locator(".collection-filter")
+    statuses = filters.get_by_label("상태별 보기", exact=True)
+    needs_review = statuses.locator('option[value="review"]')
     detail = page.locator(".collection-detail")
     review = detail.locator(".collection-review")
     aggregate = board.locator(".collection-aggregate")
@@ -193,6 +195,7 @@ def verify_collection_review(browser, host, code, site, out):
         expect(board.locator(".collection-mail [role=alert]")).to_have_count(0)
 
     def roster():
+        _expand_links(board)
         btn(board, "전체 링크 복사").click()
         expect(board.locator(".collection-notice")).to_contain_text("링크")
         pairs = page.evaluate("navigator.clipboard.readText()").splitlines()
@@ -231,6 +234,7 @@ def verify_collection_review(browser, host, code, site, out):
 
     def merged(label, peek=False):
         ready()
+        _expand_book(aggregate)
         if peek:
             btn(aggregate, "전체취합본 열기").click()
             expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
@@ -284,19 +288,22 @@ def verify_collection_review(browser, host, code, site, out):
             expect(listed).to_contain_text(marker)
         assert listed.locator("b").inner_text() != listed.inner_text()
 
+    grants = lab.calls["authorization_code"]
     with page.expect_popup() as popup:
-        btn(dialog, "네이버웍스 연결").click()
+        btn(dialog, "보낸 메일에서 회신 모으기").click()
     if not popup.value.is_closed():
         popup.value.wait_for_event("close")
-    expect(btn(dialog, "네이버웍스 재인증")).to_be_enabled()
-    btn(dialog, "새 취합").click()
-    btn(dialog, "요청 메일 선택").click()
-    page.locator(".collection-sent").filter(has_text=TITLE).click()
+    picker = page.locator(".collection-mail-picker")
+    expect(picker).to_be_visible()
+    assert lab.calls["authorize"] == lab.calls["authorization_code"] == grants + 1
+    picker.locator(".collection-sent").filter(has_text=TITLE).click()
     _start_from_mail(page, dialog, "30/47")
     urls = roster()
     ready()
-    for name in ["미제출 16", "작성 중 0", "보완 필요 1", "반영 완료 30"]:
-        expect(btn(filters, name)).to_be_visible()
+    expect(statuses).to_be_visible()
+    expect(statuses.locator("option:not(:disabled)")).to_have_text(
+        ["미제출 16", "작성 중 0", "보완 필요 1", "반영 완료 30"]
+    )
     assert recorded(B) == (None, 1)
     assert all(recorded(AGENCIES[i][0]) == (hashlib.sha256(docs[str(i)]).hexdigest(), 1) for i in applied)
     shot("01-thirty-of-47")
@@ -307,7 +314,7 @@ def verify_collection_review(browser, host, code, site, out):
     btn(filters, "미반영·보완 17곳").click()
     expect(rows).to_have_count(17)
     expect(row(B)).to_have_count(1)
-    btn(filters, "보완 필요 1").click()
+    statuses.select_option(label="보완 필요 1")
     expect(rows).to_have_count(1)
     btn(row(B), "보완 확인").click()
     issues(review)
@@ -358,9 +365,10 @@ def verify_collection_review(browser, host, code, site, out):
     assert submitted.get("review") and submitted["review"]["id"] != submitted["current"]["id"]
     page.bring_to_front()
     expect(row(A)).to_contain_text("보완 필요 · 이전본 반영 중", timeout=30000)
-    expect(btn(filters, "보완 필요 2")).to_be_visible()
+    expect(needs_review).to_have_text("보완 필요 2")
     assert recorded(A) == (old[0], 2)
     ready()
+    _expand_book(aggregate)
     kept = save(btn(aggregate, "전체취합본 다운로드"), "05-kept-30")
     assert kept.read_bytes() == first.read_bytes()
     btn(filters, "미반영·보완 18곳").click()
@@ -398,7 +406,7 @@ def verify_collection_review(browser, host, code, site, out):
     guest.context.close()
     page.bring_to_front()
     expect(row(A)).to_contain_text("반영 완료", timeout=30000)
-    expect(btn(filters, "보완 필요 1")).to_be_visible()
+    expect(needs_review).to_have_text("보완 필요 1")
     assert recorded(A)[1] == 3 and recorded(A)[0] != old[0]
     applied[0] = "교육 25명"
     updated = merged("09-revised-30", peek=True)
@@ -418,7 +426,7 @@ def verify_collection_review(browser, host, code, site, out):
     applied[1] = "교육 18명"
     ready()
     assert recorded(B)[0] and recorded(B)[1] == 2
-    expect(btn(filters, "보완 필요 0")).to_be_visible()
+    expect(needs_review).to_have_text("보완 필요 0")
     report(
         "An incomplete mail submission was completed on its own coauthor link. The applied tally moved from 30/47 to 31/47."
     )
@@ -437,7 +445,7 @@ def verify_collection_review(browser, host, code, site, out):
     applied[2] = ""
     ready()
     assert recorded(C) == (hashlib.sha256(docs["2"]).hexdigest(), 1)
-    expect(btn(filters, "보완 필요 0")).to_be_visible()
+    expect(needs_review).to_have_text("보완 필요 0")
     report(
         "The manager explicitly accepted a blank exception. It entered the roster once with its original HWPX preserved."
     )

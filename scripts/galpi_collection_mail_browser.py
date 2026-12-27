@@ -17,7 +17,7 @@ from threading import Event
 
 from playwright.sync_api import expect
 
-from galpi_collection_browser import _cell, _document, _rendered
+from galpi_collection_browser import _cell, _document, _expand_links, _rendered
 from galpi_panel_browser import btn
 from galpi_test_imap import IMAPLab
 
@@ -73,6 +73,16 @@ def _start_from_mail(page, dialog, expected):
     expect(btn(board, "메일 확인")).to_be_enabled()
 
 
+def _expand_book(aggregate):
+    book = aggregate.locator(".collection-book")
+    summary = aggregate.locator(".collection-book > summary")
+    expect(summary).to_be_visible()
+    if book.get_attribute("open") is None:
+        summary.click()
+    expect(btn(aggregate, "전체취합본 열기")).to_be_enabled()
+    expect(btn(aggregate, "전체취합본 다운로드")).to_be_enabled()
+
+
 def _ready_results(board, scope):
     # Wait for the background publishers before tearing down the test server.
     for selector in (".collection-report", ".collection-aggregate"):
@@ -81,7 +91,7 @@ def _ready_results(board, scope):
         assert panel.get_attribute("data-status") == "ready", panel.inner_text()[:240]
         expect(panel).to_contain_text(scope + "곳 반영")
     expect(btn(board, "한 쪽 보고서 열기")).to_be_enabled()
-    expect(btn(board, "전체취합본 열기")).to_be_enabled()
+    _expand_book(board.locator(".collection-aggregate"))
 
 
 def _worker(worker, loop, interval=None):
@@ -164,6 +174,7 @@ def verify_collection_mail(browser, host, code, site, out, fixture, inputs):
         expect(btn(mail, "메일 확인")).to_be_enabled()
 
     def links():
+        _expand_links(board)
         btn(board, "전체 링크 복사").click()
         expect(board.locator(".collection-notice")).to_contain_text("링크")
         result = dict(line.split("\t", 1) for line in page.evaluate("navigator.clipboard.readText()").splitlines())
@@ -261,7 +272,7 @@ def verify_collection_mail(browser, host, code, site, out, fixture, inputs):
         past = lab.append("inbox", _message("dec-c", requested + timedelta(hours=8), "Re: " + OLD,
                                             data[25], author=ROSTER[2], parent="dec"))
         btn(page, "자료 취합").click()
-        btn(dialog, "보낸 메일로 시작").click()
+        btn(dialog, "보낸 메일에서 회신 모으기").click()
         select_sent(TITLE)
         expect(dialog.get_by_label("취합명", exact=True)).to_have_value(TITLE)
         expect(dialog.get_by_label("제출 기한", exact=True)).to_have_value("2027-01-08")
@@ -449,7 +460,7 @@ def verify_collection_mail(browser, host, code, site, out, fixture, inputs):
         lab.append("inbox", _message("another-a", requested + timedelta(hours=8), "Re: " + SECOND,
                                      data[20], author=ROSTER[0], parent="another"))
         btn(board, "취합 목록").click()
-        btn(dialog, "새 취합").click()
+        btn(dialog, "새 한글 서식으로 요청하기").click()
         with page.expect_file_chooser() as upload:
             btn(dialog, "기기에서 선택").click()
         upload.value.set_files(fixture)

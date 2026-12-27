@@ -19,10 +19,16 @@ def test_manager_list_combines_unapplied_and_pending_review_once(manager, browse
     assert other.get(JOBS).json() == []
     targets = manager.get(path).json()["targets"]
 
-    def summary(applied, attention, state, count):
-        assert manager.get(JOBS).json() == [
+    def summary(applied, attention, state, count, value=None):
+        listed = manager.get(JOBS).json()
+        headline = listed[0].pop("headline", None)
+        if value is None:
+            assert headline is None
+        else:
+            assert headline.endswith(f"합계 {value}명")
+        assert listed == [
             dict(id=key, title="교육 조사", deadline="2027-01-01", total=2, applied=applied,
-                 attention=attention, reportStatus=state, reportCount=count)
+                 attention=attention, reportStatus=state, reportCount=count, mailPending=True)
         ]
 
     summary(0, 2, "waiting", 0)
@@ -31,17 +37,21 @@ def test_manager_list_combines_unapplied_and_pending_review_once(manager, browse
     deliver(form("교육 20명"), 2)
     summary(1, 1, "pending", 0)
     refresh()
-    summary(1, 1, "ready", 1)
+    summary(1, 1, "ready", 1, 20)
     deliver(form("교육 30명"), 3, agency=targets[1]["id"])
     summary(2, 0, "pending", 1)
     refresh()
-    summary(2, 0, "ready", 2)
+    summary(2, 0, "ready", 2, 50)
     deliver(form(" ", optional="잘못된 정정"), 4)
     summary(2, 1, "pending", 2)
     refresh()
-    summary(2, 1, "ready", 2)
+    summary(2, 1, "ready", 2, 50)
     deliver(form("교육 25명"), 5)
     summary(2, 0, "pending", 2)
+    refresh()
+    summary(2, 0, "ready", 2, 55)
+    # A total covering only one agency is not a headline for the whole job.
+    deliver(form("해당 없음"), 6, agency=targets[1]["id"])
     refresh()
     summary(2, 0, "ready", 2)
     assert other.get(JOBS).json() == []
@@ -90,14 +100,16 @@ def test_ready_state_requires_exact_current_publication(manager, project, job, f
         else:
             items[0][field] = "other"
         db.execute("UPDATE collection_reports SET manifest=? WHERE job=?", (json.dumps(items), key))
-    assert manager.get(JOBS).json()[0]["reportStatus"] == "failed"
+    listed = manager.get(JOBS).json()[0]
+    assert listed["reportStatus"] == "failed" and "headline" not in listed
     invalid = status()
     assert invalid["status"] == "failed" and invalid["error"]
     assert change("confirm").status_code == 409
     assert change("retry").is_success
     replacement = refresh()
     assert replacement["status"] == "ready" and replacement["current"]["source"] != source
-    assert manager.get(JOBS).json()[0]["reportStatus"] == "ready"
+    listed = manager.get(JOBS).json()[0]
+    assert listed["reportStatus"] == "ready" and listed["headline"].endswith("20명")
 
 
 def test_resubmitting_the_applied_original_clears_a_held_notice_without_changing_edition(manager, project, job):

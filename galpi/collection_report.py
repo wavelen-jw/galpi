@@ -99,8 +99,11 @@ def summaries(db, user):
     for row in db.execute(
         """SELECT c.id,c.title,c.deadline,r.state,r.version AS expected_version,
                   r.generation AS expected_generation,r.requested AS expected_time,
+                  m.job IS NOT NULL AND m.success IS NULL AS mail_pending,
+                  json_extract(p.lines,'$[0].headline') AS headline,
                   p.version,p.generation,p.requested,p.pages,p.manifest
            FROM hwpx_collections c LEFT JOIN collection_report_runs r ON r.job=c.id
+           LEFT JOIN collection_mail m ON m.job=c.id
            LEFT JOIN collection_reports p ON p.job=c.id AND p.version=(
                SELECT max(version) FROM collection_reports WHERE job=c.id)
            WHERE c.manager=? ORDER BY c.rowid DESC""", (user,)
@@ -110,9 +113,12 @@ def summaries(db, user):
         run = dict(state=row["state"] or "waiting", version=row["expected_version"],
                    generation=row["expected_generation"], requested=row["expected_time"])
         status, _, items = publication(run, row, applied)
-        result.append(dict(id=row["id"], title=row["title"], deadline=row["deadline"],
-                           total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
-                           reportStatus=status, reportCount=len(items)))
+        summary = dict(id=row["id"], title=row["title"], deadline=row["deadline"],
+                       total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
+                       reportStatus=status, reportCount=len(items), mailPending=bool(row["mail_pending"]))
+        if status == "ready" and row["headline"]:
+            summary["headline"] = row["headline"]
+        result.append(summary)
     return result
 
 
@@ -554,6 +560,12 @@ async def build(bridge, job):
                     error = "integrity"
                     break
                 stage = "integrity"
+                # Show one comparable total on the manager's list. Bind it to the exact
+                # publication, without parsing an AI draft or changing the HWPX.
+                metrics, ranked, totals, _, _ = analysis.measures(facts, task["instruction"])
+                if ranked and len(totals[ranked[0]]) == len(facts):
+                    label, value = metrics[0]
+                    selected[0]["headline"] = f"{label} 합계 {value}"
                 await asyncio.to_thread(publish, store, task, items, selected, result, guard is not None, guard)
                 return
             if error != "overflow":

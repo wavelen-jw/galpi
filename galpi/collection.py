@@ -119,7 +119,8 @@ class Existing(Exception):
 
 
 def create(store, user, start, filename, data, spec=None):
-    require(data and valid_empty_hwpx(data), 422)
+    if not data or not valid_empty_hwpx(data):
+        raise HTTPException(422, "collection_template")
     job = uid("C")
     names = roster(start.names)
     deadline = start.deadline.isoformat()
