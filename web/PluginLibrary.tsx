@@ -15,7 +15,8 @@ export type PluginItem = Edition & {
   id:string; owned:boolean; installed:boolean; author:string; users?:string[]; orgs?:string[];
   latest:number; versions:Version[];
 };
-type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[]};
+type ServiceChoice = {name:string;url:string;login:boolean};
+type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
 type LibraryProps = {account:string; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
 type Page = "list"|"register"|"detail"|"share"|"publish"|"versions"|"data";
@@ -62,13 +63,16 @@ function releasePreview(account:string,run:string) {
   if(run)void pluginRequest(account,{action:"release",run}).catch(()=>{ /* Tickets also expire on the server. */ });
 }
 
-function Register({account,item,run,created}:{account:string; item?:PluginItem; run:Run; created:(item:PluginItem)=>void}) {
+function Register({account,item,services=[],run,created}:{
+  account:string;item?:PluginItem;services?:ServiceChoice[];run:Run;created:(item:PluginItem)=>void
+}) {
   const [name,setName]=useState(item?.name??"");
   const [description,describe]=useState(item?.description??"");
   const [notes,setNotes]=useState("");
   const [approved,approve]=useState(false);
   const [remote,setRemote]=useState(item?.kind==="url");
   const [url,setUrl]=useState(item?.url??"");
+  const service=services.find(option=>option.url===url.trim());
   const [file,setFile]=useState<File>();
   const [preview,setPreview]=useState<PluginTicket>();
   const connection=usePluginLaunch(account);
@@ -128,10 +132,24 @@ function Register({account,item,run,created}:{account:string; item?:PluginItem; 
           {isURL?"내부 서비스 URL":"HTML·ZIP 파일"}
         </button>)}
       </div>
-      {remote?<label className="pl-field">내부 서비스 주소
-        <input type="url" value={url} placeholder="https://…" onChange={e=>{setUrl(e.target.value);resetPreview();}}/>
-        <small>허용된 내부 HTTPS 주소만 입력하세요. 본인 인증이 필요하면 미리보기와 실행 시 별도로 로그인합니다.</small>
-      </label>:<label className="pl-field">플러그인 파일
+      {remote?<>
+        {!!services.length&&<label className="pl-field">허용된 내부 서비스
+          <select aria-label="허용된 내부 서비스" value={service?.url??""} onChange={e=>{
+            const target=services.find(option=>option.url===e.target.value);
+            if(target&&(!name.trim()||(!item&&name===service?.name.slice(0,60))))setName(target.name.slice(0,60));
+            setUrl(e.target.value);resetPreview();
+          }}>
+            <option value="">주소 직접 입력</option>
+            {services.map(option=><option key={option.url} value={option.url}>
+              {option.name} · {option.login?"개인 로그인":"로그인 없이 연결"}
+            </option>)}
+          </select>
+        </label>}
+        <label className="pl-field">내부 서비스 주소
+          <input type="url" aria-label="내부 서비스 주소" value={url} placeholder="https://…" onChange={e=>{setUrl(e.target.value);resetPreview();}}/>
+          <small>허용된 내부 HTTPS 주소만 입력하세요. 본인 인증이 필요하면 미리보기와 실행 시 별도로 로그인합니다.</small>
+        </label>
+      </>:<label className="pl-field">플러그인 파일
         <input type="file" aria-label="플러그인 파일" accept=".htm,.html,.zip" onChange={e=>{
           const next=e.target.files?.[0];
           setFile(next);resetPreview();
@@ -268,7 +286,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
     if(!item)return;
     void run(async()=>{
       const next=await pluginRequest<Catalog>(account,{action,id:item.id,version:item.version,latest:item.latest,...extra});
-      setCatalog(next);changed();
+      setCatalog({...next,services:next.services??catalog?.services});changed();
       if(action==="delete"||action==="remove"){
         show("list");say(action==="delete"?"플러그인을 삭제했습니다.":"내 플러그인에서 제거했습니다.");
       } else {
@@ -343,7 +361,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
               </button>)}
             </div>}
         </>}
-        {(page==="register"||page==="publish") && <Register account={account} item={page==="publish"?item:undefined} run={run} created={created=>{
+        {(page==="register"||page==="publish") && <Register account={account} services={catalog?.services} item={page==="publish"?item:undefined} run={run} created={created=>{
           if(!catalog)return;
           setCatalog({...catalog,items:[created,...catalog.items.filter(it=>it.id!==created.id)]});
           setMine(true);setFilter("전체");search("");show("detail",created.id);changed();

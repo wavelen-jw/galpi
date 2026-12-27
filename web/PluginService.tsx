@@ -4,7 +4,7 @@ import {Icon,Modal,useAction} from "./ui";
 import "./pluginService.css";
 
 type Operation={method:"GET"|"POST";endpoint:string;label:string;query?:string[]};
-type Service={name:string;url:string;login:boolean;loginUrl?:string;apis:Operation[]};
+type Service={name:string;url:string;login:boolean;loginUrl?:string;revision?:string;apis:Operation[]};
 export type PluginTicket={src:string;run:string;resume?:string;service?:Service};
 type RequestData=Record<string,unknown>|FormData;
 type Challenge={login:Service};
@@ -26,12 +26,15 @@ export async function pluginRequest<T>(account:string, data:RequestData,signal?:
   return body;
 }
 
-function authenticated(data:RequestData,serviceUrl:string,credentials:Record<string,string>) {
-  if(!(data instanceof FormData))return {...data,serviceUrl,credentials};
+function authenticated(data:RequestData,service:Service,credentials:Record<string,string>) {
+  // Bind the answer to the configuration shown at consent, even if its URL stays the same.
+  const {url:serviceUrl,revision:serviceRevision}=service;
+  if(!(data instanceof FormData))return {...data,serviceUrl,serviceRevision,credentials};
   // Do not add credentials to the form that was used to request a preview.
   const copy=new FormData();
   data.forEach((value,key)=>copy.append(key,value));
   copy.set("serviceUrl",serviceUrl);
+  if(serviceRevision!==undefined)copy.set("serviceRevision",serviceRevision);
   copy.set("credentials",JSON.stringify(credentials));
   return copy;
 }
@@ -53,8 +56,8 @@ function Connect({account,prompt,close}:{account:string;prompt:Pending;close:(p:
     }
     setWorking(true);fail("");
     try {
-      const result=await pluginRequest<PluginTicket|Challenge>(account,authenticated(prompt.data,service.url,credentials));
-      if("login" in result)throw Error();
+      const result=await pluginRequest<PluginTicket|Challenge>(account,authenticated(prompt.data,service,credentials));
+      if("login" in result)throw new PluginError(409,"서비스 설정을 다시 확인해야 합니다. 창을 닫고 다시 연결하세요.");
       close(prompt,result);
     } catch(e) {
       fail(e instanceof PluginError?e.message:"내부 서비스에 연결하지 못했습니다. 다시 시도해 주세요.");
@@ -128,7 +131,8 @@ export function usePluginLaunch(account:string,scope="") {
       setPrompt(current.current);
     });
   }
-  return {launch,dialog:prompt&&<Connect account={account} prompt={prompt} close={close}/>};
+  return {launch,dialog:prompt&&<Connect key={JSON.stringify([prompt.service.url,prompt.service.revision])}
+    account={account} prompt={prompt} close={close}/>};
 }
 
 type ApiReply={status:number;body:string;contentType:string};

@@ -173,6 +173,15 @@ def restore(src, dest, expected):
                 else:
                     continue
                 pg.execute("UPDATE galpi_connectors SET config=%s WHERE id=%s", (json.dumps(item), key))
+        # A private IP can identify an entirely different service on another network.
+        from .plugin_admin import SETTING as web_apps
+        row = pg.execute("SELECT value FROM settings WHERE name=%s", (web_apps,)).fetchone()
+        if row:
+            profiles = json.loads(row[0])
+            for app in profiles.values():
+                app.update(enabled=False, tested=False, revision=app["revision"]+1,
+                           error="복원 후 내부 주소와 인증서를 확인하고 연결을 시험하세요.")
+            pg.execute("UPDATE settings SET value=%s WHERE name=%s", (json.dumps(profiles), web_apps))
         # A snapshot cannot cover spending or tighter limits set after it was
         # taken. Freeze a pre-existing ledger without changing any of its rows.
         # Older archives can predate both ledger tables.

@@ -53,7 +53,7 @@ def _login(raw, endpoint):
     return login
 
 
-def parse_apps(entries, network):
+def parse_apps(entries, network, *, standalone=False):
     if not isinstance(entries, list):
         raise ValueError
     apps = {}
@@ -81,7 +81,7 @@ def parse_apps(entries, network):
         apis = raw.get("apis", [])
         if (url in apps or not all(re.fullmatch(r"[0-9a-f]{32}", u) for u in users)
                 or (("users" in raw or "orgs" in raw) and not (users or orgs))
-                or not isinstance(apis, list) or not (apis or login)
+                or not isinstance(apis, list) or not (apis or login or standalone)
                 or not isinstance(assets, list) or len(assets) != len(set(assets))):
             raise ValueError
         for asset in assets:
@@ -121,6 +121,7 @@ class Service:
     users: list[str]
     orgs: list[str]
     network: NetworkPolicy = field(repr=False)
+    revision: str = ""
 
     @property
     def endpoints(self):

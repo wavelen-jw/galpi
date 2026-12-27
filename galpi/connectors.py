@@ -510,6 +510,9 @@ class Registry:
 
     def admin(self, name, uid, data):
         action = data.get("action")
+        if isinstance(action, str) and action.startswith("web."):
+            from . import plugin_admin
+            return plugin_admin.admin(self, name, uid, data)
         if action == "discover":
             with self.store.db() as db:
                 self._admin(db, name, uid)

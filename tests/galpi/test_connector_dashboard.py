@@ -271,3 +271,93 @@ def test_admin_maps_nested_sample_into_ordered_fields_and_exports_without_trial_
         page.wait_for_selector("#records details")
         for value in ("지표 | 교육", "값 | 42", "2026-A", "https://stats.test/42"):
             assert value in page.text_content("#records")
+
+
+def test_internal_web_app_editor_keeps_test_secrets_separate_and_limits_probes():
+    base = "https://desk.internal:8443"
+    member = "a"*32
+    source = dict(id="source", name="자료원", revision=1, kind="get", endpoint=base+"/search",
+                  auth="none", audience="all", models=["luna"])
+    managed = dict(id="file-only", revision=0, managed=True, enabled=True, tested=False, error="",
+                   config=dict(name="기존 웹앱",url=base+"/other"))
+    options = dict(accounts={member:"동료"}, orgs=["가상 기관"], server_hosts=["desk.internal:8443"])
+    items, requests = [managed], []
+
+    def serve(route):
+        if route.request.url != "https://admin.test/work/ops/connectors":
+            return route.abort()
+        if route.request.method == "GET":
+            return route.fulfill(body=dashboard("1"*32, dict(example(),items=[source])),
+                                 content_type="text/html; charset=utf-8", headers={"Content-Security-Policy":CSP})
+        body = route.request.post_data_json
+        requests.append(body)
+        if body["action"] == "web.save":
+            items[1:] = [dict(id="new", revision=body.get("revision",0)+1, managed=False,
+                              enabled=False, tested=False, error="", config=body["config"])]
+        if body["action"] == "web.test":
+            items[1].update(revision=2, tested=True)
+        return route.fulfill(json=dict(items=items, options=options, result=dict(id=items[-1]["id"])))
+
+    with screen(serve) as page:
+        page.set_viewport_size(dict(width=390,height=840))
+        page.click("#web-tab")
+        page.wait_for_selector("#web-managed")
+        assert not page.is_visible("#web-modify") and not page.is_visible("#web-test")
+        page.click("#web-new")
+        page.fill("#web-name","내부 접수")
+        page.fill("#web-url",base+"/desk")
+        page.fill("#web-ip","10.99.0.10")
+        page.select_option("#web-trust","server")
+        page.select_option("#web-login","cookie")
+        page.select_option("#web-encoding","form")
+        page.fill("#web-login-path","/login")
+        page.fill("#web-cookie-name","session_id")
+        page.fill("#web-assets","/app.js\n/style.css")
+        for index, (method,label,path) in enumerate([("GET","조회","/list"), ("POST","저장","/write")]):
+            page.click("#web-add-api")
+            row = page.locator("#web-apis .web-api").nth(index)
+            row.locator("[data-key=method]").select_option(method)
+            row.locator("[data-key=label]").fill(label)
+            row.locator("[data-key=endpoint]").fill(path)
+            if not index:
+                row.locator("[data-key=query]").fill("q, year")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("#web-save")
+        assert "기관을 선택" in page.text_content("#notice")
+        page.check("#web-users input")
+        page.fill("#web-assets","https://other.internal/app.js")
+        page.click("#web-save")
+        assert len(requests)==1 and "같은 HTTPS" in page.text_content("#notice")
+        page.fill("#web-assets","/app.js\n/style.css")
+        page.click("#web-save")
+        page.wait_for_selector("#web-tester")
+        assert page.is_disabled("#web-enable")
+        saved = requests[-1]["config"]
+        assert saved["assets"] == [base+"/app.js", base+"/style.css"] and saved["users"] == [member]
+        assert saved["login"]["endpoint"] == base+"/login" and saved["login"]["cookie_name"] == "session_id"
+        assert saved["apis"][0]["query"] == ["q","year"] and saved["apis"][1]["method"] == "POST"
+        assert page.locator("#web-probe option").count()==2
+        page.fill("#web-username","fixture")
+        page.fill("#web-password","trial-only")
+        page.select_option("#web-probe",base+"/list")
+        page.fill("#web-query [data-key=q]","a & b")
+        page.click("#web-test")
+        page.wait_for_selector("#web-enable:enabled")
+        assert requests[-1] == dict(action="web.test",id="new",revision=1,
+            credentials=dict(username="fixture",password="trial-only"),probe_url=base+"/list?q=a+%26+b")
+        assert not page.input_value("#web-password") and not page.input_value("#web-username")
+        page.click("#web-modify")
+        assert page.input_value("#web-assets")=="/app.js\n/style.css"
+        page.select_option("#web-login","none")
+        page.select_option("#web-audience","all")
+        page.locator("#web-apis .delete").first.click()
+        page.locator("#web-apis .delete").first.click()
+        page.fill("#web-assets","")
+        page.click("#web-save")
+        page.wait_for_selector("#web-test")
+        saved = requests[-1]
+        assert saved["revision"] == 2 and saved["id"] == "new" and "trial-only" not in str(saved)
+        assert not saved["config"]["apis"] and not saved["config"].keys() & {"login", "users", "orgs"}
+        assert not page.is_visible("#web-username")
+        page.click("#source-tab")
+        assert page.is_visible("#modify") and page.text_content("#title")=="자료원"

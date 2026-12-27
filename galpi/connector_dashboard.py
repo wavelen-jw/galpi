@@ -7,11 +7,12 @@ import json
 from .connector_editor import EDITOR_CSS, EDITOR_HTML, EDITOR_SCRIPT
 from .connector_operations import STATISTICS_KEYS
 from .ops_log import STYLE
+from .plugin_dashboard import WEB_CSS, WEB_PANEL, WEB_SCRIPT
 
 
 _CSS = STYLE + """
 [hidden]{display:none!important}
-main{display:grid;grid-template-columns:minmax(230px,29%) minmax(0,1fr);gap:16px;align-items:start}
+.connector-grid{display:grid;grid-template-columns:minmax(230px,29%) minmax(0,1fr);gap:16px;align-items:start}
 article,aside,form{margin:0;min-width:0}
 aside,article{overflow-wrap:anywhere}
 #editor>article{width:100%}#presets{margin-top:12px}#list{margin-top:8px}#list:empty{margin-top:0}
@@ -53,13 +54,13 @@ dt{color:var(--sub)}dd{margin:0}
 .error{color:var(--bad);margin-top:8px}.error:empty{display:none}
 .end{justify-content:flex-end}.empty{color:var(--sub);padding:14px 0}
 @media(max-width:750px){
- main,.fields{grid-template-columns:minmax(0,1fr)}
+ .connector-grid,.fields{grid-template-columns:minmax(0,1fr)}
  #list{max-height:170px;overflow:auto}.connection{padding:10px}
  .line button:not(#new){flex-grow:1}.preset{font-size:13px}
  h1{margin:14px 0 0;font-size:22px}input,select{font-size:16px}
  aside h2{margin:0 0 6px}dl{grid-template-columns:5em minmax(0,1fr)}
 }
-""" + EDITOR_CSS
+""" + EDITOR_CSS + WEB_CSS
 
 _SCRIPT = r"""
 'use strict';
@@ -301,6 +302,14 @@ function previews(records) {
     el('records').append(block);
   }
 }
+async function post(payload) {
+  const response = await fetch('/work/ops/connectors', {
+      method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
+      headers:{'Content-Type':'application/json','X-Galpi-Workspace':root.dataset.uid},
+      body:JSON.stringify(payload)
+    });
+  return {response, updated:await response.json()};
+}
 async function send(action, extra={}) {
   if (busy) return;
   const payload = ['save','discover'].includes(action) ? {action,...extra} :
@@ -310,12 +319,7 @@ async function send(action, extra={}) {
   notice(action==='test' ? '등록한 주소로 연결을 시험하고 있습니다…' :
     action==='discover' ? '작업과 반환 구조를 확인하고 있습니다…' : '처리하고 있습니다…');
   try {
-    const response = await fetch('/work/ops/connectors', {
-      method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
-      headers:{'Content-Type':'application/json','X-Galpi-Workspace':root.dataset.uid},
-      body:JSON.stringify(payload)
-    });
-    const updated = await response.json();
+    const {response, updated} = await post(payload);
     if (!response.ok) {
       notice(updated.error || '요청을 완료할 수 없습니다. 설정과 권한을 확인하세요.', true);
       return;
@@ -455,7 +459,7 @@ addEventListener('beforeunload',event=>{
   if (dirty || busy) { event.preventDefault(); event.returnValue = true; }
 });
 show(data.items[0]);
-"""
+""" + WEB_SCRIPT
 
 
 def _hash(text):
@@ -504,11 +508,17 @@ def dashboard(uid: str, data: dict) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>API·MCP 커넥터 · 모두의 행정AI</title>
 <style>{_CSS}</style></head><body>
 <header><b>모두의 행정AI　/　관리자</b><a href="/work/ops">← 서비스 운영 현황</a></header>
-<h1>API·MCP 커넥터</h1>
+<h1 id="manager-heading">API·MCP 커넥터</h1>
+<div class="line" role="group" aria-label="연결 유형">
+<button class="secondary" id="source-tab" aria-pressed="true" aria-controls="source-panel">API·MCP</button>
+<button class="secondary" id="web-tab" aria-pressed="false" aria-controls="web-panel">내부 웹앱</button>
+</div>
+<p id="web-network" hidden>내부 HTTPS 서버의 주소와 IP를 지정하세요. 연결 시험 후 활성화하면 허용된 사용자가 해당 주소로 플러그인을 등록할 수 있습니다.</p>
 <p id="network"></p>
 <noscript>커넥터를 관리하려면 자바스크립트를 켜세요.</noscript>
 <div role="status" id="notice" aria-live="polite"></div>
 <main id="manager" data-uid="{escape(uid)}" data-initial="{initial}">
+<div id="source-panel" class="connector-grid">
 <aside>
 <div class="line split"><h2>등록한 커넥터 <span id="count"></span></h2><button id="new">＋ 새 커넥터</button></div>
 <div id="list"></div>
@@ -572,5 +582,7 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="block"><small>새로 저장하거나 수정하면 중지 상태가 됩니다. 연결 시험 후 활성화하세요.</small>
 <div class="line end"><button type="button" class="secondary" id="cancel">취소</button><button type="submit">저장</button></div></div>
 </article></form>
-</div></main>
+</div></div>
+{WEB_PANEL}
+</main>
 <script>{_SCRIPT}</script></body></html>"""

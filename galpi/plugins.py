@@ -15,7 +15,8 @@ from starlette.datastructures import UploadFile
 from starlette.responses import JSONResponse, Response
 
 from .accounts import COOKIE as ACCOUNT_COOKIE
-from .plugin_service import Session
+from .plugin_service import Session, Service
+from . import plugin_admin
 from . import plugin_package as package, plugin_store as store, web_access
 
 PREFIX = "/work/plugin-frame/"
@@ -29,6 +30,8 @@ _DENIED = "이 내부 서비스의 이용 대상과 연결 설정을 확인하�
 
 def _describe(service):
     fields = dict(name=service.name, url=service.url, login=bool(service.login), apis=service.apis)
+    if service.revision:
+        fields["revision"] = service.revision
     if service.login:
         fields["loginUrl"] = service.login["endpoint"]
     return fields
@@ -118,6 +121,32 @@ async def _read(req):
         await form.close()
 
 
+class _Directory:
+    """Request-scoped view. Never mutate shared file routes or grant API/MCP access."""
+    def __init__(self, host, db):
+        apps, reserved = plugin_admin.profiles(db, host.site.connectors)
+        self.apps: dict[str, Service] = {**apps, **host.apps}
+        self.reserved = reserved | host.reserved
+        self.orgs = host.orgs
+        self.network = host.network
+
+    def allowed(self, uid, url):
+        if not url:
+            return True
+        app = self.apps.get(url)
+        if app:
+            return app.allowed(uid, self.orgs.get(uid))
+        return self.network.internal(url) and url not in self.reserved
+
+    def require(self, uid, url, previous):
+        current = self.apps.get(url)
+        if current is previous or (current and previous and current.revision
+                                   and current.revision == previous.revision):
+            if self.allowed(uid, url):
+                return
+        raise HTTPException(403, _DENIED)
+
+
 class PluginHost:
     """The only public surface of a frame ticket is its own static package."""
     def __init__(self, site):
@@ -129,13 +158,7 @@ class PluginHost:
         self._runs: dict[str, Run] = {}
         self._lock = Lock()
 
-    def _allowed(self, uid, url):
-        if not url:
-            return True
-        app = self.apps.get(url)
-        return app.allowed(uid, self.orgs.get(uid)) if app else url not in self.reserved
-
-    def _issue(self, session, uid, item, files, upstream=None, principal=''):
+    def _issue(self, session, uid, item, files, upstream=None, principal=""):
         now = monotonic()
         key = secrets.token_urlsafe(32)
         size = sum(map(len, files.values()))
@@ -154,6 +177,8 @@ class PluginHost:
             # An opaque draft namespace, never accepted as a credential. Reinstalling,
             # switching grants or signing in to a different service account rotates it.
             scope = [uid, item["id"], item["version"], item["_grant"], principal]
+            if upstream:
+                scope.append(upstream.service.revision)
             ticket["resume"] = sha256(json.dumps(scope).encode()).hexdigest()
         if upstream:
             ticket["service"] = _describe(upstream.service)
@@ -178,8 +203,9 @@ class PluginHost:
         _identity(db, run.session, run.uid)
         if run.upstream:
             app = run.upstream.service
-            if self.apps.get(app.url) is not app or not self._allowed(run.uid, app.url):
-                raise HTTPException(403, _DENIED)
+            _Directory(self, db).require(run.uid, app.url, app)
+        elif run.item and run.item.get("url"):
+            _Directory(self, db).require(run.uid, run.item["url"], None)
         if run.item:
             store.authorize(db, run.uid, self.orgs, run.item["id"], run.item["version"],
                             grant=run.item["_grant"])
@@ -211,7 +237,7 @@ class PluginHost:
         if not _SERVICE_SLOTS.acquire(blocking=False):
             raise HTTPException(503, "내부 서비스가 사용 중입니다. 잠시 후 다시 시도하세요.")
         try:
-            result = run.upstream.request(self.network, method, data.get("url"), data.get("body"))
+            result = run.upstream.request(run.upstream.service.network, method, data.get("url"), data.get("body"))
         except HTTPException as exc:
             if exc.status_code == 401:
                 self._forget(key)
@@ -230,7 +256,7 @@ class PluginHost:
         action = data.get("action")
         if action == "service":
             return self._service(name, uid, data)
-        connecting = "credentials" in data or "serviceUrl" in data
+        connecting = bool(data.keys() & {"credentials", "serviceUrl", "serviceRevision"})
         if connecting and action not in ("run", "preview"):
             raise HTTPException(400, _DENIED)
         item = None
@@ -264,14 +290,18 @@ class PluginHost:
                     db.execute("BEGIN IMMEDIATE")
                     _identity(db, name, uid)
                 # Account-owned records remain accessible even without an app or a live grant.
-                return store.personal(db, uid, self.orgs, data, allow_url=self._allowed)
+                return store.personal(db, uid, self.orgs, data, allow_url=_Directory(self, db).allowed)
             if action == "storage":
                 db.execute("BEGIN IMMEDIATE")
                 item = self.permission(db, uid, data.get("run"), "storage", name)
                 return store.data(db, uid, self.orgs, item["id"], item["version"],
                                   data.get("method"), data.get("args"))
             if action == "list":
-                return store.catalog(db, uid, self.orgs, allow_url=self._allowed)
+                directory = _Directory(self, db)
+                catalog = store.catalog(db, uid, self.orgs, allow_url=directory.allowed)
+                catalog["services"] = [dict(name=app.name, url=url, login=bool(app.login))
+                                       for url, app in directory.apps.items() if directory.allowed(uid, url)]
+                return catalog
             if action == "run":
                 item, content = store.resolve(db, uid, self.orgs, data.get("id"), data.get("version"))
                 kind = item["kind"]
@@ -281,20 +311,25 @@ class PluginHost:
                 if action != "people":
                     db.execute("BEGIN IMMEDIATE")
                     _identity(db, name, uid)
-                return store.change(db, uid, self.orgs, data, allow_url=self._allowed)
+                return store.change(db, uid, self.orgs, data, allow_url=_Directory(self, db).allowed)
             else:
                 raise HTTPException(400, "지원하지 않는 요청입니다.")
 
+            directory = _Directory(self, db) if kind == "url" else None
+
         # Never hold a DB transaction while expanding an archive or reading a pinned site.
         if not item:
-            content = package.prepare(self.network, kind, content, data.get("url", ""))
-        url, mode = package.url_reference(content) if kind == "url" else ("", "static")
-        if not self._allowed(uid, url):
+            address = data.get("url", "")
+            profile = directory.apps.get(address) if directory and isinstance(address, str) else None
+            content = package.prepare(profile.network if profile else self.network, kind, content, address)
+        url, mode = package.url_reference(content) if directory else ("", "static")
+        if directory and not directory.allowed(uid, url):
             raise HTTPException(403, _DENIED)
-        app = self.apps.get(url)
+        app = directory.apps.get(url) if directory else None
         if mode != "static" and (not app or (mode == "login" and not app.login)):
             raise HTTPException(403, _DENIED)
-        if connecting and (not app or data.get("serviceUrl") != url or not isinstance(data.get("credentials"), dict)):
+        if connecting and (not app or data.get("serviceUrl") != url or data.get("serviceRevision", "") != app.revision
+                           or not isinstance(data.get("credentials"), dict)):
             raise HTTPException(409, "내부 서비스 연결 정보를 다시 확인하세요.")
         if action in ("create", "publish"):
             if app:
@@ -302,6 +337,8 @@ class PluginHost:
             with self.site.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 _identity(db, name, uid)
+                if directory:
+                    _Directory(self, db).require(uid, url, app)
                 save = store.publish if action == "publish" else store.create
                 return save(db, uid, self.orgs, data, content)
         upstream = None
@@ -313,18 +350,18 @@ class PluginHost:
                 raise HTTPException(503, "내부 서비스가 사용 중입니다. 잠시 후 다시 시도하세요.")
             try:
                 principal = data["credentials"].get("username", "")
-                upstream = app.login_user(self.network, data.pop("credentials"))
-                files = package.files(self.network, kind, url.encode("utf-8"), session=upstream)
+                upstream = app.login_user(app.network, data.pop("credentials"))
+                files = package.files(app.network, kind, url.encode("utf-8"), session=upstream)
             finally:
                 _SERVICE_SLOTS.release()
         else:
-            files = package.files(self.network, kind, content, reserved=self.reserved)
+            files = package.files(self.network, kind, content, reserved=directory.reserved if directory else frozenset())
         with self.site.db() as db:
             _identity(db, name, uid)
             if item:
                 store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
-        if not self._allowed(uid, url):
-            raise HTTPException(403, _DENIED)
+            if directory:
+                _Directory(self, db).require(uid, url, app)
         return self._issue(name, uid, item, files, upstream, principal)
 
     async def request(self, req, name):

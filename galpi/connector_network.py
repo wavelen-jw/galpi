@@ -139,6 +139,21 @@ def _trust(directory, name):
     return tls, ca
 
 
+def _public_ca(pem):
+    """The dashboard accepts CA certificates only, never paths, keys or arbitrary PEM bundles."""
+    if not isinstance(pem, str) or not 1 <= len(pem) <= 64 * 1024:
+        raise ValueError
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----", pem)
+    if not blocks or "".join(pem.split()) != "".join("".join(blocks).split()):
+        raise ValueError
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cadata=pem)
+    # Reject end-entity certificates and trailing data hidden in a base64 block.
+    if {ssl.PEM_cert_to_DER_cert(b) for b in blocks} != set(tls.get_ca_certs(binary_form=True)):
+        raise ValueError
+    return tls
+
+
 def _handshake(origin: bytes) -> bool:
     """Use the request DNS guard, IP pin and trust store. Never send HTTP data."""
     try:
@@ -152,7 +167,7 @@ def _handshake(origin: bytes) -> bool:
 
 
 class NetworkPolicy:
-    """Only a server file can bind an exact URL to a private address and trust root."""
+    """Private routes are pinned by server configuration or an isolated operator profile."""
     def __init__(self, routes, allow_public: bool, directory: Path):
         if not isinstance(routes, list) or not isinstance(allow_public, bool):
             raise ValueError("invalid_route")
@@ -161,6 +176,7 @@ class NetworkPolicy:
         self._routes = {}
         self._hosts = set()
         self._fingerprints = {}
+        self._roots = {}
         seen = set()
         try:
             for route in routes:
@@ -180,12 +196,48 @@ class NetworkPolicy:
                 # Hash the bytes that were actually trusted, never just the path.
                 self._fingerprints[value] = sha256(b"\0".join((value.encode(), str(ip).encode(), ca))).hexdigest()
                 self._routes[value] = (url, str(ip), tls)
+                self._roots[value] = sha256(ca).hexdigest() if tls else ""
                 self._hosts.add(url.raw_host.rstrip(b"."))
         except (KeyError, TypeError, ValueError, OSError):
             raise ValueError("invalid_route") from None
 
     def internal(self, value):
         return isinstance(value, str) and value in self._routes
+
+    def server_hosts(self):
+        return sorted({url.netloc.decode("ascii") for url, _, tls in self._routes.values() if tls})
+
+    def binding(self, value):
+        _, ip, tls = self._routes[value]
+        return ip, "server" if tls else "system"
+
+    def app_policy(self, addresses, ip, trust, pem):
+        """Never add app endpoints or trust roots to the shared API/MCP policy."""
+        # Build route dictionaries here. No user-supplied ca_file may reach _trust.
+        routes = [dict(endpoint=address, ip=ip) for address in addresses]
+        app = NetworkPolicy(routes, False, Path("."))
+        origin = app.endpoint(addresses[0]).netloc
+        if any(url.netloc != origin for url, _, _ in app._routes.values()):
+            raise ValueError
+        existing = [(key, route) for key, route in self._routes.items() if route[0].netloc == origin]
+        paths = {url.path for url, _, _ in app._routes.values()}
+        if any(url.path in paths or address != ip for _, (url, address, _) in existing):
+            raise ValueError
+        roots = {self._roots[key]: ctx for key, (_, _, ctx) in existing if ctx}
+        if trust == "system" and not roots:
+            return app
+        if trust == "server" and len(roots) == 1:
+            root, tls = next(iter(roots.items()))
+        elif trust == "pem" and not existing:
+            tls = _public_ca(pem)
+            root = sha256(pem.encode("ascii")).hexdigest()
+        else:
+            raise ValueError
+        for key, (url, address, _) in app._routes.items():
+            app._routes[key] = (url, address, tls)
+            app._roots[key] = root
+            app._fingerprints[key] = sha256((app._fingerprints[key] + root).encode()).hexdigest()
+        return app
 
     def endpoint(self, value):
         if self.internal(value):
