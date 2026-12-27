@@ -2,21 +2,30 @@
 export type DraftFile={id:string; name:string; version:number};
 export type DraftSkill="off"|"reselect"|{key:string;sha256:string};
 export type DraftGap={name:string;at:number};
-export type DraftContext={files:DraftFile[];gaps?:DraftGap[];skill?:DraftSkill;workspace:string};
+export type NeedsReview="selection"|"source"|"invalid";
+export type DraftContext={review?:NeedsReview;files:DraftFile[];gaps?:DraftGap[];skill?:DraftSkill;workspace:string};
 
-export function parseDraft(raw:string):DraftContext|undefined {
-  if(!raw)return;
+export function decodeDraft(raw:string,text=""):{text:string;context?:DraftContext} {
+  if(!raw)return {text};
   try{
-    const {files,gaps,skill,workspace}=JSON.parse(raw);
+    const data=JSON.parse(raw);
+    const {files,gaps,skill,workspace,review}=data;
+    if(typeof data.text==="string")text=data.text;
     if(Array.isArray(files) && files.every(f=>typeof f?.id==="string" && /^D[a-f0-9]{16}$/.test(f.id)
       && typeof f.name==="string" && Number.isSafeInteger(f.version) && f.version>0) &&
       new Set(files.map(f=>f.id)).size===files.length && typeof workspace==="string" &&
       (gaps===undefined || (Array.isArray(gaps) && gaps.every(g=>typeof g?.name==="string" && Number.isSafeInteger(g.at) && g.at>=0))) &&
-      (!skill || skill==="off" || skill==="reselect" ||
-        (typeof skill.key==="string" && typeof skill.sha256==="string" && /^[a-f0-9]{64}$/.test(skill.sha256))))
-      return {files,...(gaps?{gaps}:{}),skill,workspace};
+      (review===undefined || review==="selection" || review==="source" || review==="invalid") &&
+      (skill===undefined || skill==="off" || skill==="reselect" ||
+        (typeof skill?.key==="string" && typeof skill.sha256==="string" && /^[a-f0-9]{64}$/.test(skill.sha256))))
+      return {text,context:{
+        files:files.map(({name,version,id}:DraftFile)=>({name,version,id})),
+        gaps:gaps?.map(({name,at}:DraftGap)=>({name,at})),
+        skill:typeof skill==="object"?{key:skill.key,sha256:skill.sha256}:skill,
+        review,workspace,
+      }};
   }catch{ /* Never silently drop an unreadable selection. */ }
-  return {files:[],skill:"reselect",workspace:""};
+  return {text,context:{files:[],review:"invalid",workspace:""}};
 }
 
 export function fileScopeIssue(file:{workspace?:string|null}, scope:string,
@@ -31,7 +40,29 @@ export function fileScopeIssue(file:{workspace?:string|null}, scope:string,
 export function composerDrafts(account?:string|null) {
   const prefix = "galpi:unsent:" + account + ":";
   const last = prefix+"active/chat";
+  function read(id:string){
+    try { return account ? sessionStorage.getItem(prefix+id) ?? "" : ""; }
+    catch { return ""; }
+  }
+  function write(id:string, text:string) {
+    if (!account) return true;
+    try {
+      if (text) sessionStorage.setItem(prefix+id,text);
+      else sessionStorage.removeItem(prefix+id);
+      return true;
+    } catch { return false; }
+  }
   return {
+    read,write,
+    // A single storage write keeps the last complete question with its own
+    // references even on a quota error. Read the earlier split format once.
+    restore(id:string) {
+      return decodeDraft(read("context/"+id),read(id));
+    },
+    save(id:string,record:string) {
+      if(!write("context/"+id,record))return false;
+      return write(id,"");
+    },
     remember(id:string|undefined, home:string) {
       if (!account) return;
       try {
@@ -46,17 +77,6 @@ export function composerDrafts(account?:string|null) {
         if(typeof value?.id==="string" && /^C[a-f0-9]{16}$/.test(value.id) && models.includes(value.home))
           return {id:value.id,home:value.home};
       } catch { /* Ignore unavailable or malformed tab state. */ }
-    },
-    read(id:string) {
-      try { return account ? sessionStorage.getItem(prefix+id) ?? "" : ""; }
-      catch { return ""; }
-    },
-    write(id:string, text:string) {
-      if (!account) return;
-      try {
-        if (text) sessionStorage.setItem(prefix+id,text);
-        else sessionStorage.removeItem(prefix+id);
-      } catch { /* Storage may be disabled or full. Keep the live composer. */ }
     },
     clear() {
       if (!account) return;

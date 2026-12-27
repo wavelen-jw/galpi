@@ -1,7 +1,7 @@
 import {attachmentNotice} from "../web/attachmentNotice.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {composerDrafts,parseDraft,fileScopeIssue} from "../web/composerDraft.ts";
+import {composerDrafts,decodeDraft,fileScopeIssue} from "../web/composerDraft.ts";
 import {sourceLocation,cellText} from "../web/citationDisplay.ts";
 
 test("unsent text is local to the tab, account and chat, and can be cleared",()=>{
@@ -31,7 +31,22 @@ test("unsent text is local to the tab, account and chat, and can be cleared",()=
     a.remember("C0123456789abcdef","luna");
     a.write("","");
     assert.equal(a.read(""),"");
+    const legacy={files:[],workspace:"",skill:"off"};
+    a.write("context/c",JSON.stringify(legacy));
+    assert.equal(a.restore("c").text,"후속");
+    assert.equal(a.restore("c").context.skill,"off");
+    const one=JSON.stringify({...legacy,text:"첫 초안",gaps:[{name:"A",at:0}]});
+    assert.ok(a.save("c",one));
+    assert.equal(a.read("c"),"");
+    assert.equal(b.restore("c").text,"기타");
+    const write=storage.setItem;
+    storage.setItem=()=>{throw Error("QuotaExceededError");};
+    assert.equal(a.save("c",JSON.stringify({...legacy,text:"다음 초안"})),false);
+    assert.equal(a.restore("c").text,"첫 초안");
+    assert.equal(a.restore("c").context.gaps[0].name,"A");
+    storage.setItem=write;
     a.clear();
+    assert.equal(a.restore("c").context,undefined);
     assert.equal(a.resume(["luna"]),undefined);
     assert.equal(a.read("c"),"");
     assert.equal(b.read("c"),"기타");
@@ -61,11 +76,11 @@ test("draft context keeps exact edition order, skill revision and account scope"
   const files=[4,2].map(version=>({id:"D0123456789abcde"+version,name:"같은 파일.hwpx",version}));
   const skill={key:"planning",sha256:"a".repeat(64)};
   const data={files,skill,workspace:"w33"};
-  assert.deepEqual(parseDraft(JSON.stringify(data)),data);
-  assert.equal(parseDraft(""),undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(decodeDraft(JSON.stringify(data)).context)),data);
+  assert.equal(decodeDraft("").context,undefined);
   for(const raw of ["{",JSON.stringify({...data,files:[files[1],files[1]]}),
     JSON.stringify({...data,skill:{key:"planning"}})])
-    assert.equal(parseDraft(raw).skill,"reselect");
+    assert.equal(decodeDraft(raw).context.review,"invalid");
   const spaces=[{name:"w33",title:"시험 공간",discoverable:true}];
   const file={workspace:"w33"};
   assert.equal(fileScopeIssue(file,"w33",spaces),"");

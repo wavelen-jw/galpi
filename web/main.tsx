@@ -2,7 +2,7 @@ import type {NoteTask} from "./WorkspaceNote";
 import {traceId,measureOps,enableOps} from "./operations";
 import { cellText } from "./citationDisplay";
 import {collectionDrafts} from "./collectionDraft";
-import { composerDrafts, fileScopeIssue, parseDraft, type DraftContext, type DraftFile, type DraftGap, type DraftSkill } from "./composerDraft";
+import { composerDrafts, fileScopeIssue, type NeedsReview, type DraftContext, type DraftFile, type DraftGap, type DraftSkill } from "./composerDraft";
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
@@ -197,12 +197,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [restoredFiles,setRestoredFiles]=useState<DraftFile[]>([]);
   const [checkingFiles,setCheckingFiles]=useState(false);
   const [lostSkill,setLostSkill]=useState(false);
+  const [needsReview,setNeedsReview]=useState<NeedsReview>();
+  const [storageFailed,setStorageFailed]=useState(false);
   const drafts=useRef(new Map<string,{text:string; context:DraftContext; correction:boolean}>());
   function stashDraft() {
     if (!directChat || chat?.studio) return;
     if (acceptedChat && !regenerating) {
       // The submitted attachments belong to the running turn, not the next draft.
-      draftStore.write(acceptedChat,input);
+      if(input)drafts.current.set(acceptedChat,{text:input,context:{files:[],workspace:""},correction:false});
       return;
     }
     const id=chat?.id ?? "";
@@ -579,8 +581,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if (readHome !== storage) await refresh(readHome);
     if (hosted) choose(info(got.turns.at(-1)?.model)?.id ?? home);
     const prior=directChat && !got.studio && !expected && id!==chat?.id ? drafts.current.get(id) : undefined;
+    const snapshot=prior??draftStore.restore(id);
     if(directChat && !got.studio && !expected && !keepComposer)
-      await restoreChoices(prior?.context ?? parseDraft(draftStore.read("context/"+id)),readHome);
+      await restoreChoices(snapshot.context,readHome);
     if(got.studio){
       // Old tabs can still have this run in cached sidebar pages or search results.
       setList(rows=>rows.filter(row=>row.id!==id));
@@ -607,9 +610,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         select([]);
         setRestoredFiles([]);
         setFailedFiles([]);
-        setLostSkill(false);
+        setLostSkill(false);setNeedsReview(undefined);
       }
-      if(got.studio || !expected || !directChat) I(got.studio ? "" : prior?.text ?? draftStore.read(id));
+      if(got.studio || !expected || !directChat) I(got.studio ? "" : snapshot.text);
       C(prior?.correction ?? false);
       W(false);
       A(false);
@@ -810,8 +813,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             }
           }
           const store=composerDrafts(demo.workspace);
-          const text=store.read(current);
-          await restoreChoices(parseDraft(store.read("context/"+current)),storage,!!user.onedit);
+          const {context,text}=store.restore(current);
+          await restoreChoices(context,storage,!!user.onedit);
           I(text);
           if(text)setRecovered(current);
         }
@@ -865,7 +868,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const bundleChat=acceptedChat??chat?.id??"";
   const bundleLink=useChatBundle(draftStore,bundleChat);
   const plugins=usePlugins(canConsult ? demo?.workspace??"" : "",sourceBinding,input,
-    value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value); I(value);},E,bundleLink.literal);
+    I,E,bundleLink.literal);
   const [marketBinding,showMarket]=useState("");
   const [marketEntry,setMarketEntry]=useState<{bundle:string;plugin?:string}>();
   const [sourceDialog, setSourceDialog] = useState<{binding:string;review?:string;source?:string}>();
@@ -968,10 +971,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const c=await createChat();
       void syncList().catch(()=>setListState("failed"));
       const created=await req("/chats/"+c.id);
-      draftStore.write(c.id,input);
-      draftStore.write("context/"+c.id,draftStore.read("context/"));
-      draftStore.write("context/","");
-      draftStore.write("","");
+      if(draftStore.save(c.id,draftRecord))draftStore.save("","");
       if(!chat){plugins.bindDocument(bindingFor(c.id));bundleLink.bind(c.id,false);}
       setChat(created);
       return c.id;
@@ -994,15 +994,18 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     ...failedFiles.map(({name,at})=>({name,at})),
     ...transfers.flatMap(({file},i)=>failedFiles.some(f=>f.file===file)?[]:[{name:file.name,at:selected.length+i}]),
   ];
-  const draftContext:DraftContext={gaps:gaps.length?gaps:undefined,files:selected.map(id=>{
+  // Credentialed source tokens and editor selections never survive a switch.
+  const review=needsReview??(input.trim()?(selectedSources.length?"source":
+    (work.automatic||work.editor?.pin||work.shared?.pin||work.intent==="working")?"selection":undefined):undefined);
+  const draftContext:DraftContext={review,gaps:gaps.length?gaps:undefined,files:selected.map(id=>{
     const file=restoredById.get(id)??filesById.get(id);
     return {id,name:file?.name??"첨부 자료",version:file?.version??0};
   }),skill:draftSkill,workspace};
-  const draftRecord=selected.length || gaps.length || draftSkill || (input && workspace) ? JSON.stringify(draftContext) : "";
+  const draftRecord=input || selected.length || gaps.length || draftSkill || review ? JSON.stringify({...draftContext,text:input}) : "";
   useLayoutEffect(()=>{
-    if(!directChat || studio || busy || (navigating&&!uploading) || signingOut || example)return;
-    draftStore.write("context/"+(chat?.id??""),draftRecord);
-  },[directChat,studio,busy,navigating,signingOut,example,draftStore,chat?.id,draftRecord]);
+    if(!directChat || studio || (busy&&!acceptedChat) || (navigating&&!uploading) || signingOut || otherTabLeaving || example)return;
+    setStorageFailed(!draftStore.save(bundleChat,draftRecord));
+  },[directChat,studio,busy,acceptedChat,navigating,uploading,signingOut,otherTabLeaving,example,draftStore,bundleChat,draftRecord]);
   async function restoreChoices(context:DraftContext|undefined,home=storage,enabled=work.enabled) {
     const {files=[],skill,workspace:scope=""}=context??{};
     let choice;
@@ -1012,6 +1015,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }catch{ /* Ask for a new choice rather than silently using auto. */ }
     }
     work.restoreWriting(skill==="off"?"off":choice);
+    setNeedsReview(context?.review);
     setLostSkill(!!skill && skill!=="off" && !choice);
     setWorkspace(scope);
     setRestoredFiles(files);
@@ -1245,7 +1249,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     return ()=>{current=false;};
   },[choosingFiles,common,gate,loadWritingLibrary]);
   const slash=useSkillShortcuts(inputEl, canPickSkill && me && !blocked && !work.chooser ? work.auth : undefined,
-    input, value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value);I(value);}, work.compose, ()=>work.choose("weekly"));
+    input, I, work.compose, ()=>work.choose("weekly"));
   // Selection capture temporarily disables the composer. Wait for React to
   // commit the enabled field and dismiss the picker before moving focus.
   useEffect(() => {
@@ -1292,7 +1296,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   };
   const wrongSource = !!skillSource && selectedSources.some(item=>item.id!==skillSource.id);
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
-  const awaitingPermission = gaps.length>0 || checkingFiles || lostSkill || outgoing.some(unavailable);
+  const awaitingPermission = !!needsReview || gaps.length>0 || checkingFiles || lostSkill || outgoing.some(unavailable);
   const summaryMissing=input.trim()===weeklyRequest && !!weekly.summaryIds?.some(id=>!selected.includes(id));
   const canSend = !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
 
@@ -1495,8 +1499,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (directChat) {
         if(!retry) {
           if(!chat&&id)bundleLink.bind(id,true);
-          draftStore.write(chat?.id ?? "","");
-          draftStore.write("context/"+(chat?.id??""),"");
+          draftStore.save(chat?.id??"","");
+          setNeedsReview(undefined);
           select([]);setRestoredFiles([]);setLostSkill(false);
           setSourcePicks(undefined);
           I("");
@@ -1628,7 +1632,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     }
     if (((input && input !== t.question) || selected.length || selectedSources.length) &&
         !confirm("입력 중인 내용과 첨부를 이전 질문으로 바꿀까요?")) return;
-    draftStore.write(chat?.id ?? "",t.question);
+    setNeedsReview(undefined);
     I(t.question);
     select(t.attachments);
     setRestoredFiles([]);
@@ -1870,18 +1874,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     const question=starter?.question;
     const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
     const needsChoice=failedFiles.length>0 || selected.length>0 || selectedSources.length>0 || !!input.trim() || !!draftSkill;
+    const other=drafts.current.get("")??draftStore.restore("");
+    const hasDraft=!!other.text || !!other.context;
     if(question){
-      const other=drafts.current.get("");
-      if(((clearing&&(input||needsChoice))||(!clearing&&(other||draftStore.read("")||draftStore.read("context/"))))&&
+      if(((clearing&&(input||needsChoice))||(!clearing&&hasDraft))&&
           !confirm("새 대화에 작성 중인 글과 첨부 선택이 있습니다. 예시 질문으로 바꿀까요?"))return;
-    }else if(((clearing && needsChoice) || (!clearing && (project || task) && (draftStore.read("") || draftStore.read("context/")))) &&
+    }else if(((clearing && needsChoice) || (!clearing && (project || task) && hasDraft)) &&
         !confirm("작성 중인 글과 첨부, 스킬 선택을 지우고 새 대화를 시작할까요?"))return;
     if(!await work.departure())return;
     if (!leaveStream())return;
     showSettings(null);
     plugins.close();
     if (chat || acceptedChat) stashDraft();
-    const draft=chat && !project && !task ? drafts.current.get("") : undefined;
+    const draft=chat && !project && !task && !starter ? other : undefined;
     setWelcomeIndex(index=>(index+1)%welcomeMessages.length);
     setMobileOpen(false);
     Q("");
@@ -1896,14 +1901,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           setRestoredFiles([]);setLostSkill(false);
           if(clearing || question || task || project){
             drafts.current.delete("");
-            draftStore.write("context/","");
-            draftStore.write("","");
+            setNeedsReview(undefined);
+            draftStore.save("","");
           }
           // Only keep the unsent draft's shortcuts when restoring that same draft.
-          if(starter||!chat||project||task||resumeStudio||!(draft?.text||draftStore.read("")))
+          if(starter||!chat||project||task||resumeStudio||!draft?.text)
             bundleLink.begin(starter?.bundle,question);
           if(question){
-            draftStore.write("",question);
             setChat(null);setWorkspace(sourceSpace);select([]);setFailedFiles([]);setNewProject(undefined);
             I(question);C(false);W(false);A(false);requestComposerFocus(true);return;
           }
@@ -1912,11 +1916,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             noteTask.current=task.note?{space:task.space,...task.note}:undefined;
             I(task.note?.prompt??"");C(false);W(false);A(false);requestComposerFocus(true);return;
           }
-          if(chat && !project)await restoreChoices(draft?.context??parseDraft(draftStore.read("context/")));
+          if(draft)await restoreChoices(draft.context);
           else {setWorkspace(project?.space??"");select([]);setFailedFiles([]);}
           setChat(null);setNewProject(project?.id);
           if(draft)drafts.current.delete("");
-          I(draft?.text ?? (chat && !project ? draftStore.read("") : "")); C(draft?.correction ?? false); W(false); A(false);
+          I(draft?.text??""); C(!!(draft && "correction" in draft && draft.correction)); W(false); A(false);
           if(resumeStudio)work.choose(work.trialOrigin?.chat===chat?.id?"studio":"skill");
           else requestComposerFocus(true);
         });
@@ -1966,13 +1970,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     void navigate(async()=>{
       await req("/chats/"+row.id,"DELETE",undefined,row.storage);
       drafts.current.delete(row.id);
-      draftStore.write(row.id,"");
-      draftStore.write("context/"+row.id,"");
+      draftStore.save(row.id,"");
       bundleLink.forget(row.id);
       if(current){
-        await restoreChoices(drafts.current.get("")?.context??parseDraft(draftStore.read("context/")));
+        const blank=drafts.current.get("")??draftStore.restore("");
+        await restoreChoices(blank.context);
         drafts.current.delete("");
-        setChat(null);I(draftStore.read(""));A(false);C(false);W(false);
+        setChat(null);I(blank.text);A(false);C(false);W(false);
         if(hosted&&storage!==model)await refresh(model);
       }
       await syncList();
@@ -2164,7 +2168,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 files:selected.flatMap(id=>filesById.get(id)??[]),blocked:blocked||!!uploading,
                 propose:work.pluginDocument,
                 compose:text=>{const next=input?input+"\n\n"+text:text;
-                  draftStore.write(chat?.id??"",next);I(next);requestComposerFocus(true);}
+                  I(next);requestComposerFocus(true);}
               }}/>}
           </div>
         </section>
@@ -2219,6 +2223,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               if (!demo.enabled && !web && !blocked && me && files.length) navigate(() => uploadBatch(files));
             }}>
             {dropping && <div className="drop-hint"><Icon name="clip"/>여기에 놓아 첨부하세요</div>}
+              {storageFailed&&<small className="sheet-notice" role="alert">이 탭에 초안을 저장하지 못했습니다. 새로고침하기 전에 입력한 글을 복사하세요.</small>}
+              {needsReview&&<div role="alert" className="compose-help">
+                {needsReview==="selection"?"이전 문서 선택은 복원되지 않습니다. 문서와 선택 범위를 다시 확인하세요.":
+                  needsReview==="source"?"자료원 연결을 다시 확인하세요.":"초안의 첨부와 스킬을 복구하지 못했습니다. 다시 선택하세요."}
+                <button type="button" onClick={()=>setNeedsReview(undefined)}>현재 선택으로 계속</button>
+              </div>}
               {lostSkill&&<div role="alert" className="compose-help">초안의 스킬을 확인할 수 없습니다. 스킬을 다시 선택하세요.
                 <button type="button" onClick={()=>setLostSkill(false)}>자동으로 전환</button></div>}
               {checkingFiles && <small role="status">첨부 판본과 권한 확인 중…</small>}
@@ -2258,7 +2268,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               {comparing && !!input.trim() && <small className="sheet-notice">같은 문서의 판본별 변경점과 수치를 비교할 수 있습니다.</small>}
               {comparing && !input.trim() && <button type="button" className="secondary" disabled={blocked||awaitingPermission} onClick={()=>{
                 const prompt="첨부한 판본을 비교해 변경된 내용과 수치를 표로 정리해 줘.";
-                draftStore.write(bundleChat,prompt);I(prompt);requestComposerFocus(true);
+                I(prompt);requestComposerFocus(true);
               }}>판본별 변경점 비교</button>}
               {!comparing && work.enabled && work.canPick && work.writingFiles.files.filter(f=>/\.hwpx$/i.test(f.name)).length>=2 &&
                 <button type="button" className="secondary" disabled={blocked} onClick={()=>work.choose("weekly")}>주간업무보고 취합</button>}
