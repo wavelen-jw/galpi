@@ -8,9 +8,10 @@
 .plugin-brand { display:grid; place-items:center; background:var(--tint); color:var(--brand); border-radius:9px; width:30px; height:30px; flex:none; }
 .plugin-toolbar strong,.plugin-shortcuts strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px; margin-left:4px; }
 .plugin-toolbar small,.plugin-shortcuts small { color:var(--muted); font-size:12px; margin-right:auto; }
+.composer:has(.plugin-shortcuts) { position:relative; }
 .plugin-shortcuts { display:grid; position:absolute; z-index:12; left:8px; bottom:calc(100% + 8px); width:min(410px,95%); padding:8px; background:var(--canvas); border:1px solid var(--line); border-radius:14px; box-shadow:var(--panel-shadow); overflow:auto; max-height:min(38dvh,355px); }
 .plugin-shortcuts>small,.plugin-shortcuts>span {padding:6px 10px; color:var(--sub);}
-.plugin-shortcuts button {display:flex; align-items:center; gap:8px; padding:10px; border-radius:9px; text-align:left; font-size:14px; }
+.plugin-shortcuts button {display:flex;min-width:0; align-items:center; gap:8px; padding:10px; border-radius:9px; text-align:left; font-size:14px; }
 .plugin-shortcuts button[aria-current=true],.plugin-shortcuts button:hover {color:var(--strong);background:var(--tint);}
 .plugin-shortcuts button:last-child {color:var(--strong);}
 @media(max-width:600px){.plugin-toolbar{padding:6px 8px;gap:3px}.plugin-wide{inset:2dvh 1.5vw}}

@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_versions (
     version bigint NOT NULL CHECK (version > 0),
     name text NOT NULL,
     description text NOT NULL,
+    notes text NOT NULL DEFAULT '',
     kind text NOT NULL CHECK (kind IN ('html','zip','url')),
     permissions text[] NOT NULL,
     address text NOT NULL,
@@ -25,6 +26,7 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_installs (
     plugin text NOT NULL,
     version bigint NOT NULL,
     permissions text[] NOT NULL,
+    grant_key text NOT NULL DEFAULT gen_random_uuid()::text,
     PRIMARY KEY(account, plugin),
     FOREIGN KEY(plugin,version) REFERENCES galpi_plugin_versions(plugin,version) ON DELETE CASCADE
 );
@@ -39,4 +41,15 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_data (
     payload text NOT NULL CHECK (octet_length(payload) <= 65536),
     PRIMARY KEY(account,plugin,name),
     FOREIGN KEY(account,plugin) REFERENCES galpi_plugin_installs(account,plugin) ON DELETE CASCADE
+);
+
+-- Only versions actually selected during this installation are available
+-- for rollback. Sharing an app does not disclose the author's old releases.
+CREATE TABLE IF NOT EXISTS galpi_plugin_history (
+    account text NOT NULL,
+    plugin text NOT NULL,
+    version bigint NOT NULL,
+    PRIMARY KEY(account,plugin,version),
+    FOREIGN KEY(account,plugin) REFERENCES galpi_plugin_installs(account,plugin) ON DELETE CASCADE,
+    FOREIGN KEY(plugin,version) REFERENCES galpi_plugin_versions(plugin,version) ON DELETE CASCADE
 );

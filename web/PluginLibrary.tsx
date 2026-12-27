@@ -2,18 +2,34 @@ import {useEffect, useRef, useState} from "react";
 import {Icon, Modal} from "./ui";
 import {PluginFrame, pluginRequest} from "./PluginFrame";
 import {permissionHelp, pluginPermissions} from "./pluginPermissions";
+import {expanded, kinds, PermissionDiff, PluginVersions} from "./PluginVersions";
 import "./pluginLibrary.css";
 
-export type PluginItem = {
-  id:string; name:string; description:string; kind:"html"|"zip"|"url"; version:number;
-  permissions:string[]; owned:boolean; installed:boolean; author:string;
-  users?:string[]; orgs?:string[]; url?:string;
+type Edition = {
+  name:string; description:string; kind:"html"|"zip"|"url"; url?:string; version:number; permissions:string[];
+};
+export type Version = Edition & {notes:string;created:number};
+export type PluginItem = Edition & {
+  id:string; owned:boolean; installed:boolean; author:string; users?:string[]; orgs?:string[];
+  latest:number; versions:Version[];
 };
 type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[]};
 type LibraryProps = {account:string; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
-type Page = "list"|"register"|"detail"|"share";
-const kinds = {html:"HTML",zip:"ZIP",url:"내부 서비스"};
+type Page = "list"|"register"|"detail"|"share"|"publish"|"versions";
+const updates = (item:PluginItem)=>item.installed&&item.latest>item.version;
+const sharing = (item:PluginItem)=>!!item.users?.length || !!item.orgs?.length;
+const filters = {
+  "전체":()=>true,
+  "내가 등록":(item:PluginItem)=>item.owned,
+  "공유 중":sharing,
+  "추가한 앱":(item:PluginItem)=>item.installed&&!item.owned,
+  "추가 전":(item:PluginItem)=>!item.installed,
+  "업데이트":updates,
+};
+type Filter = keyof typeof filters;
+const ownedFilters:Filter[]=["전체","내가 등록","공유 중","추가한 앱","업데이트"];
+const sharedFilters:Filter[]=["전체","추가 전","추가한 앱","업데이트"];
 const message = (e:unknown)=>e instanceof Error ? e.message : "처리하지 못했습니다. 다시 시도해 주세요.";
 const normalize = (s:string)=>s.normalize("NFKC").toLowerCase().trim();
 const toggle = (items:string[], id:string)=>items.includes(id)?items.filter(i=>i!==id):[...items,id];
@@ -40,20 +56,49 @@ function PermissionSummary({permissions,installed}:{permissions:string[];install
   </div>;
 }
 
-function Register({account,run,created}:{account:string; run:Run; created:(item:PluginItem)=>void}) {
-  const [name,setName]=useState("");
-  const [description,describe]=useState("");
-  const [remote,setRemote]=useState(false);
-  const [url,setUrl]=useState("");
+function releasePreview(account:string,run:string) {
+  if(run)void pluginRequest(account,{action:"release",run}).catch(()=>{ /* Tickets also expire on the server. */ });
+}
+
+function Register({account,item,run,created}:{account:string; item?:PluginItem; run:Run; created:(item:PluginItem)=>void}) {
+  const [name,setName]=useState(item?.name??"");
+  const [description,describe]=useState(item?.description??"");
+  const [notes,setNotes]=useState("");
+  const [approved,approve]=useState(false);
+  const [remote,setRemote]=useState(item?.kind==="url");
+  const [url,setUrl]=useState(item?.url??"");
   const [file,setFile]=useState<File>();
   const [preview,setPreview]=useState("");
-  const [permissions,setPermissions]=useState<string[]>([]);
+  const ticket=useRef("");
+  const mounted=useRef(false);
+  useEffect(()=>{
+    mounted.current=true;
+    return ()=>{
+      mounted.current=false;
+      releasePreview(account,ticket.current);
+      ticket.current="";
+    };
+  },[account]);
+  const [permissions,setPermissions]=useState<string[]>(item?.permissions??[]);
+  const extra=item&&expanded(item.permissions,permissions);
+  function resetPreview(){
+    releasePreview(account,ticket.current);
+    ticket.current="";
+    setPreview("");approve(false);
+  }
   const kind=remote?"url":file?.name.toLowerCase().endsWith(".zip")?"zip":"html";
   const source=remote?url.trim().startsWith("https://"):!!file;
   function request(action:"preview"|"create") {
     void run(async()=>{
       const body=new FormData();
-      body.set("action",action);
+      if(item&&action==="create"){
+        body.set("action","publish");
+        body.set("id",item.id);
+        body.set("version",String(item.version));
+        body.set("latest",String(item.latest));
+        body.set("notes",notes.trim());
+        if(extra&&approved)body.set("confirm","true");
+      }else body.set("action",action);
       body.set("name",name.trim());
       body.set("description",description.trim());
       body.set("kind",kind);
@@ -61,24 +106,31 @@ function Register({account,run,created}:{account:string; run:Run; created:(item:
       if (remote) body.set("url",url.trim());
       else if (file) body.set("file",file);
       if(action==="create") created(await pluginRequest<PluginItem>(account,body));
-      else setPreview((await pluginRequest<{src:string}>(account,body)).src);
+      else {
+        const next=await pluginRequest<{src:string;run:string}>(account,body);
+        if(!mounted.current)return releasePreview(account,next.run);
+        releasePreview(account,ticket.current);
+        ticket.current=next.run;
+        setPreview(next.src);
+      }
     });
   }
   return <div className="pl-registration">
     <section className="pl-stack">
+      {item&&<small>현재 사용 중인 v{item.version}의 설정을 불러왔습니다. 새 앱을 미리 보고 v{item.latest+1}로 게시하세요.</small>}
       <div className="pl-tabs" role="group" aria-label="등록 방식">
         {[false,true].map(isURL=><button type="button" key={String(isURL)} aria-pressed={remote===isURL}
-          onClick={()=>{if(isURL!==remote){setRemote(isURL);setPreview("");setFile(undefined);}}}>
+          onClick={()=>{if(isURL!==remote){setRemote(isURL);resetPreview();setFile(undefined);}}}>
           {isURL?"내부 서비스 URL":"HTML·ZIP 파일"}
         </button>)}
       </div>
       {remote?<label className="pl-field">내부 서비스 주소
-        <input type="url" value={url} placeholder="https://…" onChange={e=>{setUrl(e.target.value);setPreview("");}}/>
+        <input type="url" value={url} placeholder="https://…" onChange={e=>{setUrl(e.target.value);resetPreview();}}/>
         <small>서버 관리자가 허용한 내부 HTTPS 주소를 입력하세요. 인증정보를 넣지 마세요.</small>
       </label>:<label className="pl-field">플러그인 파일
         <input type="file" aria-label="플러그인 파일" accept=".htm,.html,.zip" onChange={e=>{
           const next=e.target.files?.[0];
-          setFile(next);setPreview("");
+          setFile(next);resetPreview();
           if(next && (!name || name===file?.name.replace(/\.[^.]+$/,"").slice(0,60))) setName(next.name.replace(/\.[^.]+$/,"").slice(0,60));
         }}/>
         <small>HTML 한 개 또는 index.html이 포함된 ZIP을 선택하세요. 최대 8 MiB까지 등록할 수 있습니다. 개인정보와 인증키는 파일에서 빼 주세요.</small>
@@ -90,23 +142,30 @@ function Register({account,run,created}:{account:string; run:Run; created:(item:
         <textarea aria-label="설명" maxLength={500} rows={3} value={description} onChange={e=>describe(e.target.value)}
           placeholder="어떤 업무에 쓰는 앱인지 적어 주세요."/>
       </label>
+      {item&&<label className="pl-field">변경 내용
+        <textarea aria-label="변경 내용" maxLength={500} rows={2} value={notes} onChange={e=>setNotes(e.target.value)}
+          placeholder="동료가 업데이트 전에 확인할 변경 사항을 적어 주세요."/>
+      </label>}
       <div className="pl-permissions" role="group" aria-label="갈피 연계 권한">
         <b>갈피 연계 권한 <small>선택 사항</small></b>
         <small>앱에 필요한 기능만 선택하세요. 미리보기에서는 갈피 연계가 꺼져 있습니다.</small>
         <div className="pl-grant-options">
           {Object.entries(pluginPermissions).map(([key,label])=><label key={key} title={permissionHelp[key]}>
             <input type="checkbox" aria-label={label} checked={permissions.includes(key)}
-              onChange={()=>setPermissions(toggle(permissions,key))}/>{label}
+              onChange={()=>{setPermissions(toggle(permissions,key));approve(false);}}/>{label}
           </label>)}
         </div>
       </div>
+      {item&&<PermissionDiff before={item.permissions} after={permissions} checked={approved} change={approve}/>}
       <div className="pl-actions">
         <button className="secondary" disabled={!source} onClick={()=>request("preview")}>
           {preview?"미리보기 새로고침":"미리보기"}
         </button>
-        <button className="primary" disabled={!preview||!name.trim()} onClick={()=>request("create")}>등록하기</button>
+        <button className="primary" disabled={!preview||!name.trim()||(extra&&!approved)} onClick={()=>request("create")}>
+          {item?"새 버전 게시":"등록하기"}
+        </button>
       </div>
-      <small>미리본 뒤 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요.</small>
+      <small>{item?"공유 대상은 그대로 유지됩니다. 동료는 업데이트 여부를 직접 선택합니다.":"미리본 뒤 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요."}</small>
     </section>
     <section className="pl-preview" aria-label="미리보기">
       {preview?<PluginFrame key={preview} src={preview} title={name||"플러그인 미리보기"}/>:
@@ -159,6 +218,8 @@ function Share({account,item,catalog,save}:{account:string;item:PluginItem;catal
       {users.map(id=><button key={id} onClick={()=>setUsers(toggle(users,id))}>{labels[id]||"선택한 동료"}<Icon name="cross" size={14}/></button>)}
       {orgs.map(org=><button key={org} onClick={()=>setOrgs(toggle(orgs,org))}>{org} 전체<Icon name="cross" size={14}/></button>)}
     </div>}
+    {(item.users?.some(id=>!users.includes(id))||item.orgs?.some(org=>!orgs.includes(org)))&&
+      <div className="pl-danger" role="status"><p>저장하면 공유 권한을 잃는 동료의 앱 저장 데이터도 삭제됩니다.</p></div>}
     <div className="pl-actions"><button className="primary" onClick={()=>save(users,orgs)}>공유 저장</button></div>
   </div>;
 }
@@ -173,6 +234,7 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
   const [key,select]=useState("");
   const [query,search]=useState("");
   const [mine,setMine]=useState(true);
+  const [filter,setFilter]=useState<Filter>("전체");
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState("");
   const [notice,say]=useState("");
@@ -197,33 +259,44 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
     setPage(next);select(id);fail("");say("");confirm(false);
   }
   const item=catalog?.items.find(it=>it.id===key);
-  function mutate(action:"add"|"remove"|"share"|"delete", extra:Record<string,unknown>={}) {
+  function mutate(action:"add"|"remove"|"share"|"delete"|"switch"|"restore", extra:Record<string,unknown>={}) {
     if(!item)return;
     void run(async()=>{
-      const next=await pluginRequest<Catalog>(account,{action,id:item.id,version:item.version,...extra});
+      const next=await pluginRequest<Catalog>(account,{action,id:item.id,version:item.version,latest:item.latest,...extra});
       setCatalog(next);changed();
-      if(action==="share"||action==="add"){
-        show("detail");say(action==="share"?"공유 설정을 저장했습니다.":"내 플러그인에 추가했습니다.");
-      } else {
+      if(action==="delete"||action==="remove"){
         show("list");say(action==="delete"?"플러그인을 삭제했습니다.":"내 플러그인에서 제거했습니다.");
+      } else {
+        show("detail");say({
+          share:"공유 설정을 저장했습니다.",add:"내 플러그인에 추가했습니다.",
+          switch:"선택한 버전으로 변경했습니다.",restore:"이전 버전을 복원해 새 버전으로 게시했습니다.",
+        }[action]);
       }
     });
   }
   const words=normalize(query).split(/\s+/);
-  const items=catalog?.items.filter(it=>(mine?it.installed:!it.owned)&&
-    words.every(word=>normalize([it.name,it.description,it.author,kinds[it.kind]].join(" ")).includes(word)))??[];
-  const title={list:"플러그인",register:"플러그인 등록",detail:"플러그인 상세",share:"공유 설정"}[page];
+  const tabItems=catalog?.items.filter(it=>mine?it.installed:!it.owned)??[];
+  const items=tabItems.filter(it=>{
+    if(!filters[filter](it))return false;
+    const latest=it.versions.find(v=>v.version===it.latest);
+    const text=normalize([it.name,it.description,it.author,kinds[it.kind],latest?.name,latest?.description].join(" "));
+    return words.every(word=>text.includes(word));
+  });
+  const title={list:"플러그인",register:"플러그인 등록",detail:"플러그인 상세",share:"공유 설정",
+    publish:"새 버전 등록",versions:"버전 관리"}[page];
+  const nested=page==="share"||page==="versions"||page==="publish";
+  const current=item?.versions.find(v=>v.version===item.version);
   return <Modal title={title} variant={"plugin-library pl-page-"+page} close={close}>
     <div className="panel-body" ref={body}>
       <fieldset disabled={busy} aria-busy={busy}>
-        {page!=="list"&&<button className="pl-back" onClick={()=>show(page==="share"?"detail":"list")}>
-          <Icon name="undo" size={16}/>{page==="share"?"상세로":"목록으로"}
+        {page!=="list"&&<button className="pl-back" onClick={()=>show(nested?"detail":"list")}>
+          <Icon name="undo" size={16}/>{nested?"상세로":"목록으로"}
         </button>}
         {page==="list" && <>
           <div className="pl-line">
             <div className="pl-tabs" role="group" aria-label="플러그인 분류">
               {[true,false].map(tab=><button key={String(tab)} aria-pressed={tab===mine}
-                onClick={()=>{setMine(tab);say("");}}>{tab?"내 플러그인":"공유 플러그인"}</button>)}
+                onClick={()=>{setMine(tab);setFilter("전체");say("");}}>{tab?"내 플러그인":"공유 플러그인"}</button>)}
             </div>
             <button className="primary" onClick={()=>show("register")} disabled={!catalog}><Icon name="plus" size={16}/>플러그인 등록</button>
           </div>
@@ -231,12 +304,21 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
             <input type="search" aria-label="플러그인 검색" placeholder="이름, 설명, 등록자로 검색" value={query}
               onChange={e=>search(e.target.value)}/>
           </label>
+          {catalog&&<div className="pl-line">
+            <div className="pl-filters" role="group" aria-label="목록 필터">
+              {(mine?ownedFilters:sharedFilters).map(label=><button key={label} aria-label={label} aria-pressed={filter===label}
+                onClick={()=>setFilter(label)}>{label} <span>{tabItems.filter(filters[label]).length}</span></button>)}
+            </div>
+            <button className="icon-btn" aria-label="목록 새로고침" title="목록 새로고침" onClick={()=>void run(async()=>{
+              setCatalog(await pluginRequest<Catalog>(account,{action:"list"}));changed();say("목록을 새로고침했습니다.");
+            })}><Icon name="refresh" size={17}/></button>
+          </div>}
           {!catalog?error?<button className="secondary" onClick={()=>void run(async()=>setCatalog(await pluginRequest<Catalog>(account,{action:"list"})))}>다시 불러오기</button>:
             <p role="status">목록을 불러오고 있습니다.</p>:
             !items.length?<div className="pl-empty">
               <Icon name={query?"search":"panel"} size={30}/>
-              <b>{query?"일치하는 플러그인이 없습니다.":mine?"내 플러그인이 아직 없습니다.":"공유받은 플러그인이 없습니다."}</b>
-              {query?<button className="pl-link" onClick={()=>search("")}>검색어 지우기</button>:mine?
+              <b>{query||filter!=="전체"?"일치하는 플러그인이 없습니다.":mine?"내 플러그인이 아직 없습니다.":"공유받은 플러그인이 없습니다."}</b>
+              {query||filter!=="전체"?<button className="pl-link" onClick={()=>{search("");setFilter("전체");}}>검색 조건 지우기</button>:mine?
                 <button className="pl-link" onClick={()=>setMine(false)}>공유 플러그인 둘러보기 <Icon name="right" size={15}/></button>:
                 <span>동료가 나 또는 소속 조직에 공유한 앱이 여기에 표시됩니다.</span>}
             </div>:<div className="pl-grid">
@@ -245,14 +327,21 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
                 <span className="pl-summary"><b>{it.name}</b><small>{it.owned?"내가 등록":it.author} · {kinds[it.kind]} · v{it.version}</small></span>
                 <Icon name="right" size={16}/>
                 {it.description&&<span className="pl-description">{it.description}</span>}
+                <span className="pl-tags">
+                  <span>{it.owned?(sharing(it)?"공유 중":"나만 사용"):(it.installed?"추가됨":"추가 전")}</span>
+                  {updates(it)&&<strong>v{it.latest} 업데이트</strong>}
+                </span>
               </button>)}
             </div>}
         </>}
-        {page==="register" && <Register account={account} run={run} created={created=>{
+        {(page==="register"||page==="publish") && <Register account={account} item={page==="publish"?item:undefined} run={run} created={created=>{
           if(!catalog)return;
-          setCatalog({...catalog,items:[created,...catalog.items]});
-          setMine(true);search("");show("detail",created.id);changed();say("등록했습니다. 현재 나만 사용할 수 있습니다.");
+          setCatalog({...catalog,items:[created,...catalog.items.filter(it=>it.id!==created.id)]});
+          setMine(true);setFilter("전체");search("");show("detail",created.id);changed();
+          say(page==="publish"?"새 버전을 게시했습니다.":"등록했습니다. 현재 나만 사용할 수 있습니다.");
         }}/>}
+        {page==="versions"&&item&&<PluginVersions item={item}
+          keep={()=>{show("detail");say("v"+item.version+"을 계속 사용합니다.");}} change={mutate}/>}
         {page==="detail" && item && <>
           <div className="pl-heading">
             <PluginBadge kind={item.kind}/>
@@ -260,13 +349,21 @@ function LibrarySession({account,close,launch,changed}:LibraryProps) {
           </div>
           {item.description&&<p className="pl-full-description">{item.description}</p>}
           {item.url&&<small>{item.url}</small>}
+          {current?.notes&&<p className="pl-full-description"><b>v{current.version} 변경 내용</b>{"\n"}{current.notes}</p>}
+          {item.installed&&(item.owned||item.versions.length>1)&&<div className="pl-line pl-version-tools">
+            {updates(item)&&<strong>v{item.latest} 업데이트 가능</strong>}
+            {item.versions.length>1&&<button className="secondary" onClick={()=>show("versions")}>
+              <Icon name="clock" size={16}/>{updates(item)?"업데이트 검토":"버전 관리"}</button>}
+            {item.owned&&<button className="secondary" onClick={()=>show("publish")}>
+              <Icon name="plus" size={16}/>새 버전 등록</button>}
+          </div>}
           <PermissionSummary permissions={item.permissions} installed={item.installed}/>
           {item.installed&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
           {item.owned&&<div className="pl-line"><span>
             {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 공유 중":"나만 사용"}
           </span><button className="secondary" onClick={()=>show("share")}><Icon name="people" size={16}/>공유 설정</button></div>}
           {removing?<div className="pl-danger">
-            <p>{item.owned?"삭제하면 나와 공유받은 동료 모두 사용할 수 없습니다. 삭제할까요?":"내 플러그인에서 제거할까요?"}</p>
+            <p>{item.owned?"나와 공유받은 동료 모두 앱을 사용할 수 없게 되고 각자의 앱 저장 데이터도 삭제됩니다. 삭제할까요?":"제거하면 이 앱에 저장한 내 데이터도 삭제됩니다. 내 플러그인에서 제거할까요?"}</p>
             <div className="pl-actions"><button className="secondary" onClick={()=>confirm(false)}>취소</button>
               <button className="primary" onClick={()=>mutate(item.owned?"delete":"remove")}>{item.owned?"삭제하기":"제거하기"}</button></div>
           </div>:<div className="pl-actions">

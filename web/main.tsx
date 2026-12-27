@@ -13,7 +13,7 @@ import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
-import {PluginCard,usePlugins} from "./Plugins";
+import {PluginCard,usePlugins,usePluginTickets} from "./Plugins";
 import { ConnectorPicks, ConnectorSources, sourceUrl, type ConnectorPick } from "./ConnectorSources";
 import { StatisticsEvidence, StatisticsSummary, type ConnectorEvidence } from "./StatisticsEvidence";
 import { Body, Question, Transcript, warmMarkdown, sourceLocation } from "./messages";
@@ -738,7 +738,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const sourceSpace = chat?.head ? chatScope ?? "" : workspace.trim();
   const canConsult = hosted && common && !threadOnly && !!demo?.accountLogin && !!demo.workspace &&
     !studio && !example && !web && !correction;
-  const sourceBinding = JSON.stringify([demo?.workspace, chat?.id, sourceSpace, model, canConsult]);
+  const bindingFor = (id?:string)=>JSON.stringify([demo?.workspace, id, sourceSpace, model, canConsult]);
+  const sourceBinding = bindingFor(chat?.id);
+  const plugins=usePlugins(canConsult ? demo?.workspace??"" : "",sourceBinding,input,
+    value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value); I(value);},E);
   const [sourceDialog, setSourceDialog] = useState<{binding:string;review?:string}>();
   const [sourcePicks, setSourcePicks] = useState<{binding:string;items:ConnectorPick[]}>();
   const selectedSources = sourcePicks?.binding===sourceBinding ? sourcePicks.items : [];
@@ -834,6 +837,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const created=await req("/chats/"+c.id);
       draftStore.write(c.id,input);
       draftStore.write("","");
+      if(!chat)plugins.bindDocument(bindingFor(c.id));
       setChat(created);
       return c.id;
     }, download:saveBlob,
@@ -920,8 +924,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     const timer=window.setTimeout(idle,500);
     return ()=>window.clearTimeout(timer);
   },[session,!!me,me?.onedit,gate]);
-  const plugins=usePlugins(canConsult ? demo?.workspace??"" : "",sourceBinding,input,
-    value=>{draftStore.write(acceptedChat ?? chat?.id ?? "",value); I(value);},E);
+  usePluginTickets(demo?.workspace??"",plugins.active?.run,work.editor?.review?.grant?.plugin);
   const empty = !example && !visible?.turns.length && !busy && !plugins.active;
   const blocked = busy || navigating || signingIn || work.blocked;
   const navigationBlocked = navigating || signingIn || work.blocked || sidebarBusy ||

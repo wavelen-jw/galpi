@@ -133,6 +133,7 @@ export function PluginBridge({src,run,item,context,collapse}:Props) {
   const text=method==="document.propose"?String(call?.args.markdown):
     method==="ai"||method==="chat.write"?String(call?.args.text):"";
   const edit=call?.args.action==="edit";
+  const openingDocument=working&&method==="document.propose";
   async function approve(entry:Call, source?:ConnectorPick) {
     if(current.current!==entry || working || context.blocked)return;
     busy(true);
@@ -182,7 +183,7 @@ export function PluginBridge({src,run,item,context,collapse}:Props) {
       pick={p=>{chosen.current=true;pick(false);void approve(call,p);}}
       close={()=>{if(!chosen.current)reject(call);chosen.current=false;}}/>}
     {call && !picking && <Modal title={"플러그인 권한 요청 · "+pluginPermissions[method]}
-      variant="plugin-approval" close={()=>reject(call)}>
+      variant="plugin-approval" close={()=>{if(!openingDocument)reject(call);}}>
       <div className="panel-body">
         <strong>{item.name} · v{item.version}</strong>
         <p>{method==="ai"?modelName+"에 아래 요청만 전송하고 답변을 앱에 전달합니다. 모델 사용량에 포함됩니다.":
@@ -200,7 +201,7 @@ export function PluginBridge({src,run,item,context,collapse}:Props) {
               onChange={e=>select(e.currentTarget.checked?[...selected,c.id]:selected.filter(id=>id!==c.id))}/>
             <span><b>{c.label}</b>{c.value}</span></label>)}</div>)}
         <div className="plugin-actions">
-          <button className="secondary" onClick={()=>reject(call)}>{working?"중지":"거절"}</button>
+          {!openingDocument && <button className="secondary" onClick={()=>reject(call)}>{working?"중지":"거절"}</button>}
           <button className="primary" disabled={context.blocked||working||(choosing&&!selected.length)}
             onClick={()=>void approve(call)}>{working?"처리 중…":consent[method]}</button>
         </div>

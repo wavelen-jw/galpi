@@ -3,7 +3,7 @@
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_plugins, galpi_work01.galpi_plugin_installs, galpi_work01.galpi_plugin_data TO galpi_web;
--- GRANT SELECT, INSERT ON galpi_work01.galpi_plugin_versions TO galpi_web;
+-- GRANT SELECT, INSERT ON galpi_work01.galpi_plugin_versions, galpi_work01.galpi_plugin_history TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -25,5 +25,9 @@ BEGIN
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended(target,0));
 END $scope$;
+ALTER TABLE IF EXISTS galpi_plugin_versions ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
+ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS grant_key text NOT NULL DEFAULT gen_random_uuid()::text;
 \ir ../galpi/plugins.sql
+INSERT INTO galpi_plugin_history(account, plugin, version)
+    SELECT account, plugin, version FROM galpi_plugin_installs ON CONFLICT DO NOTHING;
 COMMIT;

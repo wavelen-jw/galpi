@@ -1,11 +1,30 @@
 import {useState, useEffect, useRef, type KeyboardEvent} from "react";
-import {Icon} from "./ui";
+import {Icon, useAction} from "./ui";
 import {PluginLibrary, type PluginItem} from "./PluginLibrary";
 import {pluginRequest} from "./PluginFrame";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
 import "./plugins.css";
 
 type Running={item:PluginItem;binding:string;src:string;run:string};
+function release(account:string,run:string) {
+  void pluginRequest(account,{action:"release",run}).catch(()=>{}); // expired tickets are reclaimed by the server
+}
+
+// A pending Onedit review needs its original grant until approval or dismissal.
+export function usePluginTickets(account:string,active?:string,review?:string) {
+  const issued=useRef<{account:string;tickets:Set<string>}>({account,tickets:new Set()});
+  useEffect(()=>{
+    const tickets=new Set<string>();
+    if(active)tickets.add(active);
+    if(review)tickets.add(review);
+    const previous=issued.current;
+    for(const ticket of previous.tickets){
+      if(account!==previous.account || !tickets.has(ticket))release(previous.account,ticket);
+    }
+    issued.current={account,tickets};
+  },[account,active,review]);
+}
+
 export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:(error:string)=>void) {
   const [library,open]=useState(false);
   const [running,setRunning]=useState<Running>();
@@ -15,10 +34,40 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   const [epoch,refresh]=useState(0);
   const [pending,start]=useState(false);
   const generation=useRef(0);
+  const shortcuts=useRef<HTMLDivElement>(null);
+  const latestText=useAction(()=>text);
+  const active=account && running?.binding===binding ? running : undefined;
   useEffect(()=>{
     generation.current++;
-    setRunning(undefined); open(false); start(false); hide("");
+    setRunning(prev=>prev?.binding===binding?prev:undefined); open(false); start(false); hide("");
   },[binding,account]);
+
+  useEffect(()=>{
+    if(!active)return;
+    let cancelled=false,checking=false;
+    async function check(){
+      if(cancelled||checking||!active||document.hidden)return;
+      checking=true;
+      try {
+        const valid=await pluginRequest<boolean>(account,{action:"check",run:active.run});
+        if(!valid&&!cancelled){
+          setRunning(prev=>prev?.run===active.run?undefined:prev);
+          if(!library)fail("실행 시간이 지났거나 플러그인의 공유·설치 상태가 바뀌었습니다. 목록에서 다시 확인하세요.");
+        }
+      } catch { /* A transient network failure is retried. All capabilities are checked server-side. */ }
+      finally { checking=false; }
+    }
+    void check();
+    const timer=window.setInterval(check,20000);
+    document.addEventListener("visibilitychange",check);
+    window.addEventListener("focus",check);
+    return ()=>{
+      cancelled=true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",check);
+      window.removeEventListener("focus",check);
+    };
+  },[account,active,epoch,library,fail]);
 
   const matching=!!account && /^@[^\n]{0,100}$/.test(text) && dismissed!==text;
   const term=text.slice(1).trim().toLocaleLowerCase();
@@ -33,6 +82,9 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   useEffect(()=>{move(0); if(!text.startsWith("@"))hide("");},[text]);
   const choices=items?.filter(p=>p.name.toLocaleLowerCase().includes(term))
     .sort((a,b)=>Number(b.name.toLocaleLowerCase()===term)-Number(a.name.toLocaleLowerCase()===term)).slice(0,6);
+  useEffect(()=>{
+    shortcuts.current?.querySelector("[aria-current=true]")?.scrollIntoView({block:"nearest"});
+  },[index,matching,items]);
   function close(){
     generation.current++;
     setRunning(undefined); start(false); open(false);
@@ -43,8 +95,8 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     open(false); start(true);
     try {
       const result=await pluginRequest<{src:string;run:string}>(account,{action:"run",id:item.id,version:item.version});
-      if(current!==generation.current)return;
-      if(matching)setText("");
+      if(current!==generation.current){release(account,result.run);return;}
+      if(matching&&latestText()===text)setText("");
       setRunning({...result,binding,item});
     } catch(e) {
       if(current===generation.current)fail(e instanceof Error?e.message:"앱을 열지 못했습니다.");
@@ -65,11 +117,14 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     else return false;
     e.preventDefault();return true;
   }
-  const active=account && running?.binding===binding ? running : undefined;
-  return {key,select,close,open:()=>open(true),active,pending,
+  // Only the local empty draft becoming its own Onedit chat may keep a running frame.
+  function bindDocument(next:string) {
+    setRunning(prev=>prev?.binding===binding?{...prev,binding:next}:prev);
+  }
+  return {key,select,close,bindDocument,open:()=>open(true),active,pending,
     dialog:account && library && <PluginLibrary account={account} close={()=>open(false)} launch={launch}
       changed={()=>refresh(v=>v+1)}/>,
-    menu:matching && !library && <div className="plugin-shortcuts" aria-label="플러그인 바로 실행">
+    menu:matching && !library && <div ref={shortcuts} className="plugin-shortcuts" aria-label="플러그인 바로 실행">
       <small>내 플러그인</small>
       {choices?.map((item,i)=><button type="button" key={item.id} aria-current={index===i}
         onClick={()=>launch(item)}><Icon name="panel" size={18}/><strong>{item.name}</strong>

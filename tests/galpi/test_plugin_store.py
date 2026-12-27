@@ -32,7 +32,8 @@ def test_private_shares_uninstall_revocation_and_no_recipient_list(db):
     own = apps.create(db, OWNER, ORGS, {**META, "source": "unpublished", "secret": "private"}, APP)
     assert own["owned"] and own["installed"] and own["users"] == own["orgs"] == []
     key = own["id"]
-    assert apps.resolve(db, OWNER, ORGS, key, 1) == (own, APP)
+    issued, content = apps.resolve(db, OWNER, ORGS, key, 1)
+    assert issued.pop("_grant") and issued == own and content == APP
     assert apps.catalog(db, MEMBER, ORGS)["items"] == []
     with pytest.raises(HTTPException):
         edit(db, MEMBER, "add", own)
@@ -105,7 +106,7 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
             cwd=tmp_path, capture_output=True, text=True, timeout=20,
         )
 
-    pg.execute("DROP TABLE galpi_plugin_data, galpi_plugin_installs, galpi_plugin_versions, galpi_plugins")
+    pg.execute("DROP TABLE galpi_plugin_history, galpi_plugin_data, galpi_plugin_installs, galpi_plugin_versions, galpi_plugins")
     with pytest.raises(HTTPException) as err:
         apps.catalog(pg_session, OWNER, ORGS)
     assert err.value.status_code == 503
@@ -114,6 +115,23 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
         result = upgrade(pg_session.namespace)
         assert result.returncode == 0, result.stderr
     assert not apps.catalog(pg_session, OWNER, ORGS)["items"]
+    # Real 3-2 installs have no grant key/history yet. Preserve their selected
+    # package, approval and personal data, then re-run the exact upgrade twice.
+    pg.execute("""INSERT INTO galpi_accounts
+        (email,workspace,display_name,verifier,created,signup_browser,first_login)
+        VALUES('owner@example.org',%s,'User','fixture',0,'browser',1)""", (OWNER,))
+    app = apps.create(pg_session, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
+    apps.data(pg_session, OWNER, ORGS, app["id"], 1, "storage.set", dict(key="k", value=True))
+    pg_session.commit()
+    pg.execute("DROP TABLE galpi_plugin_history")
+    pg.execute("ALTER TABLE galpi_plugin_installs DROP COLUMN grant_key")
+    pg.execute("ALTER TABLE galpi_plugin_versions DROP COLUMN notes")
+    assert upgrade(pg_session.namespace).returncode == 0
+    restored, package = apps.resolve(pg_session, OWNER, ORGS, app["id"], 1)
+    assert package == APP and restored["versions"] == app["versions"]
+    assert upgrade(pg_session.namespace).returncode == 0
+    assert apps.authorize(pg_session, OWNER, ORGS, app["id"], 1, grant=restored["_grant"])["installed"]
+    assert apps.data(pg_session, OWNER, ORGS, app["id"], 1, "storage.get", dict(key="k")) is True
 
 
 @pytest.mark.parametrize("invalid", [None, "ai", [True], ["unknown"], ["storage", "storage"], [{}]])
@@ -185,3 +203,89 @@ def test_storage_utf8_limits_and_namespace(db):
     assert err.value.status_code == 413
     assert save(key="0", value=3)
     assert save(key="7", value=maximum)
+
+
+def current(db, user):
+    app, = apps.catalog(db, user, ORGS)["items"]
+    return app
+
+
+def test_releases_are_pinned_until_chosen_and_old_packages_are_not_redistributed(db):
+    initial = apps.create(db, OWNER, ORGS, dict(META, permissions=["storage"]), APP)
+    key = initial["id"]
+    edit(db, OWNER, "share", initial, orgs=["도청"], users=[])
+    edit(db, MEMBER, "add", initial, permissions=["storage"])
+    apps.data(db, MEMBER, ORGS, key, 1, "storage.set", dict(key="k", value="member-only"))
+    first, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
+    release = dict(initial, name="새 재고 확인", permissions=["storage", "files.read"], notes="원문 읽기")
+    for user, params in [(MEMBER, dict(release, confirm=True)), (OWNER, release), (OWNER, dict(release,confirm=1)),
+                         (OWNER, dict(release, latest=2, confirm=True)), (OWNER, dict(release, confirm=True, version=9))]:
+        with pytest.raises(HTTPException):
+            apps.publish(db, user, ORGS, params, b"version-two")
+    second = apps.publish(db, OWNER, ORGS, dict(release, confirm=True), b"version-two")
+    assert second["version"] == second["latest"] == 2
+    assert [v["version"] for v in second["versions"]] == [2, 1]
+    assert second["versions"][0]["notes"] == "원문 읽기"
+    assert second["versions"][0]["permissions"] == ["files.read", "storage"]
+    assert "member-only" not in str(second)
+    pinned = current(db, MEMBER)
+    assert pinned["version"] == 1 and pinned["latest"] == 2 and pinned["name"] == initial["name"]
+    assert not any(field in str(pinned) for field in ("_grant", "grant_key", "version-two"))
+    assert apps.resolve(db, MEMBER, ORGS, key, 1)[1] == APP
+    assert apps.authorize(db, MEMBER, ORGS, key, 1, grant=first["_grant"])["installed"]
+    accept = dict(target=2, latest=2, permissions=second["permissions"], confirm=True)
+    for invalid in (dict(confirm=False), dict(confirm="yes"), dict(target=True), dict(latest=1), dict(permissions=[])):
+        with pytest.raises(HTTPException):
+            edit(db, MEMBER, "switch", pinned, **{**accept, **invalid})
+    edit(db, MEMBER, "switch", pinned, **accept)
+    assert apps.resolve(db, MEMBER, ORGS, key, 2)[1] == b"version-two"
+    assert apps.data(db, MEMBER, ORGS, key, 2, "storage.get", dict(key="k")) == "member-only"
+    with pytest.raises(HTTPException):
+        apps.authorize(db, MEMBER, ORGS, key, 1, grant=first["_grant"])
+    edit(db, MEMBER, "switch", second, target=1, latest=2, permissions=["storage"])
+    assert apps.resolve(db, MEMBER, ORGS, key, 1)[1] == APP
+    with pytest.raises(HTTPException):
+        apps.authorize(db, MEMBER, ORGS, key, 1, grant=first["_grant"])
+    third = apps.publish(db, OWNER, ORGS, dict(second, name="안내", permissions=[]), b"v3")
+    edit(db, OWNER, "share", third, orgs=["시청", "도청"], users=[])
+    assert [v["version"] for v in current(db, MEMBER)["versions"]] == [3, 2, 1]
+    newest = current(db, THIRD)
+    assert [v["version"] for v in newest["versions"]] == [3]
+    edit(db, THIRD, "add", newest, permissions=[])
+    for action in ("switch", "restore"):
+        with pytest.raises(HTTPException):
+            edit(db, THIRD, action, newest, target=1, latest=3, permissions=["storage"], confirm=True)
+    for rejected in (dict(confirm=False), dict(permissions=[]), dict(latest=2)):
+        with pytest.raises(HTTPException):
+            edit(db, OWNER, "restore", third,
+                 **{**dict(target=1, latest=3, permissions=["storage"], confirm=True), **rejected})
+    edit(db, OWNER, "restore", third, target=1, latest=3, permissions=["storage"], confirm=True)
+    restored = current(db, OWNER)
+    assert restored["latest"] == restored["version"] == 4
+    assert restored["name"] == initial["name"] and restored["permissions"] == ["storage"]
+    assert apps.resolve(db, OWNER, ORGS, key, 4)[1] == APP
+    assert [r[0] for r in db.execute("SELECT content FROM galpi_plugin_versions ORDER BY version")] == [
+        APP, b"version-two", b"v3", APP]
+    assert [v["version"] for v in current(db, MEMBER)["versions"]] == [4, 2, 1]
+    assert [v["version"] for v in current(db, THIRD)["versions"]] == [4, 3]
+    assert apps.resolve(db, THIRD, ORGS, key, 3)[1] == b"v3"
+
+
+def test_reinstall_and_reshare_cannot_reactivate_old_tickets(db):
+    item = apps.create(db, OWNER, ORGS, META, APP)
+    key = item["id"]
+    edit(db, OWNER, "share", item, users=[], orgs=["도청"])
+    edit(db, MEMBER, "add", item)
+    for revoke in ("remove", "unshare"):
+        old, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
+        if revoke == "remove":
+            edit(db, MEMBER, "remove", item)
+        else:
+            edit(db, OWNER, "share", item, users=[], orgs=[])
+            edit(db, OWNER, "share", item, users=[], orgs=["도청"])
+        assert not db.execute("SELECT 1 FROM galpi_plugin_history WHERE account=?", (MEMBER,)).fetchone()
+        edit(db, MEMBER, "add", item)
+        with pytest.raises(HTTPException):
+            apps.authorize(db, MEMBER, ORGS, key, 1, grant=old["_grant"])
+        new, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
+        assert apps.authorize(db, MEMBER, ORGS, key, 1, grant=new["_grant"])["installed"]

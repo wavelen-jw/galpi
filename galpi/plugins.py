@@ -56,6 +56,7 @@ def _identity(db, name, uid):
 
 
 async def _read(req):
+    data: dict
     mime = req.headers.get("content-type", "").partition(";")[0].lower()
     if mime == "application/json":
         raw = bytearray()
@@ -64,7 +65,7 @@ async def _read(req):
                 raise HTTPException(413, "요청이 너무 큽니다.")
             raw.extend(chunk)
         data = json.loads(raw)
-        if not isinstance(data, dict) or data.get("action") in ("preview", "create"):
+        if not isinstance(data, dict) or data.get("action") in ("preview", "create", "publish"):
             raise HTTPException(400)
         return data, b""
     if mime != "multipart/form-data":
@@ -78,13 +79,17 @@ async def _read(req):
                 raise MultiPartException("upload limit")
             yield chunk
 
-    form = await MultiPartParser(req.headers, limited(), max_files=1, max_fields=10, max_part_size=8192).parse()
+    form = await MultiPartParser(req.headers, limited(), max_files=1, max_fields=14, max_part_size=8192).parse()
     try:
         file = form.get("file")
         data = {k: v for k, v in form.items() if isinstance(v, str)}
-        if data.get("action") not in ("create", "preview"):
+        if data.get("action") not in ("create", "preview", "publish"):
             raise HTTPException(400)
         data["permissions"] = json.loads(data.get("permissions", "[]"))
+        if data["action"] == "publish":
+            for key in ("version", "latest"):
+                data[key] = int(data.get(key, ""))
+            data["confirm"] = data.get("confirm") == "true"
         return data, await file.read() if isinstance(file, UploadFile) else b""
     finally:
         await form.close()
@@ -107,6 +112,7 @@ class PluginHost:
             self._runs = {k: r for k,r in self._runs.items() if r.expires > now}
             # Bound both abandoned previews and total memory in this worker.
             mine = [k for k,r in self._runs.items() if r.uid == uid]
+            mine.sort(key=lambda k: self._runs[k].item is not None)
             for old in mine[:-5]:
                 del self._runs[old]
             if len(self._runs) >= 512 or sum(r.size for r in self._runs.values()) + size > MAX_CACHE:
@@ -124,7 +130,8 @@ class PluginHost:
     def _authorize(self, db, run):
         _identity(db, run.session, run.uid)
         if run.item:
-            store.authorize(db, run.uid, self.orgs, run.item["id"], run.item["version"])
+            store.authorize(db, run.uid, self.orgs, run.item["id"], run.item["version"],
+                            grant=run.item["_grant"])
 
     def permission(self, db, uid, key, method, name=None):
         run = self._lookup(key)
@@ -142,6 +149,26 @@ class PluginHost:
         item = None
         with self.site.db() as db:
             _identity(db, name, uid)
+            if action in ("release", "check"):
+                key = data.get("run")
+                if not isinstance(key, str):
+                    raise HTTPException(400)
+                with self._lock:
+                    run = self._runs.get(key)
+                    valid = run and run.uid == uid and run.session == name
+                    if action == "release":
+                        if valid:
+                            del self._runs[key]
+                        return True
+                if not valid or not run or not run.item or run.expires <= monotonic():
+                    return False
+                try:
+                    self._authorize(db, run)
+                except HTTPException as exc:
+                    if exc.status_code in (403, 409):
+                        return False
+                    raise
+                return True
             if action == "authorize":
                 self.permission(db, uid, data.get("run"), data.get("method"), name)
                 return True
@@ -155,9 +182,9 @@ class PluginHost:
             if action == "run":
                 item, content = store.resolve(db, uid, self.orgs, data.get("id"), data.get("version"))
                 kind = item["kind"]
-            elif action in ("preview", "create"):
+            elif action in ("preview", "create", "publish"):
                 kind = data.get("kind")
-            elif action in ("share", "people", "add", "remove", "delete"):
+            elif action in ("share", "people", "add", "remove", "delete", "switch", "restore"):
                 if action != "people":
                     db.execute("BEGIN IMMEDIATE")
                     _identity(db, name, uid)
@@ -168,16 +195,17 @@ class PluginHost:
         # Never hold a DB transaction while expanding an archive or reading a pinned site.
         if not item:
             content = package.prepare(self.network, kind, content, data.get("url", ""))
-        if action == "create":
+        if action in ("create", "publish"):
             with self.site.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 _identity(db, name, uid)
-                return store.create(db, uid, self.orgs, data, content)
+                save = store.publish if action == "publish" else store.create
+                return save(db, uid, self.orgs, data, content)
         files = package.files(self.network, kind, content)
         with self.site.db() as db:
             _identity(db, name, uid)
             if item:
-                store.authorize(db, uid, self.orgs, item["id"], item["version"])
+                store.authorize(db, uid, self.orgs, item["id"], item["version"], grant=item["_grant"])
         return self._issue(name, uid, item, files)
 
     async def request(self, req, name):

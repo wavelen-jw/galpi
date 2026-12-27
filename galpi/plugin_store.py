@@ -29,7 +29,8 @@ def permissions(value):
 
 def _ready(db):
     try:
-        db.require_tables("galpi_plugins", "galpi_plugin_versions", "galpi_plugin_installs", "galpi_plugin_data")
+        db.require_tables("galpi_plugins", "galpi_plugin_versions", "galpi_plugin_installs",
+                          "galpi_plugin_data", "galpi_plugin_history")
     except RuntimeError as exc:
         if not str(exc).startswith("upgrade_schema_required:"):
             raise
@@ -75,12 +76,22 @@ def _recipients(db, uid, keys):
     return selected
 
 
-def _visible(db, uid, orgs, key=None, *, content=False):
+def _visible(db, uid, orgs, key=None, *, content=False, history=True):
     # A single statement checks the current audience, active accounts and pinned
     # edition. A catalog or authorization check never reads the package bytes.
     sql = """SELECT p.id,p.owner,p.recipients,p.organizations,p.latest,a.display_name,
         v.version,v.name,v.description,v.kind,v.permissions,v.address,
-        i.permissions=v.permissions AS installed"""
+        i.grant_key,i.permissions=v.permissions AS installed"""
+    if history:
+        # Keep history inside the same snapshot as the audience. The recipient
+        # may only see the current release and past choices of this installation.
+        sql += """,(SELECT json_agg(json_build_object(
+            'version',r.version,'name',r.name,'description',r.description,'kind',r.kind,
+            'address',r.address,'permissions',r.permissions,'notes',r.notes,'created',r.created)
+            ORDER BY r.version DESC) FROM galpi_plugin_versions r
+            WHERE r.plugin=p.id AND (p.owner=:uid OR r.version=p.latest OR EXISTS(
+                SELECT 1 FROM galpi_plugin_history h WHERE h.plugin=p.id
+                AND h.account=:uid AND h.version=r.version))) AS versions"""
     if content:
         sql += ",v.content"
     sql += """
@@ -102,8 +113,14 @@ def _visible(db, uid, orgs, key=None, *, content=False):
 def _item(uid, row):
     own = row["owner"] == uid
     item = dict(id=row["id"], name=row["name"], description=row["description"], kind=row["kind"],
-                version=row["version"], permissions=row["permissions"], owned=own,
+                version=row["version"], latest=row["latest"], permissions=row["permissions"], owned=own,
                 installed=bool(row["installed"]), author=row["display_name"] or "사용자")
+    if "versions" in row.keys():
+        item["versions"] = row["versions"]
+        for release in item["versions"]:
+            address = release.pop("address")
+            if address:
+                release["url"] = address
     if own:
         item.update(users=[_person(uid, account) for account in row["recipients"]], orgs=row["organizations"])
     if row["kind"] == "url":
@@ -123,10 +140,10 @@ def catalog(db, uid, orgs):
     return dict(items=[_item(uid, row) for row in rows], accounts=labels, orgs=sorted(set(orgs.values())))
 
 
-def _current(db, uid, orgs, key, version, *, content=False):
+def _current(db, uid, orgs, key, version, *, content=False, history=True):
     if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key) or type(version) is not int:
         raise HTTPException(400, "플러그인과 버전을 확인하세요.")
-    row = _visible(db, uid, orgs, key, content=content).fetchone()
+    row = _visible(db, uid, orgs, key, content=content, history=history).fetchone()
     if not row:
         raise HTTPException(403, _UNAVAILABLE)
     if row["version"] != version:
@@ -134,46 +151,110 @@ def _current(db, uid, orgs, key, version, *, content=False):
     return row
 
 
-def _installed(db, uid, orgs, key, version, *, content=False):
+def _installed(db, uid, orgs, key, version, *, content=False, history=False):
     _ready(db)
-    row = _current(db, uid, orgs, key, version, content=content)
+    row = _current(db, uid, orgs, key, version, content=content, history=history)
     if not row["installed"]:
         raise HTTPException(403, "권한을 확인하고 내 플러그인에 추가하세요.")
     return row
 
 
-def authorize(db, uid, orgs, key, version):
-    return _item(uid, _installed(db, uid, orgs, key, version))
+def authorize(db, uid, orgs, key, version, grant=None):
+    row = _installed(db, uid, orgs, key, version, history=grant is None)
+    if grant is not None and grant != row["grant_key"]:
+        raise HTTPException(403, "설치 정보가 변경됐습니다. 플러그인을 다시 여세요.")
+    return _item(uid, row)
 
 
 def resolve(db, uid, orgs, key, version):
-    row = _installed(db, uid, orgs, key, version, content=True)
-    return _item(uid, row), row["content"]
+    row = _installed(db, uid, orgs, key, version, content=True, history=True)
+    # This grant stays in the server-side run. Reinstalling the same edition
+    # or returning to it later must never revive a previous execution ticket.
+    return dict(_item(uid, row), _grant=row["grant_key"]), row["content"]
 
 
-def _install(db, uid, key, version, permissions):
+def _install(db, uid, key, version, requested):
     db.execute("""INSERT INTO galpi_plugin_installs(account,plugin,version,permissions)
         VALUES(?,?,?,?) ON CONFLICT (account,plugin) DO UPDATE
-        SET version=excluded.version,permissions=excluded.permissions""", (uid,key,version,permissions))
+        SET version=excluded.version,permissions=excluded.permissions,grant_key=excluded.grant_key""",
+        (uid,key,version,requested))
+    db.execute("""INSERT INTO galpi_plugin_history(account,plugin,version)
+        VALUES(?,?,?) ON CONFLICT DO NOTHING""", (uid,key,version))
 
 
-def create(db, uid, orgs, meta, content):
-    _ready(db)
+def _confirm(row, requested, data):
+    if not set(requested).issubset(row["permissions"]) and data.get("confirm") is not True:
+        raise HTTPException(409, "추가되는 권한을 확인하고 동의하세요.")
+
+
+def _latest(row, data):
+    if type(data.get("latest")) is not int or data["latest"] != row["latest"]:
+        raise HTTPException(409, _CHANGED)
+
+
+def _release(db, uid, orgs, meta, content, previous=None):
     name = _text(meta.get("name"), 60)
     description = _text(meta.get("description", ""), 500, multiline=True)
+    notes = _text(meta.get("notes", ""), 500, multiline=True)
     kind = meta.get("kind")
     requested = permissions(meta.get("permissions", []))
     if not name or kind not in ("html", "zip", "url") or not content:
         raise HTTPException(400, "이름과 등록할 앱을 확인하세요.")
-    db.execute("BEGIN IMMEDIATE")
-    key = secrets.token_hex(16)
-    db.execute("INSERT INTO galpi_plugins(id,owner,latest) VALUES(?,?,1)", (key,uid))
+    if previous is None:
+        key, version = secrets.token_hex(16), 1
+        db.execute("INSERT INTO galpi_plugins(id,owner,latest) VALUES(?,?,?)", (key,uid,version))
+    else:
+        _confirm(previous, requested, meta)
+        key, version = previous["id"], previous["latest"] + 1
+        db.execute("UPDATE galpi_plugins SET latest=? WHERE id=?", (version,key))
     db.execute("""INSERT INTO galpi_plugin_versions
-        (plugin,version,name,description,kind,permissions,address,content,created)
-        VALUES(?,1,?,?,?,?,?,?,?)""",
-        (key, name, description, kind, requested, content.decode() if kind == "url" else "", content, now()))
-    _install(db, uid, key, 1, requested)
-    return authorize(db, uid, orgs, key, 1)
+        (plugin,version,name,description,kind,permissions,address,content,created,notes)
+        VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        (key,version,name,description,kind,requested,content.decode() if kind == "url" else "",content,now(),notes))
+    _install(db, uid, key, version, requested)
+    return authorize(db, uid, orgs, key, version)
+
+
+def create(db, uid, orgs, meta, content):
+    _ready(db)
+    db.execute("BEGIN IMMEDIATE")
+    return _release(db, uid, orgs, meta, content)
+
+
+def publish(db, uid, orgs, meta, content):
+    _ready(db)
+    db.execute("BEGIN IMMEDIATE")
+    row = _current(db, uid, orgs, meta.get("id"), meta.get("version"), history=False)
+    if row["owner"] != uid:
+        raise HTTPException(403, _UNAVAILABLE)
+    _latest(row, meta)
+    return _release(db, uid, orgs, meta, content, previous=row)
+
+
+def _select(db, uid, orgs, row, data):
+    _latest(row, data)
+    restore = data["action"] == "restore"
+    if not row["installed"] or (restore and row["owner"] != uid):
+        raise HTTPException(403, _UNAVAILABLE)
+    target = data.get("target")
+    if type(target) is not int or target == row["latest" if restore else "version"]:
+        raise HTTPException(400, "다른 버전을 선택하세요.")
+    release = next((r for r in row["versions"] if r["version"] == target), None)
+    if not release:
+        raise HTTPException(403, _UNAVAILABLE)
+    requested = permissions(data.get("permissions"))
+    if requested != release["permissions"]:
+        raise HTTPException(409, _CHANGED)
+    _confirm(row, requested, data)
+    if restore:
+        # A rollback is a new publication, leaving every previous package and
+        # recipient's pin intact. Never accept replacement bytes from the caller.
+        content, = db.execute("SELECT content FROM galpi_plugin_versions WHERE plugin=? AND version=?",
+                              (row["id"],target)).fetchone()
+        meta = dict(release, notes=f"v{target}에서 복원", confirm=data.get("confirm"))
+        _release(db, uid, orgs, meta, content, previous=row)
+    else:
+        _install(db, uid, row["id"], target, requested)
 
 
 def change(db, uid, orgs, data):
@@ -186,10 +267,16 @@ def change(db, uid, orgs, data):
     db.execute("BEGIN IMMEDIATE")
     key, version = data.get("id"), data.get("version")
     row = _current(db, uid, orgs, key, version)
+    if "latest" in data:
+        _latest(row, data)
     if action == "add":
+        if row["installed"]:
+            raise HTTPException(409, _CHANGED)
         if permissions(data.get("permissions", [])) != row["permissions"]:
             raise HTTPException(409, "추가할 플러그인의 권한을 다시 확인하세요.")
         _install(db, uid, key, version, row["permissions"])
+    elif action in ("switch", "restore"):
+        _select(db, uid, orgs, row, data)
     elif action == "remove":
         db.execute("DELETE FROM galpi_plugin_installs WHERE account=? AND plugin=?", (uid,key))
     elif row["owner"] != uid:
