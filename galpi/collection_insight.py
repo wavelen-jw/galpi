@@ -24,6 +24,8 @@ REQUEST = """한 쪽 기획보고서 전체를 작성한다. 조사 개요, 제�
 각 근거는 같은 기관 자료 안에서 사업·방법·실적·조건을 함께 읽는다. 서로 다른 원인이나 적용 범위를
 섞지 않는다. 자료에 없는 효과·인과·계획·일정을 만들지 않는다. 제안은 근거와 전제 조건을 밝힌다.
 현재 agencies와 metrics, slots가 근거다. leaders는 항목별 최댓값의 기관 기호(동률 포함)다.
+ranges는 같은 항목·단위로 집계한 기관별 합계의 최솟값과 최댓값, lowest는 최솟값의 기관 기호다.
+비교는 해당 값이 있는 covered개 기관에 한정한다. 계산된 범위와 자료에서 알 수 없는 차이의 원인을 구분한다.
 공통 경향과 이를 가르는 조건과 예외를 먼저 종합하고, 사례는 이 결론의 근거로만 고른다.
 요청한 비교·판단을 바꾸지 않는 별도 성과는 다루지 않는다. 조건을 인용할 때는 누가 무엇을 하거나 보류하는지
 대상과 동작까지 갖춘 문장으로 쓴다. 선행 조건만으로 이행 여부를 단정하지 않는다.
@@ -144,8 +146,9 @@ def packet(store, db, task, facts):
             labels.add(label)
     # Only numeric aggregates are covered by aggregate consent. A field name
     # can itself contain a free-text answer or a confidential prefix.
-    metrics, ranked, totals, _ = analysis.measures(facts, task["instruction"])
+    metrics, ranked, totals, _, repeated = analysis.measures(facts, task["instruction"])
     leaders = {}
+    ranges = {}
     titles = {}
     for i, (label, value) in enumerate(metrics, 1):
         ref = f"M{i}"
@@ -153,8 +156,24 @@ def packet(store, db, task, facts):
         slots[ref] = value
         if label is not None and len(entries) == n:
             counts = totals[ranked[i - 1]]
-            high = max(counts.values())
+            unit = ranked[i - 1][1]
+            # A ranked agency can have several projects. Let the manuscript
+            # cite their subtotal without rebinding any individual project.
+            for j, amount in counts.items():
+                if (label, unit, j) in repeated:
+                    agency = facts[j]["agency"]
+                    values = entries[agency]["values"]
+                    subtotal = f"{agency}_{len(values) + 1}"
+                    values[subtotal] = label + " (기관 합계)"
+                    slots[subtotal] = analysis.fmt(amount) + unit
+            low, high = min(counts.values()), max(counts.values())
             leaders[ref] = [facts[j]["agency"] for j, v in counts.items() if v == high]
+            ranges[ref] = dict(
+                covered=len(counts),
+                minimum=analysis.fmt(low) + unit,
+                maximum=analysis.fmt(high) + unit,
+                lowest=[facts[j]["agency"] for j, v in counts.items() if v == low],
+            )
     data: dict[str, Any] = dict(
         title=task["title"],
         instruction=task["instruction"],
@@ -163,6 +182,7 @@ def packet(store, db, task, facts):
         reviews=task["reviews"],
         metrics=titles,
         leaders=leaders,
+        ranges=ranges,
         slots=slots,
         agencies=entries,
         changed=changed,
@@ -380,7 +400,7 @@ async def compose(store, task, facts):
         prepared = await reading.fit(provider, prefix, prepared, recheck)
     recheck()
     draft = await complete(provider, reading.request(prefix + dump(prepared)), recheck)
-    # The layout pass receives only the original request and automatic draft.
+    # Keep the source documents out of the layout pass.
     # An overflow can resume this generator once, with the measured long version.
     for overflow in (False, True):
         recheck()
@@ -406,6 +426,13 @@ async def compose(store, task, facts):
             )
         if cited and reading.room(provider, items) >= limits(context + shorter):
             items[-1]["content"] += context
+            ranges = {k: v for k, v in data["ranges"].items() if k in cited}
+            if ranges:
+                bounds = "\n초안에서 인용한 항목의 비교 근거\n" + dump(dict(
+                    ranges=ranges, leaders={k: data["leaders"][k] for k in ranges},
+                ))
+                if reading.room(provider, items) >= limits(bounds + shorter):
+                    items[-1]["content"] += bounds
         items[-1]["content"] += shorter
         result = await complete(provider, items, recheck)
         title, rows = describe(result, {**slots, **quotes}, data, snapshot, facts, prior, signature, proof)

@@ -255,6 +255,8 @@ def test_opt_in_model_grant_and_unsupported_claim(manager, project, job):
     assert assisted["aiUsed"] and line(assisted, "analysis")["text"].startswith("반영 기관")
     wire = json.dumps(provider.inputs, ensure_ascii=False)
     assert "비공개" not in wire and "20명" in wire and target not in wire
+    data = json.loads(provider.inputs[0][0]["content"].split("제출 자료(JSON)\n")[-1])
+    assert data["ranges"] == data["leaders"] == {}
     assert "기획보고서" in wire and "근거 기반 전체 초안" in wire
     assert provider.inputs[1][1] == {"role": "assistant", "content": "근거 기반 전체 초안"}
     deliver(form("교육 25명"), 2)
@@ -565,6 +567,32 @@ def test_large_document_partition_preserves_every_character_and_keys():
             notes(reply, docs)
 
 
+def test_large_comparison_ranges_reach_reduction_without_changing_packet(monkeypatch):
+    from galpi import collection_insight, collection_reading
+    from galpi.backend.compaction import Capabilities
+
+    class Small:
+        capabilities = Capabilities(5200, 1024)
+        instructions = "안전"
+
+    seen = []
+
+    async def reduce(_, items, recheck):
+        seen.append(items[0]["content"])
+        return "기관별 비교"
+
+    monkeypatch.setattr(collection_insight, "complete", reduce)
+    metrics = {f"M{n}": f"항목{n}" for n in range(1, 121)}
+    data = dict(agencies={}, instruction="기관별 비교", metrics=metrics, changed=[],
+                slots={ref: "5건" for ref in metrics}, leaders={ref: ["A1"] for ref in metrics},
+                ranges={ref: dict(minimum="2건", maximum="3건", lowest=["A2"]) for ref in metrics},
+                previous=dict(oldRanges={"M120": dict(minimum="1건")}))
+    saved = json.dumps(data)
+    prepared = asyncio.run(collection_reading.fit(Small, "", data, lambda: None))
+    assert json.dumps(data) == saved and prepared["ranges"] == {"M1": data["ranges"]["M1"]}
+    assert len(seen) > 1 and all(key in "".join(seen) for key in ("M120", "oldRanges", "1건", "A2"))
+
+
 def test_length_result_discards_partial_and_reads_smaller_groups(manager, project, job):
     path, _, _, deliver = project
     provider = manager.web.models.allowed["luna"]
@@ -725,11 +753,43 @@ def test_revision_uses_leader_and_ties_from_program(manager, project, job):
         return json.loads(provider.inputs[-2][0]["content"].split("제출 자료(JSON)\n")[-1])
 
     assert packet()["leaders"]["M1"] == ["A1", "A2"]
+    tied = dict(covered=2, minimum="20명", maximum="20명", lowest=["A1", "A2"])
+    assert packet()["ranges"]["M1"] == tied
     deliver(form("교육 15명"), 3)
-    provider.replies.extend(["## A1\n정정", "개요", OUTLINE])
+    provider.replies.extend(["## A1\n정정", "개요 {M1}", OUTLINE])
     assert job[2]()["status"] == "ready"
     assert packet()["leaders"]["M1"] == ["A2"]
     assert packet()["previous"]["oldLeaders"]["M1"] == ["A1", "A2"]
+    assert packet()["previous"]["oldRanges"]["M1"] == tied
+    updated = dict(covered=2, minimum="15명", maximum="20명", lowest=["A1"])
+    assert packet()["ranges"]["M1"] == updated
+    context = provider.inputs[-1][-1]["content"].split("초안에서 인용한 항목의 비교 근거\n")[-1]
+    assert json.loads(context) == dict(ranges={"M1": updated}, leaders={"M1": ["A2"]})
+
+
+def test_range_uses_agency_subtotals_and_only_comparable_units(manager, project, job):
+    provider = manager.web.models.allowed["luna"]
+    path, _, target, deliver = project
+    enable(job)
+    # The manager accepts a reply with two projects and another unit.
+    deliver(form(rows=[
+        ("사례명", "교육 실적"),
+        ("기초", "10명"),
+        ("심화", "15명"),
+        ("실습", "8시간"),
+    ]), 1)
+    first, second = manager.get(path).json()["targets"]
+    assert manager.post(path + "/" + target + "/accept", json=dict(id=first["review"], previous=None)).is_success
+    deliver(form("20명"), 2, agency=second["id"])
+    report_text = OUTLINE.replace("신청 절차의 공통 애로 점검", "{A1} 합계 {A1_4}")
+    provider.replies.extend(["## A1\n참여\n## A2\n참여", "개요 {M1}", report_text])
+    current = job[2]()
+    assert current["status"] == "ready" and line(current, "examples")["text"] == "가람시 합계 25명"
+    data = json.loads(provider.inputs[-2][0]["content"].split("제출 자료(JSON)\n")[-1])
+    assert data["ranges"]["M1"] == dict(covered=2, minimum="20명", maximum="25명", lowest=["A2"])
+    assert data["leaders"]["M1"] == ["A1"]
+    assert data["ranges"]["M2"] == dict(covered=1, minimum="8시간", maximum="8시간", lowest=["A1"])
+    assert data["slots"]["M1"] == "45명" and data["slots"]["A1_2"] == "15명"
 
 
 def test_verbatim_condition_belongs_to_the_cited_agency():

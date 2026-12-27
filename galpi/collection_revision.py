@@ -51,6 +51,7 @@ def snapshot(task, facts, data, prior):
         slots=data["slots"],
         metrics=data["metrics"],
         leaders=data["leaders"],
+        ranges=data["ranges"],
         majorities=data.get("majorities", {}),
         labels={key: a["values"] for key, a in entries.items()},
     )
@@ -88,7 +89,8 @@ def previous(record, task, data, allowed):
         protected=[r["id"] for r in rows if r.get("edited")],
         oldValues={key: value for key, value in old["slots"].items()
                    if key in cited and data["slots"].get(key) != value},
-        oldMetrics=old["metrics"], oldLeaders=old["leaders"], oldMajorities=old.get("majorities", {}),
+        oldMetrics=old["metrics"], oldLeaders=old["leaders"], oldRanges=old.get("ranges", {}),
+        oldMajorities=old.get("majorities", {}),
     )
 
 

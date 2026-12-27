@@ -203,10 +203,20 @@ async def fit(provider, prefix, data, recheck):
         lines.append(dump([key, key in data["changed"], entry["cases"], amounts, entry.get("quotes"), entry["text"]]))
     # Extremely many distinct metrics can themselves exceed the final input.
     if room(provider, request(prefix + dump(keep))) < 0:
+        # Send the comparison evidence through reduction with its own metric.
+        # Never mutate the original packet used for permission checks.
+        for key in ("leaders", "ranges"):
+            keep[key] = dict(data.get(key, {}))
         for ref, label in list(keep["metrics"].items()):
             if ref != "M1":
-                lines.append(dump([ref, label, keep["slots"].pop(ref)]))
+                lines.append(dump(dict(metric=ref, label=label, total=keep["slots"].pop(ref),
+                                       leaders=keep["leaders"].pop(ref, []), ranges=keep["ranges"].pop(ref, {}))))
         keep["metrics"] = {k: v for k, v in keep["metrics"].items() if k == "M1"}
+        if "previous" in keep:
+            prior = keep["previous"] = dict(keep["previous"])
+            for key in ("oldLeaders", "oldRanges", "oldMetrics"):
+                if key in prior:
+                    lines.append(dump({key: prior.pop(key)}))
     source = "\n".join(lines)
     while room(provider, request(prefix + dump(dict(keep, analysis=source)))) < 0:
         output = []

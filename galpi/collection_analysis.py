@@ -196,12 +196,16 @@ def measures(records, instruction):
             if unit:
                 units[label].add(unit)
     totals = defaultdict(lambda: defaultdict(Decimal))
+    repeated = set()
     for index, record in enumerate(records):
         for label, number, unit in record["amounts"]:
             if not unit and len(units[label]) == 1:
                 unit = next(iter(units[label]))
             if unit:
-                totals[label, unit][index] += Decimal(number)
+                amounts = totals[label, unit]
+                if index in amounts:
+                    repeated.add((label, unit, index))
+                amounts[index] += Decimal(number)
     terms = re.findall(r"[가-힣a-zA-Z]{2,}", instruction)
 
     def score(label):
@@ -217,11 +221,11 @@ def measures(records, instruction):
         metrics.append((label, f"{total}{unit}{coverage}"))
     if cases and not any(re.search("사례 *수", k[0]) for k in ranked):
         metrics.append((None, f"{cases}건"))
-    return metrics, ranked, totals, score
+    return metrics, ranked, totals, score, repeated
 
 
 def aggregate(records, instruction):
-    values, ranked, totals, score = measures(records, instruction)
+    values, ranked, totals, score, _ = measures(records, instruction)
     metrics = [f"{name} 합계 {value}" if name else f"사례 {value}" for name, value in values]
     examples = []
     if ranked:
