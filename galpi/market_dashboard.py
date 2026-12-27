@@ -3,6 +3,15 @@ from .tool_market_store import bundles_enabled
 
 MARKET_CSS = """
 #market-panel .connector-grid{margin-top:12px}
+#market-panel details{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:12px;background:var(--card)}
+#market-panel summary{font-weight:650;cursor:pointer}
+#market-panel #market-controls{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr))}
+#market-panel #market-controls article{display:grid;gap:10px;align-content:start;min-width:0}
+#market-panel #market-controls h3{margin:0}
+#market-panel #market-controls button{justify-self:end}
+#market-panel #market-duty{margin-top:12px;font-weight:600}
+#market-panel #market-handover label{display:block;margin:8px 0}
+#market-panel #market-resume-box{border:2px solid var(--bad);padding:14px;border-radius:12px}
 #market-nav{padding:12px;background:var(--card);border:1px solid var(--line);border-radius:14px}
 #market-panel #market-nav p{margin:4px 0 0;font-size:13px}
 #market-nav label{font-weight:600;display:flex;align-items:center}
@@ -54,11 +63,42 @@ def market_panel():
 <button id="market-editions-tab" class="secondary" aria-pressed="false">판본 차단</button>
 <button id="market-history-tab" class="secondary" aria-pressed="false">처리 이력</button>
 </div>
-<div><label><input type="checkbox" id="market-approval">기관 마켓 · 스킬·플러그인{'·묶음' if bundles else ''} 게시 전 관리자 승인</label>
+<div id="market-site-controls" hidden><label><input type="checkbox" id="market-approval">기관 마켓 · 스킬·플러그인{'·묶음' if bundles else ''} 게시 전 관리자 승인</label>
 <label id="market-all-label" hidden><input type="checkbox" id="market-all-approval">갈피 전체 마켓 · 게시 전 관리자 승인</label>
 <label><input type="checkbox" id="market-sharing">스킬 전체 회원 직접 공유 허용</label>
 <p>마켓 승인은 새 게시 신청부터 적용됩니다. 전체 회원 직접 공유를 끄면 기존 전체 공유도 중단됩니다. 특정인·업무공간 공유와 마켓 게시는 유지됩니다.</p></div>
 </div>
+<div id="market-duty"></div>
+<div id="market-resume-box" hidden>
+<b>복구 확인 대기</b>
+<p>사용자 실행과 공유를 일시 중지했습니다. 백업 이후의 계정 정지, 위임, 게시 중지, 판본 차단, 자료원과 직접 공유 변경을 대조하세요. 재개 전에 누락된 제한을 다시 설정하세요.</p>
+<label>확인 기록<input id="market-resume-note" maxlength="500"></label>
+<button id="market-resume">확인 후 재개</button>
+</div>
+<details id="market-access" hidden>
+<summary>공유 정책과 담당자 관리</summary>
+<div id="market-controls" class="block">
+<article>
+<h3>직접 공유 범위</h3>
+<label>적용 대상<select id="market-policy-org"></select></label>
+<label>스킬<select id="market-policy-skill"></select></label>
+<label>플러그인<select id="market-policy-plugin"></select></label>
+<small id="market-minimum"></small>
+<small>양쪽 기관과 전체 정책 중 가장 좁은 범위를 즉시 적용합니다. 제한을 풀면 기존 직접 공유도 재개됩니다. 마켓만 허용할 때에는 새 게시에 검수가 필요합니다.</small>
+<label>정책 변경 사유<input id="market-policy-reason" maxlength="500"></label>
+<button id="market-policy-save">공유 정책 저장</button>
+</article>
+<article id="market-delegation">
+<h3>기관별 담당자</h3>
+<label>담당자 선택<select id="market-person"></select></label>
+<label>역할<select id="market-role"><option value="">위임 해제</option><option value="reviewer">검수 담당자</option><option value="manager">기관 관리자</option></select></label>
+<small>검수 담당자는 소속 기관의 신청 검수와 승인·반려를 맡습니다. 기관 관리자는 기관 공유 정책, 추천, 게시 중지, 소유권 이전도 담당합니다.</small>
+<label>위임 변경 사유<input id="market-role-reason" maxlength="500"></label>
+<button id="market-delegate">역할 저장</button>
+<div id="market-assigned"></div>
+</article>
+</div>
+</details>
 <div class="connector-grid">
 <aside>
 <div class="line split"><h2><span id="market-section">업무도구</span> <span id="market-count"></span></h2>
@@ -147,6 +187,14 @@ def market_panel():
 <button class="secondary" id="market-recommend"></button>
 <button class="delete" id="market-stop">게시 중지</button>
 </div>
+<details id="market-handover" hidden>
+<summary>게시본 소유권 이전</summary>
+<p id="market-handover-summary"></p>
+<small>기존 직접 공유를 해제합니다. 새 담당자에게는 게시본과 게시 자료만 넘어갑니다. 비공개 초안, 개인 저장값, 인증과 작업 기록은 이전하지 않습니다.</small>
+<label>새 담당자<select id="market-successor"></select></label>
+<label>이전 사유<input maxlength="500" id="market-transfer-note"></label>
+<button id="market-transfer">소유권 이전</button>
+</details>
 <form id="market-editor" class="block" autocomplete="off">
 <h3>커넥터 게시 정보</h3>
 <p>이름과 설명, 이용 조건을 확인하세요. 사용 예에는 공개 가능한 정보만 입력하세요.</p>
@@ -318,6 +366,7 @@ MARKET_SCRIPT = r"""
     get(target).replaceChildren();
     line('처리 시각',when(item.created),target);
     line('처리자',item.actor,target);
+    line('소유권 이전',item.handover,target);
     line('유형',kinds[item.kind],target);
     line('대상',item.name,target);
     line('식별자',item.source,target);
@@ -468,7 +517,7 @@ MARKET_SCRIPT = r"""
       get('review-file').append(option);
     });
     get('review-preview').hidden = get('preview-note').hidden = !result.canPreview;
-    get('review-confirm-label').hidden = item.status!=='pending';
+    get('review-confirm-label').hidden = item.status!=='pending' || !!item.selfReview;
     if (result.files.length) await showFile();
   };
   get('review-preview').onclick = async () => {
@@ -596,15 +645,30 @@ MARKET_SCRIPT = r"""
     if (item.kind!=='bundle') line('최근 30일','이용자 '+item.users.toLocaleString('ko-KR')+'명 · 이용 '+item.uses.toLocaleString('ko-KR')+'회'+
       (Number.isInteger(item.repeaters) ? ' · 이틀 이상 이용한 사람 '+item.repeaters.toLocaleString('ko-KR')+'명' : ''));
     get('stop').hidden = !item.published && !['public','outdated'].includes(item.status);
-    get('approve').hidden = get('reject').hidden = !pending;
+    const readOnly = catalogue.duty==='reviewer';
+    if (readOnly) get('stop').hidden=true;
+    get('approve').hidden = get('reject').hidden = !pending || !!item.selfReview;
+    if (pending && item.selfReview) line('검수 제한','본인의 신청은 다른 담당자가 심사합니다.');
+    get('handover').hidden = !item.transferOrg;
+    get('handover').open = false;
+    get('transfer-note').value = '';
+    if (item.transferOrg) {
+      get('handover-summary').textContent = item.transferOrg+' · '+item.author+' · '+
+        (item.live?'변경 신청을 종료하고 기존 게시본 '+item.live.name+' '+versionOf(item,item.live)+'만 이전합니다.':versionOf(item))+
+        (item.kind==='skill'?' · 이전 작성자의 편집본은 비공개 사본으로 남습니다.':' · 이전 작성자의 비공개 판본은 새 담당자가 열 수 없습니다.');
+      const choices = Object.entries(catalogue.members).filter(([id,m])=>
+        m.org===item.transferOrg && id!==item.custodian && id!==root.dataset.uid);
+      get('successor').replaceChildren(new Option('담당자 선택',''),...choices.map(([id,m])=>new Option(m.label,id)));
+      get('transfer').disabled=!choices.length;
+    }
     editionLink('manage-edition',item.kind,item.id,item.version);
     get('reason').value = '';
     get('feedback').value = '';
-    get('feedback-box').hidden = !pending || connector;
-    get('memo').hidden = !(pending || published || item.published || item.status==='outdated');
+    get('feedback-box').hidden = !pending || connector || !!item.selfReview;
+    get('memo').hidden = (readOnly && (!pending || item.selfReview)) || !(pending || published || item.published || item.status==='outdated');
     get('inspection').hidden = !item.inspectable;
     get('approve').disabled = !item.available || !!item.blocked || !!item.inspectable;
-    get('recommend').hidden = !published || !!item.blocked;
+    get('recommend').hidden = readOnly || !published || !!item.blocked;
     get('recommend').textContent = item.recommended?'추천 해제':'관리자 추천';
     get('recommend').setAttribute('aria-pressed',String(!!item.recommended));
     get('unavailable').hidden = item.available && !item.blocked;
@@ -637,6 +701,7 @@ MARKET_SCRIPT = r"""
         return updated;
       }
       catalogue = updated;
+      controls(updated);
       const pick = requested || currentItem;
       requested = undefined;
       get('approval').checked = !!updated.approval;
@@ -662,6 +727,78 @@ MARKET_SCRIPT = r"""
       root.removeAttribute('aria-busy');
     }
   }
+  const scopeNames = {open:'허용',org:'기관 내부만',market:'마켓만 허용'};
+  const dutyNames = {root:'전체 관리자',manager:'기관 관리자',reviewer:'검수 담당자'};
+  function policyFields() {
+    const org = get('policy-org').value;
+    const rules = catalogue.policies;
+    for (const kind of ['skill','plugin']) {
+      const menu=get('policy-'+kind);
+      menu.replaceChildren(...Object.entries(scopeNames).map(([key,text])=>new Option(text,key)));
+      menu.value=rules[org]?.[kind] || 'open';
+    }
+    get('minimum').textContent=org?'전체 기준 · 스킬 '+scopeNames[rules['']?.skill||'open']+
+      ' / 플러그인 '+scopeNames[rules['']?.plugin||'open']:'';
+  }
+  function controls(value) {
+    const duty=value.duty || 'root';
+    get('duty').textContent=(duty==='root'?'':value.institution+' · ')+dutyNames[duty];
+    get('site-controls').hidden=get('reports-tab').hidden=duty!=='root';
+    get('resume-box').hidden=!value.recovery;
+    get('access').hidden=!value.policies;
+    if (!value.policies) return;
+    get('delegation').hidden=duty!=='root';
+    const scope=get('policy-org'), chosen=scope.value;
+    scope.replaceChildren(...[...new Set([...(duty==='root'?['']:[]),...value.orgs,
+      ...Object.keys(value.policies).filter(Boolean)])].map(org=>new Option(org||'갈피 전체',org)));
+    if ([...scope.options].some(opt=>opt.value===chosen)) scope.value=chosen;
+    policyFields();
+    get('policy-reason').value=get('role-reason').value=get('resume-note').value='';
+    if (duty!=='root') return;
+    const members=value.members, menu=get('person');
+    menu.replaceChildren(new Option('담당자 선택',''));
+    get('assigned').replaceChildren();
+    for (const id of new Set([...Object.keys(value.delegates),...Object.keys(members)])) {
+      if (id===root.dataset.uid) continue;
+      const m=members[id], grant=value.delegates[id];
+      const text=m?m.org+' · '+m.label:'사용 중지 · '+id.slice(0,8);
+      menu.append(new Option(text,id));
+      if (grant) get('assigned').append(node('small',text+' · '+dutyNames[grant.duty]+
+        (m?.org===grant.org?'':' (이전 기관 · 중지)'),'block'));
+    }
+    get('role').value='';
+  }
+  get('person').onchange=()=>{get('role').value=catalogue.delegates[get('person').value]?.duty || '';};
+  get('policy-org').onchange=policyFields;
+  get('policy-save').onclick=()=> {
+    const reason=get('policy-reason').value.trim(), org=get('policy-org').value;
+    if (!reason) return focus(get('policy-reason'));
+    if (confirm((org||'갈피 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
+      request('policy',{org,reason,policyRevision:catalogue.policyRevision,
+        skill:get('policy-skill').value,plugin:get('policy-plugin').value},'직접 공유 정책을 저장했습니다.');
+  };
+  get('delegate').onclick=()=>{
+    const account=get('person').value, reason=get('role-reason').value.trim();
+    if (!account) return focus(get('person'));
+    if (!reason) return focus(get('role-reason'));
+    if (confirm('선택한 계정의 역할을 변경할까요?')) request('delegate',{account,reason,
+      org:catalogue.members[account]?.org,duty:get('role').value,previous:catalogue.delegates[account]},'역할을 저장했습니다.');
+  };
+  get('transfer').onclick=()=>{
+    const account=get('successor').value, reason=get('transfer-note').value.trim();
+    if (!account) return focus(get('successor'));
+    if (!reason) return focus(get('transfer-note'));
+    const live=currentItem.live;
+    if (confirm((live?'변경 신청을 종료하고 기존 '+live.name+' '+versionOf(currentItem,live):currentItem.name)+' 게시본을 '+catalogue.members[account].label+
+        '에게 넘기고 직접 공유를 해제할까요?')) request('transfer',{...reference(currentItem),account,
+        previous:currentItem.custodian,replaceReview:live?.version,confirm:true,reason},'소유권을 이전했습니다.');
+  };
+  get('resume').onclick=()=>{
+    const reason=get('resume-note').value.trim();
+    if (!reason) return focus(get('resume-note'));
+    if (confirm('백업 이후 변경된 접근 권한과 차단 내역을 모두 확인했습니까?'))
+      request('resume',{confirm:true,reason},'업무도구 사용을 재개했습니다.');
+  };
   get('scope').onchange = audience;
   get('search').oninput = () => {
     if (!catalogue) return;
@@ -756,6 +893,6 @@ MARKET_SCRIPT = r"""
     requested = {kind:'connector',id:current.id};
     get('tab').click();
   };
-  if (location.hash==='#market') get('tab').click();
+  if (data.marketOnly || location.hash==='#market') get('tab').click();
 })();
 """

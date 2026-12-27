@@ -24,7 +24,7 @@ export type MarketItem={
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };
-type Catalog={toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;approvalAll:boolean;admin:boolean;
+type Catalog={marketDuty?:string;reviewRequired?:string[];toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;approvalAll:boolean;admin:boolean;
   notifications?:MarketNotice[];unread?:number};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin">&{permissions?:string[]};
@@ -97,7 +97,7 @@ function Publish({catalog,item,submit,busy}:FormProps){
   const [assets,setAssets]=useState(()=>item.assetChoices?.filter(a=>a.selected).map(a=>a.id)??[]);
   const tags=[...new Set(keywords.split(",").map(t=>t.trim()).filter(Boolean))];
   const invalid=tags.length>8||tags.some(t=>Array.from(t).length>24);
-  const approval=scope==="all"?catalog.approvalAll:catalog.approval;
+  const approval=catalog.reviewRequired?.includes(item.kind)||(scope==="all"?catalog.approvalAll:catalog.approval);
   const live=item.live??item;
   const changedOrg=scope==="org"&&live.scope==="org"&&live.org!==catalog.org;
   const narrow=scope==="org"&&(live.scope==="all"||live.org!==catalog.org);
@@ -416,6 +416,8 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
         aria-description={"읽지 않은 알림 "+(catalog.unread??0)+"건"} disabled={busy}
         onClick={()=>{go("notifications");void send();}}><Icon name="mail" size={17}/>알림
         {!!catalog.unread&&<strong>{catalog.unread>99?"99+":catalog.unread}</strong>}</button>}
+      {page==="list"&&catalog?.marketDuty&&<button className="tm-link" disabled={busy}
+        onClick={()=>onAction("manage","connector")}>게시 검수</button>}
       {page==="list"&&catalog&&<button className="tm-link" disabled={busy} onClick={()=>go("manage")}><Icon name="plus" size={17}/>등록·관리</button>}
       {page==="manage"&&catalog&&<button className="icon-btn" disabled={busy} aria-label="심사 현황 새로고침"
         title="심사 현황 새로고침" onClick={()=>void send()}><Icon name="refresh" size={17}/></button>}

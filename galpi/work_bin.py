@@ -145,6 +145,9 @@ def purge(store):
             db.execute("DELETE FROM sources WHERE owner=?",(key,))
     if expired:
         collect(store)
+    if registry := getattr(getattr(store, "live_sources", None), "registry", None):
+        from . import connector_logins
+        connector_logins.purge(registry)
 
 
 def install(routes,store,auth):

@@ -2,6 +2,7 @@
 -- psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_connectors_upgrade.sql
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_logins TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connectors TO galpi_web;
 -- GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_connector_results TO galpi_web;
 -- GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations TO galpi_web;

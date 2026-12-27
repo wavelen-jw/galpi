@@ -107,7 +107,7 @@ class Configuration:
                 if not isinstance(raw, dict) or raw.keys() - {
                     "key", "kind", "name", "description", "endpoint", "search_tool", "read_tool",
                     "search_param", "read_param", "models", "audience", "users", "orgs", "auth",
-                    "header", "secret_file", "auto_enable", "test_query",
+                    "header", "secret_file", "personal", "auto_enable", "test_query",
                     "operations", "read_only", "test_values", "test_read_values",
                 }:
                     raise ValueError

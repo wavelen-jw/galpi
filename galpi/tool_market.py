@@ -7,7 +7,7 @@ from .backend.store import dump, now
 from .connectors import Problem, _all
 from .plugins import _Directory
 from .writing import personal, market_editions as skill_versions
-from . import market_inbox
+from . import market_inbox, market_access as access
 
 FIELDS = ["보고서·문서작성", "법령·제도", "예산·회계", "인사·복무", "회의·일정", "민원·상담", "데이터 분석", "업무 자동화", "기타"]
 ROLES = {"knowledge": "지식 자료", "example": "모범 사례", "template": "출력 서식"}
@@ -75,6 +75,8 @@ def _decorate(item, row, org, *, admin=False):
 
 def _connector(registry, c):
     auth = "서버에 등록된 인증 사용" if c["auth"] != "none" else "별도 인증 없음"
+    if c.get("personal"):
+        auth = "본인의 자료원 인증 필요 · 관리자 시험 계정은 사용하지 않음"
     mode = "MCP" if c["kind"] in ("learn", "mcp") else "API"
     enabled = bool(c["enabled"] and registry.configuration.permitted(c))
     return _entry("connector", c["id"], c["revision"], c["name"], c["description"], "기관 관리자",
@@ -176,6 +178,9 @@ def _records(db, uid=None):
     if not store.ready(db) or not db.execute("""SELECT 1 FROM pg_attribute
             WHERE attrelid='galpi_market'::regclass AND attname='plugin_review'
               AND atttypid='jsonb'::regtype AND NOT attisdropped AND NOT attnotnull
+              AND to_regclass('galpi_market_delegates') IS NOT NULL
+              AND to_regclass('galpi_market_transfers') IS NOT NULL
+              AND to_regclass('galpi_market_custody') IS NOT NULL
               AND to_regclass('galpi_market_pins') IS NOT NULL
               AND to_regclass('galpi_market_events') IS NOT NULL
               AND to_regclass('galpi_market_inbox') IS NOT NULL
@@ -206,6 +211,7 @@ def _records(db, uid=None):
 def _visible_tools(registry, db, uid, model, rows):
     org = registry.organizations.get(uid, "")
     owner = shared.principal(uid, model, registry.site.models.allowed)
+    owner.organizations = registry.organizations
     owner.organization = org
     items = []
     allowed = set()
@@ -227,6 +233,7 @@ def _catalog(registry, db, uid, model) -> dict:
     org = registry.organizations.get(uid, "")
     items = _visible_tools(registry, db, uid, model, rows)
     payload: dict = dict(items=items, fields=FIELDS, org=org, admin=registry.site.ops.admin(uid),
+                         marketDuty=access.role(registry, db, uid),
                          toolBundles=store.bundles_enabled())
     if payload["toolBundles"]:
         bundles, accounts = tool_bundles.catalog(db, uid, org, items)
@@ -235,6 +242,8 @@ def _catalog(registry, db, uid, model) -> dict:
             items.append(_decorate(_entry("bundle", **bundle), row, org))
         payload.update(bundleAccounts=accounts,
                        bundleOrgs=sorted({group for group in registry.organizations.values() if group}))
+    config = access.policy(db)
+    payload["reviewRequired"] = [k for k in access.KINDS if access.mode(config, org, k) == "market"]
     return market_inbox.attach(db, uid, store.enrich(db, payload, uid))
 
 
@@ -291,7 +300,8 @@ def _publish(registry, db, uid, data, item, *, admin=False):
             or not example.strip() or "\x00" in example or not set(assets) <= {x["id"] for x in item.get("assetChoices", [])}):
         raise Problem("공개할 판본, 포함 자료와 게시 범위를 확인하세요.")
     kind, key = item["kind"], item["id"]
-    approval = not admin and store.approvals(db)[1 if scope == "all" else 0]
+    approval = not admin and (store.approvals(db)[1 if scope == "all" else 0]
+                              or access.mode(access.policy(db), registry.organizations.get(uid, ""), kind) == "market")
     if not admin and data.get("approval", approval) is not approval:
         raise Problem("게시 승인제 설정이 변경되었습니다. 다시 열어 확인하세요.", 409)
     if not admin and scope == "org" and data.get("confirmedOrg", org) != org:
@@ -355,6 +365,7 @@ def _add_selected(registry, db, uid, model, payload, bundle, selected):
             raise Problem(STALE, 409)
         tools.append(tool)
     owner = shared.principal(uid, model, registry.site.models.allowed)
+    owner.organizations = registry.organizations
     owner.organization = registry.organizations.get(uid, "")
     directory = _Directory(registry.site.plugins, db)
     try:
@@ -374,6 +385,8 @@ def _add_selected(registry, db, uid, model, payload, bundle, selected):
 
 def user(registry, db, uid, model, data):
     action = data["action"]
+    if access.recovering(db):
+        raise Problem("복구된 업무도구의 권한을 관리자가 확인하고 있습니다.", 503)
     if not store.bundles_enabled() and (action.startswith("market.bundle.")
             or action in ("market.shortcuts", "market.addSelected") or data.get("kind") == "bundle"):
         raise Problem("이 도구에 접근할 수 없습니다.", 403)
@@ -501,9 +514,27 @@ def _submitted(registry, db, rows):
 
 def _dashboard(registry, db, uid):
     rows = _records(db)
+    duty = access.role(registry, db, uid)
+    org = registry.organizations.get(uid, "")
+    if not duty:
+        raise Problem("관리자 권한을 확인하세요.", 403)
+    if duty != "root":
+        rows = {k: r for k, r in rows.items() if k[0] in access.KINDS and access.scoped(r, org)}
     items = [_decorate(_connector(registry, c), rows.get(("connector", c["id"])), "", admin=True)
-             for c in _all(db) if not c.get("_retired")]
-    items.extend(_submitted(registry, db, rows))
+             for c in _all(db) if not c.get("_retired")] if duty == "root" else []
+    for item in _submitted(registry, db, rows):
+        row = rows[item["kind"], item["id"]]
+        item["selfReview"] = row["owner"] == uid
+        if (duty != "reviewer" and item["kind"] in access.KINDS and row["status"] == "public"
+                and (row["review"] or not item.get("blocked"))):
+            # For a departed author use only the approved organisational scope.
+            group = row["org"] or registry.organizations.get(row["owner"])
+            if group:
+                item.update(transferOrg=group, custodian=row["owner"])
+        items.append(item)
+    controls = access.controls(registry, db, uid, duty)
+    if duty != "root":
+        return store.enrich(db, dict(items=items, fields=FIELDS, orgs=[org], reports=[], **controls))
     if any("_reviewMembers" in item for item in items):
         # A review does not confer access to a child. Only resolve metadata
         # available to this operator as a member, under an allowed model.
@@ -530,7 +561,7 @@ def _dashboard(registry, db, uid):
                    FROM galpi_market_reports WHERE ?=1 OR kind<>'bundle'
                    ORDER BY resolved NULLS FIRST, created DESC""", (int(store.bundles_enabled()),))]
     return store.enrich(db, dict(items=items, fields=FIELDS, orgs=registry.options(db)["orgs"], reports=reports,
-            allowGlobalSharing=store.allow_global_sharing(db), editions=review.editions(db), history=review.history(db)))
+            allowGlobalSharing=store.allow_global_sharing(db), editions=review.editions(db), history=review.history(db), **controls))
 
 
 def _moderate(registry, db, uid, data, item):
@@ -544,6 +575,8 @@ def _moderate(registry, db, uid, data, item):
         approve = action == "market.approve"
         if kind == "connector" or item["status"] != "pending" or (approve and not item["available"]):
             raise Problem(STALE, 409)
+        if item.get("selfReview"):
+            raise Problem("본인 도구의 심사는 다른 담당자에게 요청하세요.", 403)
         if approve and kind in ("skill", "plugin"):
             review.require_inspection(db, uid, item, data)
         if item.get("live"):
@@ -589,7 +622,12 @@ def admin(registry, db, uid, data, name):
     if action == "market.inspect":
         return review.inspect(registry, db, name, uid, _target(payload, data), data)
     reason = review.note(data)
-    if action in ("market.approval", "market.sharing"):
+    if action in ("market.delegate", "market.policy", "market.resume"):
+        access.configure(registry, db, uid, payload, data, reason)
+    elif action == "market.transfer":
+        from .market_transfer import transfer
+        transfer(registry, db, uid, payload, _target(payload, data), data, review.note(data, required=True))
+    elif action in ("market.approval", "market.sharing"):
         if action == "market.sharing":
             field, setting, label = "allowGlobalSharing", "market.allow_global_sharing", "스킬 전체 직접 공유"
         elif data.get("scope") == "all":

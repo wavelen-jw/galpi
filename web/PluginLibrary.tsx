@@ -19,7 +19,7 @@ export type PluginItem = Edition & {
   latest:number; versions:Version[]; direct:boolean; marketVersion?:number;
 };
 type ServiceChoice = {name:string;url:string;login:boolean};
-type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
+type Catalog = {directPolicy?:"org"|"market";items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
 export type LibraryEntry={action:"manage"|"register"|"preview"|"added";id?:string;version:number};
 type LibraryProps = {account:string;entry?:LibraryEntry; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
@@ -236,7 +236,7 @@ function Register({account,item,services=[],run,created}:{
 }
 
 export function ShareTargets({account,item,catalog,save,bundle=false,held=false}:{
-  account:string;item:Pick<PluginItem,"name"|"users"|"orgs">;catalog:Pick<Catalog,"accounts"|"orgs">;
+  account:string;item:Pick<PluginItem,"name"|"users"|"orgs">;catalog:Pick<Catalog,"accounts"|"orgs"|"directPolicy">;
   save:(users:string[],orgs:string[])=>void;bundle?:boolean;held?:boolean;
 }) {
   const [users,setUsers]=useState(item.users??[]);
@@ -261,6 +261,9 @@ export function ShareTargets({account,item,catalog,save,bundle=false,held=false}
     <h3>{item.name}</h3>
     <p>{bundle?"업무 이름과 설명을 공유합니다. 구성 도구는 각자 접근 권한이 있을 때만 보입니다. 개인 작업은 공유되지 않습니다.":
       "직접 공유한 동료는 최신 판본과 이후 업데이트를 본인 권한으로 이용합니다. 앱 패키지 또는 내부 주소를 공유하며 내 대화와 저장값은 전달하지 않습니다. 마켓 게시와 심사는 별도로 관리합니다."}</p>
+    {!bundle && catalog.directPolicy && <p className="pl-info" role="status">{catalog.directPolicy==="market"?
+      "직접 공유가 중지됐습니다. 업무도구에서 마켓 게시를 신청하세요. 기존 대상을 해제할 수 있습니다.":
+      "같은 기관 안에서 직접 공유할 수 있습니다. 다른 기관에 대한 기존 공유는 중지됩니다."}</p>}
     {held&&<p role="status">최신 판본이 긴급 차단되어 기존 대상만 해제할 수 있습니다.</p>}
     <label className="search-field"><Icon name="search" size={17}/>
       <input type="search" aria-label="대상 검색" maxLength={80} placeholder="동료 이름 또는 조직 검색" value={query}

@@ -56,9 +56,9 @@ def attach(db, uid, payload):
                     e.feedback,e.created,i.seen
                 FROM galpi_market_inbox i JOIN galpi_market_events e ON e.id=i.event
                 WHERE i.account=? AND e.source=ANY(?::text[]) AND
-                    e.action IN ('승인','반려','게시 중지','긴급 차단','차단 해제')
+                    e.action IN ('승인','반려','게시 중지','긴급 차단','차단 해제','소유권 이전')
                 ORDER BY e.created DESC,e.id LIMIT 100""", (uid,visible)):
-            text = {"승인":"신청한 판본이 승인되었습니다.", "반려":"보완 후 다시 신청하세요.",
+            text = {"소유권 이전":"게시본의 담당자가 되었습니다. 직접 공유와 설치 권한을 확인하세요.", "승인":"신청한 판본이 승인되었습니다.", "반려":"보완 후 다시 신청하세요.",
                     "게시 중지":"마켓 게시가 중지되었습니다.",
                     "긴급 차단":"이 판본의 실행이 중지되었습니다. 개인 저장 데이터는 유지됩니다.",
                     "차단 해제":"이 판본의 차단이 해제되었습니다. 이용 권한을 확인하고 다시 실행하세요."}

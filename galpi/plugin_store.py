@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException
 
 from .backend.store import digest, now
 from .teams import matching_people
-from . import tool_market_store
+from . import tool_market_store, market_access
 from .plugin_package import url_reference
 
 
@@ -70,9 +70,11 @@ def _person(uid, account):
     return digest(f"plugin:{uid}:{account}".encode())
 
 
-def _people(db, uid, query):
+def _people(db, uid, query, orgs=None):
+    rules = market_access.policy(db) if orgs is not None else None
     return {_person(uid, account): f"{person['name']} · {person['hint']}"
-            for account, person in matching_people(db, uid, _text(query, 80))}
+            for account, person in matching_people(db, uid, _text(query, 80))
+            if orgs is None or market_access.permits(rules, orgs, uid, orgs.get(account, ""), "plugin")}
 
 
 def _recipients(db, uid, keys):
@@ -96,6 +98,13 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
     market = ""
     has_market, has_blocks = db.execute("""SELECT to_regclass('galpi_market') IS NOT NULL,
         to_regclass('galpi_market_blocks') IS NOT NULL""").fetchone()
+    if market_access.recovering(db):
+        raise HTTPException(503, "복구 후 관리자 확인이 필요합니다. 개인 저장 데이터는 보존됩니다.")
+    custody = ""
+    owned_history = "p.owner=:uid"
+    if has_market and db.execute("SELECT to_regclass('galpi_market_custody') IS NOT NULL").fetchone()[0]:
+        custody = " LEFT JOIN galpi_market_custody f ON f.plugin=p.id "
+        owned_history = "(p.owner=:uid AND (f.plugin IS NULL OR r.version=f.release OR r.version>f.cutoff))"
     if has_market:
         scope = "published.version"
         market = """LEFT JOIN galpi_market m ON m.source=p.id AND m.kind='plugin'
@@ -108,7 +117,8 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
     holds = ("SELECT plugin,version,active,revision FROM galpi_market_blocks" if has_blocks else
              "SELECT NULL::text AS plugin,0::bigint AS version,false AS active,0 AS revision WHERE false")
     sql = """WITH holds AS NOT MATERIALIZED (""" + holds + """), audience AS (
-        SELECT p.*,a.display_name,coalesce(:uid=ANY(p.recipients) OR :org=ANY(p.organizations),false) AS shared,
+        SELECT p.*,a.display_name,((p.owner=ANY(:peers::text[]))=(:inclusive=1) AND
+            coalesce(:uid=ANY(p.recipients) OR :org=ANY(p.organizations),false)) AS shared,
             """ + scope + """ AS publication
         FROM galpi_plugins p JOIN galpi_accounts a ON a.workspace=p.owner
         """ + market + """
@@ -116,7 +126,8 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
         AND EXISTS (SELECT 1 FROM galpi_accounts WHERE workspace=:uid AND first_login IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM settings WHERE value='1'
             AND name IN ('work.suspended.'||:uid,'work.suspended.'||p.owner))"""
-    params = dict(uid=uid, org=orgs.get(uid))
+    _, direct = market_access.direct(db, orgs, uid, "plugin")
+    params = dict(uid=uid, org=orgs.get(uid), **direct)
     if key is not None:
         sql += " AND p.id=:key"
         params["key"] = key
@@ -137,7 +148,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
             'blocked',coalesce(hb.active,false))
             ORDER BY r.version DESC) FROM galpi_plugin_versions r
             LEFT JOIN holds hb ON hb.plugin=r.plugin AND hb.version=r.version
-            WHERE r.plugin=p.id AND (p.owner=:uid OR r.version IN (p.offered,p.publication,i.version)
+            WHERE r.plugin=p.id AND (""" + owned_history + """ OR r.version IN (p.offered,p.publication,i.version)
                 OR (p.shared AND EXISTS(SELECT 1 FROM galpi_plugin_history h WHERE h.plugin=p.id
                 AND h.account=:uid AND h.version=r.version)))) AS versions"""
     if content:
@@ -145,7 +156,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
     sql += """
         FROM available p LEFT JOIN galpi_plugin_installs i ON i.plugin=p.id AND i.account=:uid
             AND (p.owner=:uid OR p.shared OR i.version=p.publication OR i.grant_key LIKE 'market.%')
-        JOIN galpi_plugin_versions v ON v.plugin=p.id"""
+        """ + custody + """ JOIN galpi_plugin_versions v ON v.plugin=p.id"""
     if edition is None:
         # Keep the installed version pinned. A new recipient with both routes
         # may still review a safe publication when the direct release is held.
@@ -154,7 +165,8 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
             THEN p.publication ELSE p.offered END)"""
     else:
         params["edition"] = edition
-        sql += """ AND v.version=:edition AND (p.owner=:uid OR v.version IN (p.offered,p.publication,i.version))"""
+        sql += " AND v.version=:edition AND (" + owned_history.replace("r.version","v.version") + """
+                OR v.version IN (p.offered,p.publication,i.version))"""
     return db.execute(sql+""" LEFT JOIN holds b ON b.plugin=v.plugin AND b.version=v.version
         ORDER BY v.name,p.id""", params)
 
@@ -258,7 +270,13 @@ def catalog(db, uid, orgs, *, allow_url=None):
             if not any(v["version"] == item.get("marketVersion") for v in item["versions"]):
                 item.pop("marketVersion", None)
         items.append(item)
-    return dict(items=items, accounts=labels, orgs=sorted(set(orgs.values())))
+    mode, _ = market_access.direct(db, orgs, uid, "plugin")
+    rules = market_access.policy(db)
+    groups = sorted(g for g in set(orgs.values()) if market_access.permits(rules, orgs, uid, g, "plugin"))
+    payload: dict = dict(items=items, accounts=labels, orgs=groups)
+    if mode != "open":
+        payload["directPolicy"] = mode
+    return payload
 
 
 def _current(db, uid, orgs, key, version, *, content=False, history=True):
@@ -353,7 +371,8 @@ def _release(db, uid, orgs, meta, content, previous=None):
         db.execute("INSERT INTO galpi_plugins(id,owner,latest) VALUES(?,?,?)", (key,uid,version))
     else:
         _confirm(previous, requested, meta)
-        key, version = previous["id"], previous["latest"] + 1
+        key = previous["id"]
+        version = db.execute("SELECT max(version)+1 FROM galpi_plugin_versions WHERE plugin=?", (key,)).fetchone()[0]
         db.execute("UPDATE galpi_plugins SET latest=? WHERE id=?", (version,key))
     db.execute("""INSERT INTO galpi_plugin_versions
         (plugin,version,name,description,kind,permissions,address,content,created,notes)
@@ -428,7 +447,7 @@ def add_offered(db, uid, orgs, data, allow_url):
 def change(db, uid, orgs, data, *, allow_url=None):
     action = data.get("action")
     if action == "people":
-        return dict(accounts=_people(db, uid, data.get("query", "")))
+        return dict(accounts=_people(db, uid, data.get("query", ""), orgs))
     if action == "list":
         return catalog(db, uid, orgs, allow_url=allow_url)
     _ready(db)
@@ -449,6 +468,10 @@ def change(db, uid, orgs, data, *, allow_url=None):
     elif action == "share":
         users = _recipients(db, uid, _targets(data.get("users")))
         groups = _targets(data.get("orgs"))
+        config = market_access.policy(db)
+        if any(not market_access.permits(config, orgs, uid, group, "plugin")
+               for group in [*groups, *(orgs.get(u, "") for u in users)]):
+            raise HTTPException(403, "직접 공유 정책을 확인하세요. 마켓에서 게시를 신청할 수 있습니다.")
         if not set(groups) <= set(orgs.values()):
             raise HTTPException(400, "공유할 조직을 다시 확인하세요.")
         if (any(v["blocked"] and v["version"] == row["latest"] for v in row["versions"])

@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from galpi import tool_market_store
+from galpi import tool_market_store, market_access
 from galpi.backend.runtime import limits
 from galpi.backend.store import digest, dump, now, uid
 from galpi.recall import terms
@@ -126,6 +126,11 @@ def _people(db, owner, data):
     account = _account(owner)
     if data.audience != "private" and not account:
         raise HTTPException(403, "editor_skill_access")
+    if data.audience == "private":
+        return []
+    mode, _ = market_access.direct(db, owner.organizations, account, "skill")
+    if mode == "market" or (mode == "org" and (not owner.organization or data.audience == "all")):
+        raise HTTPException(403, "editor_skill_recipient")
     if data.audience == "all" and not tool_market_store.allow_global_sharing(db):
         raise HTTPException(403, "editor_skill_global_paused")
     if data.audience == "workspace" and data.team not in {t["id"] for t in _teams(db, account)}:
@@ -139,7 +144,9 @@ def _people(db, owner, data):
         WHERE email IN (SELECT value FROM json_each(?)) AND first_login IS NOT NULL AND workspace<>?
         AND NOT EXISTS (SELECT 1 FROM settings WHERE name=('work.suspended.' || workspace) AND value='1')""",
         (dump(emails), account))]
-    if len(users) != len(emails):
+    policy = market_access.policy(db)
+    if len(users) != len(emails) or any(not market_access.permits(
+            policy, owner.organizations, account, owner.organizations.get(u, ""), "skill") for u in users):
         raise HTTPException(422, "editor_skill_recipient")
     return users
 
@@ -165,6 +172,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
     # discovery is for the explicit library, never an account-wide auto scan.
     # Market access is a separate grant for an exact edition and a specific
     # list of asset IDs. Only discovery may start from all publications.
+    _, audience = market_access.direct(db, owner.organizations, account, "skill")
     grants = """SELECT m.source,m.version,m.owner,m.assets,s.title,s.description,s.cost,s.updated,s.meta
         FROM galpi_market m JOIN galpi_market_skills s
             ON s.skill=m.source AND s.version=m.version AND s.owner=m.owner
@@ -173,7 +181,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
             (SELECT skill FROM galpi_skill_additions WHERE owner=:owner))
         AND cardinality(m.assets)=(SELECT count(*) FROM galpi_market_skill_files f
             WHERE f.skill=m.source AND f.version=m.version AND f.id=ANY(m.assets) AND f.available=1)
-        """ if market_editions.ready(db) else (
+        """ if market_editions.ready(db) and not market_access.recovering(db) else (
         """SELECT '' AS source,'' AS version,'' AS owner,ARRAY[]::text[] AS assets,'' AS title,
         '' AS description,0 AS cost,0 AS updated,'' AS meta WHERE FALSE""")
     # A direct recipient can access the editable revision. If their installed
@@ -189,12 +197,12 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         m.value AS market, disabled.name IS NULL AS automatic, x.pin AS added,
         g.version,g.title AS public_title,g.description AS public_description,g.meta AS public_meta,
         g.cost AS public_cost,g.updated AS public_updated,g.assets,
-        ((p.audience='all' AND :global_share=1) OR
+        ((u.workspace=ANY(:peers::text[]))=(:inclusive=1) AND ((p.audience='all' AND :global_share=1) OR
           (p.audience='people' AND EXISTS (
             SELECT 1 FROM galpi_skill_people WHERE skill=p.id AND account=:account)) OR
           (p.audience='workspace' AND EXISTS (
             SELECT 1 FROM team_members WHERE team=p.team AND account=:account AND joined=1)
-            AND EXISTS (SELECT 1 FROM team_members WHERE team=p.team AND account=u.workspace AND joined=1))) AS direct
+            AND EXISTS (SELECT 1 FROM team_members WHERE team=p.team AND account=u.workspace AND joined=1)))) AS direct
         FROM wanted w JOIN galpi_writing_skills p ON p.id=w.id
         JOIN galpi_accounts u ON u.workspace=substr(p.owner,10) AND p.owner=('@account-' || u.workspace)
         LEFT JOIN grants g ON g.source=p.id AND g.owner=u.workspace
@@ -225,7 +233,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         FROM visible v WHERE (v.direct OR v.granted IS NOT NULL) AND (:auto=0 OR v.added=v.pin)
         AND (v.snapshot OR NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=v.id AND f.available=0
             AND ((v.direct AND f.published=1) OR f.id=ANY(v.granted))))
-        ORDER BY v.updated DESC,v.id""", dict(owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
+        ORDER BY v.updated DESC,v.id""", dict(**audience, owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
                               discover=int(discovery), market=_MARKET, manual=_MANUAL,
                               global_share=int(tool_market_store.allow_global_sharing(db))))
     for r in rows:
@@ -294,7 +302,7 @@ def _content(db, item):
     return row
 
 
-def _detail(db, item):
+def _detail(db, owner, item):
     content = _content(db, item)
     emails = []
     if item["owned"] and item["audience"] == "people":
@@ -308,8 +316,18 @@ def _detail(db, item):
             asset["original"] = a["source"]
         assets.append(asset)
     item = {k:v for k,v in item.items() if not k.startswith("_")}
-    if item["owned"] and item["audience"] == "all":
-        item["sharingPaused"] = not tool_market_store.allow_global_sharing(db)
+    if item["owned"] and item["audience"] != "private":
+        account = _account(owner)
+        mode, _ = market_access.direct(db, owner.organizations, account, "skill")
+        paused = mode == "market"
+        if item["audience"] == "all":
+            paused |= mode != "open" or not tool_market_store.allow_global_sharing(db)
+        elif item["audience"] == "people":
+            policy = market_access.policy(db)
+            paused |= any(not market_access.permits(policy, owner.organizations, account,
+                          owner.organizations.get(row[0], ""), "skill") for row in db.execute(
+                          "SELECT account FROM galpi_skill_people WHERE skill=?", (item["key"],)))
+        item["sharingPaused"] = paused
     return dict(item, prompt=content["prompt"], team=content["team"] if item["owned"] else "",
                 emails=emails, attachments=assets)
 
@@ -412,7 +430,7 @@ def _save(db, owner, data, *, copy_from=None):
         _copy_assets(db, key, copy_from)
     else:
         _replace_assets(db, owner, key, old, data.attachments)
-    result = _detail(db, _read(db, owner, key))
+    result = _detail(db, owner, _read(db, owner, key))
     if prior and prior["audience"] == "all":
         if data.audience != "all":
             _log_global_share(db, owner, prior, revoke=True)
@@ -425,16 +443,21 @@ def _copy_assets(db, key, original):
     for a in _assets(db, original):
         if not a["available"]:
             raise HTTPException(403, "editor_file_permission")
-        # Share one immutable snapshot among copies. Keep only the approved body and its exact excerpt index.
-        material = a["material"] or a["id"]
-        if not db.execute("SELECT 1 FROM galpi_skill_passages WHERE material=? LIMIT 1", (material,)).fetchone():
-            db.execute("INSERT INTO galpi_skill_passages SELECT ?,n,body FROM blocks WHERE source=?",
-                       (material, a["source"]))
-            if a["role"] == "knowledge":
-                from .passage_index import copy_vectors
-                copy_vectors(db, a["source"], material)
+        material = copy_material(db, a)
         db.execute("INSERT INTO galpi_skill_assets VALUES(?,?,?,?,0,?,NULL,?)",
                    (uid(), key, a["position"], a["role"], a["name"], material))
+
+
+def copy_material(db, a):
+    # Share one immutable snapshot among copies. Keep only the approved body and its exact excerpt index.
+    material = a["material"] or a["id"]
+    if not db.execute("SELECT 1 FROM galpi_skill_passages WHERE material=? LIMIT 1", (material,)).fetchone():
+        db.execute("INSERT INTO galpi_skill_passages SELECT ?,n,body FROM blocks WHERE source=?",
+                   (material, a["source"]))
+        if a["role"] == "knowledge":
+            from .passage_index import copy_vectors
+            copy_vectors(db, a["source"], material)
+    return material
 
 
 def _action(db, owner, name, d):
@@ -443,14 +466,16 @@ def _action(db, owner, name, d):
     if name == "personal-list":
         Payload.model_validate(d)
         account = _account(owner)
-        result = dict(items=list(_visible(db, owner)), teams=_teams(db, account), canShare=bool(account))
+        result: dict = dict(items=list(_visible(db, owner)), teams=_teams(db, account), canShare=bool(account))
         if account:
-            result["canShareAll"] = tool_market_store.allow_global_sharing(db)
+            rule, _ = market_access.direct(db, owner.organizations, account, "skill")
+            result["directPolicy"] = rule
+            result["canShareAll"] = rule == "open" and tool_market_store.allow_global_sharing(db)
         return result
     if name == "personal-save":
         return _save(db, owner, Save.model_validate(d))
     if name == "personal-get":
-        return _detail(db, _read(db, owner, Key.model_validate(d).key))
+        return _detail(db, owner, _read(db, owner, Key.model_validate(d).key))
     model = {"personal-add": Add, "personal-automatic": Automatic}.get(name, Pin)
     request = model.model_validate(d)
     item = _read(db, owner, request.key, request.sha256)

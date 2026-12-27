@@ -171,7 +171,8 @@ function show(item, trial={}) {
     line('검색 변수', item.search_param);
     line('조회 변수', item.read_param);
   }
-  line('인증', methods[item.auth] + (item.auth==='header' ? ' · '+item.header : ''));
+  el('revokeLogins').hidden = !item.personal;
+  line('인증', (item.personal ? '사용자별 · ' : item.auth!=='none' ? '기관 공통 · ' : '') + methods[item.auth] + (item.auth==='header' ? ' · '+item.header : ''));
   line('이용 대상', item.audience === 'all' ? '전체 사용자' :
     [item.orgs.join(', '), names(item.users,data.accounts)].filter(Boolean).join(' · '));
   line('허용 모델', names(item.models, data.models));
@@ -216,8 +217,11 @@ function auth() {
   const kind = el('auth').value;
   el('headerBox').hidden = kind !== 'header';
   el('header').required = kind === 'header';
-  el('secretBox').hidden = kind === 'none';
-  const keep = current.has_secret && !current.blocked && kind === current.auth && current.endpoint === effectiveAddress()
+  el('secretBox').hidden = el('personalBox').hidden = kind === 'none';
+  el('secretHint').textContent=el('personal').checked ?
+    '관리자 값은 연결 시험에만 사용합니다. 사용자는 본인의 인증값으로 조회합니다.' :
+    '이 인증값으로 모든 허용 사용자가 조회합니다. 공통 권한 자료에만 사용하세요.';
+  const keep = current.has_secret && !!current.personal === el('personal').checked && !current.blocked && kind === current.auth && current.endpoint === effectiveAddress()
     && (current.operations?.read?.endpoint || '') === (el('read-endpoint')?.value.trim() ||
       (el('read-tool') ? effectiveAddress() : ''))
     && (kind !== 'header' || current.header === el('header').value.trim());
@@ -247,6 +251,7 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
     b.setAttribute('aria-pressed',String(b.dataset.kind === current.kind));
   for (const key of fields) el(key).value = source[key] || '';
   el('auth').value = source.auth || 'none';
+  el('personal').checked=!!source.personal;
   el('audience').value = source.audience || 'all';
   el('secret').value = '';
   el('accountFilter').value = '';
@@ -275,6 +280,7 @@ function config() {
   const c = {id:current.id, revision:current.revision, kind:current.kind, models:checked('models')};
   for (const key of fields) c[key] = el(key).value.trim();
   if (c.auth !== 'header') c.header = '';
+  if (c.auth !== 'none' && el('personal').checked) c.personal=true;
   c.users = c.audience === 'all' ? [] : checked('users');
   c.orgs = c.audience === 'all' ? [] : checked('orgs');
   collectOperations(c);
@@ -420,6 +426,10 @@ el('route').onchange = () => {
 };
 el('new').onclick = () => change(() => edit());
 el('cancel').onclick = () => change(() => show(current.id ? current : data.items[0]));
+el('personal').onchange = auth;
+el('revokeLogins').onclick = () => {
+  if (confirm('이 자료원의 모든 개인 인증과 기존 조회 권한을 회수할까요? 사용자는 다시 인증해야 합니다.')) send('revokeLogins');
+};
 el('modify').onclick = () => change(() => edit(current));
 el('audience').onchange = permissions;
 el('endpoint').oninput = sourceChanged;
@@ -484,7 +494,11 @@ function registerPanel(key, label, enter, leave) {
 registerPanel('source','API·MCP 커넥터',focusPanel,() => {
   if (!form.hidden) show(current.id ? current : data.items[0]);
 });
-show(data.items[0]);
+if (data.marketOnly) {
+  for (const id of ['source-tab','web-tab','source-panel','network']) el(id).hidden=true;
+  document.querySelector('header a').hidden=true;
+  form.hidden=true;
+} else show(data.items[0]);
 """ + WEB_SCRIPT + MARKET_SCRIPT
 
 
@@ -496,7 +510,7 @@ CSP = ("default-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none
        f"style-src 'sha256-{_hash(_CSS)}'; script-src 'sha256-{_hash(_SCRIPT)}'")
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
-                       auth header audience users orgs models enabled has_secret tested error checked_at
+                       auth header personal audience users orgs models enabled has_secret tested error checked_at
                        internal managed blocked offline read_only supports_statistics""".split())
 
 
@@ -526,6 +540,8 @@ def dashboard(uid: str, data: dict) -> str:
     state: dict = dict(items=[config(item) for item in data["items"]],
                        models=data["models"], orgs=data["orgs"], accounts=data["accounts"],
                        presets={kind: config(row) for kind, row in data["presets"].items()})
+    if data.get("marketOnly"):
+        state["marketOnly"] = True
     if "allow_public" in data:
         state["allow_public"] = data["allow_public"]
         state["routes"] = [value for value in data.get("routes", []) if isinstance(value, str)]
@@ -560,7 +576,7 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="line">
 <button id="enable">활성화</button><button id="pause" hidden>중지</button>
 <button id="market-open" class="secondary">마켓 게시 관리</button>
-<button id="modify" class="secondary">수정</button><button id="delete" class="delete">삭제</button>
+<button id="revokeLogins" class="secondary" hidden>개인 인증 일괄 회수</button><button id="modify" class="secondary">수정</button><button id="delete" class="delete">삭제</button>
 </div>
 <div class="block"><h3>연결 시험</h3>
 <form class="test" id="tester" autocomplete="off"><div id="conditions" class="conditions" hidden></div><label>시험 검색어<input id="query" maxlength="500" autocomplete="off"></label>
@@ -595,8 +611,9 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="fields block">
 <label>인증 방식<select id="auth"><option value="none">인증 없음</option><option value="bearer">Bearer 토큰</option><option value="header">API 키 헤더</option></select></label>
 <label id="headerBox">헤더 이름<input id="header" maxlength="80" placeholder="X-API-Key"></label>
+<label class="span line" id="personalBox" hidden><input type="checkbox" id="personal">사용자별 인증 필요</label>
 <label class="span" id="secretBox">인증값<input id="secret" type="password" maxlength="4096" autocomplete="new-password">
-<small>인증값은 서버에서 관리합니다. 주소나 인증 방식을 바꾸면 다시 입력하세요.</small></label>
+<small id="secretHint"></small></label>
 </div>
 {EDITOR_HTML}
 <div class="block"><fieldset><legend>허용 모델</legend><div class="line choices" id="models"></div></fieldset></div>

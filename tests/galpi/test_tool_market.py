@@ -228,9 +228,9 @@ def test_connector_listing_never_grants_access_or_exposes_secrets(operator, brow
     admin.web.connectors.organizations.update({account(admin): ORG, account(b): ORG, account(c): OTHER})
     source, calls = setup(admin, audience="selected", orgs=[ORG])
     key = source["id"]
-    skill = act(admin, "save", **SKILL,
+    skill = act(b, "save", **SKILL,
                 connection=dict(id=key, purpose="원문 확인", required=True)).json()
-    publish(admin, find(admin, skill["key"]), scope="all")
+    publish(b, find(b, skill["key"]), scope="all")
     market(admin, "approve", find(admin, skill["key"], ops=True), ops=True)
     assert not find(b, key) and find(b, skill["key"])["available"]
     assert not find(c, skill["key"])["available"]
@@ -412,7 +412,7 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
                                "-v", "ON_ERROR_STOP=1", "-c", use, "-f", str(script)],
                               cwd=tmp_path, capture_output=True, text=True, timeout=20)
 
-    pg.execute("DROP TABLE galpi_market_inbox,galpi_market_update_reads,galpi_market_events,galpi_market_blocks")
+    pg.execute("DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_market_inbox,galpi_market_update_reads,galpi_market_events,galpi_market_blocks")
     pg.execute("DROP TABLE galpi_market,galpi_market_activity,galpi_market_pins,galpi_market_reports,galpi_market_bundles")
     assert not ready(pg_session)
     assert "galpi_schema_required" in upgrade("public").stderr

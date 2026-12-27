@@ -296,7 +296,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     </div>
     <footer className="studio-actions">
       <div className="studio-line">
-        <small>{original?.sharingPaused?"전체 공유 중지됨":audiences[original?.audience??"private"]} · 참고 파일 {linked.length}개
+        <small>{original?.sharingPaused?"직접 공유 대상 확인 필요":audiences[original?.audience??"private"]} · 참고 파일 {linked.length}개
           {market.connection && (market.connection.required?" · 자료원 필수":" · 자료원 선택")}
           {!original?" · 저장 후 수정에서 공유 대상을 선택하세요.":
             original.sharingPaused?" · 저장하면 기존 직접 공유를 해제합니다.":

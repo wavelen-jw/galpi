@@ -68,11 +68,14 @@ class Member(str):
 
     panel_login: str
     organization: str = ""
+    organizations: dict[str, str]
+
     model: str
     destinations: dict[str, str]
 
     def __new__(cls, value, model, models):
         item = super().__new__(cls, value)
+        item.organizations = {}
         item.model = model
         item.destinations = {models[k].key: k for k in ACCOUNT_MODELS if k in models}
         return item

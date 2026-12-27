@@ -17,7 +17,7 @@ export type PersonalSummary = MarketFields & {
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
 export type PersonalCatalog = {
-  items:PersonalSummary[]; teams:{id:string;title:string}[]; canShare:boolean; canShareAll?:boolean;
+  items:PersonalSummary[]; teams:{id:string;title:string}[]; canShare:boolean; directPolicy?:"open"|"org"|"market"; canShareAll?:boolean;
 };
 export type Skill = PersonalSummary & Fields & {attachments:Attachment[]; emails:string[]; team:string; sharingPaused?:boolean};
 const version = ({key,sha256}:PersonalSummary)=>({key,sha256});
@@ -162,8 +162,9 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
       load(next);notify("저장했습니다.");
     });
   }
-  const allowAll=library.canShareAll && !skill?.sharingPaused;
-  const paused=skill?.owned && skill.audience==="all" && !allowAll;
+  const allowAll=library.canShareAll;
+  const paused=skill?.owned && skill.audience!=="private" && (library.directPolicy==="market" ||
+    (skill.audience==="all" && !allowAll));
   const sharing=skill && skill.audience!=="private" && !paused;
   const sharedFiles=skill?.attachments.filter(a=>a.share)??[];
   const team=library.teams.find(t=>t.id===skill?.team);
@@ -182,16 +183,20 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
         <SkillFields fields={skill} change={update}/>
         <MarketEditor auth={auth} value={skill} model={files.studio?.model} workspace={files.workspace} onChange={update}/>
         {library.canShare && <>
+          {library.directPolicy==="org" && <small>같은 기관의 사용자만 직접 공유받을 수 있습니다. 업무공간에도 이 제한이 적용됩니다.</small>}
+          {library.directPolicy==="market" && <small>직접 공유가 중지됐습니다. 나만 사용으로 저장한 뒤 마켓에 게시를 신청하세요.</small>}
           <label>공유 범위
             <select value={skill.audience} onChange={e=>update({audience:e.target.value as Audience,
               attachments:skill.attachments.map(a=>({...a,share:false}))})}>
-              {paused && <option value="all" disabled>전체 공유 중지됨</option>}
+              {paused && skill.audience==="all" && <option value="all" disabled>전체 공유 중지됨</option>}
               {Object.entries(audiences).filter(([k])=>k!=="all" || allowAll).map(([k,v])=>
-                <option key={k} value={k}>{v}</option>)}
+                <option key={k} value={k} disabled={library.directPolicy==="market" && k!=="private"}>{v}</option>)}
             </select>
           </label>
-          {paused && <p className="writing-need" role="alert">전체 직접 공유가 중지되었습니다. 다른 범위를 선택하면 저장할 수 있습니다.</p>}
+          {paused && <p className="writing-need" role="alert">직접 공유가 중지되었습니다. 다른 범위를 선택하면 저장할 수 있습니다.</p>}
           <small>수정한 지침과 자료는 직접 공유 대상에게 적용됩니다. 마켓에는 기존 게시본이 유지됩니다. 변경본은 업무도구에서 별도로 게시하세요.</small>
+          {skill.audience==="people" && skill.sharingPaused && !paused &&
+            <small>기존 대상 중 직접 공유가 제한된 계정이 있습니다. 받는 사람을 확인하세요.</small>}
           {skill.audience==="people" && <label>공유할 이메일
             <textarea aria-label="공유할 이메일" value={emails} onChange={e=>{addresses(e.target.value);touched(true);issue("");}}
               placeholder="갈피에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>
@@ -215,11 +220,11 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
       </fieldset> : <div className="skill-details">
         <h3>{skill.title}</h3><p>{skill.description}</p>
         <div className="market-meta">
-          <span>{skill.viaMarket?"업무도구 마켓":paused?"전체 공유 중지됨":audiences[skill.audience]}</span>
+          <span>{skill.viaMarket?"업무도구 마켓":paused?"직접 공유 중지됨":audiences[skill.audience]}</span>
           {skill.outputType && <span>{skill.outputType}</span>}
           {skill.tags?.map(t=><span key={t}>#{t}</span>)}
         </div>
-        {paused && <p className="writing-need">관리자 설정으로 전체 직접 공유가 중지되었습니다. 수정에서 공유 범위를 변경할 수 있습니다. 기존 마켓 게시는 별도로 유지됩니다.</p>}
+        {paused && <p className="writing-need">관리자 설정으로 직접 공유가 중지되었습니다. 수정에서 공유 범위를 변경할 수 있습니다. 기존 마켓 게시는 별도로 유지됩니다.</p>}
         {skill.updatedEdition && <p className="writing-need">추가한 스킬이 변경되어 자동 선택을 중지했습니다. 새 내용을 검토한 뒤 다시 추가하세요.</p>}
         {skill.connection && <section className="market-source">
           <h4>자료원 · {skill.connection.required?"필수":"선택"}</h4>

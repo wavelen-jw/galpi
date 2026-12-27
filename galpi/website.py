@@ -497,12 +497,12 @@ class Site:
                 return access.identify(db, name)
         uid = await asyncio.to_thread(identify)
         admin = req.url.path == "/work/ops/connectors"
-        if not uid or (admin and not self.ops.admin(uid)):
+        if not uid:
             raise HTTPException(403)
         operation = self.connectors.admin if admin else self.connectors.user
         try:
             if admin and req.method == "GET":
-                data = await asyncio.to_thread(operation, name, uid, {"action":"list"})
+                data = await asyncio.to_thread(self.connectors.admin_page, name, uid)
                 return Response(await asyncio.to_thread(dashboard, uid, data), media_type="text/html")
             if req.method != "POST" or req.headers.get("x-galpi-workspace") != uid:
                 raise HTTPException(403)
@@ -790,6 +790,7 @@ class Site:
             if joined:
                 owner = shared.principal(uid, model, allowed)
                 if isinstance(owner, shared.Member) and self.connectors:
+                    owner.organizations = self.connectors.organizations
                     owner.organization = self.connectors.organizations.get(uid, "")
                 return owner
             library = model + "-" + uid

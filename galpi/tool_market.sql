@@ -128,3 +128,37 @@ CREATE TABLE IF NOT EXISTS galpi_market_update_reads (
     kind text NOT NULL, source text NOT NULL, version text NOT NULL,
     PRIMARY KEY(account,kind,source)
 );
+
+-- Delegation expires on a change of organisation. No delegated account is
+-- ever an operations administrator or a connector credential administrator.
+CREATE TABLE IF NOT EXISTS galpi_market_delegates (
+    account text PRIMARY KEY REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    org text NOT NULL CHECK(org<>''),
+    duty text NOT NULL CHECK(duty IN ('manager','reviewer'))
+);
+-- A new custodian may manage only the public package and their own updates.
+-- Private historical bytes stay inaccessible, even through rollback.
+CREATE TABLE IF NOT EXISTS galpi_market_custody (
+    plugin text PRIMARY KEY REFERENCES galpi_plugins(id) ON DELETE CASCADE,
+    release bigint NOT NULL, cutoff bigint NOT NULL CHECK(cutoff>=release)
+);
+CREATE TABLE IF NOT EXISTS galpi_market_transfers (
+    event text PRIMARY KEY REFERENCES galpi_market_events(id),
+    previous_owner text NOT NULL, successor text NOT NULL
+);
+
+-- Do not cascade-delete ongoing public service when retiring an account.
+-- Suspension remains possible and a custodian can assume a live publication.
+CREATE OR REPLACE FUNCTION protect_market_owner() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $guard$
+BEGIN
+    IF OLD.first_login IS NOT NULL AND EXISTS (
+        SELECT 1 FROM galpi_market WHERE owner=OLD.workspace
+        AND kind IN ('skill','plugin') AND status IN ('pending','public')
+    ) THEN
+        RAISE EXCEPTION 'market_handover_or_stop_required' USING ERRCODE='23503';
+    END IF;
+    RETURN OLD;
+END $guard$;
+CREATE OR REPLACE TRIGGER protect_market_owner
+    BEFORE DELETE ON galpi_accounts FOR EACH ROW EXECUTE FUNCTION protect_market_owner();

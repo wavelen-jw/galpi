@@ -780,7 +780,7 @@ function exportSettings(item) {
   if (item.managed || !item.operations) return;
   const key='source-'+item.id;
   const row={key};
-  for (const prop of ['kind','name','description','endpoint','auth','header','audience','users','orgs','models','operations','read_only'])
+  for (const prop of ['kind','name','description','endpoint','auth','header','personal','audience','users','orgs','models','operations','read_only'])
     if (Object.hasOwn(item,prop)) row[prop]=item[prop];
   if (item.auth!=='none') row.secret_file='secrets/'+key+'.token';
   const view=inspect('서버 설정용 JSON 보기',row);

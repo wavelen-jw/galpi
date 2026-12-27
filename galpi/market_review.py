@@ -58,10 +58,15 @@ def history(db):
     # The full event ID is a short-lived inspection receipt, never a list field.
     return [dict(id=r["id"][:12], actor=r["actor"], action=r["action"], kind=r["kind"],
                  name=r["name"], source=r["source"], version=r["version"], scope=r["scope"],
-                 created=r["created"] / 1_000_000, reason=r["reason"], feedback=r["feedback"])
+                 **({"handover":r["handover"]} if r["handover"] else {}), created=r["created"] / 1_000_000, reason=r["reason"], feedback=r["feedback"])
             for r in db.execute("""SELECT e.id,e.created,e.action,e.kind,e.name,e.source,
-                e.version,e.scope,e.reason,e.feedback,coalesce(nullif(a.display_name,''),'이전 계정') AS actor
+                e.version,e.scope,e.reason,e.feedback,CASE WHEN t.event IS NOT NULL THEN
+                coalesce(a1.display_name,'이전 계정')||' · '||left(t.previous_owner,8)||' → '||
+                coalesce(a2.display_name,'이전 계정')||' · '||left(t.successor,8) END AS handover,coalesce(nullif(a.display_name,''),'이전 계정') AS actor
                 FROM galpi_market_events e LEFT JOIN galpi_accounts a ON a.workspace=e.actor
+                LEFT JOIN galpi_market_transfers t ON t.event=e.id
+                LEFT JOIN galpi_accounts a1 ON a1.workspace=t.previous_owner
+                LEFT JOIN galpi_accounts a2 ON a2.workspace=t.successor
                 WHERE ?=1 OR e.kind<>'bundle' ORDER BY e.created DESC,e.id LIMIT 200""",
                 (int(store.bundles_enabled()),))]
 
@@ -133,8 +138,11 @@ def require_inspection(db, uid, item, data):
     token = data.get("reviewToken")
     if not isinstance(token, str) or len(token)!=36 or not db.execute("""SELECT 1 FROM galpi_market_events
             WHERE id=? AND actor=? AND action='검수 열람' AND kind=? AND source=? AND version=?
-            AND revision=? AND created>=?""", (token, uid, item["kind"], item["id"], item["version"],
-                                               item["revision"], (now()-1800)*1_000_000)).fetchone():
+            AND revision=? AND created>=? AND created>coalesce((
+                SELECT max(created) FROM galpi_market_events WHERE kind='policy'
+                AND (action='복구 확인' OR (action='권한 변경' AND source=?))),0)""",
+                (token, uid, item["kind"], item["id"], item["version"],
+                 item["revision"], (now()-1800)*1_000_000,uid)).fetchone():
         raise Problem("현재 신청 판본의 검수 자료를 열고 확인한 뒤 승인하세요.", 409)
 
 

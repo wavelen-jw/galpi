@@ -241,7 +241,13 @@ class PluginHost:
             from .connectors import Problem
             from .market_review import check_preview
             try:
-                self.site.connectors._admin(db, run.session, run.uid)
+                registry = self.site.connectors
+                if registry.market_admin(db, run.session, run.uid) != "root":
+                    org = self.orgs.get(run.uid)
+                    if not db.execute("""SELECT 1 FROM galpi_market WHERE kind='plugin' AND source=?
+                          AND org=? AND coalesce(plugin_review->>'org',org)=?""",
+                          (run.review[0], org, org)).fetchone():
+                        raise Problem("담당 범위를 확인하세요.", 403)
                 check_preview(db, *run.review)
             except Problem as exc:
                 raise HTTPException(403, "심사 권한과 판본을 다시 확인하세요.") from exc

@@ -422,6 +422,10 @@ def manage(accounts, session, data, peer, workspace):
                 write(db, "work.suspended." + member, "1" if data["enabled"] else "")
                 if data["enabled"]:
                     revoke(db, member)
+                    if db.execute("SELECT to_regclass('galpi_market_delegates') IS NOT NULL").fetchone()[0]:
+                        db.execute("DELETE FROM galpi_market_delegates WHERE account=?", (member,))
+                    if db.execute("SELECT to_regclass('galpi_connector_logins') IS NOT NULL").fetchone()[0]:
+                        db.execute("UPDATE galpi_connector_logins SET expires=0 WHERE account=?", (member,))
             else:
                 models = data.get("models")
                 if (
