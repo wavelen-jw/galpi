@@ -1,10 +1,20 @@
-"""Outbound boundary for operator-registered, public HTTPS sources."""
+"""Outbound boundary for public and explicitly pinned intranet HTTPS sources."""
+from hashlib import sha256
 import ipaddress
+import os
+from pathlib import Path
 import re
 import socket
+import ssl
+import stat
 from urllib.parse import parse_qsl
 
 import httpx
+
+
+_PRIVATE = tuple(ipaddress.ip_network(block) for block in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+))
 
 
 def _public(raw):
@@ -15,51 +25,64 @@ def _public(raw):
                      and (address.ipv4_mapped or address.sixtofour or address.teredo)))
 
 
-def endpoint(value):
+def _endpoint(value, private_ip=None):
     try:
+        if not isinstance(value, str):
+            raise ValueError
         url = httpx.URL(value)
-        if (url.scheme != "https" or not url.host or url.userinfo or url.fragment
+        host = url.host.rstrip(".").lower()
+        if (url.scheme != "https" or not host or url.userinfo or url.fragment
                 or "\\" in value or not value.isprintable() or "%" in url.host
-                or url.host.rstrip(".").lower().endswith((".internal", ".localhost", ".local"))
-                or url.host.rstrip(".").lower() == "localhost"
+                or host.endswith(".localhost") or host == "localhost"
+                or (private_ip is None and host.endswith((".internal", ".local")))
                 or url.port == 0 or (url.port and url.port > 65535)):
+            raise ValueError
+        if private_ip is not None and (
+            "#" in value or "@" in value.partition("://")[2].split("/", 1)[0] or any(c.isspace() for c in value)
+        ):
             raise ValueError
         for key, _ in parse_qsl(url.query.decode("ascii"), keep_blank_values=True):
             if re.search(r"key|token|secret|password|signature|credential|authorization|auth|^sig$", key, re.I):
                 raise ValueError
         try:
-            ipaddress.ip_address(url.host)
+            literal = ipaddress.ip_address(host)
         except ValueError:
-            pass
+            if private_ip is not None and (
+                host in {"metadata.google.internal", "instance-data.ec2.internal"}
+                or re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host)
+                or not all(re.fullmatch(rb"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                           for part in url.raw_host.split(b"."))
+            ):
+                raise ValueError from None
         else:
-            if not _public(url.host):
+            if ((private_ip is not None and literal != private_ip)
+                    or (private_ip is None and not _public(literal))):
                 raise ValueError
         return url
     except (TypeError, ValueError, httpx.InvalidURL):
         raise ValueError("invalid_endpoint") from None
 
 
-class PublicTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
-    """Resolve once per operation, verify every result and pin the dialled IP.
+def endpoint(value):
+    return _endpoint(value)
 
-    Keep the registered HTTP Host and TLS server name, including across
-    initialize, tools/call and MCP session cleanup. Never use system proxies.
-    """
-    def __init__(self, address):
-        self.url = endpoint(address)
-        entries = socket.getaddrinfo(self.url.host, self.url.port or 443, type=socket.SOCK_STREAM)
-        ips = [str(info[4][0]) for info in entries]
-        if not ips or not all(_public(ip) for ip in ips):
-            raise ValueError("not_public")
-        self.ip = min(ips, key=lambda ip: ":" in ip)
+
+class _PinnedTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
+    """Keep HTTP Host and TLS name across API requests and the MCP session."""
+    def __init__(self, url, ip, tls=None, *, fixed=False):
+        self.url = url
+        self.ip = ip
+        self.options = dict(verify=tls) if tls else {}
+        self.fixed = url.params if fixed else {}
         self.sync = None
         self.asynchronous = None
 
     def _pin(self, request):
         url = request.url
-        if ((url.scheme, url.raw_host, url.port, url.path) !=
-                (self.url.scheme, self.url.raw_host, self.url.port, self.url.path)
-                or url.userinfo or request.method not in {"GET", "POST", "DELETE"}):
+        if ((url.scheme, url.raw_host, url.port, url.raw_path.partition(b"?")[0]) !=
+                (self.url.scheme, self.url.raw_host, self.url.port, self.url.raw_path.partition(b"?")[0])
+                or url.userinfo or url.fragment or request.method not in {"GET", "POST", "DELETE"}
+                or any(url.params.get_list(k) != self.url.params.get_list(k) for k in self.fixed)):
             raise ValueError("invalid_endpoint")
         request.headers["Host"] = self.url.netloc.decode("ascii")
         request.headers["Accept-Encoding"] = "identity"
@@ -70,13 +93,13 @@ class PublicTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
     def handle_request(self, request):
         self._pin(request)
         if self.sync is None:
-            self.sync = httpx.HTTPTransport(trust_env=False)
+            self.sync = httpx.HTTPTransport(trust_env=False, **self.options)
         return self.sync.handle_request(request)
 
     async def handle_async_request(self, request):
         self._pin(request)
         if self.asynchronous is None:
-            self.asynchronous = httpx.AsyncHTTPTransport(trust_env=False)
+            self.asynchronous = httpx.AsyncHTTPTransport(trust_env=False, **self.options)
         return await self.asynchronous.handle_async_request(request)
 
     def close(self):
@@ -86,3 +109,84 @@ class PublicTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
     async def aclose(self):
         if self.asynchronous is not None:
             await self.asynchronous.aclose()
+
+
+class PublicTransport(_PinnedTransport):
+    """Resolve once per operation and require every address to be public."""
+    def __init__(self, address):
+        url = endpoint(address)
+        entries = socket.getaddrinfo(url.host, url.port or 443, type=socket.SOCK_STREAM)
+        ips = [str(info[4][0]) for info in entries]
+        if not ips or not all(_public(ip) for ip in ips):
+            raise ValueError("not_public")
+        super().__init__(url, min(ips, key=lambda ip: ":" in ip))
+
+
+def _trust(directory, name):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError
+    with os.fdopen(os.open(directory / name, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_size > 4 * 1024 * 1024:
+            raise ValueError
+        ca = stream.read()
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cadata=ca.decode("ascii"))
+    return tls, ca
+
+
+class NetworkPolicy:
+    """Only a server file can bind an exact URL to a private address and trust root."""
+    def __init__(self, routes, allow_public: bool, directory: Path):
+        if not isinstance(routes, list) or not isinstance(allow_public, bool):
+            raise ValueError("invalid_route")
+        self.allow_public = allow_public
+        self._routes = {}
+        self._hosts = set()
+        self._fingerprints = {}
+        seen = set()
+        try:
+            for route in routes:
+                if not isinstance(route, dict) or route.keys() - {"endpoint", "ip", "ca_file"}:
+                    raise ValueError
+                value, raw = route["endpoint"], route["ip"]
+                if not isinstance(raw, str) or "%" in raw:
+                    raise ValueError
+                ip = ipaddress.ip_address(raw)
+                if not any(ip in block for block in _PRIVATE):
+                    raise ValueError
+                url = _endpoint(value, ip)
+                if url in seen:
+                    raise ValueError
+                seen.add(url)
+                tls, ca = _trust(directory, route["ca_file"]) if "ca_file" in route else (None, b"")
+                # Hash the bytes that were actually trusted, never just the path.
+                self._fingerprints[value] = sha256(b"\0".join((value.encode(), str(ip).encode(), ca))).hexdigest()
+                self._routes[value] = (url, str(ip), tls)
+                self._hosts.add(url.raw_host.rstrip(b"."))
+        except (KeyError, TypeError, ValueError, OSError):
+            raise ValueError("invalid_route") from None
+
+    def internal(self, value):
+        return isinstance(value, str) and value in self._routes
+
+    def endpoint(self, value):
+        if self.internal(value):
+            return self._routes[value][0]
+        if not self.allow_public:
+            raise ValueError("invalid_endpoint")
+        url = endpoint(value)
+        # Never send a mismatched path on an intranet host to public DNS.
+        if url.raw_host.rstrip(b".") in self._hosts:
+            raise ValueError("invalid_endpoint")
+        return url
+
+    def fingerprint(self, value) -> str:
+        self.endpoint(value)
+        return self._fingerprints.get(value, "")
+
+    def transport(self, address):
+        if self.internal(address):
+            return _PinnedTransport(*self._routes[address], fixed=True)
+        self.endpoint(address)
+        return PublicTransport(address)

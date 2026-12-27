@@ -31,6 +31,23 @@ def test_dashboard_publishes_only_metadata_as_escaped_data():
     assert "secret" not in data["presets"]["mcp"]
 
 
+def test_closed_network_dashboard_exposes_allowed_urls_but_no_routing_or_secret_files():
+    address = "https://records.internal:8443/v1/search?lang=ko&limit=10"
+    settings = dict(example(), allow_public=False, routes=[address], presets={"get":{"kind":"get"}})
+    settings["items"][0].update(endpoint=address, managed=True, internal=True, blocked=False,
+                                ip="10.0.0.8", secret_file="synthetic-token-path", ca_file="synthetic-ca-path")
+    settings["items"].append(dict(managed=False, internal=False, blocked=True))
+    page = dashboard("3"*32, settings)
+    data = json.loads(unescape(re.search(r'data-initial="(.*?)"', page)[1]))
+    assert data["allow_public"] is False and data["routes"] == [address]
+    assert set(data["presets"]) == {"get"}
+    assert data["items"][0]["managed"] and data["items"][0]["internal"] and data["items"][1]["blocked"]
+    for private in ("10.0.0.8", "synthetic-token-path", "synthetic-ca-path", "raw-secret", "private-file"):
+        assert private not in page
+    for label in ("폐쇄망", "허용된 내부 주소", "서버 설정 파일", "연결 차단"):
+        assert label in page
+
+
 def test_static_csp_covers_exact_assets_and_only_same_origin_connections():
     page = dashboard("1"*32, example())
     for tag in ("style","script"):

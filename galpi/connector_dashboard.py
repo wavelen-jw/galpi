@@ -24,7 +24,8 @@ legend{font-weight:650;font-size:15px;padding:0;margin-bottom:8px}
 .block{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}
 input,select,button{min-height:40px}
 select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);padding:8px;border-radius:9px}
-input:not([type=checkbox]),select{display:block;width:100%;margin:4px 0}
+input:not([type=checkbox]),select{display:block;width:100%;min-width:0;margin:4px 0}
+.fields label{min-width:0}
 input[type=checkbox]{margin:0 6px 0 0;accent-color:var(--accent);min-height:auto;width:16px;height:16px;flex:none}
 button{font-weight:600}#editor button[type=submit]{min-width:88px}.end{margin-top:10px}button:not(:disabled):hover{filter:brightness(95%)}
 .secondary,.delete,.preset,.connection{background:var(--card);color:var(--accent)}
@@ -81,6 +82,7 @@ function notice(message='', failed=false) {
   if (message && area.getBoundingClientRect().top > innerHeight) area.scrollIntoView();
 }
 function status(item) {
+  if (item.blocked) return node('span','연결 차단','badge bad');
   if (item.error) return node('span', item.enabled ? '활성 · 오류' : '중지 · 오류', 'badge bad');
   if (item.enabled) return node('span', '활성', 'badge ok');
   return node('span', item.tested ? '중지' : '시험 대기', 'badge');
@@ -99,7 +101,7 @@ function list() {
     button.type = 'button';
     const row = node('div','','line split');
     row.append(node('b',item.name), status(item));
-    button.append(row, node('small',labels[item.kind]+' · '+features(item)));
+    button.append(row, node('small',labels[item.kind]+' · '+features(item)+(item.managed?' · 서버 설정':'')));
     if (item.id === current?.id) button.setAttribute('aria-current','true');
     button.onclick = () => change(() => show(item));
     target.append(button);
@@ -137,6 +139,7 @@ function show(item, query='') {
   }
   line('연결 방식', labels[item.kind]);
   line('제공 기능', features(item));
+  if (!item.blocked) line('연결 대상',item.internal ? '내부망' : '공개망');
   line('연결 주소', item.endpoint);
   if (item.kind === 'mcp' || item.kind === 'learn') {
     line('검색 도구', item.search_tool);
@@ -150,15 +153,19 @@ function show(item, query='') {
   line('이용 대상', item.audience === 'all' ? '전체 사용자' :
     [item.orgs.join(', '), names(item.users,data.accounts)].filter(Boolean).join(' · '));
   line('허용 모델', names(item.models, data.models));
+  el('managed').hidden = !item.managed;
+  el('modify').hidden = el('delete').hidden = Boolean(item.managed);
+  el('blocked').hidden = !item.blocked;
   el('pause').hidden = !item.enabled;
   el('enable').hidden = item.enabled;
-  el('enable').disabled = !item.tested || Boolean(item.error);
+  el('enable').disabled = item.blocked || !item.tested || Boolean(item.error);
+  el('tester').querySelector('button').disabled = Boolean(item.blocked);
   el('lastError').textContent = item.error || '';
   el('checked').textContent = item.checked_at ? '최근 확인 · '+new Date(item.checked_at*1000).toLocaleString(
-    'ko-KR', {timeZone:'Asia/Seoul'})+' (한국 시간)' : '연결 시험에 성공하면 활성화할 수 있습니다.';
+    'ko-KR', {timeZone:'Asia/Seoul'})+' (한국 시간)' : item.blocked ? '' : '연결 시험에 성공하면 활성화할 수 있습니다.';
   el('query').value = query || (item.kind === 'worldbank' ? '2023' : item.kind === 'learn' ? 'Azure Functions' : '');
   const fixed = item.kind === 'get' && !item.search_param;
-  el('query').disabled = fixed;
+  el('query').disabled = item.blocked || fixed;
   el('query').placeholder = fixed ? '등록한 주소를 그대로 호출합니다' :
     item.kind === 'worldbank' ? '예시 연도 2023' : '공개 검색어를 입력하세요';
   el('records').replaceChildren();
@@ -186,12 +193,19 @@ function auth() {
   el('headerBox').hidden = kind !== 'header';
   el('header').required = kind === 'header';
   el('secretBox').hidden = kind === 'none';
-  const keep = current.has_secret && kind === current.auth && current.endpoint === el('endpoint').value.trim()
+  const keep = current.has_secret && !current.blocked && kind === current.auth && current.endpoint === el('endpoint').value.trim()
     && (kind !== 'header' || current.header === el('header').value.trim());
   el('secret').required = kind !== 'none' && !keep;
   el('secret').placeholder = keep ? '비워 두면 기존 인증정보 유지' : '인증값을 입력하세요';
 }
-function edit(item=null, kind='worldbank') {
+function routeSelection() {
+  const address = el('endpoint').value.trim();
+  const allowed = data.routes?.includes(address);
+  el('route').value = allowed ? address : '';
+  el('endpoint').setCustomValidity(data.allow_public===false && address && !allowed ?
+    '서버 설정에 등록한 내부 주소를 경로까지 정확히 입력하세요.' : '');
+}
+function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
   const source = item || data.presets[kind];
   current = item || {...source, kind, id:'', revision:0, has_secret:false};
   form.hidden = false;
@@ -225,6 +239,7 @@ function edit(item=null, kind='worldbank') {
   choices('models', Object.entries(data.models), source.models || Object.keys(data.models));
   choices('orgs', data.orgs.map(org=>[org,org]), source.orgs || []);
   choices('users', Object.entries(data.accounts), source.users || []);
+  routeSelection();
   permissions();
   auth();
   focusPanel();
@@ -299,12 +314,25 @@ for (const kind of Object.keys(data.presets).filter(known)) {
   button.onclick = () => change(() => edit(null, kind));
   el('presets').append(button);
 }
+const routes = data.routes || [];
+el('network').textContent = data.allow_public===false ?
+  (routes.length ? '폐쇄망 · 서버 설정에서 허용한 내부 HTTPS 주소로만 연결합니다.' :
+    '폐쇄망 · 서버 설정에 허용할 내부 HTTPS 주소를 먼저 등록하세요.') :
+  (routes.length ? '공개 HTTPS 주소와 서버 설정에서 허용한 내부 주소에 연결합니다.' : '공개 HTTPS 주소에 연결합니다.');
+el('routeBox').hidden = !routes.length;
+for (const address of routes) el('route').append(new Option(address, address));
+el('route').onchange = () => {
+  el('endpoint').value = el('route').value;
+  el('endpoint').dispatchEvent(new Event('input',{bubbles:true}));
+  if (!el('endpoint').value) el('endpoint').focus();
+};
 el('new').onclick = () => change(() => edit());
 el('cancel').onclick = () => change(() => show(current.id ? current : data.items[0]));
 el('modify').onclick = () => change(() => edit(current));
 el('audience').onchange = permissions;
 for (const key of ['auth','endpoint','header']) el(key).oninput = () => {
   el('secret').value = '';
+  if (key === 'endpoint') routeSelection();
   auth();
 };
 el('accountFilter').oninput = event => {
@@ -324,6 +352,7 @@ form.onsubmit = event => {
 };
 el('tester').onsubmit = event => {
   event.preventDefault();
+  if (current.blocked) return;
   send('test',{query:el('query').value.trim()});
 };
 el('enable').onclick = () => send('enable');
@@ -346,7 +375,8 @@ CSP = ("default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'no
        f"style-src 'sha256-{_hash(_CSS)}'; script-src 'sha256-{_hash(_SCRIPT)}'")
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
-                       auth header audience users orgs models enabled has_secret tested error checked_at""".split())
+                       auth header audience users orgs models enabled has_secret tested error checked_at
+                       internal managed blocked""".split())
 
 
 def dashboard(uid: str, data: dict) -> str:
@@ -354,16 +384,19 @@ def dashboard(uid: str, data: dict) -> str:
     def config(row):
         return {k: row[k] for k in _PUBLIC if k in row}
 
-    state = dict(items=[config(item) for item in data["items"]],
-                 models=data["models"], orgs=data["orgs"], accounts=data["accounts"],
-                 presets={kind: config(row) for kind, row in data["presets"].items()})
+    state: dict = dict(items=[config(item) for item in data["items"]],
+                       models=data["models"], orgs=data["orgs"], accounts=data["accounts"],
+                       presets={kind: config(row) for kind, row in data["presets"].items()})
+    if "allow_public" in data:
+        state["allow_public"] = data["allow_public"]
+        state["routes"] = [value for value in data.get("routes", []) if isinstance(value, str)]
     initial = escape(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>API·MCP 커넥터 · 모두의 행정AI</title>
 <style>{_CSS}</style></head><body>
 <header><b>모두의 행정AI　/　관리자</b><a href="/work/ops">← 서비스 운영 현황</a></header>
 <h1>API·MCP 커넥터</h1>
-<p>사용자가 대화에서 직접 선택할 수 있는 외부 자료원을 관리합니다. 저장한 뒤 연결을 시험하고 활성화하세요.</p>
+<p id="network"></p>
 <noscript>커넥터를 관리하려면 자바스크립트를 켜세요.</noscript>
 <div role="status" id="notice" aria-live="polite"></div>
 <main id="manager" data-uid="{escape(uid)}" data-initial="{initial}">
@@ -375,6 +408,8 @@ def dashboard(uid: str, data: dict) -> str:
 <article id="detail" hidden>
 <div class="line split"><h2 id="title" tabindex="-1"></h2><span id="status"></span></div>
 <p id="descriptionText"></p>
+<p id="managed" hidden>서버 설정 파일에서 등록한 커넥터입니다. 수정과 삭제는 설정 파일에서 진행하세요.</p>
+<p id="blocked" class="error" hidden>현재 서버 설정에서 허용한 주소가 아닙니다. 연결 주소와 내부망 허용 목록을 확인하세요.</p>
 <div class="line">
 <button id="enable">활성화</button><button id="pause" hidden>중지</button>
 <button id="modify" class="secondary">수정</button><button id="delete" class="delete">삭제</button>
@@ -382,7 +417,7 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="block"><h3>연결 시험</h3>
 <form class="test" id="tester"><label>시험 검색어<input id="query" maxlength="500" autocomplete="off"></label>
 <button type="submit">연결 시험</button></form>
-<small>시험 검색어를 등록한 외부 주소로 보냅니다. 개인정보와 비공개 정보는 입력하지 마세요.</small>
+<small>시험 검색어를 등록한 주소로 보냅니다. 개인정보와 비공개 정보는 입력하지 마세요.</small>
 <p id="checked"></p><div id="lastError" class="error"></div>
 <div class="results" id="records"></div></div>
 <div class="block"><h3>등록 정보</h3><dl id="summary"></dl></div>
@@ -393,6 +428,8 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="fields">
 <label class="span">커넥터 이름<input id="name" required maxlength="60"></label>
 <label class="span">설명 (선택)<input id="description" maxlength="180"></label>
+<label class="span" id="routeBox" hidden>허용된 내부 주소<select id="route">
+<option value="">직접 입력</option></select></label>
 <label class="span">연결 주소<input id="endpoint" type="url" required pattern="https://.+" maxlength="2048" placeholder="https://">
 <small>HTTPS 주소를 사용하세요. 인증정보는 주소에 넣지 말고 아래 인증 항목에 입력하세요.</small></label>
 <div class="span fields" id="tools">

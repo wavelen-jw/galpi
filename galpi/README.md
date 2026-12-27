@@ -223,6 +223,8 @@ def make_app(private_root, provider, owner, workspace):
 
 ## 실시간 MCP와 API
 
+사용자가 대화에서 직접 고르는 자료원은 [커넥터 관리자 화면과 폐쇄망 설정](../docs/CONNECTORS.md)을 사용한다. `GALPI_CONNECTORS_FILE`을 지정하면 아래 파일 등록에도 같은 접속 주소 정책을 적용한다.
+
 웹서비스는 서버의 `GALPI_LIVE_SOURCES_FILE`이 가리키는 JSON 배열을 시작 시에만 읽는다. 지정하지 않으면 이 경로로 추가하는 연결은 없다. `account`에는 서버에서 확인한 회원 작업공간 식별자(`galpi_accounts.workspace`)를 넣는다. 모델별 허용 목록에서 빠진 모델은 해당 연결 결과가 담긴 문답도 이어받지 않는다. 아래는 가상 설정이다.
 
 ```json

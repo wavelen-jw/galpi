@@ -160,10 +160,19 @@ def restore(src, dest, expected):
         if pg.execute("SELECT to_regclass('galpi_connectors')").fetchone()[0]:
             for key, raw in pg.execute("SELECT id,config FROM galpi_connectors").fetchall():
                 item = json.loads(raw)
-                if item.pop("_secret", None):
+                if item.get("_managed"):
+                    # A restored database must not authorize an untested route in
+                    # a different installation. Preserve explicit operator pauses.
+                    if item["enabled"]:
+                        item["_managed"] = ""  # provision from the receiving server file
+                    item.update(enabled=False, tested=False, checked_at=0, revision=item["revision"]+1,
+                                error="복원 후 서버 설정과 연결을 확인하세요.")
+                elif item.pop("_secret", None):
                     item.update(enabled=False, tested=False, has_secret=False, revision=item["revision"]+1,
                                 error="복원 후 인증정보를 다시 입력하고 연결을 시험하세요.")
-                    pg.execute("UPDATE galpi_connectors SET config=%s WHERE id=%s", (json.dumps(item), key))
+                else:
+                    continue
+                pg.execute("UPDATE galpi_connectors SET config=%s WHERE id=%s", (json.dumps(item), key))
         # A snapshot cannot cover spending or tighter limits set after it was
         # taken. Freeze a pre-existing ledger without changing any of its rows.
         # Older archives can predate both ledger tables.

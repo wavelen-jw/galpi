@@ -359,6 +359,10 @@ bash scripts/isolated_postgres.sh .venv/bin/python -m pytest tests/galpi
 
 업데이트 전에 사용자 저장소를 백업합니다. 이전 코드, 웹 빌드, 해당 온편집 세트도 함께 보관합니다.
 
+### 폐쇄망 API·MCP 커넥터
+
+[폐쇄망 설정 예시](connectors.closed.example.json)에서 허용할 내부 주소, 사설 IP, 기관 인증서, 도구와 이용 대상을 설정합니다. 회원 웹 서비스에 `GALPI_CONNECTORS_FILE=/etc/galpi/connectors.json`을 지정하고 `allow_public`을 `false`로 둡니다. [설정 파일로 등록하고 연결 시험하기](CONNECTORS.md#폐쇄망에서-설정-파일로-등록하기)에 따라 기관의 인증 파일을 별도로 배치한 뒤 재시작합니다.
+
 ### 오프라인 설치 묶음
 
 배포본 루트의 [갈피 이용허락서](../LICENSE.md)를 함께 보관하세요. 이용기관이 다른 이용기관에 원본이나 수정본을 전달할 때는 이 파일과 저작권·제3자 고지를 함께 제공합니다. 동봉한 온편집 SDK와 런타임에는 해당 릴리스에 포함된 조건이 적용됩니다.

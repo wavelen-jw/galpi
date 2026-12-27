@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException
 from . import shared, web_access
 from .backend.store import dump, now
 from .connector_adapter import fetch
-from .connector_network import PublicTransport, endpoint
+from .connector_config import Configuration
 from .model_usage import Settings
 from .skills import Scope
 from .workspace import label, require_workspace
@@ -70,16 +70,17 @@ def _selection(values, allowed):
     return sorted(set(values))
 
 
-def _validate(raw, options):
+def _validate(raw, options, network):
     c: dict = {key:_text(raw.get(key, ""), limit, required=key in ("name", "endpoint", "kind"))
          for key, limit in dict(name=60, description=180, endpoint=2048, kind=20, search_tool=80,
                                 read_tool=80, search_param=80, read_param=80, header=80).items()}
     if c["kind"] not in PRESETS:
         raise Problem("지원하는 연결 유형을 선택하세요.")
     try:
-        url = endpoint(c["endpoint"])
+        url = network.endpoint(c["endpoint"])
+        c["_route"] = network.fingerprint(c["endpoint"])
     except ValueError:
-        raise Problem("인증정보가 없는 공개 HTTPS 주소를 입력하세요.") from None
+        raise Problem("서버에서 허용한 HTTPS 주소를 입력하세요. 주소에 인증정보를 포함할 수 없습니다.") from None
     if c["kind"] == "worldbank" and (url.host != "api.worldbank.org" or
             not re.fullmatch(r"/v2/country/[A-Za-z0-9_-]+/indicator/[A-Za-z0-9_.-]+", url.path)
             or url.params.get("format") != "json"):
@@ -209,12 +210,70 @@ class Registry:
         self.store = site.work.state.store
         self.vault = Credentials(self.store.objects)
         self.organizations = (site.usage.settings if site.usage else Settings(site.institution)).orgs
+        self.configuration = Configuration()
+        self.network = self.configuration.network
+        self.transport = self.network.transport
+        with self.store.db() as db:
+            db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations")
+            if self.configuration.entries:
+                self.configuration.prepare(self.options(db))
+        self._provision()
         sources = Sources(self.store.live_sources)
         sources.registry = self
         self.store.live_sources = sources
-        self.transport = PublicTransport
+
+    def _provision(self):
+        # Register as paused, invalidate earlier grants and commit before a probe.
+        # Keep a revision counter even when a declaration disappears, so restoring
+        # its stable ID cannot accidentally revive an old citation.
+        declared = self.configuration.declarations
+        probes = []
         with self.store.db() as db:
-            db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations")
+            db.execute("BEGIN IMMEDIATE")
+            existing = {row["id"]: row for row in _all(db)}
+            for key, item in existing.items():
+                if key in declared:
+                    if "_managed" not in item:
+                        raise ValueError("invalid_GALPI_CONNECTORS_FILE:conflict")
+                    continue
+                if item.get("_retired") or self.configuration.permitted(item):
+                    continue
+                if "_managed" in item:
+                    item = dict(id=key, revision=item["revision"], _managed="", _retired=True)
+                elif not (item["enabled"] or item["tested"]):
+                    continue
+                item.update(enabled=False, tested=False, revision=item["revision"]+1)
+                _save(db, item)
+                db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+            for key, binding in declared.items():
+                old = existing.get(key, {})
+                if old.get("_managed") == binding.item["_managed"]:
+                    continue  # Preserve operator pauses, errors and active editions.
+                item = dict(binding.item, revision=old.get("revision", 0)+1,
+                            enabled=False, tested=False, error="", checked_at=0)
+                _save(db, item)
+                db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+                if binding.query is not None:
+                    probes.append((item, binding.query))
+        if probes:
+            # The server factory can itself run inside an event loop. MCP uses
+            # an isolated loop just as in the administrator test route.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                for item, query in probes:
+                    _, error = executor.submit(self._remote, item, "search", query).result()
+                    with self.store.db() as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        current = _one(db, item["id"])
+                        if current != item:
+                            continue
+                        item.update(enabled=not error, tested=not error, error=error, checked_at=now(),
+                                    revision=item["revision"]+1)
+                        _save(db, item)
+
+    def _require_route(self, item):
+        if not self.configuration.permitted(item):
+            raise Problem("서버에서 허용한 자료원 주소와 설정을 확인하세요.", 403)
 
     def options(self, db):
         accounts = {uid:(display or "사용자")+" · "+uid[:8] for uid, display in db.execute(
@@ -226,15 +285,25 @@ class Registry:
     def dashboard(self, db, result=None) -> dict:
         opts = self.options(db)
         presets = {kind:dict(config, kind=kind, models=list(opts["models"]), audience="all", auth="none")
-                   for kind, config in PRESETS.items()}
-        items = [{k:v for k,v in row.items() if not k.startswith("_")} for row in _all(db)]
-        return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {}, **opts)
+                   for kind, config in PRESETS.items() if self.network.allow_public or kind not in ("worldbank", "learn")}
+        items = []
+        for row in _all(db):
+            if row.get("_retired"):
+                continue
+            item = {k:v for k,v in row.items() if not k.startswith("_")}
+            item.update(managed="_managed" in row, internal=self.network.internal(row["endpoint"]),
+                        blocked=not self.configuration.permitted(row))
+            items.append(item)
+        return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
+                    allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
 
     def _remote(self, item, action, value, scope=None):
         if not _LIMIT.acquire(blocking=False):
             return [], MESSAGES["busy"]
         try:
-            headers = self.vault.headers(item)
+            self._require_route(item)
+            headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
+                       else self.vault.headers(item))
             transport = self.transport(item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
         except Exception as exc:
@@ -253,6 +322,7 @@ class Registry:
             with self.store.db() as db:
                 self._admin(db, name, uid)
                 item = _current(db, data)
+                self._require_route(item)
             records, error = self._remote(item, "search", _query(data, item))
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -274,7 +344,9 @@ class Registry:
                 if not isinstance(raw, dict):
                     raise Problem("등록할 설정을 확인하세요.")
                 previous = _current(db, raw) if raw.get("id") else {}
-                item = _validate(raw, self.options(db))
+                if "_managed" in previous:
+                    raise Problem("서버 설정 파일에서 수정하세요.", 403)
+                item = _validate(raw, self.options(db), self.network)
                 key = previous.get("id") or secrets.token_hex(16)
                 item.update(id=key, revision=previous.get("revision", 0)+1, enabled=False,
                             checked_at=0, error="", tested=False, has_secret=item["auth"] != "none")
@@ -282,7 +354,8 @@ class Registry:
                 if item["has_secret"]:
                     if data.get("secret"):
                         item["_secret"] = self.vault.create(data["secret"])
-                    elif retire_key and all(item[k] == previous[k] for k in ("endpoint","kind","auth","header")):
+                    elif (retire_key and self.configuration.permitted(previous)
+                          and all(item[k] == previous[k] for k in ("endpoint","kind","auth","header"))):
                         item["_secret"] = retire_key
                         retire_key = ""
                     else:
@@ -292,6 +365,10 @@ class Registry:
             elif action in ("enable","pause","delete"):
                 item = _current(db, data)
                 key = item["id"]
+                if item.get("_retired") or (action == "delete" and "_managed" in item):
+                    raise Problem("서버 설정 파일에서 삭제하세요.", 403)
+                if action == "enable":
+                    self._require_route(item)
                 if action == "delete":
                     db.execute("DELETE FROM galpi_connectors WHERE id=?", (key,))
                     retire_key = item.get("_secret")
@@ -317,7 +394,7 @@ class Registry:
             raise Problem("관리자만 이용할 수 있습니다.", 403)
 
     def allowed(self, item, uid, model):
-        return bool(item and item["enabled"] and model in item["models"] and
+        return bool(item and item["enabled"] and model in item["models"] and self.configuration.permitted(item) and
                     (item["audience"] == "all" or uid in item["users"]
                      or self.organizations.get(uid) in item["orgs"]))
 
@@ -381,10 +458,10 @@ class Registry:
             scope = self._scope(db, name, uid, model, space)
             if action == "list":
                 return dict(items=[dict(id=c["id"], revision=c["revision"], name=c["name"],
-                                        description=c["description"], host=endpoint(c["endpoint"]).host,
+                                        description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
                                         kind=c["kind"], can_read=self._can_read(c),
                                         fixed=c["kind"]=="get" and not c["search_param"])
-                                   for c in sorted(_all(db), key=lambda c:c["name"]) if self.allowed(c, uid, model)])
+                                   for c in sorted(_all(db), key=lambda c:c.get("name", "")) if self.allowed(c, uid, model)])
             item = self._source(db, data, uid, model)
             if action == "search":
                 value = _query(data, item)
