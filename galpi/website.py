@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.applications import Starlette
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import MutableHeaders, QueryParams
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
 
@@ -22,6 +22,7 @@ from galpi.backend.request_models import ArchiveCode
 from galpi.backend.runtime import Luna
 from . import __version__, shared, web_access as access
 from .institution import Institution
+from . import works_auth
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
 from .backend.postgres import StorageUnavailable
 from .app import build
@@ -135,7 +136,10 @@ class Site:
                 with selected():
                     async with work.router.lifespan_context(work), self.ops.running():
                         if self.daily:
-                            async with self.daily.attached():
+                            from . import collection_compile, collection_report
+                            async with (self.daily.attached(), work.state.collection_mail.attached(),
+                                        collection_compile.attached(work.state.onedit),
+                                        collection_report.attached(work.state.onedit)):
                                 yield
                         else:
                             yield
@@ -145,6 +149,12 @@ class Site:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             return await self.lifespan(scope, receive, send)
+        if scope["type"] == "http" and scope["path"] == works_auth.CALLBACK:
+            # Strip OAuth query values before operations and ASGI access logging.
+            query = QueryParams(scope.pop("query_string", b""))
+            scope["query_string"] = b""
+            scope = scope.copy()
+            scope["galpi.works_query"] = query
         if scope["type"] == "http" and scope.get("scheme") == "https":
             downstream = send
 
@@ -294,7 +304,12 @@ class Site:
                     name = self.accounts.session(account_token, browser)
                 else:
                     name = archive_name if grant else ""
-                if path == "/work/guest":
+                if self.accounts and path in (works_auth.CALLBACK, works_auth.CALLBACK+".js"):
+                    response = await asyncio.to_thread(works_auth.callback,self.work.state.store,origin,req,name)
+                elif path == "/work/guest/submission":
+                    from .collection_submit import submit
+                    response = JSONResponse(await submit(self.team_link, req))
+                elif path == "/work/guest":
                     from .guest_edit import entry
                     response = await entry(self.team_link, req, name if self.accounts else "")
                 elif path == "/work/ops/guest-entry":

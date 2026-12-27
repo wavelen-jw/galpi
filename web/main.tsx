@@ -32,10 +32,29 @@ import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
 import { FileLibrary, fileStatus, AttachmentFormats, attachmentNotice, sameFiles } from "./FileLibrary";
 import {Coauthor,GuestPage,invitationPanel,type JoinedDocument} from "./Coauthor";
 import {useLiveStandby} from "./LiveEditorFrame";
+import type {Props as CollectionProps} from "./Collections";
 import type {RecentDocument} from "./sidebar";
 import {request as teamRequest,teamLocation,useInvitationCount} from "./Teams";
 import type { Doc, Memory, Ref, Turn, Chat, Example, Demo, Me } from "./chatTypes";
 type TrashChat=Chat & {deleted:number;expires:number};
+
+// Keep the collection workflow off the chat and invitation startup path.
+function Collections(props:CollectionProps) {
+  const [screen,setScreen]=useState<typeof import("./Collections").Collections|null>();
+  useEffect(()=>{
+    let active=true;
+    void import("./Collections").then(module=>{
+      if(active)setScreen(()=>module.Collections);
+    },()=>{if(active)setScreen(null);});
+    return ()=>{active=false;};
+  },[]);
+  const Screen=screen;
+  if(Screen)return <Screen {...props}/>;
+  return <Modal title="자료 취합" close={props.close}>
+    {screen===null?<p role="alert">자료 취합 화면을 불러오지 못했습니다. 닫은 뒤 다시 열어 주세요.</p>
+      :<p role="status">불러오는 중…</p>}
+  </Modal>;
+}
 
 function dailyStatus(d: NonNullable<Me["dailyMemory"]>) {
   if (!d.slot) return "새 대화부터 정리합니다.";
@@ -221,6 +240,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState(false);
+  const [collections,showCollections]=useState(false);
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
@@ -763,7 +783,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     spaces:me?.workspaces,
     saveSpace:navigation.projects.find(f=>f.id===(chat?list.find(c=>c.id===chat.id)?.project:newProject))?.space??chatScope??workspace,
     enabled:!!me?.onedit && demo?.enabled===false && !gate && !reader && !example && !signingOut, chat, common,
-    chatVisible:!settings && !sharedVersion && !coauthor && !openingInvite,
+    chatVisible:!settings && !sharedVersion && !coauthor && !collections && !openingInvite,
     signingOut:signingOut||otherTabLeaving,
     writingFiles:{
       weekly,
@@ -832,7 +852,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [pinRevision,refreshPins]=useState(0);
   const directory=teams?.openPanel?teams:undefined;
   useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !work.shared && !work.editor &&
-    !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !openingInvite,
+    !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !collections && !openingInvite,
     !!work.standby?.connected);
   const entered=useRef(false);
   useEffect(()=>{
@@ -1735,6 +1755,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     {sidebar && <Sidebar
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
+      collections={directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
       demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
@@ -2077,6 +2098,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>)}
       </div>
     </Modal>}
+    {collections && directory && <Collections key={demo.workspace} client={directory} close={()=>showCollections(false)}
+      spaces={me?.workspaces} read={req} download={saveBlob}
+      refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFiles().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
     {settings && me && !demo.enabled && <Modal docked={docked} key={settings} title={settings==="library"?"업무공간":"개인화"}

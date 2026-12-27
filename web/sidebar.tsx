@@ -82,7 +82,7 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
-  coauthor?:()=>void;
+  coauthor?:()=>void; collections?:()=>void;
   more:()=>void; trash?:()=>void;
   invitations:number; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
   close: () => void; mobile: boolean; search:()=>void;
@@ -488,6 +488,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {!p.demo.enabled && <div className="side-library">
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="people" size={18}/>함께 쓰기</button>}
+      {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
+        <Icon name="report" size={18}/>자료 취합</button>}
       <div className="team-entry">
         <button className="side-item library-trigger" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
         <span className="team-sr" role="status" aria-atomic="true">대기 중인 공유 초대 {p.invitations}건</span>

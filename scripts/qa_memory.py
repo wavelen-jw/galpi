@@ -193,6 +193,13 @@ def interrupted(number, _frame):
 def scope_limits(command):
     if "--group" in command:
         return 3840, 5120
+    # Collection labs keep the owner's dashboard, guest editor and document
+    # checks alive together. Reserve their peak before launching Chromium.
+    if any(Path(arg).name == "galpi_teams_browser.py" for arg in command) and {
+        "--collection", "--collection-mail", "--collection-works",
+        "--collection-review", "--collection-report",
+    }.intersection(command):
+        return 2176, 2432
     if os.getenv("GALPI_QA_LIGHT") == "1":
         return 768, 1024
     # A three-profile Chrome restart briefly exceeded 1536 MiB. Reclaiming

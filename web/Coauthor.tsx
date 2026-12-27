@@ -6,9 +6,10 @@ import {measureGuestEntry} from "./operations";
 import {watchLiveFrame} from "./liveFrame";
 import {useEditorFocus,useHostSave} from "./useHostSave";
 import {InviteCopy} from "./InviteCopy";
+import {SubmissionBar,syncIssue,type CollectionInfo,type SubmissionSession} from "./Submission";
 import {createPortal} from "react-dom";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
-import {OneditHostClient} from "onedit-live-sdk";
+import {OneditHostClient,type State} from "onedit-live-sdk";
 import {Icon,Modal} from "./ui";
 import {LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,type TeamClient,type PanelTarget} from "./Teams";
 import "./coauthor.css";
@@ -254,9 +255,10 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
   </>;
 }
 
-type Entry={origin:string;sessionId:string;sessionProof:string;timing:LiveTiming};
+type Entry={origin:string;sessionId:string;sessionProof:string;timing:LiveTiming;collection?:CollectionInfo};
 export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=>void}){
   const [needsPassword,requirePassword]=useState<boolean>();
+  const [collection,setCollection]=useState(false);
   const [account,setAccount]=useState<string>();
   const [entry,admit]=useState<Entry>();
   const [busy,lock]=useState(false);
@@ -268,7 +270,7 @@ export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=
     inspectInvitation(code).then(v=>{
       if(!active)return;
       if(v.liveOrigin&&!v.password)release=prepareLiveFrame(v.liveOrigin,!!v.account);
-      setAccount(v.account);requirePassword(v.password);
+      setAccount(v.account);setCollection(!!v.collection);requirePassword(v.password);
     }).catch(e=>{if(active)say(e.message);});
     return ()=>{active=false;release?.();};
   },[code]);
@@ -290,11 +292,13 @@ export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=
   }
   if(entry)return <GuestEditor entry={entry} retry={()=>admit(undefined)}/>;
   return <main className="guest-page"><div className="organize coauthor">
-    <strong>모두의 행정AI</strong><h2>함께 쓰기</h2>
+    <strong>모두의 행정AI</strong><h2>{collection?"자료 취합":"함께 쓰기"}</h2>
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();void join(new FormData(e.currentTarget));}}>
       {!account&&<label>이름<input name="name" autoFocus required maxLength={10} placeholder="참여자에게 표시할 이름"/></label>}
       {needsPassword&&<label>입장 암호<input autoFocus={!!account} name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
-      <p>{account?"로그인한 계정으로 참여합니다. 공동편집이 끝날 때까지 함께 쓰기에서 이 문서를 다시 열 수 있습니다.":
+      <p>{collection?(account?"로그인한 계정으로 함께 작성하고 제출할 수 있습니다.":
+        "로그인 없이 함께 작성하고 제출할 수 있습니다. 이름과 편집 내용은 다른 참여자에게 보입니다."):
+        account?"로그인한 계정으로 참여합니다. 공동편집이 끝날 때까지 함께 쓰기에서 이 문서를 다시 열 수 있습니다.":
         "로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다."}</p>
       <button className="primary" disabled={busy}>{busy?"입장 중…":"참여하기"}</button>
     </form>}
@@ -308,10 +312,13 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
   const [failed,setFailed]=useState(false);
   const startupBudget=useRef(0);
   const [note,say]=useState("공동 문서를 여는 중…");
+  const [submission,bind]=useState<SubmissionSession>();
+  const [online,setOnline]=useState(false);
+  const [synced,setSynced]=useState(false);
   const [hint,setHint]=useState("");
   useEditorFocus(frame,entry.origin,note==="동기화됨");
   useHostSave(frame,entry.origin,entry.sessionId,
-    ()=>setHint("게스트는 버전을 저장할 수 없습니다. 참여 회원에게 저장을 요청하세요."),
+    ()=>setHint(entry.collection?"작성 내용은 자동 동기화됩니다. 제출하려면 상단의 제출 버튼을 누르세요.":"게스트는 버전을 저장할 수 없습니다. 참여 회원에게 저장을 요청하세요."),
     ()=>setHint("이 초대 링크에서는 초대받은 문서만 열 수 있습니다."));
   useEffect(()=>{
     if(!hint)return;
@@ -320,8 +327,9 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
   },[hint]);
   useEffect(()=>()=>entry.timing.cancel(),[entry]);
   useLayoutEffect(()=>{
-    if(note==="동기화됨")entry.timing.finish("success");
-  },[entry,note]);
+    // A collection can be online before its pending input is safe to submit.
+    if(online)entry.timing.finish("success");
+  },[entry,online]);
   useLayoutEffect(()=>{
     const el=frame.current;
     if(!el)return;
@@ -343,20 +351,31 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
         try{
           timing.blankReady();timing.start("bridgeMs");
           const result=await OneditHostClient.connect(el,entry.origin,{
-            sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:["read","edit"]
+            sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:["read","edit"],
+            ...(entry.collection?{liveSync:true}:{})
           });
           client=result.client;
           if(!active)return client.close();
           timing.start("syncMs");
-          const update=(status?:string)=>{
+          const session=entry.collection&&{
+            collection:entry.collection,client,sessionId:entry.sessionId,url:"/work/guest/submission"
+          };
+          const update=(state:State)=>{
             if(!active)return;
-            const ended=status==="revoked"||status==="ended";
+            const status=state.live?.status;
+            const ended=status==="revoked"||status==="ended"||status==="restored";
             if(status==="online")timing.start("displayMs");
             else if(ended||status==="error")timing.finish("error");
-            say(status==="online"?"동기화됨":ended?"공동작성이 종료되었습니다.":"연결 확인 중…");
+            setOnline(status==="online");
+            const issue=session&&syncIssue(state);
+            if(session){
+              bind(ended?undefined:session);
+              setSynced(!issue);
+            }
+            say(status==="online"?issue||"동기화됨":ended?"공동작성이 종료되었습니다.":"연결 확인 중…");
           };
-          client.subscribe(e=>{if(e.state)update(e.state.live?.status);});
-          update((await client.request("getState",{})).live?.status);
+          client.subscribe(e=>{if(e.state)update(e.state);});
+          update(await client.request("getState",{}));
         }catch(error){
           if(connectionTimedOut(error))fail("공동 문서 연결 시간이 초과됐습니다.",true);
           else fail(connectionError(error));
@@ -366,10 +385,11 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
     return ()=>{active=false;stop();client?.close();};
   },[entry,attempt,failed]);
   if(failed)return <main className="guest-page"><div className="organize coauthor">
-    <h2>함께 쓰기</h2><p role="status">{note}</p>
+    <h2>{entry.collection?"자료 취합":"함께 쓰기"}</h2><p role="status">{note}</p>
     <button className="primary" onClick={retry}>다시 참여</button>
   </div></main>;
   return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note==="동기화됨"&&hint?hint:note}</span></header>
+    {submission&&<SubmissionBar session={submission} disabled={!synced}/>}
     <LiveEditorFrame key={attempt} frame={frame} retry={!!attempt} origin={entry.origin} sandbox={editorSandbox(false,true)}/>
   </main>;
 }

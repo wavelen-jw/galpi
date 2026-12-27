@@ -1,0 +1,349 @@
+import {useState} from "react";
+import {Icon,Modal} from "./ui";
+import {channels,edition,failure,stamp,submitted,type Preview} from "./CollectionMail";
+import type {Board} from "./Collections";
+import {compareConfirmed,isCurrentReport,type ReportFile} from "./collectionReportState";
+import "./CollectionReport.css";
+
+export {isCurrentReport};
+type Line={grid?:string[][];detail?:string;id:string;section:string;text:string;edited:boolean;proposal:string|null};
+type Recovery={
+  state:"scheduled"|"running"|"stopped"|"recovered";nextAt:number|null;completedAt:number|null;
+  events:{time:number;code:string;category:string;reason:string}[];
+};
+export type Report={
+  recovery?:Recovery|null;
+  status:"waiting"|"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
+  instruction:string;current:ReportFile|null;confirmed:ReportFile[];lines:Line[];
+  ai:boolean;aiRequested:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;aiFullText?:boolean;
+};
+type Actions={
+  board:Board;busy:boolean;
+  act:(suffix:string,body:object)=>Promise<Board>;
+  view:(file:Preview)=>void;
+  save:(file:Preview)=>Promise<void>;
+  bundle:(source:string)=>Promise<void>;
+};
+type Dialog="review"|"instruction";
+function scope(file:ReportFile,total:number,report?:Report|null){
+  const details=[];
+  if(report?.current?.source===file.source){
+    details.push(!report.aiUsed?"자동 집계":report.aiSources==null?"자동 집계 · AI 결론":"AI 작성");
+    if(report.aiUsed&&report.aiSources!=null){
+      const range=report.aiFullText?"본문·표 전체 분석":"발췌문 분석";
+      details.push(report.aiSources===0?"집계 수치만 사용":report.aiSources+"/"+file.inputs.length+"곳 "+range);
+    }
+  }
+  return [...details,file.inputs.length+"/"+total+"곳 반영",file.pages+"쪽",stamp(file.time)+" 기준"].join(" · ");
+}
+
+export function reportPreview(board:Board,item:ReportFile,label="한 쪽 보고서"):Preview{
+  return {
+    source:item.source,filename:board.title+"_"+label+".hwpx",title:board.title+" · "+label,
+    report:scope(item,board.total,board.report)+(item.confirmed?" · 확정":" · 초안")
+  };
+}
+
+export function ReportComparison({board,view}:Pick<Actions,"board"|"view">){
+  const result=board.report&&compareConfirmed(board.report);
+  if(!result)return null;
+  const {previous}=result;
+  const changes=result.unavailable?[]:[["추가",result.added],["반영본 변경",result.changed],["제외",result.removed]] as const;
+  return <details className="report-comparison">
+    <summary>직전 확정본과 비교 <span>{result.unavailable?"근거 확인 불가":
+      changes.map(([group,names])=>group+" "+names.length+"곳").join(" · ")}</span></summary>
+    <div>
+      <div className="report-previous">
+        <span>{stamp(previous.confirmed!)} 확정{!result.unavailable&&" · "+previous.inputs.length+"곳"}</span>
+        <button className="secondary" onClick={()=>view(reportPreview(board,previous,"직전 확정본"))}>직전 확정본 열기</button>
+      </div>
+      {result.unavailable?"확정 당시 반영 자료를 확인할 수 없습니다.":changes.some(([,names])=>names.length)?<dl>
+        {changes.map(([group,names])=>names.length>0&&<div key={group}>
+          <dt>{group} {names.length}곳</dt><dd>{names.join(", ")}</dd>
+        </div>)}
+      </dl>:<span>반영 기관과 제출 판본이 같습니다.</span>}
+    </div>
+  </details>;
+}
+
+function ReportLinks({board,item,label,view,save}:Pick<Actions,"board"|"view"|"save">&{
+  item:ReportFile;label:string;
+}){
+  const [busy,wait]=useState(false);
+  const [error,fail]=useState("");
+  const file=reportPreview(board,item,label);
+  async function download(){
+    wait(true);fail("");
+    try{await save(file);}
+    catch(e){fail(failure(e));}
+    finally{wait(false);}
+  }
+  return <div className="collection-mail-actions">
+    <button className={label==="한 쪽 보고서"?"primary":"secondary"} onClick={()=>view(file)}>{label} 열기</button>
+    <button className="secondary" disabled={busy} aria-label={label+" 다운로드"} onClick={()=>void download()}>
+      <Icon name="download" size={16}/>{busy?"받는 중…":"HWPX 다운로드"}
+    </button>
+    {error&&<div role="alert">{error}</div>}
+  </div>;
+}
+
+function RecoveryNotice({progress}:{progress:Recovery}){
+  const {state,events,nextAt,completedAt}=progress;
+  const count=events.length,pending=state==="scheduled"||state==="running";
+  const label=state==="recovered"?"자동 복구 완료 · "+stamp(completedAt!):
+    state==="stopped"?(count>1?"자동 복구 "+(count-1)+"회 후 중단":"실패 내역"):
+      state==="scheduled"?"자동 복구 예정"+(nextAt?" · "+stamp(nextAt)+" 이후":""):"자동 복구 중 · "+count+"차";
+  return <div className="report-recovery" data-state={state}>
+    {pending&&<div role="status">{events[count-1].reason} {label}</div>}
+    {(!pending||count>1)&&<details>
+      <summary>{pending?"복구 경과":label}</summary>
+      <ol>{events.map((event,i)=><li key={i}>
+        {stamp(event.time)} · {i?"자동 복구 "+i+"차":"최초 작성"} · {event.reason}
+      </li>)}</ol>
+    </details>}
+  </div>;
+}
+
+export function CollectionReport(props:Actions & {initialSettings?:boolean;onSettingsClose?:()=>void}){
+  const {board,busy,act}=props;
+  const report=board.report;
+  const [dialog,show]=useState<Dialog|undefined>(props.initialSettings?"instruction":undefined);
+  const [combining,wait]=useState(false);
+  const [error,fail]=useState("");
+  if(!report)return null;
+  const {current,status,waiting}=report;
+  const latest=isCurrentReport(board);
+  const mismatch=status==="ready"&&!latest;
+  const pending=status==="pending"||mismatch,outdated=pending||status==="failed";
+  const reading=latest?"한 쪽 보고서":status==="review"?"검토 전 초안":"이전 보고서";
+  const label=status==="waiting"?"제출 대기":pending?"갱신 중":status==="failed"?"갱신 실패":
+    status==="review"?"검토 필요":current?.confirmed?"확정":"초안";
+  async function combine(source:string){
+    wait(true);fail("");
+    try{await props.bundle(source);}
+    catch{fail("판본이 바뀌었거나 병합하지 못했습니다. 갱신 후 다시 시도하세요. 개별 파일은 그대로 유지됩니다.");}
+    finally{wait(false);}
+  }
+  async function retry(version:number){
+    fail("");
+    try{await act("/report",{version,action:"retry"});}
+    catch(e){fail(failure(e));}
+  }
+  return <section className="collection-report" aria-label="한 쪽 보고서" data-status={mismatch?"pending":status}
+    data-version={report.version} data-source={current?.source}>
+    <div className="collection-tools">
+      <div>
+        <strong><Icon name="report" size={17}/>한 쪽 종합보고서 <span>{label}</span></strong>
+        {current&&<small>{outdated&&"이전 보고서 · "}{scope(current,board.total,report)}</small>}
+      </div>
+      {current&&<ReportLinks {...props} item={current} label={reading}/>}
+    </div>
+    {outdated&&<div className="report-update" role="status">
+      {stamp(report.requested)} 기준 · {status==="failed"?
+        <>{waiting>0&&waiting+"곳 변경 미반영 · "}{current?"이전 보고서 유지":"보고서 생성 안 됨"}</>:
+        waiting?waiting+"곳 반영 대기":"보고서 갱신 대기"}
+      {pending&&!report.recovery&&<div>{mismatch?"현재 반영본과 보고서가 달라 최신 판본을 확인하고 있습니다.":"작성이 끝나면 이 화면에서 바로 열 수 있습니다."}</div>}
+    </div>}
+    {report.aiRequested&&!report.ai?<small>보고 지침에서 AI 모델과 전송 범위를 다시 확인하세요.</small>:
+      status==="waiting"&&<small>{report.ai?"첫 제출이 반영되면 AI가 보고서를 작성합니다.":"첫 제출이 반영되면 자동 집계로 보고서를 만듭니다."}</small>}
+    {status==="review"&&<div className="report-warning" role="status">직접 쓴 문장과 새 자료가 달라졌습니다. 보고서 검토에서 변경안을 확인하세요.</div>}
+    {status==="failed"&&<div role="alert">{report.error}</div>}
+    {report.recovery&&<RecoveryNotice progress={report.recovery}/>}
+    <div className="report-options">
+      {(current||report.lines.length>0)&&<button className="collection-more" disabled={busy||pending} onClick={()=>show("review")}>
+        <Icon name="memoEdit" size={15}/>보고서 검토</button>}
+      <button className="collection-more report-settings" aria-label="보고 지침" aria-description={report.aiModel?"AI 작성 설정 및 전송 범위 확인":undefined}
+        disabled={busy||pending&&!(report.aiRequested&&report.recovery)} onClick={()=>show("instruction")}>
+        <Icon name="personalize" size={15}/>{(report.aiModel||report.aiRequested)&&"AI 작성 설정 · "}보고 지침</button>
+      {latest&&current&&board.compilation?.status==="ready"&&
+        <button className="collection-more" disabled={busy||combining} onClick={()=>void combine(current.source)}>
+          <Icon name="download" size={15}/>{combining?"함께 만드는 중…":"보고서 포함 전체취합본 받기"}
+        </button>}
+      {status==="failed"&&<button className="secondary" disabled={busy} onClick={()=>void retry(report.version)}>
+        <Icon name="refresh" size={15}/>다시 작성</button>}
+    </div>
+    {latest&&<ReportComparison board={board} view={props.view}/>}
+    {error&&<div role="alert">{error}</div>}
+    {dialog&&<ReportDialog {...props} start={props.initialSettings} report={report} mode={dialog} close={()=>{
+      show(undefined);
+      if(dialog==="instruction")props.onSettingsClose?.();
+    }}/>}
+  </section>;
+}
+
+function Evidence({file,board,view,archive}:Pick<Actions,"board"|"view">&{file:ReportFile;archive?:boolean}){
+  const [open,show]=useState(false);
+  const targets=new Map(board.targets.map(t=>[t.id,t]));
+  return <details className="report-history" onToggle={e=>show(e.currentTarget.open)}>
+    <summary>{archive?"확정 당시 근거":"반영 근거"} {file.inputs.length}곳</summary>
+    {open&&<ol className="report-evidence">
+      {file.inputs.map(input=>{
+        const target=targets.get(input.target);
+        const version=target?.history.find(s=>s.id===input.applied&&s.source===input.source);
+        return <li key={input.target}>
+          <span>{input.name}{version&&<small>{channels(version)} · {edition(version)} · {stamp(version.time)}</small>}</span>
+          {target&&version&&<button className="secondary" onClick={()=>view(submitted(target,version))}>원문 열기</button>}
+        </li>;
+      })}
+    </ol>}
+  </details>;
+}
+
+function periodNotice(title:string,cutoff:number){
+  const period=title.trim().match(/^(\d{4})년\s*(1[0-2]|0?[1-9])월(?:\s|$)/);
+  if(!period)return null;
+  const month=Date.UTC(Number(period[1]),Number(period[2])-1);
+  if(month<=(cutoff+9*3600)*1000)return null;
+  return <p className="report-update">취합명에 적힌 {period[0].trim()}은 집계 기준일보다 뒤입니다. 계획과 실적 중 어느 수치인지 확인하세요.</p>;
+}
+
+function ComparisonTable({line}:{line:Line}){
+  if(!line.grid)return null;
+  const [head,...rows]=line.grid;
+  return <div className="report-grid">
+    <table aria-label="직전 확정본 대비 증감">
+      <thead><tr>{head.map(cell=><th scope="col" key={cell}>{cell}</th>)}</tr></thead>
+      <tbody>{rows.map(([group,...values])=><tr key={group}>
+        <th scope="row">{group}</th>{values.map((value,i)=><td key={head[i+1]}>{value}</td>)}
+      </tr>)}</tbody>
+    </table>
+    {line.detail&&<p>{line.detail}</p>}
+  </div>;
+}
+
+function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;close:()=>void}){
+  const {report,mode,close,busy,act,board}=props;
+  // Hold the reviewed text and immutable supporting files steady during dashboard polling.
+  const [draft,load]=useState(report);
+  const [history,expand]=useState(false);
+  const [reloaded,mark]=useState(false);
+  const [edits,write]=useState<Record<string,string>>({});
+  const [instruction,guide]=useState(draft.instruction);
+  const [ai,analyze]=useState(draft.ai);
+  const [error,fail]=useState("");
+  const editing=mode==="review";
+  const staleModel=!editing&&draft.aiRequested&&!draft.ai;
+  const providerChanged=draft.aiBinding!==report.aiBinding||draft.aiModel!==report.aiModel;
+  const changed=draft.version!==report.version||draft.current?.source!==report.current?.source||providerChanged;
+  const withdrawing=!editing&&report.aiRequested&&report.recovery&&!ai;
+  const blocked=busy||changed||report.status==="pending"&&!withdrawing;
+  const dirty=Object.keys(edits).length>0||instruction!==draft.instruction||ai!==draft.ai;
+  const invalid=Object.values(edits).some(text=>!text.trim()||/[\r\n]/.test(text));
+  const canRebase=Object.keys(edits).every(id=>report.lines.some(line=>line.id===id));
+  function reload(){
+    if(!canRebase&&!discard())return;
+    // Merge only locally typed text. Never carry consent to another model.
+    const next=Object.fromEntries(report.lines.filter(line=>line.id in edits&&line.text!==edits[line.id])
+      .map(line=>[line.id,edits[line.id]]));
+    write(next);
+    if(instruction===draft.instruction)guide(report.instruction);
+    if(ai===draft.ai||providerChanged)analyze(report.ai);
+    load(report);fail("");mark(true);
+  }
+  function amend(line:Line,text:string){
+    const values={...edits};
+    if(text===line.text)delete values[line.id];else values[line.id]=text;
+    write(values);
+  }
+  function discard(){
+    return !dirty||confirm("저장하지 않은 변경을 버릴까요?");
+  }
+  async function action(name:string,line?:string){
+    if(blocked)return;
+    fail("");
+    // Editing text or instructions must never grant model access.
+    const consent=ai!==draft.ai||staleModel?{ai,aiModel:draft.aiModel,aiBinding:draft.aiBinding,aiFullText:ai}:{};
+    const fields=name==="save"?(editing?{edits}:{instruction,...consent}):line?{line}:{};
+    try{
+      await act("/report",{version:draft.version,action:name,...fields});
+      close();
+    }catch(e){fail(failure(e));}
+  }
+  const item=draft.current;
+  const activating=!editing&&ai&&!draft.ai;
+  return <Modal title={editing?"보고서 검토":"보고 지침"} variant={"collection "+(editing?"collection-report-review":"collection-report-instruction")}
+    closeLabel={editing?"검토 닫기":"지침 닫기"} close={()=>{if(!busy&&discard())close();}}>
+    <div className="panel-body">
+      {editing?<div>
+        <h3>{board.title}</h3>
+        {item&&<small>{draft.status==="failed"&&"이전 보고서 · "}{scope(item,board.total,draft)}</small>}
+        <p>직접 고친 문장은 다음 갱신에도 유지됩니다. 새 자료와 달라진 문장은 변경안을 확인할 수 있습니다.</p>
+        {draft.status==="failed"&&<div role="alert">{draft.error}</div>}
+        {item&&periodNotice(board.title,item.time)}
+        {draft.lines.map((line,i)=><div key={line.id} className="report-line" data-line={line.id}>
+          {draft.lines[i-1]?.section!==line.section&&<h3>{line.section}</h3>}
+          {line.edited&&<div className="report-edited">
+            <b>직접 수정</b>
+            {(!line.proposal||draft.status==="failed")&&<button className="collection-more" disabled={blocked||dirty}
+              onClick={()=>void action("reset",line.id)}>자동 문장 복원</button>}
+          </div>}
+          {reloaded&&line.id in edits&&<div className="report-update">새 판본의 문장 · {line.text}</div>}
+          {line.grid?<><ComparisonTable line={line}/>
+            <details><summary>표 대신 직접 쓴 문장 사용</summary>
+              <textarea aria-label="비교 문장" rows={2} disabled={busy}
+                value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>
+            </details></>:<textarea aria-label={line.section+" 문장 "+(i+1)} rows={2} disabled={busy}
+              placeholder={line.id==="overview"?"조사 목적이나 배경을 덧붙일 수 있습니다 (선택)":undefined}
+              value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>}
+          {line.proposal&&draft.status==="review"&&<div className="report-proposal">
+            <b>변경안</b>
+            <p>{line.proposal}</p>
+            <div className="collection-mail-actions">
+              <button className="secondary" disabled={blocked||dirty} onClick={()=>void action("keep",line.id)}>내 문장 유지</button>
+              <button className="primary" disabled={blocked||dirty} onClick={()=>void action("accept",line.id)}>변경안 채택</button>
+            </div>
+          </div>}
+        </div>)}
+        {item&&<Evidence {...props} file={item}/>}
+        {draft.confirmed.length>0&&<details className="report-history" onToggle={e=>expand(e.currentTarget.open)}>
+          <summary>확정 이력 {draft.confirmed.length}건</summary>
+          {history&&<ol className="report-confirmed">
+            {draft.confirmed.map(file=><li key={file.source}>
+              <div className="collection-tools">
+                <div><b>{stamp(file.confirmed!)} 확정</b><small>{scope(file,board.total)}</small></div>
+                <ReportLinks {...props} item={file} label="확정본"/>
+              </div>
+              <Evidence {...props} file={file} archive/>
+            </li>)}
+          </ol>}
+        </details>}
+      </div>:<>
+        {reloaded&&instruction!==draft.instruction&&<div className="report-update">새 판본의 지침 · {draft.instruction||"없음"}</div>}
+        <h3>한 쪽 보고서 작성 방식</h3>
+        {report.status==="pending"&&report.recovery&&<p>자동 복구 중에는 AI 작성을 해제해 자동 집계로 전환할 수 있습니다.</p>}
+        <p>기본은 자동 집계입니다. 갈피가 기관 수와 실적을 계산해 보고서를 만들며, 원문을 AI에 보내지 않습니다.</p>
+        {staleModel&&<p role="alert">{draft.aiModel?"모델이나 전송 범위가 변경됐습니다. 아래 내용을 확인하고 AI 작성을 다시 선택하거나 자동 집계로 전환하세요.":"기존 AI 연결을 사용할 수 없습니다. 자동 집계로 전환할 수 있습니다."}</p>}
+        {draft.aiModel?<div className="report-ai">
+          <label><input type="checkbox" data-initial-focus aria-describedby="report-transfer report-privacy report-history-transfer" checked={ai} disabled={busy||providerChanged} onChange={e=>analyze(e.target.checked)}/>AI 분석으로 보고서 전체 작성</label>
+          <p>AI가 기관별 내용을 비교해 주요 경향과 차이, 후속 조치를 작성합니다.</p>
+          <p id="report-transfer">AI 작성을 선택하고 동의하면 {draft.aiModel} 모델에 <strong>현재와 이후 반영본의 본문·표 텍스트 전체</strong>를 보냅니다. 취합명, 기한, 기준 시각, 보고 지침과 집계 수치도 함께 보냅니다.</p>
+          <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일과 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
+          <p id="report-history-transfer">갱신할 때는 이전 AI 원고와 변경 전 수치·사업명도 보내 새 근거와 비교합니다. 직접 고친 문장은 보내지 않고 유지합니다.</p>
+        </div>:!staleModel&&<p>현재 사용할 수 있는 AI 모델이 없습니다. 자동 집계는 그대로 이용할 수 있습니다.</p>}
+        <label>보고서에서 강조할 내용 (선택)
+          <textarea aria-label="보고 지침" value={instruction} rows={2} disabled={busy}
+            placeholder="시간 절감 효과를 중심으로 작성해 주세요." onChange={e=>guide(e.target.value)}/>
+        </label>
+        <small>입력한 지침은 이 취합의 보고서를 갱신할 때마다 적용됩니다.</small>
+      </>}
+    </div>
+    <div className="report-footer">
+      {changed&&<div role="alert">{providerChanged?"AI 연결이 변경되었습니다. ":"새 판본이 도착했습니다. "}{canRebase?"입력한 문장을 유지하며 새 판본을 확인할 수 있습니다.":"새 판본에서 빠진 문장이 있습니다. 필요한 입력을 복사한 뒤 다시 불러오세요."}
+        <button className="secondary" disabled={busy||report.status==="pending"} onClick={reload}>새 판본 불러오기</button>
+      </div>}
+      {invalid&&<div role="alert">문장마다 빈칸 없이 한 줄로 입력해 주세요.</div>}
+      {error&&<div role="alert">{error}</div>}
+      <div className="collection-tools">
+        {editing&&item&&<button className="secondary" onClick={()=>props.view({
+          source:item.source,filename:board.title+"_보고서.hwpx",title:board.title+" · 보고서",report:scope(item,board.total,draft)
+        })}>저장본 열기</button>}
+        {editing&&item&&!item.confirmed&&draft.status==="ready"&&isCurrentReport(board)&&
+          <button className="secondary" disabled={blocked||dirty} onClick={()=>void action("confirm")}>현재 판본 확정</button>}
+        {props.start&&!editing&&!ai&&!dirty&&<button className="secondary" disabled={busy} onClick={close}>자동 집계로 계속</button>}
+        <button className="primary" disabled={(!dirty&&!staleModel)||blocked||invalid} onClick={()=>void action("save")}>
+          {busy?"저장 중…":editing?"수정 저장":activating?"동의하고 AI 작성":(staleModel&&!ai||withdrawing)?"자동 집계로 전환":"지침 저장"}
+        </button>
+      </div>
+    </div>
+  </Modal>;
+}

@@ -29,10 +29,18 @@ def password_hash(password):
         _slots.release()
 
 
+def collection_token(doc, seed):
+    return digest(("collection/" + doc + "/" + seed).encode())
+
+
 def issue(db, team, doc, account, verifier):
     owner = member(db, team, account, ("owner",))
     require(document(db, team, doc)["name"].lower().endswith(".hwpx"), 422)
     token = secrets.token_hex(32)
+    # Only the collection manager can recover a link later. Rotating it in
+    # either UI must replace both the manager's seed and the guest sessions.
+    if db.execute("UPDATE hwpx_targets SET link_seed=? WHERE doc=? AND team=?", (token, doc, team)).rowcount:
+        token = collection_token(doc, token)
     record = dict(
         grant=owner["grant_id"],
         hash=digest(token.encode()),
@@ -172,6 +180,8 @@ def register(db, doc, key, login, user, room):
 
 async def entry(panel, req, login=""):
     from .team_panel import position, ms
+    from .collection_submit import admission
+    from .ops_log import current
 
     require(getattr(panel, "panel", None) and req.method == "POST", 404)
     require(req.headers.get("content-type") == "application/json", 415)
@@ -198,6 +208,8 @@ async def entry(panel, req, login=""):
                 response = dict(password=bool(rec["verifier"]))
                 if not rec["verifier"] and panel.panel.get("origin"):
                     response["liveOrigin"] = panel.panel["origin"]
+                if db.execute("SELECT 1 FROM hwpx_targets WHERE doc=?", (doc,)).fetchone():
+                    response["collection"] = True
                 if user:
                     response["account"] = user
                 return JSONResponse(response)
@@ -270,9 +282,15 @@ async def entry(panel, req, login=""):
                 expiry=proof["expiresAt"],
                 proof=digest(proof["sessionProof"].encode()),
             )
+            collection = admission(db, doc, room["room"])
+            if collection:
+                credential = secrets.token_hex(32)
+                rec["sessions"][sid]["submit"] = digest(credential.encode())
+                collection["credential"] = credential
             write(db, doc, rec)
         result = dict(origin=panel.config.editor, sessionId=sid, sessionProof=proof["sessionProof"])
-        from .ops_log import current
+        if collection:
+            result["collection"] = collection
         context = current.get()
         if context and context[0].enabled:
             result["entryPermit"] = context[0].guest_reports.issue(context[1])

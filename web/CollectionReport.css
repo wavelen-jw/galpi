@@ -1,0 +1,82 @@
+.collection-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));column-gap:12px}
+.collection-results:has(.collection-report) .collection-aggregate ol {grid-template-columns:repeat(2,minmax(0,1fr))}
+.collection-results:has(.collection-report) .collection-aggregate summary {padding:6px 0}
+.collection-report {border:1px solid var(--border);border-radius:12px;margin-top:12px;padding:12px 15px 9px;min-width:0}
+.collection-report>.collection-tools,.report-footer .collection-tools,.report-confirmed .collection-tools {
+  margin:0;flex-wrap:wrap;gap:8px 12px
+}
+.collection-report>.collection-tools strong {display:flex;align-items:center;gap:6px}
+.collection-report>.collection-tools svg,.report-edited b {color:var(--brand)}
+.collection-report>.collection-tools strong span,.report-edited b {
+  padding:2px 7px;font-size:12px;font-weight:600;background:var(--tint);color:var(--strong);border-radius:6px
+}
+.collection-report:is([data-status=review],[data-status=failed])>.collection-tools strong span {
+  background:var(--bad-bg);color:var(--bad)
+}
+.collection-report small {display:block;font-weight:400;margin-top:3px}
+.collection-report :is(.primary,.secondary) {min-height:34px;font-size:13px;padding:6px 11px}
+.collection-report .collection-more {gap:5px;font-size:13px;font-weight:500}
+.collection-report .report-settings {color:var(--strong);font-weight:600}
+.report-comparison {border-top:1px solid var(--line);margin-top:6px;font-size:13px;line-height:1.55;word-break:keep-all;overflow-wrap:anywhere}
+.report-comparison summary {color:var(--strong);font-weight:600;cursor:pointer}
+.collection-report .report-comparison summary {padding:9px 0 4px}
+.report-comparison summary span {display:inline-block;color:var(--sub);font-weight:500}
+.report-comparison>div {background:var(--well);border-radius:9px;padding:9px 12px;margin:4px 0}
+.report-previous {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;color:var(--sub)}
+.report-comparison dl,.report-comparison dd {margin:0}
+.report-comparison dl>div {padding:6px 0}
+.report-comparison dt {font-weight:600}
+.report-options {display:flex;align-items:center;gap:5px 18px;flex-wrap:wrap;margin-top:4px}
+.report-options .secondary {margin-left:auto}
+.report-warning {margin-top:9px;color:var(--bad);font-size:13px}
+.panel.collection.collection-report-review {width:min(740px,95vw)}
+.collection-report-review .panel-body p,.collection-report-instruction .panel-body p {margin:6px 0 12px}
+.collection-report-review .report-line h3 {margin:20px 0 0}
+.report-line textarea,.collection-report-instruction textarea {word-break:keep-all;overflow-wrap:anywhere;line-height:1.6;field-sizing:content;max-height:24dvh}
+.report-update {margin-top:6px;padding:6px 9px;color:var(--strong);border-radius:8px;background:var(--tint);font-size:13px}
+.report-recovery {margin-top:6px;font-size:13px;color:var(--strong);line-height:1.55;word-break:keep-all}
+.report-recovery summary {color:var(--sub);cursor:pointer}
+.report-recovery ol {padding-left:20px;margin:4px 0}
+.report-edited {display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+.report-proposal,.report-ai {background:var(--well);margin-top:8px;border-radius:9px;padding:12px 15px}
+.report-proposal b {color:var(--strong)}
+.report-proposal .collection-mail-actions {justify-content:flex-end}
+.report-ai label {display:flex;align-items:center;gap:8px;font-weight:600}
+.report-ai input[type=checkbox] {width:16px;height:16px;margin:0;padding:0;accent-color:var(--brand)}
+.collection-report-instruction .report-ai {margin-bottom:16px}
+.collection-report-instruction .report-ai:has(:checked) {box-shadow:inset 0 0 0 1px var(--brand);background:var(--tint)}
+.collection-report-instruction .report-ai p {font-size:14px;line-height:1.55;margin:8px 0}
+.collection-report-instruction .report-ai p:last-child {margin-bottom:0}
+.collection-report-instruction .panel-body>label {font-weight:600}
+.collection-report-instruction .panel-body>small {display:block;margin-top:5px}
+.report-history {border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.report-history summary {color:var(--strong);font-size:13px;font-weight:600}
+.report-history ol {list-style:none;padding:0;margin:0}
+.report-history li {padding:10px 0;border-bottom:1px solid var(--line)}
+.report-history li:last-child {padding-bottom:0;border:0}
+.report-evidence {max-height:30dvh;overflow:auto;overscroll-behavior:contain}
+.report-evidence>li {display:flex;align-items:center;gap:8px;justify-content:space-between}
+.report-evidence button {flex:none}
+.report-confirmed>li>.report-history {margin-top:4px;border:0;padding-top:4px}
+.report-footer {max-height:44dvh;overflow:auto;padding:14px 24px;border-top:1px solid var(--line)}
+.report-footer .collection-tools {justify-content:flex-end;gap:6px}
+.report-footer .collection-tools :first-child:not(:last-child) {margin-right:auto}
+.report-footer [role=alert] {margin-top:0}
+.report-footer [role=alert] button {margin-left:5px}
+@media(max-width:620px){
+  .collection-report>.collection-tools {flex-direction:column;align-items:stretch}
+  .collection-report .collection-mail-actions button {flex:1 0 auto}
+  .collection-report :is(.primary,.secondary) {font-size:12px;padding:6px 8px}
+  .report-footer {padding:12px}
+  .report-line textarea,.collection-report-instruction textarea {font-size:16px}
+  .report-options {gap:6px 9px}
+  .panel.collection.collection-report-review,.panel.collection-report-review>.panel-inner {width:100vw;height:100dvh;max-height:100dvh;border-radius:0}
+  .collection-report-review .panel-body {flex:1}
+}
+
+.report-grid {overflow:auto;margin:8px 0;font-size:14px}
+.report-grid table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.report-grid :is(th,td) {padding:7px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+.report-grid th:first-child {text-align:left}
+.report-grid thead,.report-grid tr:last-child {background:var(--well);font-weight:600}
+.report-grid+details summary {font-size:13px;color:var(--sub);cursor:pointer}

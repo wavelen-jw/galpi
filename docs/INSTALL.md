@@ -22,7 +22,7 @@
 
 ## 신규 설치
 
-Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
+Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 자료 취합의 [한 쪽 종합보고서](HWPX-COLLECTION.md#서버의-조판-환경)에는 서버에서 실행 가능한 Chrome 또는 Chromium, 한국어 글꼴과 Playwright가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
 
 ```bash
 # Ubuntu에서 필요한 경우
@@ -68,6 +68,8 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 신규 설치에는 빈 평가 자료 목록이 들어갑니다. 운영 DB, 기존 계정, 첨부, 비공개 평가 원문, 모델 가중치, API 키는 Git에 포함하지 않습니다. 기존 운영 환경은 기존 저장소를 연결해서 사용하세요.
 
 ### 회원 데이터베이스 준비
+
+기존 PostgreSQL 설치는 이 버전을 기동하기 전에 [자료 취합 테이블 추가와 실행 권한 설정](HWPX-COLLECTION.md#기존-postgresql-설치-전환)을 진행합니다. 자료 취합에서 메일 회신도 받으려면 [네이버웍스 일반용 연결](HWPX-COLLECTION.md#네이버웍스-일반용-연결) 또는 [IMAP 연결](HWPX-COLLECTION.md#imap-연결과-판단-기준)을 참고하세요. [전용 시험 앱 등록과 모의 인증 확인](WORKS-TRIAL.md)은 운영 DB를 사용하지 않습니다.
 
 기존 PostgreSQL에서 문서 메모 기능이 포함된 개발본으로 갱신할 때는 백업 후 스키마 소유자 계정으로 대상 갈피 스키마를 확인하고 `search_path`를 해당 스키마로 지정합니다. 새 버전 기동 전에 [메모 이력 추가 SQL](../scripts/galpi_memo_upgrade.sql)을 한 번 실행합니다. 새로 초기화하는 경우 이미 포함되어 있습니다.
 

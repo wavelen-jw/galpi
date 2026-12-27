@@ -12,11 +12,11 @@ import httpx
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
-from .backend.store import digest, now
+from .backend.store import digest, now, dump
 from .onedit.assets import LIVE_KITS
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
-from .teams import document, end_authority, panel_member, require, save, source_row, verify_original
+from .teams import document, end_authority, original, panel_member, require, save, source_row, verify_original
 from .web_access import identify, session_owner
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
@@ -560,7 +560,10 @@ class Panel(Link):
                     min(now() + 60, proof["joinUntil"] // 1000),
                 ),
             )
+            from .collection_submit import admission
+            collection = admission(db, doc, room["room"]) if role == "editor" else None
         return dict(
+            **({"collection": collection} if collection else {}),
             previousApply=last,
             previousOperation=previous[0]
             if self.extended and previous and last == "unknown"
@@ -621,7 +624,7 @@ class Panel(Link):
             and name in status["extensions"]
         )
 
-    async def snapshot(self, team, doc, user, d, state, sha, end, session):
+    async def snapshot(self, team, doc, user, d, state, sha, end, session, *, submission=None, keep_link=False, expected_stamp=""):
         room = state["room"]
         status = (await self.rpc(state, "status")).json()
         # A successful finish can lose its HTTP response. Only an explicit
@@ -629,10 +632,17 @@ class Panel(Link):
         finished = end and status.get("closed") is True
         point = position(status, room, sha, finished=finished)
         head = point["head"]
+        if keep_link:
+            require(end and expected_stamp==digest(dump([room,point]).encode()),409)
+        if submission:
+            require(not end and submission.matches(point), 409)
 
         def check(db, expected):
-            require(identify(db, session) == user, 403)
-            if end:
+            if submission:
+                submission.check(db, team, doc, room)
+            elif identify(db, session) != user:
+                raise HTTPException(403)
+            elif end:
                 end_authority(db, team, doc, user)
             else:
                 panel_member(db, team, doc, user, EDIT)
@@ -689,6 +699,7 @@ class Panel(Link):
                     room=room,
                     point=head,
                     login=session,
+                    submission=submission,
                 )
             )["source"]
             del copy
@@ -696,8 +707,14 @@ class Panel(Link):
             check(db, sid)
             saved = source_row(db, doc, sid)
             require(not exported or saved["hash"] == exported, 409)
-        await asyncio.to_thread(verify_original, self.store, saved)
-        if end and not finished:
+        if submission:
+            raw = await asyncio.to_thread(original, self.store, saved)
+            issues = await asyncio.to_thread(submission.inspect, self.store, raw)
+            del raw
+        else:
+            await asyncio.to_thread(verify_original, self.store, saved)
+            issues = []
+        if submission or (end and not finished):
             fresh = (await self.rpc(state, "status")).json()
             require(position(fresh, room, sha) == point, 409)
         with self.store.db() as db:
@@ -707,6 +724,8 @@ class Panel(Link):
                 "UPDATE team_live_binding SET saved=?,head=?,revision=?,finishing=NULL WHERE room=?",
                 (sid, head, point["revision"], room),
             )
+            if submission:
+                return submission.record(db, saved, issues)
         if end:
             if not finished:
                 try:
@@ -722,7 +741,15 @@ class Panel(Link):
             with self.store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 check(db, sid)
+                invite = None
+                if keep_link:
+                    invite = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.guest."+doc,)).fetchone()
                 db.execute("DELETE FROM team_rooms WHERE doc=? AND room=?", (doc, room))
+                if invite:
+                    record = json.loads(invite[0])
+                    record["sessions"] = {}
+                    db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
+                               ("galpi.guest."+doc,json.dumps(record)))
         return dict(
             source=sid, number=saved["number"], point=head, revision=point["revision"]
         )

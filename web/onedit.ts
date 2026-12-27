@@ -57,7 +57,7 @@ export type Link = { latest?:{id:string;name:string;version:number;final:boolean
 export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
-export type Source = { change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
+export type Source = { readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
 export type Pin = { selection?:SelectionStatus; memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
@@ -901,6 +901,7 @@ export class Editor {
       const resume=choice.resume;
       const plan = await this.call<OpenPlan>("plan", { binding, kind: "open",
         ...(resume?.version ? {resume:{slot:resume.slot, version:resume.version}} : {source:choice.id}),
+        ...(choice.readonly ? {readonly:true} : {}),
         ...(template ? {template:template.handle, workspace:template.workspace} : {}),
         ...(from ? {turn:from.id, hash:await hash(new TextEncoder().encode(from.answer).buffer)} : {}),
       });
@@ -917,7 +918,8 @@ export class Editor {
       if (
         !caps.methods.includes("openDocument") ||
         !caps.formats.open.includes(format) ||
-        !caps.openPolicy?.scopes.includes("edit") ||
+        plan.file.scope!==(choice.readonly?"readonly":"edit") ||
+        !caps.openPolicy?.scopes.includes(plan.file.scope) ||
         caps.openPolicy.availability !== "guarded"
       )
         throw Error("검증된 파일 열기가 지원되지 않습니다. 기존 문서는 유지됩니다.");
@@ -1530,7 +1532,9 @@ export class Editor {
       this.sourceHash=item.kind==="open" && item.plan.versionBase ? item.plan.file.sha256 : undefined;
       this.source = item.kind === "open" && !this.templateCopy ?
         (item.plan.recovered ? item.plan.recovered.source ?? undefined : dest.hostVersion) : undefined;
-      await this.watch();
+      if (item.kind==="open" && item.plan.file.scope==="readonly") {
+        if (!newest.readonly) throw Error("제출본을 읽기 전용으로 열지 못했습니다.");
+      } else await this.watch();
     }
     this.operation = undefined;
     this.staleMode = undefined;

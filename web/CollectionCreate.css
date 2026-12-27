@@ -1,0 +1,28 @@
+.collection-setup .collection-tools {margin-bottom:12px}
+.collection-setup .collection-create>fieldset:first-child {margin-top:0}
+.collection-setup .collection-request {gap:3px 8px;margin-bottom:12px;padding:8px 12px 11px}
+.collection-setup .collection-source :is(select,small) {width:100%;margin:0}
+.collection-setup .collection-fields {grid-template-columns:minmax(0,1fr) minmax(195px,36%);margin:14px 0}
+.collection-due {position:relative}
+.collection-due .collection-more {position:absolute;top:-4px;right:0;color:var(--strong);font-size:13px;padding:4px}
+.collection-roster {padding:10px 14px;border-radius:10px;background:var(--well)}
+.collection-roster summary {font-weight:600}
+.collection-roster summary span {color:var(--strong)}
+.collection-roster :is(input,textarea) {background:var(--canvas)}
+.collection-setup .collection-mode {margin-top:18px}
+.collection-mode>div {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:7px}
+.collection-create .collection-mode label {display:grid;grid-template-columns:auto 1fr;gap:3px 8px;align-content:start;align-items:center;border:1px solid var(--border);border-radius:11px;padding:10px 12px;cursor:pointer}
+.collection-mode label:has(:checked) {border-color:var(--brand);background:var(--tint);color:var(--strong)}
+.collection-mode label:has(:focus-visible) {outline:2px solid var(--strong);outline-offset:2px}
+.collection-create .collection-mode input[type=radio] {width:15px;height:15px;margin:0;padding:0;accent-color:var(--brand);cursor:pointer}
+.collection-mode label small {grid-column:2;margin:0;font-weight:400;word-break:keep-all}
+.collection-mode small[role=status] {color:var(--strong)}
+.collection-create .collection-start {margin-top:14px;border-top:1px solid var(--line);padding-top:4px}
+.collection-start small {word-break:keep-all}
+.collection-start small:first-child {color:var(--body);font-size:13px}
+.collection-create .collection-start .primary {margin-top:10px}
+@media(max-width:490px){
+  .collection-setup .collection-fields,.collection-mode>div {grid-template-columns:minmax(0,1fr)}
+  .collection-mode>div {gap:7px}
+  .collection-create .collection-mode label {padding:8px 10px}
+}

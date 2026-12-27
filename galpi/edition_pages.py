@@ -64,13 +64,13 @@ def documents(db, owner, ids, *, heads=False, history=False):
             meta[source]["sharedTeam"]=team
             if reviewing: meta[source]["reviewing"]=True
         if history:
-            for item in db.execute("""SELECT v.source, v.point, v.restored, coalesce(nullif(a.display_name,''),a.email) AS display_name,
+            for item in db.execute("""SELECT v.source, v.point, v.restored, coalesce(nullif(a.display_name,''),a.email,'게스트') AS display_name,
                     EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
                     (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
                     EXISTS(SELECT 1 FROM team_rooms r WHERE r.doc=v.doc) AS opened,
                     (SELECT count(*) FROM team_notes n WHERE n.doc=v.doc AND NOT n.done) AS unresolved
                     FROM team_versions v JOIN galpi_shares g ON g.doc=v.doc
-                    JOIN galpi_accounts a ON a.workspace=v.author
+                    LEFT JOIN galpi_accounts a ON a.workspace=v.author
                     WHERE g.owner=? AND v.source IN (SELECT value FROM json_each(?))""",(owner,source_ids)):
                 meta[item["source"]].update(recovered=bool(item["recovered"]),reviewed=item["reviewed"],sharedSave=item["point"] is not None,
                     sharedAuthor=item["display_name"],liveRoom=bool(item["opened"]),

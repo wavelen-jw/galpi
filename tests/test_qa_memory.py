@@ -87,6 +87,17 @@ def test_default_and_group_caps(monkeypatch):
     assert qa.scope_limits(["browser", "--group", "sequential"]) == (3840, 5120)
 
 
+@pytest.mark.parametrize("suffix", ["", "-mail", "-works", "-review", "-report"])
+def test_collection_browser_reserves_its_own_peak(monkeypatch, suffix):
+    monkeypatch.setenv("GALPI_QA_LIGHT", "1")
+    runner = ["python", "scripts/galpi_teams_browser.py", "--open"]
+    mode = "--collection" + suffix
+    assert qa.scope_limits([*runner, mode]) == (2176, 2432)
+    assert qa.scope_limits([*runner, mode, "--group"]) == (3840, 5120)
+    assert qa.scope_limits([*runner, "--coauthor"]) == (768, 1024)
+    assert qa.scope_limits(["pytest", mode]) == (768, 1024)
+
+
 @pytest.mark.parametrize("native", [True, False])
 def test_chrome_cannot_move_to_a_sibling_scope_except_for_desktop_print(
     monkeypatch, tmp_path, native

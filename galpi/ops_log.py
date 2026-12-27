@@ -230,6 +230,10 @@ class Operations:
         path = scope["path"]
         parts = path.split("/")
         action = next((v for v in reversed(parts) if v in ACTIONS),"other")
+        if path == "/work/collections/works/callback":
+            action = "works_callback"
+        elif path.endswith("/teams/collections/mail/works/connect"):
+            action = "works_connect"
         area = next((v for v in parts if v in ("account","onedit","teams","files","memories","chats","workspaces")),"web")
         trace = secrets.token_hex(12)
         if area in ("onedit","teams","chats"):
@@ -251,7 +255,7 @@ class Operations:
             current.reset(token)
             method = scope.get("method")
             if method in ("GET","POST","PUT","DELETE","PATCH") and (
-                method!="GET" or status>=400 or action in ("open","download","files","memories")
+                method!="GET" or status>=400 or action in ("open","download","files","memories","works_callback")
             ):
                 auth = auth_event(scope,status) if method == "POST" else None
                 self.record(auth or area+"."+action+"."+method,trace=trace,status=status,
