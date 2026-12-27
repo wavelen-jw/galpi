@@ -314,7 +314,7 @@ def test_reindex_keeps_old_hangul_rendering_with_changed_locations(env, monkeypa
         owner = db.execute("select owner from sources where id=?", (sid,)).fetchone()[0]
         db.execute("update blocks set body=? where source=? and n=1", ("저장된 이전 본문", sid))
         db.execute("update blocks set loc=? where source=? and n=1", ("old-inline-paragraph", sid))
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     monkeypatch.setattr(reindex, "encoder", lambda: True)
 
     def embed(_, texts):
@@ -345,7 +345,7 @@ def test_stored_markdown_blocks_remain_addressable_in_json_and_reindex(env, monk
     info = transmitted_attachment(provider.inputs[0][-1], sid)
     assert info["passages"][0]["body"] == stored
     assert info["passages"][0]["ref"].startswith("S")
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     monkeypatch.setattr(reindex, "encoder", lambda: True)
 
     def embed(name, texts):

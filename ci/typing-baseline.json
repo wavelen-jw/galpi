@@ -1,4 +1,4 @@
 {
-  "galpi/backend/embeddings.py reportMissingImports": 4,
+  "galpi/backend/embeddings.py reportMissingImports": 1,
   "galpi/core/nemotron.py reportMissingImports": 2
 }

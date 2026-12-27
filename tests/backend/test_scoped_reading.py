@@ -103,12 +103,12 @@ def test_scoped_range_reindex_resumes_and_revoke_drops_vectors(tmp_path, monkeyp
     from galpi.backend import materials, reindex
     from galpi.backend.store import Store
 
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     monkeypatch.setattr(reindex, "encoder", lambda: True)
     monkeypatch.setattr(
         materials,
         "embed",
-        lambda texts, role: [np.zeros(512, np.float32) for _ in texts],
+        lambda texts, role: [np.zeros(materials.contract().dim, np.float32) for _ in texts],
     )
     s = Store(tmp_path)
     s.identity("test")

@@ -119,7 +119,7 @@ def test_revocation_during_search_discards_late_result_and_cancels_delivery(env,
 
 @pytest.mark.parametrize("mode", ["interactive", "reindex", "revoke_during_reindex"])
 def test_encoder_leaves_sqlite_writer_available(tmp_path, monkeypatch, mode):
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     monkeypatch.setattr(materials, "encoder", lambda: True)
     monkeypatch.setattr(reindex, "encoder", lambda: True)
     store = Store(tmp_path)
@@ -140,7 +140,7 @@ def test_encoder_leaves_sqlite_writer_available(tmp_path, monkeypatch, mode):
             if mode == "revoke_during_reindex":
                 writer.execute("update users set epoch=epoch+1 where id=?", (owner,))
         roles.append(role)
-        return [np.ones(512, np.float32) for _ in texts]
+        return [np.ones(materials.contract().dim, np.float32) for _ in texts]
 
     monkeypatch.setattr(materials, "embed", encode)
     if mode == "interactive":

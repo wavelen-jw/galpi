@@ -29,7 +29,7 @@ def dense(monkeypatch):
     def mock(texts, role):
         return [np.ones(materials.contract().dim, dtype=np.float32) for _ in texts]
 
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     monkeypatch.setattr(materials, "encoder", lambda: True)
     monkeypatch.setattr(materials, "embed", mock)
     return mock

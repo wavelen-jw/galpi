@@ -1,7 +1,7 @@
 import argparse
 import os
 from pathlib import Path
-from .store import Store
+from .store import DEFAULT_DATA_DIR, Store
 
 
 def main():
@@ -36,7 +36,7 @@ def main():
         p.error("record reindex also requires --destination")
     if args.max_batches is not None and args.max_batches < 1:
         p.error("--max-batches must be positive")
-    root = Path(os.getenv("CHATNEXT_DATA", ".chatnext-kanana-dev"))
+    root = Path(os.getenv("CHATNEXT_DATA", DEFAULT_DATA_DIR))
     store = Store(args.data_dir or root)
     if args.command == "user":
         path = args.token_file or root / "login-token"

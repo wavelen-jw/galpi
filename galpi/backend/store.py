@@ -8,6 +8,8 @@ import unicodedata
 from pathlib import Path
 from uuid import uuid4
 
+DEFAULT_DATA_DIR = ".chatnext-dev"
+
 
 def search_text(value):
     return unicodedata.normalize("NFC", value).casefold()

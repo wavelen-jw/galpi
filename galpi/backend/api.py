@@ -13,7 +13,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
-from .store import match_excerpt, search_text, Store, uid, dump, digest, now
+from .store import DEFAULT_DATA_DIR, match_excerpt, search_text, Store, uid, dump, digest, now
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
@@ -40,7 +40,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     upload_limit = MAX_UPLOAD if direct_chat else DEFAULT_UPLOAD_LIMIT
     if preview_file and not (root or os.getenv("CHATNEXT_DATA")):
         raise ValueError("preview_requires_separate_data_directory")
-    store = Store(root or os.getenv("CHATNEXT_DATA", ".chatnext-kanana-dev"))
+    store = Store(root or os.getenv("CHATNEXT_DATA", DEFAULT_DATA_DIR))
     preview = Preview(store, preview_file) if preview_file else None
     if provider is None and os.getenv("CHATNEXT_LOCAL_URL"):
         from .local import Local

@@ -10,8 +10,6 @@ dist/
 *.sqlite*
 .ruff_cache/
 
-.venv-kanana/
-.chatnext-kanana-dev/
 .chatnext-preview/
 
 # Verified SDK and matching editor releases. Never serve this directory.

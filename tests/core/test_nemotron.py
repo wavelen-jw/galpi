@@ -30,7 +30,7 @@ def test_default_and_concurrent_contexts(monkeypatch):
         return await asyncio.gather(read(True), read(False))
 
     assert asyncio.run(run()) == [CONTRACT, original]
-    assert embeddings.contract().model == embeddings.KANANA
+    assert embeddings.contract().model == embeddings.E5
     assert CONTRACT.key != original.key and CONTRACT.dim == 2048
     monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
     with selected():
@@ -59,11 +59,11 @@ def test_app_and_background_use_same_model(tmp_path, monkeypatch):
         with st.db() as db:
             assert db.execute("select count(*) from record_vectors where contract=? and length(vec)=8192",
                               (CONTRACT.key,)).fetchone()[0] == 2
-        assert embeddings.contract().model == embeddings.KANANA
+        assert embeddings.contract().model == embeddings.E5
 
 
 def test_prior_dimension_not_reused(store, monkeypatch):
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     first = embeddings.contract()
     key = prior(store,"T1")
     monkeypatch.setattr(materials, "encoder", lambda: True)

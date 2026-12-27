@@ -1,33 +1,47 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from galpi.backend import materials
-from galpi.backend.embeddings import contract, EmbeddingError
+from galpi.backend.embeddings import E5, contract, encoder, EmbeddingError
 from galpi.backend.reindex import index_status, rebuild
 from galpi.backend.store import Store
 
 
 def test_contract_changes_with_model_and_encoding(monkeypatch):
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
-    monkeypatch.setenv("CHATNEXT_EMBED_LENGTH", "512")
-    monkeypatch.setenv("CHATNEXT_EMBED_DIM", "512")
-    initial = contract().key
-    for key, val in [("LENGTH", "1024"), ("DIM", "1280"), ("DTYPE", "float32")]:
-        with monkeypatch.context() as m:
-            m.setenv("CHATNEXT_EMBED_" + key, val)
-            assert contract().key != initial
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    initial = contract()
+    assert initial.model == E5 and initial.dim == 384
+    for change in (dict(length=1024), dict(dim=1280), dict(dtype="float32")):
+        assert replace(initial, **change).key != initial.key
     monkeypatch.setenv("CHATNEXT_EMBED_DEVICE", "cuda:1")
-    assert contract().key == initial
-    monkeypatch.setenv("CHATNEXT_EMBED_DIM", "385")
-    with pytest.raises(EmbeddingError):
-        contract()
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
+    assert contract().key == initial.key
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
+    assert contract().key != initial.key and encoder() is None
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "unsupported")
+    with pytest.raises(EmbeddingError, match="unknown_embedding_provider"):
+        encoder()
+
+
+def test_standalone_without_weights_uses_lexical_search(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
+    monkeypatch.setenv("CHATNEXT_E5_DIR", str(tmp_path / "missing"))
+    assert encoder() is None
+    s = Store(tmp_path)
+    sid = materials.ingest(s, "test", "example.txt", b"private passage")
+    with s.db() as db:
+        db.execute("update sources set approved=1 where id=?", (sid,))
+        assert index_status(db, "test")["mode"] == "lexical"
+        assert materials.ranked(db, "test", "private")[0]["source"] == sid
 
 
 def test_legacy_or_incompatible_blob_is_lexical_only(tmp_path, monkeypatch):
     monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
     s = Store(tmp_path)
     sid = materials.ingest(s, "test", "example.txt", b"private passage")
-    vec = np.ones(512, np.float32)
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
+    vec = np.ones(contract().dim, np.float32)
     monkeypatch.setattr(materials, "encoder", lambda: True)
     monkeypatch.setattr(materials, "embed", lambda texts, role: [vec for _ in texts])
     with s.db() as db:
@@ -35,6 +49,7 @@ def test_legacy_or_incompatible_blob_is_lexical_only(tmp_path, monkeypatch):
         for tag, blob in [
             ("", vec.tobytes()),
             ("old", np.tile(vec, 2).tobytes()),
+            ("old-512", bytes(512 * 8)),
             (contract().key, vec.tobytes()),
         ]:
             db.execute("update blocks set vec=?,vec_contract=?", (blob, tag))
@@ -59,7 +74,7 @@ def test_reindex_failure_leaves_checkpoint(tmp_path, monkeypatch):
     sid = materials.ingest(s, owner, "two.md", b"one\ntwo")
     with s.db() as db:
         db.execute("update sources set approved=1")
-    monkeypatch.setenv("CHATNEXT_EMBEDDING", "kanana")
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "e5")
     monkeypatch.setenv("CHATNEXT_EMBED_BATCH", "1")
     monkeypatch.setattr(ri, "encoder", lambda: True)
     calls = []
