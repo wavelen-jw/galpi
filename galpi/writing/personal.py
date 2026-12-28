@@ -83,7 +83,7 @@ class Save(Payload):
     emails: list[str] = Field(default_factory=list)
     attachments: list[Asset] = Field(default_factory=list, max_length=MAX_MATERIALS)
     tags: list[Annotated[str, Field(min_length=1, max_length=24)]] = Field(default_factory=list, max_length=8)
-    documentStyle: Literal["press"] | None = None
+    documentStyle: Literal["press", "public-report"] | None = None
     outputType: str = Field(default="", max_length=40)
     connection: Connection | None = None
 
@@ -263,7 +263,7 @@ def _summary(row, owned) -> dict:
                 owned=owned, added=added, audience=row["audience"], sha256=row["pin"],
                 automatic=bool(row["automatic"] and (owned or added)),
                 removed=bool(row["removed"]), updatedEdition=bool(accepted and not added),
-                **({"documentStyle": "press"} if meta.get("documentStyle") == "press" else {}),
+                **({"documentStyle": meta["documentStyle"]} if meta.get("documentStyle") in ("press","public-report") else {}),
                 tags=meta.get("tags", []), outputType=meta.get("outputType", ""),
                 **({"connection": meta["connection"]} if meta.get("connection") else {}),
                 attached=bool(row["attached"]),
@@ -411,6 +411,8 @@ def _save(db, owner, data, *, copy_from=None):
             raise HTTPException(403, "editor_skill_access")
         old = _assets(db, prior)
     people = _people(db, owner, data)
+    from .stages import from_prompt
+    from_prompt(data.prompt, data.documentStyle)
     cost = guide_cost(data.prompt, bool(data.attachments))
     # Even an audience-only edit rotates the draft token. Neither a submitted
     # edition nor an independent publication follows direct sharing edits.
@@ -557,13 +559,13 @@ def keywords(query):
     return tuple(dict.fromkeys((*terms(query), *terms(tail))))
 
 
-def manual(evidence, spec, query):
+def manual(evidence, spec, query, **options):
     """Resolve a direct choice in the view worker after the admission transaction."""
     try:
         store, owner = evidence.store, evidence.owner
         positions = matches(store, owner, spec, None, query, "", selection="manual", evidence=evidence)
         with store.db() as db:
-            return bind(db, owner, spec, query, "manual", matches=positions)
+            return bind(db, owner, spec, query, "manual", matches=positions, **options)
     except HTTPException:
         raise PermissionError("permissions_changed") from None
 
@@ -694,8 +696,8 @@ def _excerpt(db, asset, words, room, positions=None, review=None):
     return head + body if body else ""
 
 
-def _guide(db, prompt, assets, query, original, matches, review=None, included=None):
-    guide = _base(prompt)
+def _guide(db, prompt, assets, query, original, matches, review=None, included=None, *, plan=None):
+    guide = plan.writing if plan else _base(prompt)
     words = tuple(dict.fromkeys((*keywords(query), *keywords(original))))
     for i, asset in enumerate(assets):
         room = (GUIDE_LIMIT - limits(dump(guide))) // (len(assets) - i)
@@ -706,7 +708,7 @@ def _guide(db, prompt, assets, query, original, matches, review=None, included=N
     return guide
 
 
-def trial(evidence, prompt, resolve, query):
+def trial(evidence, prompt, resolve, query, plan=None):
     """Bind a private draft without inserting a temporary skill or marking it shared."""
     try:
         positions = _matches(evidence.store, resolve, None, query, "", evidence)
@@ -714,19 +716,27 @@ def trial(evidence, prompt, resolve, query):
             if not db.in_transaction:
                 db.execute("BEGIN")
             review = []
-            guide = _guide(db, prompt, resolve(db), query, "", positions, review)
+            guide = _guide(db, prompt, resolve(db), query, "", positions, review, plan=plan)
             return guide, review
     except HTTPException:
         raise PermissionError("permissions_changed") from None
 
 
-def bind(db, owner, spec, query, selection, *, original="", matches=None, included=None):
+def bind(db, owner, spec, query, selection, *, original="", matches=None, included=None, plans=None):
     # Keep the ACL decision, revision, prompt and all attachment reads together.
     if not db.in_transaction:
         db.execute("BEGIN")
     item = check(db, owner, spec, selection)
-    guide = _guide(db, _content(db, item)["prompt"], _assets(db, item), query, original, matches,
-                   included=included)
-    return guide, dict(**({"style": "press", "singlePass": True} if item.get("documentStyle") == "press" else {}),
-                       kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
-                       selection=selection, deliveredSha256=digest(guide.encode()))
+    from .stages import from_prompt
+    prompt = _content(db, item)["prompt"]
+    style = item.get("documentStyle")
+    plan = from_prompt(prompt, style)
+    if plan and plans is not None:
+        plans[item["key"]] = plan
+    guide = _guide(db, prompt, _assets(db, item), query, original, matches,
+                   included=included, plan=plan)
+    proof = dict(kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
+                 selection=selection, deliveredSha256=digest(guide.encode()))
+    if style:
+        proof.update(style=style, singlePass=style=="press")
+    return guide, proof

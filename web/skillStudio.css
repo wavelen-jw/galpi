@@ -61,3 +61,7 @@
 .position-list { max-height:42dvh; overflow:auto; overscroll-behavior:contain; }
 .template-shelf .skill-form .position-list label { display:grid; grid-template-columns:minmax(0,1fr) minmax(110px,33%); gap:10px; align-items:center; border-top:1px solid var(--line); padding:10px 4px; font-size:13px; font-weight:400; line-height:1.5; }
 .position-review [role=status] { color:var(--ink); font-weight:600; }
+.studio-presets { display:grid; grid-template-columns:repeat(auto-fit,minmax(176px,1fr)); gap:10px; }
+.studio-presets button.secondary,.studio-flow { display:grid; text-align:left; gap:6px; padding:14px 16px; border-radius:12px; line-height:1.45; }
+.studio-presets button.secondary:hover,.studio-flow { background:var(--tint); color:var(--strong); }
+.studio-presets small,.studio-flow small { font-size:12px; font-weight:400; }

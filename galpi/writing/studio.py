@@ -33,7 +33,7 @@ class Linked(personal.Payload):
 
 class Trial(personal.Payload):
     studio: Literal["test"]
-    documentStyle: Literal["press"] | None = None
+    documentStyle: Literal["press", "public-report"] | None = None
     prompt: str = Field(min_length=1, max_length=4000)
     attachments: list[Linked] = Field(default_factory=list, max_length=personal.MAX_MATERIALS)
     existing: personal.Pin | None = None
@@ -162,8 +162,12 @@ def bind(db, owner, spec, params, store, destination, workspace):
     if isinstance(request, Control):
         return context
     if isinstance(request, Trial):
-        if request.documentStyle == "press":
-            receipt.update(style="press", singlePass=True)
+        from .stages import from_prompt
+        plan = from_prompt(request.prompt, request.documentStyle)
+        if request.documentStyle:
+            receipt.update(style=request.documentStyle, singlePass=request.documentStyle=="press")
+        if plan:
+            context["_skillPlan"] = plan
         if request.connection:
             from ..connectors import skill_use
             receipt["connectionUse"] = skill_use(store, request.connection.model_dump())
@@ -174,7 +178,7 @@ def bind(db, owner, spec, params, store, destination, workspace):
             raise bad
         if not request.existing and not request.attachments:
             personal.guide_cost(request.prompt, False)
-            return dict(context, guide=personal._base(request.prompt))
+            return dict(context, guide=plan.writing if plan else personal._base(request.prompt))
         if not getattr(store, "common", False) or getattr(store, "thread_only", False):
             raise HTTPException(403, "editor_skill_access")
 

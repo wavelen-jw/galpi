@@ -203,9 +203,10 @@ class Lookup:
             limits(dump(builtin(m, "auto")[0])) if k in PROFILES else m["reserve"]
             for k, m in self.methods.items())
         props = {"method": {"type": "string", "enum": list(self.methods)}}
-        if previous == "policy-report":
+        if previous == "policy-report" or self.methods.get(previous, {}).get("documentStyle") == "public-report":
             self.report_source = source
-            self.edit_guide = self.config.get("followup", policy_followup(method_only=self.concise))
+            followup = policy_followup(method_only=self.concise, key=previous)
+            self.edit_guide = self.config.get("followup", followup) if previous in PROFILES else followup
             first, _, body = original.strip().partition("\n")
             first = first.strip()
             if first.startswith("## "):
@@ -304,6 +305,8 @@ class Lookup:
                 if not self.concise:
                     duplicate["scope"] = scope
                 return duplicate
+        previous = [self.plans[p["key"]] for p in (*self.delivered.values(), *self.returned.values())
+                    if p.get("delivery") == "document" and p["key"] != key]
         if key not in PROFILES:
             try:
                 # In a method-only menu, an explicit target or a linked local edit
@@ -317,7 +320,7 @@ class Lookup:
                 included = set()
                 with self.store.db() as db:
                     guide, proof = personal.bind(db, self.owner, pin, self.query, "auto",
-                                                 original=original, matches=matches, included=included)
+                                                 original=original, matches=matches, included=included, plans=self.plans)
             except HTTPException:
                 return {"error": "writing_method_unavailable"}
             value: dict[str, object] = dict(writing_method=key, guidance=guide)
@@ -337,7 +340,22 @@ class Lookup:
                 value["scope"] = scope
             if proof.get("style") == "press" and (self.revising or scope in ("revision", "multiple")):
                 proof["delivery"] = "revision" if self.revising else scope
-            if self.revising:
+            if key in self.plans:
+                plan = self.plans[key]
+                if self.revising or scope=="revision" or self.local_edit:
+                    value["guidance"] = self.config.get("revision_guide", REVISION)
+                    proof.update(delivery="revision", singlePass=True)
+                elif scope == "multiple" or previous:
+                    if not plan.single_pass:
+                        value["guidance"] += "\n" + plan.method
+                    for prior in previous:
+                        value["guidance"] += "\n다른 문서의 작성법\n" + prior.content + "\n" + prior.method
+                    proof.update(delivery="multiple", singlePass=True)
+                else:
+                    plan.record(proof)
+                    proof["delivery"] = "document"
+                proof["deliveredSha256"] = digest(value["guidance"].encode())
+            elif self.revising:
                 value["edit_scope"] = "사용자가 지정한 부분만 바꾸고, 나머지 문구와 공백, 줄바꿈은 그대로 유지합니다."
             else:
                 value["output_scope"] = ("이번 요청을 우선하고 스킬의 서식과 분량을 지킵니다. 문장 수와 줄 수는 "
@@ -355,11 +373,9 @@ class Lookup:
             scope = "revision"
         # Two distinct document methods in one request cannot share a final
         # layout. Restore the first convention on the combined authoring call.
-        previous = [self.plans[p["key"]] for p in (*self.delivered.values(), *self.returned.values())
-                    if p.get("delivery") == "document" and p["key"] != key]
         if previous and scope in ("document", "multiple"):
             scope = "multiple"
-            if self.system_draft:
+            if self.system_draft or any(p["key"] not in PROFILES for p in (*self.delivered.values(), *self.returned.values())):
                 combined = stages.plan(current, guide, system_draft=True, config=self.config)
                 guide = "\n다른 문서의 작성법\n".join(p.content + "\n" + p.method for p in [combined, *previous])
             else:
@@ -430,8 +446,8 @@ class Lookup:
     def record(self, receipts, answer):
         # A full copy after a local edit keeps the source's presentation, not
         # a fictitious skill call. Never apply it to a snippet or other method.
-        revision = (self.delivered.keys() == {"policy-report"}
-                    and self.delivered["policy-report"].get("delivery") == "revision")
+        revision = (self.delivered.keys() == {self.previous}
+                    and self.delivered[self.previous].get("delivery") == "revision")
         # A title-only edit retains the same document even though its title changed.
         title, _, body = answer.strip().partition("\n")
         if (self.report_title and not self.failed and (not self.delivered or revision)
@@ -439,7 +455,9 @@ class Lookup:
                 and (title.strip() == self.report_title or body.strip() == self.report_body)
                 and "\n### " in answer and "\n○ " in answer):
             from ..onedit.context import REPORT_STYLE
-            receipts[-1].update(presentation=REPORT_STYLE, reportMethodSha256=self.methods["policy-report"]["sha256"])
+            receipts[-1]["presentation"] = REPORT_STYLE
+            if self.previous == "policy-report":
+                receipts[-1]["reportMethodSha256"] = self.methods[self.previous]["sha256"]
 
         # Keep the original lookup context across local edits, without
         # recording a delivery or replaying a previous provider's tool output.

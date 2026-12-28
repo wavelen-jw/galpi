@@ -11,7 +11,17 @@ export type Draft = {title:string;description:string;rules:Rule[];sources:Record
 export const ruleText=(r:Rule)=>(r.bullet && r.text.trim()?"- ":"")+r.text;
 export const rule=(text=""):Rule=>({text,refs:[]});
 
+export const sections=(text:string)=>text.split(/\n(?=## )/).map(t=>rule(t));
+
+export function validReport(text:string){
+  const parts=text.split(/^## (1차 집필|2차 편집|출력 서식|한 쪽 분량)[ \t]*$/m);
+  return parts.length===9&&!parts[0].trim()&&["1차 집필","2차 편집","출력 서식","한 쪽 분량"]
+    .every((name,i)=>parts[2*i+1]===name&&parts[2*i+2].trim());
+}
+
 export function initial(item?:Skill):Draft {
+  if(item?.documentStyle==="public-report" || item?.documentStyle==="press")
+    return {title:item.title,description:item.description,rules:sections(item.prompt),sources:{}};
   const rules=(item?.prompt??"").split("\n").map(t=>t.startsWith("- ")?{...rule(t.slice(2)),bullet:true}:rule(t));
   return {title:item?.title??"",description:item?.description??"",rules,sources:{}};
 }

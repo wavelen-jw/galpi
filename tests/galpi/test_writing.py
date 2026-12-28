@@ -32,7 +32,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 22, "press-release": 9}.get(item["key"], 6)
+        assert item["version"] == receipt["version"] == {"policy-report": 22, "press-release": 10}.get(item["key"], 6)
         assert item["shared"] in guide and "결정 상태" in item["shared"]
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
         assert (report_shape(item) in item["principles"]) == (item["style"] == "public-report")
@@ -49,8 +49,8 @@ def test_builtin_writing_conventions():
     press = methods["press-release"]
     assert "## 제목 아래에 필요한 부제" in press["principles"]
     assert "보도시점" in press["principles"] and "온라인·지면" in press["principles"]
-    assert "핵심 메시지" in press["method"] and "실제 발언과 인용문 초안" in press["method"]
-    assert "발언이 없어도" in press["method"] and "별도 제목이나 초안 표시 없이" in press["method"] and "반복하는 대신" in press["method"]
+    assert "핵심 메시지" in press["method"] and "직접 관련된 구체적인 상황" in press["method"]
+    assert "발언이 없으면" in press["method"] and "별도 제목이나 초안 표시 없이" in press["principles"]
     spoken = methods["speaking-notes"]["principles"]
     assert "높임말" in spoken and "호흡과 화제" in spoken
     assert "표 없이 한 쪽" in writing._weekly_guide(weekly)
@@ -220,3 +220,25 @@ def test_unselected_wrong_duplicate_and_other_owners_files(api):
         r=api.post(api.chat+"/send",json=dict(text="x",approve=True,files=files,onedit=compose(reference=foreign)))
         assert r.status_code in (404,422)
     assert not api.get(api.chat).json()["turns"] and not api.model.inputs
+
+
+def test_studio_starters_match_reviewed_editions():
+    import pytest
+    from fastapi import HTTPException
+    from galpi.writing import stages
+    starters = [m for m in writing.catalog() if m.get("starterPrompt")]
+    assert {m["style"] for m in starters} == {"public-report", "press"}
+    for item in starters:
+        prompt = item["starterPrompt"]
+        saved = stages.from_prompt(prompt, item["style"])
+        assert saved.serialize() == prompt
+        assert saved == stages.plan(item, "", system_draft=True)
+        if saved.single_pass:
+            assert saved.writing == writing._guide(item)
+        else:
+            edited = stages.from_prompt(prompt.replace("## 2차 편집\n", "## 2차 편집\n추가 편집 기준\n"), item["style"])
+            assert edited.writing == saved.writing
+            assert edited.finish == "추가 편집 기준\n" + saved.finish
+            with pytest.raises(HTTPException) as error:
+                stages.from_prompt(prompt.split("## 한 쪽 분량")[0], item["style"])
+            assert error.value.status_code == 422

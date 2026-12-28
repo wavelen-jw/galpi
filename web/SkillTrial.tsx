@@ -29,7 +29,7 @@ type Props = {
   selectedSource?:ConnectorPick; selectSource:(pick?:ConnectorPick)=>void;
   fields:Fields & Pick<MarketFields,"documentStyle">; turns:SelectedTurn[]; files:MaterialFiles; trial:Trial; update:(value:Trial)=>void;
   linked:Attachment[]; original?:Skill; materialsBlocked:boolean;
-  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;documentStyle?:"press";connection?:MarketFields["connection"];
+  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;documentStyle?:MarketFields["documentStyle"];connection?:MarketFields["connection"];
     existing?:{key:string;sha256:string};attachments?:{source:string;role:Attachment["role"]}[]}, connector?:string)=>Promise<TrialAnswer>;
   open:(answer:TrialAnswer)=>void; locked:boolean; cancel:()=>void; busy:boolean;
 };

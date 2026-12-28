@@ -21,7 +21,7 @@ export function selectedPart(chat:Chat,pin:TurnPin):SelectedTurn {
 }
 
 export function SkillReview({auth,draft,fields,original,available,baseline,change}:{
-  auth:HostAccess;draft:Draft;fields:Fields;original?:Skill;available?:Draft["sources"];baseline?:Draft;change:(patch:Partial<Draft>)=>void;
+  auth:HostAccess;draft:Draft;fields:Fields & Pick<Skill,"documentStyle">;original?:Skill;available?:Draft["sources"];baseline?:Draft;change:(patch:Partial<Draft>)=>void;
 }) {
   const {rules,sources}=draft;
   const pool=available?withAvailable(sources,available):sources;
@@ -50,20 +50,23 @@ export function SkillReview({auth,draft,fields,original,available,baseline,chang
       <small>필요한 조건이 빠졌는지 확인하세요. 지침에서 근거를 연결하거나 그대로 둘 수 있습니다.</small>
       {unused.map(([id,o])=><p key={id}>{id} · {name(o)}{o.type==="direct"?" · "+o.text:""}</p>)}
     </details>}
-    {rules.map((r,i)=><div className="studio-rule" key={i}>
+    {rules.map((r,i)=>{
+      const section=fields.documentStyle && r.text.match(/^## (1차 집필|2차 편집|출력 서식|한 쪽 분량|작성 방법)\n/);
+      const prefix=section?section[0]:"";
+      return <div className="studio-rule" key={i}>
       <div className="studio-line">
-        <b>지침 {i+1}</b>
-        <button className="icon-btn" aria-label={"지침 "+(i+1)+" 삭제"}
-          onClick={()=>change({rules:rules.filter((_,n)=>i!==n)})}><Icon name="trash" size={16}/></button>
+        <b>{section?section[1]:fields.documentStyle==="press"&&i===0?"기본 원칙":"지침 "+(i+1)}</b>
+        {!section&&<button className="icon-btn" type="button" aria-label={"지침 "+(i+1)+" 삭제"}
+          onClick={()=>change({rules:rules.filter((_,n)=>i!==n)})}><Icon name="trash" size={16}/></button>}
       </div>
-      <textarea aria-label={"지침 "+(i+1)} value={r.text} rows={Math.min(7,Math.max(2,Math.ceil(r.text.length/35)))}
+      <textarea aria-label={section?section[1]:"지침 "+(i+1)} value={r.text.slice(prefix.length)} rows={Math.min(7,Math.max(2,Math.ceil(r.text.length/35)))}
         placeholder="반복할 절차, 판단 기준, 출력 형식 등"
-        onChange={e=>change({rules:rules.map((v,n)=>i===n?{...v,text:e.target.value,status:v.refs.length?"pending":undefined}:v)})}/>
+        onChange={e=>change({rules:rules.map((v,n)=>i===n?{...v,text:prefix+e.target.value,status:v.refs.length?"pending":undefined}:v)})}/>
       {!!r.text && <Proof auth={auth} sources={sources} pool={pool} item={r} update={(next,extra)=>
         change({rules:rules.map((v,n)=>i===n?next:v),sources:extra?{...sources,...extra}:sources})}/>}
-    </div>)}
+    </div>;})}
     <div className="studio-line">
-      <button className="secondary" onClick={()=>change({rules:[...rules,rule()]})}>지침 추가</button>
+      {fields.documentStyle!=="public-report"&&<button className="secondary" type="button" onClick={()=>change({rules:[...rules,rule()]})}>지침 추가</button>}
       <small>{fields.prompt.length>4000?"본문을 줄여 주세요. ":""}{fields.prompt.length.toLocaleString()} / 4,000</small>
     </div>
     {original && <div className="studio-changes">

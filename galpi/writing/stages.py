@@ -102,6 +102,13 @@ class Plan:
     def writing(self):
         return self.content + "\n" + self.method if self.single_pass else self.content
 
+    def serialize(self):
+        if self.single_pass:
+            return self.writing
+        from .definition import STEPS
+        return "\n".join(f"## {name}\n{value}" for name,value in zip(
+            STEPS, (self.content, self.finish, self.method, self.compression)))
+
     def record(self, proof):
         proof.update(singlePass=self.single_pass, deliveredSha256=digest(self.writing.encode()),
                      formatSha256=digest(self.method.encode()))
@@ -151,6 +158,15 @@ DRAFT_ROLE = "이번 단계에서는 내용에 집중한다. 분량과 서식은
 
 
 def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT, config=None):
+    if system_draft and item.get("starterPrompt"):
+        # Resolve built-ins through the same edition parser as Studio and saved skills.
+        base = from_prompt(item["starterPrompt"], item["style"])
+        config = config or {}
+        key = item["key"]
+        draft = report_draft if key == "policy-report" else base.content
+        return Plan(key, config.get(draft_key(key), draft), config.get("format_" + key, base.method),
+                    config.get("finish", base.finish), config.get("page", base.compression) if base.compression else "",
+                    base.single_pass)
     content = report_draft if system_draft and item["key"] == "policy-report" else author_guide(item)
     layout = item.get("principles", REPORT_SHAPE)
     if item["key"] == "reference":
@@ -177,3 +193,19 @@ def delivered_document(answer):
         r"(?:기획보고서|보고서|내용|문서|요청|원고|서식|사항|변경사항|결과|최종안){0,3}(?:을|를|에|이|가)?"
         r"(?:맞춰|맞게|다시)?(?:확인|정리|작성|반영|적용|수정|처리|편집|재구성|준비|완료)"
         r"(?:완료)?(?:했습니다|하였습니다|됐습니다|되었습니다|입니다|해드렸습니다|했어요|하겠습니다|드렸습니다)?)", body, re.I))
+
+
+def from_prompt(prompt, style):
+    """Parse only the author's saved text, never the content of connected sources."""
+    from fastapi import HTTPException
+    from .definition import STEPS
+    if style == "press":
+        content, sep, layout = prompt.partition("\n## 출력 서식")
+        return Plan("press-release", content, sep.lstrip("\n")+layout, compression="", single_pass=True) if sep else None
+    if style != "public-report":
+        return None
+    fields = re.split(r"^## (1차 집필|2차 편집|출력 서식|한 쪽 분량)[ \t]*$", prompt, flags=re.M)
+    if fields[0].strip() or tuple(fields[1::2]) != STEPS or not all(x.strip() for x in fields[2::2]):
+        raise HTTPException(422, "editor_writing_selection")
+    content, finish, method, page = (v.strip() for v in fields[2::2])
+    return Plan("policy-report", content, method, finish, page)

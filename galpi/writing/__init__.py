@@ -50,15 +50,17 @@ def catalog():
                 item.update(operation="compile-hwpx", version=6, methodSha256=expected,
                             sha256=digest((expected + "\0" + guide).encode()))
             elif key in PROFILES:
-                style = PROFILES[key]
-                label, principles = STYLES[style]
-                item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=11 if style == "public-report" else 6)
-                if key == "policy-report":
-                    item.update(version=22, shared=SOURCE_RULES, principles=POLICY_SHAPE)
-                if key == "press-release":
-                    item.update(version=9, shared=PRESS_CONTENT, singlePass=True)
-                    item["starterPrompt"] = _guide(item)
+                from .definition import PACKAGES
+                from .stages import plan
+                meta, parts = PACKAGES[key]
+                style = meta["style"]
+                item.update(style=style, styleTitle=STYLES[style][0], inputs=parts["필요한 자료"],
+                            method="## 작성 방법\n\n"+parts["작성 방법"], shared=parts["기본 원칙"],
+                            principles="## 출력 서식\n\n"+parts["출력 서식"] if meta["steps"]=="1" else parts["출력 서식"],
+                            methodSha256=expected, version=int(meta["version"]), singlePass=meta["steps"]=="1")
+                if style in ("public-report","press"):
+                    item["starterPrompt"] = plan(item, "", system_draft=True).serialize()
+                    item["starterDescription"] = meta["purpose"]
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:
