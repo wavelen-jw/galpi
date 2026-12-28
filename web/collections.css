@@ -283,3 +283,25 @@
 .report-optional summary {cursor:pointer;color:var(--strong);font-size:14px;padding-block:8px}
 .collection .collection-recipients label input {background:transparent;border-color:transparent;border-radius:4px}
 .collection .collection-recipients label input:is(:focus,:hover,:placeholder-shown),.collection .collection-recipients label:has(em) input {background:var(--canvas);border-color:var(--border)}
+
+.collection-resume,.collection-counts,.collection-next .dispatch-buttons {
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;
+}
+.collection-resume {justify-content:space-between;padding:8px 0;color:var(--brand)}
+.collection-next {display:grid;gap:10px;padding:12px 14px;border:1px solid var(--border);border-radius:12px}
+.collection-next .collection-mail {margin:0}
+.collection-next .dispatch-buttons details {flex:1;min-width:140px}
+.collection-next .dispatch-buttons summary {cursor:pointer;font-size:13px;color:var(--sub)}
+.collection-next .dispatch-buttons small {display:block;margin:6px 0}
+.collection-counts button {background:var(--well);border-radius:8px;padding:7px 10px;font-size:14px}
+.collection-counts b {color:var(--brand)}
+.closing-check {display:grid;gap:14px;line-height:1.6;overflow-wrap:anywhere}
+.closing-check p {margin:0}
+.closing-check .secondary {margin-inline-start:6px}
+
+.collection-key-total {display:block;font-size:19px;color:var(--brand);margin:5px 0;overflow-wrap:anywhere}
+.collection-next {margin:10px 0}
+.collection-next .dispatch-buttons {margin:0}
+.collection-next .dispatch-buttons details[open] {flex-basis:100%}
+.collection-next .dispatch-buttons summary {padding:5px 0}
+.collection-next .collection-tools {margin:0}

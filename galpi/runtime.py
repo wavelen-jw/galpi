@@ -255,7 +255,11 @@ class Access(tools.Access):
                     (self.evidence.owner.removeprefix("@account-"), prior["requestId"]),
                 ).fetchone()
             if started:
-                plan = prior
+                plan = dict(prior)
+                if not retry:
+                    plan.pop("view", None)
+                    if args.get("view","board") != "board":
+                        plan["view"] = args["view"]
             result = collection_plan.handoff(plan, bool(started))
             self.pending_plan = plan, result
             return result

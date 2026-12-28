@@ -39,6 +39,7 @@ export function NumericAudit({board,view,busy}:{board:Board;view:(p:Preview)=>vo
   </details>;
 }
 export type Report={
+  headline?:string|null;
   audit?:Audit[];
   evidence?:{head:string[];values:Record<string,string[]>;sums:string[]}|null;
   oncePending?:boolean;
@@ -160,7 +161,7 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
     try{await act("/report",{version,action:"retry"});}
     catch(e){fail(failure(e));}
   }
-  const settings=<button className="collection-more report-settings" aria-label="보고 지침"
+  const settings=!board.closed&&<button className="collection-more report-settings" aria-label="보고 지침"
     aria-description={report.aiModel?"AI 작성 설정 및 전송 범위 확인":undefined}
     disabled={busy||pending&&!(report.aiRequested&&report.recovery)} onClick={()=>show("instruction")}>
     <Icon name="personalize" size={15}/>{(report.aiModel||report.aiRequested)&&"AI 작성 설정 · "}보고 지침</button>;
@@ -170,12 +171,13 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
     <div className="collection-tools">
       <div>
         <strong><Icon name="report" size={17}/>한 쪽 종합보고서 <span>{label}</span></strong>
+        {latest&&report.headline&&<b className="collection-key-total">{report.headline}</b>}
         {current&&<small>{outdated&&"이전 보고서 · "}{scope(current,board.total,report)}</small>}
       </div>
       <div className="collection-mail-actions">
         {current&&<button className={latest?"primary":"secondary"}
           onClick={()=>props.view(reportPreview(board,current,reading))}>{reading} 열기</button>}
-        {(current||report.lines.length>0)&&<button className={status==="review"?"primary":"secondary"}
+        {!board.closed&&(current||report.lines.length>0)&&<button className={status==="review"?"primary":"secondary"}
           disabled={busy||pending} onClick={()=>show("review")}>보고서 검토</button>}
         {status==="failed"&&<button className="secondary" disabled={busy} onClick={()=>void retry(report.version)}>
           <Icon name="refresh" size={15}/>다시 작성</button>}
@@ -204,7 +206,7 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
     {report.recovery&&<RecoveryNotice progress={report.recovery}/>}
     {(!current||needsConsent)&&settings}
     {current&&<details className="report-extras">
-      <summary>{needsConsent?"다운로드":report.aiModel?"AI 설정 · 보고 지침 · 다운로드":"보고 지침 · 다운로드"}</summary>
+      <summary>{board.closed||needsConsent?"다운로드":report.aiModel?"AI 설정 · 보고 지침 · 다운로드":"보고 지침 · 다운로드"}</summary>
       <div className="report-options">
         {!needsConsent&&settings}
         <ReportDownload {...props} item={current} label={reading}/>

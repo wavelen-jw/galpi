@@ -8,7 +8,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import guest_edit, team_panel, collection_review, collection_validation, collection_briefing
+from . import guest_edit, team_panel, collection_review, collection_validation, collection_briefing, collection_close
 from .backend.store import digest, now, uid
 from .teams import document, require, source_row
 
@@ -53,12 +53,13 @@ def status(db, target):
 
 def admission(db, doc, room) -> dict | None:
     row = db.execute(
-        """SELECT t.id,t.name,c.title,c.deadline FROM hwpx_targets t
+        """SELECT t.id,t.name,c.title,c.deadline,c.id AS job FROM hwpx_targets t
            JOIN hwpx_collections c ON c.id=t.collection WHERE t.doc=?""",
         (doc,),
     ).fetchone()
     if row:
         return dict(
+            closed=bool(collection_close.receipt(db, row["job"])),
             title=row["title"], name=row["name"], deadline=row["deadline"], room=room, **status(db, row["id"])
         )
 
@@ -164,6 +165,7 @@ class Submission:
                 receipt(db, self.target, old["source"], old["number"], data.head, data.revision)
             )
         # An incomplete correction changes the review without changing the applied id.
+        collection_close.ensure_open(db, self.job)
         require(row["applied"] == data.previous and (review["id"] if review else None) == data.reviewId, 409)
 
     def record(self, db, saved, issues):
@@ -284,7 +286,10 @@ async def submit(panel, request, *, user="", team="", doc=""):
             db.execute("BEGIN")
             row = authorize(db, data, user, login, team, doc)
             if not isinstance(data, Send):
-                return status(db, row["id"])
+                result = status(db, row["id"])
+                if collection_close.receipt(db, row["collection"]):
+                    result["closed"] = True
+                return result
             team, doc = row["team"], row["doc"]
             pending = Submission(data, row["id"], user, login, row["collection"])
             pending.check(db, team, doc, data.room)

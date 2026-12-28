@@ -1354,3 +1354,35 @@ def test_current_changes_use_authorised_signed_edition_and_no_private_old_text()
     assert not changed_answers(groups, baseline, records, {"new"})
     assert not changed_answers(groups, baseline, records, {"old"})
     assert not changed_answers(groups, baseline, [dict(one, applied=1)], {"old", "new"})
+
+
+def test_close_checks_both_editions_and_reopen_keeps_confirmation(manager, project, job, browsers, monkeypatch):
+    path, key, target, deliver = project
+    bridge = manager.web.work.state.onedit
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(compilation, "compile_ordered", lambda *_: sample("모음"))
+    compilation.build(bridge, key)
+    report_file = job[-1]()["current"]["source"]
+    board = manager.get(path).json()
+    book = board["compilation"]["source"]
+    data = dict(action="close", report=report_file, book=book, missing=[board["targets"][1]["id"]])
+    close = path + "/closing"
+    other = browsers()
+    register(other, SECOND)
+    assert other.post(close,json=data).status_code == 404
+    assert manager.post(close,json=data).status_code == 409  # no successful mail scan
+    with bridge.store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE collection_mail SET success=123 WHERE job=?", (key,))
+    for stale in (dict(report="stale"),dict(book="stale"),dict(missing=[])):
+        assert manager.post(close,json=data|stale).status_code == 409
+    sealed = manager.post(close,json=data).json()
+    assert sealed["closed"]["report"] == report_file and sealed["closed"]["book"] == book
+    assert sealed["report"]["current"]["confirmed"]
+    assert job[1]("save", instruction="변경").status_code == 423
+    assert manager.post(close,json=dict(action="reopen",receipt="stale")).status_code == 409
+    resume = dict(action="reopen",receipt=sealed["closed"]["id"])
+    assert not manager.post(close,json=resume).json()["closed"]
+    deliver(form("교육 25명"), 2)
+    assert manager.post(close,json=data).status_code == 409
+    assert job[-1]()["confirmed"][0]["source"] == report_file

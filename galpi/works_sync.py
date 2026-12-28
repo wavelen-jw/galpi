@@ -1,5 +1,7 @@
 """Connect structured Mail API messages to the existing HWPX receipt ledger."""
 
+import re
+
 from fastapi import HTTPException
 
 from . import collection_messages as messages, collection_receipts as receipts
@@ -81,9 +83,24 @@ def renew(db, job, lease):
     )
 
 
-def enqueue(store, session, job, lease, spec, api):
+def verify_request(session, spec, api):
     if spec["environment"] != session.config.namespace:
         raise Interrupted(MISMATCH)
+    if spec.get("dispatch"):
+        if spec["generation"] != session.generation:
+            # Before accessing the inbox after OAuth, prove the account owns a sent
+            # copy with this unique reference, matching time and a known recipient.
+            for message in api.sent():
+                if "[" + spec["dispatch"] + "]" not in message["title"] or message["time"] < spec["time"]:
+                    continue
+                copy = api.detail(message["id"])
+                if ("[" + spec["dispatch"] + "]" in copy["title"] and
+                        any(spec["proofs"].get(r["email"]) in copy["link_hashes"]
+                            for r in copy["recipients"])):
+                    break
+            else:
+                raise Interrupted(MISMATCH)
+        return None
     try:
         request = api.detail(spec["message"])
     except Interrupted:
@@ -92,7 +109,12 @@ def enqueue(store, session, job, lease, spec, api):
         raise Interrupted("보낸 요청 메일을 확인할 수 없습니다. 원본이 있는 계정으로 다시 연결하세요.") from None
     if identity(session, request) != spec["identity"]:
         raise Interrupted(MISMATCH)
-    threads = set(request["threads"])
+    return request
+
+
+def enqueue(store, session, job, lease, spec, api):
+    request = verify_request(session,spec,api)
+    threads = set(request["threads"]) if request else set()
     # REST cursors are opaque and may shift as new mail arrives. Replay the attachment
     # listing from the first page, with durable, job-local per-mail checkpoints.
     for page in api.inbox(spec["message"]):
@@ -130,7 +152,13 @@ def request_copy(api, request, message, file, data):
 def collect(store, session, user, job, lease, spec, api, request, row):
     number = row["mail_id"]
     msg = api.detail(number, sent=False)
-    header = api.header(msg, spec, bool(row["threaded"]))
+    markers = re.findall(r"\[(취합-[0-9a-f]{16})\]", msg["title"])
+    if markers and spec.get("dispatch") and set(markers) != {spec["dispatch"]}:
+        return False
+    linked = bool(spec.get("dispatch") and spec["dispatch"] in markers)
+    header = api.header(msg, spec, linked or bool(row["threaded"]))
+    if header and spec.get("dispatch") and not linked and not header["reason"]:
+        header["reason"] = "요청 번호가 없는 회신입니다. 이번 취합 자료인지 확인하세요."
     if not header or not msg["files"]:
         return False
     failure = None
@@ -148,7 +176,7 @@ def collect(store, session, user, job, lease, spec, api, request, row):
             if file.get("expired"):
                 raise WorksError("기한부 HWPX 첨부가 만료됐습니다. 다시 보내 달라고 요청하세요.")
             data = api.attachment(number, file)
-            if request_copy(api, request, msg, file, data):
+            if request and request_copy(api, request, msg, file, data):
                 continue
             item = messages.evidence(header, spec, file["name"], data, len(msg["files"]))
 

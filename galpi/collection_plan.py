@@ -102,6 +102,11 @@ def offer(prior):
             fields[name]["description"] += (
                 " 직전 준비를 보완할 때 언급이 없으면 null로 유지, 해제 요청은 false."
             )
+        fields["view"] = {
+            "type": "string",
+            "enum": ["board", "waiting", "remind", "report", "compare", "closing"],
+            "description": "진행 중인 취합의 현황, 미제출, 재안내 미리보기, 보고서, 확정본 비교, 마감 점검 요청이면 continue_plan=true와 해당 화면을 선택. 나머지는 board. 메일이나 마감은 실행하지 않습니다.",
+        }
         fields["continue_plan"] = {
             "type": "boolean",
             "description": "직전 취합에 이어서 내용을 보충·수정하거나 그 현황·보고서를 열면 true. 미지정 항목은 유지. 새 업무는 false.",
@@ -127,6 +132,7 @@ class Selection(BaseModel):
     report: bool | None
     roster_source: Literal["previous", "document", "manual", "unspecified"] = "unspecified"
     roster_change: Literal["add", "remove", "replace"] = "replace"
+    view: Literal["board","waiting","remind","report","compare","closing"] = "board"
     continue_plan: bool = False
 
 
@@ -206,7 +212,8 @@ def handoff(plan, started=False):
     if started:
         return dict(
             status="already_started",
-            next_step="취합 현황 열기",
+            next_step={"waiting":"미제출 기관 보기","remind":"재안내 대상 확인","report":"한 쪽 보고서 열기",
+                       "compare":"직전 확정본과 비교","closing":"마감 점검"}.get(plan.get("view"),"취합 현황 열기"),
             hint="이미 개설한 업무입니다. 변경이나 재개설은 하지 않았습니다. "
             "현황과 준비된 보고서는 대화 카드에서 직접 확인할 수 있습니다. 진행 수치는 모델에 제공되지 않습니다.",
         )
@@ -221,7 +228,7 @@ def handoff(plan, started=False):
         hint="대화의 취합 내용 확인 → "
         + ({"previous":"이전 취합 선택 → ", "document":"공문·명단에서 기관 확인 → "}.get(plan.get("rosterSource"), ""))
         + ("보낸 요청 메일 선택(수신자로 명단 채움) → " if plan["mail"] else "")
-        + "서식·대상·기한 확인 → 취합 시작 순서입니다. 작성 링크는 직접 전달합니다. "
+        + "서식·대상·기한 확인 → 취합 시작 순서입니다. 작성 링크는 직접 전달하거나 수신처 확인 후 발송합니다. "
         + ("개설하면 기존 회신부터 수집합니다. " if plan["mail"] else "")
         + (
             "AI 작성은 취합 시작 후 ‘AI로 보낼 자료 확인’ 창의 ‘동의하고 AI 작성’ 버튼으로만 활성화됩니다. "

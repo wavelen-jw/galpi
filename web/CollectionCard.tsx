@@ -4,7 +4,7 @@ import {request,type TeamClient} from "./Teams";
 import type {CollectionPlan,Doc,Turn} from "./chatTypes";
 import "./collectionCard.css";
 
-type Job={requestId?:string;id:string;title:string;deadline:string;applied:number;total:number;
+type Job={headline?:string;closed?:number;requestId?:string;id:string;title:string;deadline:string;applied:number;total:number;
   attention:number;reportStatus:string;reportCount:number;mailPending:boolean};
 export type CollectionEntry={text:string;files:Doc[];plan:CollectionPlan;job?:string;report?:boolean};
 export type CollectionCards={jobs?:Map<string,Job>;failed:boolean;retry:()=>void;open:(entry:CollectionEntry)=>void};
@@ -58,12 +58,15 @@ export function CollectionCard({cards,plan,turn,files,disabled}:{
   const count=plan.count||plan.names.length;
   const title=job?.title||plan.title||(templates.length===1?templates[0].name.replace(/\.hwpx$/i,""):"");
   const ready=job?.reportStatus==="ready"&&job.applied>0&&job.reportCount===job.applied;
+  const action=plan.view&&({waiting:"미제출 기관 보기",remind:"재안내 대상 확인",report:"",compare:"직전 확정본과 비교",closing:"마감 점검"})[plan.view];
   const labels=job?[job.mailPending&&!job.applied?"대상 "+job.total+"곳":"현재 "+job.applied+"/"+job.total+"곳 반영",job.mailPending&&"첫 회신 확인 전",
       !job.mailPending&&job.attention>0&&"미반영·보완 "+job.attention+"곳"]:
     [count?count+"곳":"대상 확인",plan.mail&&"메일 회신",plan.report&&"AI 한 쪽 작성"];
   return <section className="collection-card" aria-label="대화에서 자료 취합">
     <div><strong><Icon name="report" size={17}/>{title||"기관 자료 취합"}</strong>
       <span>{[...labels,due&&due+"("+weekday+")까지"].filter(Boolean).join(" · ")}</span>
+      {job?.headline&&<b>{job.headline}</b>}
+      {job?.closed&&<small>취합 마감 · 확정본 보관 중</small>}
       {job?.reportStatus==="failed"&&<small>보고서 갱신 실패 · 현황에서 원인을 확인하세요.</small>}
       {job?.reportStatus==="review"&&<small>보고서 검토 필요 · 현황에서 변경안을 확인하세요.</small>}
       {job?.reportStatus==="pending"&&<small>보고서를 갱신하고 있습니다.</small>}
@@ -76,7 +79,7 @@ export function CollectionCard({cards,plan,turn,files,disabled}:{
       <div className="collection-card-buttons">
         {ready&&<button className="primary" disabled={disabled} onClick={()=>cards.open({...entry,report:true})}>한 쪽 보고서 열기</button>}
         <button className={ready?"secondary":"primary"} disabled={disabled} onClick={()=>cards.open(entry)}>
-          {job?"취합 현황 열기":"취합 내용 확인"}</button>
+          {job?(!job.closed&&action||"취합 현황 열기"):"취합 내용 확인"}</button>
       </div>}
   </section>;
 }

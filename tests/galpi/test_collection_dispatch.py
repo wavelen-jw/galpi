@@ -19,12 +19,12 @@ def authorize(manager, works):
     return status["generation"]
 
 
-def create(manager):
+def create(manager, template=FORM):
     contacts = {"가람시":["a@example.org"],"누리군":["b@example.org"],"다온구":["c@example.org"],
                 "공동1":["d@example.org"],"공동2":["D@example.org"]}
     body = dict(names=json.dumps([*contacts,"미지정"]),contacts=json.dumps(contacts),
                 title="조사",deadline="2027-01-01",requestId="one")
-    return manager.post(JOBS,data=body,files={"file":("test.hwpx",FORM)}).json()
+    return manager.post(JOBS,data=body,files={"file":("test.hwpx",template)}).json()
 
 
 def test_scope_ownership_replay_and_exclusions(manager, works, browsers):
@@ -95,3 +95,37 @@ def test_throttle_resume_only_outstanding_addresses(manager, works, monkeypatch)
     monkeypatch.setattr(works_auth,"now",lambda:current+2)
     assert list(send_remaining().values()) == ["accepted", "accepted"]
     assert [m["to"] for m in works.sent] == ["a@example.org","b@example.org","c@example.org"]
+
+
+def test_sent_round_collects_replies_without_selecting_sent_message(manager, works):
+    from datetime import datetime, timezone, timedelta
+    from tests.galpi.test_collection_review import form
+
+    board = create(manager, form())
+    path = JOBS+"/"+board["id"]
+    generation = authorize(manager,works)
+    row = manager.get(path+"/dispatch?mode=request").json()["rows"][0]
+    response = manager.post(path+"/dispatch",json=dict(mode="request",keys=[row["key"]],generation=generation))
+    assert response.json()[row["key"]] == "accepted"
+    subject = works.sent[0]["subject"]
+    date = datetime.now(timezone.utc)
+    sender = ("가람시","a@example.org")
+    works.add(301,date,"Re: "+subject,form("교육 20명"),author=sender)
+    works.add(302,date,"Re: 조사 [취합-abcdef0123456789]",form("교육 99명"),author=sender)
+    works.add(303,date,"Re: "+subject,form("교육 98명"),author=("누리군","b@example.org"))
+    first = manager.post(path+"/check").json()
+    assert first["mail"]["dispatched"] and first["mail"]["last"],first["mail"]
+    assert first["applied"] == 1 and not first["candidates"]
+    assert len(first["targets"][0]["history"]) == 1
+    works.add(304,date+timedelta(seconds=5),"정정 "+subject,form("교육 25명"),author=sender)
+    second = manager.post(path+"/check").json()
+    assert second["applied"] == 1 and len(second["targets"][0]["history"]) == 2
+    assert first["targets"][0]["applied"] != second["targets"][0]["applied"]
+    assert manager.post(path+"/check").json()["targets"][0]["history"] == second["targets"][0]["history"]
+    authorize(manager, works)
+    # A new grant alone cannot prove ownership of a sent copy.
+    assert manager.post(path+"/check").json()["mail"]["error"]
+    works.add(305,date+timedelta(seconds=1),subject,b"",recipients=[sender])
+    assert manager.post(path+"/check").json()["mail"]["error"]  # matching subject alone is insufficient
+    works.mail[works.account][305]["body"] = works.sent[0]["body"]
+    assert not manager.post(path+"/check").json()["mail"]["error"]

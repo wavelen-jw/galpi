@@ -217,6 +217,8 @@ class Works:
                 item.update(
                     # Stable content proof for reauthorization, never retain or send the body to the UI.
                     body_hash=digest(mail["body"].encode()),
+                    link_hashes={digest(url.encode()) for url in re.findall(
+                        r"https?://[^\s<>\"']+/#join=[A-Za-z0-9_.-]+",body)},
                     deadline=messages.deadline(item["title"], body, item["time"]),
                     recipients=_recipients(mail),
                 )

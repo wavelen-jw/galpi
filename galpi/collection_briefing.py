@@ -31,6 +31,9 @@ def workload(db, job):
 
 
 def sync_workload(db, job):
+    from .collection_close import receipt
+    if receipt(db,job):
+        return
     # Leave a running job and its lease alone. Publication also calls this to
     # catch edits made during composition. Never revive a failed job here.
     previous = db.execute(

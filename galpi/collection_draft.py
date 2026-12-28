@@ -4,6 +4,7 @@ import asyncio
 
 from . import teams
 from .collection import managed
+from .collection_close import ensure_open
 from .teams import require
 
 
@@ -12,6 +13,7 @@ async def continue_writing(app, user, job, target, change, login):
     with store.db() as db:
         db.execute("BEGIN")
         managed(db, user, job)
+        ensure_open(db,job)
         item = db.execute(
             """SELECT t.*,s.hash,h.source FROM hwpx_targets t JOIN hwpx_submissions h ON h.target=t.id
                JOIN sources s ON s.id=h.source WHERE t.id=? AND t.collection=? AND h.id=?

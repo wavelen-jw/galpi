@@ -129,7 +129,9 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const hint=missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
     missing[0]==="대상 기관"?"대상 기관을 선택하거나 붙여 넣으세요.":
     missing.length?missing[0]+"을 입력해 주세요.":
-    mail?"시작하면 기존 회신부터 확인합니다.":"시작하면 "+names.length+"곳의 작성 링크가 생깁니다. 자동으로 발송되지 않습니다.";
+    mail?"기존 회신부터 자동으로 모읍니다. 요청 메일은 다시 보내지 않습니다.":
+      names.length+"곳의 작성 링크를 만듭니다. "+(Object.keys(addressBook).length&&mailbox.works?.available?
+      "시작 후 받는 사람을 확인해야 발송됩니다.":"시작 후 기관별 링크를 복사해 전달하세요.");
   function loadMail(item?:Sent){
     requestId.current="";browse(null);fail("");setMail(item);revise(undefined);
     if(!editedTitle?.trim())rename(undefined);

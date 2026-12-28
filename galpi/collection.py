@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
+from . import collection_close as closing
 from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
 from . import collection_roster, collection_compile, collection_review, collection_report
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
@@ -246,6 +247,8 @@ async def dashboard(store, panel, user, job):
         mail,candidates,versions=collection_receipts.describe(db,job,rows,history)
         compilation=collection_compile.describe(db,job)
         report=collection_report.describe(store,db,job,user)
+        closed=closing.receipt(db,job)
+        sent=db.execute("SELECT count(*) FROM collection_dispatch WHERE job=? AND kind='request' AND state='accepted'",(job,)).fetchone()[0]
     by_id = {h["id"]:h for entries in history.values() for h in entries}
     changes = await asyncio.gather(*(changed(panel, r, by_id.get(r["applied"]), bool(mail)) for r in rows))
     targets, dirty = [], []
@@ -264,7 +267,7 @@ async def dashboard(store, panel, user, job):
             status="review" if review else "submitted" if applied else "editing" if edited else "waiting",
             revising=bool(applied and edited),
         ))
-    if dirty:
+    if dirty and not closed:
         from . import collection_briefing
 
         with store.db() as db:
@@ -274,7 +277,7 @@ async def dashboard(store, panel, user, job):
             if any(not applied for _, applied, _ in dirty):
                 collection_briefing.sync_workload(db, job)
                 report = collection_report.describe(store, db, job, user)
-    return dict(id=job, title=item["title"], deadline=item["deadline"], total=len(rows),
+    return dict(id=job, closed=closed, sent=sent, title=item["title"], deadline=item["deadline"], total=len(rows),
                 applied=sum(bool(r["applied"]) for r in rows), targets=targets,compilation=compilation,report=report,
                 delayed=sum(value is None for value,_ in changes),mail=mail,candidates=candidates)
 
@@ -389,11 +392,20 @@ def install(app, routes, user_auth):
     async def detail(job: str, user: Annotated[str, user_auth]):
         return await dashboard(store, panel(), user, job)
 
+    @routes.post("/teams/collections/{job}/closing")
+    async def close_job(user: Annotated[str,user_auth], job:str, change:closing.Change):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            managed(db,user,job)
+            closing.change(db,job,change)
+        return await dashboard(store,panel(),user,job)
+
     @routes.post("/teams/collections/{job}/{target}/accept")
     async def accept(user: Annotated[str,user_auth], job:str,target:str, change:Accept):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             managed(db,user,job)
+            closing.ensure_open(db,job)
             collection_review.accept(db,job,target,change.id,change.previous)
         return await dashboard(store,panel(),user,job)
 
@@ -402,6 +414,7 @@ def install(app, routes, user_auth):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             managed(db,user,job)
+            closing.ensure_open(db,job)
             collection_report.change(store,db,job,user,change)
         return await dashboard(store,panel(),user,job)
 

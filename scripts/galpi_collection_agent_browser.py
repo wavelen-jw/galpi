@@ -166,9 +166,8 @@ def verify_collection_agent(browser, host, code, site, out):
         model.allowed = site.db, form
     lab = site.works_lab
     worker = site.work.state.collection_mail
-    _worker(
-        worker, worker.task.get_loop()
-    )  # The browser's initial check must perform the import.
+    dispatch = {"--agent-directory","--agent-dispatch","--dispatch-compact"}.intersection(sys.argv)
+    _worker(worker, worker.task.get_loop(), 5 if dispatch else None)
     now = datetime.now(timezone.utc)
     requested = now - timedelta(days=1)
     lab.add(REQUEST, requested, TITLE, docs["request"], recipients=AGENCIES)
@@ -447,7 +446,34 @@ def verify_collection_agent(browser, host, code, site, out):
         "Reopened the same job from chat after reload. No duplicate or extra model request."
     )
     if not live:
+        from tests.galpi.test_application import action
         btn(dialog, "닫기").click()
+        for intent, question, label in (
+            ("waiting","아직 안 낸 곳을 보여줘","미제출 기관 보기"),
+            ("remind","미제출 기관에 다시 알려줘","재안내 대상 확인"),
+            ("closing","마감할 수 있을까?","마감 점검"),
+        ):
+            model.replies = [
+                action(TOOL, intent, title="", deadline="", names=[], count=0, mail=None,
+                       report=None, continue_plan=True, view=intent),
+                "현재 취합에서 확인하세요.",
+            ]
+            page.get_by_label("메시지", exact=True).fill(question)
+            btn(page, "전송").click()
+            btn(card,label).click()
+            if intent=="waiting":
+                expect(board.locator(".collection-row")).to_have_count(46)
+            elif intent=="remind":
+                reminder = page.get_by_role("dialog",name="미제출 기관 재안내",exact=True)
+                expect(reminder).to_contain_text("46곳 · 46통")
+                btn(reminder,"취소").click()
+            else:
+                closing=page.get_by_role("dialog",name="마감 전 확인",exact=True)
+                expect(closing).to_contain_text("빠지는 46곳")
+                btn(closing,"현황으로").click()
+            btn(dialog,"닫기").click()
+            assert not lab.sent and jobs()==original
+        passed("Follow-up cards opened missing agencies, reminder preview and closing checks without sending or closing.")
         page.locator("#chat-sidebar .new-chat").click()
         send("이 서식으로 가람시, 누리군에서 금요일까지 자료를 받아 줘.", False)
         preview.click()

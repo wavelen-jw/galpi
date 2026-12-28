@@ -10,7 +10,7 @@ type Letter={id:string;title:string;time:number};
 export type Recipient={name:string;email:string};
 type Attachment={id:string;name:string;expires?:number;expired?:boolean};
 export type Sent=Letter & {generation?:string;deadline:string;recipients:Recipient[];files:Attachment[]};
-export type MailInfo={provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
+export type MailInfo={dispatched?:boolean;provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
 export type Candidate={id:string;source:string;time:number;sender:string;subject:string;filename:string;reason:string;
   target:string|null;difference:Difference|null;issues?:Issue[]};
 export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string;
@@ -173,7 +173,7 @@ export function MailBox({client,mailbox,board,busy,act,preview,initialCheck}:Mai
       <div className="collection-tools">
         <div className="collection-sync">
           <Icon name="mail" size={16}/>
-          <span>{mail.provider==="works"?"네이버웍스":"메일"} · {working?"회신 확인 중…":mail.last?"마지막 확인 "+stamp(mail.last):"‘메일 확인’을 눌러 기존 회신을 불러오세요."}
+          <span>{mail.provider==="works"?"네이버웍스":"메일"} · {mail.dispatched&&"발송한 요청의 회신 자동 확인 · "}{working?"회신 확인 중…":mail.last?"마지막 확인 "+stamp(mail.last):mail.dispatched?"첫 확인 대기":"‘메일 확인’을 눌러 기존 회신을 불러오세요."}
             {mail.ignored>0&&" · 제외 "+mail.ignored+"건"}
             {mail.title&&mail.title!==board.title&&<small>{mail.title}</small>}
           </span>
