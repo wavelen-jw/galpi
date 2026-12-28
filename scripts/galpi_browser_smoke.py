@@ -486,7 +486,7 @@ def check_saved_selection(page, model):
             offsets.append(offsets[-1] + len(part))
         left = glyphs.nth(offsets.index(start))
         right = glyphs.nth(offsets.index(start + len(text)) - 1)
-        left.scroll_into_view_if_needed()
+        left.evaluate('(glyph) => glyph.scrollIntoView({block: "nearest", inline: "nearest"})')
         # Width fitting replaces SVG nodes. Wait for both glyphs to keep
         # the same screen coordinates across two browser paints.
         previous = None
@@ -2916,4 +2916,4 @@ def run(root, browser):
 if __name__ == "__main__":
     expect.set_options(timeout=20000)
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
-        run(Path(tmp) / "home", pw.chromium.launch())
+        run(Path(tmp) / "home", pw.chromium.launch(executable_path=os.getenv("CHROME_BIN") or None))

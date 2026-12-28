@@ -12,17 +12,49 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  verify:
+  scope:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      FULL: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.diff.outputs.docs }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Identify documentation-only changes
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/ci_scope.py >> "$GITHUB_OUTPUT"
+      - run: python3 scripts/galpi_release.py check
+      - run: python3 -m unittest tests.test_ci_scope
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Install pinned Gitleaks
+        run: |
+          mkdir -p "$RUNNER_TEMP/checks"
+          cd "$RUNNER_TEMP/checks"
+          curl -fsSLo leaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  leaks.tgz' | sha256sum -c -
+          tar xf leaks.tgz gitleaks
+          echo "$PWD" >> "$GITHUB_PATH"
+      - run: make secrets
+
+  application:
+    needs: scope
+    if: needs.scope.outputs.docs != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
@@ -30,33 +62,55 @@ jobs:
             requirements.lock
             requirements-qa.txt
             requirements-ocr.txt
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.1'
           cache: npm
-      - name: Prepare local checks
+      - run: make install-quick
+      - name: Check public SDK compatibility, TypeScript and frontend build
+        run: make build
+      - run: make lint
+      - run: make typecheck-python
+      - run: make test-js
+
+  database:
+    needs: scope
+    if: needs.scope.outputs.docs != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [accounts, boundaries]
+    steps:
+      - *checkout
+      - *python
+      - &dependencies
+        name: Prepare local checks
         run: |
           sudo apt-get update
           sudo apt-get install -y poppler-utils fonts-noto-cjk postgresql-16 postgresql-16-pgvector
-          mkdir -p "$RUNNER_TEMP/checks"
-          cd "$RUNNER_TEMP/checks"
-          curl -fsSLo leaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  leaks.tgz' | sha256sum -c -
-          tar xf leaks.tgz gitleaks
-          echo "$PWD" >> "$GITHUB_PATH"
-      - name: Build, static checks and critical regressions
-        if: env.FULL != 'true'
-        run: |
-          make install-quick build lint typecheck test-quick
-          gitleaks git --config .gitleaks.toml --no-banner --redact=100 .
-      - name: Full suite including Chromium and SBOM
-        if: env.FULL == 'true'
-        run: |
-          make install
-          .venv/bin/python -m playwright install-deps chromium
-          make verify
+      - run: make install-python
+      - name: Critical Python regressions with disposable PostgreSQL
+        run: make test-${{ matrix.suite }}
+
+  full:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *python
+      - *node
+      - *dependencies
+      - run: make install
+      - run: .venv/bin/python -m playwright install-deps chromium
+      - run: make build
+      - run: make lint typecheck-python sbom
+      - run: make test
+      - run: make test-e2e
       - name: Verify real Korean OCR on PNG, JPEG, WEBP and PDF
-        if: env.FULL == 'true'
         run: |
           mkdir -p .models/ocr output
           python3.12 -m venv .venv-ocr
@@ -66,3 +120,38 @@ jobs:
           tar -xf output/table.tar -C .models/ocr --strip-components=2 ./RT-DETR-L_wired_table_cell_det_infer/inference.json ./RT-DETR-L_wired_table_cell_det_infer/inference.pdiparams
           sha256sum -c docs/ocr-models.sha256
           .venv/bin/python -m pytest -q tests/backend/test_archive_ocr.py::test_ocr_local
+
+  security:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *python
+      - *node
+      - run: make install-security
+      - run: make -k security-audits
+
+  verify:
+    if: always()
+    needs: [scope, secrets, application, database, full, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every selected check
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          jobs = json.loads(os.environ["RESULTS"])
+          required = {"scope", "secrets"}
+          if os.environ["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch"):
+              required.update(("full", "security"))
+          elif jobs["scope"]["outputs"].get("docs") != "true":
+              required.update(("application", "database"))
+          for name, job in jobs.items():
+              print(name, job["result"])
+          if any(jobs[name]["result"] != "success" for name in required):
+              raise SystemExit(1)
+          PYTHON

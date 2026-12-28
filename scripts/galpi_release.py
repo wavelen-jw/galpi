@@ -206,6 +206,9 @@ def release(args):
     if version == base:
         require(git("rev-parse", f"v{base}^{{commit}}") == sha and live == sha,
                 "기존 배포 태그가 다른 커밋을 가리킵니다.")
+    if args.action == "deploy" and live != sha and args.candidate:
+        subprocess.run([".venv/bin/python", "-m", "scripts.release_preflight", args.candidate], check=True)
+        require(clean_main() == sha, "검사 중 배포 커밋이 바뀌었습니다.")
     if args.push:
         git("push", "--no-follow-tags", "origin", f"{sha}:refs/heads/main")
     if args.action == "deploy" and live != sha:
@@ -219,6 +222,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["check", "prepare", "deploy", "finish"])
     parser.add_argument("--bump", choices=["auto", "major", "minor", "patch"], default="auto")
+    parser.add_argument("--candidate", type=Path, help="조립된 배포 후보 디렉터리")
     parser.add_argument("--script", type=Path, help="운영 전환을 담당하는 서버의 Bash 스크립트")
     parser.add_argument("--push", action="store_true", help="origin/main 및 검증한 태그도 푸시")
     args = parser.parse_args()
