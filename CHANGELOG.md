@@ -4,6 +4,11 @@
 
 ## 2.6.0
 
+- `70eac30a8329` `Align market search and direct actions, preserve collection filter results on mobile and verify Galpi 2.6`
+- `82672351c386` `Register the collection agent in the market with per-account membership independent of jobs`
+- `f69ae7a28884` `Offer generated passwords and email-verified reissue alongside email login`
+- `e919125e6d53` `Separate account skill registration from automatic selection and preserve authoring contracts`
+- `3557f993600d` `Verify compact skill calls, isolated draft recovery, mobile sharing and on-document editing`
 - `09b436b12d0a` `Use one market for discovery and keep skill selection, file merging and collection actions distinct`
 - `8cbf875452cf` `Type collection and office exchange data and separate the editing transport from chat providers`
 - `9779fd5a614c` `Verify one writing function for personal and provided skills and document opt-out design`
