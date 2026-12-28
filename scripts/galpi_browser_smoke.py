@@ -1673,6 +1673,11 @@ def run(root, browser):
     mock_editor = Recorder()
     mock_editor.key = "fixture/editor"
     site = create_site(editor=mock_editor, bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
+    if os.getenv("CHECK_EMAIL_PASSWORD"):
+        from tests.galpi.test_email_login import Mail
+        mail = Mail()
+        a = site.accounts
+        site.accounts = type(a)(a.db, a.archive, a.models, mailer=mail)
     issues = []
     faults = set()
     held_sidebar = []
@@ -1797,6 +1802,51 @@ def run(root, browser):
         p.go_back()
         p.get_by_role("link", name="회원가입").click()
         print("PASS public landing, report examples and account navigation",flush=True)
+        if os.getenv("CHECK_EMAIL_PASSWORD"):
+            p.get_by_label("이메일", exact=True).fill(EMAIL)
+            btn(p, "계속하기").click()
+            otp = p.locator("input[name=otp]")
+            expect(otp).to_be_visible()
+            otp.fill(mail.sent.pop(EMAIL))
+            btn(p, "계속하기").click()
+            p.get_by_label("이름", exact=True).fill(name)
+            p.get_by_label("가입코드", exact=True).fill(invite_code)
+            btn(p, "가입하기").click()
+            issued = p.locator("#issued-password").input_value()
+            assert len(issued) == 23
+            btn(p, "보관했어요. 시작하기").click()
+            expect(p.locator(".topbar .page-title")).to_have_text("새 대화")
+            phone = visit(True)
+            phone.emulate_media(color_scheme="dark")
+            phone.get_by_role("link", name="로그인", exact=True).click()
+            btn(phone, "비밀번호로 로그인").click()
+            phone.get_by_label("이메일", exact=True).fill(EMAIL)
+            phone.get_by_label("비밀번호", exact=True).fill(issued)
+            btn(phone, "로그인").click()
+            expect(phone.get_by_label("메시지", exact=True)).to_be_visible()
+            assert not mail.sent and not issues and not sends
+            from galpi import web_access
+            with site.accounts.db() as db:
+                db.execute("DELETE FROM settings WHERE name=?", (web_access.key("email-otp", EMAIL),))
+            reset = visit()
+            reset.get_by_role("link", name="로그인", exact=True).click()
+            btn(reset, "비밀번호로 로그인").click()
+            reset.get_by_label("이메일", exact=True).fill(EMAIL)
+            btn(reset, "비밀번호를 잊으셨나요?").click()
+            btn(reset, "인증번호 받기").click()
+            otp = reset.locator("input[name=otp]")
+            expect(otp).to_be_visible()
+            otp.fill(mail.sent.pop(EMAIL))
+            btn(reset, "인증하고 비밀번호 받기").click()
+            assert reset.locator("#issued-password").input_value() != issued
+            btn(reset, "보관했어요. 시작하기").click()
+            expect(reset.locator(".topbar .page-title")).to_have_text("새 대화")
+            assert not sends and not issues
+            for page in (reset, phone, p):
+                page.context.unroute_all(behavior="wait")
+                page.context.close()
+            print("PASS email proof, generated password, independent mobile login and password reset")
+            return
         p.locator("#account-email").fill(EMAIL)
         p.locator("#signup-code").fill(invite_code)
         btn(p, "가입하고 비밀번호 받기").click()

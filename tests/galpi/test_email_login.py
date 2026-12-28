@@ -341,3 +341,41 @@ def test_fixed_trial_week(browsers, monkeypatch):
     assert not client.get(SESSION).json().get("workspace")
     assert client.post(BASE + "login", json=data).status_code == 403
     assert not mail.sent
+
+
+def test_issued_password_requires_proof_and_preserves_workspace(browsers):
+    from galpi import web_access
+    a, b = browsers(), browsers()
+    mail = enable(a)
+    args = dict(verify(a, EMAIL, mail), name="시험", code=a.invite, issuePassword=True)
+    first = a.post(BASE+"complete", json=args)
+    assert first.status_code == 200 and "no-store" in first.headers["cache-control"]
+    password = first.json()["password"]
+    assert len(password) == 23
+    uid = a.get(SESSION).json()["workspace"]
+    assert a.post(BASE+"complete", json=args).status_code == 401
+    login = dict(email=EMAIL, password=password, method="password", remember=True)
+    assert b.post(BASE+"login", json=dict(login, password="incorrect")).status_code == 401
+    mail.sent.clear()
+    result = b.post(BASE+"login", json=login)
+    assert result.json() == {"ok": True} and not mail.sent
+    assert "max-age=7776000" in result.headers["set-cookie"].lower()
+    assert b.get(SESSION).json()["workspace"] == uid
+    with a.web.db() as db:
+        assert password not in db.execute("SELECT verifier FROM galpi_accounts WHERE email=?", (EMAIL,)).fetchone()[0]
+        db.execute("DELETE FROM settings WHERE name=?", (web_access.key("email-otp", EMAIL),))
+    ticket = verify(a, EMAIL, mail)
+    assert a.post(BASE+"complete", json=ticket).json() == {"ok": True}
+    assert b.post(BASE+"login", json=login).is_success
+    with a.web.db() as db:
+        db.execute("DELETE FROM settings WHERE name=?", (web_access.key("email-otp", EMAIL),))
+    renewed = a.post(BASE+"complete", json=dict(verify(a, EMAIL, mail), issuePassword=True))
+    assert renewed.is_success and renewed.json()["password"] != password
+    assert not b.get(SESSION).json()["workspace"]
+    assert b.post(BASE+"login", json=login).status_code == 401
+    login["password"] = renewed.json()["password"]
+    assert b.post(BASE+"login", json=login).is_success
+    assert b.get(SESSION).json()["workspace"] == uid
+    with a.web.db() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("work.suspended."+uid, "1"))
+    assert b.post(BASE+"login", json=login).status_code == 401

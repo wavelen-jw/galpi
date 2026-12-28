@@ -1,10 +1,10 @@
 import {localTime} from "./versionLabel";
-import {useEffect,useState} from "react";
-import {Brand,Modal} from "./ui";
+import {useEffect,useRef,useState} from "react";
+import {Brand,Icon,Modal} from "./ui";
 
 const errors:Record<string,string>={
   too_many:"요청이 많습니다. 잠시 후 다시 시도하세요.",
-  credentials:"시험 계정 또는 비밀번호를 확인하세요.",
+  credentials:"이메일과 발급 비밀번호를 확인하세요.",
   otp:"번호가 틀렸거나 만료됐습니다. 필요하면 새 번호를 받으세요.",
   legacy:"기존 비밀번호를 확인하세요. 분실했다면 기존 기기에서 인증하거나 관리자에게 문의하세요.",
   unavailable:"계정 상태를 관리자에게 확인하세요.",
@@ -25,12 +25,27 @@ async function post(path:string,data:object,workspace=""){
 export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;initial?:string}){
   const [email,address]=useState(initial||""),[step,go]=useState("email"),[challenge,set]=useState("");
   const [code,requireCode]=useState(false),[busy,lock]=useState(false),[error,warn]=useState("");
+  const [issue,requestPassword]=useState(false),[issued,showPassword]=useState(""),[notice,notify]=useState("");
+  const field=useRef<HTMLInputElement>(null);
+  const entering=step==="email"||step==="password";
+  function reset(next:string,generate=false){
+    set("");go(next);warn("");requestPassword(generate);
+  }
+  async function copy(){
+    try{await navigator.clipboard.writeText(issued);notify("비밀번호를 복사했습니다.");}
+    catch{field.current?.select();notify("선택한 비밀번호를 직접 복사하세요.");}
+  }
   const [wait,tick]=useState(0);
   useEffect(()=>{if(wait){const id=setTimeout(()=>tick(wait-1),1000);return ()=>clearTimeout(id);}},[wait]);
   async function run(form:FormData,resend=false){
     if(busy)return;
     lock(true);warn("");
     try{
+      if(issued){await connected();return;}
+      if(step==="password"){
+        await post("login",{method:"password",email:email.trim(),password:form.get("password"),remember:form.has("remember")});
+        await connected();return;
+      }
       if(step==="email"||resend){
         const r=await post("send-code",{email:email.trim()});
         if(r.step==="trial"){go("trial");return;}
@@ -44,20 +59,43 @@ export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;init
       if(step==="otp"){
         const r=await post("verify-code",{email:email.trim(),challenge,otp:form.get("otp")});
         ticket=r.challenge;set(ticket);requireCode(r.requiresCode);go(r.step);
+        if(r.step==="signup")requestPassword(true);
         if(r.step!=="login")return;
       }
-      await post("complete",{email:email.trim(),challenge:ticket,name:form.get("name"),password:form.get("password"),
+      const result=await post("complete",{issuePassword:issue,email:email.trim(),challenge:ticket,name:form.get("name"),password:form.get("password"),
         code:form.get("code"),remember:form.has("remember")});
+      if(result.password){showPassword(result.password);return;}
       await connected();
     }catch(e){warn(String(e).replace(/^Error: /,""));}finally{lock(false);}
   }
   return <main className="entry account-entry">
-    <a className="wordmark" href="#home"><Brand size={33}/>모두의 행정AI</a>
+    <a className="wordmark" href={busy||issued?undefined:"#home"}><Brand size={33}/>모두의 행정AI</a>
     <div className="entry-body"><div className="entry-content">
-    <h1>{({email:"로그인 또는 가입",trial:"시험 계정 로그인",otp:"이메일을 확인하세요",legacy:"기존 계정 확인",signup:"회원가입",login:"로그인"} as Record<string,string>)[step]}</h1>
-    <p>{step==="email"?"가입 가능한 주소로 Gmail을 통해 인증번호를 보내 드립니다.":email}</p>
-    <form className="email-auth" onSubmit={e=>{e.preventDefault();void run(new FormData(e.currentTarget));}}>
-      {step==="email"&&<label>이메일<input autoFocus type="email" autoComplete="email" required value={email} onChange={e=>address(e.target.value)}/></label>}
+    {issued?<div className="account-issued">
+      <h1>비밀번호가 발급됐습니다</h1>
+      <p>{email} 계정으로 로그인했습니다. 다른 기기에서도 쓸 수 있도록 비밀번호를 보관하세요.</p>
+      <label htmlFor="issued-password">발급 비밀번호</label>
+      <div className="issued-box">
+        <input id="issued-password" ref={field} value={issued} readOnly autoComplete="off"
+          spellCheck={false} onFocus={e=>e.currentTarget.select()}/>
+        <button className="icon-btn" type="button" aria-label="비밀번호 복사" onClick={copy}>
+          <Icon name="copy" size={17}/></button>
+      </div>
+      <div className="copy-status" role="status">{notice||"이 화면에서 한 번만 표시됩니다."}</div>
+      {error&&<div role="alert">{error}</div>}
+      <button type="button" className="primary full" disabled={busy} onClick={()=>void run(new FormData())}>보관했어요. 시작하기</button>
+    </div>:<>
+    <h1>{({password:"비밀번호 로그인",email:"로그인 또는 가입",trial:"시험 계정 로그인",otp:"이메일을 확인하세요",legacy:"기존 계정 확인",signup:"회원가입",login:"로그인"} as Record<string,string>)[step]}</h1>
+    <p>{step==="email"?(issue?"이메일 인증을 마치면 새 비밀번호가 한 번 표시됩니다.":"가입 가능한 주소로 인증번호를 보내 드립니다."):step==="password"?"발급받은 비밀번호로 로그인하세요.":email}</p>
+    <form method="post" className="email-auth" onSubmit={e=>{e.preventDefault();void run(new FormData(e.currentTarget));}}>
+      {entering&&<label>이메일<input autoFocus name="email" type="email" autoComplete="username" readOnly={busy} required value={email} onChange={e=>address(e.target.value)}/></label>}
+      {step==="password"&&<label>비밀번호<input type="password" name="password" required readOnly={busy}
+        maxLength={128} autoComplete="current-password"/></label>}
+      {["email","otp","legacy","signup"].includes(step)&&<div>
+        <label><input type="checkbox" checked={issue} disabled={busy} onChange={e=>requestPassword(e.target.checked)}/>
+          {step==="signup"?"로그인 비밀번호도 발급받기":"인증 후 비밀번호 발급·재발급"}</label>
+        {issue&&step!=="signup"&&<small>새 비밀번호가 발급되면 기존 비밀번호와 다른 기기의 로그인이 해제됩니다.</small>}
+      </div>}
       {step==="otp"&&<><label>인증번호 · 5분 이내 입력<input key={challenge} autoFocus name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></label>
         <button type="button" className="account-switch" disabled={busy||!!wait} onClick={()=>void run(new FormData(),true)}>다시 보내기 {wait?wait+"초":""}</button></>}
       {step==="trial"&&<label>시험 계정 비밀번호<input autoFocus type="password" name="password" required autoComplete="current-password"/></label>}
@@ -67,9 +105,12 @@ export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;init
         <small><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a>과 <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a>을 확인하세요. 모델 개선 참여는 개인화에서 끌 수 있습니다.</small></>}
       {step!=="trial"&&<label><input type="checkbox" name="remember" /> 개인 기기에서 90일간 로그인 유지</label>}
       {error&&<div role="alert">{error}</div>}
-      <button disabled={busy} className="primary full">{busy?"처리 중…":step==="email"&&!email.trim().toLowerCase().endsWith("@example.org")?"인증번호 받기":step==="signup"?"가입하기":"계속하기"}</button>
-      {step!=="email"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>{set("");go("email");warn("");}}>이메일 다시 입력</button>}
-    </form></div></div>
+      <button disabled={busy} className="primary full">{busy?"처리 중…":step==="email"&&(issue||!email.trim().toLowerCase().endsWith("@example.org"))?"인증번호 받기":step==="password"?"로그인":step==="signup"?"가입하기":issue&&step!=="trial"?"인증하고 비밀번호 받기":"계속하기"}</button>
+      {step==="email"?<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("password")}>비밀번호로 로그인</button>:<>
+        {step==="password"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("email",true)}>비밀번호를 잊으셨나요?</button>}
+        <button type="button" disabled={busy} className="account-switch" onClick={()=>reset("email")}>{step==="password"?"이메일 인증번호로 로그인":"이메일 다시 입력"}</button>
+      </>}
+    </form></>}</div></div>
   </main>;
 }
 

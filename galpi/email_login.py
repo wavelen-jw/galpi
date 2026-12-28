@@ -12,6 +12,8 @@ from . import web_access as access, shared
 from .account_mail import AccountError, address
 from .accounts import (
     _matches,
+    _HASH_SLOTS,
+    generate_password,
     _display_name,
     _TOKEN,
     _verifier,
@@ -108,11 +110,78 @@ def trial_remaining(email):
     return remaining if 0 < remaining <= 86400 else 0
 
 
+def _start(accounts, db, current, token, device, uid, now, age, agent):
+    shared.ensure(db, uid, accounts.models.for_workspace(db, uid))
+    accounts._issue(db, current, token, device, uid, now, age)
+    browser = next(
+        (
+            label
+            for key, label in (
+                ("Edg/", "Edge"),
+                ("Firefox/", "Firefox"),
+                ("Chrome/", "Chrome"),
+                ("Safari/", "Safari"),
+            )
+            if key in agent
+        ),
+        "브라우저",
+    )
+    platform = next(
+        (
+            k
+            for k in ("Android", "iPhone", "iPad", "Windows", "Mac", "Linux")
+            if k in agent
+        ),
+        "",
+    )
+    write(
+        db,
+        "work.device-info." + accounts.session(token, device),
+        platform + " " + browser,
+    )
+    write(db, "work.last-login." + uid, str(now))
+
+
+def _password_login(accounts, email, data, device, current, peer, agent):
+    password = data.get("password")
+    if (set(data) - {"method", "email", "password", "remember"}
+            or not isinstance(password, str) or not password.isascii() or not 1 <= len(password) <= 128):
+        raise AccountError(401, "credentials")
+    buckets = accounts._reserve("login", email, peer)
+    if not _HASH_SLOTS.acquire(blocking=False):
+        raise AccountError(429, "too_many")
+    try:
+        with accounts.db() as db:
+            row = db.execute("SELECT workspace,verifier FROM galpi_accounts WHERE email=?", (email,)).fetchone()
+        if not _matches(row[1] if row else None, password) or not row:
+            raise AccountError(401, "credentials")
+    finally:
+        _HASH_SLOTS.release()
+    uid, verifier = row
+    token = secrets.token_urlsafe(32)
+    device = device if _TOKEN.fullmatch(device) else secrets.token_urlsafe(32)
+    age = REGISTERED_AGE if data.get("remember") is True else LOGIN_AGE
+    with accounts.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # Never activate an old trial, legacy or temporary credential by switching modes.
+        match = db.execute("""SELECT 1 FROM galpi_accounts WHERE email=? AND workspace=? AND verifier=?
+            AND delivering=0 AND first_login IS NOT NULL AND temporary_until IS NULL AND claim IS NULL""",
+                           (email, uid, verifier)).fetchone()
+        if (not match or not read(db, "work.verified." + uid)
+                or not read(db, "work.password-enabled." + uid) or read(db, "work.suspended." + uid)):
+            raise AccountError(401, "credentials")
+        _start(accounts, db, current, token, device, uid, int(time.time()), age, agent)
+        accounts._success(db, buckets)
+    return {"ok": True}, (token, device, age)
+
+
 def login(accounts, action, data, device, current, peer, agent="", *, audit=None):
     if not isinstance(data, dict):
         raise AccountError(400, "request")
     email = address(data.get("email"))
     if action == "login":
+        if data.get("method") == "password":
+            return _password_login(accounts, email, data, device, current, peer, agent)
         if not trial_remaining(email):
             raise HTTPException(403)
         return accounts.handle(action, data, device, current, peer)
@@ -248,7 +317,16 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
                 )
             except HTTPException as exc:
                 raise AccountError(exc.status_code, "code") from None
-        verifier = _verifier(secrets.token_urlsafe(32))
+    issued = generate_password() if data.get("issuePassword") is True else None
+    if issued or not row:
+        if not _HASH_SLOTS.acquire(blocking=False):
+            raise AccountError(429, "too_many")
+        try:
+            verifier = _verifier(issued or secrets.token_urlsafe(32))
+        finally:
+            _HASH_SLOTS.release()
+    else:
+        verifier = row[1]
     token = secrets.token_urlsafe(32)
     device = device if _TOKEN.fullmatch(device) else secrets.token_urlsafe(32)
     age = REGISTERED_AGE if data.get("remember") is True else LOGIN_AGE
@@ -287,38 +365,15 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
             )
         write(db, "work.verified." + uid, "1")
         write(db, key, json.dumps(dict(sent=json.loads(read(db, key))["sent"])))
-        shared.ensure(db, uid, accounts.models.for_workspace(db, uid))
-        accounts._issue(db, current, token, device, uid, now, age)
-        browser = next(
-            (
-                label
-                for key, label in (
-                    ("Edg/", "Edge"),
-                    ("Firefox/", "Firefox"),
-                    ("Chrome/", "Chrome"),
-                    ("Safari/", "Safari"),
-                )
-                if key in agent
-            ),
-            "브라우저",
-        )
-        platform = next(
-            (
-                k
-                for k in ("Android", "iPhone", "iPad", "Windows", "Mac", "Linux")
-                if k in agent
-            ),
-            "",
-        )
-        write(
-            db,
-            "work.device-info." + accounts.session(token, device),
-            platform + " " + browser,
-        )
-        write(db, "work.last-login." + uid, str(now))
+        if issued:
+            if row:
+                revoke(db, uid)
+                db.execute("UPDATE galpi_accounts SET verifier=? WHERE workspace=?", (verifier, uid))
+            write(db, "work.password-enabled." + uid, "1")
+        _start(accounts, db, current, token, device, uid, now, age, agent)
     if audit is not None:
         audit["result"] = "login" if row else "signup"
-    return {"ok": True}, (token, device, age)
+    return ({"ok": True, "password": issued} if issued else {"ok": True}), (token, device, age)
 
 
 def root(uid):
