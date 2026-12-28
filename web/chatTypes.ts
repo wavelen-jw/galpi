@@ -47,7 +47,7 @@ export type StatisticsPreview = {
   caption?:string; tables?:(StatisticsTable & {label:string})[];
 };
 export type Statistics = StatisticsPreview & StatisticsTable & {digest:string};
-export type Ref = { url?:string; updated?:number; article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string };
+export type Ref = { url?:string; updated?:number; article?:string; slideNumber?:number; slides?:{page:number;mime:string;data:string}[]; source: string; title: string; location: string; version?: string|number; excerpt?: string; reviewComments?:string[]; reviewUnknown?:boolean };
 type MethodReceipt = {
   connectionUse?:{used:boolean;name?:string;version?:string};
   materials?:{name:string;role:"example"|"knowledge"|"template";location:string;excerpt:string}[];

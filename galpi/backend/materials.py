@@ -366,7 +366,7 @@ def document_format(db, sid, name, warnings):
                                       for w in warnings) else "")
 
 
-def passage_row(row, *, include_structure=True, model_view=False):
+def passage_row(row, *, include_structure=True, model_view=False, review_details=False):
     """Project persisted marks once, beside body; leave legacy structure intact."""
     value = dict(row)
     raw = value.pop("structure")
@@ -376,8 +376,13 @@ def passage_row(row, *, include_structure=True, model_view=False):
         if not model_view and (notes := meta.pop("notes", None)):
             # Plain previews cannot express review roles. Never flatten a
             # comment into body text, nor reuse marks at shifted offsets.
-            value["body"] = "".join(p["text"] for p in _document_parts(value["body"], notes)
-                                    if p["kind"] == "body")
+            parts = _document_parts(value["body"], notes)
+            value["body"] = "".join(p["text"] for p in parts if p["kind"] == "body")
+            if review_details:
+                if any(p["kind"] == "undetermined" for p in parts):
+                    value["reviewUnknown"] = True
+                else:
+                    value["reviewComments"] = [p["text"] for p in parts if p["kind"] == "review_comment"]
             meta.pop("marks", None)
         marks = meta.pop("marks", None)
         if marks:
@@ -388,9 +393,9 @@ def passage_row(row, *, include_structure=True, model_view=False):
     return value
 
 
-def excerpt(db, sid, start, limit, *, model_view=False):
+def excerpt(db, sid, start, limit, *, model_view=False, review_details=False):
     return [
-        passage_row(r, model_view=model_view)
+        passage_row(r, model_view=model_view, review_details=review_details)
         for r in db.execute(
             "select n,loc,body,structure from blocks where source=? and n>=? order by n limit ?",
             (sid, start, limit),

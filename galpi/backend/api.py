@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
 from .store import DEFAULT_DATA_DIR, match_excerpt, search_text, Store, uid, dump, digest, now, studio_turn
-from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
+from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt, passage_row
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
 from .preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, Preview
@@ -439,13 +439,15 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if work and r["location"] != "file":
                     # Resolve the exact cited block here. The old client fetched
                     # every preceding page just to locate a single paragraph.
-                    matches = db.execute("select body,n from blocks where source=? and loc=? limit 2",
+                    matches = db.execute("select body,n,structure from blocks where source=? and loc=? limit 2",
                                          (r["source"], r["location"])).fetchall()
                     if len(matches) == 1:
                         if r["location"].startswith("line "):
                             from .citation_details import article
                             r = r | {"article": article(db, r["source"], matches[0][1])}
-                        return r | {"version": doc["version"], "excerpt": matches[0][0]}
+                        preview = passage_row(matches[0], include_structure=False, review_details=True)
+                        review = {k: preview[k] for k in ("reviewUnknown", "reviewComments") if k in preview}
+                        return r | {"version": doc["version"], "excerpt": preview["body"]} | review
             elif r["source"].startswith("T"):
                 origin = one(db, "turns", r["source"], o)
                 if db.execute(
@@ -898,10 +900,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         return attachment_response(request, store.file_dir / row["hash"], row["name"])
 
     @app.get("/api/files/{sid}/passages")
-    def passages(sid: str, o: Annotated[str, authenticated], start: int = 1):
+    def passages(sid: str, o: Annotated[str, authenticated], start: int = 1, review_details: bool = False):
         with store.db() as db:
             one(db, "sources", sid, o)
-            return excerpt(db, sid, max(1, start), 100)
+            return excerpt(db, sid, max(1, start), 100, review_details=review_details)
 
     @app.delete("/api/files/{sid}")
     async def del_file(sid: str, o: Annotated[str, authenticated]):

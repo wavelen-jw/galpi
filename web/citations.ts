@@ -3,7 +3,7 @@ export function citedNumbers(answer: string, available = Number.MAX_SAFE_INTEGER
   const numbers = new Set<number>();
   for (const match of answer.matchAll(/\[([^[\]\n]{1,256})\]/g)) {
     const group: number[] = [];
-    for (const part of match[1].split(/[,，]/)) {
+    for (const part of match[1].split(/[,，·ㆍ・]/)) {
       const range = /^\s*S(\d+)(?:\s*[-–—]\s*S(\d+))?\s*$/.exec(part);
       if (!range) { group.length = 0; break; }
       const start = Number(range[1]), end = Number(range[2] ?? range[1]);
@@ -89,7 +89,7 @@ export function answerView(text:string, available:number) {
 
 // Display only. Keep the answer, downloads and future-turn authority unchanged.
 export function displayCitations(text:string, refs:ReadonlyArray<{source:string;location:string}>) {
-  if (!refs.length || !/【\s*S|\|\s*S\d+\s*\(line /i.test(text)) return text;
+  if (!refs.length || !/[【(（]\s*S|\|\s*S\d+\s*\(line /i.test(text)) return text;
   let fence="", column=-1;
   return text.split("\n").map((line, i, lines)=>{
     const marker=line.match(/^ {0,3}(\x60{3,}|~{3,})/)?.[1];
@@ -117,8 +117,13 @@ export function displayCitations(text:string, refs:ReadonlyArray<{source:string;
         }
       }
     }
-    return line.replace(/(\x60+).*?\1|https?:\/\/\S+|\\.|!?\[[^\]\n]*\]\([^)\n]*\)|【(\s*S\d+(?:[\s,，–—-]+S\d+)*\s*)】/gu,
-      (token,_,label)=>label && citedNumbers("["+label+"]",refs.length).size ? "["+label+"]" : token);
+    return line.replace(/(\x60+).*?\1|https?:\/\/\S+|\\.|!?\[[^\]\n]*\]\([^)\n]*\)|【(\s*S\d+(?:[\s,，·ㆍ・–—-]+S\d+)*\s*)】|(?<!\])\((\s*S\d+(?:\s*[,，·ㆍ・]\s*S\d+)+\s*)\)|（(\s*S\d+(?:\s*[,，·ㆍ・]\s*S\d+)+\s*)）/gu,
+      (token,_,corner,round,wide)=>{
+        const label=corner||round||wide;
+        if (!label) return token;
+        const numbers=citedNumbers("["+label+"]",refs.length);
+        return numbers.size && [...numbers].every(n=>refs[n-1]?.source) ? "["+label+"]" : token;
+      });
   }).join("\n");
 }
 

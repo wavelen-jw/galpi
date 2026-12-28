@@ -57,7 +57,8 @@ import {answerView,displayCitations,documentBody} from "../web/citations.ts";
 test("show supplied CJK-bracket citations without changing literal text or guessing refs",()=>{
   const refs=Array.from({length:7},(_,n)=>({source:"D1",location:"line "+(n+1)}));
   assert.equal(displayCitations("장소【S5】 인원【S6，S7】",refs),"장소[S5] 인원[S6，S7]");
-  for (const literal of ["【S0】","【S5，S8】","【S1-S8】","【S5]","【참고】",
+  assert.equal(displayCitations("동일하며(S3·S4·S6·S7) （S1, S2）",refs),"동일하며[S3·S4·S6·S7] [S1, S2]");
+  for (const literal of ["(S3·S8)", "(S1)", "[링크](S3·S4)", "https://example.org/(S3·S4)", "【S0】","【S5，S8】","【S1-S8】","【S5]","【참고】",
     "\\【S5】", "코드 \x60【S5】\x60","~~~\n【S5】\n~~~","[【S5】](link)"])
     assert.equal(displayCitations(literal,refs),literal);
   assert.equal(displayCitations("【S1】",[]),"【S1】");

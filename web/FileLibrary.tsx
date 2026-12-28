@@ -698,7 +698,7 @@ export function FileLibrary(p: Props) {
             <span>{home?"아직 관련 파일이 없습니다":scope===undefined||scope===""?"파일을 끌어 놓거나 선택하세요. 미분류에 저장됩니다.": "파일을 끌어 놓거나 선택하세요."}</span>
             {p.picking&&scope!==undefined&&<button type="button" className="secondary" onClick={()=>personal(undefined)}>다른 업무공간에서 찾기</button>}</>}
           {!empty && paged && <div className="file-finder"><Icon name="search" size={18}/>
-            <input type="search" ref={searchField} onKeyDown={e=>{if(e.key==="Escape"&&query){e.stopPropagation();e.preventDefault();clearSearch();}}} autoFocus={searchAll} aria-label="파일명 또는 본문 검색" placeholder="저장된 파일명 또는 본문 검색"
+            <input type="search" ref={searchField} onKeyDown={e=>{if(e.key==="Escape"&&query){e.stopPropagation();e.preventDefault();clearSearch();}}} autoFocus={searchAll} aria-label="파일명 또는 본문 검색" placeholder="파일명 또는 본문 검색 (검토 메모 제외)"
               maxLength={256} value={query} onChange={e=>setQuery(e.currentTarget.value)}/>
           </div>}
           <input type="file" aria-label="업무공간 파일 첨부" ref={filePicker} hidden multiple disabled={!canUpload||scope===null} onChange={e=>{

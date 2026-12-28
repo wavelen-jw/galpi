@@ -47,3 +47,16 @@ def test_preview_rebases_marks_and_review_parts_at_both_edges():
     full = model_passage(row)
     assert "".join(p["text"] for p in full["parts"]) == row["body"]
     assert full["marks"] == row["marks"] and "_focus" not in full
+
+
+def test_citation_separates_review_text_and_hides_uncertain_boundaries():
+    from galpi.backend.materials import passage_row
+
+    row = dict(body="교육은 99명38명", structure=json.dumps(dict(notes=[dict(start=4, end=7, memo=1)])))
+    assert passage_row(row, include_structure=False) == dict(body="교육은 38명")
+    assert passage_row(row, include_structure=False, review_details=True) == dict(
+        body="교육은 38명", reviewComments=["99명"])
+    for notes in ("unknown", [dict(start=4, end=77)]):
+        row["structure"] = json.dumps(dict(notes=notes))
+        assert passage_row(row, include_structure=False, review_details=True) == dict(
+            body="", reviewUnknown=True)

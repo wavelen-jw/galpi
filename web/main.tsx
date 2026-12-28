@@ -295,7 +295,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [scanLocation,setScanLocation]=useState("");
   const evidenceId=useRef(0);
   const [markdownView,setMarkdownView]=useState(false);
-  function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false,connector?:ConnectorEvidence){
+  type ReviewEvidence=Pick<Ref,"reviewComments"|"reviewUnknown">;
+  const [reviewEvidence,setReviewEvidence]=useState<ReviewEvidence>();
+  function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false,connector?:ConnectorEvidence,review?:ReviewEvidence){
+    setReviewEvidence(review);
     setConnectorEvidence(connector);setMarkdownView(markdown);evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);
   }
   function returnToSource(tid:string){
@@ -1778,7 +1781,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         const published = r.updated && r.updated>0 ? "갱신 "+new Date(r.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}) : "";
         const metadata = ["S"+number,r.title,r.version && "판본 "+r.version,published].filter(Boolean).join(" · ");
         EV(metadata+"\n\n"+r.excerpt,r.source,r.location,r.slides,false,{url:sourceUrl(r.url)?.href,statistics:r.statistics});
-      } else EV([label,position,cellText(r.location,r.excerpt)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides);
+      } else EV([label,position,cellText(r.location,r.excerpt)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides,false,undefined,r);
       return;
     }
     if (r.source.startsWith("https://") || r.source.startsWith("http://")) {
@@ -1789,7 +1792,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       let start = 1;
       while (true) {
         const rows = await req(
-          "/files/" + r.source + "/passages?start=" + start,
+          "/files/" + r.source + "/passages?review_details=true&start=" + start,
         );
         const matches =
           r.location === "file"
@@ -1797,7 +1800,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             : rows.filter((b: { loc: string }) => b.loc === r.location);
         if (matches.length) {
           EV([label,matches.map((b:{loc:string;body:string})=>r.location==="file" ? sourceLocation(b.loc)+" · "+cellText(b.loc,b.body) : cellText(b.loc,b.body)).join("\n"),
-            r.title+" · "+sourceLocation(r.location)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides);
+            r.title+" · "+sourceLocation(r.location)].filter(Boolean).join("\n\n"),r.source,r.location,r.slides,false,undefined,{
+              reviewComments:matches.flatMap((b:ReviewEvidence)=>b.reviewComments??[]),
+              reviewUnknown:matches.some((b:ReviewEvidence)=>b.reviewUnknown)
+            });
           return;
         }
         if (rows.length < 100) break;
@@ -2709,6 +2715,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           <StatisticsSummary data={connectorEvidence.statistics} collapsed/>
           <StatisticsEvidence key={connectorEvidence.statistics.digest} data={connectorEvidence.statistics} save={saveBlob}/>
         </> : <pre>{evidence}</pre>}
+        {reviewEvidence?.reviewUnknown && <p>본문과 검토 메모를 구분할 수 없어 해당 구간을 숨겼습니다. 원본 파일에서 확인하세요.</p>}
+        {!!reviewEvidence?.reviewComments?.length && <details key={[origin,scanLocation].join("/")} className="citation-review">
+          <summary>검토 메모 보기</summary>
+          {reviewEvidence.reviewComments.map((comment,i)=><pre key={i}>{comment}</pre>)}
+        </details>}
         {origin?.startsWith("D")&&/\.xml(?:\/|$)/i.test(scanLocation)&&
           <details><summary>상세 위치</summary><code>{scanLocation}</code></details>}
         {scanImage && <img style={{maxWidth:"100%"}} alt="OCR 원본과 추정 셀 위치" src={"data:image/jpeg;base64,"+scanImage}/>}
