@@ -262,7 +262,7 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
     combo.select_option("solar")
     report = "## 독서 모임 운영 계획\n\n### 추진 방향\n\n○ **(운영)** 12월 시범 적용\n\n### 추진일정\n\n| 시기 | 주요 내용 |\n| --- | --- |\n| 12월 | 모임 접수 |"
     manuscript = "12월 시범 운영을 위해 독서 모임 신청을 받습니다."
-    start = len(solar.inputs)
+    start, edits = len(solar.inputs), len(editor.inputs)
     solar.replies = [manuscript]
     editor.replies = [report]
     if manual:
@@ -280,6 +280,7 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
     expect(p.locator("article .applied-writing")).to_have_count(0)
     expect(p.locator("article .author").last).to_have_text("모행AI · Gemma 4 편집")
     assert len(solar.inputs)-start == (1 if manual else 2)
+    assert len(editor.inputs) == edits + 1
     assert POLICY_SHAPE.splitlines()[0] not in str(solar.inputs[-1])
     assert POLICY_SHAPE in editor.inputs[-1][-1]["content"]
     assert [item["role"] for item in editor.inputs[-1]]==["user","assistant","user"]
@@ -339,15 +340,18 @@ def check_press_release(p, luna, editor):
     p.locator("#chat-sidebar .new-chat").click()
     combo.select_option("luna")
     press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
-    luna.replies=[action("writing_method","press-opening",method="press-release"),
-                  "12월부터 누구나 참여할 수 있는 도서관 프로그램을 확대합니다."]
-    editor.replies = [press]
+    start, edits = len(luna.inputs), len(editor.inputs)
+    luna.replies = [action("writing_method", "press-opening", method="press-release"), press]
+    editor.replies = []
     count_before = p.locator(".doc-card").count()
     msg.fill("도서관 프로그램 확대 보도자료 작성")
     btn(p,"전송").click()
     expect(p.locator(".doc-card")).to_have_count(count_before+1)
     expect(p.locator("article .applied-writing")).to_have_count(0)
     expect(btn(p,"보도자료 서식")).to_have_count(0)
+    assert len(luna.inputs) == start + 2 and len(editor.inputs) == edits and not luna.replies
+    assert "## 출력 서식" in str(luna.inputs[-1])
+    expect(btn(p, "최초 원고 보기")).to_have_count(0)
     watch_document_previews(p)
     p.locator(".doc-card").last.click()
     expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다",timeout=60000)
@@ -1555,12 +1559,15 @@ def check_press_fields(p, luna, editor):
     body="새봄시는 3월 공무원 실습교육을 1차 41명, 2차 46명 등 총 87명을 대상으로 누리관에서 진행한다. 총예산은 261만원이다."
     answer=f"**{title}**\n\n- {sub}\n\n{body}"
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
-    luna.replies=[action("writing_method","press-opening",method="press-release"),body]
-    editor.replies = [answer]
+    start, edits = len(luna.inputs), len(editor.inputs)
+    luna.replies = [action("writing_method", "press-opening", method="press-release"), answer]
+    editor.replies = []
     p.get_by_label("메시지",exact=True).fill("공무원 실습교육 보도자료 작성")
     btn(p,"전송").click()
     card=p.locator(".doc-card").last
     expect(card).to_contain_text("새봄시 공무원 87명",timeout=15000)
+    assert len(luna.inputs) == start + 2 and len(editor.inputs) == edits and not luna.replies
+    assert "## 출력 서식" in str(luna.inputs[-1])
     card.click()
     panel=p.get_by_role("dialog",name="보도자료 서식")
     expect(panel).to_be_visible(timeout=55000)
@@ -2116,6 +2123,16 @@ def run(root, browser):
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
         expect(p.locator(".start-examples")).to_have_count(0)
         composer=p.get_by_label("메시지",exact=True)
+        if os.getenv("CHECK_TURN_NAVIGATION"):
+            from scripts.galpi_chat_browser import check_turn_navigation
+            check_turn_navigation(p, luna, faults, sends)
+            assert not issues, issues
+            return
+        if timings := os.getenv("CHECK_CHAT_TIMINGS"):
+            from scripts.galpi_chat_browser import benchmark
+            benchmark(p, luna, sends, visits, timings)
+            assert not issues, issues
+            return
         if os.getenv("CHECK_TOOL_FLOW"):
             offset = len(visits)
             check_tool_flow(p)

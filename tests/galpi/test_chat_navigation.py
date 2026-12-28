@@ -22,10 +22,14 @@ def test_chat_navigation_and_copy(browsers, site):
         t.set_default_timeout(6000)
         t.on("pageerror", lambda x: print(str(x)[:200]))
 
+        stops = []
+
         def serve(route):
             q = route.request
             if not q.url.startswith(HOST + "/"):
                 return route.abort()
+            if q.method == "POST" and q.url.endswith("/stop"):
+                stops.append(q.url)
             h = {
                 k: v
                 for k, v in q.headers.items()
@@ -70,7 +74,7 @@ def test_chat_navigation_and_copy(browsers, site):
             for model in site.models:
                 model.replies = ["첫 답변", "둘째 답변", "셋째 답변"]
             # Hold the response after the start frame to control the order of completion.
-            t.evaluate("""() => {
+            hold_stream = """() => {
               const f=window.fetch;
               window.sends=0;
               window.fetch=async (...args)=>{
@@ -93,7 +97,8 @@ def test_chat_navigation_and_copy(browsers, site):
                   window.finish=()=>{window.activeChat=null;c.enqueue(e.encode(txt.slice(i)));c.close()}
                 }}),{headers:res.headers});
               }
-            }""")
+            }"""
+            t.evaluate(hold_stream)
 
             def ask(q):
                 msg.fill(q)
@@ -208,5 +213,20 @@ def test_chat_navigation_and_copy(browsers, site):
             expect(buttons.first).to_be_focused()
             buttons.first.press("Enter")
             expect(msg).to_be_focused()
+
+            # Switching chats kept the network stream alive. Only an explicit
+            # stop may send a cancellation, including after returning to a chat.
+            assert not stops
+            t.locator(".new-chat").click()
+            t.evaluate(hold_stream)
+            ask("중지할 질문")
+            msg.fill("중지 후에도 보존할 다음 질문")
+            with t.expect_response(lambda r: r.url.endswith("/stop")) as stopped:
+                t.get_by_role("button", name="중지", exact=True).click()
+            assert stopped.value.ok and len(stops) == 1
+            # The fixture already committed, so the last frame can race stop.
+            t.evaluate("finish()")
+            expect(t.get_by_role("button", name="중지", exact=True)).to_have_count(0)
+            expect(msg).to_have_value("중지 후에도 보존할 다음 질문")
         finally:
             b.close()
