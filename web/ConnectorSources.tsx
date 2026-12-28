@@ -9,7 +9,7 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
   default?:string|number|boolean; choices?:(string|number|boolean)[]};
 type Values = Record<string,string>;
 type Group = "series" | "period";
-type Source = Binding & {name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
+type Source = Binding & {personal?:boolean; oauth?:string; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
   inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
   can_read:boolean; statistics?:StatisticsPreview};
@@ -24,7 +24,7 @@ type Props = {recipient?:string;onlyId?:string; account:string; model:string; wo
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
 const maxPicks = 20;
-type Request = {action:"list";tokens?:string[];question?:string} | (Binding & (
+type Request = (Binding & {action:"credential"|"disconnect"})|{action:"list";tokens?:string[];question?:string} | (Binding & (
   {action:"aggregate";values:Values;group:Group}|
   {action:"search";query:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}));
 
@@ -161,9 +161,10 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
   const source = sources.find(s=>s.id===selected);
   const aggregate = aggregateMode && source?.statistics;
   const fields = aggregate ? aggregate.inputs : source?.inputs;
+  const signedIn=!!source?.personal && (source.credentialExpires??0)>at;
   const optional = source?.kind==="worldbank" || source?.kind==="get";
 
-  const send = useCallback(async (request:Request)=>{
+  const send = useCallback(async (request:Request,secret?:string)=>{
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
@@ -173,7 +174,7 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
       const response = await fetch("/work/connectors", {
         method:"POST", cache:"no-store", redirect:"error", signal:controller.signal,
         headers:{"X-Galpi-Workspace":account,"Content-Type":"application/json"},
-        body:JSON.stringify({model,workspace,...request}),
+        body:JSON.stringify({model,workspace,...request,secret}),
       });
       const data = await response.json();
       if (controller.signal.aborted) return;
@@ -183,6 +184,10 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
           setSources([]); select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
         }
         warn(typeof data.error==="string" && data.error || "자료원 접근 권한과 연결 상태를 확인해 주세요.");
+      } else if (request.action==="credential" || request.action==="disconnect") {
+        setSources(list=>list.map(s=>s.id===request.id?{...s,credentialExpires:data.credentialExpires}:s));
+        show(undefined); open(undefined); confirmRead(undefined);
+        setInvalid(old=>new Set([...old,...selection.filter(p=>p.id===request.id).map(p=>p.token)]));
       } else if (request.action==="list") {
         // Recheck the actual tokens, including expiry, workspace and model grants,
         // before showing the locally held content of a previous selection.
@@ -210,10 +215,9 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
         setBusy(undefined);
       }
     }
-  }, [account,model,workspace,onlyId,source]);
+  }, [account,model,workspace,onlyId,source,selection]);
 
-  // Evaluate the draft only when the member opens the review. List is local to
-  // Galpi. Search, read and aggregate never receive the draft question.
+  // A list refresh can revalidate grants, but the portal never gets the question.
   const refresh = useAction((reviewing=inspecting)=>{
     const tokens=selection.length ? selection.map(p=>p.token) : undefined;
     const include=reviewing && selection.some(p=>p.statistics && p.expires>Date.now()/1000 && !invalid.has(p.token))
@@ -224,8 +228,33 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
     void refresh();
     return ()=>active.current?.abort();
   }, [refresh]);
+  useEffect(()=>{
+    if(!source?.oauth) return;
+    const channel=new BroadcastChannel("galpi-source-login");
+    channel.onmessage=()=>{show(undefined);open(undefined);void refresh();};
+    return ()=>channel.close();
+  },[source?.oauth,refresh]);
+
+  async function authorize(item:Source){
+    const popup=window.open("","_blank","popup,width=540,height=720");
+    if(!popup){warn("기관 로그인 창을 열 수 있도록 팝업을 허용해 주세요.");return;}
+    popup.opener=null;
+    try {
+      const response=await fetch("/work/connectors",{method:"POST",cache:"no-store",redirect:"error",
+        headers:{"X-Galpi-Workspace":account,"Content-Type":"application/json"},
+        body:JSON.stringify({action:"authorize",model,workspace,id:item.id,revision:item.revision})});
+      const result=await response.json();
+      if(!response.ok || !result.authorize) throw Error();
+      popup.location.replace(result.authorize);
+      warn("");
+    } catch {
+      popup.close();
+      warn("기관 인증을 시작하지 못했습니다. 연결 상태와 권한을 확인하세요.");
+    }
+  }
   const rows = [...selection,...(results??[]),detail];
-  const expires = Math.min(...rows.map(p=>p?.expires??0).filter(seconds=>seconds>at));
+  const expires = Math.min(signedIn?source!.credentialExpires!:Infinity,
+    ...rows.map(p=>p?.expires??0).filter(seconds=>seconds>at));
   useEffect(()=>{
     if (!Number.isFinite(expires)) return;
     const timer=window.setTimeout(()=>setAt(Date.now()/1000),Math.max(0,expires*1000-Date.now())+10);
@@ -301,6 +330,35 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
         {!source && <p className="connector-description">자료원을 선택한 뒤 검색할 내용을 직접 입력하세요. 검색을 실행할 때만 조회 조건을 보냅니다.</p>}
         {source && <>
           <p className="connector-description">{source.description}</p>
+          {source.personal && (signedIn ? <div className="connector-actions">
+            <span>{source.oauth?"기관 계정 연결 · 자동 갱신":"본인 인증값 사용"} · {new Date((source.credentialExpires??0)*1000).toLocaleTimeString("ko-KR")}까지</span>
+            <button className="secondary" type="button" disabled={!!busy} onClick={()=>{
+              if(window.confirm("이 자료원의 개인 인증을 해제할까요? 이전 조회 결과와 인용 원문 접근도 중단됩니다."))
+                void send({action:"disconnect",id:source.id,revision:source.revision});
+            }}>인증 해제</button>
+          </div> : source.oauth ? <section key={source.id}>
+            <p>{source.oauth} · {source.host}</p>
+            <small>기관에서 동의한 범위만 조회합니다. 인증은 최대 8시간 동안 갱신됩니다.</small>
+            <div className="connector-actions">
+              <button type="button" className="primary" disabled={!!busy} onClick={()=>void authorize(source)}>기관 계정으로 연결</button>
+              <button type="button" className="secondary" disabled={!!busy} onClick={()=>void refresh()}>연결 확인</button>
+            </div>
+          </section> : <section key={source.id}>
+            <p><b>{source.host}</b>{source.read_host && source.read_host!==source.host && <> · <b>{source.read_host}</b></>}에 사용할 본인의 {source.authLabel}을 입력하세요. 조회할 때 원천 서비스가 확인합니다.</p>
+            <small>계정에 1시간 연결됩니다. 인증 만료·해제 시 이전 조회 자료를 다시 사용할 수 없습니다.</small>
+            <form autoComplete="off" onSubmit={event=>{
+              event.preventDefault();
+              const field=event.currentTarget.querySelector("input")!;
+              const value=field.value;
+              field.value="";
+              void send({action:"credential",id:source.id,revision:source.revision},value);
+            }}>
+              <input type="password" aria-label="개인 인증값" placeholder={source.authLabel}
+                disabled={!!busy} autoComplete="new-password" maxLength={4096} required/>
+              <button className="primary" disabled={!!busy}>인증값 연결</button>
+            </form>
+          </section>)}
+          {(!source.personal || signedIn) && <>
           {source.statistics && <div role="group" aria-label="조회 방식" className="connector-modes">
             {[false,true].map(all=><button key={String(all)} type="button" disabled={!!busy}
               aria-pressed={aggregateMode===all} onClick={()=>{
@@ -338,6 +396,7 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
               <Icon name="search" size={17}/>{busy?.action==="search"?"검색 중":"검색"}
             </button>
           </form>}
+          </>}
         </>}
       </>}
       {!inspecting && !reading && issue}
@@ -348,7 +407,7 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
             <Icon name="refresh" size={16}/>다시 불러오기
           </button>
         </div>)}
-      {source && results && <>
+      {source && (!source.personal||signedIn) && results && <>
         <div className="connector-count" ref={count} role="status">{results[0]?.statistics ? "전체 집계 완료" :
           results.length ? "검색 결과 "+results.length+"건" : "검색 결과가 없습니다."}</div>
         {!!results.length && notice}
@@ -368,7 +427,9 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
         </article>)}
       </>}
     </div>
-    {!inspecting && source && reading && source.read_inputs && <div className="panel-body connector-reading">
+    {!inspecting && source?.personal && !signedIn && (reading||detail) && <div className="panel-body">
+      {returnButton}<p>개인 인증이 만료되었습니다. 다시 연결하고 조회하세요.</p></div>}
+    {!inspecting && source && (!source.personal||signedIn) && reading && source.read_inputs && <div className="panel-body connector-reading">
       {returnButton}
       <h3>원문 조회 조건</h3>
       <b>{reading.title}</b>
@@ -382,7 +443,7 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
         }}/>
       {issue}
     </div>}
-    {!inspecting && source && detail && <div className="panel-body connector-detail">
+    {!inspecting && source && (!source.personal||signedIn) && detail && <div className="panel-body connector-detail">
       <div className="connector-actions">
         {returnButton}
         {attachButton(source,detail,true)}

@@ -102,7 +102,7 @@ REVOKE INSERT, UPDATE, DELETE ON galpi_work01._galpi_primary, galpi_guest01._gal
 
 - 진행 중인 답변과 동기화를 마치고 웹·색인·자동 정리 등 쓰기를 중지합니다. [DB와 원본·임시본](STORAGE.md#postgresql-정기-백업과-복원), 게스트 기록, 공동편집 작업 저장소와 기존 배포본을 함께 보관하고 복원 가능 여부를 확인합니다. 기존 회원 저장소에 초기화 명령을 다시 실행하지 마세요.
 - 새 소스와 웹 빌드 `dist/`, 같은 온편집 키트를 준비합니다. 배포 시 `galpi/` 전체를 포함하세요. 웹 서버가 `galpi/plugin_work.js`와 `galpi/plugin_fetch.js`를 직접 읽습니다. **예제 내려받기**에는 저장소 루트의 `docs/examples/` 전체가 필요합니다.
-- DB 갱신 환경에는 아래 다섯 스크립트와 `galpi/`의 `postgres.sql`, `model_usage.sql`, `connectors.sql`, `plugins.sql`, `tool_market.sql`을 원래 경로대로 둡니다. 일부 스크립트가 `../galpi/`의 SQL을 불러옵니다. `requirements.lock`의 PostgreSQL 드라이버와 `psql`도 필요합니다.
+- DB 갱신 환경에는 아래 다섯 스크립트와 `galpi/`의 `postgres.sql`, `model_usage.sql`, `connectors.sql`, `plugins.sql`, `tool_market.sql`, `market_skill_editions.sql`을 원래 경로대로 둡니다. 일부 스크립트가 `../galpi/`의 SQL을 불러옵니다. `requirements.lock`의 PostgreSQL 드라이버와 `psql`도 필요합니다.
 
 ### 2. 회원 스키마와 사용량 갱신
 
@@ -328,7 +328,7 @@ GALPI_OPS_ADMINS=<기존 관리자 workspace ID>
 
 ## 폐쇄망 기관 로그인 연동
 
-기본값은 기존 회원가입과 비밀번호 로그인입니다. 기관 전용 모드는 기관 인증을 완료한 이용자를 기존 갈피 계정에 연결합니다. 실제 인증 서버 규격에 맞춘 로그인 처리와 세션 검증은 기관 측 연동 모듈에서 구현해야 합니다. 이 설정만으로 GPKI·OIDC·SAML 인증이 수행되지는 않습니다.
+기본값은 기존 회원가입과 비밀번호 로그인입니다. 기관 전용 모드는 기관 인증을 완료한 이용자를 기존 갈피 계정에 연결합니다. 기관이 OpenID Connect를 제공하면 [내장 OIDC 로그인과 자료원 OAuth 설정](INSTITUTION-OAUTH.md)을 사용하세요. 아래 1~2단계의 계정 연결표는 두 방식에서 공통으로 사용합니다. 3~4단계는 외부 인증 모듈을 쓰는 경우의 안내입니다.
 
 1. 이관할 업무 DB와 파일을 백업하고, 관리자가 기존 계정의 `galpi_accounts.workspace`와 기관의 변경되지 않는 개인 식별자를 대조합니다. workspace는 계정 내부 ID입니다. 화면에서 만드는 섹션·업무공간 이름과 구분합니다. 이메일·이름을 이용한 자동 연결과 자동 가입은 지원하지 않습니다.
 2. 아래와 같은 JSON을 저장소와 웹 공개 경로 밖에 두고 서비스 계정만 읽도록 설정합니다. 실제 연결 정보는 Git에 넣지 않습니다. 연결은 일대일이며 중복·미등록 계정은 시작 단계에서 거부됩니다.
@@ -403,6 +403,8 @@ bash scripts/isolated_postgres.sh .venv/bin/python -m pytest tests/galpi
 업데이트 전에 사용자 저장소를 백업합니다. 이전 코드, 웹 빌드, 해당 온편집 세트도 함께 보관합니다.
 
 ### 업무도구 마켓
+
+기존 설치도 회원 DB 백업 후 개인 스킬·플러그인 갱신을 마치고 `scripts/galpi_connectors_upgrade.sql`과 `scripts/galpi_market_upgrade.sql`을 차례로 다시 적용하세요. 개인 인증, 검수 위임, 소유권 이전과 계정 삭제 보호가 포함됩니다. 별도 웹 역할에는 새 테이블 권한과 스킬 게시본 두 테이블의 UPDATE 권한도 필요합니다. 백업에서 복원한 경우 [복구 확인](TOOL-MARKET.md#장애-복구와-재개)을 진행하세요. 별도 실행 역할에 필요한 테이블과 뷰 권한은 SQL 상단을 확인하세요. 서비스 재개 전에 **운영 현황 → 업무도구 마켓**에서 [기관·전체 게시 승인과 스킬 전체 직접 공유 설정](TOOL-MARKET.md#게시-심사와-신고)을 확인하세요. 기존 전체 회원 직접 공유는 허용하기 전까지 중단됩니다.
 
 스킬·플러그인·커넥터는 개별 도구로 이용합니다. **업무도구 묶음은 기본으로 꺼져 있습니다.** [마켓 DB 준비 사항](TOOL-MARKET.md#데이터베이스-적용)을 확인한 뒤 회원 웹 서비스에 `GALPI_TOOL_BUNDLES=1`을 설정하면 활성화됩니다. 설정을 지우면 다시 꺼집니다. 변경 후 회원 웹 서비스를 재시작하고 화면을 새로고침하세요. [묶음 사용 안내](TOOL-MARKET.md#업무도구-묶음)
 

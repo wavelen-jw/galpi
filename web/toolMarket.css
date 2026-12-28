@@ -118,6 +118,36 @@
   .tm-bar label {gap:4px}
 }
 .tm-back svg {transform:rotate(180deg)}
+.tool-market .tm-alert-link {display:inline-flex;align-items:center;gap:5px}
+.tm-alert-link strong {min-width:20px;line-height:20px;padding:0 5px;border-radius:12px;font-size:12px;background:var(--strong);color:var(--canvas)}
+.tm-submissions {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin-top:20px;min-width:0}
+.tm-submissions h3 {font-size:16px}
+.tm-submissions select {min-height:36px;padding:6px 10px;max-width:100%;color:var(--ink);background:var(--canvas);
+  border:1px solid var(--line);border-radius:9px}
+.tm-submissions>button {display:flex;align-items:center;gap:12px;text-align:left;line-height:1.5;padding:12px;
+  border:1px solid var(--line);border-radius:14px;min-width:0;overflow-wrap:anywhere}
+.tm-submissions>button:hover {background:var(--well)}
+.tm-submissions .tm-icon {width:36px;height:36px}
+.tm-submissions .tm-description {font-size:13px}
+.tm-mailbox>.tm-options b {margin-right:auto}
+.tm-alert,.tm-review {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-radius:14px;
+  padding:14px 16px;overflow-wrap:anywhere;background:var(--well);font-size:14px}
+.tm-alert[data-unread=true] {background:var(--tint)}
+.tm-alert strong,.tm-feedback b {color:var(--strong)}
+.tm-alert small {font-size:13px;color:var(--sub)}
+.tm-alert p,.tm-feedback p {white-space:pre-wrap}
+.tm-feedback {padding:10px 12px;border-radius:10px;background:var(--canvas)}
+.tm-alert .tm-actions {margin-top:3px}
+.tm-alert .secondary {padding:4px 12px;min-height:34px;font-size:14px;background:var(--canvas)}
+.tm-submissions>button:focus-visible,.tm-alert .secondary:focus-visible {outline:2px solid var(--brand);outline-offset:2px}
+.tm-submissions .tm-summary small {overflow-wrap:anywhere;white-space:normal}
+.tm-mailbox .tm-options {gap:4px 8px}
+@media(max-width:440px){
+  .tool-market .panel-head .tm-link svg,.tm-submissions>button>svg {display:none}
+  .tm-alert,.tm-review {padding:12px}
+  .tm-submissions>button {gap:8px}
+  .tool-market.tm-list .panel-head {flex-wrap:wrap}
+}
 
 .tm-bundle {background:#ffefd6;color:#875007}
 [data-theme=dark] .tm-bundle {background:#483318;color:#ffd58e}

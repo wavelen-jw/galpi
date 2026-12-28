@@ -56,6 +56,7 @@ def test_bulk_choices_reviewed_before_add_and_rolled_back_together(four, monkeyp
 
 
 def test_selected_connector_only_pins_it_without_queries_or_other_installations(operator, browsers):
+    market(operator, "approval", approval=False, ops=True)
     owner, member = operator, browsers()
     register(member, SECOND)
     owner.web.connectors.organizations.update({account(owner): ORG, account(member): ORG})

@@ -7,7 +7,7 @@ from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_application import action, result
 from tests.galpi.test_connector_admin import FIRST, operator, post
 from tests.galpi.test_connector_use import setup, user
-from tests.galpi.test_personal_skills import act, pin
+from tests.galpi.test_personal_skills import global_skill_sharing, act, pin
 from tests.galpi.test_skill_creation import RUN, completed, request
 from tests.galpi.test_skill_selection import capture
 from tests.galpi.test_website import LUNA, _thread, site
@@ -29,7 +29,7 @@ def select(c, item):
     return user(c,"read",item,token=hit["token"])["records"][0]
 
 
-def test_personal_source_binding_sharing_and_auto_follow_actual_grant(operator, browsers, site):
+def test_personal_source_binding_sharing_and_auto_follow_actual_grant(operator, browsers, site, global_skill_sharing):
     c, colleague = operator, browsers()
     register(colleague, SECOND)
     item, skill, calls = linked(c, audience="selected",users=[c.headers["X-Galpi-Workspace"]])
@@ -66,7 +66,7 @@ def test_personal_source_binding_sharing_and_auto_follow_actual_grant(operator, 
 
 
 @pytest.mark.parametrize("required", [True,False])
-def test_studio_snapshot_matches_actual_use_and_stays_private(operator, site, required):
+def test_studio_snapshot_matches_actual_use_and_stays_private(operator, site, required, global_skill_sharing):
     c = operator
     item, skill, calls = linked(c, required=required)
     provider = site.models[0]

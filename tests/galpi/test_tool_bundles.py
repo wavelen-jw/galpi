@@ -301,6 +301,7 @@ def test_bundle_scope_reduction_and_stop_are_immediate_during_review(four):
 
 
 def test_connector_members_apply_role_model_and_own_publication_on_every_read(operator, browsers):
+    market(operator, "approval", approval=False, ops=True)
     owner, member, other = operator, browsers(), browsers()
     register(member, SECOND)
     register(other, "third@example.org")

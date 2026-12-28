@@ -24,7 +24,7 @@ from galpi.backend.request_models import ArchiveCode
 from galpi.backend.runtime import Luna
 from . import __version__, shared, web_access as access
 from .institution import Institution
-from . import works_auth
+from . import works_auth, institution_oidc, oauth_sessions
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
 from .backend.postgres import StorageUnavailable
 from .app import build
@@ -162,12 +162,12 @@ class Site:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             return await self.lifespan(scope, receive, send)
-        if scope["type"] == "http" and scope["path"] == works_auth.CALLBACK:
+        if scope["type"] == "http" and scope["path"] in (works_auth.CALLBACK, institution_oidc.CALLBACK):
             # Strip OAuth query values before operations and ASGI access logging.
             query = QueryParams(scope.pop("query_string", b""))
             scope["query_string"] = b""
             scope = scope.copy()
-            scope["galpi.works_query"] = query
+            scope["galpi.works_query" if scope["path"] == works_auth.CALLBACK else "galpi.oidc_query"] = query
         if scope["type"] == "http" and scope.get("scheme") == "https":
             downstream = send
 
@@ -316,14 +316,24 @@ class Site:
                 archive_name = access.key("session", grant)
                 expiry = int(grant.partition(".")[0]) + ARCHIVE_AGE if grant else 0
                 account_token = req.cookies.get(ACCOUNT_COOKIE, "")
-                if self.accounts and self.institution:
+                portal = self.connectors.provider if self.connectors else None
+                if portal and self.accounts:
+                    name = self.accounts.session(account_token,browser,portal.fingerprint)
+                    if path in (institution_oidc.CALLBACK, institution_oidc.CALLBACK+".js") and req.method=="GET":
+                        name = ""
+                    else:
+                        name = await asyncio.to_thread(oauth_sessions.session,self.connectors,name,
+                            ending=path=="/work/session" and req.method=="DELETE")
+                elif self.accounts and self.institution:
                     link = self.institution.resolve(scope)
                     name = self.accounts.session(account_token, browser, link[1]) if link else ""
                 elif self.accounts:
                     name = self.accounts.session(account_token, browser)
                 else:
                     name = archive_name if grant else ""
-                if self.accounts and path in (works_auth.CALLBACK, works_auth.CALLBACK+".js"):
+                if portal and path in (institution_oidc.CALLBACK,institution_oidc.CALLBACK+".js"):
+                    response = await asyncio.to_thread(oauth_sessions.callback,self,req,name)
+                elif self.accounts and path in (works_auth.CALLBACK, works_auth.CALLBACK+".js"):
                     response = await asyncio.to_thread(works_auth.callback,self.work.state.store,origin,req,name)
                 elif path == "/work/guest/submission":
                     from .collection_submit import submit
@@ -352,7 +362,10 @@ class Site:
                         await asyncio.to_thread(self.revoke, archive_name, expiry)
                     response = Response(status_code=204) if path == "/work/session" else JSONResponse({"ok": True})
                     if self.accounts and path == "/work/session":
-                        await asyncio.to_thread(self.accounts.logout, name)
+                        if portal:
+                            await asyncio.to_thread(oauth_sessions.logout,self.connectors,name,req.headers["x-galpi-workspace"])
+                        else:
+                            await asyncio.to_thread(self.accounts.logout, name)
                         if self.plugins:
                             self.plugins.logout(name)
                         response.delete_cookie(ACCOUNT_COOKIE, secure=True, httponly=True, samesite="strict")
@@ -397,6 +410,8 @@ class Site:
                     ) if name else None
                     if not owner:
                         raise HTTPException(401)
+                    if portal and (path.endswith("/send") or "/references/" in path):
+                        await asyncio.to_thread(oauth_sessions.prepare,self.connectors,req.headers.get("x-galpi-workspace"))
                     inner = dict(scope, path=match[2], raw_path=match[2].encode())
                     inner.pop("galpi.verified_identity", None)
                     inner["galpi.owner"] = owner
@@ -497,12 +512,12 @@ class Site:
                 return access.identify(db, name)
         uid = await asyncio.to_thread(identify)
         admin = req.url.path == "/work/ops/connectors"
-        if not uid or (admin and not self.ops.admin(uid)):
+        if not uid:
             raise HTTPException(403)
         operation = self.connectors.admin if admin else self.connectors.user
         try:
             if admin and req.method == "GET":
-                data = await asyncio.to_thread(operation, name, uid, {"action":"list"})
+                data = await asyncio.to_thread(self.connectors.admin_page, name, uid)
                 return Response(await asyncio.to_thread(dashboard, uid, data), media_type="text/html")
             if req.method != "POST" or req.headers.get("x-galpi-workspace") != uid:
                 raise HTTPException(403)
@@ -518,6 +533,11 @@ class Site:
                 raise HTTPException(400)
             if admin and len(body)>512_000 and payload.get("action") != "discover":
                 raise HTTPException(413)
+            if not admin and payload.get("action") == "authorize":
+                if not self.connectors.provider:
+                    raise HTTPException(403)
+                return await asyncio.to_thread(oauth_sessions.begin,self.connectors,name,uid,
+                    payload.get("model",""),payload.get("workspace",""),payload)
             if not admin and payload.get("action") == "aggregate":
                 cancelled = Event()
                 job = asyncio.create_task(asyncio.to_thread(
@@ -722,6 +742,10 @@ class Site:
         if action == "institution":
             if not self.institution:
                 raise HTTPException(404)
+            if self.connectors and self.connectors.provider:
+                if data or name:
+                    raise HTTPException(400)
+                return await asyncio.to_thread(oauth_sessions.begin,self.connectors)
             body, session = await asyncio.to_thread(self.institution.login, self.accounts, req.scope, data, name)
             response = JSONResponse(body)
             self.member_cookies(response, *session)
@@ -790,6 +814,7 @@ class Site:
             if joined:
                 owner = shared.principal(uid, model, allowed)
                 if isinstance(owner, shared.Member) and self.connectors:
+                    owner.organizations = self.connectors.organizations
                     owner.organization = self.connectors.organizations.get(uid, "")
                 return owner
             library = model + "-" + uid

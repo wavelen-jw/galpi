@@ -110,7 +110,7 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
     def upgrade(namespace):
         return upgrade_plugins(pg, namespace, tmp_path)
 
-    pg.execute("""DROP TABLE galpi_plugin_work, galpi_plugin_history, galpi_plugin_data,
+    pg.execute("""DROP TABLE galpi_market_custody, galpi_plugin_work, galpi_plugin_history, galpi_plugin_data,
                 galpi_plugin_installs, galpi_plugin_versions, galpi_plugins""")
     with pytest.raises(HTTPException) as err:
         apps.catalog(pg_session, OWNER, ORGS)
