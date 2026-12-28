@@ -2,6 +2,13 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.6.2
+
+- `42342e594828` `fix: 대화 초안 복구와 로그인, 자료 취합, 기억 및 업무공간 안내 개선`
+- `82a1d41f1974` `Split Galpi checks by scope and gate assembled releases with browser smoke tests`
+- `0f0714f072fd` `ci: scope the approved settings name exception to its original line`
+- `511bc7670cbf` `docs: describe verification boundary for CI comparison`
+
 ## 2.6.1
 
 - `be182434983f` `fix: keep skill registration flags separate from catalog metadata`
