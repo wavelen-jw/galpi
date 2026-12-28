@@ -75,10 +75,10 @@ test("office extraction limits are described in Korean",()=>{
 test("draft context keeps exact edition order, skill revision and account scope",()=>{
   const files=[4,2].map(version=>({id:"D0123456789abcde"+version,name:"같은 파일.hwpx",version}));
   const skill={key:"planning",sha256:"a".repeat(64)};
-  const data={files,skill,workspace:"w33"};
+  const data={files,skill,workspace:"w33",model:"luna"};
   assert.deepEqual(JSON.parse(JSON.stringify(decodeDraft(JSON.stringify(data)).context)),data);
   assert.equal(decodeDraft("").context,undefined);
-  for(const raw of ["{",JSON.stringify({...data,files:[files[1],files[1]]}),
+  for(const raw of ["{",JSON.stringify({...data,model:{}}),JSON.stringify({...data,files:[files[1],files[1]]}),
     JSON.stringify({...data,skill:{key:"planning"}})])
     assert.equal(decodeDraft(raw).context.review,"invalid");
   const spaces=[{name:"w33",title:"시험 공간",discoverable:true}];

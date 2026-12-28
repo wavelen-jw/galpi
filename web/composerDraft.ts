@@ -3,18 +3,19 @@ export type DraftFile={id:string; name:string; version:number};
 export type DraftSkill="off"|"reselect"|{key:string;sha256:string};
 export type DraftGap={name:string;at:number};
 export type NeedsReview="selection"|"source"|"invalid";
-export type DraftContext={review?:NeedsReview;files:DraftFile[];gaps?:DraftGap[];skill?:DraftSkill;workspace:string};
+export type DraftContext={model?:string;review?:NeedsReview;files:DraftFile[];gaps?:DraftGap[];skill?:DraftSkill;workspace:string};
 
 export function decodeDraft(raw:string,text=""):{text:string;context?:DraftContext} {
   if(!raw)return {text};
   try{
     const data=JSON.parse(raw);
-    const {files,gaps,skill,workspace,review}=data;
+    const {files,gaps,skill,workspace,review,model}=data;
     if(typeof data.text==="string")text=data.text;
     if(Array.isArray(files) && files.every(f=>typeof f?.id==="string" && /^D[a-f0-9]{16}$/.test(f.id)
       && typeof f.name==="string" && Number.isSafeInteger(f.version) && f.version>0) &&
       new Set(files.map(f=>f.id)).size===files.length && typeof workspace==="string" &&
       (gaps===undefined || (Array.isArray(gaps) && gaps.every(g=>typeof g?.name==="string" && Number.isSafeInteger(g.at) && g.at>=0))) &&
+      (model===undefined || (typeof model==="string" && /^[a-z][a-z0-9_]*$/.test(model))) &&
       (review===undefined || review==="selection" || review==="source" || review==="invalid") &&
       (skill===undefined || skill==="off" || skill==="reselect" ||
         (typeof skill?.key==="string" && typeof skill.sha256==="string" && /^[a-f0-9]{64}$/.test(skill.sha256))))
@@ -22,7 +23,7 @@ export function decodeDraft(raw:string,text=""):{text:string;context?:DraftConte
         files:files.map(({name,version,id}:DraftFile)=>({name,version,id})),
         gaps:gaps?.map(({name,at}:DraftGap)=>({name,at})),
         skill:typeof skill==="object"?{key:skill.key,sha256:skill.sha256}:skill,
-        review,workspace,
+        review,workspace,model,
       }};
   }catch{ /* Never silently drop an unreadable selection. */ }
   return {text,context:{files:[],review:"invalid",workspace:""}};

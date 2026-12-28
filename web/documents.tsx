@@ -295,7 +295,7 @@ export function useDocuments(o: Options) {
       e.close();
     };
   }, [e]);
-  async function departure() {
+  async function departure(keepWriting=false) {
     if (shared) {
       if(!await shared.leave()){
         if(shared.leaveBlocked)show(true);
@@ -336,8 +336,10 @@ export function useDocuments(o: Options) {
     setEditor(null);
     setSolo(false);
     show(false);
-    setOff(false);
-    setIntent(null);
+    // Keep the outgoing draft intact until navigation installs the next
+    // composer's validated skill. Clearing it here can trigger a tab autosave.
+    if(!keepWriting)setOff(false);
+    if(!keepWriting || typeof intent!=="object")setIntent(null);
     choose(false);
     return true;
   }
@@ -1209,7 +1211,8 @@ export function useDocuments(o: Options) {
     docs: useMemo(()=>o.docs.filter(d=>isFile(d.name)), [o.docs]),
     compose,
     open, openWorkspace,
-    departure,
+    departure:()=>departure(),
+    leaveChat:()=>departure(true),
     leaveTeam:async()=>{
       if(shared && await departure())o.leftTeam({team:shared.target.team,doc:shared.target.doc.id,source:""});
     },

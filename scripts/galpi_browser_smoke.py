@@ -735,6 +735,79 @@ def close_profile(page):
     page.context.close()
 
 
+def check_composer_return(p, luna, solar):
+    m=p.get_by_role("combobox",name="대화 모델")
+    msg=p.get_by_label("메시지",exact=True)
+    new=btn(p,"새 대화 시작")
+    rows=p.locator("#chat-sidebar .thread-item[data-anchor] .chat-row")
+    for key,rec in [("luna",luna),("solar",solar)]:
+        m.select_option(key)
+        rec.replies=[key+" 답변"]
+        msg.fill(key+" 검토")
+        btn(p,"전송").click()
+        expect(p.locator("article .markdown").last).to_contain_text(key+" 답변",timeout=15000)
+        expect(new).to_be_enabled()
+        if key=="luna":new.click()
+    expect(rows).to_have_count(2)
+    rows.filter(has_text="luna").first.click()
+    expect(m).to_have_value("luna")
+    new.click()
+    expect(msg).to_be_enabled()
+    expect(m).to_have_value("solar")
+    rows.filter(has_text="luna").first.click()
+    expect(p.locator("article .markdown").last).to_contain_text("luna 답변")
+    m.select_option("inkling")
+    msg.fill("가상 연수 운영안")
+    btn(p,"작성 스킬").click()
+    search=p.get_by_role("searchbox",name="스킬 검색")
+    create=btn(p,"스킬 만들기")
+    search.fill("기획보고서")
+    category=p.get_by_label("스킬 분류")
+    category.select_option(label="내장 스킬")
+    for mode in ["escape","close"]:
+        create.click()
+        expect(search).to_have_count(0)
+        if mode=="escape":p.keyboard.press("Escape")
+        else:btn(p.locator(".skill-studio"),"닫기").click()
+        expect(search).to_have_value("기획보고서")
+        expect(category).to_have_value("내장 스킬")
+        expect(create).to_be_focused()
+        expect(p.locator(".skill-row")).to_have_count(1)
+    p.locator(".skill-row").first.click()
+    btn(p,"이번 작성에 사용").click()
+    active=btn(p,"작성 스킬 해제")
+    expect(active).to_be_visible()
+    rows.filter(has_text="solar").first.click()
+    expect(m).to_have_value("solar")
+    expect(msg).to_have_value("")
+    expect(active).to_have_count(0)
+    rows.filter(has_text="luna").first.click()
+    expect(msg).to_have_value("가상 연수 운영안")
+    expect(active).to_be_visible()
+    expect(m).to_have_value("inkling")
+    p.reload()
+    expect(msg).to_have_value("가상 연수 운영안")
+    expect(active).to_be_visible()
+    expect(m).to_have_value("inkling")
+    # Reload away from the draft so the in-memory copy cannot mask a lost skill.
+    rows.filter(has_text="solar").first.click()
+    expect(m).to_have_value("solar")
+    p.reload()
+    expect(m).to_have_value("solar")
+    new.click()
+    expect(m).to_have_value("inkling")
+    rows.filter(has_text="luna").first.click()
+    expect(active).to_be_visible()
+    m.select_option("luna")
+    luna.replies=["가상 연수 운영안입니다."]*3
+    with p.expect_request(lambda r:r.method=="POST" and "가상 연수 운영안" in (r.post_data or "")) as req:
+        btn(p,"전송").click()
+    assert req.value.post_data_json["onedit"]["writing"]["key"]
+    expect(active).to_have_count(0)
+    expect(p.locator("article .markdown").last).to_contain_text("가상 연수 운영안", timeout=20000)
+    print("PASS draft skill, explicit model preference and studio cancellation", flush=True)
+
+
 def check_personal_skills(page, visit, invite_code, luna, solar):
     """Two real browser contexts, a fresh account store and synthetic model outputs."""
     page.get_by_role("combobox", name="대화 모델").select_option("solar")
@@ -1349,6 +1422,11 @@ def run(root, browser):
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
         expect(p.locator(".start-examples")).to_have_count(0)
         composer=p.get_by_label("메시지",exact=True)
+        if os.getenv("CHECK_COMPOSER_RETURN"):
+            check_composer_return(p, luna, solar)
+            close_profile(p)
+            assert not issues, issues
+            return
         for query, notice in [
             ("첨부한 보도자료 보고 과장님께 보고할 내용만 세 줄로 정리해 줘.", "첨부된 파일이 없습니다"),
             ("첨부한 엑셀에서 부서별 출장비 합계 좀 알려줘.", "첨부된 파일이 없습니다"),

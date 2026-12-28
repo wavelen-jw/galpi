@@ -257,6 +257,15 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   },[auth,resumeKey,detailKey]);
   const [current,setCurrent] = useState<Method>();
   const [direct,setDirect] = useState(weekly);
+  const listBody=useRef<HTMLDivElement>(null);
+  const createButton=useRef<HTMLButtonElement>(null);
+  const returnScroll=useRef<number|undefined>(undefined);
+  useLayoutEffect(()=>{
+    if(studio || returnScroll.current===undefined || !listBody.current)return;
+    listBody.current.scrollTop=returnScroll.current;
+    createButton.current?.focus({preventScroll:true});
+    returnScroll.current=undefined;
+  },[studio]);
   const [query,search] = useState("");
   const [category,filter] = useState("전체");
   const [market,browse]=useState<Market>("전체");
@@ -276,7 +285,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   </Modal>;
   if(studio && files.studio && personal)return <SkillStudio auth={auth} files={files} options={files.studio}
     catalog={[...personal.items,...(methods??[]).filter(m=>m.styleTitle)]} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
-    back={()=>enter(undefined)} saved={item=>{select(item);enter(undefined);}}/>;
+    back={()=>enter(undefined)} saved={item=>{returnScroll.current=undefined;select(item);enter(undefined);}}/>;
   if(selected && personal)return <PersonalSkill auth={auth} selected={selected} library={personal} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
   const shelf=(personal?.items??[]).filter(m=>included(m,market));
@@ -316,7 +325,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
     </button>;
   };
   return <Modal title={compile?"주간업무보고 취합":"작성 스킬"} variant="writing-panel" close={close}>
-    <div className="panel-body" key={current?.key||String(direct)}>
+    <div ref={listBody} className="panel-body" key={current?.key||String(direct)}>
       {resumeError && <p role="alert">{resumeError}</p>}
       {(current || back || direct || selected) && <button className="writing-back" onClick={()=>selected ? select(undefined) : direct ? setDirect(false) : current ? setCurrent(undefined) : back?.()}>
         <Icon name="arrow" size={15}/>{current || direct || selected ? "스킬 목록" : "한글 문서"}
@@ -334,7 +343,10 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
           <div className="market-tabs" role="group" aria-label="스킬 탐색">
             {markets.map(area=><button key={area} aria-pressed={area===market} onClick={()=>changeMarket(area)}>{area}</button>)}
           </div>
-          {files.studio && <button className="primary" disabled={!personal} onClick={()=>{reset();enter("new");}}>
+          {files.studio && <button ref={createButton} className="primary" disabled={!personal} onClick={()=>{
+            returnScroll.current=listBody.current?.scrollTop;
+            enter("new");
+          }}>
             <Icon name="compose" size={16}/>스킬 만들기</button>}
         </div>
         {market!=="전체" && <p className="market-note">{market==="내 도구"
