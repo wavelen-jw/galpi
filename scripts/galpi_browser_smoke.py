@@ -1266,6 +1266,70 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
         close_profile(p)
 
 
+def check_draft_library(p):
+    lib=p.locator("#library")
+    btn(p,"업무공간").click()
+    search=lib.get_by_label("파일명 또는 본문 검색")
+    expect(search).to_be_visible(timeout=8000)
+    summary=lib.locator(".workspace-drafts > summary")
+    expect(summary).to_contain_text("45개")
+    y=search.bounding_box()['y']
+    summary.click()
+    expect(lib.locator(".draft-preview .doc-line")).to_have_count(5)
+    y2=search.bounding_box()['y']
+    print("PASS layout",y,y2)
+    assert abs(y2-y)<3
+    search.fill("교육훈련 44차")
+    expect(lib.locator(".draft-preview .doc-line")).to_have_count(1)
+    expect(lib.locator(".draft-preview")).to_contain_text("44차.hwpx")
+    expect(lib.locator(".team-bar").last).to_contain_text("공유",timeout=4000)
+    expect(lib.get_by_text("일치하는 파일이 없습니다",exact=True)).to_have_count(0)
+    lib.locator(".workspace-views button").filter(has_text="미분류").click()
+    expect(lib.locator(".draft-preview")).to_have_count(0)
+    btn(lib,"임시 문서함").click()
+    name=lib.get_by_label("임시본 파일명 검색")
+    expect(name).to_have_value("교육훈련 44차")
+    name.fill("")
+    expect(lib.locator(".workspace-drafts .doc-line")).to_have_count(45)
+    name.fill("교육훈련 32차.HWPX")
+    expect(lib.locator(".workspace-drafts .doc-line")).to_have_count(1)
+    name.press("Escape")
+    expect(lib.locator(".workspace-drafts .doc-line")).to_have_count(45)
+    print("PASS draft search and recovery list")
+    switch=p.get_by_role("group",name="목록 필터")
+    nav=p.locator('#chat-sidebar nav')
+    btn(switch,"문서").click()
+    more=btn(nav,"최근 문서 더 보기")
+    expect(more).to_be_visible()
+    more.click()
+    rows=nav.locator('.recent-file')
+    expanded=rows.count()
+    assert expanded>=20
+    nav.evaluate("n=>n.scrollTop=120")
+    a=nav.evaluate("n=>n.scrollTop")
+    assert a>0
+    btn(switch,"대화").click()
+    expect(nav).to_have_js_property("scrollTop",0)
+    btn(switch,"전체").click()
+    nav.evaluate("n=>n.scrollTop=60")
+    b=nav.evaluate("n=>n.scrollTop")
+    btn(switch,"문서").click()
+    expect(rows).to_have_count(expanded)
+    expect(nav).to_have_js_property("scrollTop",a)
+    btn(switch,"전체").click()
+    expect(nav).to_have_js_property("scrollTop",b)
+    assert b>0
+    recent=nav.locator('.section-title[data-group="recent"] button')
+    recent.click()
+    expect(recent).to_have_attribute("aria-expanded","false")
+    btn(switch,"문서").click()
+    expect(recent).to_have_attribute("aria-expanded","true")
+    expect(rows).to_have_count(expanded)
+    btn(switch,"전체").click()
+    expect(recent).to_have_attribute("aria-expanded","false")
+    print("PASS filter scroll and sections",a,b,expanded)
+
+
 def check_press_fields(p, luna):
     import zipfile,xml.etree.ElementTree as ET
     title="새봄시 공무원 87명, 3월 실습교육 받는다"
@@ -1431,6 +1495,15 @@ def run(root, browser):
             if "set-cookie" in response:
                 response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
             body = res.content
+            if os.getenv("CHECK_DRAFT_LIBRARY") and res.status_code == 200:
+                # Synthetic metadata only, after authenticating against the isolated site.
+                if u.path.endswith("/workspace-drafts") and req.post_data_json == {}:
+                    body = dump([dict(name=f"교육훈련 {i:02}차.hwpx", touched=1798390000000-i*60000,
+                                      slot=f"draft{i}", chat=f"chat{i}", version=1,
+                                      workspace="" if i%2 else "교육기획") for i in range(45)]).encode()
+                if u.path.endswith("/recent-documents"):
+                    body = dump([dict(key=f"doc{i}", name=f"보고서{i:02}.hwpx", touched=1798390000000-i,
+                                      source=f"src{i}", pinned=False) for i in range(45)]).encode()
             if u.path == "/api/onedit-ai/authorize" and req.method == "POST":
                 method = req.post_data_json.get("method")
                 if "watch_export" in faults and method == "exportDocument":
@@ -1511,6 +1584,11 @@ def run(root, browser):
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
         expect(p.locator(".start-examples")).to_have_count(0)
         composer=p.get_by_label("메시지",exact=True)
+        if os.getenv("CHECK_DRAFT_LIBRARY"):
+            check_draft_library(p)
+            close_profile(p)
+            assert not issues, issues
+            return
         if os.getenv("CHECK_PRESS_FIELDS"):
             check_press_fields(p, luna)
             close_profile(p)

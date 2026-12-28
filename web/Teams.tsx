@@ -950,7 +950,7 @@ function SavedText({client,path,download,close}:{client:TeamClient;path:string;d
 
 type SharedHit=TeamLink & {selection?:boolean;space:string;name:string;number:number;head:string;final:string|null};
 type Hits={items:SharedHit[];more:boolean};
-export function SharedHits({origin,restored,client,term,latest,personal,clear,open}:{clear:()=>void;personal?:string;client:TeamClient;term:string;latest:boolean;origin?:{source:string;offset:number};restored:()=>void;open:(target:TeamLink,offset:number)=>void}){
+export function SharedHits({origin,restored,drafts,client,term,latest,personal,clear,open}:{drafts?:boolean;clear:()=>void;personal?:string;client:TeamClient;term:string;latest:boolean;origin?:{source:string;offset:number};restored:()=>void;open:(target:TeamLink,offset:number)=>void}){
   const [offset,page]=useState(origin?.offset??0);
   const [result,show]=useState<Hits|null>();
   const section=useRef<HTMLElement>(null);
@@ -992,7 +992,7 @@ export function SharedHits({origin,restored,client,term,latest,personal,clear,op
   if(!result)return <small role="status">공동작업 문서 검색 중…</small>;
   return <section ref={section} tabIndex={-1} className="team-panel team-card" aria-label="공유 문서 검색 결과">
     <div className="team-bar" role="status"><b>{personal!==undefined&&"개인 "+personal+"건 · "}공유{(offset>0||result.more)?" (현재 페이지)":""} 문서 {new Set(result.items.map(hit=>hit.doc)).size}개 · 판본 {result.items.length}개</b><small>{latest?"최신본":"최신본과 확정본"} · 판본 기준, 작업본 제외</small></div>
-    {personal==="0"&&!result.items.length&&!offset&&<div className="files-empty"><strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={clear}>현재 공간에서 검색어 지우기</button></div>}
+    {!drafts&&personal==="0"&&!result.items.length&&!offset&&<div className="files-empty"><strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={clear}>현재 공간에서 검색어 지우기</button></div>}
     {result.items.map(hit=><button className="doc-line" data-source={hit.source} key={hit.source} onClick={()=>open({team:hit.team,doc:hit.doc,source:hit.source},offset)}>
       <Icon name="file" size={17}/><span>{hit.name}<small>{hit.space} · v{hit.number}
         {hit.head===hit.source?" · 최신":""}{hit.final===hit.source?" · 확정본":""} · 본문 보기</small>

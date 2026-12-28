@@ -349,6 +349,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .document-only .document-divider, .document-only .mobile-back, .document-only .tuck {display:none}
 .document-only .onedit-pane {border:0}
 .workspace-drafts {margin:6px 0 12px;color:var(--strong);font-size:14px}
+.draft-preview {max-height:min(34vh,300px);overflow:auto}
 .workspace-drafts summary {cursor:pointer;padding:6px 0}
 .workspace-drafts button {text-align:left;justify-content:flex-start;overflow-wrap:anywhere}
 

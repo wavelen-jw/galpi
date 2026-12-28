@@ -1,6 +1,6 @@
 import {chatTime} from "./ChatDiscovery";
 import {AccountManager} from "./EmailLogin";
-import { Fragment, memo, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
 import { SERVICE_NAME } from "./serviceName";
 import { Brand, Icon, Modal, Popover, useAction } from "./ui";
@@ -221,6 +221,16 @@ export function Sidebar(p: Props) {
     change={useAction(p.change)} remove={useAction(p.remove)}/>;
 }
 
+// Disclosure state belongs to each list. Changing filters should not collapse
+// an expanded section or change the height above a remembered scroll position.
+function useListGroups(mode:string) {
+  const [groups,setGroups]=useState<Record<string,Set<string>>>({});
+  function update(change:(previous:Set<string>)=>Set<string>){
+    setGroups(old=>({...old,[mode]:change(old[mode]??new Set<string>())}));
+  }
+  return [groups[mode]??new Set<string>(),update] as const;
+}
+
 const SidebarView = memo(function SidebarView(p: Props) {
   const aside=useRef<HTMLElement>(null);
   const [menu, popup]=useState<Menu|null>(null);
@@ -236,7 +246,9 @@ const SidebarView = memo(function SidebarView(p: Props) {
     renameOrigin.current=null;
     button?.focus({preventScroll:true});
   },[form,p.blocked]);
-  const [folded, fold]=useState<Set<string>>(new Set());
+  const [filter,show]=useState("전체");
+  const mode=p.documents?filter:"전체";
+  const [folded, fold]=useListGroups(mode);
   const {projects,manual}=p.navigation;
 
   const groups=new Map<string,Chat[]>();
@@ -277,9 +289,13 @@ const SidebarView = memo(function SidebarView(p: Props) {
           disabled={p.blocked} onClick={()=>change({action:"resetOrder",id:key})}>최신순으로 복원</button>}
     </div>;
   }
-  const [filter,show]=useState("전체");
-  const [expanded,expand]=useState<Set<string>>(new Set());
-  const mode=p.documents?filter:"전체";
+  const [expanded,expand]=useListGroups(mode);
+  const listNav=useRef<HTMLElement>(null);
+  const offsets=useRef(new Map<string,number>());
+  useLayoutEffect(()=>{
+    const nav=listNav.current;
+    if(nav)nav.scrollTop=offsets.current.get(mode)??0;
+  },[mode]);
   const [limit,setLimit]=useState(10);
   const [older,setOlder]=useState<{base:Props["documents"];items:RecentDocument[];status:"idle"|"loading"|"error"}>();
   const page=older?.base===p.documents?older:undefined;
@@ -398,7 +414,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     return p.navigation.more?.includes(key) && <button className="thread-hint" data-more-chats onClick={p.more}>
       대화 더 보기</button>;
   }
-  const [allItems,setAllItems]=useState(new Set<string>());
+  const [allItems,setAllItems]=useListGroups(mode);
   function project(f:Project):React.ReactNode{
     const item={id:f.id,project:true};
     const children=rows(f.id);
@@ -514,10 +530,14 @@ const SidebarView = memo(function SidebarView(p: Props) {
     </div>}
     {p.documents&&<div className="recent-switch" role="group" aria-label="목록 필터">
       {["전체","대화","문서"].map(k=><button key={k} aria-pressed={mode===k}
-        onClick={e=>{setLimit(10);show(k);e.currentTarget.closest("#chat-sidebar")?.querySelector("nav")?.scrollTo(0,0);}}>{k}</button>)}
+        onClick={()=>{
+          if(listNav.current)offsets.current.set(mode,listNav.current.scrollTop);
+          show(k);
+        }}>{k}</button>)}
     </div>}
-    <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container} onScroll={e=>{
+    <nav ref={listNav} aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container} onScroll={e=>{
       const nav=e.currentTarget;
+      offsets.current.set(mode,nav.scrollTop);
       if(mode==="문서"){
         if(!folded.has("recent")&&page?.status!=="error"&&nav.scrollTop>0&&
           nav.scrollHeight-nav.scrollTop-nav.clientHeight<60)void moreDocuments();
