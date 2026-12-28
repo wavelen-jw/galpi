@@ -1,3 +1,4 @@
+import {documentMath} from "./documentMath";
 /** Local editorial copy. Only the geometry of the three reviewed releases is reused.
  * No original document bytes, images, contact values or model-supplied cell addresses.
  * Onedit owns layout, byte generation, review, approval and saving. */
@@ -68,7 +69,7 @@ export function pressDraft(turn:{answer:string; refs?:unknown[]}):Press {
   const d:Press={layout:"split",agency:"",joint:"",online:"",print:"",edition:"",
     title:"",subheads:"",body:"",contacts:[["","책임자","","",""],["","담당자","","",""]],
     appendix:"",notes:[],check:[]};
-  const source=(fencedMarkdown(turn.answer)||turn.answer).replace(/\r\n?/g,"\n");
+  const source=documentMath(fencedMarkdown(turn.answer)||turn.answer).replace(/\r\n?/g,"\n");
   const lines=source.split("\n").map(s=>{
     // Keep list depth and indented code visible to the GFM parser. Removing
     // indentation while stripping citations could silently flatten a list.

@@ -1,3 +1,4 @@
+import {documentMath} from "./documentMath";
 import {traceId,measureOps,diagnostics} from "./operations";
 import {watchSelection,same,type SelectionGate,type SelectionStatus} from "./selectionStatus";
 export {same};
@@ -826,7 +827,7 @@ export class Editor {
       const pressTools = press ? pressModule : undefined;
       const spec = press && pressTools?.pressSpec(press);
       const available=choice.refs?.length ?? 0;
-      const body=plugin ? choice.answer : documentBody(answerView(choice.answer,available).body);
+      const body=plugin ? choice.answer : documentMath(documentBody(answerView(choice.answer,available).body));
       const copy=available && !spec && !report ? body.split("\n").map(line=>{
         const tags:string[]=[];
         const clean=withoutCitations(line,available,tags,[]);

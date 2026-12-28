@@ -1,3 +1,4 @@
+import {documentMath} from "./documentMath";
 import {localTime} from "./versionLabel";
 import {answerView,documentBody} from "./citations";
 import { editingOriginal, literalChange } from "./composeHints";
@@ -33,7 +34,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   restore:()=>void; latest:boolean; originals: {id:string;name:string;version:number}[];
   turn: Turn; docs: ReturnType<typeof useDocumentActions>; disabled: boolean;
 }) {
-  const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs.length).body),[turn.answer,turn.refs.length]);
+  const body=useMemo(()=>documentMath(documentBody(answerView(turn.answer,turn.refs.length).body)),[turn.answer,turn.refs.length]);
   const issue = useMemo(()=>conversionIssue(body),[body]);
   const title=useMemo(()=>documentTitle(body,d.topic,turn.question),[body,d.topic,turn.question]);
   // Saves are newest first. Anchor this answer to its first saved edition,

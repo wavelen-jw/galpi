@@ -117,3 +117,13 @@ test("only a subtitle may acquire Onedit’s heading marker",()=>{
   assert.throws(()=>verifyBasic(spec,preview.with(2,p("□ 보존"))));
   assert.throws(()=>verifyBasic(spec,preview.with(1,p("□ 변경"))));
 });
+
+import {documentMath} from "../web/documentMath.ts";
+test("office notation in prose and tables, without altering code or complex math",()=>{
+  assert.equal(documentMath("80 $\\rightarrow$ 60 | 3 $\\times$ 4 | $\\downarrow$ 120"),"80 → 60 | 3 × 4 | 120 감소");
+  assert.equal(documentMath("$\\downarrow$ 1,200만원, $\\uparrow$ 2.5%"),"1,200만원 감소, 2.5% 증가");
+  assert.equal(documentMath("\\(20 \\times 5\\) 및 $$\\downarrow 120$$"),"20 × 5 및 120 감소");
+  for(const raw of ["\x60$\\times$\x60","~~~\n$\\rightarrow$\n~~~","$\\frac{1}{2}\\times 3$","https://example.org/$\\times$","$120", "\\$\\times\\$"]){
+    assert.equal(documentMath(raw),raw);
+  }
+});
