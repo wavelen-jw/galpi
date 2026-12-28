@@ -187,6 +187,20 @@ function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,
   const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":entry==="waiting"?"waiting":entry==="review"?"review":"all");
   const [query,search]=useState("");
   const controls=useRef<HTMLDivElement>(null);
+  // Reflow can move the first result below the fold while the filter has focus.
+  useEffect(()=>{
+    function revealResults(){
+      const anchor=controls.current;
+      const bar=anchor?.nextElementSibling;
+      if(!anchor||!bar?.contains(document.activeElement))return;
+      const firstRow=bar.nextElementSibling;
+      const panel=anchor.parentElement;
+      if(firstRow&&panel&&firstRow.getBoundingClientRect().bottom>panel.getBoundingClientRect().bottom)
+        anchor.scrollIntoView({block:"start"});
+    }
+    window.addEventListener("resize",revealResults);
+    return ()=>window.removeEventListener("resize",revealResults);
+  },[]);
   const [checkOnStart,check]=useState(entry==="created"&&!!initial.mail);
   const [reportMode,setReportMode]=useState<ReportMode|undefined>(entry==="settings"?"start":entry==="analysis"?"instruction":undefined);
   const settings=reportMode==="start";
@@ -364,7 +378,8 @@ function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,
   function choose(next:typeof filter){
     say("");select(next);
     if(next==="all")search("");
-    controls.current?.scrollIntoView({block:"start"});
+    // The result count changes the available scroll range.
+    requestAnimationFrame(()=>controls.current?.scrollIntoView({block:"start"}));
   }
   const held=attention.filter(t=>t.applied);
   // Polling may replace the applied receipt while its immutable file is still open.

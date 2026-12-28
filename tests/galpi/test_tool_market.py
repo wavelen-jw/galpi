@@ -89,6 +89,12 @@ def test_builtin_market_copy_is_separate_from_instructions_and_pins(four):
             assert card[attr] == quick[key][attr]
     assert "행사계획" in cards["policy-report"]["tags"]
     assert cards["weekly-compilation"]["name"] == "파일 합치기"
+    matches = market(four[0], view={"type": "skill", "term": quick["policy-report"]["short"]})
+    assert [it["id"] for it in matches["items"]] == ["policy-report"]
+    combine = cards["weekly-compilation"]
+    assert combine["operation"] == "compile-hwpx"
+    market(four[0], "skillRegistration", combine, enabled=False, status=400)
+    market(four[0], "skillAutomatic", combine, enabled=True, status=400)
     report = cards["policy-report"]
     assert "추진일정" in report["description"]
     assert "민원 상담" in report["example"] and "작성해 줘" in report["example"]

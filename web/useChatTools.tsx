@@ -94,7 +94,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     if(market?.skillQuery!==undefined)work.choose(false);
   }
   const performTool:Market["onAction"]=async(action,kind,item)=>{
-    if(kind==="bundle" || current()!==scope)return;
+    if(kind==="bundle" || kind==="agent" || current()!==scope)return;
     leaveMarket();
     pending.current?.abort();
     if(kind==="plugin"){

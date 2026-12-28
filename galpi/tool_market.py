@@ -98,6 +98,7 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
         yield _entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
                      "갈피", field=skill["field"], builtin=True, installed=not skill.get("removed"),
                      removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
+                     short=skill["short"], operation=skill.get("operation"),
                      conditions=["직접 실행" if combine else "기본 제공 스킬"],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
     visible = list(personal._visible(db, owner, discovery=True))
@@ -469,7 +470,7 @@ def user(registry, db, uid, model, data):
                        (uid, item["id"]))
     elif action in ("market.skillAutomatic", "market.skillRegistration"):
         enabled = data.get("enabled")
-        if item["kind"] != "skill" or item["id"] == "weekly-compilation" or type(enabled) is not bool:
+        if item["kind"] != "skill" or item.get("operation") or type(enabled) is not bool:
             raise Problem("스킬 설정을 확인하세요.")
         owner = shared.principal(uid, model, registry.site.models.allowed)
         if action == "market.skillAutomatic":

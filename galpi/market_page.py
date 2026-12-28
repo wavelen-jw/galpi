@@ -36,7 +36,7 @@ def paginate(payload, view):
             continue
         if words:
             text = "\n".join(map(_compact, (item["name"], item["description"], item["author"],
-                                          *item["tags"], item["example"], item["field"], LABELS[item["kind"]])))
+                                          *item["tags"], item.get("short", ""), item["example"], item["field"], LABELS[item["kind"]])))
             if not all(w in text for w in words):
                 continue
         found.append(item)

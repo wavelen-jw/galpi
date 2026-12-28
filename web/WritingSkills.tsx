@@ -229,7 +229,7 @@ function SkillDescription({item}:{item:Method}){
     <h3>{item.title}</h3>
     <p>{item.description}</p>
     <div className="writing-need"><b>준비하면 좋은 자료</b>{item.inputs}</div>
-    {item.key!=="weekly-compilation"&&<p className="stage-note">먼저 내용을 작성한 뒤 지정 서식으로 완성합니다. 최초 원고도 확인할 수 있습니다. 일부만 고칠 때는 지정한 범위만 수정합니다.</p>}
+    {!item.operation&&<p className="stage-note">먼저 내용을 작성한 뒤 지정 서식으로 완성합니다. 최초 원고도 확인할 수 있습니다. 일부만 고칠 때는 지정한 범위만 수정합니다.</p>}
     {item.example && <><h4>사용 예</h4><p className="writing-step">{item.example}</p></>}
   </div>;
 }

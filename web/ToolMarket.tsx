@@ -15,7 +15,7 @@ type Scope="org"|"all";
 export type MarketItem={
   kind:Kind;id:string;name:string;description:string;author:string;version:string;
   owned:boolean;installed:boolean;direct:boolean;published:boolean;builtin?:boolean;available:boolean;
-  tags:string[];aliases?:string[];short?:string;field:string;example:string;permissions:string[];conditions:string[];materials:string[];
+  tags:string[];operation?:string|null;aliases?:string[];short?:string;field:string;example:string;permissions:string[];conditions:string[];materials:string[];
   scope?:Scope;org?:string;status?:"private"|"public"|"pending"|"stopped"|"rejected"|"outdated";
   live?:{version:string;scope:Scope;org:string};reviewVersion?:string;
   feedback?:string;draftChanged?:boolean;sharing?:boolean;
@@ -61,8 +61,9 @@ function Tags({item,continued,detail=false}:{item:MarketItem;continued:boolean;d
     {item.members&&<span>도구 {item.members.length}개</span>}
     {item.recommended&&<strong>관리자 추천</strong>}
     {item.field&&<span>{item.field}</span>}
+    {item.operation==="compile-hwpx"&&<span>직접 실행</span>}
     {item.kind==="agent"&&<span>{item.installed?"내 도구에 등록됨":"미등록"}</span>}
-    {item.kind==="skill"&&item.id!=="weekly-compilation"&&(item.removed?<span>미등록</span>:
+    {item.kind==="skill"&&!item.operation&&(item.removed?<span>미등록</span>:
       item.installed&&<span>{item.automatic?"자동 선택":"직접 선택만"}</span>)}
     {item.builtin?<span>기본 제공</span>:<>
       {item.owned?<span>내가 등록</span>:item.direct&&<span>직접 공유</span>}
@@ -209,6 +210,17 @@ function Detail({collections,account,item,continued,catalog,open,act,skills,busy
       </button>}
     </div>
     <p className="tm-full">{item.description||empty[kind]}</p>
+    {kind==="agent"&&<>
+      <div className="tm-actions">
+        <button className={item.installed?"secondary":"primary"} disabled={busy}
+          onClick={()=>submit({action:"market.agentRegistration",enabled:!item.installed})}>
+          {item.installed?"내 도구에서 제거":"내 도구에 등록"}
+        </button>
+        {item.installed&&item.id==="collection"&&<button className="primary" disabled={busy||!collections}
+          onClick={collections}>자료 취합 열기</button>}
+      </div>
+      <small>내 도구에서 제거해도 진행 중인 요청과 제출 자료는 왼쪽 자료 취합 메뉴에서 확인할 수 있습니다.</small>
+    </>}
     <ReviewStatus item={item}/>
     {kind==="bundle"&&<>
       <BundleMembers item={item} items={catalog.items} show={showMember} busy={busy} skills={skills}
@@ -228,22 +240,11 @@ function Detail({collections,account,item,continued,catalog,open,act,skills,busy
       {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
     </dl>
     {item.builtin&&catalog.admin&&<details><summary>관리 정보</summary>{version(item)}</details>}
-    {kind==="agent"&&<>
-      <p className="tm-help">내 도구에서 제거해도 제출 자료와 진행 중인 요청은 유지됩니다. 왼쪽 메뉴의 자료 취합에서 계속 관리할 수 있습니다.</p>
-      <div className="tm-actions">
-        <button className={item.installed?"secondary":"primary"} disabled={busy}
-          onClick={()=>submit({action:"market.agentRegistration",enabled:!item.installed})}>
-          {item.installed?"내 도구에서 제거":"내 도구에 등록"}
-        </button>
-        {item.installed&&item.id==="collection"&&<button className="primary" disabled={busy||!collections}
-          onClick={collections}>자료 취합 열기</button>}
-      </div>
-    </>}
     {kind==="plugin"&&usable&&<EditionCompatibility account={account} id={item.id} version={Number(item.version)}/>}
     {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
       {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
     {kind==="plugin"&&!item.blocked&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
-    {kind==="skill"&&item.id!=="weekly-compilation"&&<SkillControls {...item} busy={busy}
+    {kind==="skill"&&!item.operation&&<SkillControls {...item} busy={busy}
       register={enabled=>submit({action:"market.skillRegistration",enabled})}
       setAuto={enabled=>submit({action:"market.skillAutomatic",enabled})}/>}
     {!usable&&<p role="alert">{kind==="skill"&&!skills?"현재 대화에서는 스킬을 사용할 수 없습니다.":"현재 사용할 수 없습니다. 자료와 권한을 확인하세요."}</p>}
@@ -253,7 +254,7 @@ function Detail({collections,account,item,continued,catalog,open,act,skills,busy
       {kind==="plugin"&&<button className="secondary" disabled={!usable} onClick={()=>act("preview",kind,item)}>미리보기</button>}
       {kind==="plugin"&&!mine(item)&&<button className="primary" disabled={!usable}
         onClick={()=>act("add",kind,item)}>{item.updatedEdition?"새 판본으로 다시 추가":"내 도구에 추가"}</button>}
-      {kind==="skill"&&!item.removed&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>{item.builtin&&item.id==="weekly-compilation"?"파일 합치기":"대화에 적용"}</button>}
+      {kind==="skill"&&!item.removed&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>{item.operation==="compile-hwpx"?"파일 합치기":"대화에 적용"}</button>}
       {kind==="plugin"&&item.installed&&<button className="primary" disabled={!usable} onClick={()=>act("run",kind,item)}>대화에서 실행</button>}
       {kind==="connector"&&<button className="primary" disabled={!usable} onClick={()=>act("query",kind,item)}>자료 조회</button>}
     </div>
@@ -513,8 +514,11 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
         {!items.length&&!busy&&!stale&&<div className="tm-empty">
           <Icon name={filtered?"search":"book"} size={29}/>
           <b>{filtered?"조건에 맞는 도구가 없습니다.":tab==="공유받음"?"직접 공유받은 도구가 없습니다.":"표시할 도구가 없습니다."}</b>
+          {tab==="내 도구"&&<button className="primary" onClick={()=>{
+            onlyPinned(false);onlyMine(false);sort("인기순");changeTab("둘러보기");
+          }}>{type?labels[type]+" 둘러보기":"마켓 둘러보기"}</button>}
           {filtered?<button className="secondary" onClick={reset}>검색과 필터 지우기</button>:
-            <button className="secondary" onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}>도구 등록하기</button>}
+            tab!=="내 도구"&&<button className="secondary" onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}>도구 등록하기</button>}
         </div>}
       </>}
       {catalog?.toolBundles&&(page==="create"||page==="edit")&&<BundleEditor item={page==="edit"?item:undefined} items={catalog.items} busy={busy}
