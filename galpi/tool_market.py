@@ -625,6 +625,11 @@ def _dashboard(registry, db, uid):
         row_usage["size"] += int(size)
         row_usage["works"] += int(count)
     controls["storageStats"] = usage
+    controls["nearQuota"] = db.execute("""SELECT count(*) FROM (
+        SELECT account,plugin FROM galpi_plugin_work GROUP BY account,plugin
+        HAVING sum(octet_length(payload))>=?) q""",(plugin_store.STORAGE_LIMIT*9//10,)).fetchone()[0]
+    controls["expiring"] = db.execute("""SELECT count(*) FROM galpi_connector_logins
+        WHERE expires>? AND expires<=?""",(now(),now()+900)).fetchone()[0]
     controls["historyUntil"] = time_ns() // 1000
     names = {(i["kind"], i["id"], i["version"]):i["name"] for i in items}
     for i in items:

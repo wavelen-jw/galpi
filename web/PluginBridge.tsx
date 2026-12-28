@@ -111,7 +111,7 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,previ
         const value=await pluginRequest(account,{action:"storage",run,method,args});
         finish(entry,true,value);return;
       }
-      const fields=method==="sheet.read"?["columns"]:method==="sheet.write"?["rows"]:method==="document.propose"?["action","title","markdown"]:method==="ai"||method==="chat.write"?["text"]:[];
+      const fields=method==="sheet.read"?["columns"]:method==="sheet.write"?["rows","types"]:method==="document.propose"?["action","title","markdown"]:method==="ai"||method==="chat.write"?["text"]:[];
       if(Object.keys(args).some(k=>!fields.includes(k)))throw Error("지원하지 않는 입력 항목입니다.");
       if(method.startsWith("sheet.")&&!validSheet(method==="sheet.read",args))throw Error("열 이름과 표 형식을 확인하세요.");
       if(["ai","chat.write","document.propose"].includes(method)&&privateData(args))throw Error(privacyWarning);

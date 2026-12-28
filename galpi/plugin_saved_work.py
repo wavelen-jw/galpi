@@ -179,7 +179,11 @@ def manage(db, uid, data, target: Target | None):
     if target:
         fields.add("run")
     if method == "list" and data.keys() == fields:
-        return dict(items=[_metadata(r) for r in _records(db, uid, target)])
+        items = [_metadata(r) for r in _records(db, uid, target)]
+        # Include retained and older editions in the total without revealing their titles to a run.
+        usage = {app:used for app,used in db.execute("""SELECT plugin,sum(octet_length(payload)) FROM galpi_plugin_work
+                  WHERE account=? GROUP BY plugin""",(uid,))}
+        return dict(items=items, usage={i["id"]:int(usage[i["id"]]) for i in items}, limit=STORAGE_LIMIT)
     if method == "save":
         if not target:
             raise HTTPException(403, "플러그인을 다시 실행하세요.")

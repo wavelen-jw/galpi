@@ -1,6 +1,7 @@
 """Transient worksheet interchange. Only the host sees the uploaded file."""
 from base64 import b64encode
 import csv
+import re
 from datetime import date, datetime, time
 from io import BytesIO, StringIO
 from zipfile import ZipFile
@@ -88,21 +89,42 @@ def read(raw, kind, index):
         raise HTTPException(400, "XLSX 또는 UTF-8 CSV를 확인하세요. 머리글 포함 2,001행·40열까지 가능합니다.") from None
 
 
-def write(rows, kind):
+def write(rows, kind, types=None):
     if (not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS
             or any(not isinstance(r, list) or not 1 <= len(r) <= MAX_COLS or
                    any(not isinstance(v, str) or len(v)>6000 or "\0" in v for v in r) for r in rows)):
         raise HTTPException(400, "내보낼 행과 열을 확인하세요.")
+    if types is not None and (not isinstance(types,list) or len(types)!=len(rows[0])
+            or any(t not in ("text","number","date") for t in types)
+            or any(len(row)!=len(types) for row in rows)):
+        raise HTTPException(400, "열별 자료형을 확인하세요.")
     guard(rows)
     if kind == "xlsx":
         stream = BytesIO()
         with xlsxwriter.Workbook(stream, {"in_memory":True}) as book:
             sheet = book.add_worksheet("결과")
+            header = book.add_format({"bold":True,"bg_color":"#DCEAFE"})
+            dates = book.add_format({"num_format":"yyyy-mm-dd"})
+            money = book.add_format({"num_format":"#,##0"})
+            sheet.autofilter(0,0,len(rows)-1,len(rows[0])-1)
             sheet.freeze_panes(1, 0)
             sheet.set_column(0, max(map(len, rows))-1, 22)
             for i, row in enumerate(rows):
                 for j, cell in enumerate(row):
-                    sheet.write_string(i, j, cell)
+                    typ = types[j] if types and i else "text"
+                    if typ=="number" and re.fullmatch(r"-?(?:0|[1-9]\d*)(?:\.\d+)?",cell) and len(cell.strip("-").replace(".",""))<=15:
+                        sheet.write_number(i,j,float(cell),money if "." not in cell else None)
+                    elif typ=="date" and re.fullmatch(r"[1-9]\d{3}-\d{2}-\d{2}",cell):
+                        try:
+                            parsed = date.fromisoformat(cell)
+                        except ValueError:
+                            raise HTTPException(400,"날짜를 확인하세요.") from None
+                        if parsed.year>=1900:
+                            sheet.write_datetime(i,j,parsed,dates)
+                        else:
+                            sheet.write_string(i,j,cell)
+                    else:
+                        sheet.write_string(i,j,cell,header if i==0 else None)
         body = stream.getvalue()
     elif kind == "csv":
         text = StringIO()

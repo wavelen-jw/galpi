@@ -121,3 +121,16 @@ def test_private_and_oversize_input_keep_previous_snapshot(sandbox):
     assert f.locator("article").count() == 100
     f.locator("#query").fill("사업1999")
     assert f.locator("article").count() == 1
+
+
+def test_exact_integer_totals_and_evidence_after_filter(sandbox):
+    _,open_files=sandbox
+    f=open_files(plugin_package.files(None,"html",b64decode(example("office-fund")["base64"])))
+    f.locator("#importer summary").click()
+    f.locator("#bulk").fill("\n".join(f"부서{i}\t인쇄\t9,999,999,999,999원\t1\t0" for i in range(1001)),timeout=30000)
+    f.locator("#import").click()
+    assert f"{9999999999999*1001:,}원" in f.locator("#summary").inner_text()
+    f.locator("#query").fill("부서1000")
+    f.locator("#export").click()
+    report=f.locator("#report").input_value()
+    assert "목록 1001 |" in report and "총 배정" not in report

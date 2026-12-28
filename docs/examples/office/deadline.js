@@ -16,6 +16,6 @@ const app = {
       return {title:id+" · "+team, status:done?(d<0?"지연 완료":"기한 내 완료"):status, issue:d<0||(!done&&d<=3),
         info:(done?"완료 기준 ":"")+distance(d), rank:done?Infinity:d};
     });
-    return {items,metrics:{"미완료 지연":late,"3일 이내":near,"완료":closed,"지연 완료":delayed}};
+    return {items,metrics:{"미완료 지연":late,"3일 이내":near,"완료":closed,"완료 중 지연 완료":delayed}};
   }
 };

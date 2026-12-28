@@ -86,6 +86,9 @@ def market_panel():
 <label>적용 대상<select id="market-policy-org"></select></label>
 <label>스킬<select id="market-policy-skill"></select></label>
 <label>플러그인<select id="market-policy-plugin"></select></label>
+<label>표 가져오기 · 성명·사번·주소 등 추가 점검<select id="market-policy-sheet">
+<option value="basic">기본 검사만</option><option value="warn">경고 후 확인</option><option value="block">전달 차단</option>
+</select></label><small>개인정보·인증정보 패턴 차단은 항상 적용합니다. 전체와 소속 기관 중 엄격한 기준을 적용합니다.</small>
 <small id="market-minimum"></small>
 <small>양쪽 기관과 전체 정책 중 가장 좁은 범위를 즉시 적용합니다. 제한을 풀면 기존 직접 공유도 재개됩니다. 마켓만 허용할 때에는 새 게시에 검수가 필요합니다.</small>
 <label>정책 변경 사유<input id="market-policy-reason" maxlength="500"></label>
@@ -302,8 +305,12 @@ MARKET_SCRIPT = r"""
     get('alerts').textContent='';
     if(!stats)return;
     const checks=data.items.flatMap(issues);
+    const alerts=checks.length+data.nearQuota+data.expiring;
+    get('operations').querySelector('summary').textContent='운영 점검'+(alerts?' · 확인 필요 '+alerts+'건':'');
+    get('operations').querySelector('summary').setAttribute('aria-live','polite');
     get('alerts').textContent=['7일 이상 대기','담당자 확인','30일 미사용','연결 점검']
-      .map(label=>label+' '+checks.filter(x=>x===label).length+'건').join(' · ');
+      .map(label=>label+' '+checks.filter(x=>x===label).length+'건').join(' · ')+
+      ' · 개인 작업 한도 90% 이상 '+data.nearQuota+'건 · 15분 내 인증 만료 '+data.expiring+'건';
     for(const [org,info] of Object.entries(stats)){
       get('space').append(node('p',org+' · 작업 '+info.works+'건 · '+(info.size/1024).toFixed(1)+' KiB'));
     }
@@ -775,6 +782,7 @@ MARKET_SCRIPT = r"""
       menu.replaceChildren(...Object.entries(scopeNames).map(([key,text])=>new Option(text,key)));
       menu.value=rules[org]?.[kind] || 'open';
     }
+    get('policy-sheet').value=rules[org]?.sheet||'basic';
     get('minimum').textContent=org?'전체 기준 · 스킬 '+scopeNames[rules['']?.skill||'open']+
       ' / 플러그인 '+scopeNames[rules['']?.plugin||'open']:'';
   }
@@ -813,7 +821,7 @@ MARKET_SCRIPT = r"""
     if (!reason) return focus(get('policy-reason'));
     if (confirm((org||'갈피 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
       request('policy',{org,reason,policyRevision:catalogue.policyRevision,
-        skill:get('policy-skill').value,plugin:get('policy-plugin').value},'직접 공유 정책을 저장했습니다.');
+        skill:get('policy-skill').value,plugin:get('policy-plugin').value,sheet:get('policy-sheet').value},'직접 공유 정책을 저장했습니다.');
   };
   get('delegate').onclick=()=>{
     const account=get('person').value, reason=get('role-reason').value.trim();

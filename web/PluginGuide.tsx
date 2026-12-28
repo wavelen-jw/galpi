@@ -64,7 +64,7 @@ type Sample={filename:string;base64:string};
 // Only built-in text and recognized permission names enter the clipboard.
 const calls:Record<string,string>={
   "sheet.read":"await window.galpi.call('sheet.read',{columns:['사업','금액']}) → {rows:string[][]}. 1~40개 열 이름을 제시하면 사용자가 시트·행·열을 확인합니다. 오류 시 입력을 보존하세요.",
-  "sheet.write":"await window.galpi.call('sheet.write',{rows}) → true. 머리글 포함 문자열 배열을 보내고 XLSX·CSV는 사용자가 선택합니다. 2,001행·40열, 요청 512 KiB 이내입니다.",
+  "sheet.write":"await window.galpi.call('sheet.write',{rows,types}) → true. 머리글 포함 문자열 배열과 선택 항목 types(열 순서에 맞는 text·number·date 배열)를 보내고 XLSX·CSV는 사용자가 선택합니다. 2,001행·40열, 요청 512 KiB 이내입니다.",
   ai:"await window.galpi.call('ai', {text}) → {answer,model}. 현재 모델에 전달할 요청만 미리 보여 주세요. 최대 32,000자입니다.",
   "chat.read":"await window.galpi.call('chat.read', {}) → {messages:[{role,text}]}. 사용자가 선택한 질문과 답변만 받습니다.",
   "files.read":"await window.galpi.call('files.read', {}) → {files:[{name,version,text}]}. 선택한 첨부에서 추출한 텍스트는 합계 100,000자까지 받습니다.",

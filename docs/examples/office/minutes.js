@@ -16,6 +16,6 @@ const app = {
       return {title:topic+" · "+action, status, rank:closed?Infinity:d, issue:!closed&&(status==="보류"||d<=3),
         info:closed?"조치 완료":team+" 미결 "+teams.get(team)+"건 · "+distance(d)};
     });
-    return {items,metrics:{"미결":open.length,"기한 경과":open.filter(r=>r[5]<today).length,"보류":open.filter(r=>r[6]==="보류").length,"완료":rows.length-open.length}};
+    return {items,metrics:{"미결":open.length,"미결 중 기한 경과":open.filter(r=>r[5]<today).length,"미결 중 보류":open.filter(r=>r[6]==="보류").length,"완료":rows.length-open.length}};
   }
 };

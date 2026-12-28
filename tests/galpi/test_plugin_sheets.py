@@ -61,3 +61,12 @@ def test_private_values_are_not_saved_or_echoed(browsers):
     assert not work(user)["items"]
     draft=dict(fields={},state=dict(v=1,rows=[["예산", 1234567890123]]*4000),updated=1)
     assert work(user,"save",run=run,draft=draft,revision="")["item"]
+
+
+def test_typed_export_keeps_identifiers_and_never_runs_formulas():
+    rows=[["번호","금액","작성일","메모"],["001","20000","2026-01-01","=3+2"]]
+    content=plugin_sheets.write(rows,"xlsx",["text","number","date","text"])
+    sheet=load_workbook(BytesIO(b64decode(content["base64"]))).active
+    assert sheet["A2"].value=="001" and sheet["B2"].value==20000
+    assert sheet["C2"].value.isoformat().startswith("2026-01-01")
+    assert sheet["D2"].data_type=="s"

@@ -4,7 +4,7 @@ const node=(tag,text)=>{
   el.textContent=text;
   return el;
 };
-const fmt=n=>Number(n).toLocaleString("ko-KR",{maximumFractionDigits:4});
+const fmt=n=>(typeof n==="bigint"?n:Number(n)).toLocaleString("ko-KR",{maximumFractionDigits:4});
 const ratio=(x,y)=>Number(y)>0?fmt(100*x/y)+"%":"산출 제외";
 const days=(end,from)=>(Date.parse(end)-Date.parse(from))/86400000;
 const distance=d=>d===0?"오늘 기한":d>0?d+"일 남음":-d+"일 경과";
@@ -128,18 +128,18 @@ function render(){
   list.replaceChildren();
   const term=$("query").value.trim().toLowerCase();
   shown=[];
-  table=[[...names,"판정","검토 결과"]];
+  table=[[...names,"판정","검토 결과","목록 번호"]];
   items.map((item,i)=>({...item,i})).sort((a,b)=>a.rank-b.rank).forEach(item=>{
     const {i,title,status,info,issue,bar,highlight}=item;
     const row=rows[i];
     if($("only").checked&&!issue || ![...row,status,info].join(" ").toLowerCase().includes(term))return;
-    table.push([...row,status,info]);
-    shown.push(row.map((value,j)=>value?names[j]+" "+value:"").filter(Boolean).join(" / ")+"\n"+status+" · "+info);
+    table.push([...row,status,info,String(i+1)]);
+    shown.push("목록 "+(i+1)+" | "+row.map((value,j)=>value?names[j]+" "+value:"").filter(Boolean).join(" / ")+"\n"+status+" · "+info);
     if(shown.length>visible)return;
     const card=document.createElement("article");
     if(issue)card.className="issue";
     const top=document.createElement("div");
-    top.append(node("strong",title),node("b",status));
+    top.append(node("strong","목록 "+(i+1)+" · "+title),node("b",status));
     card.append(top,node("p",info));
     if(bar!==undefined){
       const meter=document.createElement("meter");
@@ -175,7 +175,22 @@ function render(){
   if(shown.length>visible)list.append(action("다음 50건 더 보기",()=>{visible+=50;render();}));
   $("count").textContent="조회 "+shown.length+" / 전체 "+rows.length+"건 · 상단 집계는 전체 기준 · 목록 "+size(rows).toLocaleString("ko-KR")+" / 220,000바이트";
 }
+function normalize(v,i){
+  const kind=cols[i]?.kind;
+  if(kind==="date"){
+    const m=/^(\d{4})[./-]\s*(\d{1,2})[./-]\s*(\d{1,2})\.?$/.exec(v);
+    if(m)return m[1]+"-"+m[2].padStart(2,"0")+"-"+m[3].padStart(2,"0");
+  }
+  if(["won","amount","positive","signed"].includes(kind)){
+    if(kind==="won")v=v.replace(/^₩\s*/,"").replace(/\s*원$/,"");
+    if(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(v))v=v.replaceAll(",","");
+  }
+  return v;
+}
 function commit(batch){
+  batch=batch.map(row=>row.map(normalize));
+  const total=batch.findIndex(row=>/^(총계|소계|합계|계)$/.test(row[0]));
+  if(editing<0&&total>=0)return notice("입력 "+(total+1)+"행 · 합계행은 중복 집계를 막기 위해 제외하세요.");
   const next=rows.slice();
   if(editing>=0)next[editing]=batch[0];else next.push(...batch);
   const error=validate(next,day);
@@ -198,7 +213,7 @@ function commit(batch){
 document.title=document.querySelector("h1").textContent=app.title;
 $("clock").hidden=!app.dated;
 $("help").textContent=app.help;
-$("order").textContent="머리글 없이 탭으로 구분 · 날짜 YYYY-MM-DD · 숫자는 쉼표 없이 · 선택 열도 빈 칸 유지\n"+names.join(" → ");
+$("order").textContent="머리글 없이 탭으로 구분 · 날짜 YYYY-MM-DD · 세 자리 쉼표 허용 · 선택 열도 빈 칸 유지\n"+names.join(" → ");
 $("inputs").oninput=()=>{notice("");snapshot();};
 $("apply").onclick=()=>commit([get().map(v=>v.trim())]);
 $("reset").onclick=()=>{reset();notice("");snapshot();};
@@ -220,7 +235,8 @@ $("export").onclick=()=>{
   $("output").hidden=false;
   $("export").textContent="결과 닫기";
   const title=app.title+(app.dated?" · 기준일 "+day:"")+" · 조회 "+shown.length+"건";
-  const heading=shown.length===rows.length ? [title,totals] : [title];
+  const basis=" · 근거 표기 단위는 이 앱의 목록 번호이며 별도 인용 문서는 없음";
+  const heading=shown.length===rows.length ? [title+basis,"전체 집계 (아래 목록 기준) · "+totals+" · "+app.help] : [title+basis];
   $("report").value=[...heading,...shown].join("\n\n");
   $("report").focus();
   $("report").select();
@@ -259,7 +275,7 @@ if(window.galpi?.call){
     $("importer").open=true;
     notice("선택한 행을 검토하고 일괄 추가하세요. 추가 전에는 저장되지 않습니다.");
   });
-  connect("download",()=>window.galpi.call("sheet.write",{rows:table}));
+  connect("download",()=>window.galpi.call("sheet.write",{rows:table,types:[...cols.map(c=>c.kind==="date"?"date":["won","amount","positive","signed"].includes(c.kind)?"number":"text"),"text","text","number"]}));
   connect("compose",()=>window.galpi.call("chat.write",{text:$("report").value}));
   connect("document",()=>{
     const escape=value=>value.replace(/[\r\n]+/g," ").replace(/[\\`*_{}[\]()<>#!|~]/g,"\\$&");
@@ -268,7 +284,7 @@ if(window.galpi?.call){
       "| 항목 | 판정 | 검토 결과 |","| --- | --- | --- |"];
     for(const row of table.slice(1)){
       const cells=names.map((name,i)=>row[i]?name+" "+row[i]:"").filter(Boolean);
-      lines.push("| "+[cells.join(" / "),row.at(-2),row.at(-1)].map(escape).join(" | ")+" |");
+      lines.push("| "+["목록 "+row.at(-1)+" · "+cells.join(" / "),row.at(-3),row.at(-2)].map(escape).join(" | ")+" |");
     }
     return window.galpi.call("document.propose",{action:"create",title:app.title,markdown:lines.join("\n")});
   });

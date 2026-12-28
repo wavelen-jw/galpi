@@ -3,7 +3,7 @@ import {useEffect,useState} from "react";
 import {Modal} from "./ui";
 import {downloadWork,WorkContents} from "./PluginArchive";
 import {workRequest,type AccountCopy,type WorkRecord} from "./pluginAccount";
-import type {Draft} from "./pluginDraft";
+import {privateData, type Draft} from "./pluginDraft";
 
 const message=(e:unknown)=>e instanceof Error?e.message:"저장 작업을 확인하지 못했습니다.";
 const stamp=(n:number)=>localTime(n);
@@ -49,6 +49,7 @@ type Props={
   restore?:(copy:AccountCopy)=>void;
 };
 export function AccountWorkDialog({account,close,run,version,restore,locked,changed,manage}:Props){
+  const [capacity,measure]=useState<{usage:Record<string,number>;limit:number}>();
   const [items,list]=useState<WorkRecord[]>();
   const [picked,pick]=useState("");
   const [approved,confirm]=useState("");
@@ -64,8 +65,8 @@ export function AccountWorkDialog({account,close,run,version,restore,locked,chan
   const current=copy&&item&&copy.item.key===item.key&&copy.item.revision===item.revision?copy:undefined;
   useEffect(()=>{
     const controller=new AbortController();
-    workRequest<{items:WorkRecord[]}>(account,{method:"list",run},controller.signal)
-      .then(data=>list(data.items)).catch(e=>{if(!controller.signal.aborted)fail(message(e));});
+    workRequest<{items:WorkRecord[];usage:Record<string,number>;limit:number}>(account,{method:"list",run},controller.signal)
+      .then(data=>{if(!controller.signal.aborted){list(data.items);measure(data);}}).catch(e=>{if(!controller.signal.aborted)fail(message(e));});
     return ()=>controller.abort();
   },[account,run]);
   useEffect(()=>{
@@ -84,7 +85,7 @@ export function AccountWorkDialog({account,close,run,version,restore,locked,chan
       const target={key:row.key,revision:row.revision};
       if(mode==="delete"){
         await workRequest(account,{method:"delete",...target,confirm:true});
-        list(items?.filter(it=>it.key!==row.key));setCopy(undefined);pick("");confirm("");
+        measure(undefined);list(items?.filter(it=>it.key!==row.key));setCopy(undefined);pick("");confirm("");
         manage?.(row);say("이 작업을 삭제했습니다.");
       }else{
         const {item:updated}=await workRequest<{item:WorkRecord}>(account,{method:"rename",...target,title:title.trim()});
@@ -106,6 +107,7 @@ export function AccountWorkDialog({account,close,run,version,restore,locked,chan
             {items?.map(row=><option key={row.key} value={row.key}>{row.title} · {run?"":row.name+" · "}v{row.version} · {stamp(row.updated)}{row.connected?"":" · 별도 보관"}</option>)}
           </select>
         </label>
+        {capacity&&<small className="work-info">이 앱의 전체 작업 · 사용 {Math.ceil(capacity.usage[item.id]/1024)} KiB / {capacity.limit/1024} KiB · 남음 {Math.floor((capacity.limit-capacity.usage[item.id])/1024)} KiB</small>}
         <small className="work-info">{item.name} · v{item.version} · {item.connected?"현재 설치":"별도 보관"} · {stamp(item.updated)}</small>
         {!approvedRead&&<>
           <p>이전 설치에서 보관한 작업입니다. 내용을 확인해도 새 앱에는 전달되지 않습니다.</p>
@@ -125,7 +127,8 @@ export function AccountWorkDialog({account,close,run,version,restore,locked,chan
               item.connected&&item.version===version?"열면 결과와 입력을 앱에 전달하고 이 작업에 변경을 자동 저장합니다.":
               "이전 설치나 다른 판본의 원본은 유지됩니다. 열어서 수정한 뒤 새 이름으로 저장하세요."}</p>:
               <small>앱 실행 권한과 별도로 보관하는 내 작업입니다. 복원하려면 앱에서 이어서 작업을 선택하세요.</small>}
-            {restore&&<button className="primary" disabled={locked} onClick={()=>restore(current)}>이 작업 열기</button>}
+            {privateData(current.draft)&&<p role="alert">개인정보·인증정보 의심 항목이 있습니다. 기존 저장본을 확인하고 필요하면 삭제하세요. 앱으로 복원할 수 없습니다.</p>}
+            {restore&&<button className="primary" disabled={locked||privateData(current.draft)} onClick={()=>restore(current)}>이 작업 열기</button>}
             <WorkContents draft={current.draft}/>
             <div className="plugin-actions">
               <button className="secondary" onClick={()=>{name(item.title);edit("rename");}}>이름 변경</button>

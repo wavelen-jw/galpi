@@ -24,6 +24,12 @@ def mode(config, org, kind):
     return max((rules.get(key, {}).get(kind, "open") for key in ("", org)), key=MODES.index)
 
 
+def sheet_policy(db, org):
+    rules=policy(db)["rules"]
+    modes=("basic","warn","block")
+    return max((rules.get(key,{}).get("sheet","basic") for key in ("",org)),key=modes.index)
+
+
 def direct(db, orgs, uid, kind):
     """Return outbound mode and a parameterised SQL filter for the other end.
 
@@ -144,10 +150,15 @@ def configure(registry, db, uid, payload, data, reason):
     rule = {k: data.get(k) for k in KINDS}
     if not all(v in MODES for v in rule.values()):
         raise Problem("직접 공유 범위를 선택하세요.")
+    sheet=data.get("sheet",config["rules"].get(org,{}).get("sheet","basic"))
+    if sheet not in ("basic","warn","block"):
+        raise Problem("표 파일 보호 범위를 확인하세요.")
+    if sheet!="basic":
+        rule["sheet"]=sheet
     config["rules"][org] = rule
     config["revision"] += 1
     db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (POLICY, dump(config)))
     labels = {"open":"허용", "org":"기관 내부", "market":"마켓만"}
     store.log_event(db, uid, "정책 변경", "policy", POLICY, "",
-                    "직접 공유 · 스킬 "+labels[rule["skill"]]+" / 플러그인 "+labels[rule["plugin"]],
+                    "직접 공유 · 스킬 "+labels[rule["skill"]]+" / 플러그인 "+labels[rule["plugin"]]+" / 인사정보 열 "+{"basic":"기본","warn":"경고","block":"차단"}[sheet],
                     org or "갈피 전체", reason, revision=config["revision"])

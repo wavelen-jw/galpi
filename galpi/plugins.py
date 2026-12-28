@@ -318,7 +318,7 @@ class PluginHost:
                 self.permission(db, uid, data.get("run"), action, name)
             if action == "sheet.read":
                 return plugin_sheets.read(content, data.get("format"), data.get("index"))
-            return plugin_sheets.write(data.get("rows"), data.get("format"))
+            return plugin_sheets.write(data.get("rows"), data.get("format"), data.get("types"))
         if action == "service":
             return self._service(name, uid, data)
         connecting = bool(data.keys() & {"credentials", "serviceUrl", "serviceRevision"})
@@ -354,6 +354,9 @@ class PluginHost:
                 return True
             if action == "authorize":
                 self.permission(db, uid, data.get("run"), data.get("method"), name)
+                if data.get("method")=="sheet.read" and data.get("policy") is True:
+                    from .market_access import sheet_policy
+                    return dict(sheet=sheet_policy(db,self.orgs.get(uid,"")))
                 return True
             if action == "work":
                 if data.get("method") in ("save", "rename", "delete"):
