@@ -41,7 +41,7 @@ import { exclusionNotice, sameDocument } from "./attachmentNotice";
 import { FileLibrary, fileStatus, AttachmentFormats, sameFiles } from "./FileLibrary";
 import {Coauthor,GuestPage,invitationPanel,type JoinedDocument} from "./Coauthor";
 import {useLiveStandby} from "./LiveEditorFrame";
-import {proposal,useCollectionCards,type CollectionEntry} from "./CollectionCard";
+import {proposal,lastCollectionTurn,useCollectionCards,type CollectionEntry} from "./CollectionCard";
 import type {Props as CollectionProps} from "./Collections";
 import type {RecentDocument} from "./sidebar";
 import {request as teamRequest,teamLocation,useInvitationCount} from "./Teams";
@@ -1087,7 +1087,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   const collectionCards=useCollectionCards(directory,
     !studio&&!example&&chat?.turns.some(proposal)?chat.id:undefined,!!collections,
-    entry=>{setMobileOpen(false);showSettings(null);showCollections(entry);});
+    entry=>{setMobileOpen(false);showSettings(null);showCollections(entry);},
+    lastCollectionTurn(chat?.turns));
   useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !work.shared && !work.editor &&
     !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !collections && !openingInvite,
     !!work.standby?.connected);

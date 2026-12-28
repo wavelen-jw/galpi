@@ -21,6 +21,7 @@ from .backend.store import digest, now, uid
 from .storage import checksum
 
 TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS collection_closures(job TEXT PRIMARY KEY, closed INTEGER NOT NULL, receipt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_dispatch(
  job TEXT NOT NULL, destination TEXT NOT NULL, kind TEXT NOT NULL, attempt TEXT UNIQUE NOT NULL,
  state TEXT NOT NULL, stamp INTEGER NOT NULL,

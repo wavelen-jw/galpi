@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel
 
+from . import collection_close as closing
 from . import (
     collection_imap as provider,
     collection_messages as messages,
@@ -134,6 +135,8 @@ def scan(store, user, job):
             (job, user),
         ).fetchone()
         require(row)
+        if closing.receipt(db,job):
+            return
         if row["lease"] and row["expires"] > now():
             return
         db.execute(
@@ -239,7 +242,7 @@ class Worker:
         with self.store.db() as db:
             return db.execute(
                 """SELECT c.manager,m.job FROM collection_mail m JOIN hwpx_collections c ON c.id=m.job
-                   WHERE m.started IS NOT NULL AND (m.checked IS NULL OR m.checked<=?)
+                   WHERE NOT EXISTS(SELECT 1 FROM collection_closures z WHERE z.job=m.job) AND m.started IS NOT NULL AND (m.checked IS NULL OR m.checked<=?)
                    AND (m.lease IS NULL OR m.expires<=?)""",
                 (now() - int(self.interval), now()),
             ).fetchall()
@@ -350,6 +353,7 @@ def install(app, routes, user_auth):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             managed(db, user, job)
+            closing.ensure_open(db,job)
             receipts.connect(db, job, spec)
         return await board(user, job)
 
@@ -365,6 +369,7 @@ def install(app, routes, user_auth):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             managed(db, user, job)
+            closing.ensure_open(db,job)
             receipts.choose(db, job, change)
         return await board(user, job)
 

@@ -1354,3 +1354,85 @@ def test_current_changes_use_authorised_signed_edition_and_no_private_old_text()
     assert not changed_answers(groups, baseline, records, {"new"})
     assert not changed_answers(groups, baseline, records, {"old"})
     assert not changed_answers(groups, baseline, [dict(one, applied=1)], {"old", "new"})
+
+
+def test_close_checks_both_editions_and_reopen_keeps_confirmation(manager, project, job, browsers, monkeypatch):
+    path, key, target, deliver = project
+    bridge = manager.web.work.state.onedit
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(compilation, "compile_ordered", lambda *_: sample("모음"))
+    compilation.build(bridge, key)
+    report_file = job[-1]()["current"]["source"]
+    board = manager.get(path).json()
+    book = board["compilation"]["source"]
+    data = dict(action="close", report=report_file, book=book, missing=[board["targets"][1]["id"]])
+    close = path + "/closing"
+    other = browsers()
+    register(other, SECOND)
+    assert other.post(close,json=data).status_code == 404
+    assert manager.post(close,json=data).status_code == 409  # no successful mail scan
+    with bridge.store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE collection_mail SET success=123 WHERE job=?", (key,))
+    for stale in (dict(report="stale"),dict(book="stale"),dict(missing=[])):
+        assert manager.post(close,json=data|stale).status_code == 409
+    sealed = manager.post(close,json=data).json()
+    assert sealed["closed"]["report"] == report_file and sealed["closed"]["book"] == book
+    assert sealed["report"]["current"]["confirmed"]
+    assert job[1]("save", instruction="변경").status_code == 423
+    assert manager.post(close,json=dict(action="reopen",receipt="stale")).status_code == 409
+    resume = dict(action="reopen",receipt=sealed["closed"]["id"])
+    assert not manager.post(close,json=resume).json()["closed"]
+    deliver(form("교육 25명"), 2)
+    assert manager.post(close,json=data).status_code == 409
+    assert job[-1]()["confirmed"][0]["source"] == report_file
+
+
+def test_chat_brief_is_private_and_uses_only_applied_versions(manager, project, job, browsers):
+    path, key, target, deliver = project
+    route = path + "/brief"
+    other = browsers()
+    register(other, SECOND)
+    assert other.get(route).status_code == 404
+    assert manager.get(route+"?basis=invalid").status_code == 400
+    assert manager.get(route).json()["groups"]["waiting"] == ["가람시", "누리군"]
+    deliver(form("교육 20명"), 1)
+    original = job[-1]()["current"]
+    assert job[1]("confirm").is_success
+    deliver(form(), 2)
+    job[-1]()
+    held = manager.get(route).json()
+    assert held["held"] == held["groups"]["review"] == ["가람시"]
+    assert held["applied"] == 1 and held["change"]["changed"] == []
+    assert "20명" in held["headline"]
+    assert not any(secret in str(held) for secret in [target, original["source"], "test@example.org"])
+    assert manager.get(route+"?basis=yesterday").json()["change"] is None
+    deliver(form("교육 25명"), 3)
+    pending = manager.get(route).json()
+    assert not pending["headline"] and not pending["comparison"]
+    job[-1]()
+    changed = manager.get(route).json()
+    assert changed["change"]["changed"] == ["가람시"]
+    assert not changed["held"] and "25명" in changed["headline"]
+
+
+def test_yesterday_uses_korean_calendar_and_prior_report_not_confirmation(manager, project, job, monkeypatch):
+    from galpi import collection
+
+    path, key, target, deliver = project
+    deliver(form("교육 20명"), 1)
+    first = job[-1]()["current"]
+    # Freeze the calendar at the next Korean midnight. No report has been signed.
+    midnight = (first["time"] + 9 * 3600) // 86400 * 86400 + 15 * 3600
+    from galpi import collection_review
+    monkeypatch.setattr(collection_review, "now", lambda: midnight)
+    monkeypatch.setattr(collection, "now", lambda: midnight + 1)
+    monkeypatch.setattr(report, "now", lambda: midnight + 1)
+    deliver(form("교육 25명"), 2)
+    job[-1]()
+    assert manager.get(path + "/brief").json()["change"] is None
+    yesterday = manager.get(path + "/brief?basis=yesterday").json()
+    assert yesterday["change"]["time"] == first["time"]
+    assert yesterday["change"]["changed"] == ["가람시"]
+    assert "20명" in yesterday["change"]["headline"]
+    assert "25명" in yesterday["headline"] and not yesterday["comparison"]

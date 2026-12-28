@@ -4,6 +4,7 @@ import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
 import type {collectionDrafts} from "./collectionDraft";
 import {Back,Create} from "./CollectionCreate";
+import {Closing} from "./CollectionClosing";
 import {Dispatch} from "./CollectionDispatch";
 import type {CollectionEntry} from "./CollectionCard";
 import type {Doc} from "./chatTypes";
@@ -24,7 +25,7 @@ export type Submission={id:string;source:string;number:number;time:number;mailTi
 const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",submitted:"반영 완료"};
 export type Target={emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
-export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
+export type Board=Summary & {closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
 export type Props={editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
@@ -34,9 +35,9 @@ const when=(s:Submission)=>hhmm.format(s.time*1000);
 const url=(t:Target)=>t.doc&&t.token?location.origin+"/#join="+t.doc+"."+t.token:"";
 const pending=(t:Target)=>t.review?t.history.find(s=>s.id===t.review):undefined;
 
-type Job=Summary & {reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
+type Job=Summary & {closed?:number;reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
 type Start="hwpx"|"previous"|Provider;
-type Entry="board"|"report"|"attention"|"created"|"settings";
+type Entry="status"|"yesterday"|"analysis"|"review"|"waiting"|"remind"|"compare"|"closing"|"board"|"report"|"attention"|"created"|"settings";
 const reportHint={waiting:"첫 제출 대기",pending:"보고서 갱신 중",failed:"보고서 갱신 실패",review:"보고서 검토 필요",ready:"한 쪽 보고서 열기"};
 
 export function Collections(props:Props){
@@ -74,7 +75,7 @@ export function Collections(props:Props){
       try{
         if(fromChat&&entry?.job){
           const board=await request(props.client,"/collections/"+entry.job);
-          if(active){open({board,entry:entry.report?"report":"board"});enter(null);}
+          if(active){open({board,entry:entry.report?"report":board.closed?"board":entry.plan.view??"board"});enter(null);}
           return;
         }
         const items=await request(props.client,"/collections");
@@ -117,6 +118,10 @@ export function Collections(props:Props){
       creating?<Create key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{if(creating!=="previous"&&(!entry||chatStep!=="form"))draft.save();props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       <div className="panel-body collection-jobs">
+        {jobs?.some(j=>!j.closed)&&<div className="collection-resume">
+          <b>진행 중인 취합 {jobs.filter(j=>!j.closed).length}건</b>
+          <button className="collection-more" onClick={()=>document.querySelector(".collection-task:not([data-closed])")?.scrollIntoView({block:"start"})}>업무 이어보기 ↓</button>
+        </div>}
         <h3>{jobs?.length?"새 취합 시작":"어떻게 시작할까요?"}</h3>
         <div className="collection-starts">
           {mailbox.enabled&&<button type="button" disabled={loading||mailbox.busy} aria-label="보낸 메일에서 회신 모으기" onClick={fromMail}>
@@ -136,17 +141,17 @@ export function Collections(props:Props){
             <b>제출 현황과 한 쪽 보고서를 한곳에서 확인하세요.</b>
             <p>제출할 때마다 자동 집계됩니다. AI 분석도 선택할 수 있습니다.</p>
           </div>:jobs&&<h3>내 취합 업무</h3>}
-        {jobs?.map(job=><div className="collection-task" role="group" aria-label={job.title} key={job.id}>
+        {jobs?.map(job=><div className="collection-task" data-closed={job.closed||undefined} role="group" aria-label={job.title} key={job.id}>
           <div>
             <button className="collection-job" disabled={loading} onClick={()=>void visit(job.id,"board")}>
-              <span><strong>{job.title}</strong>
+              <span><strong>{job.closed?"[마감] ":""}{job.title}</strong>
                 <small>제출 기한 {job.deadline} · {job.mailPending&&!job.applied?"대상 "+job.total+"곳":job.applied+"/"+job.total+"곳 반영"}</small>
                 {job.headline&&<b className="collection-headline">{job.headline}</b>}
               </span>
               <Icon name="right" size={17}/>
             </button>
-            {job.mailPending?<span className="collection-first-check">회신 확인 전</span>:job.attention>0&&<button className="collection-attention" disabled={loading}
-              onClick={()=>void visit(job.id,"attention")}>미반영·보완 {job.attention}곳</button>}
+            {!job.closed&&(job.mailPending?<span className="collection-first-check">회신 확인 전</span>:job.attention>0&&<button className="collection-attention" disabled={loading}
+              onClick={()=>void visit(job.id,"attention")}>미반영·보완 {job.attention}곳</button>)}
           </div>
           {job.reportStatus==="ready"&&job.applied>0&&job.reportCount===job.applied?
             <button className="primary" disabled={loading} onClick={()=>void visit(job.id,"report")}><Icon name="report" size={16}/>한 쪽 보고서 열기</button>:
@@ -177,13 +182,13 @@ function reportWarnings(board:Board,mailbox:Mailbox,stale:boolean,held:number){
   return notes.join(" · ");
 }
 
-function Dashboard({client,editReport,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
+function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
-  const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":"all");
+  const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":entry==="waiting"?"waiting":entry==="review"?"review":"all");
   const [query,search]=useState("");
   const controls=useRef<HTMLDivElement>(null);
   const [checkOnStart,check]=useState(entry==="created"&&!!initial.mail);
-  const [reportMode,setReportMode]=useState<ReportMode|undefined>(entry==="settings"?"start":undefined);
+  const [reportMode,setReportMode]=useState<ReportMode|undefined>(entry==="settings"?"start":entry==="analysis"?"instruction":undefined);
   const settings=reportMode==="start";
   const first=useRef(true);
   const [detail,show]=useState("");
@@ -225,7 +230,15 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
     // Read the full board again on entry. A list count cannot identify an edition.
     if(!first.current)return;
     first.current=false;
-    if(entry==="attention")controls.current?.scrollIntoView({block:"start"});
+    if(entry==="attention"||entry==="waiting"||entry==="review")controls.current?.scrollIntoView({block:"start"});
+    if(entry==="remind"&&!initial.targets.some(t=>t.status==="waiting")){
+      say("현재 재안내할 미제출 기관이 없습니다.");
+    }
+    if(entry==="compare"){
+      const comparison=document.querySelector<HTMLDetailsElement>(".collection-board .report-comparison");
+      if(comparison){comparison.open=true;comparison.scrollIntoView({block:"nearest"});}
+      else say("최신 보고서와 이전 확정본이 모두 있어야 비교할 수 있습니다.");
+    }
     if(entry==="report"){
       if(initial.report?.current&&isCurrentReport(initial))view(reportPreview(initial,initial.report.current));
       else changedReport(true);
@@ -327,6 +340,7 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
     download(blob,board.title+"_보고서 포함 전체취합본.hwpx");
   }
   function link(t:Target){
+    if(board.closed)return null;
     if(!t.doc)return <button className="secondary" disabled={busy} onClick={()=>void change(t,"retry")}>생성 재시도</button>;
     if(!url(t))return <button className="secondary" disabled={busy} onClick={()=>void change(t,"reissue")}>링크 재발급</button>;
     return <button className="secondary" disabled={busy} onClick={()=>void copy(t)}><Icon name="copy" size={15}/>링크 복사</button>;
@@ -379,25 +393,41 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
       {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> 기관 반영</div>}
     </div>
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
-    {!loadingMail&&<NumericAudit board={board} view={view} busy={busy}/>}
+    {board.closed&&<div className="collection-notice" role="status">취합 마감 · {hhmm.format(board.closed.time*1000)} 기준 · 제출과 회신 확인이 중지됐습니다.</div>}
     {held.length>0&&<div className="collection-held" role="status">
       <b>보완 필요 · 이전본 반영 중 {held.length}곳</b>
       <span>{held.map(t=>t.name).join(", ")}</span>
       <button className="secondary" onClick={()=>{clear();if(held.length===1)show(held[0].id);else{search("");choose("review");}}}>
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
-    {!loadingMail&&<>
-      <Dispatch client={client} board={board} mailbox={mailbox} busy={busy||stale}/>
-      <MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
-    </>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     {(!loadingMail||settings)&&<div className="collection-results">
-      <CollectionReport editCopy={editReport?async item=>{
+      <CollectionReport question={entry==="analysis"?composer?.text:undefined} editCopy={editReport?async item=>{
         const data=await request(client,path+"/files/"+item.source+"/download");
         await editReport(new File([data],board.title+"_종합보고서_사본.hwpx"));
       }:undefined} dialog={reportMode} show={showReport} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
       <Aggregate board={board} identified={identified} busy={busy} act={mailAction} view={view} save={save}/>
     </div>}
+    {!loadingMail&&<>
+      <NumericAudit board={board} view={view} busy={busy}/>
+      <section className="collection-next" aria-label="지금 할 일">
+        <div className="collection-tools">
+          {board.closed?<strong>마감 결과 보관 중</strong>:unchecked?<strong>메일 회신 확인 중</strong>:
+            <div className="collection-counts" aria-label="기관별 조치">
+              {(["waiting","editing","review"] as const).map(status=>{
+                const n=board.targets.filter(t=>t.status===status).length;
+                return n?<button key={status} onClick={()=>{search("");choose(status);}}>{statuses[status]} <b>{n}곳</b></button>:null;
+              })}
+              {!attention.length&&<strong>{board.candidates.length?"반영할 회신을 확인하세요.":"모든 기관 반영 · 최종 결과를 검토하세요."}</strong>}
+            </div>}
+          {(board.applied>0||entry==="closing")&&<Closing board={board} busy={busy||stale} initial={entry==="closing"} act={mailAction}/>}
+        </div>
+        {!board.closed&&<>
+          <Dispatch client={client} board={board} remind={entry==="remind"&&board.targets.some(t=>t.status==="waiting")} mailbox={mailbox} busy={busy||stale}/>
+          <MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
+        </>}
+      </section>
+    </>}
     {!current&&alerts}
     {loadingMail?<div role="status" className="collection-loading">
       {settings?"보고서 작성 방식을 확인한 뒤 기존 회신을 불러옵니다.":"기존 회신 확인 중… 이미 도착한 메일을 기관별로 정리하고 있습니다."}
@@ -425,7 +455,7 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
           onChange={e=>{say("");search(e.target.value);}}/>
         <span role="status">{rows.length}곳</span>
       </div>
-      <details className="collection-links" open={!board.mail&&!useMail}
+      {!board.closed&&<details className="collection-links" open={!board.mail&&!useMail}
         onToggle={e=>{if(board.mail&&e.currentTarget.open)controls.current?.scrollIntoView({block:"start"});}}>
         <summary>기관명 · 작성 링크 복사</summary>
         <p className="collection-guide">{board.mail?"메일 회신은 다시 받을 필요가 없습니다. ":""}기관 상세에서 암호 설정·링크 재발급·사용 중지가 가능합니다. 각 기관에 해당 링크만 직접 보내세요.</p>
@@ -435,7 +465,7 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
           <button className={board.mail||board.applied||useMail?"secondary":"primary"} disabled={busy||!linked.length} onClick={()=>void copy("links")}><Icon name="copy" size={15}/>
             {all&&!missing?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
         </div>
-      </details>
+      </details>}
       <div className="collection-heading" aria-hidden="true"><span>기관명</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
     </div>
     {!rows.length&&<p className="collection-no-rows">{term?"조건에 맞는 기관이 없습니다.":"이 상태의 기관이 없습니다."}
@@ -459,13 +489,13 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
         {review&&<Review target={current} item={review} link={url(current)} busy={busy} act={mailAction} view={view}
           accepted={()=>say(current.name+"의 보완본을 정상 처리해 반영했습니다.")}/>}
         <h3>공동 작성본</h3>
-        <p>작성 중인 변경은 제출한 뒤에만 현황에 반영됩니다.</p>
+        <p>{board.closed?"마감 후에는 작성본을 고쳐도 추가 제출할 수 없습니다.":"작성 중인 변경은 제출한 뒤에만 현황에 반영됩니다."}</p>
         <div className="collection-detail-actions">
           {current.doc&&<button className="secondary" disabled={busy} onClick={()=>void draft(current)}>작성본 보기</button>}
           {link(current)}
-          {url(current)&&<button className="collection-more" disabled={busy} onClick={()=>void change(current,"reissue")}>링크 재발급</button>}
+          {!board.closed&&url(current)&&<button className="collection-more" disabled={busy} onClick={()=>void change(current,"reissue")}>링크 재발급</button>}
         </div>
-        {current.doc&&<details key={current.token??current.id}>
+        {!board.closed&&current.doc&&<details key={current.token??current.id}>
           <summary>링크 관리 · {current.token?current.protected?"암호 필요":"링크를 아는 누구나 작성·제출 가능":"사용 중지됨"}</summary>
           <form onSubmit={e=>{
             e.preventDefault();
@@ -489,7 +519,7 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
               {s.mailTime&&s.number>0?<small>메일 발송 {hhmm.format(s.mailTime*1000)}</small>:null}
               {s.senders.map(sender=><small key={sender}>{sender}</small>)}
             </span>
-            {s.channels.includes("mail")&&current.draft&&s.state!=="candidate"&&s.state!=="ignored"&&
+            {!board.closed&&s.channels.includes("mail")&&current.draft&&s.state!=="candidate"&&s.state!=="ignored"&&
               <button className="secondary" disabled={busy} onClick={()=>{clear();prepare({target:current,submission:s});}}>작성본으로 보완</button>}
             <button className="secondary" onClick={()=>view(submitted(current,s))}>열기</button>
             {!!s.issues?.length&&s.id!==current.review&&<details className="collection-history-issues">
@@ -505,7 +535,7 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
       close={()=>prepare(undefined)}/>}
     {preview&&chat.current&&<Reader key={preview.source} label={label} client={client} chat={chat.current} save={save} close={()=>open(undefined)}
       item={readingCurrent?{...preview,report:reportPreview(board,readingCurrent).report}:preview}
-      review={readingCurrent&&!readingCurrent.confirmed&&!reportMode&&!stale&&!busy?()=>{
+      review={!board.closed&&readingCurrent&&!readingCurrent.confirmed&&!reportMode&&!stale&&!busy?()=>{
         open(undefined);showReport("review");
       }:undefined}>
       {(warning||period)&&<div className="collection-reader-warning" role="status">

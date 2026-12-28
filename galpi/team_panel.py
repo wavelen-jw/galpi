@@ -657,13 +657,16 @@ class Panel(Link):
             return self.bound(db, room, point)
 
         with self.store.db() as db:
-            binding = check(db, d["head"])
-            if binding and binding["revision"] is not None:
-                require(point["revision"] >= binding["revision"], 409)
+            # A concurrent submission can save this point between admission and
+            # the live status reply. Accept only that exact point as the new head.
+            db.execute("BEGIN")
             stored = db.execute(
                 "SELECT source FROM team_versions WHERE room=? AND point=? AND doc=?",
                 (room, head, doc),
             ).fetchone()
+            binding = check(db, stored[0] if submission and stored else d["head"])
+            if binding and binding["revision"] is not None:
+                require(point["revision"] >= binding["revision"], 409)
             if finished:
                 require(
                     binding["saved"] == d["head"] and binding["head"] == head

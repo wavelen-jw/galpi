@@ -100,6 +100,8 @@ def receive(store, user, job, item, name, data, origin, *, guard=None):
         item = dict(item, reason="")
 
     def reserve(db, sid, status):
+        from .collection_close import ensure_open
+        ensure_open(db,job)
         if guard:
             guard(db)
         if db.execute(
@@ -289,6 +291,7 @@ def describe(db, job, rows, history):
         )
         mail = dict(
             title=spec["title"],
+            dispatched=bool(spec.get("dispatch")),
             provider=provider,
             last=link["success"],
             pending=len(waiting),

@@ -309,3 +309,75 @@ def test_started_job_is_a_link_not_a_second_proposal(manager, site):
     assert created.json()["id"] not in str(handoff)
     assert "상반기" not in str(handoff)
     assert len(manager.get(JOBS).json()) == 1
+
+
+def test_chat_followup_after_an_unrelated_turn(manager, site):
+    path = _thread(manager, LUNA)
+    model = site.models[0]
+    model.replies = [
+        action("prepare_collection", "first", **fields(names=["가람시"])), "준비",
+        "일반 답변",
+        action("prepare_collection", "status", **fields(continue_plan=True, view="status")), "현황",
+    ]
+    say(manager, path, "luna", "가람시에서 자료를 받아 줘")
+    first = proposal(manager, path)
+    assert start(manager, key=first["requestId"], names=["가람시"]).is_success
+    say(manager, path, "luna", "한글 파일 형식에 대해 설명해 줘")
+    assert not proposal(manager, path)
+    say(manager, path, "luna", "아까 시작한 취합은 어디까지 됐어?")
+    assert proposal(manager, path) == first | {"view": "status"}
+    assert "가람시" not in str(result(model, "status"))
+    assert len(manager.get(JOBS).json()) == 1
+
+
+def test_switch_back_and_forth_between_admitted_jobs(manager, site):
+    path = _thread(manager, LUNA)
+    model = site.models[0]
+    keys = []
+    for name in ("가람시", "누리군"):
+        model.replies = [action("prepare_collection", name, **fields(names=[name])), "준비"]
+        say(manager, path, "luna", f"{name}에서 별개 업무로 받아 줘")
+        key = proposal(manager, path)["requestId"]
+        assert start(manager, key=key, names=[name]).is_success
+        keys.append(key)
+
+    for pos, view in [(0, "status"), (1, "waiting"), (0, "closing"), (1, "remind")]:
+        model.replies = [action("prepare_collection", view, **fields(
+            continue_plan=True, collection_ref=f"C{pos+1}", view=view)), "확인"]
+        say(manager, path, "luna", f"{pos+1}번째 취합의 {view}")
+        plan = proposal(manager, path)
+        assert plan["requestId"] == keys[pos] and plan["view"] == view
+        assert "collection_ref" not in plan
+        assert not any(key in str(result(model, view)) for key in keys)
+
+    for pos, args in enumerate([dict(continue_plan=True), dict(continue_plan=True, collection_ref="C3"),
+                                dict(continue_plan=False, collection_ref="C1"),
+                                dict(continue_plan=False, collection_ref="new")]):
+        model.replies = [action("prepare_collection", f"bad{pos}", **fields(view="closing", **args)), "업무 확인"]
+        say(manager, path, "luna", "마감 화면")
+        assert not proposal(manager, path)
+    assert len(manager.get(JOBS).json()) == 2
+
+
+def test_choice_boundaries_and_retry():
+    import json
+    from types import SimpleNamespace
+    from galpi.collection_plan import Choices
+
+    def row(key, parent, access="raw", files=()):
+        plan = dict(requestId="chat-"+key, files=files)
+        return dict(id=key, parent=parent, access=access, receipts=json.dumps([dict(collectionPlan=plan)]))
+
+    rows = [row("a", None), row("b", "a"), row("c", "b")]
+    store = SimpleNamespace(rows=rows, files=set())
+    assert len(Choices(store,"c").plans) == 3
+    retry = Choices(store, "b", exact=True)
+    assert retry.turns == {"b": "C1"}
+    with pytest.raises(ValueError, match="missing_collection_target"):
+        retry.resolve(dict(continue_plan=False, view="closing"))
+    with pytest.raises(ValueError, match="unexpected_collection_ref"):
+        retry.resolve(dict(continue_plan=True, collection_ref="C2"))
+    assert Choices(store, "c").resolve(dict(continue_plan=False, collection_ref="new")) is None
+    for boundary in (row("b","a","shared"), row("b","a",files=["hidden"]), row("fork","a")):
+        store.rows = [rows[0],boundary,rows[2]]
+        assert Choices(store,"c").turns == {"c":"C1"}

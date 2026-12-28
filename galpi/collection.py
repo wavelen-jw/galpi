@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
+from . import collection_close as closing
 from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
 from . import collection_roster, collection_compile, collection_review, collection_report
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
@@ -228,9 +229,44 @@ def template(db, user, job):
     return row
 
 
-async def dashboard(store, panel, user, job):
+def chat_brief(board, baseline, checked):
+    """A manager-only view. Never put the board or this response in model history."""
+    report = board["report"]
+    mail = board["mail"]
+    targets = board["targets"]
+    groups = {key: [t["name"] for t in targets if t["status"] == key]
+              for key in ("waiting", "editing", "review")}
+    held = [t["name"] for t in targets if t["review"] and t["applied"]]
+    change = None
+    if baseline and baseline["inputs"]:
+        before = {r["target"]: r for r in baseline["inputs"]}
+        added, changed = [], []
+        for target in targets:
+            if not target["applied"]:
+                continue
+            old = before.pop(target["id"], None)
+            if not old:
+                added.append(target["name"])
+            elif old["applied"] != target["applied"] or not any(
+                h["id"] == old["applied"] and h["source"] == old["source"] for h in target["history"]
+            ):
+                changed.append(target["name"])
+        change = dict(time=baseline["time"], headline=baseline.get("headline"), added=added, changed=changed,
+                      removed=[r["name"] for r in before.values()])
+    current = report["status"] == "ready" and not report["waiting"]
+    return dict(checked=checked, applied=board["applied"], total=board["total"],
+                closed=bool(board["closed"]), status=report["status"], headline=report.get("headline"),
+                groups=groups, held=held, delayed=board["delayed"], candidates=len(board["candidates"]),
+                mailGap=bool(mail and (mail["error"] or mail["pending"] or not mail["last"])),
+                lastMail=mail["last"] if mail else None, change=change,
+                comparison=next((r["auto"] for r in report["lines"] if r["id"] == "comparison"
+                                 and r.get("auto")), None) if current and change else None)
+
+
+async def dashboard(store, panel, user, job, *, brief=None):
     with store.db() as db:
         db.execute("BEGIN")
+        checked = now()
         item = managed(db, user, job)
         addresses = contacts(db, job)
         rows = db.execute(TARGETS, (user, job)).fetchall()
@@ -246,6 +282,25 @@ async def dashboard(store, panel, user, job):
         mail,candidates,versions=collection_receipts.describe(db,job,rows,history)
         compilation=collection_compile.describe(db,job)
         report=collection_report.describe(store,db,job,user)
+        baseline = None
+        if brief == "yesterday":
+            midnight = datetime.fromtimestamp(checked, timezone(timedelta(hours=9))).replace(
+                hour=0, minute=0, second=0, microsecond=0)
+            prior = db.execute(
+                """SELECT * FROM collection_reports WHERE job=? AND requested>=? AND requested<?
+                   ORDER BY version DESC LIMIT 1""", (job, int(midnight.timestamp())-86400, int(midnight.timestamp()))
+            ).fetchone()
+            baseline = collection_report.file_info(prior)
+            if baseline:
+                lines = json.loads(prior["lines"])
+                if lines and lines[0].get("checkedTotals") == "v2":
+                    baseline["headline"] = lines[0].get("headline")
+        elif brief == "compare":
+            baseline = next((r for r in report["confirmed"]
+                             if report["status"] != "ready" or not report["current"]
+                             or r["source"] != report["current"]["source"]), None)
+        closed=closing.receipt(db,job)
+        sent=db.execute("SELECT count(*) FROM collection_dispatch WHERE job=? AND kind='request' AND state='accepted'",(job,)).fetchone()[0]
     by_id = {h["id"]:h for entries in history.values() for h in entries}
     changes = await asyncio.gather(*(changed(panel, r, by_id.get(r["applied"]), bool(mail)) for r in rows))
     targets, dirty = [], []
@@ -264,7 +319,7 @@ async def dashboard(store, panel, user, job):
             status="review" if review else "submitted" if applied else "editing" if edited else "waiting",
             revising=bool(applied and edited),
         ))
-    if dirty:
+    if dirty and not closed:
         from . import collection_briefing
 
         with store.db() as db:
@@ -274,9 +329,15 @@ async def dashboard(store, panel, user, job):
             if any(not applied for _, applied, _ in dirty):
                 collection_briefing.sync_workload(db, job)
                 report = collection_report.describe(store, db, job, user)
-    return dict(id=job, title=item["title"], deadline=item["deadline"], total=len(rows),
+    board = dict(id=job, closed=closed, sent=sent, title=item["title"], deadline=item["deadline"], total=len(rows),
                 applied=sum(bool(r["applied"]) for r in rows), targets=targets,compilation=compilation,report=report,
                 delayed=sum(value is None for value,_ in changes),mail=mail,candidates=candidates)
+    if brief:
+        result = chat_brief(board, baseline, checked)
+        if brief == "yesterday":
+            result["comparison"] = None
+        return result
+    return board
 
 
 def install(app, routes, user_auth):
@@ -389,11 +450,25 @@ def install(app, routes, user_auth):
     async def detail(job: str, user: Annotated[str, user_auth]):
         return await dashboard(store, panel(), user, job)
 
+    @routes.get("/teams/collections/{job}/brief")
+    async def brief_job(user: Annotated[str,user_auth], job: str, basis: str = "compare"):
+        require(basis in ("compare", "yesterday"), 400)
+        return await dashboard(store, panel(), user, job, brief=basis)
+
+    @routes.post("/teams/collections/{job}/closing")
+    async def close_job(user: Annotated[str,user_auth], job:str, change:closing.Change):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            managed(db,user,job)
+            closing.change(db,job,change)
+        return await dashboard(store,panel(),user,job)
+
     @routes.post("/teams/collections/{job}/{target}/accept")
     async def accept(user: Annotated[str,user_auth], job:str,target:str, change:Accept):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             managed(db,user,job)
+            closing.ensure_open(db,job)
             collection_review.accept(db,job,target,change.id,change.previous)
         return await dashboard(store,panel(),user,job)
 
@@ -402,6 +477,7 @@ def install(app, routes, user_auth):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             managed(db,user,job)
+            closing.ensure_open(db,job)
             collection_report.change(store,db,job,user,change)
         return await dashboard(store,panel(),user,job)
 

@@ -463,7 +463,7 @@ def verify_collection_report(browser, host, code, site, out):
         # Change the editor's viewing scale only. Never adjust the document or crop screenshots.
         frame.locator("#status-fit-page").click()
         expect(frame.locator("#view-status")).to_have_attribute("data-view-mode", "page")
-        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=0.999999)
         shot(label)
 
     def report_action(name):
@@ -480,7 +480,7 @@ def verify_collection_report(browser, host, code, site, out):
         expect(frame.locator("#pages .page")).to_have_count(1)
         for value in markers:
             _rendered(frame, value)
-        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=0.999999)
         shot(label)
         path = download(btn(reader, "HWPX 다운로드"), label)
         if label == "09-kept-47":
@@ -606,6 +606,8 @@ def verify_collection_report(browser, host, code, site, out):
         expect(tally).to_have_text(f"{len(applied)}/47")
         ready()
 
+    # Chromium may return 0.99999988 for a fully visible transformed page.
+    # Tolerance stays below a single physical pixel at this viewport.
     def close_and_reopen():
         nonlocal page, dialog, board, tally, card, aggregate, reader, review
         context = page.context
@@ -630,7 +632,7 @@ def verify_collection_report(browser, host, code, site, out):
         print("TIMED", timings, flush=True)
         (out / "timed.json").write_text(json.dumps(timings))
         expect(frame.locator("#pages .page")).to_have_count(1)
-        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+        expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=0.999999)
         shot(f"timed-{len(timings)}")
         expect(btn(reader, "수정·확정")).to_be_in_viewport(ratio=1)
         if len(timings) == 1:
@@ -639,9 +641,9 @@ def verify_collection_report(browser, host, code, site, out):
             _rendered(frame, "1,035명")
             shot("read-large")
             btn(reader, "한 쪽 전체").click()
-            expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+            expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=0.999999)
             page.set_viewport_size({"width": 390, "height": 844})
-            expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=1)
+            expect(frame.locator("#pages .page")).to_be_in_viewport(ratio=0.999999)
             expect(btn(reader, "크게 읽기")).to_be_in_viewport(ratio=1)
             expect(btn(reader, "수정·확정")).to_be_in_viewport(ratio=1)
             shot("read-phone")
@@ -947,6 +949,8 @@ def verify_collection_report(browser, host, code, site, out):
     overview_key = review.locator('.report-line[data-line^="overview"]').first.get_attribute("data-line")
     assert overview_key
     line(overview_key).locator("textarea").fill(overview)
+    if line(overview_key).locator(".report-warning").is_visible():
+        btn(line(overview_key), "수정값 유지").click()
     edited_markers = (overview,)
     if not live:
         metrics = line("metrics").locator("textarea")
@@ -1212,6 +1216,23 @@ def verify_collection_report(browser, host, code, site, out):
     )
 
     if not live:
+        btn(board, "마감 점검").click()
+        final_check = page.get_by_role("dialog",name="마감 전 확인",exact=True)
+        expect(final_check).to_contain_text("47/47곳")
+        expect(final_check).to_contain_text("추가 17곳 · 변경 2곳")
+        shot("15-before-close")
+        btn(final_check,"확정하고 마감").click()
+        expect(final_check).not_to_be_visible()
+        expect(btn(board,"취합 재개")).to_be_visible()
+        expect(btn(board,"미제출 재안내")).to_have_count(0)
+        expect(btn(board,"메일 확인")).to_have_count(0)
+        shot("16-closed")
+        sealed = preview(btn(card,"한 쪽 보고서 열기"),"16-final-as-saved", [overview])
+        assert sealed.read_bytes()==final.read_bytes()
+        btn(board,"취합 재개").click()
+        btn(page,"다시 제출받기").click()
+        expect(btn(board,"메일 확인")).to_be_visible()
+        passed("Closed with 47 applied, reopened the exact final report, resumed mail and submission.")
         # A lasting outage must stop, leave the last success accessible and
         # explain what failed. Do not shorten the service's retry schedule.
         with patch("galpi.collection_report.render", return_value={"error": "layout"}) as broken:

@@ -59,6 +59,7 @@ type MethodReceipt = {
   delivery?:"revision"; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
 };
 export type CollectionPlan = {
+  view?:"status"|"yesterday"|"analysis"|"review"|"waiting"|"remind"|"report"|"compare"|"closing";
   rosterSource?:"previous"|"document";
   requestId:string;title?:string;deadline?:string;names:string[];excluded?:string[];count?:number;mail:boolean;report:boolean;files:string[];
 };

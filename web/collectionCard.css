@@ -12,3 +12,7 @@
 }
 .collection-original summary {cursor:pointer;width:fit-content;color:var(--sub);font-size:14px;padding:5px 0}
 .collection-original summary:hover {color:var(--brand)}
+.collection-brief {display:grid;gap:6px;line-height:1.55;border-top:1px solid var(--border);padding-top:9px;margin-top:4px;font-size:14px}
+.collection-brief summary {cursor:pointer;color:var(--brand);width:fit-content}
+.collection-brief strong {font-size:14px}
+.collection-brief p {margin:4px 0;max-height:12em;overflow:auto}

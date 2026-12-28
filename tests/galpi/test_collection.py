@@ -244,6 +244,16 @@ def test_guest_submission_replay_version_order_and_revocation(panel_host, browse
 
     monkeypatch.setattr(h.link, "post", advance)
     pending = dict(revise, head=3, revision=3, requestId="race", previous=duplicates[0].json()["current"]["id"])
+    # An open guest tab sees the closure. A lost acknowledgement may still
+    # be retrieved, while a new checkpoint must wait for the manager to reopen.
+    with h.a.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT INTO collection_closures(job,closed,receipt) VALUES(?,?,?)",
+                   (board["id"], 123, '{"id":"seal"}'))
+    assert guest.post(GUEST, json=access).json()["closed"]
+    assert guest.post(GUEST, json=revise).json() == duplicates[0].json()
+    assert guest.post(GUEST, json=pending).status_code == 423
+    assert h.a.post(job + "/closing", json=dict(action="reopen", receipt="seal")).is_success
     assert guest.post(GUEST, json=pending).status_code == 409
     after = h.a.get(job).json()["targets"][0]
     assert after["revising"] and after["history"] == board["targets"][0]["history"]
@@ -286,6 +296,11 @@ def test_collection_upgrade_matches_new_install():
         try:
             pg.execute(statement("SET search_path TO {},pg_temp", ns))
             pg.execute(upgrade)
+            close_ddl = (ROOT / "scripts/galpi_collection_close_upgrade.sql").read_text()
+            assert close_ddl.replace("IF NOT EXISTS ", "") in SCHEMA_FILE.read_text()
+            pg.execute(close_ddl)
+            pg.execute(close_ddl)
+            assert pg.execute("SELECT count(*) FROM collection_closures").fetchone()[0] == 0
             assert pg.execute("SELECT count(*) FROM hwpx_collections").fetchone()[0] == 0
         finally:
             pg.rollback()

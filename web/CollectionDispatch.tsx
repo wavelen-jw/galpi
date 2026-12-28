@@ -9,20 +9,24 @@ import "./collectionDispatch.css";
 type Mode="request"|"remind";
 type Row={key:string;target:string;name:string;email:string;link:string;reason:string;time:number|null;status:string};
 type Plan={subject:string;deadline:string;rows:Row[]};
-type Props={board:Board;client:TeamClient;mailbox:Mailbox;busy:boolean};
+type Props={remind?:boolean;board:Board;client:TeamClient;mailbox:Mailbox;busy:boolean};
 const labels:Record<string,string>={accepted:"접수",failed:"거절",unknown:"접수 확인 필요",paused:"연결·한도 확인",skipped:"발송 제외"};
 
 export function Dispatch(props:Props){
-  const [mode,open]=useState<Mode>();
+  const [mode,open]=useState<Mode|undefined>(props.remind?"remind":undefined);
   const [sent,mark]=useState(false);
   const {targets,mail,applied}=props.board;
   if(!props.mailbox.works?.available||(!mail&&!targets.some(t=>t.emails?.length)))return null;
-  const first=!sent&&!applied&&!mail;
+  const first=!sent&&!props.board.sent&&!applied&&!mail;
   const waiting=targets.filter(t=>t.status==="waiting").length;
   return <div className="dispatch-buttons">
     {first&&<div><b>기관에 작성 링크 보내기</b><small>받는 기관과 안내문을 확인한 뒤 발송하세요.</small></div>}
-    <button className={first?"primary":"secondary"} disabled={props.busy} onClick={()=>open("request")}><Icon name="mail" size={16}/>요청 메일 발송</button>
-    {!!waiting&&<button className="secondary" disabled={props.busy} onClick={()=>open("remind")}>미제출 재안내</button>}
+    {first?<button className="primary" disabled={props.busy} onClick={()=>open("request")}><Icon name="mail" size={16}/>요청 메일 발송</button>:
+      <details><summary>요청 메일 관리</summary>
+        <small>{props.board.sent?"네이버웍스 접수 "+props.board.sent+"통":"이미 보낸 요청에 연결된 업무입니다."} 기관에 링크를 추가로 보낼 때만 사용하세요.</small>
+        <button className="secondary" disabled={props.busy} onClick={()=>open("request")}>요청 메일 발송</button>
+      </details>}
+    {(!first||props.remind)&&!!waiting&&<button className="secondary" disabled={props.busy} onClick={()=>open("remind")} aria-label="미제출 재안내">미제출 {waiting}곳 재안내</button>}
     {mode&&<Compose {...props} mode={mode} acceptedRequest={()=>mark(true)} close={()=>open(undefined)}/>}
   </div>;
 }
@@ -77,13 +81,14 @@ function Compose({client,board,mailbox,mode,close,acceptedRequest}:Props & {mode
       {!plan&&!error&&<p role="status">기관별 주소와 작성 링크를 확인하고 있습니다.</p>}
       {results?<div>
         <strong role="status">네이버웍스 접수 {accepted}건 · 전체 {Object.keys(results).length}건</strong>
+        {accepted>0&&!board.mail&&<p>발송한 요청의 HWPX 회신도 자동으로 확인합니다.</p>}
         <p>접수 후 실제 배달 여부는 네이버웍스에서 확인하세요. 접수 확인이 필요한 건은 자동으로 다시 보내지 않습니다.</p>
         <ul>{rows.filter(r=>results[r.key]).map(r=><li key={r.key}>{r.name} · {r.email} <b>{labels[results[r.key]]}</b></li>)}</ul>
         {!!retry.length&&<button className="secondary" onClick={reset}>미발송 건 다시 확인</button>}
       </div>:plan&&<>
         <strong>{count}곳 · {selected.length}통</strong>
         <p>{reminder?"현재 미제출 상태만 포함합니다. 작성 중이거나 제출 이력이 있는 기관은 제외합니다. ":""}
-          기관마다 전용 링크가 담긴 메일을 한 주소씩 따로 보냅니다.</p>
+          기관마다 전용 링크가 담긴 메일을 한 주소씩 따로 보냅니다. {!board.mail&&"발송 후 이 요청에 대한 HWPX 회신을 자동으로 확인합니다."}</p>
         {!!previously&&<p role="status">이미 재안내한 {previously}건에 다시 보냅니다.</p>}
         {!!excluded.length&&<details open={!selected.length}>
           <summary>제외 내역 {excluded.length}건</summary>

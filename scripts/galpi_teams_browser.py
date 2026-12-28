@@ -59,6 +59,8 @@ if "--live-synthetic" in sys.argv:
     flags = set(sys.argv[2:])
     if not TEST_PG or not (
         flags - {"--field-notes"} == {"--open", "--collection-report", "--live-synthetic"}
+        or flags - {"--agent-document"} == {"--open", "--collection-agent", "--live-synthetic"}
+        or flags - {"--agent-mixed"} == {"--open", "--collection-agent", "--live-synthetic"}
         or flags - {"--agent-followup"} == {"--open", "--collection-agent", "--live-synthetic"}
     ):
         raise ValueError("Only isolated synthetic collection scenarios may use the model")

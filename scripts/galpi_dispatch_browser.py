@@ -1,11 +1,11 @@
 """Isolated WORKS HTTPS test. Never select a configured external endpoint."""
 import json
 import sys
-from time import time
+from datetime import datetime, timezone
 
 from playwright.sync_api import expect
 
-from galpi import collection_receipts, works_auth
+from galpi import works_auth
 from galpi_collection_browser import _editor, _rendered
 from galpi_collection_mail_browser import _page
 from galpi_collection_review_browser import _cell
@@ -53,19 +53,19 @@ def verify(page, site, out, lines, docs):
     for i, message in enumerate(lab.sent):
         check(message,i)
         assert "교육 실적을 제출해 주세요." in message["body"]
+    page.get_by_text("요청 메일 관리",exact=True).click()
     btn(page,"요청 메일 발송").click()
     expect(request).to_contain_text("0곳 · 0통")
     btn(request,"취소").click()
     print("PASS 47 private request envelopes, independent links, no duplicate request", flush=True)
 
-    with site.db() as db:
-        job,user=db.execute("SELECT id,manager FROM hwpx_collections").fetchone()
-        targets=[r[0] for r in db.execute("SELECT id FROM hwpx_targets WHERE collection=? ORDER BY ordinal",(job,))]
+    # Replies travel through the same HTTPS attachment listing as a real mailbox.
+    stamp = datetime.now(timezone.utc)
     for i in range(30):
-        item=dict(sender=AGENCIES[i][1],stamp=int(time()),target=targets[i],subject="교육 조사",
-                  threaded=True,correction=False,reason="")
-        collection_receipts.receive(site.work.state.store,user,job,item,"교육.hwpx",docs[str(i)],str(i))
-    expect(page.locator(".collection-total")).to_have_text("30/47",timeout=90000)
+        lab.add(20000+i,stamp,"Re: "+lab.sent[i]["subject"],docs[str(i)],author=AGENCIES[i])
+    expect(page.locator(".collection-total")).to_have_text("30/47",timeout=120000)
+    page.screenshot(path=out/"17-inbox.png")
+    print("PASS automatic HTTPS collection for 30 individual requests",flush=True)
     guests=[]
     compact = "--dispatch-compact" in sys.argv
     if compact:

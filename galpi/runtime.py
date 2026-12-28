@@ -137,6 +137,7 @@ class Access(tools.Access):
         self.live_reads = set()
         self.private_input = False
         self.local_lookup = False
+        self.collection_choices = None
         self.collection_enabled = False
         self.pending_plan = None
         self.plan = None
@@ -242,11 +243,11 @@ class Access(tools.Access):
         if self.public_only:
             raise PermissionError
         if name == "prepare_collection":
-            if not self.collection_enabled or self.plan or time.monotonic() >= self.until:
+            if not self.collection_enabled or self.collection_choices is None or self.plan or time.monotonic() >= self.until:
                 raise PermissionError
             store = self.evidence.store
             retry = self.params.retry_of
-            prior = collection_plan.previous(store, retry or self.row["parent"])
+            prior = self.collection_choices.resolve(args)
             plan = collection_plan.prepare(args, self.row, None if retry else prior, prior if retry else None)
             with store.db() as db:
                 self.guard(db)
@@ -255,7 +256,11 @@ class Access(tools.Access):
                     (self.evidence.owner.removeprefix("@account-"), prior["requestId"]),
                 ).fetchone()
             if started:
-                plan = prior
+                plan = dict(prior)
+                if not retry:
+                    plan.pop("view", None)
+                    if args.get("view","board") != "board":
+                        plan["view"] = args["view"]
             result = collection_plan.handoff(plan, bool(started))
             self.pending_plan = plan, result
             return result
@@ -408,7 +413,10 @@ class Run(engine.Run):
         self.weekly_excerpts = None
         self.source_comparison = None
 
+        choices = None
+
         def active_menu(web, personal, collections):
+            nonlocal choices
             doc = getattr(self.params, "onedit", None)
             self.evidence.attachments_only = self.current_input_only()
             self.evidence.conversation_only = conversation_only(self.params)
@@ -456,7 +464,9 @@ class Run(engine.Run):
                             _UNREAD + " Distinguish cited file facts, user decisions and "
                             "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
             if not web and getattr(self.store, "collection_enabled", False) and not getattr(self.store, "connector_records", None):
-                available.append(collection_plan.offer(collection_plan.previous(self.store, self.params.retry_of or self.row["parent"])))
+                retry = self.params.retry_of
+                choices = collection_plan.Choices(self.store, retry or self.row["parent"], exact=bool(retry))
+                available.append(collection_plan.offer(choices))
             if (not web and any("statistics" in r for r in getattr(self.store, "connector_records", ()))
                     and not _WEB_REQUEST.search(self.params.text)):
                 return available
@@ -471,6 +481,7 @@ class Run(engine.Run):
 
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
         self.access.writing = self.writing
+        self.access.collection_choices = choices
         self.access.collection_enabled = any(t.get("name") == "prepare_collection" for t in self.tools)
         self.access.gateway = search_web.TOOL in self.tools
         if self.writing and self.writing.methods:
@@ -517,6 +528,8 @@ class Run(engine.Run):
                     or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
+        if self.access.collection_enabled and self.access.collection_choices is not None:
+            self.access.collection_choices.annotate(frames)
         if partial_answer := getattr(self.store, "partial_answer", None):
             from .partial import prepare
             prepare(frames[-1], partial_answer)

@@ -36,6 +36,33 @@ def identifier(*parts):
     return digest(dump(parts).encode())
 
 
+def reference(job):
+    # Public round reference, independent of the private guest token.
+    return "취합-" + identifier("round",job)[:16]
+
+
+def track(db, job, session, row, template_shape):
+    """Register only provider-accepted addresses in the same transaction as their receipt."""
+    existing = db.execute("SELECT spec FROM collection_mail WHERE job=?", (job,)).fetchone()
+    if existing:
+        spec = json.loads(existing[0])
+        if not spec.get("dispatch"):
+            return  # Preserve an explicitly chosen sent request and its identity proof.
+    else:
+        task = db.execute("SELECT title FROM hwpx_collections WHERE id=?", (job,)).fetchone()
+        spec = dict(provider="works", environment=session.config.namespace,
+                    identity=identifier(session.key, job), generation=session.generation,
+                    message="", title=task["title"], time=row["started"], shape=template_shape,
+                    dispatch=reference(job), addresses={}, names={r[0]:r[1] for r in db.execute(
+                        "SELECT name,id FROM hwpx_targets WHERE collection=?", (job,))})
+    spec["addresses"][row["email"]] = row["target"]
+    spec.setdefault("proofs", {})[row["email"]] = digest(row["link"].encode())
+    if existing:
+        db.execute("UPDATE collection_mail SET spec=?,checked=NULL WHERE job=?", (dump(spec),job))
+    else:
+        db.execute("INSERT INTO collection_mail(job,spec,started) VALUES(?,?,?)", (job,dump(spec),now()))
+
+
 class DispatchPlan(TypedDict):
     subject: str
     deadline: str
@@ -46,6 +73,7 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
     with store.db() as db:
         db.execute("BEGIN")
         item = collection.managed(db, user, job)
+        collection.closing.ensure_open(db,job)
         rows = db.execute(collection.TARGETS, (user, job)).fetchall()
         book = addresses(db, job, {r["id"]: r["name"] for r in rows})
         submitted = {r[0] for r in db.execute(
@@ -88,12 +116,13 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
                                key=key, destination=destination,
                                link=host+"/#join="+row["doc"]+"."+token if token else ""))
     label = "제출 재안내" if mode == "remind" else "자료 제출 요청"
-    return DispatchPlan(subject=f"[{label}] {' '.join(item['title'].split())}", deadline=item["deadline"], rows=result)
+    return DispatchPlan(subject=f"[{label}] {' '.join(item['title'].split())} [{reference(job)}]", deadline=item["deadline"], rows=result)
 
 
 def claim(db, user, job, row, mode, session):
     db.execute("BEGIN IMMEDIATE")
     collection.managed(db, user, job)
+    collection.closing.ensure_open(db,job)
     session.check(db)
     current = db.execute(collection.TARGET_QUERY + " AND t.id=?",
                          (user, job, row["target"])).fetchone()
@@ -117,7 +146,8 @@ def claim(db, user, job, row, mode, session):
     return True
 
 
-def deliver(session, user, job, row, mode, message):
+def deliver(session, user, job, row, mode, message, template_shape):
+    row["started"] = now()
     try:
         token = session.access()
         with session.store.db() as db:
@@ -150,6 +180,9 @@ def deliver(session, user, job, row, mode, message):
     except WorksError:
         state = "failed"
     with session.store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if state == "accepted":
+            track(db,job,session,row,template_shape)
         db.execute("UPDATE collection_dispatch SET state=?,stamp=? WHERE attempt=?", (state,now(),row["key"]))
     return state
 
@@ -174,6 +207,20 @@ def install(app, routes, user_auth):
             require("mail" in auth.scopes(session.config.unseal(user, grant["sealed"]).get("scope", "mail.read")), 403)
         except WorksError:
             raise HTTPException(403) from None
+        with store.db() as db:
+            template = collection.template(db,user,job)
+            linked = db.execute("SELECT spec FROM collection_mail WHERE job=?", (job,)).fetchone()
+        if linked:
+            spec = json.loads(linked[0])
+            if spec.get("provider") == "works":
+                from . import works_sync
+                from .collection_works import Works
+                try:
+                    await asyncio.to_thread(works_sync.verify_request,session,spec,Works(session.get,session.bigfile))
+                except WorksError:
+                    raise HTTPException(409, "mail_account") from None
+        original = await asyncio.to_thread(collection.teams.original,store,template)
+        shape = await asyncio.to_thread(collection.collection_messages.shape,original)
         results = dict.fromkeys(change.keys, "skipped")
         for row in plan["rows"]:
             key = row["key"]
@@ -188,7 +235,7 @@ def install(app, routes, user_auth):
             body = (row["name"]+" 담당자님께\n\n"+change.note.strip()+"\n\n제출 기한 "+plan["deadline"]+
                     "\n기관 전용 작성 링크\n"+row["link"]+"\n\n작성 후 ‘제출하기’를 눌러 주세요. 링크는 해당 기관 안에서만 공유해 주세요.")
             message = dict(to=row["email"],subject=plan["subject"],body=body,contentType="text",isSaveSentMail=True)
-            results[key] = await asyncio.to_thread(deliver, session, user, job, row, change.mode, message)
+            results[key] = await asyncio.to_thread(deliver, session, user, job, row, change.mode, message, shape)
             if results[key] == "paused":
                 break
         return results

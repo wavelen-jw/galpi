@@ -9,6 +9,7 @@ type Receipt={id:string;time:number;number:number};
 type Review=Receipt&{issues:Issue[]};
 type Attempt={requestId:string;previous:string|null;reviewId:string|null;generation:number;edition:number;head:number;revision:number};
 export type CollectionInfo={
+  closed?:boolean;
   room:string;credential?:string;title:string;name:string;deadline:string;current:Receipt|null;review?:Review|null;
 };
 export type SavedPoint={number:number;point:number;revision:number;source:string};
@@ -30,7 +31,7 @@ const clock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"2-digi
 
 class SubmissionError extends Error{
   constructor(status:number){
-    super(status===409?"공동 문서나 제출 이력이 바뀌었습니다. 동기화 후 내용을 확인하고 다시 제출하세요.":
+    super(status===423?"취합이 마감되었습니다. 정정이 필요하면 담당자에게 재개를 요청하세요.":status===409?"공동 문서나 제출 이력이 바뀌었습니다. 동기화 후 내용을 확인하고 다시 제출하세요.":
       [401,403,404,410].includes(status)?"제출 권한을 확인할 수 없습니다. 작성 링크를 다시 열어 주세요.":
       status===422||status===502?"온편집에서 HWPX 저장을 확인하지 못했습니다. 문서를 확인하고 다시 제출하세요.":
       "제출 결과를 확인하지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.");
@@ -55,6 +56,7 @@ async function post(session:SubmissionSession,fields?:object,valid=()=>true){
 
 export function SubmissionBar({session,disabled}:{session:SubmissionSession;disabled:boolean}){
   const {collection,client}=session;
+  const [closed,markClosed]=useState(!!collection.closed);
   const [current,receipt]=useState(collection.current);
   const [review,pending]=useState(collection.review);
   const [warning,warn]=useState<{request:Attempt;issues:Issue[]}>();
@@ -81,7 +83,7 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
       reading=true;
       try{
         const data=await post(session);
-        if(active&&!sending.current){receipt(data.current);pending(data.review);}
+        if(active&&!sending.current){receipt(data.current);pending(data.review);markClosed(!!data.closed);}
       }catch{/* Keep the last receipt. A submit always checks the previous id on the server. */}
       finally{reading=false;}
     }
@@ -133,6 +135,9 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
     finally{sending.current=false;setBusy(false);session.lock?.(false);}
   }
 
+  if(closed)return <section className="submission-bar" aria-label="자료 취합">
+    <strong>{collection.name} · 취합 마감</strong> 작성본을 고쳐도 마감 결과는 바뀌지 않습니다. 정정은 총괄자에게 재개를 요청하세요.
+  </section>;
   const latest=current&&((current.number?"v"+current.number:"메일")+" · "+clock.format(current.time*1000));
   return <><section className="submission-bar" aria-label="자료 취합">
     <div className="submission-target">
