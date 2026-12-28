@@ -32,7 +32,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 22, "press-release": 7}.get(item["key"], 6)
+        assert item["version"] == receipt["version"] == {"policy-report": 22, "press-release": 8}.get(item["key"], 6)
         assert item["shared"] in guide and "결정 상태" in item["shared"]
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
         assert (report_shape(item) in item["principles"]) == (item["style"] == "public-report")
@@ -50,6 +50,7 @@ def test_builtin_writing_conventions():
     assert "## 제목 아래에 필요한 부제" in press["principles"]
     assert "보도시점" in press["principles"] and "온라인·지면" in press["principles"]
     assert "핵심 메시지" in press["method"] and "실제 발언과 인용문 초안" in press["method"]
+    assert "발언이 없어도" in press["method"] and "기관장 말씀(안)" in press["method"] and "후속 조치" in press["method"]
     spoken = methods["speaking-notes"]["principles"]
     assert "높임말" in spoken and "호흡과 화제" in spoken
     assert "표 없이 한 쪽" in writing._weekly_guide(weekly)
