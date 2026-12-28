@@ -4,6 +4,7 @@
 
 ## 2.6.3
 
+- `244e303385d9` `Validate press template elements and verify single-pass press guidance for all models`
 - `b3a7f3fe5cf8` `feat: 보도자료 개인 서식과 단일 집필 스킬 통합 및 온편집 2.1.18 적용`
 
 ## 2.6.2
