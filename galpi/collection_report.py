@@ -197,12 +197,21 @@ def describe(store, db, job, user):
         progress = None
         error = "보고서가 현재 반영본과 일치하지 않습니다. 다시 작성해 주세요."
     name, pin, _ = model(store, db, user)
-    preview = [] if status == "failed" and progress and any(
+    published = status in ("ready", "review") and not waiting
+    preview = [] if published or status == "failed" and progress and any(
         e["category"] in ("number", "output", "format", "empty") for e in progress["events"]
     ) else None
     audit = analysis.audit(db, job, preview=preview)
-    partial = None
-    if preview and len(preview) == len(audit):
+    partial = evidence = None
+    if published and preview and len(preview) == len(audit) == len(items):
+        _, ranked, totals, _, _ = analysis.measures(preview, run["instruction"])
+        keys = [key for key in ranked if len(totals[key]) == len(audit)][:6]
+        if keys:
+            evidence = dict(head=[f"{label}({unit})" for label, unit in keys],
+                            values={row["applied"]: [analysis.fmt(totals[k][i]) for k in keys]
+                                    for i, row in enumerate(audit)},
+                            sums=[analysis.fmt(sum(totals[k].values())) for k in keys])
+    elif preview and len(preview) == len(audit):
         values, ranked, totals, _, _ = analysis.measures(preview, run["instruction"])
         summary = [f"{name} 합계 {value}" for (name, value), key in zip(values, ranked)
                    if len(totals[key]) == len(preview)]
@@ -212,7 +221,7 @@ def describe(store, db, job, user):
                            detail=table.get("detail"))
     return dict(
         status=status,
-        audit=audit, partial=partial,
+        audit=audit, partial=partial, evidence=evidence,
         version=run["version"],
         requested=run["requested"],
         waiting=waiting,
@@ -221,7 +230,7 @@ def describe(store, db, job, user):
         instruction=run["instruction"],
         current=current,
         confirmed=confirmed,
-        lines=[{k: row[k] for k in ("id", "section", "text", "edited", "proposal", "grid", "detail") if k in row}
+        lines=[{k: row[k] for k in ("id", "section", "text", "auto", "edited", "proposal", "grid", "detail") if k in row}
                for row in lines] + ([dict(id="overview", section="조사 개요", text="", edited=False, proposal=None)]
                                     if lines and not any(r["id"] == "overview" for r in lines) else []),
         ai=bool(pin and run["destination"] == pin),
@@ -280,7 +289,7 @@ def change(store, db, job, user, data):
         if prior:
             rows.setdefault("overview", dict(section="조사 개요", auto=""))
         for key, value in data.edits.items():
-            require(key in rows and value.strip() and not re.search(r"[\x00-\x1f\u2028\u2029]", value), 422)
+            require(key in rows and (key == "overview" or value.strip()) and not re.search(r"[\x00-\x1f\u2028\u2029]", value), 422)
             row = rows[key]
             edits[key] = dict(text=value.strip(), base=row["auto"], section=row["section"],
                               evidence=row.get("evidence"), claim=row.get("claim"),
@@ -330,7 +339,8 @@ def overlay(rows, edits):
         purpose = row["id"] == "overview" and edit and not row.get("invalidated") and (
             not edit["base"] or (not row["auto"] and not re.search(r"\d", edit["text"]) and not edit.get("subjects"))
         )
-        conflict = edit and not purpose and contradicts(edit, row)
+        hidden = row["id"] == "overview" and edit and not value
+        conflict = edit and not hidden and not purpose and contradicts(edit, row)
         out.append(dict(row, text=value, edited=bool(edit), proposal=row["auto"] if conflict else None))
     # An edited observation may no longer have a source (e.g. the sole example was withdrawn).
     for key, edit in edits.items():
@@ -364,6 +374,8 @@ def manuscripts(title, rows):
                 if row["section"] != section:
                     continue
                 text = row["text"]
+                if row["id"] == "overview" and not text:
+                    continue
                 if not row["edited"] and level:
                     if row.get("omitShort"):
                         continue
@@ -395,6 +407,8 @@ def manuscripts(title, rows):
                             body.append("○ " + row["detail"])
                     else:
                         body.append("○ " + row["text"])
+        # Retain the automatic sentence for reset and reuse, outside the rendered HWPX.
+        selected.extend(r for r in rows if r["id"] == "overview" and not r["text"])
         # The first AI paragraph carries the consent-bound cache and reading
         # provenance, even if a legacy manuscript placed its overview first.
         if selected and rows[0].get("signature") and not selected[0].get("signature"):

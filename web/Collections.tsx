@@ -23,7 +23,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-export type Props={client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[]};close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[]};close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -139,7 +139,7 @@ export function Collections(props:Props){
   </Modal>;
 }
 
-function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
+function Dashboard({client,editReport,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
   const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":"all");
   const [query,search]=useState("");
@@ -346,7 +346,10 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     {!loadingMail&&<MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     {(!loadingMail||settings)&&<div className="collection-results">
-      <CollectionReport initialSettings={settings} onSettingsClose={settingsClosed} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
+      <CollectionReport editCopy={editReport?async item=>{
+        const data=await request(client,path+"/files/"+item.source+"/download");
+        await editReport(new File([data],board.title+"_종합보고서_사본.hwpx"));
+      }:undefined} initialSettings={settings} onSettingsClose={settingsClosed} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
       <Aggregate board={board} identified={identified} busy={busy} act={mailAction} view={view} save={save}/>
     </div>}
     {!current&&alerts}

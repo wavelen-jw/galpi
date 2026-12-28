@@ -1200,3 +1200,38 @@ def test_report_calculation_and_repair(manager, project, job):
     assert "기관당 평균 인원 12.5명" in line(result, "examples")["text"]
     assert "1차 20명(80%)" in line(result, "analysis2")["text"]
     assert line(result, "breakdown")["grid"][-1] == ["계", "20/60", "5/15", "25", "75"]
+
+
+def test_hide_overview_and_restore_automatic_sentence(project, job):
+    _, _, _, deliver = project
+    _, change, refresh = job
+    deliver(form("교육 20명"), 1)
+    old = refresh()
+    assert change("save", edits={"metrics": ""}).status_code == 422
+    assert change("save", edits={"overview": " "}).is_success
+    hidden = refresh()
+    assert hidden["status"] == "ready"
+    assert line(hidden, "overview")["text"] == ""
+    assert line(hidden, "overview")["auto"] == line(old, "overview")["text"]
+    assert "조사 개요" not in next(report.manuscripts("교육", hidden["lines"]))[0]
+    deliver(form("교육 25명"), 2)
+    newer = refresh()
+    assert newer["status"] == "ready" and not line(newer, "overview")["text"]
+    assert change("reset", line="overview").is_success
+    assert line(refresh(), "overview")["text"]
+
+
+@pytest.mark.parametrize("project", [_rounds()], indirect=True)
+def test_evidence_is_bound_to_published_inputs(manager, project, job):
+    path, _, _, deliver = project
+    status, _, refresh = job
+    first, second = manager.get(path).json()["targets"]
+    deliver(_rounds(12, 0), 1, agency=first["id"])
+    deliver(_rounds(8, 5), 2, agency=second["id"])
+    saved = refresh()
+    keys = [i["applied"] for i in saved["current"]["inputs"]]
+    assert saved["evidence"] == dict(head=["인원(명)", "예산(만원)"], sums=["25", "75"],
+                                     values={keys[0]: ["12", "36"], keys[1]: ["13", "39"]})
+    deliver(_rounds(8, 6), 3, agency=second["id"])
+    assert not status()["evidence"]
+    assert refresh()["evidence"]["sums"] == ["26", "78"]

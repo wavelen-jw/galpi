@@ -2519,6 +2519,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </div>
     </Modal>}
     {collections && directory && <Collections key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
+      editReport={work.enabled&&work.importLocal?async file=>{
+        const id=await work.importLocal!(file,"");
+        showCollections(false);
+        await work.openWorkspace({id,name:file.name,openDirect:true},undefined,"");
+      }:undefined}
       composer={{text:input,files:attachedForms}}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}

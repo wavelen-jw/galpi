@@ -6,7 +6,7 @@ import {compareConfirmed,isCurrentReport,type ReportFile} from "./collectionRepo
 import "./CollectionReport.css";
 
 export {isCurrentReport};
-type Line={grid?:string[][];detail?:string;id:string;section:string;text:string;edited:boolean;proposal:string|null};
+type Line={auto?:string;grid?:string[][];detail?:string;id:string;section:string;text:string;edited:boolean;proposal:string|null};
 type Recovery={
   state:"scheduled"|"running"|"stopped"|"recovered";nextAt:number|null;completedAt:number|null;
   events:{time:number;code:string;category:string;reason:string}[];
@@ -40,6 +40,7 @@ export function NumericAudit({board,view,busy}:{board:Board;view:(p:Preview)=>vo
 }
 export type Report={
   audit?:Audit[];
+  evidence?:{head:string[];values:Record<string,string[]>;sums:string[]}|null;
   oncePending?:boolean;
   repairNotes?:string[];
   partial?:Pick<Line,"id"|"text"|"grid"|"detail">|null;
@@ -53,6 +54,7 @@ type Actions={
   act:(suffix:string,body:object)=>Promise<Board>;
   view:(file:Preview)=>void;
   save:(file:Preview)=>Promise<void>;
+  editCopy?:(file:ReportFile)=>Promise<void>;
   bundle:(source:string)=>Promise<void>;
 };
 type Dialog="review"|"instruction";
@@ -225,8 +227,19 @@ export function CollectionReport(props:Actions & {initialSettings?:boolean;onSet
 function Evidence({file,board,view,archive}:Pick<Actions,"board"|"view">&{file:ReportFile;archive?:boolean}){
   const [open,show]=useState(false);
   const targets=new Map(board.targets.map(t=>[t.id,t]));
+  const evidence=!archive&&board.report?.current?.source===file.source&&board.report.evidence;
+  const summary=evidence&&file.inputs.every(i=>evidence.values[i.applied])?evidence:null;
   return <details className="report-history" onToggle={e=>show(e.currentTarget.open)}>
     <summary>{archive?"확정 당시 근거":"반영 근거"} {file.inputs.length}곳</summary>
+    {open&&summary&&<div className="report-grid"><table aria-label="반영본 수치 대조">
+      <thead><tr><th scope="col">기관</th>{summary.head.map(k=><th key={k} scope="col">{k}</th>)}<th scope="col">판본</th></tr></thead>
+      <tbody>{file.inputs.map(i=>{
+        const version=targets.get(i.target)?.history.find(s=>s.id===i.applied&&s.source===i.source);
+        return <tr key={i.target}><th scope="row">{i.name}</th>
+          {summary.values[i.applied].map((v,j)=><td key={j}>{v}</td>)}<td>{version?edition(version):"—"}</td></tr>;
+      })}
+      <tr><th scope="row">합계</th>{summary.sums.map((v,j)=><td key={j}>{v}</td>)}<td/></tr></tbody>
+    </table></div>}
     {open&&<ol className="report-evidence">
       {file.inputs.map(input=>{
         const target=targets.get(input.target);
@@ -262,6 +275,12 @@ function ComparisonTable({line}:{line:Pick<Line,"id"|"grid"|"detail">}){
   </div>;
 }
 
+// Keep counts, rates, dates and amounts in reading order. Avoid floating-point rounding.
+function quantities(text:string){
+  return [...text.matchAll(/[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[ \t]*(?:%|퍼센트|개소|가구|시간|명|건|개|곳|회|차|분|대|년|월|일|(?:조|억|천만|백만|만|천)?\s*원))?/gu)]
+    .map(m=>m[0].replace(/[,\s]/g,"").replace(/(\.\d*?)0+(?=\D|$)/,"$1").replace(/\.(?=\D|$)/,""));
+}
+
 function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;close:()=>void}){
   const {report,mode,close,busy,act,board}=props;
   // Hold the reviewed text and immutable supporting files steady during dashboard polling.
@@ -283,14 +302,25 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
   const withdrawing=!editing&&report.aiRequested&&report.recovery&&!ai;
   const blocked=busy||changed||report.status==="pending"&&!withdrawing;
   const dirty=Object.keys(edits).length>0||instruction!==draft.instruction||ai!==draft.ai;
-  const invalid=Object.values(edits).some(text=>!text.trim()||/[\r\n]/.test(text));
+  const invalid=Object.entries(edits).some(([id,text])=>(id!=="overview"&&!text.trim())||/[\r\n]/.test(text));
+  const [accepted,acknowledge]=useState<Record<string,string>>({});
+  const [copying,copy]=useState(false);
+  const warnings=new Map<string,string>();
+  for(const line of draft.lines){
+    const text=edits[line.id];
+    if(text===undefined||accepted[line.id]===text||!text.trim())continue;
+    const old=quantities(line.auto??line.text), next=quantities(text);
+    if(old.join("|")!==next.join("|")&&(old.length||next.length)){
+      warnings.set(line.id,(old.join(" · ")||"수치 없음")+" → "+(next.join(" · ")||"수치 없음"));
+    }
+  }
   const canRebase=Object.keys(edits).every(id=>report.lines.some(line=>line.id===id));
   function reload(){
     if(!canRebase&&!discard())return;
     // Merge only locally typed text. Never carry consent to another model.
     const next=Object.fromEntries(report.lines.filter(line=>line.id in edits&&line.text!==edits[line.id])
       .map(line=>[line.id,edits[line.id]]));
-    write(next);
+    write(next);acknowledge({});
     if(instruction===draft.instruction)guide(report.instruction);
     if(ai===draft.ai||providerChanged)analyze(report.ai);
     if(once)analyze(report.ai);
@@ -298,6 +328,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
   }
   function amend(line:Line,text:string){
     const values={...edits};
+    if(line.id in accepted)acknowledge(prev=>Object.fromEntries(Object.entries(prev).filter(([id])=>id!==line.id)));
     if(text===line.text)delete values[line.id];else values[line.id]=text;
     write(values);
   }
@@ -305,7 +336,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
     return !dirty||confirm("저장하지 않은 변경을 버릴까요?");
   }
   async function action(name:string,line?:string,enableAI=ai){
-    if(blocked)return;
+    if(blocked||copying||warnings.size)return;
     fail("");
     // Editing text or instructions must never grant model access.
     const consent=enableAI!==draft.ai||staleModel?
@@ -320,7 +351,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
   const activating=!editing&&ai&&!draft.ai;
   return <Modal title={editing?"보고서 검토":starting?"AI로 보낼 자료 확인":"보고 지침"}
     variant={"collection "+(editing?"collection-report-review":"collection-report-instruction")}
-    closeLabel={editing?"검토 닫기":"지침 닫기"} close={()=>{if(!busy&&discard())close();}}>
+    closeLabel={editing?"검토 닫기":"지침 닫기"} close={()=>{if(!busy&&!copying&&discard())close();}}>
     <div className="panel-body">
       {editing?<div>
         <h3>{board.title}</h3>
@@ -332,26 +363,43 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
           {draft.lines[i-1]?.section!==line.section&&<h3>{line.section}</h3>}
           {line.edited&&<div className="report-edited">
             <b>직접 수정</b>
-            {(!line.proposal||draft.status==="failed")&&<button className="collection-more" disabled={blocked||dirty}
+            {(!line.proposal||draft.status==="failed")&&<button className="collection-more" disabled={blocked||dirty||copying}
               onClick={()=>void action("reset",line.id)}>자동 문장 복원</button>}
           </div>}
           {reloaded&&line.id in edits&&<div className="report-update">새 판본의 문장 · {line.text}</div>}
           {line.grid?<><ComparisonTable line={line}/>
             <details><summary>표 대신 직접 쓴 문장 사용</summary>
-              <textarea aria-label={line.id==="breakdown"?"기관별 집계 문장":"비교 문장"} rows={2} disabled={busy}
+              <textarea aria-label={line.id==="breakdown"?"기관별 집계 문장":"비교 문장"} rows={2} disabled={busy||copying}
                 value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>
-            </details></>:<textarea aria-label={line.section+" 문장 "+(i+1)} rows={2} disabled={busy}
+            </details></>:<textarea aria-label={line.section+" 문장 "+(i+1)} rows={2} disabled={busy||copying}
               placeholder={line.id==="overview"?"조사 목적이나 배경을 덧붙일 수 있습니다 (선택)":undefined}
               value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>}
+          {warnings.has(line.id)&&<div className="report-warning" role="alert">
+            <b>자동 작성 문장과 수치 또는 단위가 다릅니다.</b>
+            <p>{warnings.get(line.id)}</p>
+            <p>기준 문장 · {line.auto??line.text}</p>
+            <div className="collection-mail-actions">
+              <button className="secondary" onClick={()=>amend(line,line.auto??line.text)}>기준 문장으로 복원</button>
+              <button className="secondary" onClick={()=>acknowledge({...accepted,[line.id]:edits[line.id]})}>수정값 유지</button>
+            </div>
+          </div>}
           {line.proposal&&draft.status==="review"&&<div className="report-proposal">
             <b>변경안</b>
             <p>{line.proposal}</p>
             <div className="collection-mail-actions">
-              <button className="secondary" disabled={blocked||dirty} onClick={()=>void action("keep",line.id)}>내 문장 유지</button>
-              <button className="primary" disabled={blocked||dirty} onClick={()=>void action("accept",line.id)}>변경안 채택</button>
+              <button className="secondary" disabled={blocked||dirty||copying} onClick={()=>void action("keep",line.id)}>내 문장 유지</button>
+              <button className="primary" disabled={blocked||dirty||copying} onClick={()=>void action("accept",line.id)}>변경안 채택</button>
             </div>
           </div>}
         </div>)}
+        {item&&props.editCopy&&<div className="report-update">
+          제목·문단 순서와 서식은 미분류에 별도 사본을 만들어 편집합니다. 취합 보고서는 그대로 유지됩니다.
+          <button className="secondary" disabled={blocked||copying||dirty} onClick={async()=>{
+            if(!props.editCopy)return;
+            copy(true);fail("");
+            try{await props.editCopy(item);}catch(e){fail(failure(e));}finally{copy(false);}
+          }}>{copying?"사본 준비 중…":"온편집에서 사본 편집"}</button>
+        </div>}
         {item&&<Evidence {...props} file={item}/>}
         {draft.confirmed.length>0&&<details className="report-history" onToggle={e=>expand(e.currentTarget.open)}>
           <summary>확정 이력 {draft.confirmed.length}건</summary>
@@ -391,7 +439,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
           <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일, 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
         </div>:!staleModel&&<p>현재 사용할 수 있는 AI 모델이 없습니다. 자동 집계는 그대로 이용할 수 있습니다.</p>}
         <label>보고서에서 강조할 내용 (선택)
-          <textarea aria-label="보고 지침" value={instruction} rows={2} disabled={busy}
+          <textarea aria-label="보고 지침" value={instruction} rows={2} disabled={busy||copying}
             placeholder="시간 절감 효과를 중심으로 작성해 주세요." onChange={e=>guide(e.target.value)}/>
         </label>
         <small>{once?"이번 보고 지침은 저장된 지침을 바꾸지 않습니다.":starting?"창을 닫으면 AI로 보내지 않고 자동 집계만 사용합니다. 보고 지침에서 나중에 변경할 수 있습니다.":
@@ -402,21 +450,21 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
       {changed&&<div role="alert">{providerChanged?"AI 연결이 변경되었습니다. ":"새 판본이 도착했습니다. "}{canRebase?"입력한 문장을 유지하며 새 판본을 확인할 수 있습니다.":"새 판본에서 빠진 문장이 있습니다. 필요한 입력을 복사한 뒤 다시 불러오세요."}
         <button className="secondary" disabled={busy||report.status==="pending"} onClick={reload}>새 판본 불러오기</button>
       </div>}
-      {invalid&&<div role="alert">문장마다 빈칸 없이 한 줄로 입력해 주세요.</div>}
+      {invalid&&<div role="alert">각 문장은 한 줄로 입력하세요. 조사 개요만 비워 둘 수 있습니다.</div>}
       {error&&<div role="alert">{error}</div>}
       <div className="collection-tools">
         {editing&&item&&<button className="secondary" onClick={()=>props.view({
           source:item.source,filename:board.title+"_보고서.hwpx",title:board.title+" · 보고서",report:scope(item,board.total,draft)
         })}>저장본 열기</button>}
         {editing&&item&&!item.confirmed&&draft.status==="ready"&&isCurrentReport(board)&&
-          <button className="secondary" disabled={blocked||dirty} onClick={()=>void action("confirm")}>현재 판본 확정</button>}
+          <button className="secondary" disabled={blocked||dirty||copying} onClick={()=>void action("confirm")}>현재 판본 확정</button>}
         {starting?<>
           <button className="secondary" disabled={dirty?blocked:busy}
             onClick={()=>dirty?void action("save",undefined,false):close()}>자동 집계만 사용</button>
           {draft.aiModel&&<button className="primary" disabled={blocked}
             aria-describedby="report-transfer report-history-transfer report-privacy"
             onClick={()=>void action("save",undefined,true)}>{busy?"저장 중…":once?"동의하고 한 번 작성":"동의하고 AI 작성"}</button>}
-        </>:<button className="primary" disabled={(!dirty&&!staleModel)||blocked||invalid} onClick={()=>void action("save")}>
+        </>:<button className="primary" disabled={(!dirty&&!staleModel)||blocked||invalid||copying||warnings.size>0} onClick={()=>void action("save")}>
           {busy?"저장 중…":editing?"수정 저장":activating?(once?"동의하고 한 번 작성":"동의하고 AI 작성"):(!editing&&draft.aiRequested&&!ai)?"자동 집계로 전환":"지침 저장"}
         </button>}
       </div>
