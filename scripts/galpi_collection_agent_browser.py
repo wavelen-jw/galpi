@@ -58,22 +58,33 @@ class SyntheticChatModel(Luna):
             raise
 
     async def checked_stream(self, inputs, tools, final, cap):
+        from galpi_collection_mixed_browser import DOCUMENT_TASK, DOCUMENT_CASES
+        document = "--agent-document" in sys.argv
+        task = DOCUMENT_TASK if document else TASK
+        def check_ref(record):
+            if "collection_ref" in record:
+                if "--agent-mixed" not in sys.argv or record.pop("collection_ref") not in {"C1", "C2"}:
+                    raise ValueError("Unexpected collection reference")
+
         users = [item["content"] for item in inputs if item.get("role") == "user"]
         if users and isinstance(users[0],list) and users[0][1:2]==[{"type":"input_text","text":DOCUMENT_GUIDANCE}]:
             users[0]=[users[0][0],*users[0][2:]]
         if len(users)>1 and "--agent-followup" not in sys.argv:
-            if len(users)>1+len(QUESTIONS) or not self.allowed:
+            from galpi_collection_mixed_browser import CASES
+            cases = DOCUMENT_CASES if document else CASES if "--agent-mixed" in sys.argv else QUESTIONS
+            if len(users)>1+len(cases) or not self.allowed:
                 raise ValueError("Unexpected test sequence")
             with self.allowed[0]() as db:
                 completed = {r[0]:r[1] for r in db.execute("SELECT id,question FROM turns WHERE status='completed'")}
             for i,parts in enumerate(users[1:]):
-                question = QUESTIONS[i][1]
+                question = cases[i][1]
                 if not isinstance(parts,list) or parts[-1] != {"type":"input_text","text":question}:
                     raise ValueError("Unexpected test prompt")
                 if i+2<len(users):
                     if len(parts)!=2 or not parts[0]["text"].startswith(BOUNDARY):
                         raise ValueError("Unexpected history")
                     refs=json.loads(parts[0]["text"][len(BOUNDARY):])
+                    check_ref(refs[0])
                     if len(refs)!=1 or set(refs[0])!={"turn"} or completed.get(refs[0]["turn"])!=question:
                         raise ValueError("Unexpected context")
                 elif len(parts)!=1:
@@ -92,7 +103,7 @@ class SyntheticChatModel(Luna):
         ):
             raise ValueError("Expected only the synthetic chat and its attachment")
         context, question = users[0]
-        if question != {"type": "input_text", "text": TASK} or not context.get(
+        if question != {"type": "input_text", "text": task} or not context.get(
             "text", ""
         ).startswith(BOUNDARY):
             raise ValueError("Unexpected test question")
@@ -103,8 +114,9 @@ class SyntheticChatModel(Luna):
             with db_factory() as db:
                 previous = db.execute(
                     "SELECT id FROM turns WHERE question=? AND status='completed'",
-                    (TASK,),
+                    (task,),
                 ).fetchone()
+            check_ref(records[0])
             if not previous or records.pop(0) != {"turn": previous[0]}:
                 raise ValueError("Unexpected previous turn")
         if len(records) != 1 or records[0].get("name") != FORM:
@@ -294,6 +306,9 @@ def verify_collection_agent(browser, host, code, site, out):
     expect(page.locator("#collection-example")).to_have_count(0)
     expect(btn(page, "기관 자료 취합")).to_be_visible()
     shot("home-restored")
+    if live and "--agent-document" in sys.argv:
+        from galpi_collection_mixed_browser import document_check
+        return document_check(page, site, model, out, out / FORM, shot)
     if not live and {"--agent-roster","--agent-dispatch","--agent-directory","--dispatch-compact"}.intersection(sys.argv):
         from galpi_roster_browser import verify
         return verify(page, site, out, FORM, model, docs if "--agent-roster" not in sys.argv else None)
@@ -455,6 +470,11 @@ def verify_collection_agent(browser, host, code, site, out):
     btn(dialog, "닫기").click()
     expect(open_job).to_be_visible()
     expect(card).to_contain_text("1/47")
+    if live and "--agent-mixed" in sys.argv:
+        from galpi_collection_mixed_browser import run
+        open_job.click()
+        expect(tally).to_have_text("1/47")
+        return run(page,site,model,out,form,out/FORM,dialog,shot)
     report = btn(card, "한 쪽 보고서 열기")
     expect(report).to_be_visible(timeout=120000)
     previous = page.locator(".collection-original")
