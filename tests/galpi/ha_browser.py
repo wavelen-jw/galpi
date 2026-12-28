@@ -33,7 +33,7 @@ PARTS = [" ".join(f"항목{i:03d}" for i in range(n, n+24)) for n in (1,25,49)]
 PARTS = [PARTS[0]+" [S", "2] "+PARTS[1]+" [S4] ", PARTS[2]+" [S6]"]
 
 
-def serve(port, index, calls, ready, delivery=None):
+def serve(port, index, calls, ready, delivery=None, soak=None):
     class Model(Recorder):
         async def stream(self, inputs, *args):
             if delivery is not None:
@@ -52,9 +52,16 @@ def serve(port, index, calls, ready, delivery=None):
             yield "response", dict(status="completed", output=[dict(type="message", role="assistant",
                                   content=[dict(type="output_text", text=text, annotations=[])])])
 
-    app = server(Model())
+    if soak:
+        from tests.galpi.ha_soak import Counted
+        app = server(Model(), Counted(soak[1]))
+    else:
+        app = server(Model())
 
     target = app
+    if soak:
+        from tests.galpi.ha_soak import disrupt
+        target = disrupt(app, soak[0], index)
     if delivery is not None:
         from tests.galpi.ha_delivery import disrupt
         target = disrupt(app, delivery)
@@ -188,9 +195,15 @@ def main():
         calls = ctx.Array("i", 3)
         delivery = ctx.Array("i", 7) if "--delivery" in sys.argv else None
 
+        seconds = int(sys.argv[1]) if len(sys.argv)>1 and delivery is None else 0
+        soak = None
+        if "--browser-load" in sys.argv:
+            assert seconds >= 45
+            soak = ctx.RawArray("i", 3), ctx.Array("i", seconds+1)
+
         def launch(index):
             ready = ctx.Event()
-            proc = ctx.Process(target=serve, args=(port, index, calls, ready, delivery))
+            proc = ctx.Process(target=serve, args=(port, index, calls, ready, delivery, soak))
             proc.start()
             stack.callback(kill, proc)
             assert ready.wait(20), "web startup"
@@ -222,14 +235,17 @@ def main():
 
             run(context, page, host, c, delivery, replace)
             return
-        seconds = int(sys.argv[1]) if len(sys.argv)>1 else 0
         other = TestClient(app, base_url=host, headers={"Origin":host})
         stack.callback(other.close)
         other.invite = codes["invite"]
         register(other, "other@example.org")
         sid = upload(other, "traffic.txt", "load fixture")
         if seconds:
-            load = Load(host, other, sid)
+            if soak:
+                from tests.galpi.ha_soak import BrowserLoad
+                load = BrowserLoad(browser, host, other, sid, seconds, *soak)
+            else:
+                load = Load(host, other, sid)
             stack.callback(load.close)
         page.goto(host+"/work/")
         message = page.get_by_label("메시지", exact=True)
@@ -255,6 +271,8 @@ def main():
                 print("stage",i,"rendered",len(visible),"saved",len(saved),"calls",calls[:], flush=True)
                 assert saved == PARTS[i] and visible == saved.rstrip()
                 live.screenshot(path=ROOT/f"output/segment-{i}.png")
+                if soak:
+                    load.arm(i, other)
                 start = monotonic()
                 kill(proc)
                 if i == 0:

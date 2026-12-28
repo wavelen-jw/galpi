@@ -26,9 +26,10 @@ from tests.galpi.test_sharing import upload
 from tests.galpi.test_website import HOST, FRAME, STAMP, LUNA, _thread
 
 
-def server(model):
+def server(model, second=None):
     model.key = Luna.key
-    second = Recorder()
+    if second is None:
+        second = Recorder()
     second.key = "comparison/solar-mini-4-5-261203/fixture"
     with patch.object(Config, "assets", lambda self: (STAMP, {"/ai/editor/": b"editor"})):
         work = private(Path.cwd() / "work", model, second)
