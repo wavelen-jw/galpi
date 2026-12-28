@@ -78,3 +78,12 @@
   .collection-setup.from-chat .collection-source {padding-top:4px}
   .collection-setup.from-chat .collection-plan-note {padding:4px 8px;margin-bottom:7px}
 }
+.roster-actions {display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.roster-actions button {font-size:14px}
+.roster-picker {display:flex;flex-direction:column;gap:12px}
+.roster-picker>* {flex:none}
+.roster-picker ul {margin:0;padding:10px 14px;list-style:none;background:var(--well);border-radius:10px;max-height:34dvh;overflow:auto}
+.roster-picker li {display:flex;flex-wrap:wrap;justify-content:space-between;padding:6px;gap:6px}
+.roster-picker li+li {border-top:1px solid var(--line)}
+.roster-picker small {color:var(--sub)}
+.collection .roster-picker input[type=checkbox] {width:auto;margin:0 6px 0 0}

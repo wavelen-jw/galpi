@@ -6,6 +6,15 @@
 
 이미 요청 메일을 보냈다면 **보낸 메일에서 회신 모으기**를 누르세요. 네이버웍스에 처음 연결하면 로그인 후 보낸 메일 목록이 열립니다. 요청 메일에 사용 가능한 HWPX가 하나면 자동으로 선택됩니다. 서식이 여러 개이거나 첨부가 없거나 만료됐다면 파일명 옆의 출처를 확인하고 원본을 직접 고르세요. 대상 기관 수가 예상보다 적으면 **대상 기관 → 중복 수신자만 보기**에서 같은 기관명으로 묶인 주소를 확인하고 이름을 고칩니다. 같은 기관에 여러 담당자가 있으면 기관명을 그대로 두면 됩니다. **취합 시작** 후 기존 회신부터 불러옵니다. 첫 조회가 끝나기 전에는 **회신 확인 중** 또는 **회신 미확인**으로 표시됩니다.
 
+## 명단 한 번에 가져오기
+
+- 반복 조사라면 **자료 취합 → 이전 취합의 명단·서식으로 새로 시작**에서 내가 관리하는 업무를 고릅니다. 명단만 가져오거나 당시의 원본 HWPX까지 복사할 수 있습니다. 새 회차의 제목과 기한을 확인하세요. 이전 작성본·링크·제출 이력·메일 연결과 AI 동의는 복사하지 않습니다.
+- 새 취합에서는 **공문·명단에서 가져오기**로 기기의 HWPX나 대화에 첨부한 공문을 고릅니다. 본문의 ‘수신처’ 등에 나열된 이름이나 표의 ‘기관명’ 열을 확인한 뒤 가져옵니다. 기관에 배포할 서식은 별도로 지정하세요. 스캔 이미지나 ‘수신자 참조’만 있는 공문에서는 대상을 추측하지 않습니다.
+- 엑셀의 ‘기관명 / 담당자 / 이메일’ 등 머리글을 포함한 표를 복사해 **대상 기관**에 붙여 넣습니다. 기관명만 한 열로 붙여 넣어도 됩니다. 같은 기관명은 한 곳으로 합치며 동명 기관은 부서명 등으로 구분해 주세요. 이미 입력한 기관은 유지됩니다.
+- 주소가 있으면 가져오기 화면에서 저장 여부를 선택합니다. 저장한 경우 현황판에서 **기관명·메일·링크 복사**로 표에 붙여 넣을 수 있습니다. 전체 목록은 총괄자용입니다. 해당 기관의 링크만 개별 전달하세요. 주소를 저장해도 메일 발송이나 회신 조회가 시작되지 않습니다.
+
+대화에서는 “지난번 교육 조사와 같은 서식과 명단으로 금요일까지 받아 줘” 또는 “첨부한 공문의 수신처에서 자료를 받아 줘”라고 요청합니다. **취합 내용 확인**에서 해당 업무나 문서를 직접 선택합니다. 시작 전에 같은 대화에서 기관을 추가하거나 제외할 수 있습니다. 명단 가져오기 자체는 갈피 서버에서 처리하며 외부 모델을 호출하지 않습니다. 일반 대화에 직접 첨부한 자료에는 기존 대화 전송 설정이 적용됩니다.
+
 ## 대화로 취합 맡기기
 
 일반 회원 대화에서 HWPX를 첨부하고 **전송**해도 됩니다. 예를 들어 “이 서식으로 금요일까지 47곳 자료를 모아 줘. 지금까지 온 메일도 확인하고 한 장 보고를 준비해 줘.”라고 요청하세요. 대화 모델에는 기존 대화의 첨부 전송 설정이 적용됩니다. 모델을 쓰지 않으려면 위의 **기관 자료 취합**에서 시작하세요.
@@ -157,7 +166,7 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 4차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql)만 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
+신규 초기화에는 13차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql)만 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
@@ -170,7 +179,9 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 # 2.5차 적용 후
 PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_review_upgrade.sql || exit 1
 # 3차 적용 후
-PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_report_upgrade.sql
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_report_upgrade.sql || exit 1
+# 보고서 적용 이후 13차 연락처 저장용 테이블 추가
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_contacts_upgrade.sql
 ```
 
 웹 실행 계정이 별도라면 [회원 데이터베이스 준비](INSTALL.md#회원-데이터베이스-준비)에 따라 새 테이블과 시퀀스에도 기존과 같은 권한을 부여합니다. 온편집 서버의 별도 변경은 필요하지 않습니다.
@@ -307,3 +318,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m scripts.
 ```
 
 `coverage.json`에서 원문과 기관별 분석을, `before.hwpx`와 `after.hwpx`에서 보고서에 남은 판단·수치·사례·조건을 대조합니다. `--replay-layout`은 이전 실험의 모델 출력을 다시 조판할 뿐 새 모델 호출의 결과로 집계하지 않습니다.
+
+
+### 13차 명단 검증
+
+격리된 시험 환경에서 `--open --collection-agent --agent-roster`로 실행합니다. 합성 엑셀 표를 클립보드에 넣어 붙여넣고, 이전 취합의 원본과 명단을 재사용하고, 온편집으로 만든 공문에서 수신처를 가져옵니다. 세 업무의 순서와 작성 문서 141개를 확인합니다. 대화 도구 응답은 모의 응답을 사용합니다.

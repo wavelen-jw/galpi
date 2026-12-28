@@ -68,6 +68,11 @@ def offer(prior):
             "type": "string",
             "description": "제출 기한 날짜 표현을 이번 요청에서 그대로 복사. 상대 날짜도 그대로. 미지정은 빈 문자열.",
         },
+        "roster_source": {
+            "type": "string",
+            "enum": ["previous", "document", "manual", "unspecified"],
+            "description": "이전 취합 명단 재사용은 previous, 공문 수신처·첨부 명단은 document, 직접 명단 교체는 manual, 미지정은 unspecified. 문서나 과거의 기관명을 추측해 쓰지 마세요.",
+        },
         "names": {
             "type": "array",
             "items": {"type": "string"},
@@ -86,17 +91,17 @@ def offer(prior):
             "description": "종합보고서나 한 장 보고 준비를 요청했는지. AI 전송은 별도 동의.",
         },
     }
+    fields["roster_change"] = {
+        "type": "string",
+        "enum": ["add", "remove", "replace"],
+        "description": "명단에 추가·제외할 기관만 names에 넣거나 전체 교체. 이전 취합·공문에서 제외하는 기관도 remove.",
+    }
     if prior:
         for name in ("mail", "report"):
             fields[name]["type"] = ["boolean", "null"]
             fields[name]["description"] += (
                 " 직전 준비를 보완할 때 언급이 없으면 null로 유지, 해제 요청은 false."
             )
-        fields["roster_change"] = {
-            "type": "string",
-            "enum": ["add", "remove", "replace"],
-            "description": "직전 명단에 추가·제외할 기관만 names에 넣거나 전체 교체. 새 업무는 replace.",
-        }
         fields["continue_plan"] = {
             "type": "boolean",
             "description": "직전 취합에 이어서 내용을 보충·수정하거나 그 현황·보고서를 열면 true. 미지정 항목은 유지. 새 업무는 false.",
@@ -120,6 +125,7 @@ class Selection(BaseModel):
     count: int = Field(ge=0)
     mail: bool | None
     report: bool | None
+    roster_source: Literal["previous", "document", "manual", "unspecified"] = "unspecified"
     roster_change: Literal["add", "remove", "replace"] = "replace"
     continue_plan: bool = False
 
@@ -150,9 +156,9 @@ def prepare(args, row, prior, retry):
     excluded = base.get("excluded", [])
     if base and choice.roster_change == "add":
         names = list(dict.fromkeys([*base["names"], *names]))
-    elif base and choice.roster_change == "remove":
+    elif choice.roster_change == "remove":
         excluded = list(dict.fromkeys([*excluded, *names]))
-        names = [name for name in base["names"] if name not in supplied]
+        names = [name for name in base.get("names", []) if name not in supplied]
     elif not names:
         names = base.get("names", [])
     elif choice.roster_change == "replace":
@@ -169,6 +175,11 @@ def prepare(args, row, prior, retry):
         mail=base.get("mail", False) if choice.mail is None else choice.mail,
         report=base.get("report", False) if choice.report is None else choice.report,
     )
+    origin = choice.roster_source
+    if origin == "unspecified":
+        origin = base.get("rosterSource") if not supplied or choice.roster_change != "replace" else None
+    if origin in ("previous", "document"):
+        plan["rosterSource"] = origin
     if excluded:
         plan["excluded"] = excluded
     if title or "title" in base:
@@ -208,6 +219,7 @@ def handoff(plan, started=False):
         listed=len(plan["names"]),
         expected=plan.get("count"),
         hint="대화의 취합 내용 확인 → "
+        + ({"previous":"이전 취합 선택 → ", "document":"공문·명단에서 기관 확인 → "}.get(plan.get("rosterSource"), ""))
         + ("보낸 요청 메일 선택(수신자로 명단 채움) → " if plan["mail"] else "")
         + "서식·대상·기한 확인 → 취합 시작 순서입니다. 작성 링크는 직접 전달합니다. "
         + ("개설하면 기존 회신부터 수집합니다. " if plan["mail"] else "")

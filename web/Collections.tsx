@@ -20,7 +20,7 @@ type Summary={id:string;title:string;deadline:string;total:number;applied:number
 export type Submission={id:string;source:string;number:number;time:number;mailTime:number|null;channels:string[];senders:string[];
   state:"applied"|"previous"|"candidate"|"ignored"|"review";difference:Difference|null;issues?:Issue[];overridden?:boolean};
 const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",submitted:"반영 완료"};
-export type Target={applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
+export type Target={emails?:string[];applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
 export type Props={client:TeamClient;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
@@ -33,7 +33,7 @@ const url=(t:Target)=>t.doc&&t.token?location.origin+"/#join="+t.doc+"."+t.token
 const pending=(t:Target)=>t.review?t.history.find(s=>s.id===t.review):undefined;
 
 type Job=Summary & {reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
-type Start="hwpx"|Provider;
+type Start="hwpx"|"previous"|Provider;
 type Entry="board"|"report"|"attention"|"created"|"settings";
 const reportHint={waiting:"첫 제출 대기",pending:"보고서 갱신 중",failed:"보고서 갱신 실패",review:"보고서 검토 필요",ready:"한 쪽 보고서 열기"};
 
@@ -105,7 +105,7 @@ export function Collections(props:Props){
   }
   return <Modal title="자료 취합" variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
-      creating?<Create {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} initialProvider={creating==="hwpx"?undefined:creating} mailbox={mailbox}
+      creating?<Create {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       <div className="panel-body collection-jobs">
         <div className="collection-starts">
@@ -118,6 +118,8 @@ export function Collections(props:Props){
             </span>
           </button>
         </div>
+        {!!jobs?.length&&<button type="button" className="collection-more" disabled={loading}
+          onClick={()=>{resume(undefined);create("previous");}}>이전 취합의 명단·서식으로 새로 시작<Icon name="right" size={16}/></button>}
         {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>}
         {!jobs&&!error?<p role="status">취합 목록을 불러오는 중…</p>:jobs?.length===0?
           <div className="collection-empty">
@@ -221,15 +223,16 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   },[entry,initial]);
 
   function clear(){fail("");say("");changedReport(false);}
-  async function copy(kind:"names"|"links"|Target){
+  async function copy(kind:"names"|"links"|"contacts"|Target){
     clear();
     const names=kind==="names";
     const text=names?rows.map(t=>t.name).join("\n"):kind==="links"?
-      linked.map(t=>t.name+"\t"+url(t)).join("\n"):url(kind);
+      linked.map(t=>t.name+"\t"+url(t)).join("\n"):kind==="contacts"?
+      linked.map(t=>[t.name,t.emails?.join("; "),url(t)].join("\t")).join("\n"):url(kind);
     if(!text)return;
     try{
       await navigator.clipboard.writeText(text);
-      say(names?rows.length+"곳의 기관명만 복사했습니다.":kind==="links"?
+      say(names?rows.length+"곳의 기관명만 복사했습니다.":typeof kind==="string"?
         "링크 "+linked.length+"개를 복사했습니다. 기관별로 해당 링크만 보내세요.":
         kind.name+" 링크를 복사했습니다. 해당 기관에 직접 전달하세요.");
     }catch{copyByHand({text,label:names?"기관명":"작성 링크"});}
@@ -402,6 +405,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
         <p className="collection-guide">{board.mail?"메일 회신은 다시 받을 필요가 없습니다. ":""}링크를 가진 사람은 누구나 작성·제출할 수 있습니다. 각 기관에 해당 링크만 직접 보내세요.</p>
         <div className="collection-copy">
           <button className="secondary" disabled={busy||!rows.length} onClick={()=>void copy("names")}>기관명 복사</button>
+          {linked.some(t=>t.emails?.length)&&<button className="secondary" disabled={busy} onClick={()=>void copy("contacts")}>기관명·메일·링크 복사</button>}
           <button className={board.mail||board.applied?"secondary":"primary"} disabled={busy||!linked.length} onClick={()=>void copy("links")}><Icon name="copy" size={15}/>
             {all&&!missing?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
         </div>

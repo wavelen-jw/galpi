@@ -183,7 +183,7 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
 
     tables = SCHEMA_FILE.read_text(encoding="utf-8")
     upgrades = []
-    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql", "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql", "galpi_collection_report_upgrade.sql"):
+    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql", "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql", "galpi_collection_report_upgrade.sql", "galpi_collection_contacts_upgrade.sql"):
         sql = (ROOT / "scripts" / name).read_text()
         ddl = sql.partition("BEGIN;\n")[2].partition("\nCOMMIT;")[0]
         assert ddl in tables and ddl
@@ -213,6 +213,8 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
             pg.execute(upgrades[3])
             pg.execute("INSERT INTO collection_runs(job,generation,requested,state) VALUES('job',1,42,'ready')")
             pg.execute(upgrades[4])
+            pg.execute(upgrades[5])
+            assert pg.execute("SELECT count(*) FROM collection_contacts").fetchone()==(0,)
             assert pg.execute("SELECT generation,requested FROM collection_runs").fetchall() == [(1,42)]
             assert pg.execute("SELECT count(*) FROM collection_reports").fetchone()[0] == 0
             assert pg.execute("SELECT done FROM collection_works_queue").fetchall()==[(0,)]

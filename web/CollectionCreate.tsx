@@ -7,6 +7,7 @@ import {workspaceTitle} from "./workspace";
 import type {Board,Props} from "./Collections";
 import {MailPicker,Recipients,agency,attachmentName,failure,mappings,staleSelection,type Sent} from "./CollectionMail";
 import {MailStart,type Mailbox,type Provider} from "./WorksMail";
+import {RosterPicker,type PriorForm,type Source} from "./CollectionRoster";
 import "./CollectionCreate.css";
 
 export function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
@@ -39,15 +40,18 @@ function nextFriday(){
   return today.toISOString().slice(0,10);
 }
 
-export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer}:Props & {
-  mailbox:Mailbox;initialProvider?:Provider;
+export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer,reuse}:Props & {
+  mailbox:Mailbox;initialProvider?:Provider;reuse?:boolean;
   home:()=>void;done:(result:Board,openAi:boolean)=>void;busy:boolean;lock:(pending:boolean)=>void;
 }){
   const picker=useRef<HTMLInputElement>(null);
   const [selecting,select]=useState(false);
   const plan=composer?.plan;
   const files=composer?.files??[];
-  const defaultForm=files.length===1&&(!plan||plan.files.length===1)?"chat:"+files[0].id:"";
+  const defaultForm=plan?.rosterSource!=="document"&&files.length===1&&(!plan||plan.files.length===1)?"chat:"+files[0].id:"";
+  const [roster,openRoster]=useState<Source|undefined>(reuse?"previous":plan?.rosterSource);
+  const [prior,setPrior]=useState<PriorForm>();
+  const [contacts,setContacts]=useState<Map<string,Set<string>>>(new Map());
   const [manual,pick]=useState<File|Doc>();
   const [choice,chooseSource]=useState(initialProvider&&!plan?"":defaultForm);
   const [provider,setProvider]=useState<Provider|null>();
@@ -69,14 +73,16 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   // attachment must not silently fall back to another file or a newer edition.
   const selected=mail?.files.find(f=>"mail:"+f.id===choice&&!f.expired);
   const source=choice==="manual"?manual:files.find(f=>"chat:"+f.id===choice);
+  const previous=choice==="previous"?prior:undefined;
   const options:{value:string;label:string;expired?:boolean}[]=[
+    ...(prior?[{value:"previous",label:prior.file+" · 이전 취합 원본"}]:[]),
     ...(manual?[{value:"manual",label:manual.name+(manual instanceof File?"":" · v"+manual.version)+" · 직접 선택"}]:[]),
     ...(mail?.files??[]).map(f=>({value:"mail:"+f.id,label:attachmentName(f)+" · 메일 첨부",expired:f.expired})),
     ...files.map(f=>({value:"chat:"+f.id,label:f.name+" · v"+f.version+" · 대화 첨부"})),
   ];
   // Suggestions track the selected letter and file. A manual edit wins when
   // switching between a file and an email, including changing the attachment.
-  const title=editedTitle??(mail?.title||(selected??source)?.name.replace(/\.hwpx$/i,"")||"");
+  const title=editedTitle??(mail?.title||previous?.title||(selected??source)?.name.replace(/\.hwpx$/i,"")||"");
   const deadline=editedDeadline??mail?.deadline??"";
   const friday=nextFriday();
   const excluded=new Set(plan?.excluded?.map(agency));
@@ -95,13 +101,14 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     unique.add(name);
   }
   const names=[...unique];
-  const expected=plan?.count??(requested.length?new Set(requested).size:undefined);
+  const addressBook=Object.fromEntries(names.filter(name=>contacts.has(name)).map(name=>[name,[...contacts.get(name)!]]));
+  const expected=plan?.count??(!plan?.rosterSource&&requested.length?new Set(requested).size:undefined);
   const withoutMail=plan?.mail&&!mail;
   const startMailbox=withoutMail?{...mailbox,connect:()=>{
     resume(mailbox.works?.generation);return mailbox.connect();
   }}:mailbox;
   const stale=staleSelection(mailbox,mail);
-  const missing=[!source&&!selected&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
+  const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
   const ready=!stale&&!missing.length;
   function loadMail(item?:Sent){
     requestId.current="";browse(null);fail("");setMail(item);revise(undefined);
@@ -109,7 +116,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     if(!editedDeadline)due(undefined);
     // Keep a plan's exact chat edition, but never substitute it for an
     // unavailable email form. Manual starts keep the sent attachment default.
-    if(choice==="manual")return;
+    if(choice==="manual"||previous)return;
     if(!item){chooseSource(defaultForm);return;}
     const available=item.files.filter(f=>!f.expired);
     if(plan&&choice.startsWith("chat:")&&available.length){
@@ -140,8 +147,10 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     form.set("title",title.trim());
     form.set("deadline",deadline);
     form.set("names",JSON.stringify(names));
+    if(Object.keys(addressBook).length)form.set("contacts",JSON.stringify(addressBook));
     if(mail)form.set("mail",JSON.stringify({id:mail.id,recipients}));
     if(selected)form.set("attachment",selected.id);
+    else if(previous)form.set("previous",previous.id);
     else if(source instanceof File)form.set("file",source);
     else if(source)form.set("source",source.id);
     try{done(await request(client,"/collections","POST",form),openAi);}
@@ -154,7 +163,13 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const merged=duplicates.size>0&&<small className="collection-duplicates">한 곳으로 합칠 기관명 · {[...duplicates].join(", ")}</small>;
   const extra=<label>{mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
     <textarea required={!recipients.length} aria-label="대상 기관" value={text} onChange={e=>write(e.target.value)}
-      rows={mail?2:4} placeholder="기관명을 한 줄에 하나씩 붙여 넣으세요."/>
+      onPaste={e=>{
+        const paste=e.clipboardData.getData("text");
+        if(/[\t@,;，、]/.test(paste)||/^\s*(?:기관명|대상 기관|대상기관|부서명|수신처)\s*\r?\n/.test(paste)){
+          e.preventDefault();openRoster({paste});
+        }
+      }}
+      rows={mail?2:4} placeholder="기관명을 한 줄씩 입력하거나 엑셀 표를 붙여 넣으세요."/>
   </label>;
   const unnamed=recipients.filter(r=>r.name===r.email).length;
   return <>
@@ -180,14 +195,14 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
           }}/>
           <div className="collection-source">
-            {options.length>1||(!!options.length&&!source&&!selected)?
-              <select aria-label={mail?.files.length?"메일 첨부 서식":"대화에 첨부한 서식"} value={source||selected?choice:""}
+            {options.length>1||(!!options.length&&!source&&!selected&&!previous)?
+              <select aria-label={mail?.files.length?"메일 첨부 서식":"대화에 첨부한 서식"} value={source||selected||previous?choice:""}
                 onChange={e=>{fail("");chooseSource(e.target.value);}}>
                 <option value="">원본으로 쓸 HWPX 선택</option>
                 {options.map(o=><option key={o.value} disabled={o.expired} value={o.value}>{o.label}</option>)}
               </select>:
               options.length===1?<b><Icon name="file"/>{options[0].label}</b>:null}
-            {mail&&!mail.files.length&&!source&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
+            {mail&&!mail.files.length&&!source&&!previous&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
             {mail?.files.some(f=>f.expired)&&<small>만료된 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
             {plan&&choice.startsWith("chat:")&&mail?.files.some(f=>!f.expired)&&
               <small>대화에 첨부한 서식을 선택했습니다. 메일 첨부 서식으로 바꿀 수 있습니다.</small>}
@@ -207,6 +222,12 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             <div className="collection-plan-note">대화와 메일의 기한이 달라 대화의 날짜를 적용했습니다.
               <button type="button" className="collection-more" onClick={()=>due(mail.deadline)}>메일 기한 {mail.deadline} 적용</button>
             </div>}
+          <div className="roster-actions">
+            <button type="button" className="secondary" onClick={()=>openRoster("previous")}>이전 취합 불러오기</button>
+            <button type="button" className="secondary" onClick={()=>openRoster("document")}>공문·명단에서 가져오기</button>
+          </div>
+          {!!Object.keys(addressBook).length&&<small>메일 주소 포함 {Object.keys(addressBook).length}곳 · 자동 발송하지 않습니다.
+            <button type="button" className="collection-more" onClick={()=>setContacts(new Map())}>주소 제외</button></small>}
           {matched.length>0&&!editedRecipients&&<small className="collection-plan-count" role="status">
             대화에서 제외한 {Array.from(new Set(matched.map(r=>r.name))).join(", ")}의 기관명은 비워 뒀습니다. 대상 기관을 펼쳐 바꿀 수 있습니다.
           </small>}
@@ -247,6 +268,21 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     </form>
     {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox}
       choose={loadMail} close={()=>provider===undefined&&!plan?home():browse(null)}/>}
+    {roster&&!mailPicker&&<RosterPicker source={roster} client={client} files={files} excluded={excluded}
+      hasForm={!!(source||selected||previous)} close={()=>openRoster(undefined)}
+      apply={({rows,previous:old})=>{
+        requestId.current="";openRoster(undefined);fail("");
+        const next=new Map(contacts);
+        const additions=new Set<string>();
+        for(const {name,email} of rows){
+          const key=agency(name);
+          if(!unique.has(key))additions.add(key);
+          if(email)next.set(key,new Set([...(next.get(key)??[]),email]));
+        }
+        write([text.trim(),...additions].filter(Boolean).join("\n"));
+        setContacts(next);
+        if(old&&!source&&!selected&&!previous){setPrior(old);chooseSource("previous");}
+      }}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
   </>;
 }
