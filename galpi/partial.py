@@ -46,6 +46,10 @@ def stream(run):
                 raise PermissionError("turn_retired")
             receipts = json.loads(row[0])
             if eligible and not any(r.get("operation") == "partial_answer" for r in receipts):
+                # A crashed run never reaches commit(). Keep its source grants
+                # with the first visible text, including inherited restrictions.
+                from .shared import inherit_turn
+                inherit_turn(db, run)
                 receipts.append(marker)
             db.execute("UPDATE turns SET answer=?,refs=?,receipts=? WHERE id=? AND owner=?",
                        (saved + pending, dump(run.evidence.refs), dump(receipts), run.turn, run.owner))

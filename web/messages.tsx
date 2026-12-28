@@ -3,9 +3,9 @@ import type {TeamClient} from "./Teams";
 import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { answerView, citedNumbers, displayCitations, reportCopy } from "./citations";
+import { continuationParts, combinedAnswer, answerView, citedNumbers, displayCitations, reportCopy } from "./citations";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
-import { Brand, Icon, useAction } from "./ui";
+import { Brand, Icon, Modal, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
 import { DocumentActions, type useDocumentActions } from "./documents";
 import { SERVICE_SHORT_NAME } from "./serviceName";
@@ -62,14 +62,15 @@ export function warmMarkdown() {
 function PlainBody({text}:{text:string}) {
   return <div className="markdown" dir="auto" style={{whiteSpace:"pre-wrap"}}>{text}</div>;
 }
-export const Body = memo(function Body({text,source,count}:{text:string;source?:(i:number)=>void;count?:number}) {
+export const Body = memo(function Body({text,source,count,labels}:{text:string;labels?:number[];source?:(i:number)=>void;count?:number}) {
   const Formatted = markdown.useModule()?.default ?? PlainBody;
-  return text ? <Formatted text={text} source={source} count={count}/> : null;
+  return text ? <Formatted labels={labels} text={text} source={source} count={count}/> : null;
 });
 
 type Props = {
   earlier: boolean;
-  combined?: string;
+  combined?: Turn[];
+  openSource: TranscriptProps["source"];
   studio?: boolean;
   noteClient?:TeamClient;
   noteReview?:{turn:string;revision:string};
@@ -93,7 +94,7 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
   personal: boolean;
   memories: () => void;
   copy: (id: string, answer: string) => void;
-  source: (turn: Turn, index: number) => void;
+  source: (turn: Turn, index: number, combined?:boolean) => void;
   repeat: (turn: Turn, regenerate: boolean|"continue") => void;
 };
 
@@ -105,28 +106,21 @@ export function Transcript(p: TranscriptProps) {
     source={useAction(p.source)} repeat={useAction(p.repeat)}/>;
 }
 
-// Join only adjacent, explicitly linked fragments loaded from this branch.
-// Keep independent citation numbering in the original messages.
-function combinedAnswer(turns: Turn[], index: number) {
-  let turn=turns[index];
-  if(!turn || turn.status!=="completed" || !turn.answer) return;
-  const pieces=[turn.answer];
-  for (;;) {
-    const link=turn.receipts?.find(r=>r.resumeOf)?.resumeOf;
-    if (!link) break;
-    const previous=turns[--index];
-    if (!previous || previous.status!=="interrupted" || !previous.answer ||
-        turn.parent!==link || previous.id!==link || turn.model!==previous.model ||
-        turn.refs.length || previous.refs.length) return;
-    pieces.push(previous.answer);
-    turn=previous;
-  }
-  if(pieces.length>1) return pieces.reverse().join("");
+function Combined({parts,open,close}:{parts:Turn[];open:TranscriptProps["source"];close:()=>void}) {
+  const {body,targets,broken}=combinedAnswer(parts);
+  return <Modal title="이어 쓴 답변 전체 보기" variant="evidence" close={close}>
+    <div className="panel-body">
+      {!!targets.length && <p>같은 번호가 다른 자료를 가리키면 새 번호를 붙입니다. 번호를 눌러 원문을 확인하세요.</p>}
+      {broken && <p role="status">일부 출처 번호를 원래 답변의 자료와 연결할 수 없습니다.</p>}
+      <Body text={body} count={targets.length} labels={targets.map(t=>t.label)}
+        source={i=>open(targets[i].turn,targets[i].index,true)}/>
+    </div>
+  </Modal>;
 }
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
   const item=(t:Turn,index:number)=><Message key={t.id} turn={t} latest={index===p.turns.length-1} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
-    combined={p.readOnly ? undefined : combinedAnswer(p.turns,index)}
+    openSource={p.source} combined={p.readOnly ? undefined : continuationParts(p.turns,index)}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
@@ -139,6 +133,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
 });
 
 function Message(p: Props) {
+  const [combined,setCombined]=useState(false);
   // Leave the full text and turn anchor in the DOM for Find and source links.
   // Parse older GFM just once, as the user approaches it.
   const box = useRef<HTMLElement>(null);
@@ -289,7 +284,7 @@ function Message(p: Props) {
             <Icon name="download" size={18}/>
           </button>
         </>}
-        {p.combined && <button onClick={()=>p.showText(p.combined!)}>이어 쓴 답변 전체 보기</button>}
+        {p.combined && <button onClick={()=>setCombined(true)}>이어 쓴 답변 전체 보기</button>}
         {canRepeat && p.latest && t.status==="interrupted" && t.answer && t.receipts?.some(r=>r.operation==="partial_answer") &&
           <button disabled={p.blocked} title="저장된 부분 다음부터 새 요청으로 작성" onClick={()=>p.repeat("continue")}>이어서 작성</button>}
         {canRepeat && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
@@ -298,6 +293,7 @@ function Message(p: Props) {
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}
         {p.documentActions}
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
+      {combined && p.combined && <Combined parts={p.combined} open={p.openSource} close={()=>setCombined(false)}/>}
     </article>
   );
 }

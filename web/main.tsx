@@ -2159,9 +2159,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               documents={work.enabled && !example ? documentActions : undefined}
               personal={directChat && !example && !studio && !threadOnly} memories={()=>openSettings("memories")}
               download={(d,archive)=>act(()=>fileDownload(d, archive))}
-              source={(t,i)=>{
+              source={(t,i,combined)=>{
                 const r = t.refs[i];
                 if (example) EV(r.title + " · " + r.location + "\n\n" + (r.excerpt || ""));
+                else if(combined) void see(t.id,i+1).catch(()=>EV("원문을 열 수 없습니다. 자료 권한과 원본 보존 여부를 확인해 주세요."));
                 else act(()=>see(t.id, i+1));
               }}
               showText={body=>EV(body,undefined,"",undefined,true)}
