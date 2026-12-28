@@ -82,7 +82,7 @@ def test_ordinary_reply_can_skip_the_offered_methods(luna):
     luna.model.replies = [original]
     send(luna, luna.chat, "초대에 답장해 줘", writing_mode="auto")
     assert len(menus) == 1 and "writing_method" in menus[0]
-    assert writing.REPORT_SHAPE not in str(luna.model.inputs)
+    assert writing.POLICY_SHAPE not in str(luna.model.inputs)
     turn = last(luna)
     assert turn["answer"] == original
     assert not any(r.keys() & {"writingSkill", "writingSkills", "presentation"} for r in turn["receipts"])
@@ -125,8 +125,8 @@ def test_multiple_documents_share_one_method_and_preserve_the_requested_outputs(
     selection, author, editor = luna.model.inputs
     assert all(question in str(items) for items in (selection, author, editor))
     assert "scope" not in json.loads(author[-1]["output"])
-    assert writing.REPORT_SHAPE not in str(author)
-    assert draft in str(editor) and writing.REPORT_SHAPE in editor[-1]["content"]
+    assert writing.POLICY_SHAPE not in str(author)
+    assert draft in str(editor) and writing.POLICY_SHAPE in editor[-1]["content"]
     assert last(luna)["answer"] == final and last(luna)["initialDraft"] == draft
 
 
@@ -134,8 +134,8 @@ def test_full_document_can_switch_method(luna):
     luna.model.replies = [action("writing_method", "r", method="policy-report"), "보고서 초안", "기획보고서"]
     tid = send(luna, luna.chat, "보고서 작성", writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
-    assert writing.REPORT_SHAPE not in str(luna.model.inputs[-2])
-    assert writing.REPORT_SHAPE in luna.model.inputs[-1][-1]["content"]
+    assert writing.POLICY_SHAPE not in str(luna.model.inputs[-2])
+    assert writing.POLICY_SHAPE in luna.model.inputs[-1][-1]["content"]
     luna.model.replies = [action("writing_method", "p", method="press-release"), "발표 초안", "보도자료"]
     send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
@@ -181,7 +181,7 @@ def test_luna_selection_has_purposes_only_and_keeps_local_edits(luna, current_on
     assert "policy-report 보고서 - 보고용 문서 작성·전면 재구성" in menu["description"]
     assert all(word not in menu["description"] for word in ("기획보고서", "현황 정리", "문제점 분석", "추진방안"))
     assert all(menu["description"].count(purpose) == 1 for purpose in PURPOSES.values())
-    assert EDIT_SCOPE not in menu["description"] and writing.REPORT_SHAPE not in str(menu)
+    assert EDIT_SCOPE not in menu["description"] and writing.POLICY_SHAPE not in str(menu)
     turn = last(luna)
     assert turn["answer"] == correction and "initialDraft" not in turn
     assert not any(r.get("writingSkill") for r in turn["receipts"])
@@ -229,7 +229,7 @@ def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
     obj = Lookup.for_model(LUNA)
     menu = obj.offer(None, {}, None)
     item = obj.methods["policy-report"]
-    assert item["title"] == "보고서" and item["version"] == 21
+    assert item["title"] == "보고서" and item["version"] == 22
     manual, proof = writing.builtin(item, "manual")
     automatic = obj.read({"method": item["key"]})
     assert proof["sharedSha256"] == digest(item["shared"].encode()) == digest(SOURCE_RULES.encode())

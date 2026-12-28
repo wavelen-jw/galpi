@@ -24,8 +24,8 @@ DRAFT_ONLY = "이번 단계에서는 내용에 집중한다."
 def test_policy_guide_pins_content_and_layout_together(mode):
     method = next(m for m in writing.catalog() if m["key"] == "policy-report")
     guide, receipt = writing.builtin(method, mode)
-    assert guide.count(POLICY_CONTENT) == 1 and guide.count(REPORT_SHAPE) == 1
-    assert guide.index(POLICY_CONTENT) < guide.index(REPORT_SHAPE)
+    assert guide.count(POLICY_CONTENT) == 1 and guide.count(writing.POLICY_SHAPE) == 1
+    assert guide.index(POLICY_CONTENT) < guide.index(writing.POLICY_SHAPE)
     assert "근거를 요청하면" in guide and "부분 수정은 지정한 범위만" in guide
     assert "사용자가 지정한 문장 수·표 개수·분량" in method["principles"]
     assert "대안 선택 및 전환 기준" in method["principles"]
@@ -68,7 +68,7 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
     assert len(requests) == 1 + lookup + whole
     if whole:
         assert correction in str(requests[-2])
-        assert REPORT_SHAPE not in str(requests[-2]) and REPORT_SHAPE in requests[-1][-1]["content"]
+        assert writing.POLICY_SHAPE not in str(requests[-2]) and writing.POLICY_SHAPE in requests[-1][-1]["content"]
         assert correction not in str(requests[-1])
         assert [m["role"] for m in requests[-1]] == ["user", "assistant", "user"]
         assert requests[-1][1]["content"] == "공동 심사 초안"
@@ -204,8 +204,8 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
     original_menu = selection(requests[2])
     assert POLICY_CONTENT in requests[3] and POLICY_CONTENT not in requests[4]
     assert "최신 정정" in requests[3] and "보강 초안" in requests[4] and first not in str(luna.model.inputs[-1])
-    assert REPORT_SHAPE not in json.loads(luna.model.inputs[-2][-1]["output"])["guidance"]
-    assert REPORT_SHAPE in luna.model.inputs[-1][-1]["content"]
+    assert writing.POLICY_SHAPE not in json.loads(luna.model.inputs[-2][-1]["output"])["guidance"]
+    assert writing.POLICY_SHAPE in luna.model.inputs[-1][-1]["content"]
     assert last(luna)["answer"] == full
     for day in (12, 15):
         send(luna, luna.chat, f"날짜만 {day}일로 바꾸고 전문을 돌려줘", writing_mode="auto")
@@ -417,7 +417,7 @@ def test_distinct_methods_together_retain_each_layout(luna):
     send(luna, luna.chat, "보고서와 보도자료 둘 다 작성", writing_mode="auto")
     assert len(luna.model.inputs) == 3
     guides = json.loads(luna.model.inputs[-1][-1]["output"])["guidance"]
-    assert "보도자료" in guides and REPORT_SHAPE in guides
+    assert "보도자료" in guides and writing.POLICY_SHAPE in guides
     assert all(x["singlePass"] for x in last(luna)["receipts"][-1]["writingSkills"])
 
 
@@ -463,7 +463,7 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     assert question in str(final)
     assert "60자 이내" in guide and "90자까지" in guide
     assert "약 8줄" not in guide and "두 줄" not in guide and "한/글" not in guide
-    assert guide.count(writing.REPORT_SHAPE) == 1
+    assert guide.count(writing.REPORT_SHAPE if mode == "public" else writing.POLICY_SHAPE) == 1
     assert SOURCE_RULES not in guide and POLICY_CONTENT not in guide
     assert ("제목과 표를 포함해 한 쪽" in guide) == single
     assert last(luna)["receipts"][-1].get("onePage", False) == single
@@ -590,7 +590,7 @@ def test_no_stage_notice_on_managed_requests(luna, monkeypatch, mode):
         assert guide == REPORT_DRAFT and marker in guide
         assert POLICY_CONTENT not in str(author)
         assert marker not in str(provider.inputs[-1])
-        assert REPORT_SHAPE in provider.inputs[-1][-1]["content"]
+        assert writing.POLICY_SHAPE in provider.inputs[-1][-1]["content"]
         assert last(luna)["answer"] == final
     send(luna, luna.chat, "2 더하기 3은?", writing_mode="off")
     assert DRAFT_ROLE not in systems[-1]

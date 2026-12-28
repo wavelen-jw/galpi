@@ -36,7 +36,8 @@ def test_automatic_only_reads_selected_guidance(api):
         assert r["receipts"][-1]["writingMode"]=="auto"
         assert proof.get("deliveredSha256",proof["sha256"])==writing.digest(value["guidance"].encode())
         assert r["question"]=="원래 질문" and not r["refs"]
-        assert (writing.REPORT_SHAPE in value["guidance"]) == (proof["style"]=="public-report")
+        shape = writing.POLICY_SHAPE if key == "policy-report" else writing.REPORT_SHAPE
+        assert (shape in value["guidance"]) == (proof["style"]=="public-report")
         send(api,api.chat,"같은 지시",onedit={"mode":"compose","writing":{"key":key,"sha256":proof["sha256"]}})
         assert "writing_method" not in menu[-1]
         assert value["guidance"]==api.model.inputs[idx][-1]["content"][-2]["text"]

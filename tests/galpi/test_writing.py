@@ -23,17 +23,23 @@ def compose(**writing):
     return {"mode": "compose", "writing": writing}
 
 
+def report_shape(item):
+    return writing.POLICY_SHAPE if item["key"] == "policy-report" else writing.REPORT_SHAPE
+
+
 def test_builtin_writing_conventions():
     methods = {m["key"]: m for m in writing.catalog() if m["key"] in writing.PROFILES}
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 21, "event-plan": 11}.get(item["key"], 6)
+        assert item["version"] == receipt["version"] == {"policy-report": 22, "event-plan": 11}.get(item["key"], 6)
         assert item["shared"] in guide and "결정 상태" in item["shared"]
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
-        assert (writing.REPORT_SHAPE in item["principles"]) == (item["style"] == "public-report")
+        assert (report_shape(item) in item["principles"]) == (item["style"] == "public-report")
         assert writing.builtin(item,"auto")[0] == guide
 
+    assert "필요한 경우 하위 불릿" not in methods["event-plan"]["principles"]
+    assert "필요한 경우 하위 불릿" in methods["policy-report"]["principles"]
     assert "실행 제약" in methods["policy-report"]["method"]
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
     assert weekly["title"] == "주간업무보고 취합" and weekly["key"] not in methods
@@ -61,7 +67,7 @@ def test_shared_layout_for_public_reports_with_and_without_skills():
         report = item.get("style", "public-report") == "public-report"
         for part in ("소제목과 공백을 포함해 60자", "불가피한 경우에만 90자"):
             assert (part in auto) == report
-        assert manual.count(writing.REPORT_SHAPE) == int(report)
+        assert manual.count(report_shape(item)) == int(report)
         assert "최대 3개까지 연속" not in manual
         assert "한/글 15pt" not in manual and "네 줄 이상 금지" not in manual
 
@@ -84,7 +90,7 @@ def test_catalog_only_by_explicit_selection(api):
         content = api.model.inputs[start][-1]["content"]
         assert content[-1]["text"] == "자료로 작성해 줘"
         expected_report = item.get("style", "public-report") == "public-report"
-        assert (writing.REPORT_SHAPE in content[-2]["text"]) == expected_report
+        assert (report_shape(item) in content[-2]["text"]) == expected_report
         visible = "\n".join(part["text"] for turn in api.model.inputs[start] if turn.get("role") == "user"
                             for part in turn["content"] if part["type"] == "input_text")
         for method in items:

@@ -76,6 +76,12 @@ def test_member_editor_routes(site, monkeypatch, tmp_path):
                 assert t["initialDraft"] == DRAFT and t["answer"] == FINAL
                 assert t["model"] == spec.id and t["receipts"][-1]["model"] == GemmaEditor.profile.model
                 req = posts[-1]
+                guide = req["messages"][-1]["content"]
+                for rule in ("압축 과정에서 필수 논거, 실행 조건, 위험 통제 및 성과 확인·확대 기준을 유지한다.",
+                             "간결한 표현을 위해 사실과 추정, 가능성과 확정, 제안과 시행 여부의 의미를 변경하지 않는다.",
+                             "해당 불릿의 핵심 내용을 나타내는 구체적인 용어", "필요한 경우 하위 불릿에는",
+                             "굵은 글씨는 제목·소제목·핵심 판단·주요 수치에 한정하여 선택적으로 적용한다."):
+                    assert guide.count(rule) == 1 and rule not in str(author.inputs)
                 assert req["reasoning"] == {"enabled":True} and "tools" not in req
                 assert req["provider"]["only"] == ["primeintellect/fp8"] and req["provider"]["zdr"]
                 assert not req["provider"]["allow_fallbacks"]

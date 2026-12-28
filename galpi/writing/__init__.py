@@ -58,7 +58,7 @@ def catalog():
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
                             methodSha256=expected, version=11 if style == "public-report" else 6)
                 if key == "policy-report":
-                    item.update(version=21, shared=SOURCE_RULES, principles=POLICY_SHAPE)
+                    item.update(version=22, shared=SOURCE_RULES, principles=POLICY_SHAPE)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:
