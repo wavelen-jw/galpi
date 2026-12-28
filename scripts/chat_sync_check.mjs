@@ -1,6 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readChat, readOlder } from "../web/chatSync.ts";
+import { readChat, readOlder, recoveredTurnStatus } from "../web/chatSync.ts";
+
+test("interrupted replies recover by confirmed turn, or exact direct question before start",()=>{
+  for (const status of ["completed","running"]) {
+    for (const parent of [null,"prior"]) {
+      const turn={id:"turn",parent,question:"교육 일정",status};
+      const chat={id:"chat",head:"turn",turns:[turn]};
+      for (const direct of [false,true]) {
+        assert.equal(recoveredTurnStatus(chat,"chat","turn",direct,"different","다른 문구"),status);
+        assert.equal(recoveredTurnStatus(chat,"chat","other",direct,parent,turn.question),undefined);
+      }
+      assert.equal(recoveredTurnStatus(chat,"chat",undefined,true,parent,turn.question),status);
+      assert.equal(recoveredTurnStatus(chat,"chat",undefined,false,parent,turn.question),undefined);
+      assert.equal(recoveredTurnStatus(chat,"chat",undefined,true,"other",turn.question),undefined);
+      assert.equal(recoveredTurnStatus(chat,"chat",undefined,true,parent,turn.question+" "),undefined);
+    }
+  }
+});
+
+test("interrupted replies reject unrelated chats, stale transcript ends and unsuccessful turns",()=>{
+  const turn={id:"turn",parent:null,question:"검토",status:"running"};
+  const chat={id:"chat",head:"turn",turns:[turn]};
+  for (const patch of [
+    {id:"different"},{head:null},{turns:[]},{turns:[turn,{...turn,id:"stale"}]},
+    ...["failed","incomplete","interrupted"].map(status=>({turns:[{...turn,status}]})),
+  ]) {
+    for (const started of [turn.id,undefined])
+      assert.equal(recoveredTurnStatus({...chat,...patch},"chat",started,true,null,turn.question),undefined);
+  }
+});
 
 test("append exactly one saved child, reload on branch, scope or identity mismatch",async()=>{
   const parent={id:"p",status:"completed",workspace:"w"};

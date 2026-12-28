@@ -3,6 +3,18 @@ import type { Chat } from "./chatTypes";
 const PAGE_SIZE=12;
 export function recentChatPath(id:string) {return "/chats/"+encodeURIComponent(id)+"?limit="+PAGE_SIZE;}
 
+// Only use parent and text if the stream broke before the server sent a turn ID.
+export function recoveredTurnStatus(
+  restored: Chat, id: string, started: string | undefined, direct: boolean, parent: string | null, text: string,
+): "completed" | "running" | undefined {
+  const last = restored.turns.at(-1);
+  if (restored.id !== id || !restored.head || !last || last.id !== restored.head) return;
+  if (started !== undefined) {
+    if (started !== last.id) return;
+  } else if (!direct || last.parent !== parent || last.question !== text) return;
+  if (last.status === "completed" || last.status === "running") return last.status;
+}
+
 // A full response is also the protocol for older servers and diverged branches.
 export async function readChat(
   fetchChat: (path: string) => Promise<Chat & { after?: string }>,

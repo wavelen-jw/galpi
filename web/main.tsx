@@ -10,7 +10,8 @@ import {
 } from "./composerDraft";
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
-import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
+import {TurnSessions} from "./turnSessions";
+import { readChat, recoveredTurnStatus, readOlder, recentChatPath, onAccountResume } from "./chatSync";
 import { postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -131,11 +132,6 @@ function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 const weeklyRequest="첨부한 부서별 제출본 전체를 바탕으로 주간업무보고 첫 쪽에 들어갈 요약을 한 쪽으로 작성해 줘.";
-
-type ChatStream = {
-  detached:boolean; streaming:boolean; chatId?:string; retry:boolean;
-  question:string; answer:string; step:string; startedAt:number;
-};
 
 function Progress({step,start,background=false}:{step:string;start:number;background?:boolean}) {
   const [seconds, tick] = useState(()=>Math.floor((performance.now()-start)/1000));
@@ -266,9 +262,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace,token]);
   const restoring=useRef(0);
   useLayoutEffect(()=>()=>{restoring.current++;},[demo?.workspace,token]);
-  const streams=useMemo(()=>new Map<string,ChatStream>(),[demo?.workspace,token]);
-  const foreground=useRef<ChatStream|null>(null);
-  const regenerating=!!foreground.current?.retry;
+  const sessions=useMemo(()=>new TurnSessions(),[demo?.workspace,token]);
+  useLayoutEffect(()=>()=>sessions.clear(),[sessions]);
+  const regenerating=!!sessions.current?.retry;
   const [startedAt,setStartedAt]=useState(0);
   const [streaming,setStreaming]=useState(false);
   const [acceptedChat,setAcceptedChat]=useState<string>();
@@ -579,16 +575,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       setList(rows=>rows.filter(row=>row.id!==id));
       setFound(rows=>rows?.filter(row=>row.id!==id)??null);
     }
-    // Rejoin only the exact running turn confirmed by the account's transcript.
-    const head=got.turns.at(-1);
-    const active=!expected && head?.status==="running" && head.id===got.head ? streams.get(head.id) : undefined;
-    if(active?.detached && active.streaming && active.chatId===got.id && head){
-      active.detached=false;
-      foreground.current=active;
+    const active=expected ? undefined : sessions.rejoin(got);
+    if(active){
       stick.current=true;
       B(true); setStreaming(true); setAcceptedChat(got.id);
       setStartedAt(active.startedAt);
-      P(active.question); R(head.id); G(active.step); L(active.answer);
+      P(active.question); R(active.turn!); G(active.step); L(active.answer);
     }
     setChat(got);
     showExample(null);
@@ -1127,11 +1119,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
 
   function leaveStream(){
     if(!busy)return true;
-    const turn=foreground.current;
-    if(navigationBlocked || !turn?.streaming || turn.detached)return false;
-    // Keep consuming this stream without writing into the next chat.
-    turn.detached=true;
-    foreground.current=null;
+    if(navigationBlocked || !sessions.leave())return false;
     setStreaming(false);
     setAcceptedChat(undefined);
     B(false); G(""); P(""); L(""); R("");
@@ -1420,7 +1408,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   ) {
     if(!retry && awaitingPermission)return;
     if (!retry && text===input && plugins.select()) return;
-    if (studio || !approvedForSend || !me || !text.trim() || foreground.current || busy || navigating || backgroundTurn) return;
+    if (studio || !approvedForSend || !me || !text.trim() || sessions.current || busy || navigating || backgroundTurn) return;
     if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSources.length))) {
       if(canConsult) showSources();
       else E("이 스킬에 필요한 자료를 조회할 수 없습니다. 모델과 사용 권한을 확인해 주세요.");
@@ -1444,17 +1432,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     stick.current = true;
     warmMarkdown();
     const sentAt=performance.now();
-    const stream:ChatStream={retry:!!retry,detached:false,streaming:false,question:text,answer:"",step:"질문 전송 중",startedAt:sentAt};
+    const stream=sessions.begin(text,!!retry,sentAt);
+    if(!stream)return;
     setStartedAt(sentAt);
-    foreground.current=stream;
     B(true);
     let visible=false;
     const mark=(label:string)=>requestAnimationFrame(()=>performance.measure("대화 · "+label,{start:sentAt}));
-    let started: string | undefined;
     let auto: Awaited<ReturnType<typeof work.beforeSend>> | undefined;
     P(text);
     L("");
-    G("질문 전송 중");
+    G(stream.step);
     R("");
     E("");
     try {
@@ -1463,9 +1450,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         const c = await createChat();
         id = c.id;
       }
+      if(!sessions.owns(stream))return;
       const only=directChat && retry?.receipts?.some(r=>r.currentOnly);
       const edit=await work.beforeSend(id ?? "",retry,text);
       if(edit.automatic)auto=edit;
+      if(!sessions.owns(stream))return;
       if(only && edit.context && edit.context.mode!=="compose")
         throw Error("이번 질문과 첨부만 사용하려면 편집 중인 문서 선택을 해제해 주세요.");
       const requestFiles = edit.context?.mode==="file" && work.current
@@ -1494,6 +1483,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         retry_of:directChat && !continuing ? retry?.id : undefined,
         resume_of:continuing ? retry?.id : undefined,
       }, {preview:!!demo?.enabled, common:!!common});
+      if(!sessions.owns(stream))return;
       if (firstSend) {
         id=res.headers.get("X-Galpi-Chat") ?? undefined;
         if(!id) {
@@ -1516,33 +1506,26 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       setWebFirst(false);
       if (!retry) setSourceLimit(null);
       if(!retry)work.accepted();
-      const done = await readReply(res.body, {
+      const done = await readReply(res.body, sessions.view(stream,id,{
         start:turn=>{
-          started=turn; R(turn);
+          R(turn);
           if(!parent&&pendingNote?.revision&&pendingNote.space===scope&&text.startsWith(pendingNote.prompt)&&!requestWeb){
             setNoteReview({turn,revision:pendingNote.revision});
           }
           if(!retry&&noteTask.current===pendingNote)noteTask.current=undefined;
           if(directChat){
-            stream.chatId=id;
-            streams.set(turn,stream);
-            stream.streaming=true;
             setStreaming(true);
             void pollChatList().catch(()=>setListState("failed"));
           }
-        }, progress:value=>{
-          stream.step=value;
-          if(!stream.detached)G(value);
-        }, text:value=>{
-          stream.answer=typeof value==="function" ? value(stream.answer) : value;
-          if(stream.detached)return;
-          L(stream.answer);
+        },
+        progress:G,
+        text:value=>{
+          L(value);
           if(!visible && value){visible=true;mark("첫 출력");
             requestAnimationFrame(()=>measureOps(turnHeaders,"chat.paint",{durationMs:performance.now()-sentAt}));}
         },
-      });
-      if(stream.detached)return;
-      stream.streaming=false;
+      }));
+      if(!sessions.end(stream))return;
       setStreaming(false);
       if(done.commitSeconds!=null)performance.measure("대화 · 저장 및 색인 요청",{
         end:performance.now(),duration:done.commitSeconds*1000,
@@ -1554,7 +1537,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         ? explain(Error(done.error)) : responseNotice(done.error));
       // Reload independent snapshots together. A text-only account turn does not
       // invalidate the whole file catalog (or its editor links and templates).
-      const current=load(id!,storage,started,!!retry);
+      const current=load(id!,storage,stream.turn,!!retry);
       void syncList().catch(()=>setListState("failed"));
       const update=common && !requestFiles.length && !edit.context
         ? req("/memories").then(setMem) : refresh();
@@ -1562,13 +1545,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         E("대화는 저장됐지만 자료를 새로 불러오지 못했습니다.");
       })]);
       // Never preview a different device's answer against this editor selection.
-      const saved = latest.turns.find(t=>t.id===started);
+      if(!sessions.owns(stream))return;
+      const saved = latest.turns.find(t=>t.id===stream.turn);
       if (formatFailure && saved) E(policyFormatNotice(done.error,saved));
       await finishEditor(edit,saved,proposal,!!retry);
       mark("대화 갱신 완료");
     } catch (e) {
-      if(stream.detached)return;
-      stream.streaming=false;
+      if(!sessions.end(stream))return;
       setStreaming(false);
       const interrupted = e instanceof StreamInterrupted;
       E(interrupted ? directChat ? "연결이 끊겼습니다. 대화를 다시 열어 저장된 내용과 작업 상태를 확인하세요."
@@ -1578,16 +1561,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (id) {
         try {
           const restored: Chat = await req(recentChatPath(id));
+          if(!sessions.owns(stream) || restored.id!==id)return;
           setChat(restored);
-          if (interrupted && restored.head && (restored.head === started || (directChat && !started &&
-            restored.turns.at(-1)?.parent===parent && restored.turns.at(-1)?.question===text))) {
-            const last = restored.turns.at(-1);
-            if (last?.id === restored.head && last.status === "completed") {
+          if(interrupted){
+            const status=recoveredTurnStatus(restored,id,stream.turn,directChat,parent,text);
+            if(status==="completed"){
               E("연결이 끊겨 서버에 저장된 답변을 불러왔습니다.");
               if(!directChat && !retry) I(current => current === text ? "" : current);
               if(!retry) select([]);
               void syncList().catch(()=>setListState("failed"));
-            } else if (last?.status === "running") {
+            } else if (status==="running") {
               E(directChat ? "저장된 답변을 불러왔습니다. 작업 상태를 확인하고 있습니다."
                 : "서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
               if (directChat) {
@@ -1601,26 +1584,27 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     } finally {
       // Only a live review owns the temporary selection after this send.
       // Never release a new selection or leave edit mode pinned on interruption.
-      if(auto?.pin){
-        if(auto.shared?.pin===auto.pin && !auto.shared.review)await auto.shared.clear();
-        if(auto.editor?.pin===auto.pin && !auto.editor.review)await auto.editor.release();
-      }
-      if(started && streams.get(started)===stream)streams.delete(started);
-      if(stream.detached) {
-        void pollChatList().catch(()=>setListState("failed"));
-      } else {
-        foreground.current=null;
-        setAcceptedChat(undefined);
-        B(false);
-        if (!mobile) requestAnimationFrame(() => {
-          // The user may already be selecting the next passage while chat data refreshes.
-          if (document.activeElement?.closest(".onedit-pane") || window.getSelection()?.isCollapsed===false) return;
-          inputEl.current?.focus({preventScroll:true});
-        });
-        G("");
-        P("");
-        L("");
-        R("");
+      try {
+        if(auto?.pin){
+          if(auto.shared?.pin===auto.pin && !auto.shared.review)await auto.shared.clear();
+          if(auto.editor?.pin===auto.pin && !auto.editor.review)await auto.editor.release();
+        }
+      } finally {
+        const owner=sessions.finish(stream);
+        if(owner==="background")void pollChatList().catch(()=>setListState("failed"));
+        if(owner==="foreground"){
+          setAcceptedChat(undefined);
+          B(false);
+          if (!mobile) requestAnimationFrame(() => {
+            // The user may already be selecting the next passage while chat data refreshes.
+            if (document.activeElement?.closest(".onedit-pane") || window.getSelection()?.isCollapsed===false) return;
+            inputEl.current?.focus({preventScroll:true});
+          });
+          G("");
+          P("");
+          L("");
+          R("");
+        }
       }
     }
   }
