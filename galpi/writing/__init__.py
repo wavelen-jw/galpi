@@ -57,7 +57,7 @@ def catalog():
                 if key == "policy-report":
                     item.update(version=22, shared=SOURCE_RULES, principles=POLICY_SHAPE)
                 if key == "press-release":
-                    item.update(version=8, shared=PRESS_CONTENT, singlePass=True)
+                    item.update(version=9, shared=PRESS_CONTENT, singlePass=True)
                     item["starterPrompt"] = _guide(item)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
