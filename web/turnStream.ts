@@ -3,6 +3,26 @@ import type { WorkingEdit } from "./onedit";
 // One request, one turn. A dropped stream is reconciled by GET, never by replaying POST.
 export class StreamInterrupted extends Error {}
 
+export class TemporaryReadFailure extends Error {}
+
+// Only the transcript GET of an already accepted turn may use this window.
+// A browser network failure is a TypeError. Auth and permission errors are final.
+export async function recoverTranscript<T>(read:(signal:AbortSignal)=>Promise<T>) {
+  const deadline=AbortSignal.timeout(15000);
+  let delay=250;
+  while(true) {
+    deadline.throwIfAborted();
+    try {
+      return await read(AbortSignal.any([deadline,AbortSignal.timeout(4000)]));
+    } catch(error) {
+      if(!(error instanceof TemporaryReadFailure || error instanceof TypeError ||
+        (error instanceof DOMException && error.name==="TimeoutError"))) throw error;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      delay=Math.min(delay*2,1500);
+    }
+  }
+}
+
 export async function* turnEvents(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });

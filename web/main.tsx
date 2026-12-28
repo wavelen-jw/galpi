@@ -6,7 +6,7 @@ import { composerDrafts, fileScopeIssue, type NeedsReview, type DraftContext, ty
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
-import { postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply } from "./turnStream";
+import { postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -363,6 +363,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       body: body === undefined ? undefined : JSON.stringify(body),
     }).catch(failure);
     if (!r.ok) {
+      if (method==="GET" && [502,503,504].includes(r.status) && path.startsWith("/chats/"))
+        throw new TemporaryReadFailure("저장된 대화에 연결하지 못했습니다. 잠시 후 다시 확인해 주세요.");
       if (r.status===503 && (await r.clone().json().catch(()=>null))?.detail==="storage_unavailable")
         throw Error("저장소에 연결하지 못했습니다. 잠시 후 처리 결과를 확인해 주세요.");
       if (r.status===409 && (path.includes("/versions") || (method==="DELETE" && path.startsWith("/files/")))) {
@@ -1578,15 +1580,21 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       stream.streaming=false;
       setStreaming(false);
       const interrupted = e instanceof StreamInterrupted;
-      E(interrupted ? directChat ? "연결이 끊겼습니다. 대화를 다시 열어 저장된 내용과 작업 상태를 확인하세요."
+      const recover = directChat && !!started && !!id &&
+        (interrupted || e instanceof TemporaryReadFailure || e instanceof TypeError);
+      E(recover ? "연결이 끊겨 저장된 대화를 다시 확인하고 있습니다." : interrupted ? directChat ? "연결이 끊겼습니다. 대화를 다시 열어 저장된 내용과 작업 상태를 확인하세요."
         : "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
         : e instanceof TypeError && !navigator.onLine ? "인터넷 연결을 확인하고 대화 기록을 다시 열어 주세요."
         : work.attached ? explain(e) : String(e));
       if (id) {
         try {
-          const restored: Chat = await req(recentChatPath(id));
+          const path = recentChatPath(id);
+          const restored: Chat = recover
+            ? await recoverTranscript(signal=>req(path,"GET",undefined,storage,signal))
+            : await req(path);
           setChat(restored);
-          if (interrupted && restored.head && (restored.head === started || (directChat && !started &&
+          if(recover) E("");
+          if ((interrupted || recover) && restored.head && (restored.head === started || (directChat && !started &&
             restored.turns.at(-1)?.parent===parent && restored.turns.at(-1)?.question===text))) {
             const last = restored.turns.at(-1);
             if (last?.id === restored.head && last.status === "completed") {
@@ -1603,7 +1611,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               }
             }
           }
-        } catch { /* Keep the last visible conversation and the original error. */ }
+        } catch {
+          if(recover) E("저장 상태를 확인하지 못했습니다. 다시 보내기 전에 대화를 열어 확인하세요.");
+        }
       } else if (directChat) void syncList().catch(()=>setListState("failed"));
     } finally {
       // Only a live review owns the temporary selection after this send.

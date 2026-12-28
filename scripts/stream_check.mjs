@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
+import { recoverTranscript, TemporaryReadFailure, readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
 import { explain } from "../web/editorErrors.ts";
 import { OpenRefusal } from "../.onedit/current/sdk/dist/ai-host-v1/open.js";
 
@@ -65,4 +65,22 @@ test("report progress reports counts only and keeps draft text out of the final 
   assert.ok(stages.some(s=>s.includes("1/2")&&s.includes("830자")));
   assert.ok(stages.some(s=>s.includes("2/2")&&s.includes("1,250자")));
   assert.equal(output,"정정한 문단");
+});
+
+test("accepted transcript retries only transient reads", async () => {
+  let attempts=0;
+  const result=await recoverTranscript(async signal=>{
+    assert.equal(signal.aborted,false);
+    attempts++;
+    if(attempts===1) throw new TypeError("offline");
+    if(attempts===2) throw new TemporaryReadFailure();
+    return "saved";
+  });
+  assert.equal(result,"saved");
+  assert.equal(attempts,3);
+  await assert.rejects(recoverTranscript(async ()=>{
+    attempts++;
+    throw Error("forbidden");
+  }),/forbidden/);
+  assert.equal(attempts,4);
 });

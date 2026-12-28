@@ -23,6 +23,13 @@ assert.equal(continuationParts([a,{...b,model:"solar"},c],2),undefined);
 assert.equal(continuationParts([a,b,{...c,receipts:[]}],2),undefined);
 assert.equal(combinedAnswer([{answer:"일반 ",refs:[]},{answer:"답변",refs:[]}]).body,"일반 답변");
 
+const plainTail="순서대로 확인해야 할 검토 사항과 이전 신청 내역을 다시 확인했습니다.";
+const plain=[{answer:plainTail,refs:[]},{answer:"\n"+plainTail+" 이후 내용",refs:[]}];
+assert.equal(combinedAnswer(plain).body,plainTail+" 이후 내용");
+assert.equal(plain[1].answer,"\n"+plainTail+" 이후 내용");
+const changed=plainTail.replace("이전","이번");
+assert.equal(combinedAnswer([plain[0],{answer:changed,refs:[]}]).body,plainTail+changed);
+
 const tail="검토 결과입니다. ".repeat(6)+"[S1] 항목";
 const echoed=[{answer:"시작 "+tail,refs:a.refs},{answer:"\n\n"+tail+" 마무리",refs:a.refs}];
 assert.equal(combinedAnswer(echoed).targets.length,1);
