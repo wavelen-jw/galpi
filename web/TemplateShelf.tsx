@@ -1,9 +1,13 @@
+import {PositionReview} from "./PositionReview";
+import type {LayoutMap} from "./layoutProposal";
 import {useEffect, useState} from "react";
 import {explain, hostApi, type HostAccess, type TemplateFile} from "./onedit";
 import type {WritingFiles} from "./WritingSkills";
 
 // Pins are private workspace resources. Never serialize handles in a shared skill.
-export function TemplateShelf({auth,files,locked,open}:{
+export function TemplateShelf({auth,files,locked,open,model,mapping,choose,editing,review}:{
+  model:string; mapping?:LayoutMap; choose:(value?:LayoutMap)=>void;
+  editing?:string; review:(handle?:string)=>void;
   auth:HostAccess; files:WritingFiles; locked:boolean; open?:(file:TemplateFile)=>void;
 }){
   const [items,setItems]=useState<TemplateFile[]>([]);
@@ -12,6 +16,7 @@ export function TemplateShelf({auth,files,locked,open}:{
   const [busy,wait]=useState(false);
   const [revision,refresh]=useState(0);
   const workspace=files.workspace;
+  const file=items.find(x=>x.handle===editing);
   const choices=[...new Map([...files.originals,...files.library,...files.saved]
     .filter(f=>/\.hwpx$/i.test(f.name) && (!f.workspace || f.workspace===workspace))
     .map(f=>[f.id,f])).values()];
@@ -29,18 +34,27 @@ export function TemplateShelf({auth,files,locked,open}:{
     finally{wait(false);}
   }
   function add(source:string){
-    return hostApi(auth,"template-add",{workspace,source,method:grid?"document-grid":"document"});
+    return hostApi<TemplateFile>(auth,"template-add",{workspace,source,method:grid?"document-grid":"document"}).then(item=>{
+      if(!grid)review(item.handle);
+    });
   }
   return <details className="studio-setup template-shelf" onToggle={e=>{
     if(e.currentTarget.open && files.loadLibrary)void files.loadLibrary().catch(err=>issue(explain(err)));
   }}>
-    <summary>내 HWPX 서식 · {items.length}개</summary>
-    <p>한/글에서 문단이나 표 셀에 {"{{제목}}, {{본문}}, {{전체}}"}를 넣으세요. 답변의 ‘항목명: 값’과 장 제목도 {"{{항목명}}"}으로 연결합니다.</p>
-    <p>본문이 여러 문단이면 표시만 한 문단에 따로 두세요. 서식은 이 업무공간에서 나만 사용하며, 등록할 때 모델에 보내지 않습니다.</p>
+    <summary>내 HWPX 서식 · {items.length}개{mapping && " · 위치 연결됨"}</summary>
+    <p>HWPX를 등록하고 AI가 제안한 위치를 확인하세요. 스킬마다 서식 하나를 연결할 수 있습니다. 위치 확정 후 스킬을 저장하세요.</p>
+    {mapping && <div className="studio-line">
+      <b>{items.find(f=>f.handle===mapping.handle)?.name??"등록한 서식 확인 필요"} · {Object.keys(mapping.slots).length}곳</b>
+      <button className="secondary" type="button" disabled={locked||!!editing} onClick={()=>choose()}>연결 해제</button>
+    </div>}
+    <details><summary>직접 표시한 양식 사용법</summary><p>한/글에서 문단이나 표 셀에 {"{{제목}}, {{본문}}, {{전체}}"}를 넣으세요. 답변의 ‘항목명: 값’과 장 제목도 {"{{항목명}}"}으로 연결합니다.</p>
+    <p>본문이 여러 문단이면 표시만 한 문단에 따로 두세요.</p></details>
+    <p>서식은 이 업무공간에서 나만 사용하며, 등록할 때 모델에 보내지 않습니다.</p>
     <fieldset disabled={busy || locked} className="skill-form">
-      <label className="template-grid"><input type="checkbox" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
+      <details><summary>기존 표의 단순 빈칸 채우기 옵션</summary><label className="template-grid"><input type="checkbox" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
         등록할 서식의 표 빈칸도 채우기</label>
-      <small>두 칸짜리 행에서 왼쪽 항목명이 답변과 일치하면 오른쪽 빈칸에 한 줄 값을 넣습니다. 병합 셀과 중복 항목은 건너뜁니다.</small>
+      <small>두 칸짜리 행에서 왼쪽 항목명이 답변과 일치하면 오른쪽 빈칸에 한 줄 값을 넣습니다. 병합 셀과 중복 항목은 건너뜁니다.</small></details>
+      {!editing && <>
       <label>보관함에 올려 서식 등록
         <input type="file" accept=".hwpx" onChange={e=>{
           const file=e.target.files?.[0];e.target.value="";
@@ -55,9 +69,14 @@ export function TemplateShelf({auth,files,locked,open}:{
       </label>
       {items.map(f=><div className="studio-line" key={f.handle}>
         <span>{f.name} · v{f.version}{f.method==="document-grid" && " · 표 빈칸 포함"}</span>
-        {open && <button type="button" className="secondary" onClick={()=>open(f)}>시험 결과 채우기</button>}
-        <button type="button" className="secondary" onClick={()=>void change(()=>hostApi(auth,"template-remove",{handle:f.handle}))}>등록 해제</button>
-      </div>)}
+        {f.method==="document" && <button type="button" className="secondary" onClick={()=>review(f.handle)}>입력 위치 설정</button>}
+        {open && <button type="button" className="secondary" onClick={()=>open({...f,layoutMap:mapping?.handle===f.handle?mapping:undefined})}>시험 결과 채우기</button>}
+        <button type="button" className="secondary" disabled={mapping?.handle===f.handle} onClick={()=>void change(()=>hostApi(auth,"template-remove",{handle:f.handle}))}>등록 해제</button>
+      </div>)}</>}
+      {file && <PositionReview key={file.handle} auth={auth} file={file} model={model} locked={locked}
+        current={mapping?.handle===file.handle?mapping:undefined} close={()=>review()}
+        confirm={map=>{choose(map);review();}}/>}
+      {editing && !file && <button type="button" onClick={()=>review()}>목록으로 돌아가기</button>}
     </fieldset>
     {error && <p role="alert">{error}</p>}
   </details>;

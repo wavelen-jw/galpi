@@ -48,7 +48,9 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   const methods = turn.receipts?.flatMap(r=>r.writingSkills || (r.writingSkill?.version ? [r.writingSkill] : [])) || [];
   const press = (writing?.style==="press" || writing?.key==="press-release") && pressLayoutRequested(turn.question,writing.selection);
   const title=useMemo(()=>documentTitle(body,d.topic,turn.question,writing?.title),[body,d.topic,turn.question,writing?.title]);
-  const templates = d.current.filter(f=>f.method.startsWith("document") || methods.some(m=>singleDocument(m) && m.key===f.method));
+  const templates = d.current.filter(f=>f.method.startsWith("document") || methods.some(m=>singleDocument(m) && m.key===f.method))
+    .map(f=>({...f,layoutMap:writing?.key?f.bindings?.[writing.key]:undefined}))
+    .sort((a,b)=>Number(!!b.layoutMap)-Number(!!a.layoutMap));
   function draft() {
     const paper=pressDraft(turn);
     const choice=d.layoutSource;
@@ -77,8 +79,9 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
   const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
     turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(singleDocument);
-  const copies = templates.filter(f=>f.method!=="press-release" || press).map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
-    onClick={()=>d.openTemplate(f,turn)}>{f.method==="document-grid"?"표 빈칸과 표시 채우기":f.method==="document"?"서식에 채우기":"사본 열기"} · {f.name} v{f.version}</button>);
+  const preferred = card && !pending && !saved && !active ? templates.find(f=>f.layoutMap) : undefined;
+  const copies = templates.filter(f=>f!==preferred && (f.method!=="press-release" || press)).map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
+    onClick={()=>d.openTemplate(f,turn)}>{f.layoutMap?"스킬 서식으로 작성":f.method==="document-grid"?"표 빈칸과 표시 채우기":f.method==="document"?"서식에 채우기":"사본 열기"} · {f.name} v{f.version}</button>);
   const format = !active && <>
     {copies.length>1 ? <details className="template-picker">
       <summary>내 한/글 서식 · {copies.length}개</summary>
@@ -122,7 +125,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
     <button
       className="doc-card"
       disabled={disabled}
-      onClick={() => (active ? d.show(true) : pending ? void d.resume(pending) :
+      onClick={() => (active ? d.show(true) : pending ? void d.resume(pending) : preferred ? d.openTemplate(preferred,turn) :
         void d.open(saved ? {...saved,openDirect:true} : {...turn,fileTitle:title,
           report:report ? reportPreview(turn) : undefined,press:press && !report ? draft() : undefined,openDirect:true}))}
     >
@@ -133,11 +136,14 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
         <b>{(active && d.editorName) || pending?.name || saved?.name || title+".hwpx"}</b>
         <small>
           {active ? "편집 중인 문서"+(saved ? " · v"+saved.version : "") : pending ? "임시본 이어서 편집" : saved ? (linked?.latest?"최신본 · v":"한글 문서 · v") + saved.version + (linked?.latest?.final?" · 확정본":"") :
+            preferred ? "스킬 서식으로 작성 · "+preferred.name :
             ["제안 파일명",writing?.key==="press-release" && !press ? "" : writing?.title || (writing ? "작성 스킬" : ""), "한글 문서로 열기"].filter(Boolean).join(" · ")}
         </small>
       </span>
       <Icon name="external" size={17} />
     </button>
+    {preferred && <button className="to-document" disabled={disabled} onClick={()=>void d.open({...turn,fileTitle:title,openDirect:true})}>
+      연결한 서식 없이 열기</button>}
     {linked?.latest && !pending && <button className="secondary" disabled={disabled}
       onClick={()=>void d.open({...linked,openDirect:true})}>이 대화의 저장본 v{linked.version} 열기</button>}
     {format}</>
@@ -330,8 +336,9 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             </> :
               r.plan.mapping ? <>
                 <p>답변에서 채운 항목 · {r.plan.mapping.filled.join(" · ")}</p>
-                {r.plan.mapping.pending.length>0 && <p className="doc-warning">표시를 그대로 둔 항목 · {r.plan.mapping.pending.join(" · ")}</p>}
-                <p>표시한 위치만 채웠습니다. 빠진 내용과 기존 문구를 확인하세요. 저장하면 별도 문서가 됩니다.</p>
+                {r.plan.mapping.pending.length>0 && <p className="doc-warning">{r.plan.mapping.mapped?"원고에 값이 없어 비워 둔 항목":"표시를 그대로 둔 항목"} · {r.plan.mapping.pending.join(" · ")}</p>}
+                {!!r.plan.mapping.resized && <p className="doc-warning">온편집에서 열 수 있도록 사본의 큰 그림 {r.plan.mapping.resized}개를 최대 4,096픽셀로 줄였습니다. 문서상 배치 크기는 유지됩니다.</p>}
+                <p>지정한 위치만 채웠습니다. 빠진 내용과 기존 문구를 확인하세요. 저장하면 별도 문서가 됩니다.</p>
               </> : r.plan.template ? <p>등록한 HWPX의 내용을 그대로 복사합니다. 이전 문구가 남아 있는지 확인하세요.
               {r.turn && " 대화의 작성안은 왼쪽에 유지됩니다."} 처음 저장하면 원본과 분리됩니다.</p> : <p>
               온편집이 원본을 검사한 후 편집용 사본으로 엽니다.{" "}

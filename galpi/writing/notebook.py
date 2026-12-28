@@ -61,7 +61,7 @@ def _market(data):
             personal.Connection.model_validate(connection) if connection is not None else None)
 
 
-def _publish(db, owner, data):
+def _publish(db, owner, data, store):
     # Both checks and both writes are in the personal-save transaction. Only
     # the public fields go through the skill service. A copy has no notebook.
     fields = dict(data)
@@ -85,7 +85,17 @@ def _publish(db, owner, data):
                     and origin.get("sha256") == current["sha256"]):
                 origin["prior"] = dict(title=current["title"], description=current["description"],
                                        prompt=personal._content(db, current)["prompt"])
+    layout = state.get("layoutMap")
+    if layout is not None:
+        from ..onedit.layout_map import validate
+        validate(store, db, owner, layout)
     result = personal.action(db, owner, "personal-save", fields)
+    # Private index only. The market edition and shared/copy paths never receive a file grant.
+    name = "studio.layout." + result["key"]
+    if layout is None:
+        db.execute("DELETE FROM settings WHERE name=?", (name,))
+    else:
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (name, dump(layout)))
     if key == "new":
         db.execute("DELETE FROM settings WHERE name=?", (_name(owner, key),))
     _put(db, owner, result["key"], dict(saved=state))
@@ -121,10 +131,11 @@ def _history(db, owner, data):
     return dict(items=[dict(r) for r in rows[:20]], more=len(rows)>20)
 
 
-def action(db, owner, name, data):
+def action(db, owner, name, data, *, store=None):
     if name == "personal-delete":
         result = personal.action(db, owner, name, data)
         db.execute("DELETE FROM settings WHERE name=?", (_name(owner, data["key"]),))
+        db.execute("DELETE FROM settings WHERE name=?", ("studio.layout." + data["key"],))
         return result
     check(personal._account(owner), "editor_skill_access", 403)
     if not db.in_transaction:
@@ -135,7 +146,7 @@ def action(db, owner, name, data):
     if name == "studio-checkpoint":
         return _checkpoint(db, owner, data)
     if name == "personal-save":
-        return _publish(db, owner, data)
+        return _publish(db, owner, data, store)
     if name == "studio-excerpt":
         return _excerpt(db, owner, data)
     if name == "studio-history":

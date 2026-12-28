@@ -235,7 +235,7 @@ export function useDocuments(o: Options) {
       if(live)listTemplates(items);
     }).catch(err=>{if(live)templateIssue(explain(err));});
     return ()=>{live=false;};
-  },[available,needsTemplates,o.auth.apiRoot,scope,revision,templateFiles]);
+  },[available,needsTemplates,o.auth.apiRoot,scope,revision,templateFiles,o.chat?.head]);
   useEffect(() => {
     showRecent(undefined);
     setLinks([]);

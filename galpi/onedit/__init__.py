@@ -116,6 +116,9 @@ class Bridge(Policy):
             raise HTTPException(422,'editor_input') from None
 
     def action(self,db,owner,name,d,plugins=None):
+        if name == "template-scan":
+            from .layout_map import inspect
+            return inspect(self.store, db, owner, d.get("handle"))
         if name in ("templates","template-add","template-remove"):
             return templates.action(self.store,db,owner,name,d)
         if name == "personal-save" and isinstance(d.get("connection"), dict):
@@ -127,7 +130,7 @@ class Bridge(Policy):
             registry.validate_reference(db, owner, d["connection"].get("id"))
         if name.startswith("studio-") or name == "personal-delete" or (name == "personal-save" and "studioRevision" in d):
             from ..writing import notebook
-            return notebook.action(db, owner, name, d)
+            return notebook.action(db, owner, name, d, store=self.store)
         if name.startswith("personal-"):
             return personal_skills.action(db, owner, name, d)
         if name == "writing-skills":

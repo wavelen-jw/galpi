@@ -94,7 +94,15 @@ def action(store, db, owner, name, data):
     if name=="templates":
         # Constant LIST query; template and workspace keys are bound.
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-        return [describe(db,row) for row in db.execute(LIST+" AND t.workspace=? ORDER BY t.rowid DESC", (owner, scope))]
+        items = [describe(db,row) for row in db.execute(LIST+" AND t.workspace=? ORDER BY t.rowid DESC", (owner, scope))]
+        by_handle = {row["handle"]: row for row in items if row["method"] == "document"}
+        if by_handle:
+            for skill, raw in db.execute("""SELECT w.id, s.value FROM galpi_writing_skills w
+                JOIN settings s ON s.name='studio.layout.' || w.id WHERE w.owner=?""", (owner,)):
+                layout = json.loads(raw)
+                if layout["handle"] in by_handle:
+                    by_handle[layout["handle"]].setdefault("bindings", {})[skill] = layout
+        return items
     method=ident(data["method"])
     check(method in PROFILES or method in ("document", "document-grid"),"editor_template",422)
     db.execute("BEGIN IMMEDIATE")

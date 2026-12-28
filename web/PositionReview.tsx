@@ -1,0 +1,64 @@
+import {useEffect,useRef,useState} from "react";
+import {explain,hostApi,type HostAccess,type TemplateFile} from "./onedit";
+import {keys,proposalGuide,proposalRequest,suggestions,type LayoutMap,type Scan} from "./layoutProposal";
+import {studioRun} from "./studioRun";
+
+type Props={auth:HostAccess;file:TemplateFile;model:string;current?:LayoutMap;
+  confirm:(map:LayoutMap)=>void;close:()=>void;locked:boolean};
+
+export function PositionReview({auth,file,model,current,confirm,close,locked}:Props){
+  const [scan,setScan]=useState<Scan>();
+  const [slots,setSlots]=useState<Record<string,string>>(current?.slots??{});
+  const [busy,setBusy]=useState(false);
+  const [notice,notify]=useState("");
+  const task=useRef<AbortController|null>(null);
+  useEffect(()=>{
+    const ctrl=new AbortController();
+    hostApi<Scan>(auth,"template-scan",{handle:file.handle},ctrl.signal).then(data=>{
+      if(current && data.sha256!==current.sha256)throw Error("서식 원본이 변경되었습니다.");
+      setScan(data);
+    }).catch(err=>{if(!ctrl.signal.aborted)notify(explain(err));});
+    return ()=>{ctrl.abort();task.current?.abort();};
+  },[auth,current,file.handle]);
+  async function propose(){
+    if(!scan || busy)return;
+    if(Object.values(slots).some(Boolean) && !window.confirm("현재 위치 설정을 새 제안으로 바꿀까요?"))return;
+    setBusy(true);notify("문단과 표 위치를 분석하고 있습니다…");
+    const controller=new AbortController();
+    task.current=controller;
+    try{
+      const result=await studioRun(auth,model,file.workspace,proposalRequest(scan.items),[],
+        {studio:"test",prompt:proposalGuide},controller.signal);
+      setSlots(suggestions(result.turn.answer,scan).slots);
+      notify("제안된 위치를 확인하세요. 원문 유지를 선택한 곳은 이전 문구가 그대로 남습니다.");
+    }catch(e){notify(controller.signal.aborted?"제안을 중지했습니다.":explain(e));}
+    finally{task.current=null;setBusy(false);}
+  }
+  const chosen=Object.fromEntries(Object.entries(slots).map(([k,v])=>[k,v.trim()]).filter(([,v])=>v));
+  const keep=scan?.items.filter(x=>!chosen[x.id] && x.length).length;
+  return <section className="position-review">
+    <b>{file.name} · v{file.version}</b>
+    <p>시험 모델에 위치·항목 유형·글자 수·글자 모양 번호를 전송합니다. 파일과 원문 미리보기는 보내지 않습니다.</p>
+    <div className="studio-line">
+      <button type="button" className="secondary" disabled={!scan||locked||!model} onClick={()=>busy?task.current?.abort():void propose()}>
+        {busy?"제안 중지":"AI 위치 제안 · "+model}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={close}>취소</button>
+    </div>
+    {notice && <p role="status">{notice}</p>}
+    {scan && <>
+      <p>원고의 항목명을 선택하거나 직접 입력하세요. 빈칸은 원문 유지, ‘비우기’는 기존 내용 삭제입니다. 연결한 값이 없어도 해당 위치는 비웁니다. 같은 항목은 구역 안에서 문단 순서대로 채웁니다.</p>
+      <datalist id="layout-keys">{keys.map(k=><option key={k} value={k}/>)}</datalist>
+      <div className="position-list">
+        {scan.items.map(x=><label key={x.id}>
+          <span><small>{x.location} · {x.id}</small><br/>{x.sample||"빈칸"}</span>
+          <input list="layout-keys" placeholder="원문 유지" aria-label={x.id+" 항목"} maxLength={64}
+            value={slots[x.id]??""} disabled={busy||locked}
+            onChange={e=>setSlots({...slots,[x.id]:e.target.value})}/>
+        </label>)}
+      </div>
+      <p>연결·비우기 {Object.keys(chosen).length}곳 · 기존 문구 유지 {keep}곳</p>
+      <button className="primary" type="button" disabled={locked||busy||!Object.values(chosen).some(v=>v!=="비우기")}
+        onClick={()=>confirm({handle:scan.handle,sha256:scan.sha256,slots:chosen})}>위치 확정</button>
+    </>}
+  </section>;
+}

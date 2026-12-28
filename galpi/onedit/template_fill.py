@@ -6,6 +6,7 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 from fastapi import HTTPException, Response
 from lxml import etree
+from PIL import Image
 
 from ..backend.store import digest
 from .policy import check, ms, record
@@ -101,7 +102,10 @@ def _label_slots(root, values):
         t.text = "{{" + key + "}}"
 
 
-def render(raw, answer, *, labels=False):
+def render(raw, answer, *, labels=False, slots=None):
+    from . import layout_map
+    remaining = [250000]
+    resized = []
     values = fields(answer)
     used, pending = {}, set()
     result = BytesIO()
@@ -117,12 +121,38 @@ def render(raw, answer, *, labels=False):
                       and not name.startswith("/") and ".." not in name.split("/") and "\\" not in name,
                       "editor_template", 422)
                 data = src.read(info)
-                if re.fullmatch(r"Contents/section\d+\.xml", name):
+                if slots and name.startswith("BinData/") and data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    # Keep the placement and dimensions in the document. Only the new
+                    # copy's static PNG may need fewer pixels for guarded editor open.
+                    with Image.open(BytesIO(data), formats=["PNG"]) as image:
+                        if max(image.size) > 4096:
+                            check(image.width * image.height <= 4_000_000 and not image.is_animated,
+                                  "editor_size", 413)
+                            image.thumbnail((4096,4096), Image.Resampling.LANCZOS)
+                            buffer = BytesIO()
+                            image.save(buffer, "PNG")
+                            data = buffer.getvalue()
+                            resized.append(name)
+                if slots and name == "Preview/PrvText.txt":
+                    # The preview must never include unselected parts of the answer.
+                    data = values.get("제목","").encode() if "제목" in slots.values() else b""
+                if slots and name == "Preview/PrvImage.png":
+                    # Do not expose the previous document in a shell thumbnail.
+                    continue
+                if slots and name == "Contents/content.hpf":
+                    package = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+                    check(not package.getroottree().docinfo.doctype, "editor_template", 422)
+                    for title in package.iter("{*}title"):
+                        title.text = values.get("제목", "") if "제목" in slots.values() else ""
+                    data = etree.tostring(package, encoding="UTF-8", xml_declaration=True)
+                if match := re.fullmatch(r"Contents/section(\d+)\.xml", name):
                     root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
-                    if labels:
+                    if slots:
+                        layout_map.apply(root, int(match[1]), slots, values, used, pending, remaining)
+                    elif labels:
                         _label_slots(root, values)
-                    for t in list(root.iter("{*}t")):
+                    for t in ([] if slots else list(root.iter("{*}t"))):
                         if len(t) or not t.text or "{{" not in t.text:
                             continue
                         if any(a.get("protect", "0") != "0" for a in t.iterancestors("{*}tc")):
@@ -164,11 +194,14 @@ def render(raw, answer, *, labels=False):
                     data = etree.tostring(root, encoding="UTF-8", xml_declaration=True)
                 dst.writestr(deepcopy(info), data)
                 check(result.tell() <= LIMIT, "editor_size", 413)
-    except (BadZipFile, etree.XMLSyntaxError, ValueError, OSError, RuntimeError) as exc:
+    except (BadZipFile, etree.XMLSyntaxError, ValueError, OSError, RuntimeError, Image.DecompressionBombError) as exc:
         raise HTTPException(422, "editor_template") from exc
     check(used, "editor_template_slots", 422)
     check(result.tell() <= LIMIT, "editor_size", 413)
-    return result.getvalue(), dict(filled=list(used), pending=sorted(pending))
+    summary = dict(filled=list(used), pending=sorted(pending))
+    if slots:
+        summary.update(mapped=True, resized=len(resized))
+    return result.getvalue(), summary
 
 
 def build(store, db, session, plan):
@@ -179,7 +212,7 @@ def build(store, db, session, plan):
     raw = (store.file_dir / source["hash"]).read_bytes()
     text = review.answer(store, db, session, plan["turn"])
     check(digest(raw) == source["hash"] and digest(text.encode()) == plan["hash"], "editor_changed", 409)
-    return render(raw, text, labels=method == "document-grid")
+    return render(raw, text, labels=method == "document-grid", slots=plan.get("slots"))
 
 
 def download(store, db, session, data):

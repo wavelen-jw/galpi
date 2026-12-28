@@ -145,6 +145,12 @@ def plan(store, db, s, data, plugins=None):
                 from .template_fill import build
                 check(method in ("document", "document-grid") and p["turn"], "editor_template", 422)
                 p["originalHash"] = row["hash"]
+                if "layoutMap" in data:
+                    from .layout_map import validate
+                    layout = data["layoutMap"]
+                    validate(store, db, s.owner, layout)
+                    check(layout["handle"] == p["template"] and layout["sha256"] == row["hash"])
+                    p["slots"] = layout["slots"]
                 raw, out["mapping"] = build(store, db, s, p)
                 meta.update(sha256=digest(raw), byteLength=len(raw))
             title=title[:42]+" - 사본"
