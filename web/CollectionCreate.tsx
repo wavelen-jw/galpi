@@ -52,6 +52,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const defaultForm=plan?.rosterSource!=="document"&&files.length===1&&(!plan||plan.files.length===1)?"chat:"+files[0].id:"";
   const [roster,openRoster]=useState<Source|undefined>(reuse?"previous":plan?.rosterSource);
   const [prior,setPrior]=useState<PriorForm>();
+  const [summarize,collapse]=useState(false);
   const [directory,setDirectory]=useState(false);
   const [contacts,setContacts]=useState<Map<string,Set<string>>>(new Map());
   const [manual,pick]=useState<File|Doc>();
@@ -112,6 +113,10 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const stale=staleSelection(mailbox,mail);
   const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
   const ready=!stale&&!missing.length;
+  const hint=missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
+    missing[0]==="대상 기관"?"대상 기관을 선택하거나 붙여 넣으세요.":
+    missing.length?missing[0]+"을 입력해 주세요.":
+    mail?"시작하면 기존 회신부터 확인합니다.":"시작하면 "+names.length+"곳의 작성 링크가 생깁니다. 자동으로 발송되지 않습니다.";
   function loadMail(item?:Sent){
     requestId.current="";browse(null);fail("");setMail(item);revise(undefined);
     if(!editedTitle?.trim())rename(undefined);
@@ -172,7 +177,12 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     }
     write([text.trim(),...additions].filter(Boolean).join("\n"));
     setContacts(next);
+    collapse(true);
   }
+  const hasSource=!!(source||selected||previous);
+  const first=!hasSource&&!mail&&!plan&&!names.length&&!manual&&!prior&&!editedTitle&&!editedDeadline;
+  const compact=summarize&&names.length>0&&!mail?.recipients.length;
+  const preview=names.slice(0,3).join(", ")+(names.length>3?" 외 "+(names.length-3)+"곳":"");
   const count=<span aria-live="polite">{names.length}곳{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
   const merged=duplicates.size>0&&<small className="collection-duplicates">한 곳으로 합칠 기관명 · {[...duplicates].join(", ")}</small>;
   const extra=<label>{mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
@@ -183,11 +193,16 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
           e.preventDefault();openRoster({paste});
         }
       }}
-      rows={mail?2:4} placeholder="기관명을 한 줄씩 입력하거나 엑셀 표를 붙여 넣으세요."/>
+      rows={text?3:1} placeholder="기관명을 한 줄씩 입력하거나 엑셀 표를 붙여 넣으세요."/>
   </label>;
+  const rosterActions=<div className="roster-actions">
+    <button type="button" className="secondary" onClick={()=>setDirectory(true)}>주소록·수신처 그룹</button>
+    <button type="button" className="secondary" onClick={()=>openRoster("previous")}>이전 취합 불러오기</button>
+    <button type="button" className="secondary" onClick={()=>openRoster("document")}>공문·명단에서 가져오기</button>
+  </div>;
   const unnamed=recipients.filter(r=>r.name===r.email).length;
   return <>
-    <form className={"collection-create collection-setup"+(plan?" from-chat":"")} onSubmit={e=>{e.preventDefault();void submit();}}>
+    <form className={"collection-create collection-setup"+(plan?" from-chat":"")+(first?" pick-first":"")} onSubmit={e=>{e.preventDefault();void submit();}}>
       <div className="panel-body">
         <div className="collection-tools">
           <Back home={home} disabled={busy}/>
@@ -204,7 +219,10 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             <button className="collection-more" type="button" onClick={()=>loadMail()}>선택 해제</button>
             {stale?<small role="alert">{stale}</small>:<small>취합을 시작하면 지금까지 온 회신과 이후 회신을 자동으로 확인합니다.</small>}
           </div>}
-          <strong>원본 HWPX</strong>
+          {first?<div className="collection-intro">
+            <h3>기관에 보낼 한글 서식을 골라 주세요</h3>
+            <p>HWPX 원본은 그대로 두고 기관마다 작성할 사본을 만듭니다.</p>
+          </div>:<strong className="source-heading">원본 HWPX</strong>}
           <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
             const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
           }}/>
@@ -223,6 +241,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
             <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
           </div>
+          {!first&&<>
           <div className="collection-fields">
             <label>취합명<input required aria-label="취합명" value={title} onChange={e=>rename(e.target.value)} placeholder="파일명으로 제안합니다"/></label>
             <div className="collection-due">
@@ -236,50 +255,56 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             <div className="collection-plan-note">대화와 메일의 기한이 달라 대화의 날짜를 적용했습니다.
               <button type="button" className="collection-more" onClick={()=>due(mail.deadline)}>메일 기한 {mail.deadline} 적용</button>
             </div>}
-          <div className="roster-actions">
-            <button type="button" className="secondary" onClick={()=>setDirectory(true)}>주소록·수신처 그룹</button>
-            <button type="button" className="secondary" onClick={()=>openRoster("previous")}>이전 취합 불러오기</button>
-            <button type="button" className="secondary" onClick={()=>openRoster("document")}>공문·명단에서 가져오기</button>
-          </div>
-          {!!Object.keys(addressBook).length&&<small>메일 주소 포함 {Object.keys(addressBook).length}곳 · 자동 발송하지 않습니다.
+          {compact&&<button type="button" className="roster-summary" onClick={()=>collapse(false)}>
+            <span><b>대상 기관 {count}</b><small>{preview}</small></span>
+            <span>추가·수정 <Icon name="right" size={15}/></span>
+          </button>}
+          {!compact&&!mail?.recipients.length&&rosterActions}
+          {!!Object.keys(addressBook).length&&<small>메일 주소 포함 {Object.keys(addressBook).length}곳 ·
             <button type="button" className="collection-more" onClick={()=>setContacts(new Map())}>주소 제외</button></small>}
           {matched.length>0&&!editedRecipients&&<small className="collection-plan-count" role="status">
             대화에서 제외한 {Array.from(new Set(matched.map(r=>r.name))).join(", ")}의 기관명은 비워 뒀습니다. 대상 기관을 펼쳐 바꿀 수 있습니다.
           </small>}
           {mail?.recipients.length?<details className="collection-roster" key={mail.id}>
             <summary>대상 기관 {count} · 확인 및 추가{merged}</summary>
+            {rosterActions}
             <Recipients items={listed} duplicates={duplicates} change={revise}/>
             {extra}
-          </details>:<>{extra}{merged||<small>빈 줄과 중복된 기관명은 제외합니다.</small>}</>}
+          </details>:<div hidden={compact}>{extra}{merged}
+            {!compact&&names.length>0&&<button type="button" className="collection-more" onClick={()=>collapse(true)}>명단 접기</button>}
+          </div>}
           {expected!==undefined&&expected!==names.length&&<small className="collection-plan-count" role="status">
             대화에서 요청한 대상은 {expected}곳, 현재 명단은 {names.length}곳입니다. {mail?.recipients.length?"대상 기관을 펼쳐 명단을 확인하세요.":
               withoutMail&&mailbox.enabled?"요청 메일을 고르거나 명단을 입력하세요.":"명단을 확인해 주세요."}
           </small>}
           {unnamed>0&&<small>받는 사람 {unnamed}명의 메일 주소가 기관명으로 표시됩니다. 대상 기관을 펼쳐 수정할 수 있습니다.</small>}
+          </>}
         </fieldset>
+        {!first&&<>
         <fieldset className="collection-mode" disabled={busy}>
           <legend>한 쪽 보고서</legend>
           <div>
             <label><input type="radio" name="report" aria-label="자동 집계" checked={!openAi} onChange={()=>configure(false)}/>
-              <b>자동 집계</b><small>AI 전송 없이 제출 현황과 수치를 정리합니다.</small></label>
+              <b>자동 집계</b></label>
             <label><input type="radio" name="report" aria-label="AI 한 쪽 작성" checked={openAi} onChange={()=>configure(true)}/>
-              <b>AI 한 쪽 작성</b><small>본문과 표에서 주요 결과와 남은 과제를 정리합니다.</small></label>
+              <b>AI 한 쪽 작성</b></label>
           </div>
-          {openAi&&<small role="status">취합 시작 후 ‘AI로 보낼 자료 확인’에서 모델과 전송 범위에 동의하면 작성을 시작합니다. 보고 지침은 선택 사항입니다.</small>}
+          <small role="status">{openAi?"시작 후 모델과 전송 범위에 동의하면 AI가 제출 자료를 분석해 작성합니다.":"제출 현황과 수치를 정리합니다. AI 전송은 없습니다."}</small>
         </fieldset>
         {composer?.text.trim()&&<details className="collection-draft">
           <summary>{plan?"대화에서 요청한 내용":"입력한 요청 확인"}</summary>
           <p>{composer.text}</p>
           <small>{!plan&&"대화 입력창에 그대로 남습니다. "}보고 지침으로 자동 전송되지 않습니다.</small>
         </details>}
+        </>}
+        {first&&error&&<div role="alert">{error}</div>}
       </div>
-      <div className="collection-start">
+      {!first&&<div className="setup-footer">
         <div>
-          <small>원본은 보존합니다. 작성 링크는 해당 기관에만 직접 보내세요.</small>
-          {error?<div role="alert">{error}</div>:missing.length>0&&<small>시작에 필요한 항목 · {missing.join(", ")}</small>}
+          {error?<div role="alert">{error}</div>:<small>{hint}</small>}
         </div>
         <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":withoutMail?"메일 없이 시작":"취합 시작"}</button>
-      </div>
+      </div>}
     </form>
     {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox}
       choose={loadMail} close={()=>provider===undefined&&!plan?home():browse(null)}/>}

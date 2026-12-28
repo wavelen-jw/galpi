@@ -24,6 +24,8 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
   const [notice,tell]=useState("");
   const [source,choose]=useState("");
   const [reload,retry]=useState(0);
+  const [editing,edit]=useState<number>();
+  const [issues,showIssues]=useState(false);
   const [limit,expand]=useState(100);
   useEffect(()=>{
     let active=true;
@@ -35,7 +37,7 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
     return ()=>{active=false;};
   },[client,generation,works?.canReadContacts,reload]);
   function display(list:Contact[],label:string,select=true){
-    choose(label);search("");expand(100);nameGroup("");fail("");tell("");
+    choose(label);search("");edit(undefined);showIssues(false);expand(100);nameGroup("");fail("");tell("");
     load(list.map(r=>({...r,checked:select&&!excluded.has(agency(r.name))})));
   }
   async function read(tag:string,label:string){
@@ -48,7 +50,7 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
     load(rows.map((r,j)=>i===j?{...r,...patch}:r));tell("");
   }
   const filter=query.trim().toLowerCase();
-  const visible=rows.map((r,i)=>({...r,i})).filter(r=>[r.name,r.email,r.person].some(v=>v?.toLowerCase().includes(filter)));
+
   const selected=rows.filter(r=>r.checked&&!excluded.has(agency(r.name)));
   const pairs=new Map<string,Recipient>();
   const owners=new Map<string,Set<string>>();
@@ -59,8 +61,17 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
   }
   const result=[...pairs.values()];
   const missing=result.filter(r=>!r.name).length;
-  const invalid=result.some(r=>r.email&&!/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(r.email));
+  const badEmail=(email:string)=>email.trim()!==""&&!/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(email.trim());
+  const invalid=result.some(r=>badEmail(r.email));
   const conflict=[...owners.values()].some(set=>set.size>1);
+  function problem(r:Row){
+    if(!agency(r.name))return "기관명 필요";
+    if(badEmail(r.email))return "이메일 확인";
+    if((owners.get(r.email.trim().toLowerCase())?.size??0)>1)return "주소 중복";
+    return "";
+  }
+  const visible=rows.map((r,i)=>({...r,i})).filter(r=>editing===r.i||(
+    (!issues||problem(r))&&[r.name,r.email,r.person].some(v=>v?.toLowerCase().includes(filter))));
   const ready=!!result.length&&!missing&&!invalid&&!conflict&&!busy;
   const existing=saved.find(g=>g.title===agency(title));
   async function save(remove?:Group){
@@ -75,6 +86,17 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
   }
   return <Modal title="주소록·수신처 그룹" close={close} variant="collection directory">
     <div className="panel-body roster-picker">
+      {!source&&<>
+      {!!current.length&&<button className="secondary" disabled={busy} onClick={()=>display(current,"현재 명단")}>현재 명단으로 그룹 만들기</button>}
+      {!!saved.length&&<>
+        <b>내 수신처 그룹</b>
+        {saved.map(g=><div className="saved-group" key={g.revision}>
+          <button className="collection-job" aria-label={g.title} disabled={busy} onClick={()=>display(g.rows,g.title)}>
+            <strong>{g.title}</strong><small>{new Set(g.rows.map(r=>r.name)).size}곳</small>
+          </button>
+          <button className="collection-more" disabled={busy} aria-label={g.title+" 삭제"} onClick={()=>void save(g)}>삭제</button>
+        </div>)}
+      </>}
       {works?.available&&<>
         <b>네이버웍스 주소록</b>
         {works.canReadContacts?<div className="roster-actions">
@@ -93,31 +115,38 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
           {mailbox.error&&<small role="alert">{mailbox.error}</small>}
         </>}
       </>}
-      <b>내 수신처 그룹</b>
-      <div className="roster-actions">
-        {!!current.length&&<button className="secondary" disabled={busy} onClick={()=>display(current,"현재 명단")}>현재 명단으로 그룹 만들기</button>}
-        {saved.map(g=><span key={g.revision}>
-          <button className="secondary" disabled={busy} onClick={()=>display(g.rows,g.title)}>{g.title}</button>
-          <button className="collection-more" disabled={busy} aria-label={g.title+" 삭제"} onClick={()=>void save(g)}>삭제</button>
-        </span>)}
-        {!saved.length&&!current.length&&<small>주소록에서 선택하거나 대상 기관에 명단을 붙여 넣은 뒤 그룹으로 저장하세요.</small>}
-      </div>
+      {!saved.length&&!current.length&&<small>{works?.available?"태그를 고르면 그룹 전체가 선택됩니다. 필요한 기관만 남겨 내 그룹으로 저장할 수 있습니다.":"대상 기관에 명단을 붙여 넣은 뒤 내 그룹으로 저장할 수 있습니다."}</small>}
+      </>}
       {error&&<p role="alert">{error} <button className="collection-more" onClick={()=>{fail("");retry(n=>n+1);}}>다시 확인</button></p>}
+      {notice&&<small role="status">{notice}</small>}
       {busy&&<small role="status">처리 중…</small>}
-      {source&&<b>{source} · {rows.length}명</b>}
+      {source&&<div className="directory-title"><b>{source} · {rows.length}명</b>
+        <button className="collection-more" disabled={busy} onClick={()=>display([],"")}>다른 명단 선택</button></div>}
+      {source&&!rows.length&&<small>이 명단에는 연락처가 없습니다.</small>}
       {!!rows.length&&<>
-        <input type="search" placeholder="기관명·담당자·이메일 검색" aria-label="연락처 검색" value={query} onChange={e=>{search(e.target.value);expand(100);}}/>
+        <input type="search" placeholder="기관명·담당자·이메일 검색" aria-label="연락처 검색" value={query} onChange={e=>{edit(undefined);search(e.target.value);expand(100);}}/>
         <div className="roster-actions">{[true,false].map(check=><button key={String(check)} className="collection-more" onClick={()=>{
           const indices=new Set(visible.map(r=>r.i));
           load(rows.map((r,i)=>indices.has(i)?{...r,checked:check}:r));
-        }}>{filter?"검색 결과":"전체"} {check?"선택":"해제"}</button>)}</div>
+        }}>{filter||issues?"검색 결과":"전체"} {check?"선택":"해제"}</button>)}
+          {(issues||missing>0||invalid||conflict)&&<button className="collection-more" onClick={()=>{
+            edit(undefined);search("");expand(100);showIssues(!issues);
+          }}>{issues?"모두 보기":"확인할 항목만 보기"}</button>}
+        </div>
         <ul>{visible.slice(0,limit).map(({i,name,email,checked,person})=>{
           const skip=excluded.has(agency(name));
-          return <li key={i}>
+          const issue=problem(rows[i]);
+          return <li key={i} className={editing===i?"address-edit":"address-row"}>
             <label><input type="checkbox" checked={checked&&!skip} disabled={skip} onChange={e=>change(i,{checked:e.target.checked})}/>
-              {person||"선택"}{skip&&" · 대화에서 제외"}</label>
-            <input aria-label={"기관명 "+(i+1)} placeholder="기관명 입력" value={name} onChange={e=>change(i,{name:e.target.value})}/>
-            <input aria-label={"이메일 "+(i+1)} placeholder="이메일 없음" value={email} onChange={e=>change(i,{email:e.target.value})}/>
+              <span><b>{name||"소속 미상"}</b>{person&&<small>{person}</small>}{skip&&" · 대화에서 제외"}</span></label>
+            {editing===i?<>
+              <input aria-label={"기관명 "+(i+1)} placeholder="기관명 입력" value={name} onChange={e=>change(i,{name:e.target.value})}/>
+              <input aria-label={"이메일 "+(i+1)} placeholder="이메일 없음" value={email} onChange={e=>change(i,{email:e.target.value})}/>
+              <button className="collection-more" onClick={()=>edit(undefined)}>완료</button>
+            </>:<>
+              <span>{email||"이메일 없음"}</span>
+              <button className="collection-more" aria-label={(name||person||i+1)+" 수정"} onClick={()=>edit(i)}>{issue||"수정"}</button>
+            </>}
           </li>;
         })}{visible.length>limit&&<li><button className="collection-more" onClick={()=>expand(limit+100)}>더 보기 · {limit}/{visible.length}명</button></li>}</ul>
         <details><summary>선택한 명단을 내 그룹으로 저장</summary>
@@ -125,7 +154,7 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
           <button className="secondary" disabled={!ready||!agency(title)} onClick={()=>void save()}>{existing?"그룹 교체":"그룹 저장"}</button>
           <small>저장한 주소는 네이버웍스에서 변경해도 자동으로 바뀌지 않습니다.</small>
         </details>
-        {notice&&<small role="status">{notice}</small>}
+
       </>}
     </div>
     {!!rows.length&&<footer>

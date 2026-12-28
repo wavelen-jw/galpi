@@ -279,7 +279,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
       {editing?<div>
         <h3>{board.title}</h3>
         {item&&<small>{draft.status==="failed"&&"이전 보고서 · "}{scope(item,board.total,draft)}</small>}
-        <p>직접 고친 문장은 다음 갱신에도 유지됩니다. 새 자료와 달라진 문장은 변경안을 확인할 수 있습니다.</p>
+        <p>수정할 문장을 선택하세요. 직접 고친 문장은 유지하고 새 자료와 충돌할 때만 변경안을 표시합니다.</p>
         {draft.status==="failed"&&<div role="alert">{draft.error}</div>}
         {dateWarning&&<p className="report-update">{dateWarning}</p>}
         {draft.lines.map((line,i)=><div key={line.id} className="report-line" data-line={line.id}>
@@ -339,10 +339,11 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
           <p id="report-history-transfer">갱신할 때는 이전 AI 원고와 변경 전 수치·사업명도 보냅니다. 직접 고친 문장은 보내지 않고 유지합니다.</p>
           <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일, 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
         </div>:!staleModel&&<p>현재 사용할 수 있는 AI 모델이 없습니다. 자동 집계는 그대로 이용할 수 있습니다.</p>}
-        <label>보고서에서 강조할 내용 (선택)
+        <details open={!starting||!!draft.instruction} className="report-optional">
+          <summary>보고서에서 강조할 내용 (선택)</summary>
           <textarea aria-label="보고 지침" value={instruction} rows={2} disabled={busy}
             placeholder="시간 절감 효과를 중심으로 작성해 주세요." onChange={e=>guide(e.target.value)}/>
-        </label>
+        </details>
         <small>{starting?"창을 닫으면 AI로 보내지 않고 자동 집계만 사용합니다. 보고 지침에서 나중에 변경할 수 있습니다.":
           "입력한 지침은 이 취합의 보고서를 갱신할 때마다 적용됩니다."}</small>
       </>}

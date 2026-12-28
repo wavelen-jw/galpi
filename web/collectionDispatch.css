@@ -12,3 +12,9 @@
 .dispatch-letter textarea {margin-bottom:8px;display:block;background:var(--canvas)}
 .dispatch-letter small {display:block;margin:4px 0 10px;color:var(--strong);overflow-wrap:anywhere}
 .dispatch footer {display:flex;gap:10px;justify-content:flex-end;border-top:1px solid var(--line);padding:14px 20px}
+.dispatch-buttons:has(>div) {align-items:center;padding:12px 14px;background:var(--tint);border-radius:12px}
+.dispatch-buttons>div {flex:1 1 240px}
+.dispatch-buttons small {display:block;margin-top:3px;color:var(--sub)}
+.dispatch .dispatch-letter .dispatch-note {white-space:pre-wrap;margin-top:8px}
+.dispatch-letter .collection-more {color:var(--strong);padding:4px 0;margin-bottom:8px}
+.dispatch-letter summary {font-size:14px}

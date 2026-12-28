@@ -109,13 +109,14 @@ export function Collections(props:Props){
       creating?<Create {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       <div className="panel-body collection-jobs">
+        <h3>{jobs?.length?"새 취합 시작":"어떻게 시작할까요?"}</h3>
         <div className="collection-starts">
           {mailbox.enabled&&<button type="button" disabled={loading||mailbox.busy} aria-label="보낸 메일에서 회신 모으기" onClick={fromMail}>
             <Icon name="mail" size={22}/><span>보낸 메일에서 회신 모으기<small>{works||mailbox.imap?"요청 메일을 고르면 서식과 대상, 회신까지 불러옵니다.":"네이버웍스에 연결해 요청 메일과 회신을 불러옵니다."}</small></span>
           </button>}
           <button type="button" aria-label={attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기"} aria-description="첨부, 기기 또는 업무공간의 HWPX 서식으로 시작" disabled={loading} onClick={()=>{resume(undefined);create("hwpx");}}>
             <Icon name="file" size={22}/><span>{attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기"}
-              <small>{attached.length===1?attached[0].name:attached.length?"첨부한 HWPX "+attached.length+"개 중 선택":"HWPX를 고르고 기관별 작성 링크를 직접 보냅니다."}</small>
+              <small>{attached.length===1?attached[0].name:attached.length?"첨부한 HWPX "+attached.length+"개 중 선택":"서식을 고르면 기관별 작성 링크가 생깁니다."}</small>
             </span>
           </button>
         </div>
@@ -124,8 +125,8 @@ export function Collections(props:Props){
         {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>}
         {!jobs&&!error?<p role="status">취합 목록을 불러오는 중…</p>:jobs?.length===0?
           <div className="collection-empty">
-            <b>자료가 도착할 때마다 제출 현황이 바뀝니다.</b>
-            <p>‘AI 한 쪽 작성’을 선택하면 중간보고서도 함께 갱신됩니다.</p>
+            <b>제출 현황과 한 쪽 보고서를 한곳에서 확인하세요.</b>
+            <p>제출할 때마다 자동 집계됩니다. AI 분석도 선택할 수 있습니다.</p>
           </div>:jobs&&<h3>내 취합 업무</h3>}
         {jobs?.map(job=><div className="collection-task" role="group" aria-label={job.title} key={job.id}>
           <div>
@@ -348,6 +349,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   const warning=readingCurrent&&reportWarnings(board,mailbox,stale,held.length);
   const period=readingCurrent&&periodNotice(board.title,readingCurrent.time);
   const missing=board.targets.filter(t=>!url(t)).length;
+  const useMail=mailbox.works?.available&&board.targets.some(t=>t.emails?.length);
   const alerts=<>
     {error&&<div role="alert">{error}</div>}
     {notice&&<div className="collection-notice" role="status">{notice}</div>}
@@ -367,8 +369,10 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
       <button className="secondary" onClick={()=>{clear();if(held.length===1)show(held[0].id);else{search("");choose("review");}}}>
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
-    {!loadingMail&&<MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>}
-    {!loadingMail&&<Dispatch client={client} board={board} mailbox={mailbox} busy={busy||stale}/>}
+    {!loadingMail&&<>
+      <Dispatch client={client} board={board} mailbox={mailbox} busy={busy||stale}/>
+      <MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>
+    </>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     {(!loadingMail||settings)&&<div className="collection-results">
       <CollectionReport dialog={reportMode} show={showReport} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
@@ -401,14 +405,14 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
           onChange={e=>{say("");search(e.target.value);}}/>
         <span role="status">{rows.length}곳</span>
       </div>
-      <details className="collection-links" open={!board.mail}
+      <details className="collection-links" open={!board.mail&&!useMail}
         onToggle={e=>{if(board.mail&&e.currentTarget.open)controls.current?.scrollIntoView({block:"start"});}}>
         <summary>기관명 · 작성 링크 복사</summary>
         <p className="collection-guide">{board.mail?"메일 회신은 다시 받을 필요가 없습니다. ":""}링크를 가진 사람은 누구나 작성·제출할 수 있습니다. 각 기관에 해당 링크만 직접 보내세요.</p>
         <div className="collection-copy">
           <button className="secondary" disabled={busy||!rows.length} onClick={()=>void copy("names")}>기관명 복사</button>
           {linked.some(t=>t.emails?.length)&&<button className="secondary" disabled={busy} onClick={()=>void copy("contacts")}>기관명·메일·링크 복사</button>}
-          <button className={board.mail||board.applied?"secondary":"primary"} disabled={busy||!linked.length} onClick={()=>void copy("links")}><Icon name="copy" size={15}/>
+          <button className={board.mail||board.applied||useMail?"secondary":"primary"} disabled={busy||!linked.length} onClick={()=>void copy("links")}><Icon name="copy" size={15}/>
             {all&&!missing?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
         </div>
       </details>

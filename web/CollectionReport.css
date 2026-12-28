@@ -81,3 +81,9 @@
 .report-grid th:first-child {text-align:left}
 .report-grid thead,.report-grid tr:last-child {background:var(--well);font-weight:600}
 .report-grid+details summary {font-size:13px;color:var(--sub);cursor:pointer}
+.collection-report-review .report-line>textarea:not(:focus):not(:hover):not(:placeholder-shown) {
+  border-color:transparent;
+  background:transparent;
+  resize:none;
+}
+.collection-report-review .report-line>textarea {margin-top:4px;padding:6px;line-height:1.7}

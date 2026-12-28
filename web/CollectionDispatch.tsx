@@ -14,17 +14,23 @@ const labels:Record<string,string>={accepted:"접수",failed:"거절",unknown:"�
 
 export function Dispatch(props:Props){
   const [mode,open]=useState<Mode>();
-  if(!props.mailbox.works?.available)return null;
+  const [sent,mark]=useState(false);
+  const {targets,mail,applied}=props.board;
+  if(!props.mailbox.works?.available||(!mail&&!targets.some(t=>t.emails?.length)))return null;
+  const first=!sent&&!applied&&!mail;
+  const waiting=targets.filter(t=>t.status==="waiting").length;
   return <div className="dispatch-buttons">
-    <button className="secondary" disabled={props.busy} onClick={()=>open("request")}><Icon name="mail" size={16}/>요청 메일 발송</button>
-    <button className="secondary" disabled={props.busy} onClick={()=>open("remind")}>미제출 재안내</button>
-    {mode&&<Compose {...props} mode={mode} close={()=>open(undefined)}/>}
+    {first&&<div><b>기관에 작성 링크 보내기</b><small>받는 기관과 안내문을 확인한 뒤 발송하세요.</small></div>}
+    <button className={first?"primary":"secondary"} disabled={props.busy} onClick={()=>open("request")}><Icon name="mail" size={16}/>요청 메일 발송</button>
+    {!!waiting&&<button className="secondary" disabled={props.busy} onClick={()=>open("remind")}>미제출 재안내</button>}
+    {mode&&<Compose {...props} mode={mode} acceptedRequest={()=>mark(true)} close={()=>open(undefined)}/>}
   </div>;
 }
 
-function Compose({client,board,mailbox,mode,close}:Props & {mode:Mode;close:()=>void}){
+function Compose({client,board,mailbox,mode,close,acceptedRequest}:Props & {mode:Mode;acceptedRequest:()=>void;close:()=>void}){
   const reminder=mode==="remind";
   const path="/collections/"+board.id+"/dispatch";
+  const [editing,change]=useState(false);
   const [note,edit]=useState(reminder?"아직 제출되지 않아 다시 안내드립니다. 기한 내 자료를 제출해 주세요.":"아래 링크에서 한글 서식을 작성해 제출해 주세요.");
   const [plan,load]=useState<Plan>();
   const [error,fail]=useState("");
@@ -58,7 +64,9 @@ function Compose({client,board,mailbox,mode,close}:Props & {mode:Mode;close:()=>
     if(!grant?.canSend||!selected.length||sending)return;
     lock(true);fail("");
     try{
-      finish(await request(client,path,"POST",{mode,note,generation:grant.generation,keys:selected.map(r=>r.key)}));
+      const receipt=await request(client,path,"POST",{mode,note,generation:grant.generation,keys:selected.map(r=>r.key)});
+      finish(receipt);
+      if(!reminder&&Object.values(receipt).every(r=>r==="accepted"))acceptedRequest();
     }catch(e){
       fail(failure(e)+" 발송 결과를 다시 열어 확인하세요. 접수 여부가 불분명한 건은 보낸메일함에서 확인하세요.");
     }finally{lock(false);}
@@ -90,9 +98,11 @@ function Compose({client,board,mailbox,mode,close}:Props & {mode:Mode;close:()=>
           <b>{plan.subject}</b>
           <div className="dispatch-letter">
             {item.name} 담당자님께
-            <textarea aria-label="메일 안내문" rows={3} value={note} disabled={sending} onChange={e=>edit(e.target.value)}/>
-            제출 기한 {plan.deadline}<br/>기관 전용 작성 링크
-            <small>{item.link}</small>
+            {editing?<textarea aria-label="메일 안내문" rows={3} value={note} disabled={sending} onChange={e=>edit(e.target.value)}/>:
+              <p className="dispatch-note">{note}</p>}
+            <button type="button" className="collection-more" disabled={sending} onClick={()=>change(!editing)}>{editing?"미리보기":"안내문 수정"}</button>
+            <br/>
+            제출 기한 {plan.deadline}<br/><details><summary>기관 전용 작성 링크 확인</summary><small>{item.link}</small></details>
             작성 후 ‘제출하기’를 눌러 주세요. 링크는 해당 기관 안에서만 공유해 주세요.
           </div>
           {!grant?.canSend&&<>

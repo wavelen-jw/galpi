@@ -29,11 +29,11 @@
 .collection-create .collection-mode input[type=radio] {width:15px;height:15px;margin:0;padding:0;accent-color:var(--brand);cursor:pointer}
 .collection-mode label small {grid-column:2;margin:0;font-weight:400;word-break:keep-all}
 .collection-mode small[role=status] {color:var(--strong)}
-.collection-create .collection-start {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;border-top:1px solid var(--line);padding:12px 24px 16px;font-size:14px;overflow-wrap:anywhere}
-.collection-create .collection-start small {margin:0;word-break:keep-all}
-.collection-start small:first-child {color:var(--body);font-size:13px}
-.collection-create .collection-start [role=alert] {margin:5px 0 0;padding:6px 10px}
-.collection-create .collection-start .primary {margin:0;width:auto;min-width:120px}
+.collection-create .setup-footer {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;border-top:1px solid var(--line);padding:12px 24px 16px;font-size:14px;overflow-wrap:anywhere}
+.collection-create .setup-footer small {margin:0;word-break:keep-all}
+.setup-footer small:first-child {color:var(--body);font-size:13px}
+.collection-create .setup-footer [role=alert] {margin:5px 0 0;padding:6px 10px}
+.collection-create .setup-footer .primary {margin:0;width:auto;min-width:120px}
 @media(min-width:650px){
   .collection-setup .collection-source b {flex:1;min-width:0;font-size:13px;padding:8px 10px}
   .collection-setup .collection-source:has(b) button {flex:none;font-size:13px;padding-inline:12px}
@@ -42,13 +42,13 @@
   .panel.collection:has(.collection-setup),.collection:has(.collection-setup)>.panel-inner {width:100vw;max-height:100dvh;border-radius:0}
   .collection-setup>.panel-body {padding:9px 14px}
   .collection-setup .collection-tools {margin-bottom:7px}
-  .collection-setup .collection-fields,.collection-create .collection-start {grid-template-columns:minmax(0,1fr)}
+  .collection-setup .collection-fields,.collection-create .setup-footer {grid-template-columns:minmax(0,1fr)}
   .collection-setup .collection-fields {gap:7px;margin:10px 0}
   .collection-setup .collection-mode {margin-top:10px}
   .collection-setup .collection-mode label small {grid-column:1/-1}
   .collection-setup .collection-mode label b {font-size:13px}
   .collection-setup .collection-request {margin-bottom:8px}
-  .collection-create .collection-start {padding:10px 16px 12px;gap:8px}
+  .collection-create .setup-footer {padding:10px 16px 12px;gap:8px}
   .collection-mode>div {gap:7px}
   .collection-create .collection-mode label {padding:8px 10px}
 }
@@ -93,7 +93,6 @@
 .directory .roster-picker li {align-items:center}
 .directory .roster-picker li label {flex:1 1 90px}
 .directory .roster-picker li input:not([type=checkbox]) {flex:1 1 110px;min-width:0;margin:0;padding:6px}
-.directory .roster-picker li input:last-child {flex-grow:2}
 .directory summary {cursor:pointer}
 .directory footer {border-top:1px solid var(--line);display:flex;flex:none;align-items:center;justify-content:space-between;gap:10px;padding:14px 22px;flex-wrap:wrap}
 .directory footer small {display:block;color:var(--sub)}
@@ -102,5 +101,63 @@
 @media(max-width:560px){
   .directory footer {padding:10px 16px}
   .directory footer button {width:100%}
-  .directory .roster-picker li input:last-child {flex-basis:100%}
+}
+
+.collection-intro {margin:8px 0 14px}
+.collection-intro h3 {font-size:20px;letter-spacing:-.035em;word-break:keep-all}
+.collection-intro p {margin:6px 0;color:var(--sub);font-size:14px;word-break:keep-all}
+.pick-first .collection-source {padding-bottom:12px}
+.pick-first .collection-source button {min-height:64px;font-weight:600}
+.pick-first .collection-source button:first-of-type {background:var(--tint);border-color:var(--brand);color:var(--strong)}
+.collection-setup .collection-tools .secondary,.collection-setup:not(.pick-first) .collection-source button {min-height:30px;padding:4px 6px;border:0;color:var(--sub);font-size:13px}
+.collection-setup .source-heading {font-size:13px;color:var(--sub)}
+.collection-setup .collection-source b {padding:7px 10px}
+.collection-setup .collection-fields {margin:12px 0 16px}
+.collection-setup .roster-actions {margin:8px 0;align-items:center}
+.collection-setup .roster-actions button {font-size:13px;padding:6px 9px;min-height:34px}
+.collection-setup .roster-actions button:first-child {color:var(--strong);background:var(--tint);border-color:transparent}
+.collection-setup .roster-summary {display:flex;text-align:left;align-items:center;justify-content:space-between;gap:6px;background:var(--well);width:100%;padding:12px 14px;border-radius:12px}
+.roster-summary>span:first-child {min-width:0;overflow-wrap:anywhere}
+.roster-summary>span:last-child {display:flex;align-items:center;flex:none;font-size:13px;color:var(--strong)}
+.roster-summary b span {color:var(--strong)}
+.roster-summary small {font-weight:400;color:var(--sub)}
+.collection-create.collection-setup textarea {min-height:44px;resize:vertical}
+.collection-setup .collection-mode {margin-top:14px}
+.collection-setup .collection-mode>div {gap:6px}
+.collection-setup .collection-mode label {padding:8px 12px}
+.collection-setup .collection-mode small[role=status] {color:var(--sub);line-height:1.5;word-break:keep-all}
+@media(max-width:490px) {
+  .collection-setup .collection-fields {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:10px 0}
+  .collection-setup .collection-due .collection-more {font-size:12px;right:0}
+  .collection-setup .collection-fields input {min-width:0;font-size:14px;padding:6px}
+  .collection-setup .roster-actions {gap:4px}
+  .collection-setup .roster-actions button {min-height:30px;padding:4px 6px;font-size:12px}
+  .collection-setup .collection-source b {font-size:13px}
+  .collection-setup .collection-mode label {padding:7px}
+  .collection-setup .collection-mode {margin-top:10px}
+}
+@media(max-width:375px){
+  .collection-setup .collection-fields {grid-template-columns:1fr}
+}
+.directory .saved-group,.directory-title {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.directory .saved-group .collection-job {border:0;justify-content:space-between;background:var(--well);border-radius:10px;padding:12px}
+.directory .saved-group button {min-width:0;overflow-wrap:anywhere}
+.directory .saved-group .collection-more {flex:none}
+.directory .roster-picker .roster-actions {margin:0}
+.directory .roster-picker .address-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:8px;align-items:center;font-size:14px}
+.directory .address-row label {display:flex;align-items:center;cursor:pointer}
+.directory .address-row label small {display:block}
+.directory .address-row>span {font-size:13px;color:var(--sub)}
+.directory .address-row .collection-more {font-size:13px;color:var(--strong)}
+.directory .roster-picker .address-edit {background:var(--canvas);padding:10px;border-radius:8px}
+.directory .roster-picker li.address-edit label {flex-basis:100%}
+.directory .roster-picker li.address-edit input:not([type=checkbox]) {flex-basis:45%}
+.directory .directory-title b {font-size:17px}
+.directory .roster-picker ul {max-height:42dvh}
+@media(max-width:490px){
+  .directory .roster-picker .address-row {grid-template-columns:minmax(0,1fr) auto;gap:3px}
+  .directory .address-row>span {grid-row:2;padding-left:20px}
+  .directory .address-row label small {display:inline;margin-left:8px}
+  .directory .address-row .collection-more {grid-column:2;grid-row:1/3}
+  .directory .roster-picker li.address-edit input:not([type=checkbox]) {flex-basis:100%}
 }

@@ -363,7 +363,13 @@ def verify_collection_agent(browser, host, code, site, out):
     expect(dialog.locator(".collection-source option:checked")).to_contain_text(FORM)
     expect(dialog.get_by_role("radio", name="AI 한 쪽 작성")).to_be_checked()
     assert not jobs()
+    expect(btn(dialog,"주소록·수신처 그룹")).not_to_be_visible()
     shot("02-review")
+    page.set_viewport_size({"width":390,"height":844})
+    expect(btn(dialog,"취합 시작")).to_be_in_viewport(ratio=1)
+    assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth")
+    shot("02-mobile-review")
+    page.set_viewport_size({"width":1366,"height":768})
     passed(
         "Typed request and its attached edition survived send. Local mail supplied 47 recipients. No job yet."
     )
@@ -371,7 +377,10 @@ def verify_collection_agent(browser, host, code, site, out):
     consent = page.get_by_role("dialog", name="AI로 보낼 자료 확인", exact=True)
     expect(consent).to_be_visible(timeout=90000)
     expect(consent).to_contain_text("본문·표 텍스트 전체")
+    expect(consent.get_by_label("보고 지침", exact=True)).not_to_be_visible()
     shot("03-consent")
+    consent.locator(".report-optional summary").click()
+    expect(consent.get_by_label("보고 지침", exact=True)).to_be_visible()
     btn(consent, "자동 집계만 사용").click()
     expect(tally).to_have_text("1/47", timeout=120000)
     row = board.locator(".collection-row").filter(has_text=AGENCIES[0][0])
@@ -483,6 +492,7 @@ def verify_collection_agent(browser, host, code, site, out):
         expect(dialog.locator(".collection-roster summary")).to_contain_text("46곳")
         expect(dialog.locator(".collection-plan-count")).to_contain_text("누리군")
         dialog.locator(".collection-roster summary").click()
+        expect(btn(dialog,"주소록·수신처 그룹")).to_be_visible()
         expect(
             dialog.get_by_label(AGENCIES[1][1] + " 기관명", exact=True)
         ).to_have_value("")

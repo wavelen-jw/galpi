@@ -31,7 +31,12 @@ def verify(page, site, out, lines, docs):
         popup.value.wait_for_event("close")
     expect(btn(request,"47통 발송")).to_be_enabled()
     assert not lab.sent
+    expect(request.get_by_label("메일 안내문")).to_have_count(0)
+    page.screenshot(path=out/"16-preview.png")
+    btn(request,"안내문 수정").click()
     request.get_by_label("메일 안내문").fill("교육 실적을 제출해 주세요.")
+    btn(request,"미리보기").click()
+    expect(request).to_contain_text("교육 실적을 제출해 주세요.")
     btn(request,"47통 발송").click()
     expect(request).to_contain_text("네이버웍스 접수 47건",timeout=90000)
     page.screenshot(path=out/"08-requests.png")
@@ -47,6 +52,7 @@ def verify(page, site, out, lines, docs):
         assert not {"cc","bcc"}.intersection(message)
     for i, message in enumerate(lab.sent):
         check(message,i)
+        assert "교육 실적을 제출해 주세요." in message["body"]
     btn(page,"요청 메일 발송").click()
     expect(request).to_contain_text("0곳 · 0통")
     btn(request,"취소").click()
