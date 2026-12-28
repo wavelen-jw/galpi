@@ -309,3 +309,22 @@ def test_started_job_is_a_link_not_a_second_proposal(manager, site):
     assert created.json()["id"] not in str(handoff)
     assert "상반기" not in str(handoff)
     assert len(manager.get(JOBS).json()) == 1
+
+
+def test_chat_followup_after_an_unrelated_turn(manager, site):
+    path = _thread(manager, LUNA)
+    model = site.models[0]
+    model.replies = [
+        action("prepare_collection", "first", **fields(names=["가람시"])), "준비",
+        "일반 답변",
+        action("prepare_collection", "status", **fields(continue_plan=True, view="status")), "현황",
+    ]
+    say(manager, path, "luna", "가람시에서 자료를 받아 줘")
+    first = proposal(manager, path)
+    assert start(manager, key=first["requestId"], names=["가람시"]).is_success
+    say(manager, path, "luna", "한글 파일 형식에 대해 설명해 줘")
+    assert not proposal(manager, path)
+    say(manager, path, "luna", "아까 시작한 취합은 어디까지 됐어?")
+    assert proposal(manager, path) == first | {"view": "status"}
+    assert "가람시" not in str(result(model, "status"))
+    assert len(manager.get(JOBS).json()) == 1

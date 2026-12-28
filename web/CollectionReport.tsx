@@ -51,6 +51,7 @@ export type Report={
   ai:boolean;aiRequested:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;aiFullText?:boolean;
 };
 type Actions={
+  question?:string;
   board:Board;busy:boolean;
   act:(suffix:string,body:object)=>Promise<Board>;
   view:(file:Preview)=>void;
@@ -286,9 +287,10 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
   const [history,expand]=useState(false);
   const [reloaded,mark]=useState(false);
   const [edits,write]=useState<Record<string,string>>({});
-  const [instruction,guide]=useState(draft.instruction);
-  const [ai,analyze]=useState(draft.ai);
-  const [once,chooseOnce]=useState(false);
+  const fromChat=mode==="instruction"&&!!props.question&&!!draft.aiModel&&!draft.aiRequested&&board.applied>0;
+  const [instruction,guide]=useState(fromChat?props.question!:draft.instruction);
+  const [ai,analyze]=useState(fromChat||draft.ai);
+  const [once,chooseOnce]=useState(fromChat);
   const [error,fail]=useState("");
   const editing=mode==="review";
   // Choosing AI in the creation form is intent, not authorization. Only the

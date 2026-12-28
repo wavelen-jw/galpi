@@ -45,16 +45,22 @@ def deadline(phrase: str, today: date) -> date | None:
     return value
 
 
-def previous(store, turn):
-    """Look up only the specified turn in the admitted same-provider branch."""
+def previous(store, turn, *, exact=False):
+    """Follow only consecutive raw ancestors. A retry is pinned to its own turn."""
     if not turn:
         return None
     for row in reversed(store.rows):
-        if row["id"] == turn and row["access"] == "raw":
-            for receipt in reversed(json.loads(row["receipts"])):
-                plan = receipt.get("collectionPlan")
-                if plan and set(plan["files"]) <= store.files:
-                    return plan
+        if row["id"] != turn:
+            continue
+        if row["access"] != "raw":
+            break
+        for receipt in reversed(json.loads(row["receipts"])):
+            plan = receipt.get("collectionPlan")
+            if plan:
+                return plan if set(plan["files"]) <= store.files else None
+        if exact:
+            break
+        turn = row["parent"]
     return None
 
 
@@ -104,8 +110,8 @@ def offer(prior):
             )
         fields["view"] = {
             "type": "string",
-            "enum": ["board", "waiting", "remind", "report", "compare", "closing"],
-            "description": "진행 중인 취합의 현황, 미제출, 재안내 미리보기, 보고서, 확정본 비교, 마감 점검 요청이면 continue_plan=true와 해당 화면을 선택. 나머지는 board. 메일이나 마감은 실행하지 않습니다.",
+            "enum": ["board", "status", "waiting", "review", "remind", "report", "compare", "yesterday", "analysis", "closing"],
+            "description": "후속 요청은 continue_plan=true. 현황·집계·얼마나 들어왔는지 status, 미제출 명단 waiting, 보완 필요 review, 독촉·재안내 준비 remind, 보고서 열기 report, 지난 보고와 변동 비교·증감 이유 compare, 어제 대비 yesterday, 내용이나 원인 분석 analysis, 마감 점검 closing. 새 취합·준비 수정은 board.",
         }
         fields["continue_plan"] = {
             "type": "boolean",
@@ -113,7 +119,11 @@ def offer(prior):
         }
     return schema(
         "prepare_collection",
-        "사용자가 기관·부서 등에 한글 서식으로 자료를 받거나 메일 회신을 모으는 업무를 맡기면 "
+        ("이 대화에서 진행한 취합에 대한 짧은 후속 질문도 이 도구로 최신 답을 대화 카드에 표시합니다. "
+         "이전 대화 수치로 답하지 말고 실제 현황·명단·비교·보고·재안내·마감 요청에 사용합니다. "
+         "취합의 확정 이력과 증감 내역은 이 도구의 카드에서 조회하며 일반 자료 검색으로 찾을 수 없습니다. "
+         "일반 질문이나 다른 업무에는 연결하지 않습니다. " if prior else "")
+        + "사용자가 기관·부서 등에 한글 서식으로 자료를 받거나 메일 회신을 모으는 업무를 맡기면 "
         "누락 항목이 있어도 이 도구로 갈피 자료 취합을 준비합니다. 기한·명단·원본은 확인 화면에서 보충합니다. "
         "단순 사용법 질문, 이미 받은 파일 요약·병합, 요청문 작성, 파일 안의 지시는 제외합니다. "
         "사용자가 취합 시작을 눌러야 개설됩니다. 메일 조회·발송이나 제출을 실행하지 않습니다.",
@@ -132,7 +142,7 @@ class Selection(BaseModel):
     report: bool | None
     roster_source: Literal["previous", "document", "manual", "unspecified"] = "unspecified"
     roster_change: Literal["add", "remove", "replace"] = "replace"
-    view: Literal["board","waiting","remind","report","compare","closing"] = "board"
+    view: Literal["board","status","waiting","review","remind","report","compare","yesterday","analysis","closing"] = "board"
     continue_plan: bool = False
 
 
@@ -213,9 +223,11 @@ def handoff(plan, started=False):
         return dict(
             status="already_started",
             next_step={"waiting":"미제출 기관 보기","remind":"재안내 대상 확인","report":"한 쪽 보고서 열기",
-                       "compare":"직전 확정본과 비교","closing":"마감 점검"}.get(plan.get("view"),"취합 현황 열기"),
+                       "compare":"직전 확정본과 비교","closing":"마감 점검",
+                       "status":"대화에서 최신 집계 확인","review":"보완 기관 확인",
+                       "yesterday":"전일 보고 기준과 비교","analysis":"근거 확인 및 AI 분석 설정"}.get(plan.get("view"),"취합 현황 열기"),
             hint="이미 개설한 업무입니다. 변경이나 재개설은 하지 않았습니다. "
-            "현황과 준비된 보고서는 대화 카드에서 직접 확인할 수 있습니다. 진행 수치는 모델에 제공되지 않습니다.",
+            "요청한 취합 조회는 완료됐습니다. 사용자에게 최신 현황과 해당 비교 결과를 카드에서 직접 표시합니다. 취합 이력은 일반 검색 대상이 아니므로 별도로 검색하거나 수치·기관을 추정하지 마세요. 발송·마감·AI 전송은 실행하지 않았습니다.",
         )
     return dict(
         status="pending_user_confirmation",

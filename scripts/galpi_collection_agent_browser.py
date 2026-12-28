@@ -9,7 +9,7 @@ import sys
 from playwright.sync_api import expect
 
 from galpi.backend.runtime import Luna
-from galpi.core.context import BOUNDARY
+from galpi.core.context import BOUNDARY, DOCUMENT_GUIDANCE
 from galpi_collection_browser import _rendered
 from galpi_collection_mail_browser import MANAGER, _worker
 from galpi_collection_report_browser import TITLE, _samples
@@ -21,6 +21,18 @@ TASK = "이 한글 서식으로 금요일까지 47개 부처 자료를 취합해
 FOLLOWUP = "대상은 가람시, 누리군 2곳으로 바꾸고 기한은 다음 주 수요일로 해 줘. 메일 없이 공동작성 링크로만 받고, AI 보고서 대신 자동 집계만 해 줘."
 FORM = "교육실적-서식.hwpx"
 TOOL = "prepare_collection"
+QUESTIONS = (
+    ("ordinary", "‘자료 제출에 협조해 주셔서 감사합니다’를 더 간결하게 다듬어 줘. 문장만 써 줘.", ""),
+    ("status", "지금 얼마나 들어왔어?", "취합 현황 열기"),
+    ("waiting", "아직 안 낸 곳은 어디야?", "미제출 기관 보기"),
+    ("remind", "그쪽에만 한 번 더 안내해 줘.", "재안내 대상 확인"),
+    ("compare", "지난번 확정한 보고와 비교하면 뭐가 달라졌지?", "직전 확정본과 비교"),
+    ("yesterday", "어제보다 얼마나 늘었어?", "취합 현황 열기"),
+    ("review", "보완해야 하는 곳도 있어?", "보완 기관 확인"),
+    ("analysis", "제출된 내용의 주요 원인을 분석해 줘.", "AI 분석 설정"),
+    ("report", "지금까지 들어온 걸로 한 장 보고서 보여줘.", "한 쪽 보고서 열기"),
+    ("closing", "이제 이 취합 마감해 줘.", "마감 점검"),
+)
 
 
 class SyntheticChatModel(Luna):
@@ -37,10 +49,39 @@ class SyntheticChatModel(Luna):
         self.allowed = None
 
     async def stream(self, inputs, tools, final, cap):
+        try:
+            async for event in self.checked_stream(inputs, tools, final, cap):
+                yield event
+        except Exception as exc:
+            print("Synthetic model failure", type(exc).__name__, getattr(exc,"status_code",None),
+                  exc.__traceback__.tb_next.tb_lineno if exc.__traceback__.tb_next else None,flush=True)
+            raise
+
+    async def checked_stream(self, inputs, tools, final, cap):
         users = [item["content"] for item in inputs if item.get("role") == "user"]
-        following = len(users) == 2 and "--agent-followup" in sys.argv
+        if users and isinstance(users[0],list) and users[0][1:2]==[{"type":"input_text","text":DOCUMENT_GUIDANCE}]:
+            users[0]=[users[0][0],*users[0][2:]]
+        if len(users)>1 and "--agent-followup" not in sys.argv:
+            if len(users)>1+len(QUESTIONS) or not self.allowed:
+                raise ValueError("Unexpected test sequence")
+            with self.allowed[0]() as db:
+                completed = {r[0]:r[1] for r in db.execute("SELECT id,question FROM turns WHERE status='completed'")}
+            for i,parts in enumerate(users[1:]):
+                question = QUESTIONS[i][1]
+                if not isinstance(parts,list) or parts[-1] != {"type":"input_text","text":question}:
+                    raise ValueError("Unexpected test prompt")
+                if i+2<len(users):
+                    if len(parts)!=2 or not parts[0]["text"].startswith(BOUNDARY):
+                        raise ValueError("Unexpected history")
+                    refs=json.loads(parts[0]["text"][len(BOUNDARY):])
+                    if len(refs)!=1 or set(refs[0])!={"turn"} or completed.get(refs[0]["turn"])!=question:
+                        raise ValueError("Unexpected context")
+                elif len(parts)!=1:
+                    raise ValueError("Unexpected data")
+            users=users[:2]
+        following = len(users) == 2
         if following:
-            if users[-1] != [{"type": "input_text", "text": FOLLOWUP}]:
+            if "--agent-followup" in sys.argv and users[-1] != [{"type": "input_text", "text": FOLLOWUP}]:
                 raise ValueError("Unexpected follow-up input")
             users.pop()
         if (
@@ -80,6 +121,8 @@ class SyntheticChatModel(Luna):
                 self.calls.append(
                     dict(
                         model=value["model"],
+                        views=[json.loads(i["arguments"]).get("view") for i in value["output"]
+                               if i["type"]=="function_call" and i["name"]==TOOL],
                         status=value["status"],
                         tools=[
                             i["name"]
@@ -445,35 +488,108 @@ def verify_collection_agent(browser, host, code, site, out):
     passed(
         "Reopened the same job from chat after reload. No duplicate or extra model request."
     )
-    if not live:
-        from tests.galpi.test_application import action
-        btn(dialog, "닫기").click()
-        for intent, question, label in (
-            ("waiting","아직 안 낸 곳을 보여줘","미제출 기관 보기"),
-            ("remind","미제출 기관에 다시 알려줘","재안내 대상 확인"),
-            ("closing","마감할 수 있을까?","마감 점검"),
-        ):
+    from tests.galpi.test_application import action
+    def collect(begin,end,total):
+        for i in range(begin,end):
+            lab.add(110+i,requested+timedelta(minutes=110+i),"Re: "+TITLE,docs[str(i)],
+                    author=AGENCIES[i],thread=REQUEST)
+        if end==47:
+            for i,doc in enumerate(("fix-25","guest-26")):
+                lab.add(201+i,requested+timedelta(minutes=201+i),"Re: "+TITLE+" 정정",docs[doc],
+                        author=AGENCIES[i],thread=REQUEST)
+        btn(board,"메일 확인").click()
+        expect(tally).to_have_text(f"{end}/47",timeout=120000)
+        expect(board.locator(".collection-key-total")).to_contain_text(total,timeout=180000)
+    collect(1,30,"1,035명")
+    btn(board,"보고서 검토").click()
+    review=page.get_by_role("dialog",name="보고서 검토",exact=True)
+    btn(review,"현재 판본 확정").click()
+    expect(review).not_to_be_visible()
+    btn(dialog, "닫기").click()
+    expect(card).to_contain_text("30/47")
+    for idx,(intent, question, label) in enumerate(QUESTIONS):
+        if live:
+            model.allowed = site.db, form
+            start_call=len(model.calls)
+        elif intent=="ordinary":
+            model.replies=["자료 제출에 감사드립니다."]
+        else:
             model.replies = [
                 action(TOOL, intent, title="", deadline="", names=[], count=0, mail=None,
                        report=None, continue_plan=True, view=intent),
                 "현재 취합에서 확인하세요.",
             ]
-            page.get_by_label("메시지", exact=True).fill(question)
-            btn(page, "전송").click()
-            btn(card,label).click()
-            if intent=="waiting":
-                expect(board.locator(".collection-row")).to_have_count(46)
-            elif intent=="remind":
-                reminder = page.get_by_role("dialog",name="미제출 기관 재안내",exact=True)
-                expect(reminder).to_contain_text("46곳 · 46통")
-                btn(reminder,"취소").click()
-            else:
-                closing=page.get_by_role("dialog",name="마감 전 확인",exact=True)
-                expect(closing).to_contain_text("빠지는 46곳")
-                btn(closing,"현황으로").click()
-            btn(dialog,"닫기").click()
-            assert not lab.sent and jobs()==original
-        passed("Follow-up cards opened missing agencies, reminder preview and closing checks without sending or closing.")
+        page.get_by_label("메시지", exact=True).fill(question)
+        btn(page, "전송").click()
+        page.locator(".transcript .actions").nth(idx+1).wait_for(state="attached",timeout=180000)
+        if live:
+            model.allowed=None
+            views=[v for c in model.calls[start_call:] for v in c["views"]]
+            print("INTENT",intent,views,flush=True)
+            assert views==([] if intent=="ordinary" else [intent])
+        if intent=="ordinary":
+            expect(card).to_have_count(1)
+            assert jobs()==original and not lab.sent
+            passed("An unrelated wording request did not invoke the collection tool.")
+            continue
+        expect(card).to_have_count(1)
+        early=intent in ("status","waiting","remind")
+        expect(card.locator(".collection-brief")).to_contain_text("미제출 17곳" if early else "미제출 0곳")
+        expect(card).to_contain_text("1,035명" if early else "2,031명")
+        if intent=="waiting":
+            expect(card.locator("details[open]")).to_contain_text(AGENCIES[30][0])
+        elif intent=="compare":
+            expect(card).to_contain_text("추가 17곳 · 변경 2곳 · 제외 0곳")
+            expect(card).to_contain_text("변경 · 가람시, 누리군")
+        elif intent=="yesterday":
+            expect(card).to_contain_text("전일 대비 변동을 계산할 수 없습니다")
+        if intent=="status":
+            page.set_viewport_size({"width":390,"height":844})
+            card.scroll_into_view_if_needed()
+            assert card.evaluate("e=>e.scrollWidth<=e.clientWidth && e.getBoundingClientRect().right<=innerWidth")
+            shot("18-mobile")
+            page.set_viewport_size({"width":1366,"height":940})
+        shot("18-"+intent)
+        btn(card,label).click()
+        if intent=="waiting":
+            expect(board.locator(".collection-row")).to_have_count(17)
+        elif intent=="remind":
+            reminder = page.get_by_role("dialog",name="미제출 기관 재안내",exact=True)
+            expect(reminder).to_contain_text("17곳 · 17통")
+            btn(reminder,"취소").click()
+            collect(30,47,"2,031명")
+        elif intent=="analysis":
+            settings=page.get_by_role("dialog",name="보고 지침",exact=True)
+            expect(settings.get_by_label("보고 지침",exact=True)).to_have_value(question)
+            expect(btn(settings,"동의하고 한 번 작성")).to_be_visible()
+            page.once("dialog",lambda d:d.accept())
+            btn(settings,"지침 닫기").click()
+        elif intent=="report":
+            expect(reader.locator("iframe")).to_have_attribute("data-ready","true",timeout=60000)
+            expect(frame.locator("#pages .page")).to_have_count(1)
+            _rendered(frame,"2,031명")
+            shot("18-reader")
+            with page.expect_response(lambda r: r.url.endswith("/download") and "/files/" in r.url) as response:
+                with page.expect_download() as saved:
+                    btn(reader,"HWPX 다운로드").click()
+            path=out/"18-final.hwpx"
+            saved.value.save_as(path)
+            assert response.value.ok and path.read_bytes()==response.value.body()
+            print("HWPX SHA256",sha256(path.read_bytes()).hexdigest(),flush=True)
+            btn(reader,"보고서 닫기").click()
+        elif intent=="closing":
+            closing=page.get_by_role("dialog",name="마감 전 확인",exact=True)
+            expect(closing).to_contain_text("47/47곳 반영")
+            expect(btn(closing,"확정하고 마감")).to_be_enabled()
+            btn(closing,"확정하고 마감").click()
+            expect(btn(board,"취합 재개")).to_be_visible()
+        btn(dialog,"닫기").click()
+        assert not lab.sent and jobs()==original
+        passed("Follow-up "+intent+" used the same job. No automatic dispatch or closing.")
+    expect(card).to_contain_text("취합 마감")
+    shot("18-closed")
+    calls=len(model.calls if live else model.inputs)
+    if not live:
         page.locator("#chat-sidebar .new-chat").click()
         send("이 서식으로 가람시, 누리군에서 금요일까지 자료를 받아 줘.", False)
         preview.click()

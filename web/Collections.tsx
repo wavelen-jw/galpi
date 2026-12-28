@@ -37,7 +37,7 @@ const pending=(t:Target)=>t.review?t.history.find(s=>s.id===t.review):undefined;
 
 type Job=Summary & {closed?:number;reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
 type Start="hwpx"|"previous"|Provider;
-type Entry="waiting"|"remind"|"compare"|"closing"|"board"|"report"|"attention"|"created"|"settings";
+type Entry="status"|"yesterday"|"analysis"|"review"|"waiting"|"remind"|"compare"|"closing"|"board"|"report"|"attention"|"created"|"settings";
 const reportHint={waiting:"첫 제출 대기",pending:"보고서 갱신 중",failed:"보고서 갱신 실패",review:"보고서 검토 필요",ready:"한 쪽 보고서 열기"};
 
 export function Collections(props:Props){
@@ -182,13 +182,13 @@ function reportWarnings(board:Board,mailbox:Mailbox,stale:boolean,held:number){
   return notes.join(" · ");
 }
 
-function Dashboard({client,editReport,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
+function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
-  const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":entry==="waiting"?"waiting":"all");
+  const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":entry==="waiting"?"waiting":entry==="review"?"review":"all");
   const [query,search]=useState("");
   const controls=useRef<HTMLDivElement>(null);
   const [checkOnStart,check]=useState(entry==="created"&&!!initial.mail);
-  const [reportMode,setReportMode]=useState<ReportMode|undefined>(entry==="settings"?"start":undefined);
+  const [reportMode,setReportMode]=useState<ReportMode|undefined>(entry==="settings"?"start":entry==="analysis"?"instruction":undefined);
   const settings=reportMode==="start";
   const first=useRef(true);
   const [detail,show]=useState("");
@@ -230,7 +230,7 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
     // Read the full board again on entry. A list count cannot identify an edition.
     if(!first.current)return;
     first.current=false;
-    if(entry==="attention"||entry==="waiting")controls.current?.scrollIntoView({block:"start"});
+    if(entry==="attention"||entry==="waiting"||entry==="review")controls.current?.scrollIntoView({block:"start"});
     if(entry==="remind"&&!initial.targets.some(t=>t.status==="waiting")){
       say("현재 재안내할 미제출 기관이 없습니다.");
     }
@@ -402,7 +402,7 @@ function Dashboard({client,editReport,home,initial,entry,refresh,close,download,
     </div>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     {(!loadingMail||settings)&&<div className="collection-results">
-      <CollectionReport editCopy={editReport?async item=>{
+      <CollectionReport question={entry==="analysis"?composer?.text:undefined} editCopy={editReport?async item=>{
         const data=await request(client,path+"/files/"+item.source+"/download");
         await editReport(new File([data],board.title+"_종합보고서_사본.hwpx"));
       }:undefined} dialog={reportMode} show={showReport} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>

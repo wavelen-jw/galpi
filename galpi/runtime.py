@@ -246,7 +246,7 @@ class Access(tools.Access):
                 raise PermissionError
             store = self.evidence.store
             retry = self.params.retry_of
-            prior = collection_plan.previous(store, retry or self.row["parent"])
+            prior = collection_plan.previous(store, retry or self.row["parent"], exact=bool(retry))
             plan = collection_plan.prepare(args, self.row, None if retry else prior, prior if retry else None)
             with store.db() as db:
                 self.guard(db)
@@ -460,7 +460,7 @@ class Run(engine.Run):
                             _UNREAD + " Distinguish cited file facts, user decisions and "
                             "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
             if not web and getattr(self.store, "collection_enabled", False) and not getattr(self.store, "connector_records", None):
-                available.append(collection_plan.offer(collection_plan.previous(self.store, self.params.retry_of or self.row["parent"])))
+                available.append(collection_plan.offer(collection_plan.previous(self.store, self.params.retry_of or self.row["parent"], exact=bool(self.params.retry_of))))
             if (not web and any("statistics" in r for r in getattr(self.store, "connector_records", ()))
                     and not _WEB_REQUEST.search(self.params.text)):
                 return available
