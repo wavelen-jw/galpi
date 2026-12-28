@@ -1,7 +1,6 @@
 """Real physical streaming test on private Unix sockets, inside isolated_postgres.sh only."""
 from contextlib import ExitStack
 from importlib import import_module
-from pathlib import Path
 import os
 import subprocess
 import time
