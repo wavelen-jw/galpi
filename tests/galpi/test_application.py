@@ -276,7 +276,7 @@ def test_closed_loopback_uses_inserts_only(tmp_path):
     assert not galpi.create_app(tmp_path/"fake",stub).state.local_file_access
 
 
-def test_late_extension_discovery_without_engine_changes(tmp_path):
+def test_late_extension_discovery_without_engine_changes(tmp_path, monkeypatch):
     p=Recorder()
     root=tmp_path/"app"
     app=galpi.create_app(root,p)
@@ -292,7 +292,16 @@ def test_late_extension_discovery_without_engine_changes(tmp_path):
         tid=send(c,chat,"언제 배부해?")
         assert "다섯 시" not in dump(p.inputs[-2])
         assert result(p,"s")["results"]["journal"]["hits"][0]["body"]==note.body
-        assert c.get(f"/api/turns/{tid}/references/1").json()["excerpt"]==note.body
+        url = f"/api/turns/{tid}/references/1"
+        assert c.get(url).json()["excerpt"]==note.body
+        with app2.state.store.db() as db:
+            db.execute("UPDATE turns SET status='interrupted' WHERE id=?", (tid,))
+        assert c.get(url).status_code == 404
+        with app2.state.store.db() as db:
+            db.execute("UPDATE turns SET receipts=? WHERE id=?", (dump([dict(operation="partial_answer")]),tid))
+        assert c.get(url).json()["excerpt"] == note.body
+        monkeypatch.setattr(journal, "enabled", lambda scope: False)
+        assert c.get(url).status_code == 404
 
 
 def test_explicit_stop_keeps_turn_integrity(tmp_path):

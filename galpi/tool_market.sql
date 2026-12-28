@@ -90,3 +90,75 @@ CREATE TABLE IF NOT EXISTS galpi_market_reports (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS galpi_market_open_report
     ON galpi_market_reports(kind,source,version,reporter) WHERE resolved IS NULL;
+
+-- Independent of publication, installations and personal storage. A release
+-- stays invalidated across an unblock, even on a different web worker.
+CREATE TABLE IF NOT EXISTS galpi_market_blocks (
+    plugin text NOT NULL, version bigint NOT NULL CHECK(version>0),
+    active boolean NOT NULL, revision bigint NOT NULL CHECK(revision>0),
+    reason text NOT NULL CHECK(length(reason) BETWEEN 1 AND 500),
+    PRIMARY KEY(plugin,version)
+);
+
+-- Append only for the web role. Never store questions, files or recipient lists.
+CREATE TABLE IF NOT EXISTS galpi_market_events (
+    id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    created bigint NOT NULL, actor text NOT NULL, action text NOT NULL,
+    kind text NOT NULL, source text NOT NULL, version text NOT NULL, revision bigint NOT NULL,
+    name text NOT NULL, scope text NOT NULL, reason text NOT NULL CHECK(length(reason)<=500)
+);
+CREATE INDEX IF NOT EXISTS galpi_market_recent_events ON galpi_market_events(created DESC,id);
+
+-- Feedback is authored separately from the operator-only reason. An inbox
+-- delivery points at an event, never at the full review or a user's work.
+ALTER TABLE galpi_market ADD COLUMN IF NOT EXISTS feedback text NOT NULL DEFAULT ''
+    CHECK(length(feedback)<=500);
+ALTER TABLE galpi_market_events ADD COLUMN IF NOT EXISTS feedback text NOT NULL DEFAULT ''
+    CHECK(length(feedback)<=500);
+CREATE TABLE IF NOT EXISTS galpi_market_inbox (
+    account text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    event text NOT NULL REFERENCES galpi_market_events(id) ON DELETE CASCADE,
+    seen boolean NOT NULL DEFAULT false,
+    PRIMARY KEY(account,event)
+);
+-- Update notices are derived from current offers. A read receipt is never
+-- a grant and only the most recent acknowledgment per account/tool is kept.
+CREATE TABLE IF NOT EXISTS galpi_market_update_reads (
+    account text NOT NULL REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    kind text NOT NULL, source text NOT NULL, version text NOT NULL,
+    PRIMARY KEY(account,kind,source)
+);
+
+-- Delegation expires on a change of organisation. No delegated account is
+-- ever an operations administrator or a connector credential administrator.
+CREATE TABLE IF NOT EXISTS galpi_market_delegates (
+    account text PRIMARY KEY REFERENCES galpi_accounts(workspace) ON DELETE CASCADE,
+    org text NOT NULL CHECK(org<>''),
+    duty text NOT NULL CHECK(duty IN ('manager','reviewer'))
+);
+-- A new custodian may manage only the public package and their own updates.
+-- Private historical bytes stay inaccessible, even through rollback.
+CREATE TABLE IF NOT EXISTS galpi_market_custody (
+    plugin text PRIMARY KEY REFERENCES galpi_plugins(id) ON DELETE CASCADE,
+    release bigint NOT NULL, cutoff bigint NOT NULL CHECK(cutoff>=release)
+);
+CREATE TABLE IF NOT EXISTS galpi_market_transfers (
+    event text PRIMARY KEY REFERENCES galpi_market_events(id),
+    previous_owner text NOT NULL, successor text NOT NULL
+);
+
+-- Do not cascade-delete ongoing public service when retiring an account.
+-- Suspension remains possible and a custodian can assume a live publication.
+CREATE OR REPLACE FUNCTION protect_market_owner() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $guard$
+BEGIN
+    IF OLD.first_login IS NOT NULL AND EXISTS (
+        SELECT 1 FROM galpi_market WHERE owner=OLD.workspace
+        AND kind IN ('skill','plugin') AND status IN ('pending','public')
+    ) THEN
+        RAISE EXCEPTION 'market_handover_or_stop_required' USING ERRCODE='23503';
+    END IF;
+    RETURN OLD;
+END $guard$;
+CREATE OR REPLACE TRIGGER protect_market_owner
+    BEFORE DELETE ON galpi_accounts FOR EACH ROW EXECUTE FUNCTION protect_market_owner();

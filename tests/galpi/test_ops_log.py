@@ -262,8 +262,9 @@ def test_existing_schema_no_database_create(monkeypatch):
             pytest.skip("requires disposable cluster admin")
         pg.execute("CREATE ROLE " + role)
         pg.execute("CREATE SCHEMA " + base + "_ops AUTHORIZATION " + role)
-    def restricted():
-        db = connect()
+    def restricted(*, writable):
+        assert writable
+        db = connect(writable=writable)
         db.execute("SET ROLE " + role)
         return db
     monkeypatch.setattr(pg_transfer, "postgres", restricted)

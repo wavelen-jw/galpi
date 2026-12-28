@@ -455,6 +455,9 @@ class Run(engine.Run):
         self.evidence.include_drafts = scope.drafts if scope else reuse_draft(self.row["question"])
         self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
         self.form = context if context and context.get("mode") in ("form", "working") else None
+        if getattr(self.store, "common", False) and not getattr(self.store, "studio", False):
+            from .partial import stream
+            self.emit = stream(self)
         if self.form or (context and context.get("_autoSelection")):
             # Incomplete structured results never become chat text or editable suggestions.
             emit = self.emit
@@ -483,6 +486,9 @@ class Run(engine.Run):
                     or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
+        if partial_answer := getattr(self.store, "partial_answer", None):
+            from .partial import prepare
+            prepare(frames[-1], partial_answer)
         if self.writing and (method := self.writing.refine(self.evidence)):
             self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
             self.tool_reserve = self.writing.reserve
@@ -564,6 +570,12 @@ class Run(engine.Run):
         self.receipts.append(dict(operation="media_token_estimate", images=result[1],
                                   estimated_item_tokens=result[0], wire_bytes=limits(items)))
         return result[0] + self.overhead
+
+    async def consume_stream(self, events, replace_partial):
+        if previous := getattr(self.store, "partial_answer", None):
+            from .partial import joined
+            events = joined(events, previous["unfinished_answer"])
+        return await super().consume_stream(events, replace_partial)
 
     async def attempt(self, items, final, cap, count, **options):
         if getattr(self, "context_refs", None) and items[-1].get("role") == "user":
@@ -654,7 +666,7 @@ class Run(engine.Run):
         finally:
             self.emit = send
 
-    def save(self, kind, items):
+    async def save(self, kind, items):
         if kind == "input" and items:
             self.evidence.reading = Reading(items[-1], self.evidence.current_files)
         if kind == "tool" and items:
@@ -668,7 +680,7 @@ class Run(engine.Run):
             # Same ownership, cancellation and deletion as other provider items.
             # Never replay two competing assistant versions in the next turn.
             kind = "writing_draft"
-        super().save(kind, items)
+        await super().save(kind, items)
 
     async def _format_with_recovery(self, items, cap, size, window, info):
         try:
@@ -752,7 +764,7 @@ class Run(engine.Run):
             # At most one recovery in this stage, including a measured length exit.
             retry = None if "retryError" in info else self.length_retry(result, cap, items, False, caps.window)
             if retry:
-                self.save("incomplete_output", result["output"])
+                await self.save("incomplete_output", result["output"])
                 larger, size = retry
                 self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
                                           next_cap=larger, finish_only=True, partial_chars=len(self.answer)))
@@ -762,7 +774,7 @@ class Run(engine.Run):
             if (result.get("status") != "completed" or not self.answer.strip()
                     or not any(x["type"] == "message" for x in output)
                     or any(x["type"] not in {"message", "reasoning", "lab_reasoning"} for x in output)):
-                self.save("incomplete_output", output)
+                await self.save("incomplete_output", output)
                 info["result"] = "incomplete"
                 if result.get("status") != "completed":
                     reason = (result.get("incomplete_details") or {}).get("reason")
@@ -773,7 +785,7 @@ class Run(engine.Run):
                 else:
                     self.error = "empty_body"
                 return
-            self.save("output", output)
+            await self.save("output", output)
             info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))
             self.status, self.error = "completed", None
             await self.emit("delta", self.answer)
@@ -963,6 +975,8 @@ class Run(engine.Run):
                 self.answer = result or ""
             else:
                 self.answer = ""
+        if self.receipts and getattr(self.params, "resume_of", None):
+            self.receipts[0]["resumeOf"] = self.params.resume_of
         if self.receipts:
             self.receipts[-1]["postSeconds"] = round(time.monotonic()-post_start, 3)
         await super().finish()

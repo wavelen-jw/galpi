@@ -258,3 +258,17 @@ def test_snapshot_needs_local_file_and_new_connection_test(operator, settings, r
             saved = json.loads(row)
             assert saved["id"] == original["id"] and saved["revision"] > original["revision"]
             assert not saved["enabled"] and not saved["tested"] and saved["_managed"] == ""
+
+
+def test_file_managed_personal_login_uses_separate_test_key(operator, settings, remote):
+    settings(dict(ENTRY, personal=True, auto_enable=True, test_query="시험"))
+    restart(operator)
+    source, = user(operator, "list")["items"]
+    assert source["personal"] and not source["credentialExpires"]
+    user(operator, "search", source, query="검색", status=403)
+    assert [r.headers["authorization"] for r in remote] == ["Bearer "+FIRST]
+    user(operator, "credential", source, secret=NEXT)
+    user(operator, "search", source, query="검색")
+    assert remote[-1].headers["authorization"] == "Bearer "+NEXT
+    with operator.web.db() as db:
+        assert NEXT not in str(db.execute("SELECT * FROM galpi_connector_logins").fetchall())

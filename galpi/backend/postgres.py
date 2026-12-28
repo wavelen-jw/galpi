@@ -410,7 +410,8 @@ class Primary:
         try:
             with self._lease(nested, file_lookup) as session:
                 yield session
-        except import_module("psycopg").OperationalError as error:
+        except (import_module("psycopg").OperationalError,
+                import_module("psycopg").errors.ReadOnlySqlTransaction) as error:
             # Let maintenance loops retry on their next tick. A write may have
             # committed already, so never replay an interrupted request here.
             raise StorageUnavailable("postgres_unavailable") from error
@@ -437,7 +438,7 @@ class Primary:
                     except (OSError, import_module("psycopg").OperationalError):
                         conn.close()
         except Empty:
-            conn = postgres()
+            conn = postgres(writable=True)
             conn.autocommit = True
             try:
                 select_schema(conn, self.marker)

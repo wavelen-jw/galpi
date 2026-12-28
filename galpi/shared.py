@@ -68,11 +68,14 @@ class Member(str):
 
     panel_login: str
     organization: str = ""
+    organizations: dict[str, str]
+
     model: str
     destinations: dict[str, str]
 
     def __new__(cls, value, model, models):
         item = super().__new__(cls, value)
+        item.organizations = {}
         item.model = model
         item.destinations = {models[k].key: k for k in ACCOUNT_MODELS if k in models}
         return item
@@ -215,7 +218,11 @@ def inherit(db, owner, record, inputs):
     if len(rows)>1:
         raise HTTPException(403, "previous_private")
     if rows:
-        db.execute("INSERT INTO galpi_originals VALUES(?,?,?)",(record,owner,rows[0][0]))
+        prior = db.execute("SELECT model FROM galpi_originals WHERE owner=? AND record=?", (owner,record)).fetchone()
+        if prior and prior[0] != rows[0][0]:
+            raise HTTPException(403, "previous_private")
+        if not prior:
+            db.execute("INSERT INTO galpi_originals VALUES(?,?,?)",(record,owner,rows[0][0]))
 
 
 def inherit_turn(db, run):
@@ -238,7 +245,8 @@ def inherit_turn(db, run):
 
 def used_records(run):
     view = run.store
-    return ({t["id"] for t in view.rows} | view.files | view.editor_origins | run.evidence.used_memories
+    parent = getattr(run.params, "resume_of", None)
+    return (({parent} if parent else set()) | {t["id"] for t in view.rows} | view.files | view.editor_origins | run.evidence.used_memories
             | {r["source"] for r in run.evidence.refs})
 
 

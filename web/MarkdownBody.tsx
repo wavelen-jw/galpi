@@ -5,7 +5,7 @@ import type { Root, ElementContent } from "hast";
 import { citedNumbers } from "./citations";
 
 // Work on parsed text so literal code, URLs and the Markdown source stay intact.
-function citationButtons(count:number) {
+function citationButtons(count:number,labels?:number[]) {
   return () => (root: Root) => {
     function walk(node: Root | import("hast").Element) {
       for(const child of node.children) {
@@ -15,12 +15,13 @@ function citationButtons(count:number) {
           if(part.type!=="text")return [part];
           const out:ElementContent[]=[];
           let pos=0;
-          for(const match of part.value.matchAll(/\[[^[\]\n]{1,256}\]/g)) {
+          const tags=labels ? /\uE100\[S\d+\]/g : /\[[^[\]\n]{1,256}\]/g;
+          for(const match of part.value.matchAll(tags)) {
             const numbers=citedNumbers(match[0],count);
             if(!numbers.size)continue;
             out.push({type:"text",value:part.value.slice(pos,match.index)});
             for(const n of numbers)out.push({type:"element",tagName:"button",properties:{value:String(n)},
-              children:[{type:"text",value:"[S"+n+"]"}]});
+              children:[{type:"text",value:"[S"+(labels?.[n-1]??n)+"]"}]});
             pos=match.index!+match[0].length;
           }
           return pos?[...out,{type:"text",value:part.value.slice(pos)}]:[part];
@@ -31,11 +32,11 @@ function citationButtons(count:number) {
   };
 }
 
-export default function MarkdownBody({ text,source:open,count=0 }: {text:string;source?:(i:number)=>void;count?:number}) {
+export default function MarkdownBody({ text,source:open,count=0,labels }: {text:string;labels?:number[];source?:(i:number)=>void;count?:number}) {
   const source=literalMarkdown(text);
   return <div className="markdown" dir="auto">
-    <Markdown remarkPlugins={[gfm]} rehypePlugins={open&&count?[citationButtons(count)]:[]} components={{
-      button: ({value,children}) => <button type="button" className="inline-citation" aria-label={"근거 S"+value+" 원문 보기"}
+    <Markdown remarkPlugins={[gfm]} rehypePlugins={open&&count?[citationButtons(count,labels)]:[]} components={{
+      button: ({value,children}) => <button type="button" className="inline-citation" aria-label={"근거 S"+(labels?.[Number(value)-1]??value)+" 원문 보기"}
         onClick={event=>{event.currentTarget.focus({preventScroll:true});open?.(Number(value)-1);}}>{children}</button>,
       li: ({node, ...props})=>{
         const offset=node?.position?.start.offset;

@@ -99,11 +99,23 @@ def test_search_dual_optin(browsers, site):
         ),
         "ok [S1]",
     ]
-    turn = say(b, _thread(b, LUNA), "luna", "공유받은 문서 approved 검색")
+    chat = _thread(b, LUNA)
+    turn = say(b, chat, "luna", "공유받은 문서 approved 검색")
     assert "approved passage" in str(result(model, "find"))
     ref = LUNA + "/turns/" + turn + "/references/1"
     assert b.get(ref).json()["excerpt"] == "approved passage"
+    # Simulate the persisted boundary of an interrupted response. Access
+    # must be rechecked both for opening a citation and for a continuation.
+    with b.web.db() as db:
+        db.execute("UPDATE turns SET status='interrupted',receipts=? WHERE id=?",
+                   ('[{"operation":"partial_answer"}]', turn))
+    assert b.get(ref).json()["excerpt"] == "approved passage"
+    assert a.get(ref).status_code == 404
     assert a.put(path + "/ai", json=dict(source=sid, enabled=False)).is_success
+    before = len(model.inputs)
+    response = b.post(chat + "/send", json=dict(
+        text="이어서 작성", parent=turn, resume_of=turn, approve=True, model="luna", auto_tools=True))
+    assert response.status_code == 403 and len(model.inputs) == before
     assert b.get(ref).status_code in (403, 404)
     assert reader.read(scope, key) is None
     for c in (a, b):

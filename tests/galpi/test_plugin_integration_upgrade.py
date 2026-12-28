@@ -47,10 +47,10 @@ def _check_upgrade(pg, namespace, root, fresh):
     """)
     existing = _rows(pg, "galpi_accounts", "turns", "team_members", "team_versions", "hwpx_collections")
 
-    def migrate(schema):
+    def migrate(schema, upgrades=UPGRADES):
         use = statement("SET search_path TO {},pg_temp", schema).as_string(pg)
         args = ["psql", "-X", "-w", "-h", str(isolated_host()), "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", use]
-        for name in UPGRADES:
+        for name in upgrades:
             args.extend(["-f", str(SCRIPTS / f"galpi_{name}_upgrade.sql")])
         return subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=30)
 
@@ -83,19 +83,35 @@ def _check_upgrade(pg, namespace, root, fresh):
     assert _schema(pg) == fresh
     assert _rows(pg, *saved) == saved
 
+    # A site already on the previous market release only needs the last
+    # two scripts. Reconstruct it with populated applications and work.
+    pg.execute("""
+        DROP FUNCTION protect_market_owner() CASCADE;
+        DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins;
+    """)
+    for _ in range(2):
+        result = migrate(namespace, ("connectors", "market"))
+        assert result.returncode == 0, result.stderr
+        assert _schema(pg) == fresh
+        assert _rows(pg, *saved) == saved
+        assert pg.execute("""SELECT 1 FROM pg_trigger WHERE tgname='protect_market_owner'
+                          AND tgrelid='galpi_accounts'::regclass""").fetchone()
+
 
 def test_plugin_upgrade_matches_fresh_install_and_preserves_members(pg_session, tmp_path):
     # Reconstruct the pre-PLUGIN surface without requiring Git history in CI.
     pg = pg_session.pg
     fresh = _schema(pg)
     pg.execute("""
-        DROP FUNCTION on_block_windows_delete(),on_block_windows_revoke(),
+        DROP FUNCTION protect_market_owner(),on_block_windows_delete(),on_block_windows_revoke(),
             on_skill_vectors_delete(),on_skill_vectors_revoke() CASCADE;
-        DROP TABLE galpi_skill_additions,galpi_skill_assets,galpi_skill_passages,galpi_skill_people,
+        DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins,
+            galpi_skill_additions,galpi_skill_assets,galpi_skill_passages,galpi_skill_people,
             galpi_writing_skills,galpi_skill_vectors,galpi_block_windows,preview_quota,galpi_model_usage,
             galpi_connectors,galpi_connector_results,galpi_connector_citations,
             galpi_plugins,galpi_plugin_versions,galpi_plugin_installs,galpi_plugin_data,
             galpi_plugin_work,galpi_plugin_history,galpi_market,galpi_market_bundles,
+            galpi_market_skills,galpi_market_skill_assets,galpi_market_inbox,galpi_market_update_reads,
             galpi_market_activity,galpi_market_pins,galpi_market_reports CASCADE;
     """)
     _check_upgrade(pg, pg_session.namespace, tmp_path / "data", fresh)

@@ -153,8 +153,9 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
       <p>기관 포털에서 로그인한 계정으로 기존 대화와 자료를 이어서 이용하세요.</p>
       {error && <div role="alert">{error}</div>}
       <button className="primary full" disabled={busy} onClick={()=>void perform(async()=>{
-        await request("institution",{});
-        await connected();
+        const result=await request("institution",{});
+        if(result.authorize) location.assign(result.authorize);
+        else await connected();
       })}>{busy?"확인 중…":"기관 계정으로 계속"}</button>
     </div></div>
   </main>;

@@ -9,6 +9,7 @@ export const friendly: Record<string, string> = {
   editor_studio_conflict: "다른 창에서 초안이 바뀌었습니다. 변경한 내용을 복사한 뒤 다시 열어 주세요.",
   editor_skill_connector: "자료원이 중지되었거나 사용 권한이 없습니다. 연결을 확인하거나 해제하세요.",
   editor_skill_access: "스킬을 사용할 수 없습니다. 공유 범위나 삭제 여부를 확인하세요.",
+  editor_skill_global_paused: "전체 회원에게 직접 공유할 수 없습니다. 다른 공유 범위를 선택하고 저장하세요.",
   editor_skill_recipient: "공유 대상을 확인하세요. 가입한 계정이나 참여 중인 공유 업무공간만 선택할 수 있습니다.",
   editor_skill_attachment: "자료를 읽을 수 없습니다. 파일의 추출 상태와 사용 권한을 확인해 주세요.",
   editor_writing_library: "기본 작성 스킬을 확인하지 못했습니다. 다른 문서 작업은 계속할 수 있습니다.",

@@ -12,11 +12,11 @@ from pathlib import Path
 
 from starlette.exceptions import HTTPException
 
-from . import shared, web_access
+from . import shared, web_access, market_access, tool_market_store, connector_logins as logins
 from .backend.postgres import StorageUnavailable
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
-from . import connector_aggregate as aggregate
+from . import connector_aggregate as aggregate, institution_oidc, oauth_sessions
 from .connector_projection import project
 from . import connector_operations as operations
 from .connector_adapter import fetch, request_bytes
@@ -123,6 +123,10 @@ def _validate(raw, options, network):
         if c[name] and not FIELD.fullmatch(c[name]):
             raise Problem("도구와 변수에는 영문·숫자·밑줄·점·하이픈을 사용할 수 있습니다.")
     _authentication(c,raw)
+    if type(raw.get("personal",False)) is not bool or (raw.get("personal") and c["auth"] == "none"):
+        raise Problem("개인 인증에는 Bearer 토큰이나 API 키가 필요합니다.")
+    if raw.get("personal"):
+        c["personal"] = True
     if c["kind"] == "openapi" or "operations" in raw:
         try:
             operations.validate(c,raw,network)
@@ -130,6 +134,13 @@ def _validate(raw, options, network):
             raise Problem(str(exc)) from None
         except (ValueError, TypeError, KeyError, OverflowError, httpx.InvalidURL):
             raise Problem("작업 주소와 입력 이름·자료형·기본값, 응답 경로를 확인하세요.") from None
+    if "oauth" in raw:
+        profile = options.get("oauthProfiles",{}).get(_text(raw["oauth"],64))
+        targets = {c["endpoint"],_read_endpoint(c)}-{""}
+        if (not profile or not c.get("personal") or c["auth"]!="bearer"
+                or not targets.issubset(profile["endpoints"])):
+            raise Problem("기관 OAuth 설정에 허용된 검색·원문 주소와 인증 방식을 확인하세요.")
+        c.update(oauth=raw["oauth"],_oauth=profile["stamp"])
     c["models"] = _selection(raw.get("models"), options["models"])
     if not c["models"]:
         raise Problem("허용 모델을 선택하세요.")
@@ -213,8 +224,8 @@ def _selection_id(key, revision, record):
 
 class Credentials:
     """Opaque handles in PG. Private files share the membership object root."""
-    def __init__(self, root: Path):
-        self.root = root / "connector-secrets"
+    def __init__(self, root: Path, directory="connector-secrets"):
+        self.root = root / directory
 
     def _path(self, key):
         if not isinstance(key, str) or not IDENT.fullmatch(key):
@@ -273,12 +284,19 @@ class Registry:
         self.site = site
         self.store = site.work.state.store
         self.vault = Credentials(self.store.objects)
+        self.personal_vault = Credentials(self.store.objects, "connector-personal")
         self.organizations = (site.usage.settings if site.usage else Settings(site.institution)).orgs
         self.configuration = Configuration()
         self.network = self.configuration.network
+        self.provider = institution_oidc.configured(site,self.network)
+        if self.provider:
+            self.configuration.resources = self.provider.resources
         self.transport = self.network.transport
         with self.store.db() as db:
-            db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations")
+            db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations",
+                              "galpi_connector_logins")
+            if self.provider:
+                db.require_tables("galpi_oauth")
             if self.configuration.entries:
                 self.configuration.prepare(self.options(db))
         from .live import LiveSource
@@ -297,8 +315,12 @@ class Registry:
     async def _watch(self):
         while True:
             try:
-                addresses = await asyncio.to_thread(self._active_addresses)
-                await self.network.check(addresses)
+                # Closed networks still need retries against the internal issuer.
+                if self.network.allow_public:
+                    addresses = await asyncio.to_thread(self._active_addresses)
+                    await self.network.check(addresses)
+                if self.provider:
+                    await asyncio.to_thread(oauth_sessions.drain,self)
             except StorageUnavailable:
                 # Retain the last state and retry after the database recovers.
                 pass
@@ -306,7 +328,7 @@ class Registry:
 
     @asynccontextmanager
     async def monitor(self):
-        if not self.network.allow_public:
+        if not self.network.allow_public and not self.provider:
             yield
             return
         task = asyncio.create_task(self._watch())
@@ -380,10 +402,15 @@ class Registry:
             "SELECT workspace,display_name FROM galpi_accounts WHERE first_login IS NOT NULL ORDER BY display_name,workspace")}
         models = {m.id:m.name for m in self.site.models.profiles if m.id in shared.ACCOUNT_MODELS}
         orgs = sorted({self.organizations[u] for u in accounts if u in self.organizations})
-        return dict(models=models, accounts=accounts, orgs=orgs)
+        options: dict = dict(models=models,accounts=accounts,orgs=orgs)
+        if self.provider:
+            options["oauthProfiles"] = self.provider.resources
+        return options
 
     def dashboard(self, db, result=None) -> dict:
         opts = self.options(db)
+        if self.provider:
+            opts["oauthProfiles"] = {k:v["label"] for k,v in self.provider.resources.items()}
         presets = {kind:dict(config, kind=kind, models=list(opts["models"]), audience="all", auth="none")
                    for kind, config in PRESETS.items() if self.network.allow_public or kind not in ("worldbank", "learn")}
         items = []
@@ -479,8 +506,14 @@ class Registry:
             return [], MESSAGES["busy"]
         try:
             self._require_route(item)
-            headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
-                       else self.vault.headers(item))
+            if scope is not None and item.get("personal"):
+                if "_grant" not in item or item["_expires"] <= now():
+                    raise Problem("개인 인증을 다시 확인하세요.", 403)
+                headers = (oauth_sessions.headers(self,item) if item.get("oauth")
+                           else self.personal_vault.headers(item))
+            else:
+                headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
+                           else self.vault.headers(item))
             if action == "aggregate":
                 return aggregate.collect(value, self.transport, headers, check), ""
             if "operations" in item:
@@ -508,6 +541,18 @@ class Registry:
         finally:
             _LIMIT.release()
 
+    def market_admin(self, db, name, uid):
+        duty = market_access.role(self, db, uid)
+        if not duty or web_access.identify(db, name) != uid:
+            raise Problem("담당자 권한을 확인하세요.", 403)
+        return duty
+
+    def admin_page(self, name, uid):
+        with self.store.db() as db:
+            if self.market_admin(db, name, uid) == "root":
+                return self.dashboard(db)
+            return dict(marketOnly=True, items=[], presets={}, accounts={}, models={}, orgs=[], allow_public=False)
+
     def admin(self, name, uid, data):
         action = data.get("action")
         if isinstance(action, str) and action.startswith("web."):
@@ -517,8 +562,10 @@ class Registry:
             from . import tool_market
             with self.store.db() as db:
                 db.execute("BEGIN" if action == "market.list" else "BEGIN IMMEDIATE")
-                self._admin(db, name, uid)
-                return tool_market.admin(self, db, uid, data)
+                duty = self.market_admin(db, name, uid)
+                if not market_access.allowed_action(duty, action):
+                    raise Problem("이 작업은 담당 범위 밖입니다.", 403)
+                return tool_market.admin(self, db, uid, data, name)
         if action == "discover":
             with self.store.db() as db:
                 self._admin(db, name, uid)
@@ -549,7 +596,21 @@ class Registry:
             self._admin(db, name, uid)
             if action == "list":
                 return self.dashboard(db)
-            if action == "save":
+            retired = []
+            target = None
+            if action in ("revokeLogins","revokeMember"):
+                item = _current(db, data)
+                if not item.get("personal"):
+                    raise Problem("개인 인증 자료원을 선택하세요.")
+                key = item["id"]
+                if action == "revokeMember":
+                    target = data.get("account")
+                    if not isinstance(target,str) or target not in self.options(db)["accounts"]:
+                        raise Problem("회수할 계정을 확인하세요.")
+                message = "선택한 사용자 인증을 해제했습니다." if target else "모든 사용자 인증을 해제했습니다."
+                tool_market_store.log_event(db,uid,"개인 인증 회수","connector",key,
+                                              item["revision"],item["name"],target or "전체")
+            elif action == "save":
                 raw = data.get("config")
                 if not isinstance(raw, dict):
                     raise Problem("등록할 설정을 확인하세요.")
@@ -565,6 +626,8 @@ class Registry:
                     if data.get("secret"):
                         item["_secret"] = self.vault.create(data["secret"])
                     elif (retire_key and self.configuration.permitted(previous)
+                          and bool(item.get("personal")) == bool(previous.get("personal"))
+                          and item.get("oauth")==previous.get("oauth")
                           and all(item[k] == previous[k] for k in ("endpoint","kind","auth","header"))
                           and _read_endpoint(item) == _read_endpoint(previous)):
                         item["_secret"] = retire_key
@@ -581,8 +644,8 @@ class Registry:
                 if action == "enable":
                     self._require_route(item)
                 if action == "delete":
-                    from .tool_market_store import remove_source
-                    remove_source(db, "connector", key)
+                    tool_market_store.remove_source(db, "connector", key)
+                    retired = logins.revoke(db,key)
                     db.execute("DELETE FROM galpi_connectors WHERE id=?", (key,))
                     retire_key = item.get("_secret")
                     message = "삭제했습니다."
@@ -594,8 +657,12 @@ class Registry:
                     message = "활성화했습니다." if item["enabled"] else "사용을 중지했습니다."
             else:
                 raise Problem("요청을 확인하세요.")
-            db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+            if target is None:
+                db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+            if action != "delete":
+                retired = logins.revoke(db,key,target)
             response = self.dashboard(db, dict(id=key, message=message))
+        logins.discard(self,retired)
         try:
             self.vault.remove(retire_key)
         except (ValueError, OSError):
@@ -617,13 +684,15 @@ class Registry:
             return set()
         model = owner.destinations.get(destination)
         uid = owner.rsplit("-", 1)[-1]
-        if not model or model not in self.site.models.for_workspace(db, uid):
+        if (not model or model not in self.site.models.for_workspace(db, uid) or market_access.recovering(db)
+                or db.execute("SELECT 1 FROM settings WHERE name=? AND value='1'", ("work.suspended."+uid,)).fetchone()):
             return set()
         keys = {claim.split(".")[1] for claim in claims}
         rows = db.execute("""SELECT config FROM galpi_connectors
                              WHERE id IN (SELECT value FROM json_each(?))""", (dump(sorted(keys)),))
         items = (json.loads(row[0]) for row in rows)
-        return {f"C.{item['id']}.{item['revision']}" for item in items if self.allowed(item, uid, model)}
+        return {f"C.{item['id']}.{logins.claim(bound)}" for item in items
+                if self.allowed(item, uid, model) and (bound := logins.current(self, db, uid, item))}
 
     def validate_reference(self, db, owner, key):
         """Editing a reference requires a personal grant. A shared id grants no access."""
@@ -636,6 +705,7 @@ class Registry:
 
     def _scope(self, db, name, uid, model, workspace):
         if (web_access.identify(db, name) != uid or model not in shared.ACCOUNT_MODELS
+                or db.execute("SELECT 1 FROM settings WHERE name=? AND value='1'", ("work.suspended."+uid,)).fetchone()
                 or model not in self.site.models.for_workspace(db, uid)):
             raise Problem(UNAVAILABLE, 403)
         owner = shared.library(uid, model)
@@ -648,11 +718,14 @@ class Registry:
 
     def _source(self, db, data, uid, model):
         item = _current(db, data)
-        if not self.allowed(item, uid, model):
+        if market_access.recovering(db) or not self.allowed(item, uid, model):
             raise Problem(UNAVAILABLE, 403)
         if self.network.offline(item["endpoint"]):
             raise Problem(MESSAGES["public_offline"], 503)
-        return item
+        bound = logins.current(self,db,uid,item)
+        if not bound:
+            raise Problem("개인 인증이 필요하거나 만료되었습니다. 자료원을 다시 선택하세요.", 403)
+        return bound
 
     @staticmethod
     def _result(db, token, scope, model):
@@ -669,6 +742,14 @@ class Registry:
         model = _text(data.get("model"), 80)
         space = label(_text(data.get("workspace", ""), 200, required=False))
         action = data.get("action")
+        if self.provider and action in ("list","search","read","aggregate"):
+            with self.store.db() as db:
+                self._scope(db,name,uid,model,space)
+                if action!="list" and not self.allowed(_current(db,data),uid,model):
+                    raise Problem(UNAVAILABLE,403)
+            oauth_sessions.prepare(self,uid,None if action=="list" else data.get("id"),strict=action!="list")
+        if action in ("credential","disconnect"):
+            return logins.change(self,name,uid,model,space,data)
         with self.store.db() as db:
             market = isinstance(action, str) and action.startswith("market.")
             if market:
@@ -677,13 +758,15 @@ class Registry:
             if market:
                 from . import tool_market
                 return tool_market.user(self, db, uid, model, data)
+            if market_access.recovering(db):
+                raise Problem("복구 후 관리자 확인이 필요합니다.", 503)
             if action == "list":
                 eligible = [c for c in _all(db) if self.allowed(c, uid, model)]
                 result: dict = dict(items=[
                     dict(id=c["id"], revision=c["revision"], name=c["name"],
                          description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
                          kind=c["kind"], can_read=self._can_read(c),
-                         fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
+                         **logins.state(self,db,uid,c), fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
                     for c in sorted(eligible, key=lambda c:c["name"]) if not self.network.offline(c["endpoint"])
                 ])
                 if len(eligible) > len(result["items"]):
@@ -714,7 +797,7 @@ class Registry:
                     raise Problem(str(exc)) from None
             elif action == "read":
                 key, revision, hit = self._result(db, data.get("token"), scope, model)
-                if (key,revision) != (item["id"],item["revision"]) or not self._can_read(item) or not hit.get("locator"):
+                if (key,revision) != (item["id"],logins.claim(item)) or not self._can_read(item) or not hit.get("locator"):
                     raise Problem(EXPIRED, 409)
                 value = (_arguments(item,action,data.get("values",{}),hit["locator"])
                          if "operations" in item else hit["locator"])
@@ -727,7 +810,8 @@ class Registry:
             with self.store.db() as db:
                 if self._scope(db, name, uid, model, space) != scope:
                     raise Problem(UNAVAILABLE, 403)
-                self._source(db, data, uid, model)
+                if logins.claim(self._source(db, data, uid, model)) != logins.claim(item):
+                    raise Problem(EXPIRED, 409)
 
         # Never hold a database transaction open over a network call.
         records, error = self._remote(item, action, value, scope, check=recheck,
@@ -739,9 +823,17 @@ class Registry:
             if self._scope(db, name, uid, model, space) != scope:
                 raise Problem(UNAVAILABLE, 403)
             current = self._source(db, data, uid, model)
+            if logins.claim(current) != logins.claim(item):
+                raise Problem(EXPIRED, 409)
             if action == "read":
                 self._result(db, data.get("token"), scope, model)
-            if error:
+            if error and current.get("personal"):
+                if error in (MESSAGES["secret_missing"],"자료원 응답 오류 (HTTP 401)","자료원 응답 오류 (HTTP 403)"):
+                    retired = logins.revoke(db,current["id"],uid)
+                    error = "개인 인증이 거부됐습니다. 본인의 인증값과 자료원 권한을 확인하세요."
+                else:
+                    retired = []
+            elif error:
                 current.update(error=error, checked_at=now())
                 _save(db, current)
             else:
@@ -750,6 +842,9 @@ class Registry:
                 if result["records"]:
                     record_use(db, uid, "connector", current["id"])
                 return result
+        if current.get("personal"):
+            logins.discard(self, retired)
+            raise Problem(error, 401 if retired else 502)
         raise Problem(error, 502)
 
     def _conditions(self,item):
@@ -776,6 +871,8 @@ class Registry:
         db.execute("DELETE FROM galpi_connector_results WHERE expires<=?", (now(),))
         response = []
         expires = now() + MAX_AGE
+        if item.get("personal"):
+            expires = min(expires, item["_expires"])
         for record in records:
             token = secrets.token_hex(16)
             readable = bool(action == "search" and self._can_read(item) and record.get("locator"))
@@ -783,7 +880,7 @@ class Registry:
             db.execute("""INSERT INTO galpi_connector_results
                        (token,connector,revision,owner,workspace,model,epoch,expires,payload)
                        VALUES(?,?,?,?,?,?,?,?,?)""",
-                       (token, item["id"], item["revision"], scope.owner, scope.workspace, model,
+                       (token, item["id"], logins.claim(item), scope.owner, scope.workspace, model,
                         scope.epoch, expires, dump(payload)))
             response.append(dict(_reference(record), token=token, can_read=readable, expires=expires,
                                  selection_id=_selection_id(item["id"], item["revision"], record)))
@@ -798,7 +895,7 @@ class Registry:
 
     def _selections(self, db, scope, model, tokens, *, preview=False):
         """Check the whole set against one DB snapshot. Never refresh expired grants."""
-        if not tokens:
+        if not tokens or market_access.recovering(db):
             return {}
         uid = scope.owner.rsplit("-", 1)[-1]
         rows = db.execute("""SELECT r.token, r.revision, c.config, CASE WHEN ?=1 THEN NULL ELSE r.payload END
@@ -809,8 +906,9 @@ class Registry:
         allowed = {}
         for token, revision, config, payload in rows:
             item = json.loads(config)
-            if item["revision"] == revision and self.allowed(item, uid, model):
-                allowed[token] = (item, payload)
+            bound = logins.current(self,db,uid,item)
+            if bound and logins.claim(bound) == revision and self.allowed(item, uid, model):
+                allowed[token] = (bound, payload)
         return {t:allowed[t] for t in tokens if t in allowed}
 
     def bind(self, db, view, tokens, model, *, question=""):
@@ -822,7 +920,7 @@ class Registry:
         records = {}
         for item, payload in selected.values():
             hit = _snapshot(json.loads(payload))
-            key, revision = item["id"], item["revision"]
+            key, revision = item["id"], logins.claim(item)
             identity = _selection_id(key, revision, hit)
             if identity not in records:
                 # Freeze exactly what is shown in the question-specific preview.

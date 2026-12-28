@@ -1,3 +1,5 @@
+import type { Turn } from "./chatTypes";
+
 // Limit inclusive ranges before expanding them. Keep the original Markdown intact.
 export function citedNumbers(answer: string, available = Number.MAX_SAFE_INTEGER): Set<number> {
   const numbers = new Set<number>();
@@ -146,4 +148,88 @@ export function documentBody(text:string) {
   lines.shift();
   while (lines.length && /^(?:\s*|---|(?:아래|다음|대신).{0,60}(?:입니다|드립니다|같습니다)[.:]?)$/.test(lines[0].trim())) lines.shift();
   return lines.join("\n").trim();
+}
+
+// Only adjacent, explicitly linked messages on the current branch qualify.
+export function continuationParts(turns: Turn[], index: number) {
+  let turn=turns[index];
+  if(!turn || turn.status!=="completed" || !turn.answer) return;
+  const parts=[turn];
+  for (;;) {
+    const link=turn.receipts?.find(r=>r.resumeOf)?.resumeOf;
+    if(!link) break;
+    const previous=turns[--index];
+    if(!previous || previous.status!=="interrupted" || !previous.answer ||
+       turn.parent!==link || previous.id!==link || turn.model!==previous.model) return;
+    parts.push(previous);
+    turn=previous;
+  }
+  if(parts.length>1) return parts.reverse();
+}
+
+// A model may prepend whitespace to the echoed join text. Suppress only
+// a long exact overlap with an identical citation namespace, for display.
+function remainder(previous:Turn, current:Turn) {
+  const next=current.answer;
+  const trimmed=next.trimStart();
+  const tail=previous.answer.slice(-120);
+  if(trimmed.length<32 || tail.length<32) return next;
+  for(let size=Math.min(trimmed.length,tail.length);size>=32;size--){
+    if(trimmed.startsWith(tail.slice(-size)) &&
+       JSON.stringify(previous.refs)===JSON.stringify(current.refs)) return trimmed.slice(size);
+  }
+  return next;
+}
+
+// Source numbers are local to a turn. Assign display numbers only, retaining
+// the original endpoint for every click. No excerpts are fetched or cached.
+export function combinedAnswer(parts: Turn[]) {
+  const targets:{turn:Turn; index:number; label:number}[]=[];
+  const labels=new Map<string,number>();
+  const used=new Set<number>();
+  let extra=parts.reduce((n,t)=>Math.max(n,t.refs.length),0);
+  if(!extra) return {body:parts.map(t=>t.answer).join(""),targets,broken:false};
+  const pieces=parts.map((t,i)=>displayCitations(i ? remainder(parts[i-1],t) : t.answer,t.refs));
+  let end=0;
+  const ends=pieces.map(piece=>end+=piece.length);
+  let part=0, offset=0, fence="", broken=false;
+  const text=pieces.join("").replaceAll("\uE100","\uFFFD");
+  const body=text.split("\n").map(line=>{
+    const start=offset;
+    offset+=line.length+1;
+    const marker=line.match(/^ {0,3}(\x60{3,}|~{3,})/)?.[1];
+    if(fence || marker){
+      if(!fence) fence=marker!;
+      else if(marker?.startsWith(fence) && line.trim()===marker) fence="";
+      return line;
+    }
+    if(/^(?: {4}|\t)/.test(line)) return line;
+    return line.replace(/(\x60+).*?\1|https?:\/\/\S+|\\.|!?\[[^\]\n]*\]\([^\n)]*\)|(?<![!\\])(?:\[\s*S\d+[^[\]\n]{0,254}\]|【\s*S\d+[^】\n]{0,254}】|\uE200(?:cite|filecite)(?:\uE202S\d+)+\uE201)/gu,
+      (token,code,i)=>{
+        if(code || token.includes("](")) return token;
+        const group=token.startsWith("【") ? "["+token.slice(1,-1)+"]" :
+          token.startsWith("\uE200") ? "["+token.slice(1,-1).split("\uE202").slice(1).join(",")+"]" : token;
+        const numbers=citedNumbers(group);
+        if(!numbers.size) return token;
+        // A tag divided by a crash belongs to the fragment that opened it.
+        while(start+i>=ends[part]) part++;
+        const turn=parts[part];
+        if([...numbers].some(n=>!turn.refs[n-1]?.source)){
+          broken=true;
+          return "〔"+group.slice(1,-1)+" 연결 불가〕";
+        }
+        return [...numbers].map(n=>{
+          const ref=turn.refs[n-1];
+          const key=JSON.stringify([ref.source,ref.location,ref.version,ref.updated]);
+          if(!labels.has(key)){
+            const label=used.has(n) ? ++extra : n;
+            labels.set(key,label);
+            used.add(label);
+          }
+          targets.push({turn,index:n-1,label:labels.get(key)!});
+          return "\uE100[S"+targets.length+"]";
+        }).join("");
+      });
+  }).join("\n");
+  return {body,targets,broken};
 }

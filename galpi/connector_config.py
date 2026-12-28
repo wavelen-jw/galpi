@@ -50,6 +50,7 @@ class Declaration:
 
 class Configuration:
     def __init__(self):
+        self.resources = {}
         self.declarations: dict[str, Declaration] = {}
         self.skipped: set[str] = set()
         section = "file"
@@ -107,7 +108,7 @@ class Configuration:
                 if not isinstance(raw, dict) or raw.keys() - {
                     "key", "kind", "name", "description", "endpoint", "search_tool", "read_tool",
                     "search_param", "read_param", "models", "audience", "users", "orgs", "auth",
-                    "header", "secret_file", "auto_enable", "test_query",
+                    "header", "secret_file", "personal", "oauth", "auto_enable", "test_query",
                     "operations", "read_only", "test_values", "test_read_values",
                 }:
                     raise ValueError
@@ -136,6 +137,10 @@ class Configuration:
                 raise ValueError(f"invalid_GALPI_CONNECTORS_FILE:connectors[{index}]") from None
 
     def permitted(self, item):
+        if item.get("oauth"):
+            profile = self.resources.get(item["oauth"])
+            if not profile or item.get("_oauth") != profile["stamp"]:
+                return False
         if item.get("_retired"):
             return False
         if "_managed" in item:

@@ -4,9 +4,19 @@
 -- psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_market_upgrade.sql
 -- Use the actual member schema and web role. Separate runtime roles also need:
 -- GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
+-- GRANT SELECT, INSERT ON galpi_work01.galpi_market_transfers TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_market_delegates, galpi_work01.galpi_market_custody TO galpi_web;
+-- GRANT UPDATE ON galpi_work01.galpi_market_skills, galpi_work01.galpi_market_skill_assets TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_market,
 --   galpi_work01.galpi_market_bundles,
 --   galpi_work01.galpi_market_activity, galpi_work01.galpi_market_reports, galpi_work01.galpi_market_pins TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE ON galpi_work01.galpi_market_blocks TO galpi_web;
+-- GRANT SELECT, INSERT ON galpi_work01.galpi_market_events TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE ON galpi_work01.galpi_market_inbox,
+--   galpi_work01.galpi_market_update_reads TO galpi_web;
+-- GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_market_skills,
+--   galpi_work01.galpi_market_skill_assets TO galpi_web;
+-- GRANT SELECT ON galpi_work01.galpi_market_skill_files TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -29,6 +39,7 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(target,0));
 END $scope$;
 \ir ../galpi/tool_market.sql
+\ir ../galpi/market_skill_editions.sql
 DO $verify$
 BEGIN
     -- 4-2 accepted three kinds. Replace just that constraint under the

@@ -32,6 +32,9 @@ def four(browsers, monkeypatch):
         register(client, email)
         client.web.connectors.organizations[account(client)] = OTHER if client is c else ORG
     monkeypatch.setenv("GALPI_OPS_ADMINS", account(admin))
+    # The original market scenarios start with an explicitly open market.
+    with admin.web.db() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES('market.approval','0')")
     return a, b, c, admin
 
 
@@ -43,6 +46,10 @@ def market(c, action="list", item=None, *, ops=False, status=200, **kw):
     payload = dict(action="market." + action, model="luna")
     if item:
         payload.update(key(item))
+        if action == "reject" and ops and status == 200:
+            kw.setdefault("feedback", "수정 후 다시 신청하세요.")
+        if action == "approve" and ops and status == 200 and item.get("inspectable") and "reviewToken" not in kw:
+            payload["reviewToken"] = market(c, "inspect", item, ops=True)["reviewToken"]
     response = c.post(ADMIN if ops else MARKET, json={**payload, **kw})
     assert response.status_code == status, response.text[:220]
     assert "no-store" in response.headers["cache-control"]
@@ -94,6 +101,8 @@ def test_asset_grants_independent_of_direct_and_owner(four, site):
     publish(a, item, status=409)
     for user, target, excluded in ((b, "market.txt", "direct.txt"), (c, "direct.txt", "market.txt")):
         card = find(user, source)
+        assert target not in str(market(user, view={})["items"])
+        assert market(user, view={"detail":"skill/"+source})["detail"] == card
         assert card["published"] == (user is b)
         assert target in str(card) and "assetChoices" not in card
         assert all(s not in str(card) for s in (excluded, EMAIL, "private.txt", SKILL["prompt"], *files))
@@ -109,6 +118,7 @@ def test_asset_grants_independent_of_direct_and_owner(four, site):
     assert "320만원" in wire and SKILL["prompt"] in wire
     assert all(x not in wire for x in ["비밀 자료", "직접 공유만", "비목을 대조합니다."])
     market(a, "stop", find(a, source))
+    assert "detail" not in market(b, view={"detail":"skill/"+source})
     assert not find(b, source) and act(b, "get", key=source).status_code == 403
     assert find(c, source)["direct"]
     assert act(a, "delete", **pin(skill)).is_success
@@ -122,10 +132,13 @@ def test_published_skill_never_exposes_revised_contents(four):
     publish(a, find(a, source), scope="all")
     assert find(b, source) and find(c, source)
     changed = act(a, "save", **pin(skill), **{**SKILL, "title": "미게시 원고"}).json()
-    assert not find(b, source)
-    assert find(a, source)["status"] == "outdated"
-    assert act(c, "get", key=source).status_code == 403
-    assert act(c, "add", **pin(changed), added=True).status_code == 403
+    assert find(b, source)["name"] == SKILL["title"]
+    assert not market(b, view={"term":"미게시 원고"})["total"]
+    assert market(b, view={"detail":"skill/"+source})["detail"]["version"] == skill["sha256"]
+    assert find(a, source)["marketVersion"] == skill["sha256"]
+    assert find(a, source)["draftChanged"]
+    assert act(c, "get", key=source).json()["title"] == SKILL["title"]
+    assert act(c, "add", **pin(changed), added=True).status_code == 409
     assert "미게시 원고" not in str(market(admin, ops=True))
 
 
@@ -239,9 +252,10 @@ def test_connector_listing_never_grants_access_or_exposes_secrets(operator, brow
     admin.web.connectors.organizations.update({account(admin): ORG, account(b): ORG, account(c): OTHER})
     source, calls = setup(admin, audience="selected", orgs=[ORG])
     key = source["id"]
-    skill = act(admin, "save", **SKILL,
+    skill = act(b, "save", **SKILL,
                 connection=dict(id=key, purpose="원문 확인", required=True)).json()
-    publish(admin, find(admin, skill["key"]), scope="all")
+    publish(b, find(b, skill["key"]), scope="all")
+    market(admin, "approve", find(admin, skill["key"], ops=True), ops=True)
     assert not find(b, key) and find(b, skill["key"])["available"]
     assert not find(c, skill["key"])["available"]
     card = find(admin, key, ops=True)
@@ -350,7 +364,9 @@ def test_scope_reduction_is_immediate_and_stop_cancels_review(four):
     assert b.get(inside["src"], headers=FRAME).is_success and not find(c, source)
     publish(a, find(a, source), scope="all")
     request = find(admin, source, ops=True)
-    market(admin, "stop", request, ops=True)
+    history = market(admin, "stop", request, ops=True)["history"]
+    assert history[0]["action"] == "게시 중지" and history[0]["version"] == "1"
+    assert next(e["version"] for e in history if e["action"] == "신청 취소") == "2"
     assert not find(b, source) and b.get(inside["src"], headers=FRAME).status_code == 403
     market(admin, "approve", request, ops=True, status=409)
     publish(a, find(a, source), scope="all")
@@ -420,6 +436,7 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
                                "-v", "ON_ERROR_STOP=1", "-c", use, "-f", str(script)],
                               cwd=tmp_path, capture_output=True, text=True, timeout=20)
 
+    pg.execute("DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_market_inbox,galpi_market_update_reads,galpi_market_events,galpi_market_blocks")
     pg.execute("DROP TABLE galpi_market,galpi_market_activity,galpi_market_pins,galpi_market_reports,galpi_market_bundles")
     assert not ready(pg_session)
     assert "galpi_schema_required" in upgrade("public").stderr
@@ -427,6 +444,13 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
         result = upgrade(pg_session.namespace)
         assert result.returncode == 0, result.stderr
     assert ready(pg_session)
+    assert pg.execute("SELECT count(*) FROM galpi_market_events").fetchone()[0] == 0
+    pg.execute("INSERT INTO galpi_market_blocks VALUES('legacy-app',1,true,1,'임시 중지')")
+    pg.execute("""INSERT INTO galpi_market_events(created,actor,action,kind,source,version,revision,name,scope,reason)
+               VALUES(1,'tester','긴급 차단','plugin','legacy-app','1',1,'앱','모든 경로','임시 중지')""")
+    assert upgrade(pg_session.namespace).returncode == 0
+    assert pg.execute("SELECT count(*) FROM galpi_market_events").fetchone()[0] == 1
+    assert pg.execute("SELECT active FROM galpi_market_blocks").fetchone()[0]
     assert not pg_session.execute("SELECT * FROM galpi_market").fetchall()
     # Upgrade a populated 4-2 database. Neither an old pending request nor a
     # stopped edition constitutes evidence of a previously approved release.
@@ -468,3 +492,30 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
         if attempt == 0:
             pg.execute("""UPDATE galpi_market_bundles SET name='비공개 수정본',version=version+1,
                 questions=ARRAY['새 질문']""")
+
+
+def test_market_pages_authorized_search_and_detail(four):
+    a, b, c, _ = four
+    source = act(a, "save", **SKILL, audience="people", emails=[SECOND]).json()["key"]
+    with b.web.db() as db:
+        db.executemany("""INSERT INTO galpi_writing_skills
+            (id,owner,title,description,prompt,audience,team,pin,cost,updated)
+            VALUES(?,?,?,'월간','내부 지침','private','','test',1,1)""",
+            [(f"personal-case-{i}", "@account-"+account(b), f"집행 검토 {i:03}") for i in range(77)])
+    view = dict(term="월간 집행", type="skill", owned=True, field="기타")
+    first = market(b, view=view)
+    assert first["total"] == 77 and first["offset"] == 0 and len(first["items"]) == 36
+    second = market(b, view=dict(view, offset=36))
+    last = market(b, view=dict(view, offset=999))
+    combined = first["items"] + second["items"] + last["items"]
+    assert last["offset"] == 72 and len({i["id"] for i in combined}) == 77
+    assert not any("내부 지침" in str(i) for i in combined)
+    assert market(b, view=dict(view, term="０７６"))["items"] == [combined[-1]]
+    assert not market(c, view=view)["items"]
+    requested = dict(tab="공유받음", detail="skill/"+source)
+    assert market(b, view=requested)["detail"] == find(b, source)
+    assert "detail" not in market(c, view=requested)
+    assert not market(c, view=requested)["total"]
+    market(b, view={"offset": -1}, status=400)
+    market(b, view={"term": ["0"]}, status=400)
+    market(b, view={"term": "x"*257}, status=400)

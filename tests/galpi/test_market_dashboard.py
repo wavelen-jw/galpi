@@ -32,8 +32,8 @@ def market_screen(items, update, reports=None):
         requests.append(body)
         if body["action"] == "web.list":
             return route.fulfill(json=dict(items=[], options=dict(accounts={}, orgs=[], server_hosts=[])))
-        update(state, body)
-        return route.fulfill(json=state)
+        reply = update(state, body)
+        return route.fulfill(json=state if reply is None else reply)
 
     with screen(serve) as page:
         yield page, requests
@@ -128,9 +128,15 @@ def test_market_operator_reviews_pinned_version_and_report_separately(monkeypatc
                                     revision=1, recommended=True)
         page.select_option("#market-filter", "pending")
         assert "대화 읽기" in page.text_content("#market-summary")
+        page.fill("#market-reason", "관리자 메모")
+        page.click("#market-reject")
+        assert page.locator("#market-feedback").evaluate("field=>field===document.activeElement")
+        assert requests[-1]["action"] != "market.reject"
+        page.fill("#market-feedback", "  원문을 가린 뒤 다시 신청하세요.  ")
         page.click("#market-reject")
         page.wait_for_selector("#market-reject", state="hidden")
-        assert requests[-1] == dict(action="market.reject", kind="plugin", id="helper", version="1", revision=0)
+        assert requests[-1] == dict(action="market.reject", kind="plugin", id="helper", version="1", revision=0,
+                                    reason="관리자 메모", feedback="원문을 가린 뒤 다시 신청하세요.")
         page.set_viewport_size(dict(width=390, height=844))
         page.click("#market-reports-tab")
         assert "판본이 다릅니다" in page.text_content("#market-report-note")
@@ -186,9 +192,11 @@ def test_plugin_update_review_keeps_current_scope_and_stop_visible():
         assert "v1이 현재 게시 중" in page.text_content("#market-report-note")
         page.click("#market-review-current")
         page.select_option("#market-filter", "pending")
+        page.fill("#market-feedback", "권한 축소 요청")
         page.click("#market-reject")
         page.wait_for_selector("#market-approve", state="hidden")
-        assert requests[-1] == dict(action="market.reject", kind="plugin", id="app", version="2", revision=4)
+        assert requests[-1] == dict(action="market.reject", kind="plugin", id="app", version="2", revision=4,
+                                    feedback="권한 축소 요청")
         assert "v1" in prompts[-1] and "유지" in prompts[-1]
         page.select_option("#market-filter", "public")
         assert "v2 · 반려" in page.inner_text("#market-summary")
@@ -201,3 +209,46 @@ def test_plugin_update_review_keeps_current_scope_and_stop_visible():
         assert "v1" in prompts[-1] and "v2" in prompts[-1] and "취소" in prompts[-1]
         assert requests[-1] == dict(action="market.stop", kind="plugin", id="app", version="2", revision=6)
         assert not page.locator("#market-list button").count()
+
+
+def test_review_diff_display_is_text_only_and_does_not_leak_between_items():
+    live = dict(version="a"*64, name="결산 자료", scope="org", org="가상 기관", permissions=["작성 지침"])
+    pending = entry(kind="skill", name="결산 지원", status="pending", version="b"*64, live=live,
+                    permissions=["작성 지침"], inspectable=True)
+    other = entry(kind="plugin", id="second", name="직원 일정", status="pending", version="2")
+
+    def update(state, body):
+        if body["action"] == "market.inspect":
+            if "file" in body:
+                assert body["reviewToken"] == "ticket"
+                return dict(text="새 자료", next=None)
+            return dict(reviewToken="ticket", warnings=[], summary="기존 지침과 비교", instructions="새 지침",
+                        files=[dict(role="서식", name="변경.txt", text=True, size=5)], canPreview=False,
+                        comparison=dict(fields=[dict(label="지침", before="이전 지침", after="새 지침")],
+                                        unchanged=1, files=[dict(name="변경.txt", action="교체", line=800, offset=13000, step=12000,
+                                        oldRole="지식 자료", newRole="서식", index=0, before="<img src=bad>",
+                                        after="새 자료")]))
+        return None
+
+    with market_screen([pending, other], update) as (page, requests):
+        page.set_viewport_size(dict(width=390, height=844))
+        page.click("#market-tab")
+        page.wait_for_selector("#market-inspect")
+        assert page.is_disabled("#market-approve")
+        page.click("#market-inspect")
+        page.wait_for_selector("#market-review-text")
+        assert "이전 지침" in page.text_content("#market-compare-fields")
+        assert "<img src=bad>" in page.text_content("#market-compare-detail")
+        assert not page.locator("#market-panel img").count()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("#market-compare-original")
+        page.wait_for_selector("#market-review-text")
+        assert requests[-1]["file"] == 0 and requests[-1]["reviewToken"] == "ticket"
+        assert requests[-1]["offset"] == 13000
+        page.click("#market-review-previous")
+        page.wait_for_selector("#market-review-text")
+        assert requests[-1]["offset"] == 1000
+        page.check("#market-review-confirm")
+        assert page.is_enabled("#market-approve")
+        page.locator("#market-list button").last.click()
+        assert page.is_hidden("#market-comparison") and "이전 지침" not in page.text_content("#market-panel")
