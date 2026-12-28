@@ -62,10 +62,13 @@ function proseFilter() {
 
 // Only literal bracket tokens in prose. Keep positions so Markdown rendering
 // and report copy cannot reinterpret an escaped token or a link as a citation.
-export function citationSpans(text:string,scope:CitationScope) {
+export function linkDefinitions(text:string) {
+  return new Set(Array.from(text.matchAll(/^ {0,3}\[([^[\]\n]+)\]:/gm),m=>m[1].trim().toLowerCase()));
+}
+
+export function citationSpans(text:string,scope:CitationScope,definitions=linkDefinitions(text)) {
   const result:Citation[]=[];
   if (!text.includes("[") || !(typeof scope==="number" ? scope : scope.length)) return result;
-  const definitions=new Set(Array.from(text.matchAll(/^ {0,3}\[([^[\]\n]+)\]:/gm),m=>m[1].trim().toLowerCase()));
   const prose=proseFilter();
   let offset=0;
   for (const line of text.split("\n")) {

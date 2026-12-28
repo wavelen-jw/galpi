@@ -28,7 +28,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 20, "event-plan": 10}.get(item["key"], 6)
+        assert item["version"] == receipt["version"] == {"policy-report": 21, "event-plan": 11}.get(item["key"], 6)
         assert item["shared"] in guide and "결정 상태" in item["shared"]
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
         assert (writing.REPORT_SHAPE in item["principles"]) == (item["style"] == "public-report")
@@ -38,7 +38,7 @@ def test_builtin_writing_conventions():
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
     assert weekly["title"] == "주간업무보고 취합" and weekly["key"] not in methods
     assert "원문과 표를 보존" in weekly["method"]
-    assert weekly["version"] == 5 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
+    assert weekly["version"] == 6 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
     assert not any(x["key"]=="weekly-report" for x in writing.catalog())
     press = methods["press-release"]
     assert "## 제목 아래에 - 부제" in press["principles"]
@@ -59,9 +59,10 @@ def test_shared_layout_for_public_reports_with_and_without_skills():
         auto, selected = writing.builtin(item, "auto")
         assert manual == auto and selected == dict(receipt, **({"selection": "auto"} if "selection" in receipt else {}))
         report = item.get("style", "public-report") == "public-report"
-        for part in ("소제목과 공백을 포함해 60자", "불가피한 경우에만 90자", "최대 3개까지 연속"):
+        for part in ("소제목과 공백을 포함해 60자", "불가피한 경우에만 90자"):
             assert (part in auto) == report
         assert manual.count(writing.REPORT_SHAPE) == int(report)
+        assert "최대 3개까지 연속" not in manual
         assert "한/글 15pt" not in manual and "네 줄 이상 금지" not in manual
 
 

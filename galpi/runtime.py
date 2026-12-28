@@ -616,7 +616,10 @@ class Run(engine.Run):
         return self.document_plan
 
     async def measure(self, items, caps, bound, *, formatting=False):
-        if self.conditional_citations:
+        if formatting and self.managed:
+            # The per-turn adapter copy keeps author-only additions out of editing.
+            self.provider.instructions = self.common_guide
+        elif self.conditional_citations:
             guide = self.common_guide if self.evidence.refs else self.base_guide
             self.provider.instructions = guide + self.instruction_suffix
         if caps.exact_count:

@@ -169,7 +169,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   const mixed = fit?.issues.filter(i=>i.kind==="mixed").length ?? 0;
   const labels = (fit?.issues.length ?? 0) - mixed;
   const firstLong = fit?.overLimit[0];
-  const focus = firstLong?.text ?? fit?.issues[0]?.text ?? fit?.bullets.find(b=>b.index===fit.runs[0]?.index)?.text ?? fit?.overTarget[0]?.text;
+  const focus = firstLong?.text ?? fit?.issues[0]?.text ?? fit?.overTarget[0]?.text;
   const weekly=weeklyParts(source);
   const excerpts=weeklyProof(source)?.initialExcerpts;
   const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage && !r.fitUnavailable) : null;
@@ -217,7 +217,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
                 <strong>{fit.missing ? "원문과 문단 기호가 다릅니다" : !fit.valid || r.prepared.layout.overflow == null ? "조판을 확인할 수 없습니다" : r.prepared.layout.overflow ? "본문이 영역을 벗어납니다" :
                   firstLong ? `4줄 이상 ${fit.overLimit.length}개 · 첫 항목 ${firstLong.page ? firstLong.page+"쪽 " : ""}${firstLong.count}줄` :
                   fit.threeLines ? `3줄 예외 ${fit.threeLines}개` : fit.bullets.length ? `불릿 ${fit.bullets.length}개 모두 두 줄 이내` : "확인할 불릿이 없습니다"}</strong>
-                <span>항목당 두 줄 · 불가피한 경우만 세 줄 · 같은 기호 연속 세 개까지 · 표 제외</span>
+                <span>항목당 두 줄 · 불가피한 경우만 세 줄 · 표 제외</span>
               </div>
               {firstLong && fit.valid && !blocked && <p className="doc-warning" role="status">
                 ‘본문 수정’에서 긴 항목을 줄이거나 세부 설명을 나눈 뒤 줄 수를 다시 확인하세요. 승인하면 현재 원고 그대로 열립니다.
@@ -229,10 +229,6 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
                 {labels>0 && <>○ 항목 {labels}개에 굵은 괄호 소제목이 없습니다. </>}
                 {blocked ? "‘본문 수정’에서 확인하세요." : "‘본문 수정’에서 확인하거나 그대로 열 수 있습니다."}
               </p>}
-              {fit.runs.map(run=><p key={run.index} className="doc-warning">
-                {run.page ? run.page+"쪽 · " : ""}‘{run.label}’부터 {run.mark} 항목이 {run.length}개 연속됩니다.
-                같은 기호는 최대 3개까지 연속해서 씁니다. 논점에 따라 묶음을 나눠 주세요.
-              </p>)}
               <ReportNotes report={report}/>
             </>}
             {r.basic && <p className="doc-warning">온편집에서 원래 서식을 적용하지 못해 기본 서식으로 준비했습니다. {r.basic==="rows" && "표는 각 행의 열 제목과 값을 짝지어 문단으로 표시합니다. "}강조와 목록 들여쓰기가 달라집니다. 내용을 확인한 뒤 승인하세요.</p>}
@@ -346,15 +342,6 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
   const [text,change]=useState(report.markdown);
   const issue=reportProblem(text);
   const recheck=!!focus && report.onePage!=="summary";
-  // Restore only the unedited projection of this exact turn. Never overwrite
-  // the user's changes, including edits made before reopening the preview.
-  const withSources=useMemo(()=>{
-    const source=d.turn(report.id);
-    if (!source?.refs?.length || source.answer!==report.answer || !report.detached.length) return;
-    if (publicReport(source).markdown!==report.markdown) return;
-    const retained=publicReport(source,true);
-    return retained.markdown!==report.markdown ? retained : undefined;
-  },[d,report]);
   const editor=useRef<HTMLTextAreaElement>(null);
   useEffect(()=>{
     const area=editor.current;
@@ -369,9 +356,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
   },[focus]);
   return <Modal title="공공보고서 본문 수정" close={close} variant="doc-review">
     <div className="panel-body">
-      <p className="report-help">첫 줄은 ## 제목, 본문은 □·○·-·※ 순으로 필요한 단계만 씁니다. 항목은 소제목을 포함해 두 줄, 불가피할 때만 세 줄까지 씁니다. 같은 기호는 연속 세 개까지 씁니다. 항목 끝은 ‘지원 예정’, ‘검토 중’처럼 실제 상태를 살린 명사형으로 씁니다. 채팅 원문은 그대로 유지됩니다.</p>
-      {withSources && <button className="report-action" disabled={e.working || text!==report.markdown}
-        onClick={()=>change(withSources.markdown)}>원문 근거 번호 포함</button>}
+      <p className="report-help">첫 줄은 ## 제목, 본문은 □·○·-·※ 순으로 필요한 단계만 씁니다. 항목은 소제목을 포함해 두 줄, 불가피할 때만 세 줄까지 씁니다. 항목 끝은 ‘지원 예정’, ‘검토 중’처럼 실제 상태를 살린 명사형으로 씁니다. 채팅 원문은 그대로 유지됩니다.</p>
       <textarea ref={editor} className="report-editor" aria-label="제출용 GFM 본문" value={text}
         readOnly={e.working} onChange={ev=>change(ev.target.value)} spellCheck={false}/>
       {(issue || e.invalid) && <p role="alert" className="doc-warning">{issue || e.invalid}</p>}
@@ -380,7 +365,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
     <div className="doc-foot">
       <button className="secondary" disabled={e.working} onClick={close}>취소</button>
       <button className="primary" disabled={e.working || !!issue}
-        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,...(withSources?.markdown===text ? withSources : {}),markdown:text.trim()},openDirect:!recheck}))}>{recheck ? "줄 수 다시 확인" : "한글 문서 열기"}</button>
+        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,refs:d.turn(report.id)?.refs,report:{...report,markdown:text.trim()},openDirect:!recheck}))}>{recheck ? "줄 수 다시 확인" : "한글 문서 열기"}</button>
     </div>
   </Modal>;
 }

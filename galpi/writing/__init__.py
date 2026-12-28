@@ -9,7 +9,7 @@ from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.materials import ingest
 from galpi.backend.store import digest
 from ..workspace import check_file, connect
-from .profiles import PROFILES, REPORT_SHAPE, SHARED, SOURCE_RULES, STYLES, author_guide
+from .profiles import PROFILES, POLICY_SHAPE, REPORT_SHAPE, SHARED, SOURCE_RULES, STYLES, author_guide
 from .profiles import REPORT as REPORT
 
 
@@ -50,15 +50,15 @@ def catalog():
                 # Compilation is local. Only the explicitly requested cover is
                 # authored, within the normal attachment and model boundary.
                 guide = _weekly_guide(item)
-                item.update(operation="compile-hwpx", version=5, methodSha256=expected,
+                item.update(operation="compile-hwpx", version=6, methodSha256=expected,
                             sha256=digest((expected + "\0" + guide).encode()))
             elif key in PROFILES:
                 style = PROFILES[key]
                 label, principles = STYLES[style]
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=10 if style == "public-report" else 6)
+                            methodSha256=expected, version=11 if style == "public-report" else 6)
                 if key == "policy-report":
-                    item.update(version=20, shared=SOURCE_RULES)
+                    item.update(version=21, shared=SOURCE_RULES, principles=POLICY_SHAPE)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:

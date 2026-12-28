@@ -17,9 +17,15 @@ from .profiles import (EDIT_BASIS, EDIT_SCOPE, PURPOSES, SELECT, REVISION, SHORT
 _REPORT_V19 = "944cf8a44f0698ba5c5e2825f6eca29b8b39ed6e5d49671eb567cf994cc5fac9"
 
 
+_PREVIOUS_STYLES = {
+    "policy-report": (_REPORT_V19, "1f74213a42786911df033b5367a8e2d817d0dbf5eef95a76727adf8a894fc2c3"),
+    "event-plan": ("0d9c1e02b2952a64c1885d67264d26c4f9a371f7ba60e3f045aa9028f6af79cd",),
+}
+
+
 def _known_guide(methods, key, pin):
     return key in methods and (
-        pin == methods[key]["sha256"] or (key == "policy-report" and pin == _REPORT_V19)
+        pin == methods[key]["sha256"] or pin in _PREVIOUS_STYLES.get(key, ())
     )
 
 

@@ -104,6 +104,23 @@ class Plan:
     def compose(self, items, question, draft, info):
         cite = bool(re.search(r"\[S\d+\]", draft) or
                     re.search(r"출처|인용|근거\s*(?:번호|표시|표기)|각주|참고\s*문헌|\bcit(?:e|ation)", question, re.I))
+        prior, data = ([], []) if self.key == "policy-report" else self._context(items, cite)
+        parts = []
+        if data:
+            parts.append(dict(type="input_text", text=BOUNDARY + dump(data)))
+        parts.append(dict(type="input_text", text=question))
+        instructions = self.finish + "\n" + self.method
+        if one_page(question):
+            info["onePage"] = True
+        if info.get("onePage") and self.compression:
+            instructions += "\n" + self.compression
+        info.update(method=self.key, referenceMode="links" if cite else "text",
+                    sourceChars=len(dump(data)) if data else 0, instructionsSha256=digest(instructions.encode()))
+        return prior + [dict(role="user", content=parts), dict(role="assistant", content=draft),
+                        dict(role="user", content=instructions)]
+
+    @staticmethod
+    def _context(items, cite):
         current = max(i for i, v in enumerate(items) if v.get("role") == "user")
         prior = [msg for v in items[:current] if (msg := _visible(v, cite))]
         # Current attachment records and authorised results, not the tool
@@ -122,20 +139,7 @@ class Plan:
                     continue
                 if isinstance(body, (dict, list)) and not (isinstance(body, dict) and "error" in body):
                     records.append({"retrieved": body})
-        data = _references(records, cite)
-        parts = []
-        if data:
-            parts.append(dict(type="input_text", text=BOUNDARY + dump(data)))
-        parts.append(dict(type="input_text", text=question))
-        instructions = self.finish + "\n" + self.method
-        if one_page(question):
-            info["onePage"] = True
-        if info.get("onePage") and self.compression:
-            instructions += "\n" + self.compression
-        info.update(method=self.key, referenceMode="links" if cite else "text",
-                    sourceChars=len(dump(data)) if data else 0, instructionsSha256=digest(instructions.encode()))
-        return prior + [dict(role="user", content=parts), dict(role="assistant", content=draft),
-                        dict(role="user", content=instructions)]
+        return prior, _references(records, cite)
 
 
 DRAFT_ROLE = "이번 단계에서는 내용에 집중한다. 분량과 서식은 다음 단계에서 적용한다."
@@ -152,7 +156,7 @@ def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT, config=N
         content += "\n" + DRAFT_ROLE
     key = item["key"]
     config = config or {}
-    compression = config.get("page", PAGE) if layout == REPORT_SHAPE else ""
+    compression = config.get("page", PAGE) if key == "policy-report" or layout == REPORT_SHAPE else ""
     return Plan(key, config.get(draft_key(key), content), config.get("format_" + key, layout),
                 config.get("finish", FINISH), compression)
 

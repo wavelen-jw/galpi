@@ -27,7 +27,8 @@ def test_policy_guide_pins_content_and_layout_together(mode):
     assert guide.count(POLICY_CONTENT) == 1 and guide.count(REPORT_SHAPE) == 1
     assert guide.index(POLICY_CONTENT) < guide.index(REPORT_SHAPE)
     assert "근거를 요청하면" in guide and "부분 수정은 지정한 범위만" in guide
-    assert "지정한 서식·분량을 우선" in method["principles"]
+    assert "사용자가 지정한 문장 수·표 개수·분량" in method["principles"]
+    assert "대안 선택 및 전환 기준" in method["principles"]
     assert "### 장 제목" in guide and "GFM" in guide
     assert receipt["sha256"] == receipt["deliveredSha256"] == digest(guide.encode())
     assert receipt["styleSha256"] == digest(method["principles"].encode())
@@ -68,11 +69,13 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
     if whole:
         assert correction in str(requests[-2])
         assert REPORT_SHAPE not in str(requests[-2]) and REPORT_SHAPE in requests[-1][-1]["content"]
-    assert correction in str(requests[-1])
-    if whole:
+        assert correction not in str(requests[-1])
+        assert [m["role"] for m in requests[-1]] == ["user", "assistant", "user"]
+        assert requests[-1][1]["content"] == "공동 심사 초안"
         assert POLICY_CONTENT in str(requests[-2]) and POLICY_CONTENT not in str(requests[-1])
-        assert "최신 정정" in requests[-1][-1]["content"]
+        assert "인용한 근거와 해당 출처 번호" in requests[-1][-1]["content"]
     else:
+        assert correction in str(requests[-1])
         assert_edit_basis(requests[-1])
     assert last(luna)["answer"] == final
 
@@ -200,7 +203,7 @@ def test_full_rework_then_local_corrections_keep_only_the_presentation(luna):
 
     original_menu = selection(requests[2])
     assert POLICY_CONTENT in requests[3] and POLICY_CONTENT not in requests[4]
-    assert "최신 정정" in requests[3] and "최신 정정" in requests[4]
+    assert "최신 정정" in requests[3] and "보강 초안" in requests[4] and first not in str(luna.model.inputs[-1])
     assert REPORT_SHAPE not in json.loads(luna.model.inputs[-2][-1]["output"])["guidance"]
     assert REPORT_SHAPE in luna.model.inputs[-1][-1]["content"]
     assert last(luna)["answer"] == full
@@ -276,7 +279,7 @@ def test_private_draft_and_final_are_distinct(luna, key, automatic):
     assert next(i for i in reversed(author) if i.get("role") == "user")["content"][-1]["text"] == question
     assert finish[-3]["content"][-1]["text"] == question
     assert DRAFT_ONLY in str(author) and DRAFT_ONLY not in str(finish)
-    assert "현장 심사 15명" in str(author) and "현장 심사 15명" in str(finish[0])
+    assert "현장 심사 15명" in str(author) and ("현장 심사 15명" in str(finish[0])) == (key != "policy-report")
     assert '"ref":' not in str(finish[0]) and turn["refs"]
     assert finish[-2] == {"role": "assistant", "content": draft}
     assert question == turn["question"] and question in str(finish)
@@ -297,7 +300,8 @@ def test_requested_evidence_and_private_draft_visibility(luna):
     final = "## 방안\n\n○ 주민 의견 반영 [S1]"
     luna.model.replies = [draft, final]
     tid = send(luna, luna.chat, "출처를 표시해 줘", files=[source], onedit=selected())
-    assert "S1" in str(luna.model.inputs[-1][0])
+    assert "S1" not in str(luna.model.inputs[-1][0])
+    assert luna.model.inputs[-1][1]["content"] == draft and last(luna)["refs"]
     assert last(luna)["initialDraft"] == draft and last(luna)["answer"] == final
     with luna.app.state.store.db() as db:
         db.execute("INSERT INTO withheld(owner,turn) SELECT owner,id FROM turns WHERE id=?", (tid,))
@@ -634,6 +638,6 @@ def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
         updated.record(proof)
         assert proof["deliveredSha256"] == digest(config[draft].encode())
         assert proof["formatSha256"] == digest(config[layout].encode())
-        assert updated.compression == ("한 쪽" if original.method == REPORT_SHAPE else "")
+        assert updated.compression == ("한 쪽" if original.method in (REPORT_SHAPE, writing.POLICY_SHAPE) else "")
         assert updated.finish == "완성"
         assert plan(item, guide, system_draft=True) == original

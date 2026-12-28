@@ -261,7 +261,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert first[0] == base
             assert adapter.instructions == COMMON_INSTRUCTIONS + adapter.instruction_suffix
             assert draft[0] == base
-            assert final[0] == base
+            assert final[0] == settings["base"] + "\n" + settings["citation"]
             result = next(i for i in author if i.get("type") == "function_call_output")
             assert json.loads(result["output"])["guidance"] == settings["report"]
             direct = _thread(client, f"/work/{spec.id}/api")
@@ -347,7 +347,7 @@ def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
     assert ("분석한 내용을 종합하여" in base) == (model == "inkling")
     assert ("일반적인 개선 방향을 제시하는" in base) == (model == "solar")
     draft = base
-    assert [batch[0]["content"] for batch in sent] == [base, draft, base, draft, base]
+    assert [batch[0]["content"] for batch in sent] == [base, draft, COMMON_INSTRUCTIONS, draft, COMMON_INSTRUCTIONS]
     for batch in sent:
         assert [m["role"] for m in batch].count("system") == 1
         assert batch[0]["role"] == "system" and DRAFT_ROLE not in str(batch[1:])

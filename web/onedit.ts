@@ -23,7 +23,7 @@ import { DraftError, errorCode, unboundPlaceholder, watchWorkingCopy, type Draft
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
-import { withoutCitations, REPORT_STYLE, onePageRequested, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
+import { editorMarkdown, REPORT_STYLE, onePageRequested, onePageReview, reportFit, reportProblem, reportSource, reportTitle, type Report } from "./publicReport";
 declare const __ONEDIT_RELEASE__: string;
 declare const __ONEDIT_HOST_OPEN__:boolean;
 declare const __ONEDIT_FIT__: boolean;
@@ -617,7 +617,8 @@ export class Editor {
     }
     await this.cancel();
     if ("answer" in choice) {
-      const report=choice.report;
+      const report=choice.report && {...choice.report,
+        markdown:editorMarkdown(choice.report.markdown,choice.refs ?? [],!!choice.report.planning)};
       const press=choice.press;
       if (press && report) throw Error("INVALID_SPEC");
       if (press) {
@@ -628,11 +629,7 @@ export class Editor {
       const spec = press && pressTools?.pressSpec(press);
       const available=choice.refs ?? [];
       const body=documentBody(answerView(choice.answer,available).body);
-      const copy=available.length && !spec && !report ? body.split("\n").map(line=>{
-        const tags:string[]=[];
-        const clean=withoutCitations(line,available,tags,[]);
-        return tags.length ? line.match(/^\s*/)?.[0]+clean : line;
-      }).join("\n") : body;
+      const copy=spec || report ? body : editorMarkdown(body,available);
       // The ordinary importer numbers H2 as a chapter. A single leading
       // title should remain an unnumbered title in the exported document.
       const titled=/^##[ \t]+/.test(copy) && !/\n#{1,2}[ \t]+/.test(copy) ? copy.slice(1) : copy;

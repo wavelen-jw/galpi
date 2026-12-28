@@ -1176,7 +1176,7 @@ function DocumentChooser({ d }: { d: Control }) {
         {__ONEDIT_REPORT__ && <button className="doc-line new-report" onClick={()=>d.compose("report")}>
           <Icon name="file" />
           <span><b>공공보고서 작성</b>
-            <small>항목당 두 줄, 불가피할 때만 세 줄까지 씁니다. 같은 기호는 연속 세 개까지 씁니다.</small>
+            <small>항목당 두 줄, 불가피할 때만 세 줄까지 씁니다.</small>
           </span>
         </button>}
         <button className="doc-line writing-open" disabled={!d.canPick} onClick={()=>showSkills(true)}>

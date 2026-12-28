@@ -2,7 +2,7 @@ import { alignTableRules, foldCellBreaks } from "./tableMarkdown";
 import { strongBoundaries } from "./literalMarkdown";
 import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
-import { answerView, documentBody, citedNumbers, citationSpans, type CitationScope } from "./citations";
+import { answerView, documentBody, citedNumbers, citationSpans, linkDefinitions, type CitationScope } from "./citations";
 import { fencedMarkdown } from "./referenceMarkdown";
 
 // Only the user's document copy is projected. The turn, sources and follow-up
@@ -97,20 +97,55 @@ function closeTableRows(lines:string[]) {
   }
 }
 
+// Chat and raw downloads keep their source text. Only editor copies use these
+// substitutions. Complex equations, URLs, escapes and inline code stay literal.
+const symbols:Record<string,string> = {
+  rightarrow:"→", Rightarrow:"⇒", leftarrow:"←", leftrightarrow:"↔",
+  times:"×", div:"÷", uparrow:"↑", downarrow:"↓", leq:"≤", geq:"≥",
+};
+function plainSymbols(line:string) {
+  return line.replace(/(`+).*?\1|https?:\/\/\S+|\\.|\$\$[^$]*\$\$|\$\s*\\([a-zA-Z]+)\s*\$|\\\(\s*\\([a-zA-Z]+)\s*\\\)/g,
+    (token,_code,inline,paren)=>Object.hasOwn(symbols,inline??paren) ? symbols[inline??paren] : token);
+}
+
+// A generated report can be reopened without its source list. Do not mint
+// references or change the turn. Only recognise bracketed numeric handles.
+function editorScope(refs:CitationScope, planning:boolean) {
+  return planning && typeof refs!=="number" && !refs.length ? Number.MAX_SAFE_INTEGER : refs;
+}
+
+export function editorMarkdown(text:string, refs:CitationScope, planning=false) {
+  const scope=editorScope(refs,planning);
+  const definitions=linkDefinitions(text);
+  let fence="";
+  return text.split("\n").map(line=>{
+    const marker=line.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
+    if (marker || fence) {
+      if (!fence) fence=marker!;
+      else if (marker?.startsWith(fence) && line.trim()===marker) fence="";
+      return line;
+    }
+    const converted=plainSymbols(line);
+    const tags:string[]=[];
+    const clean=withoutCitations(converted,scope,tags,[],definitions);
+    return tags.length && clean ? (line.match(/^[ \t]*/)?.[0]??"")+clean : tags.length ? "" : converted;
+  }).join("\n");
+}
+
 // Remove only whitespace belonging to a detached citation, not other
 // punctuation or deliberate spacing in the source.
-export function withoutCitations(original:string, refs:CitationScope, detached:string[], uncertain:string[]) {
+export function withoutCitations(original:string, refs:CitationScope, detached:string[], uncertain:string[], definitions?:Set<string>) {
   let line = "", start = 0;
   // A complete cell value can be an identifier. Do not empty a cell solely
   // because its value also happens to match one of the answer's citations.
   const cells = pipeRow(original) ? new Set(original.split("|").map(s => s.trim())) : null;
-  const spans = new Map(citationSpans(original,refs).map(c=>[c.start,c]));
+  const spans = new Map(citationSpans(original,refs,definitions).map(c=>[c.start,c]));
   for (const match of original.matchAll(mark)) {
     const tag = match[0], pos = match.index!;
     const span = spans.get(pos);
     const bound = tag[0]==="(" ? citedNumbers("["+tag.slice(1,-1)+"]",refs).size>0 : !!span;
     const left = original[pos-1] || "", right = original[pos+tag.length] || "";
-    if (!bound || cells?.has(tag) || original.includes("`") || /[\\!]/.test(left) || right==="("
+    if (!bound || cells?.has(tag) || (tag[0]==="(" && (original.includes("`") || refs===Number.MAX_SAFE_INTEGER)) || /[\\!]/.test(left) || right==="("
       || (right==="[" && !/^\[S\d/.test(original.slice(pos+tag.length)))
       || (tag[0]==="(" && (!/^(?:[\s.,;。!?)])?$/.test(left) ||
         !/^(?:\s*$|\s*[.,;:。!?|]|\s*[([]S\d)/.test(original.slice(pos+tag.length))))
@@ -182,7 +217,7 @@ function titleLine(text:string) {
 
 // Keep the projection strictly typographic. For example, a word like "한계"
 // may describe a policy constraint; it is not grounds to drop the paragraph.
-export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];question?:string;receipts?:Turn["receipts"]}, keepCitations=false): Report {
+export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];question?:string;receipts?:Turn["receipts"]}): Report {
   const {id, answer} = turn;
   // Retain a matching, literal marker in the user's format. Never manufacture
   // a different marker for a paragraph which did not already use it.
@@ -193,6 +228,8 @@ export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];qu
   let previousRow = false;
   let titleDepth = 2, chapterDepth = 3;
   const planning=planningReport(turn.receipts);
+  const scope=editorScope(turn.refs ?? [], planning);
+  const definitions=linkDefinitions(raw);
   const lines = foldCellBreaks(alignTableRules(planning ? titleLine(raw) : raw)).split("\n");
   closeTableRows(lines);
   for (let i=0; i<lines.length; i++) {
@@ -214,7 +251,7 @@ export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];qu
     if (checkTitle.test(original)) uncertain.push(original);
     // Inline code, links, embedded identifiers, unbound codes and ranges
     // outside the turn's evidence are not silently deleted from the document.
-    let line = keepCitations ? original : withoutCitations(original, turn.refs ?? [], detached, uncertain);
+    let line = withoutCitations(plainSymbols(original), scope, detached, uncertain, definitions);
     if (!line) continue;
     const row = pipeRow(line);
     if (!row) {
@@ -354,19 +391,7 @@ export function reportFit(draft:Prepared, markdown?:string) {
     if (/^\s*○\s/.test(text) && !/^\s*○\s+\*\*\([^*\n]+\)\*\*(?:\s|$)/.test(text))
       issues.push({kind:"label",text});
   }
-  // Advise on the actual sequence, never delete or reparent the author's text.
-  // Other markers, tables and headings break a run. Empty GFM separators do not.
-  const runs:{index:number;page:number|null;label:string;mark:string;length:number}[]=[];
-  for (let i=0; i<bullets.length;) {
-    const first=bullets[i++], mark=marks(first.text);
-    let length=1;
-    while (i<bullets.length && bullets[i].index===first.index+length && marks(bullets[i].text)===mark) {
-      i++;
-      length++;
-    }
-    if (length > 3) runs.push({index:first.index,page:first.page,mark,length,label:Array.from(first.text.slice(1).trim()).slice(0,19).join("")});
-  }
-  const needsReview=issues.length>0 || runs.length>0;
-  return {bullets, overTarget, overLimit, threeLines, runs, issues, needsReview, missing,
+  const needsReview=issues.length>0;
+  return {bullets, overTarget, overLimit, threeLines, issues, needsReview, missing,
     valid:measured && !missing && bullets.every(b=>b.count!==null)};
 }

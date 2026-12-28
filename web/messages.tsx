@@ -1,3 +1,4 @@
+import {editorMarkdown} from "./publicReport";
 import {appendNote,NoteReview} from "./WorkspaceNote";
 import type {TeamClient} from "./Teams";
 import { attachmentNotice } from "./attachmentNotice";
@@ -120,14 +121,14 @@ function Message(p: Props) {
   const limit = t.receipts?.find(r=>r.currentOnly || r.sourceLimit);
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
-  const {original, answer, clean, preview, cited, broken} = useMemo(() => {
+  const {original, answer, clean, editorCopy, preview, cited, broken} = useMemo(() => {
     const original=referenceMarkdown(t.answer);
     const {body:answer,broken} = answerView(original, t.refs);
     const clean=reportCopy(answer,t.refs);
     const report = planningReport(t.receipts);
     const fenced = fencedMarkdown(answer);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
-    return {original, answer, clean, preview, broken, cited: citedNumbers(preview ?? answer, t.refs)};
+    return {original, answer, clean, editorCopy:editorMarkdown(fenced ?? answer,t.refs,report), preview, broken, cited: citedNumbers(preview ?? answer, t.refs)};
   }, [t.answer,t.refs,t.receipts]);
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
@@ -232,7 +233,10 @@ function Message(p: Props) {
             }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
-          {clean!==original && <button onClick={()=>p.copy(clean)} title="줄 끝의 출처 번호와 공백 제외">보고용 복사</button>}
+          {editorCopy!==original && editorCopy.trim() && <>
+            <button onClick={()=>p.copy(editorCopy)} title="온편집에 붙여넣을 본문 복사">보고용 복사</button>
+            <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 MD</button>
+          </>}
           <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(original)}>
             <Icon name="download" size={18}/>
           </button>

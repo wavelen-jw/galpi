@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const bundle = await build({entryPoints:['web/publicReport.ts'], platform:'node', format:'esm', bundle:true, write:false});
-const {archivedReport, publicReport, onePageReview, reportFit, reportProblem, reportTitle, reportSource} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {editorMarkdown,archivedReport, publicReport, onePageReview, reportFit, reportProblem, reportTitle, reportSource} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 function render(answer,available=3) {
   const turn={answer,id:'abc',refs:Array(available).fill({source:"D1",title:"운영-초안.md",location:"p1"})};
   const copy=publicReport(turn);
@@ -15,8 +15,12 @@ assert.equal(render(doc).markdown,doc);
 const citations={id:"refs",answer:doc+"\n\n○ 일정 [초안, S1] [S2]",refs:[
   {source:"D1",title:"운영-초안.md",location:"p1"},{source:"D2",title:"회의록",location:"p2"}]};
 assert.equal(publicReport(citations).markdown,doc+"\n\n○ 일정 초안");
-assert.equal(publicReport(citations,true).markdown,citations.answer);
-assert.deepEqual(publicReport(citations,true).detached,[]);
+const sample="○ **(기준)** 예산 [S1] $\\rightarrow$ 확정 [S2].\n  - 기한 [S1][S2]\n| 수치 | 3 $\\times$ 4 [S1] |";
+assert.equal(editorMarkdown(sample,citations.refs),"○ **(기준)** 예산 → 확정.\n  - 기한\n| 수치 | 3 × 4 |");
+assert.equal(editorMarkdown(sample,[],true),editorMarkdown(sample,citations.refs));
+assert.equal(editorMarkdown("조례 제5조 [1] [S1](url) `[S2]` $x^2$\n```\n[S1]\n```",citations.refs),
+ "조례 제5조 [1] [S1](url) `[S2]` $x^2$\n```\n[S1]\n```");
+assert.equal(editorMarkdown("값 $\\Rightarrow$ $\\div$ $\\uparrow$ $\\downarrow$ $\\leq$ $\\geq$",[]),"값 ⇒ ÷ ↑ ↓ ≤ ≥");
 assert.equal(publicReport({...citations,refs:[{location:"unavailable"}]}).markdown,citations.answer);
 for(const value of ["item[S1]", "[최종, S1]", "[S1, S99]"]) {
   const input=doc+"\n\n○ 일정 "+value;
@@ -195,17 +199,12 @@ assert.equal(rendered.threeLines,2);
 const runs=(seq)=>reportFit({
   blocks:Array.from(seq,(mark,i)=>mark==="|" ? {kind:"table",rows:[["표"]]} : {kind:"paragraph",text:mark+" 항목"+i}),
   layout:{blockLines:Array.from(seq,(_,index)=>({index,lineCount:1,firstPage:1}))}
-}).runs.map(({index,mark,length})=>[index,mark,length]);
-assert.deepEqual(runs("□□□□□□※※※※"),[[0,"□",6],[6,"※",4]]);
-assert.deepEqual(runs("※※|※※○※※"),[]);
+});
 for (const mark of ["□","○","-","※","ㅇ"]) {
-  assert.deepEqual(runs(mark.repeat(3)),[]);
-  assert.deepEqual(runs(mark.repeat(4)),[[0,mark,4]]);
-  assert.deepEqual(runs(mark.repeat(2)+"|"+mark.repeat(3)),[]);
+  const fit=runs(mark.repeat(12));
+  assert.equal(fit.needsReview,false);
+  assert.equal(fit.bullets.length,12);
 }
-assert.deepEqual(runs("□○○○○○□----"),[[1,"○",5],[7,"-",4]]);
-assert.deepEqual(runs("○○○□○○---|---"),[]);
-assert.deepEqual(runs("•-••"),[[0,"-",4]]);
 assert.equal(render("## 추진\n\nㅁ 대상\n\nㅇ 범위").markdown, "## 추진\n\n□ **대상**\n\n○ 범위");
 const method={kind:"builtin",key:"policy-report",style:"public-report"};
 const formatted={operation:"policy_format",result:"completed",method:"policy-report",onePage:true};
@@ -310,3 +309,6 @@ assert.ok(inspect(inside,blocks).valid);
 for(const draft of [blocks.slice(1),blocks.toReversed(),blocks.concat("ㅇ 추가"),["○ (요지) 조건",...blocks.slice(1)]])
   assert.ok(inspect(inside,draft).missing);
 assert.equal(render(header+"| 자료 <br/> 추가 | 확인 |").markdown,header+"| 자료 추가 | 확인 |");
+const linked="○ 자료 [S1] 참조 [S2]\n\n[S1]: https://example.org";
+assert.equal(editorMarkdown(linked,[],true),linked.replace(" [S2]",""));
+assert.equal(render(linked).markdown,linked.replace(" [S2]",""));

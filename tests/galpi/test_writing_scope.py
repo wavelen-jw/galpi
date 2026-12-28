@@ -229,7 +229,7 @@ def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
     obj = Lookup.for_model(LUNA)
     menu = obj.offer(None, {}, None)
     item = obj.methods["policy-report"]
-    assert item["title"] == "보고서" and item["version"] == 20
+    assert item["title"] == "보고서" and item["version"] == 21
     manual, proof = writing.builtin(item, "manual")
     automatic = obj.read({"method": item["key"]})
     assert proof["sharedSha256"] == digest(item["shared"].encode()) == digest(SOURCE_RULES.encode())
@@ -239,7 +239,7 @@ def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
     assert "현황만 요청하면" in author.content and "대책을 덧붙이지 않는다" in author.content
     assert "분석이 필요하면" in author.content and "방안이 필요하면" in author.content
     assert item["method"] not in str(menu) and item["method"] not in author.method
-    assert author.method == writing.REPORT_SHAPE == obj.plans[item["key"]].method
+    assert author.method == writing.POLICY_SHAPE == obj.plans[item["key"]].method
     for key, other in obj.methods.items():
         if key != item["key"]:
             assert other["shared"] == SHARED
