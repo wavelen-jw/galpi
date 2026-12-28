@@ -7,7 +7,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from starlette.exceptions import HTTPException
 
 _ROOT = Path(__file__).resolve().parents[1] / "docs/examples"
+_OFFICE = ('office-fund', 'office-deadline', 'office-progress', 'office-minutes', 'office-clauses', 'office-series')
 _SAMPLES = {
+    **{key: key + ".html" for key in _OFFICE},
     "html": "checklist.html", "zip": "agenda.zip",
     "travel": "travel.html", "budget": "budget.html", "project": "project.html", "requests": "requests.html",
     "bridge": "handoff.html", "url": "web-apps.json",
@@ -19,7 +21,14 @@ def example(kind):
         raise HTTPException(400, "예제 유형을 확인하세요.")
     filename = _SAMPLES[kind]
     try:
-        if kind == "zip":
+        if kind in _OFFICE:
+            folder = _ROOT / "office"
+            # Only repository assets selected from the fixed list above.
+            template = (folder / "index.html").read_text(encoding="utf8")
+            content = template.replace("/*STYLE*/", (folder / "style.css").read_text(encoding="utf8")).replace(
+                "/*APP*/", (folder / (kind.removeprefix("office-") + ".js")).read_text(encoding="utf8")
+            ).replace("/*WORK*/", (folder / "work.js").read_text(encoding="utf8")).encode()
+        elif kind == "zip":
             output = BytesIO()
             with ZipFile(output, "w") as archive:
                 for name in ("index.html", "agenda.css", "agenda.js"):

@@ -4,7 +4,18 @@ import {pluginRequest} from "./PluginService";
 import {pluginPermissions} from "./pluginPermissions";
 import "./pluginGuide.css";
 
+function office(title:string,help:string){
+  return {label:"업무 앱 · "+title,title,help,task:help+" 목록과 작업 중인 입력을 함께 복원해 주세요."};
+}
+
 const examples={
+  "office-fund":office("예산 집행 검토","세부 사업별 배정·지출·미지급 약정액을 비교하고 초과 항목을 찾습니다."),
+  "office-deadline":office("민원 처리기한 관리","익명 관리번호와 확정 기한으로 지연·임박·기한 내 처리 여부를 점검합니다."),
+  "office-progress":office("사업 추진실적","지표별 목표와 실적을 비교하고 가중 달성률과 지연 과제를 확인합니다."),
+  "office-minutes":office("회의 후속조치","안건별 결정과 조치, 담당 부서, 기한 및 미결 사항을 정리합니다."),
+  "office-clauses":office("신구조문 대조","조문별 변경 구간을 표시하고 신설·삭제·개정 영향과 검토 상태를 관리합니다."),
+  "office-series":office("통계 지표 비교","동일 지표·단위별 시계열 증감과 출처를 확인합니다."),
+
   html:{
     label:"준비물 체크리스트 · HTML",title:"준비물 체크리스트",
     help:"준비물을 추가·삭제하고, 항목을 체크하면 진행률이 바뀝니다. 내려받은 HTML을 그대로 미리 보세요.",
@@ -173,7 +184,7 @@ function GuideContent({account,remote,permissions}:Props){
       <button type="button" className="pl-link" disabled={busy} onClick={()=>void download()}>
         <Icon name="download" size={16}/>예제 내려받기
       </button>
-      {kind!=="bridge"&&kind!=="url"&&<small>일반 입력은 자동으로 복원합니다. 목록과 계산 결과도 필요하면 개발 지시문의 galpiWork.save와 onRestore를 적용하고, 두 작업을 번갈아 열어 확인하세요.</small>}
+      {kind.startsWith("office-")?<small>추가 권한 없이 실행됩니다. HTML을 등록한 뒤 카드의 저장으로 목록과 작성 중인 항목을 보관하세요. 개인정보는 입력하지 마세요.</small>:kind!=="bridge"&&kind!=="url"&&<small>일반 입력은 자동으로 복원합니다. 목록과 계산 결과도 필요하면 개발 지시문의 galpiWork.save와 onRestore를 적용하고, 두 작업을 번갈아 열어 확인하세요.</small>}
     </div>
     <p>지시문에는 선택한 권한과 작업 결과 복원 규격이 포함됩니다. 외부 AI에 붙여넣고 업무 내용만 바꿔 요청하세요.</p>
     <small>{selected.length?"선택한 권한 · "+selected.map(key=>pluginPermissions[key]).join(", "):

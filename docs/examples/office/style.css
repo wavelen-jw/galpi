@@ -1,0 +1,31 @@
+*{box-sizing:border-box;min-width:0}
+body{max-width:1060px;margin:0 auto;padding:14px;color:#163046;background:#f6f8fa;font:14px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+header,nav,article div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,article div{justify-content:space-between}
+h1{font-size:20px;margin:0;letter-spacing:-.04em}
+p,footer{font-size:13px;margin:7px 0;color:#485d70}
+section,main{display:grid;gap:9px;margin:10px 0}
+#inputs{grid-template-columns:repeat(auto-fit,minmax(min(184px,100%),1fr))}
+#summary{grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr))}
+#summary div{background:#e0f2ef;color:#105954;border-radius:12px;padding:10px;font-size:13px}
+strong{display:block;font-size:17px}
+details,article{background:white;border:1px solid #d8e1e8;border-radius:12px;padding:12px}
+details details{border:0;padding:9px 0 0}
+summary,button{cursor:pointer;font-weight:650}
+input:not([type=checkbox]),textarea,select,button{max-width:100%;border:1px solid #b9cad7;border-radius:8px;padding:8px;font:inherit;background:white;color:inherit}
+#inputs :is(input,textarea,select),textarea{display:block;width:100%;margin:4px 0}
+#inputs label:has(textarea){grid-column:1/-1}
+#query{flex:1 1 112px}
+button{background:#126461;color:white;border:0;padding-inline:14px;font-weight:600}
+.sub{background:#eaf0f5;color:#204566}
+button:hover{filter:brightness(.93)}
+#notice,.issue b{color:#a03907}
+#notice{position:sticky;top:0;background:#fff0dc;z-index:1}
+#notice:not(:empty){padding:8px}
+nav{margin-top:12px}
+article.issue{border-left:4px solid #d16d31}
+article p{white-space:pre-wrap;font-size:14px;color:#273f54}
+mark{background:#fce2b9}
+meter{width:100%}
+[hidden]{display:none}
+@media(max-width:440px){body{padding:8px}input,textarea,select{font-size:16px!important}}
