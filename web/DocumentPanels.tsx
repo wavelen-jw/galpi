@@ -25,6 +25,7 @@ function reportPreview(turn:Turn):Report {
   return report;
 }
 const notes: Record<string, string> = {
+  LATEX_SYMBOLS:"간단한 수식 기호를 일반 문자로 표시했습니다.",
   HEADING_PRESENTATION: "제목은 글자 크기와 굵기로 구분합니다. 자동 목차는 만들지 않습니다.",
   LITERAL_LIST_MARKERS: "목록 기호와 번호는 자동 번호 대신 글자로 표시합니다.",
   REPORT_PRESENTATION: "온편집의 기본 보고서 서식을 사용합니다.",
