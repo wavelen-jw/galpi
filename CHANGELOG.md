@@ -2,6 +2,10 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.6.4
+
+- `156d49c73762` `fix: 기존 발급 비밀번호 로그인과 가입 방식 개선, 입력창·빠른 시작·AI 검색 범위 정리`
+
 ## 2.6.3
 
 - `244e303385d9` `Validate press template elements and verify single-pass press guidance for all models`
