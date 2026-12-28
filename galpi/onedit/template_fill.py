@@ -140,9 +140,16 @@ def render(raw, answer, *, labels=False, slots=None):
     total = 0
     try:
         with ZipFile(BytesIO(raw)) as src, ZipFile(result, "w") as dst:
-            for info in checked_entries(src):
+            entries = list(checked_entries(src))
+            header = "Contents/header.xml"
+            linked = None
+            single = slots and header in src.namelist() and "Contents/section1.xml" not in src.namelist()
+            if single:
+                # Process the section before writing its shared style definitions.
+                entries.sort(key=lambda entry: entry.filename == header)
+            for info in entries:
                 name = info.filename
-                data = src.read(info)
+                data = linked if name == header and linked else src.read(info)
                 if slots:
                     data = compatible_image(name, data, resized)
                 if slots and name == "Preview/PrvText.txt":
@@ -161,10 +168,10 @@ def render(raw, answer, *, labels=False, slots=None):
                     root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
                     if slots:
-                        from .footer_group import group
                         mapped = layout_map.apply(root, int(match[1]), slots, values, used, pending, remaining)
-                        if "Contents/header.xml" in src.namelist() and "Contents/section1.xml" not in src.namelist():
-                            group(root, mapped, src.read("Contents/header.xml"))
+                        if single:
+                            from .footer_group import link_footer
+                            linked = link_footer(root, mapped, src.read(header))
                     elif labels:
                         _label_slots(root, values)
                     for t in ([] if slots else list(root.iter("{*}t"))):

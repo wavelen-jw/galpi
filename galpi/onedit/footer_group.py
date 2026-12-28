@@ -1,4 +1,6 @@
 """Keep a short, mapped closing table with an adjacent strip of artwork."""
+from copy import deepcopy
+
 from lxml import etree
 
 
@@ -23,24 +25,8 @@ def _inline(p):
     return t
 
 
-def _border(header, paragraphs):
-    doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
-    if doc.getroottree().docinfo.doctype:
-        return None
-    styles = {p.get("paraPrIDRef") for p in paragraphs}
-    for prop in doc.iter("{*}paraPr"):
-        br = prop.find("{*}breakSetting")
-        if prop.get("id") in styles and br is not None and br.get("pageBreakBefore") == "1":
-            return None
-    for fill in doc.iter("{*}borderFill"):
-        if fill.find("{*}fillBrush") is None and all(
-                fill.find(f"{{*}}{side}Border") is not None and
-                fill.find(f"{{*}}{side}Border").get("type") == "NONE"
-                for side in ("left", "right", "top", "bottom")):
-            return fill.get("id")
-
-
-def group(root, mapped, header):
+def link_footer(root, mapped, header):
+    """Return revised header bytes only when a native link was added."""
     paragraphs = root.findall("{*}p")
     if len(paragraphs) < 2 or not header or not etree.QName(root).namespace:
         return
@@ -59,50 +45,41 @@ def group(root, mapped, header):
         return
     margin = page.find("{*}margin")
     available = _number(page.get("height")) - sum(_number(margin.get(k)) for k in ("top","bottom","header","footer"))
-    width = height = 0
+    height = 0
     for table in (info, art):
         size, outside = table.find("{*}sz"), table.find("{*}outMargin")
         if outside is None or not _number(size.get("height")) or not _number(size.get("width")):
             return
-        width = max(width, _number(size.get("width")) + _number(outside.get("left")) + _number(outside.get("right")))
         height += _number(size.get("height")) + _number(outside.get("top")) + _number(outside.get("bottom"))
     # Never make a large part of a document indivisible.
     if height > available // 4:
         return
-    border = _border(header, (first,last))
-    if not border:
+    # Only the first anchor gets the native flag. Its paragraph properties
+    # can also be shared by unrelated paragraphs elsewhere in the document.
+    doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
+    if doc.getroottree().docinfo.doctype:
         return
-    ns = etree.QName(first).namespace
-    def child(node, tag, **attrs):
-        return etree.SubElement(node, f"{{{ns}}}{tag}", attrs)
-
-    # Onedit 2.1.14 can split consecutive inline tables despite keepWithNext.
-    # Place the original editable paragraphs in one non-splitting cell.
-    anchor = etree.Element(first.tag, dict(first.attrib, id="2147483648"))
-    run = child(anchor, "run", charPrIDRef=first.find("{*}run").get("charPrIDRef","0"))
-    ids = {x.get("id") for x in root.iter()}
-    uid = next(str(n) for n in range(1,len(ids)+2) if str(n) not in ids)
-    box = child(run, "tbl", id=uid, zOrder=info.get("zOrder","0"), numberingType="TABLE",
-                textWrap="TOP_AND_BOTTOM", textFlow="BOTH_SIDES", lock="0", dropcapstyle="None",
-                pageBreak="NONE", repeatHeader="0", rowCnt="1", colCnt="1", cellSpacing="0",
-                borderFillIDRef=border, noAdjust="1")
-    dimensions = dict(width=str(width), height=str(height))
-    child(box,"sz",**dimensions,widthRelTo="ABSOLUTE",heightRelTo="ABSOLUTE",protect="0")
-    child(box,"pos",**info.find("{*}pos").attrib)
-    zero = dict(left="0",right="0",top="0",bottom="0")
-    child(box,"outMargin",**zero)
-    child(box,"inMargin",**zero)
-    cell = child(child(box,"tr"),"tc",name="",header="0",hasMargin="0",protect="0",editable="0",
-                 dirty="0",borderFillIDRef=border)
-    body = child(cell,"subList",id="",textDirection="HORIZONTAL",lineWrap="BREAK",vertAlign="TOP",
-                 linkListIDRef="0",linkListNextIDRef="0",textWidth="0",textHeight="0",hasTextRef="0",hasNumRef="0")
-    child(cell,"cellAddr",colAddr="0",rowAddr="0")
-    child(cell,"cellSpan",colSpan="1",rowSpan="1")
-    child(cell,"cellSz",**dimensions)
-    child(cell,"cellMargin",**zero)
-    child(run,"t")
-    first.addprevious(anchor)
-    for p in (first,last):
-        for cache in p.findall("{*}linesegarray"):
-            p.remove(cache)
-        body.append(p)
+    styles = doc.find(".//{*}paraProperties")
+    if styles is None:
+        return
+    props = {x.get("id"): x for x in styles.findall("{*}paraPr")}
+    prop = props.get(first.get("paraPrIDRef"))
+    following = props.get(last.get("paraPrIDRef"))
+    if prop is None or following is None:
+        return
+    for style in (prop, following):
+        setting = style.find("{*}breakSetting")
+        if setting is None or setting.get("pageBreakBefore") == "1":
+            return
+    if prop.find("{*}breakSetting").get("keepWithNext") == "1":
+        return
+    new_id = max(map(_number, props), default=0) + 1
+    if new_id >= 65535:
+        return
+    linked = deepcopy(prop)
+    linked.set("id", str(new_id))
+    linked.find("{*}breakSetting").set("keepWithNext", "1")
+    styles.append(linked)
+    styles.set("itemCnt", str(len(props)+1))
+    first.set("paraPrIDRef", str(new_id))
+    return etree.tostring(doc, encoding="UTF-8", xml_declaration=True)

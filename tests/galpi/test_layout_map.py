@@ -181,13 +181,14 @@ def test_contact_wrapper_follows_original_slot():
 
 def test_footer_group_only_for_adjacent_short_mapped_tables():
     from lxml import etree
-    from galpi.onedit.footer_group import group
-    border = b'<header><borderFill id="8"><leftBorder type="NONE"/><topBorder type="NONE"/><rightBorder type="NONE"/><bottomBorder type="NONE"/></borderFill></header>'
+    from galpi.onedit.footer_group import link_footer
+    header = (b'<header><paraProperties itemCnt="1"><paraPr id="0"><breakSetting keepWithNext="0"/>'
+              b'</paraPr></paraProperties></header>')
     def block(content):
-        return ('<p><run><tbl><pos treatAsChar="1"/><sz width="45000" height="3000" '
+        return ('<p paraPrIDRef="0"><run><tbl><pos treatAsChar="1"/><sz width="45000" height="3000" '
                 'widthRelTo="ABSOLUTE" heightRelTo="ABSOLUTE"/><outMargin/><tr><tc>'
                 '<subList><p><run>'+content+'</run></p></subList></tc></tr></tbl></run></p>')
-    for case in ("normal","unmapped","explicit","floating","large","text","no-border"):
+    for case in ("normal","unmapped","explicit","floating","large","text","missing-style","already-linked","style-break"):
         root = etree.fromstring('<sec xmlns="urn:fixture"><pagePr height="80000"><margin/></pagePr>'
                                 +block('<t>선택한 값</t>')+block('<pic/>')+'</sec>')
         info, art = root.findall("{*}p")
@@ -200,11 +201,17 @@ def test_footer_group_only_for_adjacent_short_mapped_tables():
         if case=="text":
             etree.SubElement(art.find(".//{*}pic").getparent(),"{urn:fixture}t").text="본문"
         old = etree.tostring(root)
-        group(root, set() if case=="unmapped" else {info.find(".//{*}p")},
-              b"<header/>" if case=="no-border" else border)
+        source = {"missing-style": b"<header/>",
+                  "already-linked": header.replace(b'keepWithNext="0"',b'keepWithNext="1"'),
+                  "style-break": header.replace(b'keepWithNext="0"',b'pageBreakBefore="1"')}.get(case, header)
+        updated = link_footer(root, set() if case=="unmapped" else {info.find(".//{*}p")}, source)
         if case!="normal":
-            assert etree.tostring(root)==old
+            assert updated is None and etree.tostring(root)==old
             continue
-        box = root.find("{*}p/{*}run/{*}tbl")
-        assert box.get("pageBreak")=="NONE" and box.get("borderFillIDRef")=="8"
-        assert box.find(".//{*}subList").findall("{*}p")==[info,art]
+        assert root.findall("{*}p")==[info,art]
+        assert len(root.findall(".//{*}tbl"))==2
+        assert info.get("paraPrIDRef")=="1" and art.get("paraPrIDRef")=="0"
+        props = etree.fromstring(updated).find("paraProperties")
+        assert props.get("itemCnt")=="2"
+        assert [x.get("keepWithNext") for x in props.iter("breakSetting")]==["0","1"]
+        assert link_footer(root, {info.find(".//{*}p")}, updated) is None
