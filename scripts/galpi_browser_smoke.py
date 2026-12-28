@@ -272,7 +272,7 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
             expect(report_option).to_be_visible()
         report_option.click()
     else:
-        solar.replies.insert(0, action("writing_method", "fixture-method", method="policy-report", scope="document"))
+        solar.replies.insert(0, action("writing_method", "fixture-method", method="policy-report"))
     count_before = p.locator(".doc-card").count()
     msg.fill("독서 모임 기획보고서를 작성해 줘.")
     btn(p, "전송").click()
@@ -303,7 +303,7 @@ def check_recoverable_manuscript(p, solar, editor, sends):
     combo.select_option("solar")
     case = "통행로 개방 기획보고서 작성"
     answer = "통행로는 점검 후 다시 엽니다."
-    solar.replies = [action("writing_method", "format-test", method="policy-report", scope="document"),
+    solar.replies = [action("writing_method", "format-test", method="policy-report"),
                      answer]
     editor.replies = ["확인했습니다."]
     msg.fill(case)
@@ -890,7 +890,7 @@ def check_tool_flow(p):
     expect(composer).to_have_value("가상 연수계획 검토")
 
 
-def check_composer_return(p, luna, solar):
+def check_composer_return(p, luna, solar, editor):
     m=p.get_by_role("combobox",name="대화 모델")
     msg=p.get_by_label("메시지",exact=True)
     new=btn(p,"새 대화 시작")
@@ -954,12 +954,16 @@ def check_composer_return(p, luna, solar):
     rows.filter(has_text="luna").first.click()
     expect(active).to_be_visible()
     m.select_option("luna")
-    luna.replies=["가상 연수 운영안입니다."]*3
+    manuscript = "가상 연수 운영안입니다."
+    luna.replies=[manuscript]
+    editor.replies=["## 가상 연수 운영안\n\n○ **(운영)** 연수 추진"]
     with p.expect_request(lambda r:r.method=="POST" and "가상 연수 운영안" in (r.post_data or "")) as req:
         btn(p,"전송").click()
     assert req.value.post_data_json["onedit"]["writing"]["key"]
     expect(active).to_have_count(0)
     expect(p.locator("article .markdown").last).to_contain_text("가상 연수 운영안", timeout=20000)
+    assert editor.inputs[-1][1]["content"] == manuscript
+    assert not luna.replies and not editor.replies
     print("PASS draft skill, explicit model preference and studio cancellation", flush=True)
 
 
@@ -1250,8 +1254,9 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
             btn(fresh, "작성 스킬").click()
             btn(fresh, "모임 인계표").click()
             btn(fresh, "이번 요청에 사용").click()
+        before = len(solar.inputs)
         solar.replies = ([] if mode=="direct" else [
-            action("writing_method", "write", method=created_key, scope="document")
+            action("writing_method", "write", method=created_key)
         ]) + ["| 신청 기한 | 기록 보관 |\n|---|---|\n| 금요일 | 파란 보관함 |"]
         fresh.get_by_label("메시지", exact=True).fill(handover)
         btn(fresh, "전송").click()
@@ -1259,7 +1264,10 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
         expect(btn(fresh, "재생성")).to_be_enabled()
         if mode=="auto":
             expect(fresh.get_by_text("자동 선택한 스킬 · 모임 인계표", exact=True)).to_be_visible()
-            assert final not in str(solar.inputs[-1])
+            assert len(solar.inputs) - before == 2
+            assert final not in str(solar.inputs[before])
+        else:
+            assert len(solar.inputs) - before == 1
         data = str(solar.inputs[-1])
         assert final in data and "기록은 파란 보관함에 넣습니다." in data
         assert all(x not in data for x in ("채택본", "초록문", "재시험 결과", "은빛공원", principle))
@@ -1333,11 +1341,11 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(btn(phone, "전송")).to_be_visible()
     assert any("신청 일정을 덧붙입니다." in str(x) and "별관" in str(x) for x in [*solar.inputs, *luna.inputs])
     phone.get_by_role("combobox", name="대화 모델").select_option("solar")
-    solar.replies = [action("writing_method", "write", method=shared, scope="document"), "모임 일정 안내입니다."]
+    solar.replies = [action("writing_method", "write", method=shared), "모임 일정 안내입니다."]
     phone.get_by_label("메시지", exact=True).fill("독서모임 회원에게 알릴 공지를 써 줘")
     btn(phone, "전송").click()
     expect(phone.get_by_text("자동 선택한 스킬 · " + title, exact=True)).to_be_visible()
-    assert "시간과 장소를 먼저" in str(solar.inputs[-1]) and "시간과 장소를 먼저" not in str(solar.inputs[-1])
+    assert "시간과 장소를 먼저" in str(solar.inputs[-1]) and "시간과 장소를 먼저" not in str(solar.inputs[-2])
     print("PASS mobile specific-recipient share, auto opt-in, private copy, edit and automatic reuse", flush=True)
 
     # Share the exact skill generated above, with only the chosen file.
@@ -1492,7 +1500,7 @@ def check_press_fields(p, luna, editor):
     body="새봄시는 3월 공무원 실습교육을 1차 41명, 2차 46명 등 총 87명을 대상으로 누리관에서 진행한다. 총예산은 261만원이다."
     answer=f"**{title}**\n\n- {sub}\n\n{body}"
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
-    luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),body]
+    luna.replies=[action("writing_method","press-opening",method="press-release"),body]
     editor.replies = [answer]
     p.get_by_label("메시지",exact=True).fill("공무원 실습교육 보도자료 작성")
     btn(p,"전송").click()
@@ -1897,7 +1905,7 @@ def run(root, browser):
             assert not issues, issues
             return
         if os.getenv("CHECK_COMPOSER_RETURN"):
-            check_composer_return(p, luna, solar)
+            check_composer_return(p, luna, solar, mock_editor)
             close_profile(p)
             assert not issues, issues
             return
