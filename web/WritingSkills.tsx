@@ -10,8 +10,8 @@ import {audiences, PersonalSkill, skillChoice, type Skill,
 import {useMarketSources, type MarketFields} from "./MarketFields";
 import {WeeklyCompilation} from "./WeeklyCompilation";
 
-type Method = {key:string; sha256:string; title:string; description:string; inputs:string; method:string;
-  styleTitle?:string; principles?:string; shared?:string;version?:number;operation?:string};
+type Method = {key:string; sha256:string; title:string; description:string; inputs:string;
+  short:string; field:string; aliases:string[]; example:string; styleTitle?:string; version?:number; operation?:string};
 export type WritingChoice = {spec:WritingSpec; connection?:MarketFields["connection"]; title:string; hint:string; files:string[]; weekly?:boolean; fromLibrary?:string; layoutPin?:string};
 export type WeeklySession = {order:string[]; skipped:string[]; review?:import("./WeeklyCompilation").Review; output?:File};
 export type WritingFiles = {
@@ -23,17 +23,18 @@ export type WritingFiles = {
   files:Doc[]; pending:boolean;
 };
 type Pick = (choice:WritingChoice)=>void;
-// Short navigation copy. Details, prerequisites and the binding hash come
-// from the same reviewed catalog used to construct the model request.
-const summary:Record<string,{icon:SymbolName;purpose:string;short:string;aliases?:string[]}> = {
-  "policy-report":{icon:"report",short:"현황 정리·분석·기획",aliases:["기획보고서"],
-    purpose:"보고 목적에 맞춰 현황을 정리하고, 필요하면 문제점을 분석하거나 추진방안을 제시합니다."},
-  "press-release":{icon:"file",short:"독자가 체감할 변화",purpose:"독자가 체감할 변화와 효과를 제목과 첫 문단에 담습니다."},
-  "speaking-notes":{icon:"quote",short:"행사 발언과 인사말",purpose:"화자와 청중, 발언 시간에 맞춰 낭독 원고나 현장용 요지를 씁니다."},
-  "weekly-compilation":{icon:"copy",short:"여러 HWPX 합치기",purpose:"부서별 HWPX 원본을 순서대로 합칩니다. 첫 쪽 요약은 선택 사항입니다."},
+// Public titles, examples and search aliases are shared with the tool market.
+// The browser only supplies presentation icons. Personal skills retain their own metadata.
+const methodIcons:Record<string,SymbolName> = {
+  "policy-report":"report", "press-release":"file", "speaking-notes":"quote", "weekly-compilation":"copy",
 };
-
 type Entry = Method | PersonalSummary;
+function skillIcon(m:Entry):SymbolName {
+  return "owned" in m ? (m.owned ? "book" : "people") : methodIcons[m.key] ?? "book";
+}
+function names(m:Entry):string[] {
+  return "owned" in m ? [m.title] : [m.title,...(m.aliases??[])];
+}
 function choice(m:Entry):WritingChoice {
   if ("owned" in m) return skillChoice(m);
   return {spec:{key:m.key,sha256:m.sha256},title:"작성 스킬 · "+m.title,files:[],hint:m.inputs};
@@ -77,7 +78,7 @@ function group(m:Entry):Category {
   if ("owned" in m) return m.owned?"내 스킬":m.added?"추가한 공유 스킬":"받은 공유 스킬";
   return m.operation==="compile-hwpx"?"파일 취합":"내장 스킬";
 }
-const compact = (s:string)=>s.replace(/\s/g,"").toLowerCase();
+const compact = (s:string)=>s.normalize("NFKC").replace(/\s/g,"").toLowerCase();
 
 // A name can contain spaces. Keep the text after a fully typed command.
 function afterTitle(text:string,title:string) {
@@ -93,10 +94,12 @@ function catalogMatches(methods:Method[]|undefined,personal:PersonalCatalog|unde
   const groups=categories.map(label=>({label,items:[] as Entry[],rank:4}));
   const matches=entries.flatMap(m=>{
     if (command && "owned" in m && m.available===false)return [];
-    const name=compact(m.title), info=summary[m.key];
-    const full=command && afterTitle(command,m.title)!==undefined;
-    const rank=full?-m.title.length:name===query?0:name.startsWith(query)?1:name.includes(query)?2:3;
-    const fields="owned" in m ? [m.outputType,...(m.tags??[])] : [info?.short,info?.purpose,...(info?.aliases??[])];
+    const rank=Math.min(...names(m).map(title=>{
+      if (command && afterTitle(command,title)!==undefined) return -title.length;
+      const name=compact(title);
+      return name===query?0:name.startsWith(query)?1:name.includes(query)?2:3;
+    }));
+    const fields="owned" in m ? [m.outputType,...(m.tags??[])] : [m.short,m.field,m.example];
     if (rank===3 && ![m.description,m.key,...fields].some(s=>s && compact(s).includes(query)))return [];
     return [{m,rank}];
   });
@@ -125,7 +128,8 @@ export function useSkillShortcuts(field:RefObject<HTMLTextAreaElement|null>, aut
   const apply=(m:Entry)=>{
     if (!command) return;
     close();
-    change(afterTitle(text,m.title) ?? command[2] ?? "");
+    const full=names(m).sort((a,b)=>b.length-a.length).find(title=>afterTitle(text,title)!==undefined);
+    change((full && afterTitle(text,full)) ?? command[2] ?? "");
     if ("operation" in m && m.operation==="compile-hwpx") weekly();
     else pick(choice(m));
   };
@@ -193,12 +197,11 @@ export function useSkillShortcuts(field:RefObject<HTMLTextAreaElement|null>, aut
       {waiting && <p role="status">작성법을 불러오는 중…</p>}
       {(error || personalError) && <p role="alert">{error || personalError}</p>}
       {items.map((m,i)=>{
-        const info=summary[m.key];
         return <div key={m.key} role="presentation">
           {(!i || group(m)!==group(items[i-1])) && <div className="shortcut-group" aria-hidden="true">{group(m)}</div>}
           <button type="button" tabIndex={-1} role="option" id={id+i} aria-selected={i===index} aria-label={m.title}
             onPointerMove={e=>{if(e.pointerType==="mouse")highlight(i);}} onClick={()=>apply(m)}>
-            <Icon name={info?.icon??"book"} size={18}/><b>{m.title}</b><small>{info?.short||m.description}</small>
+            <Icon name={skillIcon(m)} size={18}/><b>{m.title}</b><small>{"owned" in m?m.description:m.short||m.description}</small>
           </button>
         </div>;
       })}
@@ -208,16 +211,10 @@ export function useSkillShortcuts(field:RefObject<HTMLTextAreaElement|null>, aut
 function SkillDescription({item}:{item:Method}){
   return <div className="skill-details">
     <h3>{item.title}</h3>
-    <p>{summary[item.key]?.purpose??item.description}</p>
+    <p>{item.description}</p>
     <div className="writing-need"><b>준비하면 좋은 자료</b>{item.inputs}</div>
     {item.key!=="weekly-compilation"&&<p className="stage-note">먼저 내용을 작성한 뒤 지정 서식으로 완성합니다. 최초 원고도 확인할 수 있습니다. 일부만 고칠 때는 지정한 범위만 수정합니다.</p>}
-    {item.method.split("\n").map((line,i)=>line.startsWith("## ") ? <h4 key={i}>{line.slice(3)}</h4> :
-      line && <p key={i} className={line.startsWith("- ")?"writing-step":undefined}>{line.replace(/^- /,"")}</p>)}
-    <details className="writing-detail">
-      <summary>{item.styleTitle} 표현 원칙</summary>
-      {item.principles?.split("\n").filter(Boolean).map((t,i)=><p key={i}>{t}</p>)}
-      {item.shared&&<><h4>공통 원칙</h4>{item.shared.split("\n").map((t,i)=><p key={i}>{t}</p>)}</>}
-    </details>
+    {item.example && <><h4>사용 예</h4><p className="writing-step">{item.example}</p></>}
   </div>;
 }
 
@@ -307,9 +304,9 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
     const linked=skill?.connection;
     const source=linked && sources.items.find(s=>s.id===linked.id);
     return <button className="skill-row" key={m.key} onClick={()=>"owned" in m?select(m):setCurrent(m)} aria-label={m.title+(activeSkill===m.key?" 적용 중":"")}>
-    <span className="skill-icon"><Icon name={summary[m.key]?.icon??("owned" in m && !m.owned?"people":"book")}/></span>
+    <span className="skill-icon"><Icon name={skillIcon(m)}/></span>
     <span className="market-summary"><b>{matchText(m.title,query)}</b>{activeSkill===m.key&&<small>적용 중</small>}{skill?.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
-      <small>{matchText(summary[m.key]?.purpose??m.description,query)}</small>
+      <small>{matchText(m.description,query)}</small>
       {skill && <span className="market-meta">
         <span>{labels[sharedBy(skill)]}</span>
         {skill.updatedEdition ? <span className="market-update">새 판본 검토</span> :
@@ -324,7 +321,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
     <Icon name="right" size={16}/>
     </button>;
   };
-  return <Modal title={compile?"주간업무보고 취합":"작성 스킬"} variant="writing-panel" close={close}>
+  return <Modal title={compile?local?.title??"파일 합치기":"작성 스킬"} variant="writing-panel" close={close}>
     <div ref={listBody} className="panel-body" key={current?.key||String(direct)}>
       {resumeError && <p role="alert">{resumeError}</p>}
       {(current || back || direct || selected) && <button className="writing-back" onClick={()=>selected ? select(undefined) : direct ? setDirect(false) : current ? setCurrent(undefined) : back?.()}>

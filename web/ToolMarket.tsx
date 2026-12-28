@@ -14,7 +14,7 @@ type Scope="org"|"all";
 export type MarketItem={
   kind:Kind;id:string;name:string;description:string;author:string;version:string;
   owned:boolean;installed:boolean;direct:boolean;published:boolean;builtin?:boolean;available:boolean;
-  tags:string[];field:string;example:string;permissions:string[];conditions:string[];materials:string[];
+  tags:string[];aliases?:string[];short?:string;field:string;example:string;permissions:string[];conditions:string[];materials:string[];
   scope?:Scope;org?:string;status?:"private"|"public"|"pending"|"stopped"|"rejected"|"outdated";
   live?:{version:string;scope:Scope;org:string};reviewVersion?:string;
   feedback?:string;draftChanged?:boolean;sharing?:boolean;
@@ -47,7 +47,7 @@ const audience=(it:MarketItem)=>(it.live??it).scope==="org"?"기관 마켓":"전
 const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"갈피 전체";
 function matches(item:MarketItem,words:string[]){
   if(!words.length)return true;
-  const text=[item.name,item.description,item.author,...item.tags,item.example||"",item.field||"",labels[item.kind]]
+  const text=[item.name,item.description,item.author,...item.tags,...(item.aliases??[]),item.short||"",item.example||"",item.field||"",labels[item.kind]]
     .map(compact).join("\n");
   return words.every(word=>text.includes(word));
 }
@@ -238,7 +238,7 @@ function Detail({account,item,continued,catalog,open,act,skills,busy,submit,show
       {kind==="plugin"&&<button className="secondary" disabled={!usable} onClick={()=>act("preview",kind,item)}>미리보기</button>}
       {kind!=="bundle"&&kind!=="connector"&&!mine(item)&&<button className={kind==="skill"?"secondary":"primary"} disabled={!usable}
         onClick={()=>act("add",kind,item)}>{item.updatedEdition?"새 판본으로 다시 추가":"내 도구에 추가"}</button>}
-      {kind==="skill"&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>대화에 적용</button>}
+      {kind==="skill"&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>{item.builtin&&item.id==="weekly-compilation"?"파일 합치기":"대화에 적용"}</button>}
       {kind==="plugin"&&item.installed&&<button className="primary" disabled={!usable} onClick={()=>act("run",kind,item)}>대화에서 실행</button>}
       {kind==="connector"&&<button className="primary" disabled={!usable} onClick={()=>act("query",kind,item)}>자료 조회</button>}
     </div>
