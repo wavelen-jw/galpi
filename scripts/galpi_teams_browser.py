@@ -2435,7 +2435,7 @@ def run(kit, host, code, site, browser):
             a.locator(".workspace-folder").filter(has_text="모든 파일").click()
             if btn(a,"공유 파일 검색").is_visible():btn(a,"공유 파일 검색").click()
             a.get_by_role("searchbox",name="파일명 또는 본문 검색").fill("검토")
-            check=a.get_by_label("최신 버전만")
+            check=a.get_by_label("최신본 기준 검색")
             check.uncheck()
             hits=a.get_by_label("공유 문서 검색 결과")
             expect(hits).to_contain_text("문서 1개 · 판본 2개")

@@ -279,7 +279,13 @@ def test_pages_search_history_and_owner(browsers):
     assert latest["counts"]==[{"space":"","total":1}]
     assert [x["id"] for x in latest["docs"]]==[b]
     assert latest["docs"][0]["editions"]==2
+    assert "hits" not in latest
     assert page(query="600원")["docs"][0]["id"]==a
+    assert page(query="임대안 600원")["hits"]=={a:dict(kind="body",before="원래는 ",match="600원",after="")}
+    assert page(query="임대안")["hits"]=={b:dict(kind="name")}
+    assert page(query="70")["hits"][b]["match"]=="70"
+    assert page(query="600원",latest=True)["hits"]=={}
+    assert other.post(LUNA+"/account/library/page",json={"query":"600원"}).json()["hits"]=={}
     assert not page(query="600원",latest=True)["docs"]
     assert [d["id"] for d in c.get(LUNA+"/files/"+a+"/versions").json()]==[b,a]
     assert c.get(LUNA+"/files/"+a+"/index").json()["editions"]==2

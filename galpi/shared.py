@@ -290,7 +290,7 @@ def register_upload(db, owner, sid, name, workspace=None):
     db.execute("INSERT INTO galpi_editions VALUES(?,?,'')",(sid,series))
 
 
-def _matching_files(db, owner, query):
+def _matching_files(db, owner, query, *, evidence=None):
     """Intersect per-file hits. Different terms can occur in different blocks."""
     terms = dict.fromkeys(unicodedata.normalize("NFC", query).split())
     matches = None
@@ -302,7 +302,7 @@ def _matching_files(db, owner, query):
         variants = (term.lower(), decomposed.lower())
         narrow = "" if matches is None else " AND s.id IN (SELECT value FROM json_each(?))"
         limit = () if matches is None else (json.dumps(list(matches)),)
-        filename = """SELECT s.id, NULL FROM sources s WHERE s.owner=? AND
+        filename = """SELECT s.id, NULL, NULL FROM sources s WHERE s.owner=? AND
             (instr(lower(s.name),lower(?)) OR instr(lower(s.name),lower(?)))""" + narrow
         if len(term) >= 3:
             blocks = "idx JOIN blocks b ON b.id=idx.rowid"
@@ -312,20 +312,32 @@ def _matching_files(db, owner, query):
             blocks = "blocks b"
             condition = "(instr(lower(b.body),lower(?)) OR instr(lower(b.body),lower(?)))"
             params = (term, decomposed)
+        # Keep at most one ordinary block ID per file for a page preview.
+        # Review blocks remain separate until their body has been checked.
+        group = " GROUP BY 1,2" if evidence is not None else ""
+        hit = "min(b.id)" if evidence is not None else "NULL"
         rows = db.execute(filename + """
-            UNION SELECT s.id, CASE WHEN instr(b.structure,'"notes"')>0 THEN b.id END
-            FROM """ + blocks + " JOIN sources s ON s.id=b.source WHERE s.owner=? AND " + condition + narrow,
+            UNION SELECT s.id, CASE WHEN instr(b.structure,'"notes"')>0 THEN b.id END, """ + hit +
+            " FROM " + blocks + " JOIN sources s ON s.id=b.source WHERE s.owner=? AND " + condition + narrow + group,
             (owner, term, decomposed, *limit, owner, *params, *limit))
-        keys, review = set(), {}
-        for sid, block in rows:
+        keys, review, ordinary, named = set(), {}, {}, set()
+        for sid, block, sample in rows:
             if block is None:
                 keys.add(sid)
+                if evidence is not None:
+                    if sample is None:
+                        named.add(sid)
+                    else:
+                        ordinary[sid] = sample
             else:
                 review[block] = sid
+        if evidence is not None:
+            for sid in ordinary.keys() - named:
+                evidence.setdefault(sid, (ordinary[sid], term))
         pending = [key for key, sid in review.items() if sid not in keys]
         if pending:
             from .document_memos import separate
-            for row in db.execute("""SELECT b.source,b.body,b.structure FROM json_each(?) k
+            for row in db.execute("""SELECT b.id,b.source,b.body,b.structure FROM json_each(?) k
                     JOIN blocks b ON b.id=k.value JOIN sources s ON s.id=b.source WHERE s.owner=?""",
                     (json.dumps(pending), owner)):
                 if row["source"] not in keys:
@@ -334,6 +346,8 @@ def _matching_files(db, owner, query):
                     body = item["body"].lower()
                     if any(t in body for t in variants):
                         keys.add(row["source"])
+                        if evidence is not None:
+                            evidence.setdefault(row["source"], (row["id"], term))
         matches = keys if matches is None else matches & keys
         if not matches:
             break

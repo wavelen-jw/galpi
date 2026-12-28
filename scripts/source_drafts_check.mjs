@@ -1,3 +1,4 @@
+import {localTime} from "../web/versionLabel.ts";
 import {attachmentNotice,exclusionNotice,sameDocument} from "../web/attachmentNotice.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -108,4 +109,10 @@ test("HWPX extraction caveats describe what to verify without declaring missing 
   assert.match(note,/미리보기/);
   assert.match(note,/검토 메모/);
   assert.doesNotMatch(note,/_incomplete/);
+});
+
+test("library and conversation timestamps cross midnight in Seoul",()=>{
+  assert.match(localTime(Date.parse("2026-12-27T14:59Z")),/27일 23:59 \(한국시간\)/);
+  assert.match(localTime(Date.parse("2026-12-27T15:00Z")),/28일 00:00 \(한국시간\)/);
+  assert.match(localTime(Date.parse("2026-12-28T00:59Z")),/28일 09:59 \(한국시간\)/);
 });

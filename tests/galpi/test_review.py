@@ -194,7 +194,11 @@ def test_numeric_review_is_separate_from_body_comparison_and_search(store, style
         assert first["diff"] == [dict(before=body.replace("38", "37"), after=body)]
         assert second["diff"] == [] and not second["partial"]
         assert second["memos"] == dict(before=1, after=2, changed=True)
-        assert v3 in _matching_files(db, "self", "38명")
+        from galpi.edition_pages import _page_hits
+        evidence = {}
+        assert v3 in _matching_files(db, "self", "38명", evidence=evidence)
+        hit = _page_hits(db, "self", [{"id":v3}], evidence)[v3]
+        assert hit["match"] == "38명" and "99명" not in str(hit)
         for query in ("99", "99명", "검토용"):
             assert v3 not in _matching_files(db, "self", query)
         assert "99명" not in excerpt(db, v3, 1, 1)[0]["body"]

@@ -2327,7 +2327,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <Icon name="file" size={18}/>
                   {mismatch ? <span className="failed" title={previous.name}>{previous.name} · v{previous.version}</span> : d ? <>
                     <div className="attachment-caption">
-                      <div><span title={d.name}>{d.name}</span><b>v{d.version}</b></div>
+                      <div><span title={d.name}>{d.name}</span><b>{d.newest&&d.newest!==d.id?"이전 판본 ":""}v{d.version}</b></div>
                       <small>{id===linked?"작성 자료":"참고용 첨부"} · {workspaceTitle(me?.workspaces,d.workspace)}</small>
                       {extraction && <small className={"state " + extraction.state}>{extraction.label}</small>}
                       {extraction?.detail && <details open={d.status==="failed"}>

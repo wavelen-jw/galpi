@@ -1721,7 +1721,7 @@ def run(root, browser):
         expect(btn(library,"자동 참조 허용")).to_have_count(0)
         details.click()
         library.get_by_role("searchbox").fill("hwpx")
-        latest = library.get_by_role("checkbox", name="최신 버전만")
+        latest = library.get_by_role("checkbox", name="최신본 기준 검색")
         latest.check()
         expect(library.locator(".file-filters").get_by_role("status")).to_contain_text("최신 버전 검색 결과")
         expect(library.locator(".file-line").first).to_be_visible()

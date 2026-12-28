@@ -16,7 +16,8 @@ export function onLibraryChanged(refresh:()=>void){
 }
 
 type Counts = {space:string|null; total:number}[];
-type Page = {docs:Doc[];before:number[]|null;counts?:Counts};
+export type LibraryHit={kind:"name"|"body"; before?:string; match?:string; after?:string};
+type Page = {hits?:Record<string,LibraryHit>;docs:Doc[];before:number[]|null;counts?:Counts};
 
 export function mergeDocs(old:Doc[],updates:Doc[]){
   const items=new Map(old.map(d=>[d.id,d]));
@@ -63,7 +64,7 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
       const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:status==="shared",archived:status==="archived",counts:counts&&!before}) as Page;
       if(id!==request.current)return;
       if(data.counts)setTotals(data.counts);
-      setPage(old=>before&&old?{...data,docs:order==="oldest"?mergeDocs(old.docs,data.docs).reverse():mergeDocs(old.docs,data.docs)}:data);
+      setPage(old=>before&&old?{...data,hits:{...old.hits,...data.hits},docs:order==="oldest"?mergeDocs(old.docs,data.docs).reverse():mergeDocs(old.docs,data.docs)}:data);
     }catch{ if(id===request.current)setFailed(true); }
     finally{ if(id===request.current){pending.current=false;setLoading(false);} }
   };
@@ -110,7 +111,7 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
       return Array.from(merged,([space,total])=>({space,total}));
     });
   }
-  return {docs:page?.docs??[],total:(scope?:string|null)=>totals?.reduce((n,c)=>n+(scope===undefined||c.space===scope?c.total:0),0),
+  return {hits:page?.hits,docs:page?.docs??[],total:(scope?:string|null)=>totals?.reduce((n,c)=>n+(scope===undefined||c.space===scope?c.total:0),0),
     failed,loading:enabled&&!page&&!failed,apply,more:!!page?.before,marker,
     next:()=>void load(page?.before??undefined),reload:()=>reload(n=>n+1)};
 }

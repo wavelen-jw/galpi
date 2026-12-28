@@ -1,4 +1,5 @@
 import {useState} from "react";
+import {localTime} from "./versionLabel";
 import {Icon} from "./ui";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
@@ -36,8 +37,7 @@ export function QuickStart({account,upload,open,join,collections,disabled,draft,
   </nav>;
 }
 
-const chatClock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"medium",timeStyle:"short"});
-export const chatTime=(seconds:number)=>chatClock.format(seconds*1000);
+export const chatTime=(seconds:number)=>localTime(seconds*1000);
 
 export function SearchRow({row,open,disabled,space}:{row:Chat;space?:string;open:()=>void;disabled:boolean}) {
   const m=row.match, body=m&&m.kind!=="title";

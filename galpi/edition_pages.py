@@ -1,4 +1,6 @@
 """Account workspace lists. No text or vector reads on the ordinary list path."""
+import re
+import unicodedata
 from typing import NotRequired, TypedDict
 
 from fastapi import HTTPException
@@ -87,13 +89,40 @@ class FilePage(TypedDict):
     docs: list[dict]
     before: list[int] | None
     counts: NotRequired[list[dict]]
+    hits: NotRequired[dict]
+
+
+def _page_hits(db, owner, docs, evidence):
+    from .document_memos import separate
+    # Only read the selected editions on this page. Never store snippets in
+    # the account catalog, history rows, or the chat attachment metadata.
+    hits = {d["id"]: {"kind": "body" if d["id"] in evidence else "name"} for d in docs}
+    ids = [evidence[sid][0] for sid in hits if sid in evidence]
+    if not ids:
+        return hits
+    for row in db.execute("""SELECT b.id,b.source,b.body,b.structure FROM json_each(?) k
+            JOIN blocks b ON b.id=k.value JOIN sources s ON s.id=b.source WHERE s.owner=?""",
+            (dump(ids), owner)):
+        sid = row["source"]
+        if sid not in hits or evidence[sid][0] != row["id"]:
+            continue
+        item = dict(row)
+        separate(item)
+        text = unicodedata.normalize("NFC", item["body"])
+        match = re.search(re.escape(evidence[sid][1]), text, re.IGNORECASE)
+        if match:
+            a, b = match.span()
+            hits[sid].update(before=("…" if a > 44 else "") + text[max(0,a-44):a],
+                             match=text[a:b], after=text[b:b+54] + ("…" if b+54 < len(text) else ""))
+    return hits
 
 
 def page(db, owner, req, *, limit=40) -> FilePage:
     member(owner)
     if not 1 <= limit <= 40:
         raise ValueError("invalid_internal_page_size")
-    matches = shared._matching_files(db,owner,req.query) if req.query else None
+    evidence = {}
+    matches = shared._matching_files(db,owner,req.query,evidence=evidence) if req.query else None
     params = dict(owner=owner,space=req.workspace,match=dump(list(matches or ())),take=limit+1,
                   at=req.before[0] if req.before else None,seq=req.before[1] if req.before else None)
     # Seek by (time,rowid), including files registered in the same second. A
@@ -128,6 +157,8 @@ def page(db, owner, req, *, limit=40) -> FilePage:
     rows = db.execute(query,params).fetchall()
     result: FilePage = {"docs": documents(db,owner,[r[0] for r in rows[:limit]]),
                   "before": list(rows[limit-1][1:]) if len(rows)>limit else None}
+    if matches is not None:
+        result["hits"] = _page_hits(db, owner, result["docs"], evidence)
     if req.oldest:
         result["docs"].reverse()
     if req.counts:

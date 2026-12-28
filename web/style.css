@@ -814,3 +814,8 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .attachment-caption summary,.file-warning summary { cursor:pointer; color:var(--bad); font-size:12px; font-weight:600; }
 .attachment-caption details,.file-warning { display:inline-block; vertical-align:top; max-width:100%; }
 .attachment-caption details[open],.file-warning[open] { display:block; }
+
+.file-caption-meta .library-hit { order:1; flex-basis:100%; overflow-wrap:anywhere; color:var(--body); }
+.library-hit mark { background:#ffe498; color:#392700; border-radius:3px; }
+.version-list .history-label { display:block; padding:8px 0 3px; font-weight:600; }
+.attachment-caption b { flex-shrink:0; }
