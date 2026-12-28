@@ -2,6 +2,10 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.6.1
+
+- `be182434983f` `fix: keep skill registration flags separate from catalog metadata`
+
 ## 2.6.0
 
 - `70eac30a8329` `Align market search and direct actions, preserve collection filter results on mobile and verify Galpi 2.6`
