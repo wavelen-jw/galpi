@@ -57,7 +57,7 @@ type Actions={
   editCopy?:(file:ReportFile)=>Promise<void>;
   bundle:(source:string)=>Promise<void>;
 };
-type Dialog="review"|"instruction";
+export type ReportMode="start"|"review"|"instruction";
 function scope(file:ReportFile,total:number,report?:Report|null){
   const details=[];
   if(report?.current?.source===file.source){
@@ -136,10 +136,9 @@ function RecoveryNotice({progress}:{progress:Recovery}){
   </div>;
 }
 
-export function CollectionReport(props:Actions & {initialSettings?:boolean;onSettingsClose?:()=>void}){
-  const {board,busy,act}=props;
+export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?:ReportMode)=>void}){
+  const {board,busy,act,dialog,show}=props;
   const report=board.report;
-  const [dialog,show]=useState<Dialog|undefined>(props.initialSettings?"instruction":undefined);
   const [combining,wait]=useState(false);
   const [error,fail]=useState("");
   if(!report)return null;
@@ -153,7 +152,7 @@ export function CollectionReport(props:Actions & {initialSettings?:boolean;onSet
   async function combine(source:string){
     wait(true);fail("");
     try{await props.bundle(source);}
-    catch{fail("판본이 바뀌었거나 병합하지 못했습니다. 갱신 후 다시 시도하세요. 개별 파일은 그대로 유지됩니다.");}
+    catch{fail("판본이 바뀌었거나 제출 서식에 보고서를 한 쪽으로 합칠 수 없습니다. 최신 판본을 확인하고 보고서와 전체취합본을 따로 받을 수 있습니다.");}
     finally{wait(false);}
   }
   async function retry(version:number){
@@ -217,10 +216,7 @@ export function CollectionReport(props:Actions & {initialSettings?:boolean;onSet
     </details>}
     {latest&&<ReportComparison board={board} view={props.view}/>}
     {error&&<div role="alert">{error}</div>}
-    {dialog&&<ReportDialog {...props} start={props.initialSettings} report={report} mode={dialog} close={()=>{
-      show(undefined);
-      if(dialog==="instruction")props.onSettingsClose?.();
-    }}/>}
+    {dialog&&<ReportDialog {...props} report={report} mode={dialog} close={()=>show()}/>}
   </section>;
 }
 
@@ -253,12 +249,12 @@ function Evidence({file,board,view,archive}:Pick<Actions,"board"|"view">&{file:R
   </details>;
 }
 
-function periodNotice(title:string,cutoff:number){
+export function periodNotice(title:string,cutoff:number){
   const period=title.trim().match(/^(\d{4})년\s*(1[0-2]|0?[1-9])월(?:\s|$)/);
   if(!period)return null;
   const month=Date.UTC(Number(period[1]),Number(period[2])-1);
   if(month<=(cutoff+9*3600)*1000)return null;
-  return <p className="report-update">취합명에 적힌 {period[0].trim()}은 집계 기준일보다 뒤입니다. 계획과 실적 중 어느 수치인지 확인하세요.</p>;
+  return `취합명의 ${period[0].trim()}은 집계 기준일보다 뒤입니다. 계획과 실적 중 어느 수치인지 확인하세요.`;
 }
 
 function ComparisonTable({line}:{line:Pick<Line,"id"|"grid"|"detail">}){
@@ -281,7 +277,7 @@ function quantities(text:string){
     .map(m=>m[0].replace(/[,\s]/g,"").replace(/(\.\d*?)0+(?=\D|$)/,"$1").replace(/\.(?=\D|$)/,""));
 }
 
-function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;close:()=>void}){
+function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>void}){
   const {report,mode,close,busy,act,board}=props;
   // Hold the reviewed text and immutable supporting files steady during dashboard polling.
   const [draft,load]=useState(report);
@@ -295,7 +291,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
   const editing=mode==="review";
   // Choosing AI in the creation form is intent, not authorization. Only the
   // explicit consent button below can enable a new model in this dialog.
-  const starting=props.start&&!editing&&!draft.aiRequested;
+  const starting=mode==="start"&&!draft.aiRequested;
   const staleModel=!editing&&draft.aiRequested&&!draft.ai;
   const providerChanged=draft.aiBinding!==report.aiBinding||draft.aiModel!==report.aiModel;
   const changed=draft.version!==report.version||draft.current?.source!==report.current?.source||providerChanged;
@@ -348,6 +344,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
     }catch(e){fail(failure(e));}
   }
   const item=draft.current;
+  const dateWarning=item&&periodNotice(board.title,item.time);
   const activating=!editing&&ai&&!draft.ai;
   return <Modal title={editing?"보고서 검토":starting?"AI로 보낼 자료 확인":"보고 지침"}
     variant={"collection "+(editing?"collection-report-review":"collection-report-instruction")}
@@ -356,9 +353,9 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
       {editing?<div>
         <h3>{board.title}</h3>
         {item&&<small>{draft.status==="failed"&&"이전 보고서 · "}{scope(item,board.total,draft)}</small>}
-        <p>직접 고친 문장은 다음 갱신에도 유지됩니다. 새 자료와 달라진 문장은 변경안을 확인할 수 있습니다.</p>
+        <p>수정할 문장을 선택하세요. 직접 고친 문장은 유지하고 새 자료와 충돌할 때만 변경안을 표시합니다.</p>
         {draft.status==="failed"&&<div role="alert">{draft.error}</div>}
-        {item&&periodNotice(board.title,item.time)}
+        {dateWarning&&<p className="report-update">{dateWarning}</p>}
         {draft.lines.map((line,i)=><div key={line.id} className="report-line" data-line={line.id}>
           {draft.lines[i-1]?.section!==line.section&&<h3>{line.section}</h3>}
           {line.edited&&<div className="report-edited">
@@ -438,10 +435,11 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
           <p id="report-history-transfer">갱신할 때는 이전 AI 원고와 변경 전 수치·사업명도 보냅니다. 직접 고친 문장은 보내지 않고 유지합니다.</p></>}
           <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일, 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
         </div>:!staleModel&&<p>현재 사용할 수 있는 AI 모델이 없습니다. 자동 집계는 그대로 이용할 수 있습니다.</p>}
-        <label>보고서에서 강조할 내용 (선택)
+        <details open={!starting||!!draft.instruction} className="report-optional">
+          <summary>보고서에서 강조할 내용 (선택)</summary>
           <textarea aria-label="보고 지침" value={instruction} rows={2} disabled={busy||copying}
             placeholder="시간 절감 효과를 중심으로 작성해 주세요." onChange={e=>guide(e.target.value)}/>
-        </label>
+        </details>
         <small>{once?"이번 보고 지침은 저장된 지침을 바꾸지 않습니다.":starting?"창을 닫으면 AI로 보내지 않고 자동 집계만 사용합니다. 보고 지침에서 나중에 변경할 수 있습니다.":
           "입력한 지침은 이 취합의 보고서를 갱신할 때마다 적용됩니다."}</small>
       </>}

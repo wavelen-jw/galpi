@@ -1,0 +1,101 @@
+import {useEffect,useRef,useState} from "react";
+import {Modal} from "./ui";
+import {request,type TeamClient} from "./Teams";
+import {failure,agency,type Recipient} from "./CollectionMail";
+import type {Doc} from "./chatTypes";
+
+export type PriorForm={id:string;file:string;title:string};
+type Job={id:string;title:string;deadline:string;total:number};
+export type Source="previous"|"document"|{paste:string};
+type Result={rows:Recipient[];previous?:PriorForm};
+type Props={
+  client:TeamClient;files:Doc[];source:Source;excluded:Set<string>;hasForm:boolean;
+  close:()=>void;apply:(result:Result)=>void;
+};
+
+export function RosterPicker({client,files,source,excluded,hasForm,apply,close}:Props){
+  const [jobs,setJobs]=useState<Job[]>();
+  const [result,show]=useState<Result>();
+  const [loading,lock]=useState(false);
+  const [error,fail]=useState("");
+  const [keep,setKeep]=useState(true);
+  const file=useRef<HTMLInputElement>(null);
+  useEffect(()=>{
+    let active=true;
+    async function load(){
+      if(source==="document")return;
+      try{
+        if(source==="previous"){
+          const list=await request(client,"/collections");
+          if(active)setJobs(list);
+        }else{
+          const form=new FormData();
+          form.set("text",source.paste);
+          const rows=await request(client,"/collections/roster","POST",form);
+          if(active)show({rows});
+        }
+      }catch(e){if(active)fail(failure(e));}
+    }
+    void load();
+    return ()=>{active=false;};
+  },[client,source]);
+  async function choose(item:Job|File|Doc){
+    lock(true);fail("");show(undefined);
+    try{
+      if("total" in item){
+        const old=await request(client,"/collections/"+item.id+"/roster");
+        const rows=old.names.flatMap((name:string)=>(Object.hasOwn(old.contacts,name)?old.contacts[name]:[""]).map((email:string)=>({name,email})));
+        show({rows,previous:{id:item.id,title:item.title,file:old.file}});
+      }else{
+        const form=new FormData();
+        if(item instanceof File)form.set("file",item);
+        else form.set("source",item.id);
+        show({rows:await request(client,"/collections/roster","POST",form)});
+      }
+    }catch(e){fail(failure(e));}
+    finally{lock(false);}
+  }
+  const rows=result?.rows.filter(r=>!excluded.has(agency(r.name)))??[];
+  const names=new Set(rows.map(r=>agency(r.name)));
+  const addresses=rows.filter(r=>r.email);
+  const previous=result?.previous;
+  function accept(original?:PriorForm){
+    apply({rows:keep?rows:rows.map(({name})=>({name,email:""})),previous:original});
+  }
+  return <Modal title={source==="previous"?"이전 취합에서 가져오기":"대상 기관 확인"} close={close} variant="collection">
+    <div className="panel-body roster-picker">
+      {source==="previous"&&!result&&<>
+        <p>기존 명단을 가져옵니다. 새 업무에는 제출본과 작성 링크가 복사되지 않습니다.</p>
+        {jobs?.map(job=><button className="collection-job" key={job.id} disabled={loading} onClick={()=>void choose(job)}>
+          <span><strong>{job.title}</strong><small>{job.total}곳 · 기한 {job.deadline}</small></span>
+        </button>)}
+        {jobs?.length===0&&<p>이전에 시작한 취합이 없습니다. 공문을 선택하거나 엑셀 명단을 붙여 넣으세요.</p>}
+      </>}
+      {source==="document"&&<>
+        <p>공문의 ‘수신’ 또는 ‘수신처’와 표의 ‘기관명’ 열을 찾습니다. 작성 서식은 그대로 유지됩니다.</p>
+        {files.map(doc=><button className="collection-job" key={doc.id} disabled={loading} onClick={()=>void choose(doc)}>
+          대화 첨부 · {doc.name}</button>)}
+        <input type="file" ref={file} hidden accept=".hwpx" onChange={e=>{
+          const selected=e.target.files?.[0];e.target.value="";if(selected)void choose(selected);
+        }}/>
+        <button className="secondary" disabled={loading} onClick={()=>file.current?.click()}>공문·명단 HWPX 선택</button>
+      </>}
+      {(loading||!error&&!result&&(source==="previous"?!jobs:typeof source==="object"))&&<p role="status">명단을 읽고 있습니다.</p>}
+      {error&&<p role="alert">{error}</p>}
+      {result&&<>
+        {previous&&<strong>{previous.title}</strong>}
+        {rows.length?<><b>대상 {names.size}곳{rows.length>names.size&&" · 중복 "+(rows.length-names.size)+"개 제외"}</b>
+          <ul>{rows.map(({name,email},i)=><li key={i}>{name} {email&&<small>{email}</small>}</li>)}</ul>
+          {!!addresses.length&&<label><input type="checkbox" checked={keep} onChange={e=>setKeep(e.target.checked)}/>
+            메일 주소도 저장해 작성 링크와 함께 복사</label>}
+          <small>기존 명단에 추가합니다. 시작 전에 기관명을 수정할 수 있습니다.</small>
+          <button className="primary" onClick={()=>accept(previous)}>
+            {previous&&!hasForm?"명단과 원본 서식 가져오기":"명단 가져오기"}</button>
+          {previous&&!hasForm&&<button className="secondary" onClick={()=>accept()}>명단만 가져오기</button>}
+        </>:<p role="alert">가져올 기관이 없습니다. 기관명 열을 복사해 대상 기관에 붙여 넣으세요.</p>}
+        {result.rows.length>rows.length&&<small>대화에서 제외한 기관은 가져오지 않습니다.</small>}
+        {previous&&<button className="collection-more" onClick={()=>show(undefined)}>다른 취합 선택</button>}
+      </>}
+    </div>
+  </Modal>;
+}

@@ -296,13 +296,13 @@ def install(app, routes, user_auth):
         return status(user, request.scope["galpi.session"])
 
     @routes.post("/teams/collections/mail/works/connect")
-    def authorize(user: Annotated[str, user_auth], request: Request):
+    def authorize(user: Annotated[str, user_auth], request: Request, send: bool = False, contacts: bool = False):
         try:
             return works_auth.begin(
                 store,
                 user,
                 request.scope["galpi.session"],
-                app.state.onedit.config.host,
+                app.state.onedit.config.host, send=send, contacts=contacts,
             )
         except works_auth.Interrupted:
             raise HTTPException(503, "mail_unavailable") from None

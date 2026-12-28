@@ -62,6 +62,12 @@ class SyntheticReportModel(Luna):
                          prior="previous" in data, total=data["slots"]["M1"],
                          comparison=data["stage"].get("M1Change"),
                          protected=len(data.get("previous", {}).get("protected", [])))
+            if data.get("responses"):
+                trace["responses"] = {
+                    group["field"]: dict(covered=data["slots"][total],
+                                         counts={v: data["slots"][k] for k, v in group["answers"].items()})
+                    for total, group in data["responses"].items()
+                }
         elif len(inputs) == 3 and inputs[1]["role"] == "assistant":
             trace = dict(stage="format")
         else:

@@ -197,7 +197,7 @@ def scope_limits(command):
     # checks alive together. Reserve their peak before launching Chromium.
     if any(Path(arg).name == "galpi_teams_browser.py" for arg in command) and {
         "--collection", "--collection-mail", "--collection-works",
-        "--collection-review", "--collection-report",
+        "--collection-review", "--collection-report", "--collection-agent",
     }.intersection(command):
         return 2560, 2816
     if os.getenv("GALPI_QA_LIGHT") == "1":

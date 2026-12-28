@@ -52,6 +52,17 @@ def test_decimal_net_reconciles_same_named_agencies_and_exclusions():
     )
 
 
+def test_current_value_and_delta_are_bound_to_the_correct_agency_and_field():
+    old = [item("u", "2"), item("v", "0")]
+    current = [dict(item(k, "7", 2), agency=ref) for k, ref in (("u", "A1"), ("v", "A2"))]
+    change = brief.movement(dict(baseline=old, instruction=""), current)
+    data = dict(
+        agencies={"A1": {"values": {"A1_1": "집행액", "A1_2": "잔액"}}, "A2": {"values": {"A2_1": "집행액"}}},
+        slots={"A1_1": "7억원", "A1_2": "7억원", "A2_1": "7억원"},
+    )
+    assert brief.current_refs(change, current, data) == ["M1", "A1_1"]
+
+
 @pytest.mark.parametrize("cause", ["amounts", "label", "unit", "partial", "missing"])
 def test_no_unverified_delta_when_coverage_or_metric_changes(cause):
     before = [item("u", "2"), item("v", "1")]
@@ -116,8 +127,9 @@ def test_refreshing_local_status_does_not_duplicate_counts_or_pin_an_outdated_wa
     ]
     task = dict(workload=dict(missing=3, editing=2, incomplete=1, held=2))
     tracked = brief.integrate(task, rows)
-    assert "미반영 6곳(미제출 3곳, 작성 중 2곳, 보완 필요 1곳)" in tracked[-1]["auto"]
-    assert "2곳은 이전본 반영 중" in tracked[-1]["auto"]
+    assert "미반영 6곳(미제출 3곳, 작성 중 2곳, 보완 필요 1곳)" in tracked[1]["auto"]
+    assert "2곳은 이전본 반영 중" in tracked[1]["auto"]
+    assert tracked[2]["id"] == "followup" and tracked[2]["section"] == "제출 현황"
     assert brief.integrate(task, tracked) == tracked
     task["workload"] = dict(missing=0, editing=0, incomplete=0, held=0)
     updated = brief.integrate(task, tracked)

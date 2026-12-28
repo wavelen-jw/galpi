@@ -15,6 +15,7 @@ from . import collection_recovery as recovery
 from . import collection_briefing as briefing
 from .backend.materials import ingest
 from .backend.store import dump, digest, now, uid
+from .onedit import weekly
 from .teams import require
 
 log = logging.getLogger(__name__)
@@ -98,7 +99,7 @@ def summaries(db, user):
         targets[row["collection"]].append(row)
     result = []
     for row in db.execute(
-        """SELECT c.id,c.title,c.deadline,r.state,r.version AS expected_version,
+        """SELECT c.id,c.title,c.deadline,c.request_id,r.state,r.version AS expected_version,
                   r.generation AS expected_generation,r.requested AS expected_time,
                   m.job IS NOT NULL AND m.success IS NULL AS mail_pending,
                   json_extract(p.lines,'$[0].headline') AS headline,
@@ -118,6 +119,8 @@ def summaries(db, user):
         summary = dict(id=row["id"], title=row["title"], deadline=row["deadline"],
                        total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
                        reportStatus=status, reportCount=len(items), mailPending=bool(row["mail_pending"]))
+        if row["request_id"].startswith("chat-"):
+            summary["requestId"] = row["request_id"]
         if status == "ready" and row["headline"] and row["checked_totals"] == "v2":
             summary["headline"] = row["headline"]
         result.append(summary)
@@ -362,7 +365,7 @@ def overlay(rows, edits):
 def manuscripts(title, rows):
     # Shorten the manuscript before a new layout, never touch the exported HWPX.
     last = None
-    for level in range(3):
+    for level in range(4):
         selected = []
         body = ["## " + title]
         sections = dict.fromkeys(r["section"] for r in rows)
@@ -379,14 +382,20 @@ def manuscripts(title, rows):
                 if not row["edited"] and level:
                     if row.get("omitShort"):
                         continue
+                    # The formatting pass marks independent background examples.
+                    # Never trim a changed claim, an edit or the only finding.
+                    if (level >= 2 and row.get("supplement") and not row.get("invalidated")
+                            and any(r.get("raw") and not r.get("supplement")
+                                    and r["section"] not in trailing for r in rows)):
+                        continue
                     if (
                         row["id"] == "examples" and not row.get("raw")
                         and not any(ref.startswith("M") or ref in ("기한", "기준", "현황") for ref in row.get("refs", []))
-                        and level == 2
+                        and level >= 2
                         and any(r["id"] in ("metrics", "analysis") for r in rows)
                     ):
                         continue
-                    if row["id"] not in ("metrics", "comparison", "correction") or level == 2:
+                    if row["id"] not in ("metrics", "comparison", "correction") or level == 3:
                         text = row["short"]
                 item = dict(row, text=text, auto=text if not row["edited"] else row["auto"])
                 if row["edited"] or level:
@@ -556,6 +565,8 @@ def result_title(title, interim):
     if title.endswith(label):
         return title
     stem = re.sub(r"(?:^|\s+)(?:중간\s*|종합\s*)?결과$", "", title)
+    if stem == title:
+        stem = re.sub(r"(?<=\S)\s+취합$", "", stem)
     return f"{stem} {label}".strip()
 
 
@@ -606,6 +617,7 @@ async def build(bridge, job):
         task["movement"] = None if task.get("once") else briefing.movement(task, facts)
         stage = "ai" if task["destination"] else "layout"
         error = "overflow"
+        standalone = None
         async for markdown, selected, guard in layouts(store, task, facts):
             with store.db() as db:
                 if not active(db, task):
@@ -627,21 +639,31 @@ async def build(bridge, job):
                 if result.get("pages") != 1 or result.get("overflow") is not False:
                     error = "integrity"
                     break
-                stage = "integrity"
-                # Show one comparable total on the manager's list. Bind it to the exact
-                # publication, without parsing an AI draft or changing the HWPX.
-                metrics, ranked, totals, _, _ = analysis.measures(facts, task["instruction"])
-                if (ranked and len(totals[ranked[0]]) == len(facts)
-                        and not any(f["audit"]["problems"] for f in facts)):
-                    selected[0]["checkedTotals"] = "v2"
-                    label, value = metrics[0]
-                    selected[0]["headline"] = f"{label} 합계 {value}"
-                await asyncio.to_thread(publish, store, task, items, selected, result, guard is not None, guard)
-                return
+                # The compilation uses the first submission's paper. Keep
+                # the best standalone draft while trying shorter manuscripts.
+                if await asyncio.to_thread(weekly.cover_overflows, bridge, result["hwpx"], items[0]["hash"]):
+                    if standalone is None:
+                        standalone = selected, result, guard
+                    error = "overflow"
+                    stage = "ai" if guard else "layout"
+                    continue
+                standalone = selected, result, guard
+                break
             if error != "overflow":
                 break
             stage = "ai" if guard else "layout"
-        failure = recovery.failure(error)
+        if standalone is None:
+            failure = recovery.failure(error)
+        else:
+            stage = "integrity"
+            selected, result, guard = standalone
+            # Bind the headline to this publication without parsing the draft.
+            metrics, ranked, totals, _, _ = analysis.measures(facts, task["instruction"])
+            if ranked and len(totals[ranked[0]]) == len(facts) and not any(f["audit"]["problems"] for f in facts):
+                selected[0]["checkedTotals"] = "v2"
+                label, value = metrics[0]
+                selected[0]["headline"] = f"{label} 합계 {value}"
+            await asyncio.to_thread(publish, store, task, items, selected, result, guard is not None, guard)
     except compilation.Superseded:
         return
     except Exception as exc:
