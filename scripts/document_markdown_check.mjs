@@ -30,6 +30,9 @@ test("a proposed filename uses a safe title or topic, never table cells or a lit
   assert.equal(title("초안입니다.\n\n## **간부 보고자료**\n\n본문","이전 질문"),"간부 보고자료");
   assert.equal(title(table,"다음과 같이 숫자를 확인해줘"),"새 문서");
   assert.equal(title(table,"시범마을"),"시범마을");
+  assert.equal(title(table,"첫 질문","본문과 검토 메모의 인원과 장소를 표로 구분해 줘"),"본문과 검토 메모의 인원과 장소 구분");
+  assert.equal(title(table,"첫 질문","첨부한 파일만 보고 예산 내역을 표로 정리해 줘"),"예산 내역");
+  assert.equal(title(table,"첫 질문","담당 010-1111-2222"),"새 문서");
   assert.equal(title("## **주민회의 자료** [S1]","주제"),"주민회의 자료");
   assert.equal(title("# 홍길동 01012341234","주민센터 운영"),"주민센터 운영");
   assert.equal(title("## 정책: 검토/예산* 신규?"),"정책 검토 예산 신규");
@@ -116,4 +119,16 @@ test("only a subtitle may acquire Onedit’s heading marker",()=>{
   verifyBasic(spec,preview);
   assert.throws(()=>verifyBasic(spec,preview.with(2,p("□ 보존"))));
   assert.throws(()=>verifyBasic(spec,preview.with(1,p("□ 변경"))));
+});
+
+test("report clipboard keeps GFM tables, emphasis, prose and literal references",async()=>{
+  const code=await build({entryPoints:["web/reportClipboard.ts"],platform:"node",format:"esm",bundle:true,write:false});
+  const {reportClipboard}=await import("data:text/javascript;base64,"+Buffer.from(code.outputFiles[0].contents).toString("base64"));
+  const {reportCopy}=await import("../web/citations.ts");
+  const raw="|항목|인원|비고|\n|---|---|---|\n|교육|**38명** [S1]|[참고] [S1·S2]|\n\n- 경고 [S1]\n- `[S2]` [S99]";
+  const {text,html}=reportClipboard(reportCopy(raw,2));
+  assert.equal(text,"항목\t인원\t비고\n교육\t38명\t[참고]\n\n• 경고\n• [S2] [S99]");
+  assert.match(html,/<table.*<strong>38명<\/strong>/);
+  assert.doesNotMatch(html,/\[S1/);
+  assert.doesNotMatch(reportClipboard("<img src=x onerror=alert(1)>").html,/<img/);
 });

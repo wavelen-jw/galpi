@@ -1266,6 +1266,60 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
         close_profile(p)
 
 
+def check_report_copy(p, luna):
+    msg=p.get_by_label("메시지",exact=True)
+    p.get_by_role("combobox",name="대화 모델").select_option("luna")
+    luna.replies=["실습 장소는 미정이며 교육 인원은 38명입니다."]
+    msg.fill("교육 계획을 간부 보고용으로 요약해 줘")
+    btn(p,"전송").click()
+    expect(p.locator("article .markdown").last).to_contain_text("38명",timeout=15000)
+    p.locator('input[type=file][multiple]').first.set_input_files({"name":"교육안.txt","mimeType":"text/plain","buffer":"교육 인원은 38명입니다. 장소는 미정입니다.".encode()})
+    expect(p.locator(".uploads")).to_contain_text("교육안.txt")
+    answer="""| 항목 | 표현 | 구분 | 해석 |
+|---|---|---|---|
+| 인원 | **38명** | 본문 | 교육 인원으로 기재됨. [S1] |
+| 장소 | 미정 | 본문 | 확인 필요 [S1] |
+| 보완 | 검토 | [참고] | 확인 [S1] |
+| 비고 | 미정 | [자료 1] | 검토 [S1] |
+
+주의사항은 원문을 확인하세요. [S1]"""
+    luna.replies=[answer]
+    msg.fill("본문과 검토 메모의 인원과 장소를 표로 구분해 줘")
+    btn(p,"전송").click()
+    expect(p.locator("article")).to_have_count(2,timeout=12000)
+    article=p.locator("article").last
+    report=btn(article,"보고용 복사")
+    expect(btn(article,"재생성")).to_be_enabled(timeout=12000)
+    expect(report).to_be_visible(timeout=15000)
+    p.context.grant_permissions(['clipboard-read','clipboard-write'])
+    p.evaluate("navigator.clipboard.writeText('QA')")
+    btn(article,"원문 복사").click()
+    p.wait_for_function("async () => (await navigator.clipboard.readText()).includes('[S1]')",timeout=5000)
+    raw=p.evaluate("navigator.clipboard.readText()")
+    assert raw.count("[S1]")==5 and "**38명**" in raw
+    report.click()
+    p.wait_for_function("async () => !(await navigator.clipboard.readText()).includes('[S1]')",timeout=5000)
+    plain=p.evaluate("navigator.clipboard.readText()")
+    html=p.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
+    assert all(x not in plain for x in ["[S1]","**","---","|"])
+    assert "인원\t38명\t본문\t교육 인원으로 기재됨." in plain
+    assert "[자료 1]" in plain and "[참고]" in plain and "주의사항" in plain
+    assert "<table" in html and "<strong>38명</strong>" in html and "[S1]" not in html
+    cite=article.locator("td .inline-citation").nth(2)
+    for mode in ["esc","close"]:
+        cite.click()
+        modal=p.get_by_role("dialog",name="출처 원문")
+        expect(modal).to_be_visible()
+        if mode=="esc":p.keyboard.press("Escape")
+        else:btn(modal,"원문 닫기").click()
+        expect(cite).to_be_focused(timeout=2200)
+    card=btn(article,"한글 문서로 열기")
+    card.click()
+    expect(p.locator(".editor-status")).to_contain_text("저장 전",timeout=45000)
+    expect(p.locator(".doc-selection")).to_contain_text("본문과 검토 메모의 인원과 장소 구분.hwpx")
+    print("PASS report clipboard, citation focus and follow-up document name")
+
+
 def run(root, browser):
     os.environ.update(
         GALPI_HOME=str(root),
@@ -1422,6 +1476,11 @@ def run(root, browser):
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
         expect(p.locator(".start-examples")).to_have_count(0)
         composer=p.get_by_label("메시지",exact=True)
+        if os.getenv("CHECK_REPORT_COPY"):
+            check_report_copy(p, luna)
+            close_profile(p)
+            assert not issues, issues
+            return
         if os.getenv("CHECK_COMPOSER_RETURN"):
             check_composer_return(p, luna, solar)
             close_profile(p)

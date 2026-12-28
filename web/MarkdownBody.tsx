@@ -36,7 +36,7 @@ export default function MarkdownBody({ text,source:open,count=0 }: {text:string;
   return <div className="markdown" dir="auto">
     <Markdown remarkPlugins={[gfm]} rehypePlugins={open&&count?[citationButtons(count)]:[]} components={{
       button: ({value,children}) => <button type="button" className="inline-citation" aria-label={"근거 S"+value+" 원문 보기"}
-        onClick={()=>open?.(Number(value)-1)}>{children}</button>,
+        onClick={event=>{event.currentTarget.focus({preventScroll:true});open?.(Number(value)-1);}}>{children}</button>,
       li: ({node, ...props})=>{
         const offset=node?.position?.start.offset;
         const number=offset===undefined ? undefined : source.slice(offset,offset+11).match(/^(\d{1,9})[.)]\s/);

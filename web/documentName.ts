@@ -32,6 +32,17 @@ export function documentTitle(body:string,topic="",question="") {
     const title=safe(header.replace(/^#{1,6}\s+/,"").replace(/\*\*/g,""));
     if(title)return title;
   }
+  // A follow-up can concern a different document from the first turn.
+  if(request.trim()){
+    const subject=request.trim().split(/[\r\n]/,1)[0]
+      .replace(/^(?:첨부(?:한|된)?\s*(?:파일|자료|문서)(?:만|을|를)?\s*(?:보고|참고해|바탕으로)\s*)/u,"")
+      .replace(/(?:을|를)?\s*(?:(?:표|목록|한글 문서)(?:로|으로)\s*)?(구분|비교|분석|검토|요약|정리|작성|생성|만들어|보여)(?:해)?\s*(?:줘|주세요|주십시오)[.!?。]*$/u,
+        (_,verb:string)=>["구분","비교","분석","검토","요약"].includes(verb)?" "+verb:"")
+      .trim();
+    if(subject && subject.length<=40 && !/(?:해줘|해주세요|작성해|알려줘|다음과 같이|^(?:위 내용|이것|다시|한글 문서|아래|다음)$)/.test(subject))
+      return safe(subject)||"새 문서";
+    return "새 문서";
+  }
   // A conversation title can be an automatically truncated request. Keep just the topic.
   const original=topic.slice(0,256).split(/[\n\r]/,1)[0].trim();
   const shorter=original

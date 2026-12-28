@@ -2224,8 +2224,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               }}
               showText={body=>EV(body,undefined,"",undefined,true)}
               save={answer=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}
-              copy={(id,answer)=>act(async()=>{
-                await navigator.clipboard.writeText(answer);
+              copy={(id,answer,report)=>act(async()=>{
+                if(report)await (await import("./reportClipboard")).copyReport(answer);
+                else await navigator.clipboard.writeText(answer);
                 setCopied(id);
               })}
               repeat={(t,regen)=>{

@@ -78,7 +78,7 @@ type Props = {
   copied: boolean; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
   source: (n: number) => void; showText: (value: string) => void;
-  save: (answer: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
+  save: (answer: string) => void; copy: (answer: string, report?:boolean) => void; repeat: (regen: boolean) => void;
 };
 
 type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
@@ -91,7 +91,7 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
   web: boolean;
   personal: boolean;
   memories: () => void;
-  copy: (id: string, answer: string) => void;
+  copy: (id: string, answer: string, report?:boolean) => void;
   source: (turn: Turn, index: number) => void;
   repeat: (turn: Turn, regenerate: boolean) => void;
 };
@@ -113,7 +113,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
     download={p.download} source={i=>p.source(t,i)} showText={p.showText}
-    save={p.save} copy={answer=>p.copy(t.id,answer)} repeat={regen=>p.repeat(t,regen)}/>;
+    save={p.save} copy={(answer,report)=>p.copy(t.id,answer,report)} repeat={regen=>p.repeat(t,regen)}/>;
   return <>{p.spotlight && item(p.spotlight,-1)}{p.gap}{p.turns.map(item)}</>;
 });
 
@@ -131,6 +131,7 @@ function Message(p: Props) {
     return () => observer.disconnect();
   }, [ready,p.earlier]);
   const full=ready || !p.earlier;
+  const openSource=useAction(p.source);
   const t = p.turn;
   // Studio results keep source links and document actions, including on older mixed threads.
   const canRepeat = !p.readOnly && !p.studio && !t.receipts?.some(r=>
@@ -205,7 +206,7 @@ function Message(p: Props) {
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
-      {full ? <Body text={display} source={p.readOnly?undefined:p.source} count={t.refs.length}/> : <PlainBody text={display}/>}
+      {full ? <Body text={display} source={p.readOnly?undefined:openSource} count={t.refs.length}/> : <PlainBody text={display}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">
@@ -269,7 +270,7 @@ function Message(p: Props) {
             }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
-          {clean!==answer && <button onClick={()=>p.copy(clean)} title="본문과 표에서 출처 번호를 제외하고 복사">보고용 복사</button>}
+          {clean.trim() && <button onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다.">보고용 복사</button>}
           <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(answer)}>
             <Icon name="download" size={18}/>
           </button>
