@@ -80,7 +80,7 @@ EDITOR_HTML = """
 
 EDITOR_SCRIPT = r"""
 const roles = {search:'검색', read:'원문 조회'};
-const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'판본', updated:'갱신 시각'};
+const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'판본', updated:'갱신 시각',cursor:'다음 페이지 커서 경로'};
 const statLabels = {subject:'대상', period:'시점', value:'값', indicator:'지표', unit:'단위', source:'출처 기관',
   total:'전체 건수', pages:'전체 페이지 수'};
 const statMetadata = key=>key==='total' || key==='pages';
@@ -264,6 +264,7 @@ function findValue(value, path) {
 function mapping(role) {
   const fields={};
   for (const key of Object.keys(fieldLabels)) {
+    if(key==='cursor'&&role!=='search')continue;
     const path=el(role+'-'+key).value.trim();
     if (path) fields[key]=path;
   }
@@ -367,6 +368,7 @@ function responseEditor(role, target, op, sample) {
   members.id=role+'-item-options';
   const controls={};
   for (const [key,text] of Object.entries(fieldLabels)) {
+    if(key==='cursor'&&role!=='search')continue;
     const control=controls[key]=textField(op.fields?.[key],240,key==='list' ? '전체 응답' : '자동 인식');
     control.id=role+'-'+key;
     if (key!=='list') control.setAttribute('list',members.id);
@@ -380,7 +382,7 @@ function responseEditor(role, target, op, sample) {
   }
   const choices=node('div','','field-browser'), toolbar=node('div','','fields');
   const destination=selectField({attribute:'본문에 항목 추가', ...Object.fromEntries(
-    Object.entries(fieldLabels).filter(([key])=>key!=='list'))});
+    Object.entries(fieldLabels).filter(([key])=>key!=='list'&&key!=='cursor'))});
   destination.id=role+'-destination';
   const filter=textField('',120,'경로나 값으로 찾기');
   filter.type='search';

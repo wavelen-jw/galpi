@@ -130,6 +130,9 @@ function focusPanel() {
 function names(ids, names) {
   return ids.map(id => names[id] || id).join(', ');
 }
+// Keep just the former routing and schema in this page. Never replay grants or login state.
+let priorMapping;
+const technical=['endpoint','operations','search_tool','read_tool','search_param','read_param','read_only'];
 function show(item, trial={}) {
   if (!item) return edit();
   catalog=[];
@@ -183,6 +186,7 @@ function show(item, trial={}) {
     [item.orgs.join(', '), names(item.users,data.accounts)].filter(Boolean).join(' · '));
   line('허용 모델', names(item.models, data.models));
   el('managed').hidden = !item.managed;
+  el('undoMapping').hidden=!!item.managed||priorMapping?.id!==item.id||priorMapping?.kind!==item.kind;
   el('modify').hidden = el('delete').hidden = Boolean(item.managed);
   el('blocked').hidden = !item.blocked;
   el('pause').hidden = !item.enabled;
@@ -354,6 +358,11 @@ async function send(action, extra={}) {
     const selected = result.id || current.id;
     const item = updated.items.find(item=>item.id===selected) ||
       updated.items.find(item=>!data.items.some(old=>old.id===item.id));
+    if(action==='save' && current.id && item?.id===current.id){
+      const old=data.items.find(i=>i.id===current.id);
+      if(old)priorMapping={id:old.id,kind:old.kind,values:Object.fromEntries(technical.map(k=>[k,old[k]]))};
+    }
+    if(action==='delete' && priorMapping?.id===current.id)priorMapping=undefined;
     delete updated.result;
     data = updated;
     root.inert = false;
@@ -452,6 +461,15 @@ el('revokeMember').onclick = () => {
 el('revokeLogins').onclick = () => {
   if (confirm('이 자료원의 모든 개인 인증과 기존 조회 권한을 회수할까요? 사용자는 다시 인증해야 합니다.')) send('revokeLogins');
 };
+el('undoMapping').onclick=()=>change(()=>{
+  if(priorMapping?.id!==current.id||current.managed)return;
+  lastTest=reviewedSchema=undefined;
+  const saved=current;
+  edit({...saved,...priorMapping.values});
+  current=saved;
+  dirty=true;
+  notice('직전 주소와 작업 설정을 불러왔습니다. 인증·이용 대상은 현재 설정입니다. 확인 후 저장하고 다시 시험하세요.');
+});
 el('modify').onclick = () => change(() => edit(current));
 el('audience').onchange = permissions;
 el('endpoint').oninput = sourceChanged;
@@ -474,7 +492,14 @@ form.onsubmit = event => {
   if (!c.models.length) return notice('허용 모델을 하나 이상 선택하세요.',true);
   if (c.audience !== 'all' && !c.users.length && !c.orgs.length)
     return notice('이용할 사용자 또는 기관을 선택하세요.',true);
-  if (current.enabled && !confirm('수정 내용을 저장하면 연결 시험과 활성화를 다시 할 때까지 사용이 중지됩니다. 저장할까요?')) return;
+  if(current.id){
+    const diff=[['연결 주소',['endpoint']],['작업·입력·반환 항목',technical.slice(1)],
+      ['인증',['personal','oauth','auth','header']],['사용 대상',['audience','users','orgs','models']],
+      ['이름·설명',['name','description']]].filter(([,keys])=>keys.some(k=>JSON.stringify(current[k]||null)!==JSON.stringify(c[k]||null))).map(([label])=>label);
+    if(el('secret').value)diff.push('인증값 교체');
+    const summary=diff.length?'변경 항목 · '+diff.join(', '):'연결 설정 다시 저장';
+    if(current.enabled&&!confirm(summary+' · 저장 후 다시 시험하고 활성화할 때까지 사용이 중지됩니다. 저장할까요?'))return;
+  }
   send('save',{config:c,secret:c.auth==='none' ? '' : el('secret').value});
 };
 el('tester').onsubmit = event => {
@@ -547,7 +572,7 @@ def dashboard(uid: str, data: dict) -> str:
                     continue
                 public = {k: op[k] for k in ("name", "method", "tool", "endpoint", "id_input") if k in op}
                 public["fields"] = {k:v for k,v in op.get("fields",{}).items()
-                                    if k in ("list","id","title","body","url","version","updated")}
+                                    if k in ("list","id","title","body","url","version","updated","cursor")}
                 if "attributes" in op:
                     public["attributes"] = [{k:a[k] for k in ("label","path") if k in a}
                                             for a in op["attributes"]]
@@ -600,7 +625,7 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="line">
 <button id="enable">활성화</button><button id="pause" hidden>중지</button>
 <button id="market-open" class="secondary">마켓 게시 관리</button>
-<button id="revokeLogins" class="secondary" hidden>개인 인증 일괄 회수</button><button id="modify" class="secondary">수정</button><button id="delete" class="delete">삭제</button>
+<button id="revokeLogins" class="secondary" hidden>개인 인증 일괄 회수</button><button id="modify" class="secondary">수정</button><button id="undoMapping" class="secondary" hidden>직전 연결 설정 불러오기</button><button id="delete" class="delete">삭제</button>
 </div>
 <div class="block" id="memberAuth" hidden>
 <label>사용자별 인증 관리<select id="memberAccount"></select></label>

@@ -2568,6 +2568,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }}/>}
     {plugins.dialog}
     {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
+      uploadOriginal={blocked||demo.enabled?undefined:file=>{if(marketContext()===sourceBinding){setSourceDialog(undefined);void navigate(()=>uploadBatch([file]));}}}
       model={model} workspace={sourceSpace} onlyId={skillSource?.id??sourceDialog.source} close={()=>setSourceDialog(undefined)}
       openLibrary={()=>{setSourceDialog(undefined);openSettings("library",false,true);}}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}

@@ -848,6 +848,10 @@ class Registry:
                 result = self._remember(db, current, records, scope, model, action)
                 if result["records"]:
                     record_use(db, uid, "connector", current["id"])
+                if records and action=="search" and records[0].get("cursor"):
+                    result["nextCursor"]=records[0]["cursor"]
+                if records and action=="read" and records[0].get("file"):
+                    result["file"]=records[0]["file"]
                 return result
         if current.get("personal"):
             logins.discard(self, retired)
@@ -862,6 +866,8 @@ class Registry:
             return info
         ops = item["operations"]
         info["inputs"] = operations.public_inputs(ops["search"])
+        if ops["search"]["fields"].get("cursor"):
+            info["cursorInput"]=operations.cursor_input(ops["search"])
         if "read" in ops:
             info.update(read_inputs=operations.public_inputs(ops["read"]),
                         read_host=self.network.endpoint(ops["read"]["endpoint"]).host)

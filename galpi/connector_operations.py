@@ -1,6 +1,10 @@
 """Reviewed operation bindings used by admin tests, deployments and member queries."""
 from datetime import date, datetime, timezone
 import csv
+from base64 import b64encode
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
 from io import StringIO
 import json
 import math
@@ -18,7 +22,7 @@ from .connector_network import operation_url
 
 NAME = re.compile(r"[a-zA-Z0-9_.-]{1,80}")
 PRIVATE = re.compile(r"pass(word|wd)|credential|secret|authorization|api[-_]?key|access[-_]?token|^token$|^cookie$", re.I)
-FIELDS = {"list", "id", "title", "body", "url", "version", "updated"}
+FIELDS = {"list", "id", "title", "body", "url", "version", "updated", "cursor"}
 STATISTICS_KEYS = {"subject", "period", "value", "indicator", "unit", "source", "fixed_unit",
                    "total", "pages", "page", "page_size"}
 
@@ -106,6 +110,12 @@ def _inputs(rows, method, url):
                 raise ValueError
         inputs.append(entry)
     return inputs
+
+
+def cursor_input(op):
+    return next((i["name"] for i in op["inputs"] if i["type"]=="string" and not i["required"]
+                 and not i.get("choices") and "default" not in i and i["in"]!="path"
+                 and i["name"].lower().replace("_","") in ("cursor","after")),None)
 
 
 def _path(path):
@@ -209,6 +219,8 @@ def validate(config, raw, network):
         for key, path in fields.items():
             if path == "":
                 continue
+            if key=="cursor" and (role!="search" or not cursor_input(out)):
+                raise InvalidInput("검색 조건에 선택 입력 문자열 cursor 또는 after을 지정하세요.")
             out["fields"][key] = _path(path)
         if attributes := _attributes(op.get("attributes", [])):
             out["attributes"] = attributes
@@ -399,6 +411,22 @@ def _scrub(data, headers):
     return result
 
 
+class Original:
+    # Bytes never enter search results, stored citations, model context or admin preview.
+    def __init__(self, raw, media):
+        if media=="application/pdf" and raw.startswith(b"%PDF-") and b"%%EOF" in raw[-1024:]:
+            self.ext="pdf"
+        elif media in ("application/hwp+zip","application/vnd.hancom.hwpx","application/vnd.hancom.hwpx+zip"):
+            with ZipFile(BytesIO(raw)) as archive:
+                if (len(archive.infolist())>512 or sum(i.file_size for i in archive.infolist())>24000000
+                        or not {"Contents/content.hpf","Contents/section0.xml"}<=set(archive.namelist())):
+                    raise ValueError("remote_format")
+            self.ext="hwpx"
+        else:
+            raise ValueError("remote_format")
+        self.raw=raw
+
+
 def response(op, args, headers, transport, *, parse_float=None, document_list=False):
     """Run one approved operation. Statistics retain decimal literals before mapping."""
     address = httpx.URL(op["endpoint"])
@@ -413,11 +441,17 @@ def response(op, args, headers, transport, *, parse_float=None, document_list=Fa
         body = group("body") if op["method"]=="POST" else None
         media = []
         raw = request_bytes(url,headers,transport,method=op["method"],body=body,media=media,
-                            accept="application/json, text/plain, text/markdown, text/csv")
+                            accept="application/json, text/plain, text/markdown, text/csv"+(
+                                "" if document_list or parse_float else ", application/pdf, application/hwp+zip"))
+        encoding="cp949" if media[1].lower() in ("euc-kr","ks_c_5601-1987","cp949","windows-949") else "utf-8-sig"
+        if media[0] in ("application/pdf","application/hwp+zip","application/vnd.hancom.hwpx","application/vnd.hancom.hwpx+zip") and not document_list and not parse_float:
+            if any(v.removeprefix("Bearer ").encode() in raw for v in headers.values()):
+                raise ValueError("remote_format")
+            return Original(raw,media[0]),address
         if media[0] in ("text/plain","text/markdown") and not document_list:
-            data = raw.decode("utf-8-sig")
+            data = raw.decode(encoding)
         elif media[0]=="text/csv" and document_list:
-            reader = csv.reader(StringIO(raw.decode("utf-8-sig")),strict=True)
+            reader = csv.reader(StringIO(raw.decode(encoding)),strict=True)
             try:
                 keys = next(reader,[])
                 if not keys or len(keys)>100 or len(set(keys))!=len(keys) or not all(keys):
@@ -439,10 +473,27 @@ def response(op, args, headers, transport, *, parse_float=None, document_list=Fa
 def execute(item, action, args, headers, transport, sample, *, selected=None):
     op = item["operations"][action]
     data, address = response(op,args,headers,transport,document_list=action=="search")
+    if isinstance(data,Original):
+        name=(selected or {}).get("title") or "문서"
+        row=_row(name,f"{data.ext.upper()} 원본 · {len(data.raw):,}바이트", (selected or {}).get("url",""),
+                 version=sha256(data.raw).hexdigest()[:16])
+        if sample is None:
+            row["file"]=dict(ext=data.ext,base64=b64encode(data.raw).decode("ascii"))
+        return [row]
     if sample is not None:
         sample["sample" if action=="search" else "read_sample"] = _sample(data,[160])
     locator = str(args[op["id_input"]]) if action=="read" else None
     if selected and selected.get("url") == str(httpx.URL(item["endpoint"]).copy_with(query=None)):
         # A generic search endpoint is less specific than the read request.
         selected = {"title":selected["title"]}
-    return _map(data,op,address,locator,action=="search" and "read" in item["operations"],selected=selected)
+    rows=_map(data,op,address,locator,action=="search" and "read" in item["operations"],selected=selected)
+    if rows and (path:=op["fields"].get("cursor")):
+        try:
+            cursor=_find(data,path)
+        except ValueError:
+            cursor=None  # A final page may omit the cursor.
+        if cursor and cursor!=args.get(cursor_input(op)):
+            if not _string(cursor,500) or "://" in cursor:
+                raise ValueError("mapping")
+            rows[0]["cursor"]=cursor
+    return rows

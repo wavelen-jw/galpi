@@ -10,7 +10,7 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
 type Values = Record<string,string>;
 type Group = "series" | "period";
 type Source = Binding & {personal?:boolean; oauth?:string; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
-  inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
+  cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
   can_read:boolean; statistics?:StatisticsPreview};
 export type ConnectorPick = Binding & Passage & {name:string; host:string; original?:boolean};
@@ -19,7 +19,7 @@ function selectionTitle(item:ConnectorPick) {
   const kind=item.original?"원문 · ":item.can_read?"검색 결과 · ":"";
   return kind+item.name+" · "+item.title;
 }
-type Props = {openLibrary?:()=>void;recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
+type Props = {uploadOriginal?:(file:File)=>void;openLibrary?:()=>void;recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
   {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never; question?:never} |
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
@@ -140,7 +140,7 @@ export function ConnectorSources(props:Props) {
   return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace,props.onlyId])} {...props}/>;
 }
 
-function SourceDialog({openLibrary,account, model, workspace, close, pick, recipient, onlyId, selection=[], change, review, question=""}:Props) {
+function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, close, pick, recipient, onlyId, selection=[], change, review, question=""}:Props) {
   const [inspecting,inspect] = useState(review!==undefined);
   const [preview,setPreview] = useState<{question:string; bodies:Record<string,string>}>();
   const [invalid, setInvalid] = useState(new Set<string>());
@@ -150,6 +150,9 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
   const [selected, select] = useState("");
   const [aggregateMode,setAggregateMode] = useState(false);
   const [query, setQuery] = useState("");
+  const [binary,setBinary]=useState<{ext:string;base64:string;token:string}>();
+  const [nextCursor,setCursor]=useState("");
+  const [previous,setPrevious]=useState<Values[]>([]);
   const [conditions, setConditions] = useState<Values>({});
   const [results, show] = useState<Passage[]>();
   const [reading, confirmRead] = useState<Passage>();
@@ -162,7 +165,8 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
   const opener = useRef<HTMLButtonElement|null>(null);
   const source = sources.find(s=>s.id===selected);
   const aggregate = aggregateMode && source?.statistics;
-  const fields = aggregate ? aggregate.inputs : source?.inputs;
+  const fields = aggregate ? aggregate.inputs : source?.cursorInput?
+    source.inputs?.filter(f=>f.name!==source.cursorInput):source?.inputs;
   const signedIn=!!source?.personal && (source.credentialExpires??0)>at;
   const optional = source?.kind==="worldbank" || source?.kind==="get";
 
@@ -170,6 +174,7 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
+    if(request.action==="read"||request.action==="search")setBinary(undefined);
     setBusy(request);
     warn("");
     try {
@@ -206,8 +211,8 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
           if (!visible.length && !data.offline) warn("선택한 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
         }
       }
-      else if (request.action==="search" || request.action==="aggregate") show(data.records);
-      else if (data.records.length) { confirmRead(undefined); open(data.records[0]); }
+      else if (request.action==="search" || request.action==="aggregate"){show(data.records);setCursor(data.nextCursor??"");}
+      else if (data.records.length) { confirmRead(undefined); open(data.records[0]);setBinary(data.file?{...data.file,token:data.records[0].token}:undefined); }
       else warn("선택한 자료의 원문을 찾을 수 없습니다. 다시 검색해 주세요.");
     } catch {
       if (!controller.signal.aborted) warn("자료원을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
@@ -237,7 +242,7 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
     return ()=>channel.close();
   },[source?.oauth,refresh]);
 
-  async function downloadText(row:Passage){
+  async function downloadText(row:Passage,attach=false){
     if(busy||!source||expired(row))return;
     const controller=new AbortController();
     active.current=controller;
@@ -250,6 +255,13 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
       if(!response.ok||!data.valid?.includes(row.token))throw Error();
       if(controller.signal.aborted)return;
       const link=document.createElement("a");
+      if(binary?.token===row.token){
+        const bytes=Uint8Array.from(atob(binary.base64),s=>s.charCodeAt(0));
+        const file=new File([bytes],"galpi-"+row.version+"."+binary.ext,{type:binary.ext==="pdf"?"application/pdf":"application/hwp+zip"});
+        if(attach){uploadOriginal?.(file);return;}
+        link.href=URL.createObjectURL(file);link.download=file.name;
+        link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);return;
+      }
       const text=[source.name,row.title,row.url,row.version&&"판본 "+row.version,"",row.body].join("\n");
       link.href=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
       link.download="galpi-source.txt";
@@ -295,11 +307,11 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
   function choose(id:string) {
     active.current?.abort();
     setAggregateMode(false);
-    select(id); setBusy(undefined); setQuery(""); setConditions({}); show(undefined); warn("");
+    setPrevious([]);setBinary(undefined);select(id); setBusy(undefined); setQuery(""); setConditions({}); show(undefined); warn("");
   }
 
   function back() {
-    confirmRead(undefined); open(undefined); warn("");
+    setBinary(undefined);confirmRead(undefined); open(undefined); warn("");
     requestAnimationFrame(()=>opener.current?.focus());
   }
 
@@ -405,7 +417,7 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
             aggregate={!!aggregate} initial={conditions}
             busy={!!busy} changed={()=>{show(undefined);warn("");}} submit={(values,group)=>{
               show(undefined);
-              setConditions(values);
+              setPrevious([]);setConditions(values);
               const request={id:source.id,revision:source.revision,values};
               void send(aggregate ? {...request,action:"aggregate",group} : {...request,action:"search"});
             }}/> : <form onSubmit={e=>{
@@ -438,7 +450,20 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
       {source && (!source.personal||signedIn) && results && <>
         <div className="connector-count" ref={count} role="status">{results[0]?.statistics ? "전체 집계 완료" :
           results.length ? "검색 결과 "+results.length+"건" : "검색 결과가 없습니다."}</div>
-        {!aggregate&&fields?.filter(f=>f.type==="integer"&&!f.choices&&/^(page|pageNo|pageNumber|offset)$/i.test(f.name)).slice(0,1).map(f=>{
+        {!aggregate&&source.cursorInput&&<div className="connector-actions">
+          <button className="secondary" disabled={!!busy||!previous.length} onClick={()=>{
+            const values=previous.at(-1)!;
+            setPrevious(previous.slice(0,-1));setConditions(values);
+            void send({action:"search",id:source.id,revision:source.revision,values});
+          }}>이전 페이지</button>
+          <span>{previous.length+1}쪽</span>
+          <button className="secondary" disabled={!!busy||!nextCursor||previous.length>=99} onClick={()=>{
+            const values={...conditions,[source.cursorInput!]:nextCursor};
+            setPrevious([...previous,conditions]);setConditions(values);
+            void send({action:"search",id:source.id,revision:source.revision,values});
+          }}>다음 페이지</button>
+        </div>}
+        {!aggregate&&!source.cursorInput&&fields?.filter(f=>f.type==="integer"&&!f.choices&&/^(page|pageNo|pageNumber|offset)$/i.test(f.name)).slice(0,1).map(f=>{
           const offset=f.name.toLowerCase()==="offset";
           const stepField=fields.find(v=>/^(pageSize|limit|per_page|size)$/i.test(v.name));
           const step=offset&&stepField?Number(conditions[stepField.name]??stepField.default):offset?0:1;
@@ -491,9 +516,10 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
     {!inspecting && source && (!source.personal||signedIn) && detail && <div className="panel-body connector-detail">
       <div className="connector-actions">
         {returnButton}
-        {attachButton(source,detail,true)}
+        {binary?.token===detail.token?<><small>저장하거나 첨부한 사본에는 이후 자료원 권한 회수가 적용되지 않습니다.</small>{uploadOriginal&&<button type="button" className="secondary"
+          disabled={!!busy||expired(detail)} onClick={()=>void downloadText(detail,true)}>원본 파일을 대화에 첨부</button>}</>:attachButton(source,detail,true)}
         {!pick&&<button type="button" className="secondary" disabled={!!busy||expired(detail)}
-          onClick={()=>void downloadText(detail)}>표시한 원문 TXT 저장</button>}
+          onClick={()=>void downloadText(detail)}>{binary?.token===detail.token?"원본 파일 저장":"표시한 원문 TXT 저장"}</button>}
       </div>
       {notice}
       <article>

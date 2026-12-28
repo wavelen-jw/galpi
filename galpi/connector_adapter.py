@@ -75,6 +75,7 @@ def request_bytes(url, headers, transport, *, method="GET", body=None, limit=MAX
             response.raise_for_status()
             if media is not None:
                 media.append(response.headers.get("content-type","").split(";")[0].strip().lower())
+                media.append(response.charset_encoding or "utf-8")
             raw = bytearray()
             for chunk in response.iter_bytes():
                 if len(raw) + len(chunk) > limit:
