@@ -3,7 +3,11 @@ import type {NoteTask} from "./WorkspaceNote";
 import {traceId,measureOps,enableOps} from "./operations";
 import { cellText } from "./citationDisplay";
 import {collectionDrafts} from "./collectionDraft";
-import { composerDrafts, draftPreview, fileScopeIssue, type NeedsReview, type DraftContext, type DraftFile, type DraftGap, type DraftSkill } from "./composerDraft";
+import {
+  composerDrafts, draftFiles, draftMode, draftPreview, encodeDraft, fileScopeIssue, outgoingDraft,
+  resolveDraftSkill, unavailableFile, type ComposerDraft, type NeedsReview, type DraftContext,
+  type DraftFile, type DraftGap, type DraftSkill,
+} from "./composerDraft";
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
@@ -208,17 +212,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [lostSkill,setLostSkill]=useState(false);
   const [needsReview,setNeedsReview]=useState<NeedsReview>();
   const [storageFailed,setStorageFailed]=useState(false);
-  const drafts=useRef(new Map<string,{text:string; context:DraftContext; correction:boolean}>());
   function stashDraft() {
     if (!directChat || chat?.studio) return;
-    if (acceptedChat && !regenerating) {
-      // The submitted attachments belong to the running turn, not the next draft.
-      if(input)drafts.current.set(acceptedChat,{text:input,context:{model,files:[],workspace:""},correction:false});
-      return;
-    }
-    const id=chat?.id ?? "";
-    if (input || selected.length || failedFiles.length || draftSkill) drafts.current.set(id,{text:input,context:draftContext,correction});
-    else drafts.current.delete(id);
+    draftStore.stash(bundleChat,outgoingDraft(input,draftContext,correction,!!acceptedChat && !regenerating));
   }
   const [searchOpen, setSearchOpen] = useState(false);
   const [trashOpen,setTrashOpen]=useState(false);
@@ -267,7 +263,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [webFirst, setWebFirst] = useState(false),
     [correction, C] = useState(false);
   const directChat = demo?.enabled === false && me?.direct_chat === true;
-  const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace]);
+  const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace,token]);
+  const restoring=useRef(0);
+  useLayoutEffect(()=>()=>{restoring.current++;},[demo?.workspace,token]);
   const streams=useMemo(()=>new Map<string,ChatStream>(),[demo?.workspace,token]);
   const foreground=useRef<ChatStream|null>(null);
   const regenerating=!!foreground.current?.retry;
@@ -571,20 +569,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       readHome===storage ? chat ?? undefined : undefined, expected);
     setNewProject(undefined);
     if (readHome !== storage) await refresh(readHome);
-    const prior=directChat && !got.studio && !expected && id!==chat?.id ? drafts.current.get(id) : undefined;
-    const snapshot=prior??draftStore.restore(id);
-    if(hosted){
-      const draftModel=directChat && !expected && !got.studio && !keepComposer ? snapshot.context?.model : undefined;
-      choose(info(draftModel)?.id ?? info(got.turns.at(-1)?.model)?.id ?? home);
-    }
-    if(directChat && !got.studio && !expected && !keepComposer)
-      await restoreChoices(snapshot.context,readHome);
+    const mode=draftMode(directChat,!!got.studio,!!expected,keepComposer);
+    const historyModel=info(got.turns.at(-1)?.model)?.id ?? home;
+    if(mode==="restore"){
+      await restoreComposer(id,draftStore.restore(id),readHome,historyModel);
+    }else if(hosted)choose(historyModel);
     if(got.studio){
       // Old tabs can still have this run in cached sidebar pages or search results.
       setList(rows=>rows.filter(row=>row.id!==id));
       setFound(rows=>rows?.filter(row=>row.id!==id)??null);
     }
-    if (prior) drafts.current.delete(id);
     // Rejoin only the exact running turn confirmed by the account's transcript.
     const head=got.turns.at(-1);
     const active=!expected && head?.status==="running" && head.id===got.head ? streams.get(head.id) : undefined;
@@ -599,17 +593,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setChat(got);
     showExample(null);
     setMobileOpen(false);
-    if (!keepComposer || got.studio) {
-      if(got.studio || expected || !directChat){
-        if(got.studio || !directChat)work.restoreWriting(undefined);
-        setWorkspace("");
-        select([]);
-        setRestoredFiles([]);
-        setFailedFiles([]);
-        setLostSkill(false);setNeedsReview(undefined);
+    if (mode==="clear" || mode==="submitted") {
+      if(mode==="clear"){
+        work.restoreWriting(undefined);
+        I("");
       }
-      if(got.studio || !expected || !directChat) I(got.studio ? "" : snapshot.text);
-      C(prior?.correction ?? false);
+      setWorkspace("");
+      select([]);
+      setRestoredFiles([]);
+      setFailedFiles([]);
+      setLostSkill(false);setNeedsReview(undefined);
+      C(false);
       W(false);
       A(false);
     }
@@ -812,13 +806,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             }
           }
           const store=composerDrafts(demo.workspace);
-          const {context,text}=store.restore(current);
-          choose(info(context?.model)?.id ?? info(historyModel)?.id ?? (current?storage:blankModel()));
-          await restoreChoices(context,storage,!!user.onedit);
-          I(text);
-          if(text)setRecovered(current);
+          const draft=store.restore(current);
+          await restoreComposer(current,draft,storage,info(historyModel)?.id ?? (current?storage:blankModel()),!!user.onedit);
+          if(draft.text)setRecovered(current);
         }
-        drafts.current.clear();
         setMe(user);
         fetchList();
         fetchLibrary(!!user.commonModels?.includes(storage));
@@ -955,7 +946,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const c=await createChat();
       void syncList().catch(()=>setListState("failed"));
       const created=await req("/chats/"+c.id);
-      if(draftStore.save(c.id,draftRecord))draftStore.save("","");
+      if(!draftStore.bindDocument(c.id,draftRecord))setStorageFailed(true);
       if(!chat)tools.bindDocument(c.id);
       setChat(created);
       return c.id;
@@ -996,11 +987,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   // Credentialed source tokens and editor selections never survive a switch.
   const review=needsReview??(input.trim()?(selectedSources.length?"source":
     (work.automatic||work.editor?.pin||work.shared?.pin||work.intent==="working")?"selection":undefined):undefined);
-  const draftContext:DraftContext={model,review,gaps:gaps.length?gaps:undefined,files:selected.map(id=>{
-    const file=restoredById.get(id)??filesById.get(id);
-    return {id,name:file?.name??"첨부 자료",version:file?.version??0};
-  }),skill:draftSkill,workspace};
-  const draftRecord=input || selected.length || gaps.length || draftSkill || review ? JSON.stringify({...draftContext,text:input}) : "";
+  const draftContext:DraftContext={
+    model,review,workspace,skill:draftSkill,gaps:gaps.length?gaps:undefined,
+    files:draftFiles(selected,restoredById,filesById),
+  };
+  const draftRecord=encodeDraft(input,draftContext);
   // Only enumerate conversations returned for this account. Reuse the normal
   // open path to recheck access, the exact editions and the selected skill.
   const otherDraftLabels=useMemo(()=>{
@@ -1008,7 +999,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(hosted && directChat && !signingOut && !otherTabLeaving){
       for(const row of list){
         if(row.studio || row.id===bundleChat)continue;
-        const saved=drafts.current.get(row.id)??draftStore.restore(row.id);
+        const saved=draftStore.restore(row.id);
         const label=draftPreview(saved.text,saved.context);
         if(label)items.set(row.id,label);
       }
@@ -1024,18 +1015,23 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(!directChat || studio || (busy&&!acceptedChat) || (navigating&&!uploading) || signingOut || otherTabLeaving || example)return;
     setStorageFailed(!draftStore.save(bundleChat,draftRecord));
   },[directChat,studio,busy,acceptedChat,navigating,uploading,signingOut,otherTabLeaving,example,draftStore,bundleChat,draftRecord]);
+  async function restoreComposer(id:string,draft:ComposerDraft,home:Model,fallback:Model,enabled=work.enabled) {
+    if(hosted)choose(info(draft.context?.model)?.id ?? fallback);
+    await restoreChoices(draft.context,home,enabled);
+    I(draft.text);
+    C(!!draft.correction);W(false);A(false);
+    draftStore.consumed(id,draft);
+  }
   async function restoreChoices(context:DraftContext|undefined,home=storage,enabled=work.enabled) {
+    const revision=++restoring.current;
     const {files=[],skill,workspace:scope=""}=context??{};
-    let choice;
-    if(enabled && typeof skill==="object"){
-      try {
-        choice=await marketSkill({...editorAuth,apiRoot:apiFor(home)},skill.key,skill.sha256,false,AbortSignal.timeout(8000));
-      }catch{ /* Ask for a new choice rather than silently using auto. */ }
-    }
-    work.restoreWriting(skill==="off"?"off":choice);
+    const {choice,lost}=await resolveDraftSkill(skill,enabled ? (key,sha)=>
+      marketSkill({...editorAuth,apiRoot:apiFor(home)},key,sha,false,AbortSignal.timeout(8000)) : undefined);
+    if(revision!==restoring.current)throw Error("대화가 변경되었습니다. 초안을 다시 확인하세요.");
+    work.restoreWriting(choice);
     if(context?.model && !info(context.model))E("초안에서 사용한 모델을 이용할 수 없습니다. 현재 모델을 확인하세요.");
     setNeedsReview(context?.review);
-    setLostSkill(!!skill && skill!=="off" && !choice);
+    setLostSkill(lost);
     setWorkspace(scope);
     setRestoredFiles(files);
     setFailedFiles(context?.gaps??[]);
@@ -1282,12 +1278,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     inputEl.current?.focus();
   }, [focusComposer, blocked]);
   const sidebar = !reader && (mobile ? mobileOpen : !collapsed);
-  const unavailable = (id: string) => {
-    const file = filesById.get(id);
-    const prior=restoredById.get(id);
-    return !file || (!!prior && prior.version!==file.version) || (!file.approved && !(directChat && file.pending)) ||
-      !!scopeIssue(file);
-  };
+  const unavailable=(id:string)=>unavailableFile(filesById.get(id),restoredById.get(id),directChat,scopeIssue);
   const scopeIssue=(file:Doc)=>common?fileScopeIssue(file,sourceSpace,me?.workspaces,!!me?.personalize&&!threadOnly):"";
   // A saved guide travels only with its visible selection. Unlinking leaves
   // the files the user personally attached untouched.
@@ -1514,7 +1505,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         if(!retry) {
           if(!chat&&id)bundleLink.bind(id,true);
           setRewrite(undefined);
-          draftStore.save(chat?.id??"","");
+          draftStore.discard(chat?.id??"");
           setNeedsReview(undefined);
           select([]);setRestoredFiles([]);setLostSkill(false);
           tools.clearSources();
@@ -1891,7 +1882,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       } finally {
         if(!archive)notifyLogout("galpi-logout-pending",true);
       }
-      drafts.current.clear(); draftStore.clear(); collectionDraft.file.save(); collectionDraft.mail.save();
+      draftStore.clear(); collectionDraft.file.save(); collectionDraft.mail.save();
       window.history.replaceState(null, "", "/");
       location.reload();
     });
@@ -1931,7 +1922,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     const question=starter?.question;
     const clearing=hosted && directChat && !chat && !acceptedChat && !demo?.enabled;
     const needsChoice=failedFiles.length>0 || selected.length>0 || selectedSources.length>0 || !!input.trim() || !!draftSkill;
-    const other=drafts.current.get("")??draftStore.restore("");
+    const other=draftStore.restore("");
     const hasDraft=!!other.text || !!other.context;
     if(question){
       if(((clearing&&(input||needsChoice))||(!clearing&&hasDraft))&&
@@ -1956,14 +1947,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           const next=blankModel(draft?.context);
           const home=common && me?.commonModels?.includes(next)?storage:next;
           if(home!==storage)await refresh(home);
-          if(!draft)work.restoreWriting(undefined);
-          choose(next);
+          if(!draft){work.restoreWriting(undefined);choose(next);}
           tools.clearSources();
           setRestoredFiles([]);setLostSkill(false);
           if(clearing || question || task || project){
-            drafts.current.delete("");
             setNeedsReview(undefined);
-            draftStore.save("","");
+            draftStore.discard("");
           }
           // Only keep the unsent draft's shortcuts when restoring that same draft.
           if(starter||!chat||project||task||resumeStudio||!draft?.text)
@@ -1977,11 +1966,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             noteTask.current=task.note?{space:task.space,...task.note}:undefined;
             I(task.note?.prompt??"");C(false);W(false);A(false);requestComposerFocus(true);return;
           }
-          if(draft)await restoreChoices(draft.context,home);
-          else {setWorkspace(project?.space??"");select([]);setFailedFiles([]);}
+          if(draft)await restoreComposer("",draft,home,next);
+          else {
+            setWorkspace(project?.space??"");select([]);setFailedFiles([]);
+            I("");C(false);W(false);A(false);
+          }
           setChat(null);setNewProject(project?.id);
-          if(draft)drafts.current.delete("");
-          I(draft?.text??""); C(!!(draft && "correction" in draft && draft.correction)); W(false); A(false);
           if(resumeStudio)work.choose(work.trialOrigin?.chat===chat?.id?"studio":"skill");
           else requestComposerFocus(true);
         });
@@ -2030,18 +2020,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(current&&!await work.departure())return;
     void navigate(async()=>{
       await req("/chats/"+row.id,"DELETE",undefined,row.storage);
-      drafts.current.delete(row.id);
-      draftStore.save(row.id,"");
+      draftStore.discard(row.id);
       bundleLink.forget(row.id);
       if(current){
-        const blank=drafts.current.get("")??draftStore.restore("");
+        const blank=draftStore.restore("");
         const next=hosted?blankModel(blank.context):storage;
         const home=common && me?.commonModels?.includes(next)?storage:next;
         if(home!==storage)await refresh(home);
-        if(hosted)choose(next);
-        await restoreChoices(blank.context,home);
-        drafts.current.delete("");
-        setChat(null);I(blank.text);A(false);C(false);W(false);
+        await restoreComposer("",blank,home,next);
+        setChat(null);
       }
       await syncList();
       if(directChat)await req("/memories").then(setMem);
