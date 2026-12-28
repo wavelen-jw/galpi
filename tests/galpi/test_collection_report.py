@@ -1506,3 +1506,20 @@ def test_yesterday_uses_korean_calendar_and_prior_report_not_confirmation(manage
     assert yesterday["change"]["changed"] == ["가람시"]
     assert "20명" in yesterday["change"]["headline"]
     assert "25명" in yesterday["headline"] and not yesterday["comparison"]
+
+
+def test_collection_output_roles(manager, project, job, monkeypatch):
+    from tests.galpi.test_accounts import LUNA
+    path, key, _, deliver = project
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(compilation, "compile_ordered", lambda *_: sample("취합본"))
+    compilation.build(manager.web.work.state.onedit, key)
+    combined = manager.get(path).json()["compilation"]["source"]
+    report_id = job[2]()["current"]["source"]
+    target = manager.get(path).json()["targets"][0]
+    submission = target["history"][0]["source"]
+    docs = manager.post(LUNA+"/account/library/lookup", json={"ids":[submission,report_id,combined]}).json()
+    assert {d["id"]:d["collectionRoles"] for d in docs} == {combined:["combined"],report_id:["report"],submission:["submission"]}
+    info = manager.get(LUNA+"/teams/"+target["team"]).json()["collectionInfo"]
+    assert info["applied"]["number"] == target["history"][0]["number"]
+    assert info["review"] is None

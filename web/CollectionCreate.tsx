@@ -17,6 +17,20 @@ export function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
   return <button className="collection-back" type="button" disabled={disabled} onClick={home}><Icon name="right" size={16}/>취합 목록</button>;
 }
 
+function ReuseNotice({read,file}:{read:Props["read"];file:Template}){
+  const [doc,setDoc]=useState<Doc|null>();
+  useEffect(()=>{
+    let active=true;
+    read("/account/library/lookup","POST",{ids:[file.id]}).then(rows=>{
+      if(active)setDoc((rows as Doc[]).find(d=>d.id===file.id)??null);
+    }).catch(()=>{if(active)setDoc(null);});
+    return ()=>{active=false;};
+  },[read,file.id]);
+  if(doc===null)return <small role="alert">문서 용도를 확인하지 못했습니다. 배포할 서식의 내용을 확인하세요.</small>;
+  return doc?.collectionRoles?.some(role=>role!=="template")?
+    <small role="status">{collectionRole(doc)} v{doc.version}을 서식으로 선택했습니다. 기존 수치와 기관명도 함께 전달될 수 있으니 시작 전에 내용을 확인하세요.</small>:null;
+}
+
 function LibraryPicker({read,spaces,choose,close}:Pick<Props,"read"|"spaces"|"close"> & {choose:(f:Doc)=>void}){
   const [query,search]=useState("");
   const page=useLibraryPages(read,true,undefined,query.trim(),false,0,false,"latest","hancom");
@@ -264,6 +278,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
             <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
           </div>
+          {source&&!(source instanceof File)&&<ReuseNotice key={source.id} file={source} read={read}/>}
           {!first&&<>
           <div className="collection-fields">
             <label>취합명<input required aria-label="취합명" value={title} onChange={e=>rename(e.target.value)} placeholder="파일명으로 제안합니다"/></label>

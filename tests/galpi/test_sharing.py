@@ -226,6 +226,17 @@ def test_open_local_file_is_private_even_when_name_and_bytes_match(browsers):
         assert [d["id"] for d in result["docs"]]==[match]
         assert result["counts"]==[{"space":"","total":4}]
     assert a.post(LUNA+"/files?workspace=",headers=local[1],content=b"broken").status_code==422
+    folder=a.post(LUNA+"/workspaces",json={"title":"개인 편집"}).json()["name"]
+    def open_in(space, **extra):
+        return a.post(LUNA+"/files",params={"workspace":space},headers={**local[1],**extra},content=local[0])
+    saved=open_in(folder)
+    assert saved.is_success and saved.json()["id"]!=first
+    assert open_in(folder).json()["id"]==saved.json()["id"]
+    assert open_in(folder,**{"X-Version-Base":first}).status_code==422
+    assert not open_in("없는 공간").is_success
+    shared=a.post(LUNA+"/workspaces",json={"title":"공동 편집"}).json()["name"]
+    assert a.post(API+"/bind",json={"workspace":shared}).is_success
+    assert open_in(shared).status_code==409
 
 
 def test_tree_visibility_and_file_invite_rollback(browsers, site):

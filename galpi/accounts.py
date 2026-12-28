@@ -196,7 +196,15 @@ class Accounts:
     def handle(self, action, data, device, current, peer):
         if not isinstance(data, dict):
             raise AccountError(400, "request")
-        email = address(data.get("email"))
+        # Screen delivery uses the same unique account key for local IDs and
+        # existing email-shaped IDs. Never relax address validation for mail.
+        identifier = data.get("email")
+        if self.mailer is None and isinstance(identifier, str) and "@" not in identifier:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}", identifier.strip(" ")):
+                raise AccountError(400, "identifier")
+            email = identifier.strip(" ").lower()
+        else:
+            email = address(identifier)
         if action == "register":
             if set(data) - {"name", "email", "code", "link"} or not isinstance(data.get("link", False), bool):
                 raise AccountError(400, "request")

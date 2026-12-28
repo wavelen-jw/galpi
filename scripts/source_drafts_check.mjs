@@ -1,8 +1,8 @@
 import {localTime} from "../web/versionLabel.ts";
-import {attachmentNotice,exclusionNotice,sameDocument} from "../web/attachmentNotice.ts";
+import {attachmentNotice,exclusionNotice,sameDocument,answerNotices,noticeExcerpt} from "../web/attachmentNotice.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {composerDrafts,decodeDraft,fileScopeIssue} from "../web/composerDraft.ts";
+import {composerDrafts,decodeDraft,draftPreview,fileScopeIssue} from "../web/composerDraft.ts";
 import {sourceLocation,cellText} from "../web/citationDisplay.ts";
 
 test("unsent text is local to the tab, account and chat, and can be cleared",()=>{
@@ -145,4 +145,24 @@ test("blank chat survives opening a search hit and collection setup is independe
     if(previous)Object.defineProperty(globalThis,"sessionStorage",previous);
     else delete globalThis.sessionStorage;
   }
+});
+
+test("local question labels prefer the first line, then the exact attachment edition",()=>{
+  const context={workspace:"",files:[{name:"교육.hwpx",id:"D0123456789abcdef",version:2}]};
+  assert.equal(draftPreview("  교육 검토\n둘째 줄",context),"교육 검토");
+  assert.equal(draftPreview(" ",context),"교육.hwpx · v2");
+  assert.equal(draftPreview("",{...context,files:[],skill:"off"}),"");
+  assert.equal(draftPreview("가".repeat(42)),"가".repeat(40)+"…");
+});
+
+test("readable extraction warnings in saved answers and search preserve literal examples",()=>{
+  const code="preview_incomplete_body_used";
+  for(const inline of [code,"`"+code+"`","**"+code+"**"]){
+    const shown=answerNotices("v3에는 "+inline+" 경고가 있어, 제공된 추출 블록 기준 비교입니다. [S4]");
+    assert.ok(shown.includes("추출된 본문") && !shown.includes(code) && shown.endsWith("[S4]"));
+  }
+  const literal="https://example.org/"+code+" "+code+".txt other_"+code+"\n```json\n"+code+"\n```";
+  assert.equal(answerNotices(literal),literal);
+  assert.match(answerNotices("ocr_failed"),/문자 인식/);
+  assert.equal(noticeExcerpt("…incomplete_body_used 경고"),"… 경고");
 });

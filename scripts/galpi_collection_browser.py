@@ -161,7 +161,7 @@ def verify_collection(browser, host, code, site, out, fixture):
         assert date.fromisoformat(deadline.input_value()).weekday() < 5
         chosen = deadline.input_value()
         btn(dialog, "취합 목록").click()
-        btn(dialog, "새 한글 서식으로 요청하기").click()
+        btn(dialog, "작성 중인 취합 요청 이어서 작성").click()
         expect(field).to_have_value(name)
         expect(deadline).to_have_value(chosen)
         expect(btn(dialog, "취합 시작")).to_be_enabled()

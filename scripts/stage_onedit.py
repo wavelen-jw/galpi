@@ -447,7 +447,9 @@ if __name__ == '__main__':
     parser.add_argument('--verify-build', type=Path, help='verify a packaged site against the latest public release without changing the cache')
     dev = parser.add_mutually_exclusive_group()
     for version in LIVE_KITS:
-        dev.add_argument('--dev-21'+version.split('.')[-1].zfill(2), dest='live', metavar='KIT',
+        base, _, variant = version.partition('-')
+        suffix = '-' + variant.replace('.', '-') if variant else ''
+        dev.add_argument('--dev-21'+base.split('.')[-1].zfill(2)+suffix, dest='live', metavar='KIT',
                          type=lambda path, v=version: (Path(path), v),
                          help=f'verify the paired Onedit {version} kit')
     dev.add_argument('--dev-232', type=Path, help='verify the 2.0.32 isolated handoff')

@@ -318,7 +318,7 @@ def run(kit, host, code, site, browser):
         )
         assert r == 201, r
         p.goto(host + "/", wait_until="domcontentloaded")
-        if existing or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv:
+        if existing or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv or "--editor-drop" in sys.argv:
             return p
         launcher = btn(p, "업무공간")
         launcher.press("Enter")
@@ -341,6 +341,13 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if "--editor-drop" in sys.argv:
+        from scripts.galpi_editor_drop import check_drop, check_limits
+
+        check_limits(kit)
+        check_drop(user("a"), FIXTURE)
+        return
 
     if AGENT:
         from galpi_collection_agent_browser import verify_collection_agent
@@ -1996,7 +2003,7 @@ def run(kit, host, code, site, browser):
         dialog.get_by_label("업무공간 파일 첨부", exact=True).set_input_files(
             {"name":"보고자료.txt","mimeType":"text/plain","buffer":b"example report"})
         file = dialog.locator(".file-entry").first
-        expect(file).to_contain_text("AI 검색가능")
+        expect(file).to_contain_text("AI 사용 허용")
         file.locator("summary.icon-btn").click()
         expect(file.locator(".account-index")).to_be_hidden()
         p.screenshot(path=OUT / "file-options.png")

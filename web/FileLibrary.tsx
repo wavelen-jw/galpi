@@ -158,7 +158,7 @@ export function FileLibrary(p: Props) {
       const docs=await p.read("/account/library/lookup","POST",{ids:basket.map(d=>d.id)}) as Doc[];
       if(!live.current)return;
       const valid=basket.every(item=>docs.some(d=>d.id===item.id && d.version===item.version &&
-        (d.approved || (p.directChat&&d.pending)) && !fileScopeIssue(d,p.conversationScope,p.spaces,p.discover)));
+        fileAccess(p,d).canAttach));
       if(!valid)throw Error("접근 권한이나 판본이 바뀐 파일이 있습니다. 선택을 다시 확인하세요.");
       p.remember(docs);
       p.attach(...basket.map(d=>d.id));
@@ -942,16 +942,23 @@ function FileHistory({history:initial,hit,...props}:Row & {history:Doc[];hit?:Li
   </div>;
 }
 
-function referenceHint(p:Props,d:Doc,index?:FileIndex){
-  if(p.web||(!d.approved&&!d.pending)||(index?.model&&index.model!==p.model))
-    return "현재 대화에서는 이 파일을 참조할 수 없습니다.";
-  if(p.selected.includes(d.id))return "이번 질문에 첨부한 파일입니다.";
-  if(d.workspace===null)return "처음 첨부한 대화에서만 참조할 수 있습니다.";
-  if(d.pending)return "이 파일을 질문에 첨부하면 사용할 수 있습니다.";
-  if(!["extracted","partial"].includes(d.status))return "검색할 본문이 없습니다.";
-  const space=fileWorkspace(d);
-  const allowed=space===p.conversationScope||(!p.conversationScope&&p.discover&&p.spaces?.some(s=>s.name===space&&s.discoverable));
-  return allowed?"현재 대화에서 필요할 때 검색할 수 있습니다.":"현재 대화의 자동 검색 범위에 포함되지 않습니다.";
+function fileAccess(p:Props,d:Doc){
+  const restricted=!d.approved && !(p.directChat && d.pending);
+  const scopeIssue=p.paged?fileScopeIssue(d,p.conversationScope,p.spaces,p.discover):"";
+  const onlyModel=d.onlyModel;
+  const otherModel=!!onlyModel&&onlyModel!==p.model;
+  const attached=p.selected.includes(d.id);
+  const canAttach=!restricted&&!scopeIssue&&!otherModel&&!p.web;
+  // Unclassified documents can be attached explicitly even when automatic
+  // discovery is limited to one workspace. Archiving changes neither grant.
+  const search=restricted||p.web||otherModel||d.pending?"불가":
+    !p.discover?"꺼짐":scopeIssue||(p.conversationScope&&!fileWorkspace(d))?"범위 밖":
+    !["extracted","partial"].includes(d.status)?"본문 없음":"가능";
+  const permission=restricted?"차단":d.pending?"첨부 시 허용":"허용";
+  const direct=attached?"첨부됨":!canAttach?"불가":p.blocked?"잠시 대기":"가능";
+  const summary="AI 사용 "+permission+" · 자동 검색 "+search+" · 직접 첨부 "+direct;
+  const reason=otherModel?(p.modelName(onlyModel)||"원래 모델")+"에서만 사용할 수 있습니다.":p.web?"웹 검색 중에는 첨부할 수 없습니다.":scopeIssue;
+  return {restricted,attached,canAttach,summary,reason};
 }
 
 const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStart, dragEnd, history, children, versions}:
@@ -974,15 +981,12 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
   const multiple=(d.editions??history.length)>1;
   const [tool,selectTool]=useState<"version"|"info"|"move">();
   const toggleTool=(next:typeof tool)=>selectTool(old=>old===next?undefined:next);
-  const attached = p.selected.includes(d.id);
-  const restricted=!d.approved && !(p.directChat && d.pending);
-  const scopeIssue=p.paged?fileScopeIssue(d,p.conversationScope,p.spaces,p.discover):"";
-  const disabled=p.blocked || p.web || attached || restricted || !!scopeIssue;
+  const {attached,restricted,canAttach,summary,reason}=fileAccess(p,d);
+  const disabled=p.blocked || attached || !canAttach;
   const attach=()=>{if(p.batch?.items.length){p.batch.toggle(d);return;}p.remember([d]);p.attach(d.id);};
   const label = attached ? "첨부됨" : d.newest && d.newest!==d.id ? "대화에 첨부 (이전 판본 v"+d.version+")" : "대화에 첨부";
   const {label:status, detail} = fileStatus(d);
-  const subtitle = p.paged && !d.approved && !d.pending ? "AI 사용 차단" :
-    d.status !== "extracted" ? status : d.pending || (p.paged && !p.discover) ? "첨부 시 사용" : d.approved ? "AI 검색가능" : status;
+  const subtitle=p.paged||d.status!=="extracted"?status:d.pending?"첨부 시 사용":d.approved?"AI 검색가능":status;
   return <div className={"data-row file-entry"+(p.picking?" attachment-choice":"")}>
     <div className="file-line" draggable={canMove} onDragStart={e=>{dragged.current=true;dragStart(e,d);}} onDragEnd={dragEnd}>
       {p.batch&&<input type="checkbox" aria-label={d.name+" v"+d.version+" 선택"} checked={p.batch.items.some(item=>item.id===d.id)} disabled={disabled} onChange={()=>p.batch?.toggle(d)}/>}
@@ -999,21 +1003,21 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
         <div className="file-caption-meta">
           {children}
           {!p.picking&&d.sharedTeam&&<button className="team-link" onClick={()=>p.switchLibrary(true,{team:d.sharedTeam!,doc:"",source:""})}>공유 문서함 열기</button>}
-          {!!d.archived&&<span className="hub-state">보관 · AI 권한 유지</span>}
+          {!!d.archived&&<span className="hub-state">보관</span>}
           {!d.final&&d.id===d.newest&&((!d.archived&&(d.saved||/\.hwpx?$/i.test(d.name)))||!!d.reviewing)&&<span className="hub-state">{d.reviewing?"검토 중":"작성 중"}</span>}
           {d.final && <span className="version-final">확정본</span>}
           {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && localTime(d.created*1000)}</small>}
-          <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {scopeIssue?"현재 대화에 첨부 불가":subtitle}</small>
+          <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {subtitle}</small>
           {detail&&<details className="file-warning"><summary>⚠ 원본 확인 필요</summary><small>{detail}</small></details>}
-          {(d.archived||d.sharedTeam)&&<small>개인 첨부 {restricted||scopeIssue?"불가":"가능"} · {restricted?"AI 사용 차단":scopeIssue||(!p.discover?"이 대화의 자동 검색 꺼짐":"자동 검색은 대화 범위에 따름")}</small>}
+          {p.paged&&<small>{summary}</small>}
+          {reason&&<small>{reason}</small>}
           {d.collectionRoles&&<small>{collectionRole(d)}</small>}
-          {scopeIssue&&p.picking&&<small>{scopeIssue}</small>}
         </div>
       </div>
       <div className={p.picking?"file-quick picking":"file-quick"}>
         {!p.picking&&quickActions(p,d)}
         {p.picking&&restricted&&p.directChat&&<button disabled={p.blocked} onClick={()=>p.permit(d.id,true)}>사용 차단 해제</button>}
-        {!p.batch?.items.length&&<button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={scopeIssue||d.name+" · "+label}
+        {!p.batch?.items.length&&<button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={reason||d.name+" · "+label}
           disabled={disabled} onClick={attach}><Icon name={attached ? "check" : "clip"} size={17}/>
           <span>{label}</span></button>}
       </div>
@@ -1058,7 +1062,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
               index.ready ? "의미 색인 "+index.ready+"/"+index.total : "키워드 검색"} · {index.total}개 구간
             {index.model && " · "+p.modelName(index.model)+"만 허용"}{" · "}
           </>}
-          {referenceHint(p,d,index)}
+          {summary}
         </small>}
         <div className="data-actions">
           {p.directChat ? <button disabled={p.blocked} onClick={()=>p.permit(d.id,(!d.approved && !(p.directChat && d.pending)))}>

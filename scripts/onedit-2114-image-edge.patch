@@ -1,0 +1,33 @@
+--- a/src/parser/external_open.rs
++++ b/src/parser/external_open.rs
+@@ -101,6 +101,12 @@
+     fn edge(&self) -> u32 {
+         if self.high_capacity { LOCAL_EDGE } else { 4096 }
+     }
++    // Long, thin embedded PNG/JPEGs may fit the existing host pixel and
++    // allocation budgets. Share only the desktop axis bound, never its
++    // enlarged memory, entry, XML, preview or object allowances.
++    fn image_edge(&self, embedded: bool) -> u32 {
++        if embedded && self.workspace_remaining.is_none() { LOCAL_EDGE } else { self.edge() }
++    }
+     fn per_raster(&self) -> u64 {
+         if self.high_capacity { LOCAL_RASTER_DECODE } else { 32 * MIB as u64 }
+     }
+@@ -110,7 +116,7 @@
+     fn raster_cost(&mut self, w: u32, h: u32, bytes: u64, preview: bool, hwpx_image_len: Option<usize>, sequential_rgb: bool) -> Gate<()> {
+         let pixels = u64::from(w) * u64::from(h);
+         if pixels == 0 { return Err(IMAGE); }
+-        let edge = if preview { 4096 } else { self.edge() };
++        let edge = if preview { 4096 } else { self.image_edge(hwpx_image_len.is_some()) };
+         if w > edge || h > edge || bytes > self.per_raster() { return Err(LIMIT); }
+         if self.high_capacity && pixels * 4 > self.per_raster() {
+             // The local full RGB decoder allocates 3 bytes/pixel for a
+@@ -1094,7 +1100,7 @@
+     }
+     let mut reader = image::ImageReader::with_format(Cursor::new(data), format);
+     let mut limits = image::Limits::default();
+-    let edge = if embedded || bmp.is_some() { b.edge() } else { 4096 };
++    let edge = if embedded || bmp.is_some() { b.image_edge(embedded) } else { 4096 };
+     limits.max_image_width = Some(edge);
+     limits.max_image_height = Some(edge);
+     limits.max_alloc = Some(if name == "Preview/PrvImage.png" { 32 * MIB as u64 } else { b.per_raster() });

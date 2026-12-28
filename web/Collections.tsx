@@ -98,6 +98,9 @@ export function Collections(props:Props){
   const works=mailbox.works?.connected&&!mailbox.works.reauth;
   const [connecting,resume]=useState<string>();
   const attached=entry&&chatStep!=="form"?[]:props.composer?.files??[];
+  const savedFile=props.drafts.file.current;
+  const startLabel=savedFile?"작성 중인 취합 요청 이어서 작성":attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기";
+  const mailLabel=props.drafts.mail.current?"작성 중인 메일 취합 요청 이어서 작성":"보낸 메일에서 회신 모으기";
   // Resume only the explicit start action, after this login's grant changes on the server.
   useEffect(()=>{
     if(connecting===undefined)return;
@@ -122,17 +125,23 @@ export function Collections(props:Props){
           <b>진행 중인 취합 {jobs.filter(j=>!j.closed).length}건</b>
           <button className="collection-more" onClick={()=>document.querySelector(".collection-task:not([data-closed])")?.scrollIntoView({block:"start"})}>업무 이어보기 ↓</button>
         </div>}
-        <h3>{jobs?.length?"새 취합 시작":"어떻게 시작할까요?"}</h3>
+        <h3>{savedFile||props.drafts.mail.current?"취합 요청":jobs?.length?"새 취합 시작":"어떻게 시작할까요?"}</h3>
         <div className="collection-starts">
-          {mailbox.enabled&&<button type="button" disabled={loading||mailbox.busy} aria-label="보낸 메일에서 회신 모으기" onClick={fromMail}>
-            <Icon name="mail" size={22}/><span>보낸 메일에서 회신 모으기<small>{props.drafts.mail.current?"임시 저장한 요청 이어서 작성":works||mailbox.imap?"요청 메일을 고르면 서식과 대상, 회신까지 불러옵니다.":"네이버웍스에 연결해 요청 메일과 회신을 불러옵니다."}</small></span>
+          {mailbox.enabled&&<button type="button" disabled={loading||mailbox.busy} aria-label={mailLabel} onClick={fromMail}>
+            <Icon name="mail" size={22}/><span>{mailLabel}<small>{props.drafts.mail.current?"보낸 메일 서식":works||mailbox.imap?"요청 메일을 고르면 서식과 대상, 회신까지 불러옵니다.":"네이버웍스에 연결해 요청 메일과 회신을 불러옵니다."}</small></span>
           </button>}
-          <button type="button" aria-label={attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기"} aria-description="첨부, 기기 또는 업무공간의 HWPX 서식으로 시작" disabled={loading} onClick={()=>{resume(undefined);create("hwpx");}}>
-            <Icon name="file" size={22}/><span>{attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기"}
-              <small>{props.drafts.file.current?"임시 저장한 요청 이어서 작성":attached.length===1?attached[0].name:attached.length?"첨부한 HWPX "+attached.length+"개 중 선택":"서식을 고르면 기관별 작성 링크가 생깁니다."}</small>
+          <button type="button" aria-label={startLabel} aria-description="첨부, 기기 또는 업무공간의 HWPX 서식으로 시작" disabled={loading} onClick={()=>{resume(undefined);create("hwpx");}}>
+            <Icon name="file" size={22}/><span>{startLabel}
+              <small>{savedFile?savedFile.editedTitle||savedFile.manual?.name||"임시 저장됨":attached.length===1?attached[0].name:attached.length?"첨부한 HWPX "+attached.length+"개 중 선택":"서식을 고르면 기관별 작성 링크가 생깁니다."}</small>
             </span>
           </button>
         </div>
+        {savedFile&&<button type="button" className="collection-more" disabled={loading} onClick={()=>{
+          if(!confirm("작성 중인 취합 요청을 지우고 새로 시작할까요? 원본 파일과 이미 시작한 취합은 유지됩니다."))return;
+          props.drafts.file.save();
+          resume(undefined);
+          create("hwpx");
+        }}>새 취합 요청 만들기</button>}
         {!!jobs?.length&&<button type="button" className="collection-more" disabled={loading}
           onClick={()=>{resume(undefined);create("previous");}}>이전 취합의 명단·서식으로 새로 시작<Icon name="right" size={16}/></button>}
         {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>다시 불러오기</button></div>}

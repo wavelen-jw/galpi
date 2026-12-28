@@ -16,7 +16,8 @@ type Member={inherited?:number;direct?:Role;grantId:string;role:Role;joined:numb
 type Team=Member & {doc?:string;location?:string;kind?:"file"|"workspace";parent?:string;id:string; title:string;creator:string};
 type FileRow={canEnd?:boolean;reviewing?:boolean;approved?:number;id:string;name:string;head:string;number:number;final?:string;confirmed?:number;notes:number;opened?:number;generation?:string;status:string};
 type PanelConfig={hostOpen?:boolean;handoff?:boolean;liveSync?:boolean;extended?:boolean;origin:string;phase:number;rich?:boolean};
-type Library={collection?:boolean;aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
+type Receipt={number:number;time:number};
+type Library={collection?:boolean;collectionInfo?:{title:string;agency:string;closed:boolean;applied:Receipt|null;review:Receipt|null};aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
 export type PanelTarget=PanelConfig & {owner?:boolean;reviewMemos?:boolean;allowPrint?:boolean;team:string;doc:FileRow;downgraded?:boolean;checkTab?:boolean};
 type History={head:string;final:string|null;versions:{number:number;source:string;author:string;created:number;restored?:string;recovered?:boolean;saved?:boolean;point?:number;reviewed?:string|null}[];
   notes:{id:string;number:number;body:string;author:string;done:number}[]};
@@ -712,6 +713,12 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         <button type="button" className="secondary" onClick={()=>nameBlank(undefined)}>취소</button>
         <button className="primary" disabled={!blankName.trim()}>만들고 열기</button>
       </form>}
+    {team.kind==="file"&&data.docs[0]&&data.collectionInfo&&<section className="team-card" aria-label="자료 취합 현황">
+      <b>{data.collectionInfo.title} · {data.collectionInfo.closed?"취합 종료":"취합 진행 중"}</b>
+      <div>{data.collectionInfo.agency} · 최신 저장본 v{data.docs[0].number}</div>
+      {data.collectionInfo.review&&<div>제출 v{data.collectionInfo.review.number} · 확인 필요 · {localTime(data.collectionInfo.review.time*1000)}</div>}
+      <div>{data.collectionInfo.applied?`제출 v${data.collectionInfo.applied.number} · 반영 완료 · 제출 시각 ${localTime(data.collectionInfo.applied.time*1000)}`:"반영된 제출본 없음"}</div>
+    </section>}
     {team.kind==="file"&&data.docs[0]&&!data.docs[0].approved&&<small>AI 사용 차단 · 소유자가 업무공간에서 이 저장본의 AI 사용을 허용해야 합니다.</small>}
     {team.kind==="file"&&data.docs[0]&&<small>공유 문서함에서는 개인 대화에 첨부할 수 없습니다. 자동 검색 {data.docs[0].approved&&data.aiEnabled?"허용 · 대화 검색 범위에 따름":"차단"} · 공동편집 선택 질문은 최신 HWPX에서 편집 권한과 질문 기능이 필요합니다.</small>}
     {team.kind==="file"&&!!data.docs[0]?.approved&&<label className="team-bar share-ai">

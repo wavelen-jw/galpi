@@ -22,14 +22,18 @@ async function post(path:string,data:object,workspace=""){
   if(!r.ok)throw Error(errors[v.detail]||"요청을 처리할 수 없습니다. 입력 내용과 로그인 상태를 확인하세요.");
   return v;
 }
-export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;initial?:string}){
-  const [email,address]=useState(initial||""),[step,go]=useState("email"),[challenge,set]=useState("");
+type LoginMode="password"|"email"|"signup"|"recover";
+export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:()=>Promise<void>;initial?:string}){
+  const [email,address]=useState(initial||""),[step,go]=useState(signup?"email":"password"),[challenge,set]=useState("");
   const [code,requireCode]=useState(false),[busy,lock]=useState(false),[error,warn]=useState("");
-  const [issue,requestPassword]=useState(false),[issued,showPassword]=useState(""),[notice,notify]=useState("");
+  const [mode,modeTo]=useState<LoginMode>(signup?"signup":"password");
+  const [visible,reveal]=useState(false);
+  const recovering=mode==="recover";
+  const [issued,showPassword]=useState(""),[notice,notify]=useState("");
   const field=useRef<HTMLInputElement>(null);
   const entering=step==="email"||step==="password";
-  function reset(next:string,generate=false){
-    set("");go(next);warn("");requestPassword(generate);
+  function reset(next:LoginMode){
+    set("");go(next==="password"?"password":"email");warn("");modeTo(next);reveal(false);requireCode(false);
   }
   async function copy(){
     try{await navigator.clipboard.writeText(issued);notify("비밀번호를 복사했습니다.");}
@@ -37,7 +41,7 @@ export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;init
   }
   const [wait,tick]=useState(0);
   useEffect(()=>{if(wait){const id=setTimeout(()=>tick(wait-1),1000);return ()=>clearTimeout(id);}},[wait]);
-  async function run(form:FormData,resend=false){
+  async function run(form:FormData,resend=false,codeOnly=false){
     if(busy)return;
     lock(true);warn("");
     try{
@@ -59,15 +63,25 @@ export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;init
       if(step==="otp"){
         const r=await post("verify-code",{email:email.trim(),challenge,otp:form.get("otp")});
         ticket=r.challenge;set(ticket);requireCode(r.requiresCode);go(r.step);
-        if(r.step==="signup")requestPassword(true);
+        if(r.step==="signup" && recovering){
+          reset("recover");warn("가입된 계정이 없습니다. 이메일을 확인하거나 회원가입을 진행하세요.");return;
+        }
+        if(r.step==="login" && mode==="signup")return;
         if(r.step!=="login")return;
       }
-      const result=await post("complete",{issuePassword:issue,email:email.trim(),challenge:ticket,name:form.get("name"),password:form.get("password"),
+      const result=await post("complete",{issuePassword:recovering || (step==="signup" && !codeOnly),email:email.trim(),challenge:ticket,name:form.get("name"),password:form.get("password"),
         code:form.get("code"),remember:form.has("remember")});
       if(result.password){showPassword(result.password);return;}
       await connected();
     }catch(e){warn(String(e).replace(/^Error: /,""));}finally{lock(false);}
   }
+  const choosing=entering && (mode==="password"||mode==="email");
+  const title=choosing?"로그인":step==="signup"?"회원가입":step==="trial"?"시험 계정 로그인":
+    step==="legacy"?"기존 계정 확인":recovering?"비밀번호 재발급":step==="otp"?"이메일 인증":
+    step==="login"?"이미 가입한 이메일입니다":"회원가입";
+  const action=step==="password"||step==="trial"?"로그인":step==="signup"?"가입하고 비밀번호 받기":
+    step==="email"?"인증번호 받기":recovering?"새 비밀번호 발급받기":
+    step==="otp"&&mode==="signup"?"이메일 인증하기":"로그인";
   return <main className="entry account-entry">
     <a className="wordmark" href={busy||issued?undefined:"#home"}><Brand size={33}/>모두의 행정AI</a>
     <div className="entry-body"><div className="entry-content">
@@ -85,31 +99,50 @@ export function EmailLogin({connected,initial}:{connected:()=>Promise<void>;init
       {error&&<div role="alert">{error}</div>}
       <button type="button" className="primary full" disabled={busy} onClick={()=>void run(new FormData())}>보관했어요. 시작하기</button>
     </div>:<>
-    <h1>{({password:"비밀번호 로그인",email:"로그인 또는 가입",trial:"시험 계정 로그인",otp:"이메일을 확인하세요",legacy:"기존 계정 확인",signup:"회원가입",login:"로그인"} as Record<string,string>)[step]}</h1>
-    <p>{step==="email"?(issue?"이메일 인증을 마치면 새 비밀번호가 한 번 표시됩니다.":"가입 가능한 주소로 인증번호를 보내 드립니다."):step==="password"?"발급받은 비밀번호로 로그인하세요.":email}</p>
-    <form method="post" className="email-auth" onSubmit={e=>{e.preventDefault();void run(new FormData(e.currentTarget));}}>
-      {entering&&<label>이메일<input autoFocus name="email" type="email" autoComplete="username" readOnly={busy} required value={email} onChange={e=>address(e.target.value)}/></label>}
-      {step==="password"&&<label>비밀번호<input type="password" name="password" required readOnly={busy}
-        maxLength={128} autoComplete="current-password"/></label>}
-      {["email","otp","legacy","signup"].includes(step)&&<div>
-        <label><input type="checkbox" checked={issue} disabled={busy} onChange={e=>requestPassword(e.target.checked)}/>
-          {step==="signup"?"로그인 비밀번호도 발급받기":"인증 후 비밀번호 발급·재발급"}</label>
-        {issue&&step!=="signup"&&<small>새 비밀번호가 발급되면 기존 비밀번호와 다른 기기의 로그인이 해제됩니다.</small>}
-      </div>}
-      {step==="otp"&&<><label>인증번호 · 5분 이내 입력<input key={challenge} autoFocus name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></label>
-        <button type="button" className="account-switch" disabled={busy||!!wait} onClick={()=>void run(new FormData(),true)}>다시 보내기 {wait?wait+"초":""}</button></>}
+    <h1 className="auth-title">{title}</h1>
+    {choosing ? <div className="auth-methods" role="group" aria-label="로그인 방법">
+      <button type="button" aria-pressed={mode==="password"} disabled={busy} onClick={()=>reset("password")}>비밀번호</button>
+      <button type="button" aria-pressed={mode==="email"} disabled={busy} onClick={()=>reset("email")}>이메일 인증번호</button>
+    </div> : <p className="auth-caption">{step==="email" ? recovering?
+      "가입한 이메일로 본인 확인 후 새 비밀번호를 발급합니다.":"이메일을 인증한 뒤 회원 정보를 입력하세요." :
+      step==="otp"?<>{email}로 보낸 인증번호 6자리를 입력하세요.</>:email}</p>}
+    <form key={mode+step} method="post" className="email-auth" onSubmit={e=>{
+      e.preventDefault();
+      const button=(e.nativeEvent as SubmitEvent).submitter;
+      void run(new FormData(e.currentTarget),false,button?.id==="code-only");
+    }}>
+      {entering&&<label>이메일<input autoFocus name="email" type="email" autoComplete={signup?"email":"username"}
+        placeholder="name@example.com" readOnly={busy} required value={email} onChange={e=>address(e.target.value)}/></label>}
+      {step==="password"&&(
+        <div><label htmlFor="login-password">비밀번호</label>
+          <div className="auth-secret"><input id="login-password" type={visible?"text":"password"} name="password" required readOnly={busy}
+            maxLength={128} autoComplete="current-password"/>
+            <button type="button" disabled={busy} aria-label={visible?"비밀번호 숨기기":"비밀번호 보기"}
+              onClick={()=>reveal(!visible)}>{visible?"숨기기":"보기"}</button>
+          </div>
+        </div>
+      )}
+      {step==="email" && mode==="email" && <span className="auth-hint">비밀번호 없이 이메일로 받은 인증번호로 로그인합니다.</span>}
+      {recovering&&step!=="trial"&&<span className="auth-hint">새 비밀번호를 발급하면 기존 비밀번호는 사용할 수 없고 다른 기기에서는 로그아웃됩니다.</span>}
+      {step==="otp"&&<><label>인증번호<input key={challenge} autoFocus name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required readOnly={busy}/></label>
+        <div className="auth-options"><span>5분 이내 입력</span>
+          <button type="button" className="account-switch" disabled={busy||!!wait} onClick={()=>void run(new FormData(),true)}>다시 보내기{wait?" ("+wait+"초)":""}</button></div></>}
       {step==="trial"&&<label>시험 계정 비밀번호<input autoFocus type="password" name="password" required autoComplete="current-password"/></label>}
       {step==="legacy"&&<label>기존 자료 보호를 위해 처음 한 번만 발급 비밀번호를 입력하세요.<input type="password" name="password" required autoComplete="current-password"/></label>}
-      {step==="signup"&&<><label>이름<input name="name" maxLength={80} required autoComplete="name"/></label>
+      {step==="signup"&&<><label>이름<input autoFocus name="name" maxLength={80} required autoComplete="name"/></label>
         {code&&<label>가입코드<input name="code" type="password" autoComplete="off" required/></label>}
         <small><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a>과 <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a>을 확인하세요. 모델 개선 참여는 개인화에서 끌 수 있습니다.</small></>}
-      {step!=="trial"&&<label><input type="checkbox" name="remember" /> 개인 기기에서 90일간 로그인 유지</label>}
+      {step!=="trial"&&step!=="email"&&<div className="auth-options">
+        <label><input type="checkbox" name="remember"/> 90일간 로그인 유지</label>
+        {step==="password"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("recover")}>비밀번호를 잊으셨나요?</button>}
+      </div>}
       {error&&<div role="alert">{error}</div>}
-      <button disabled={busy} className="primary full">{busy?"처리 중…":step==="email"&&(issue||!email.trim().toLowerCase().endsWith("@example.org"))?"인증번호 받기":step==="password"?"로그인":step==="signup"?"가입하기":issue&&step!=="trial"?"인증하고 비밀번호 받기":"계속하기"}</button>
-      {step==="email"?<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("password")}>비밀번호로 로그인</button>:<>
-        {step==="password"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("email",true)}>비밀번호를 잊으셨나요?</button>}
-        <button type="button" disabled={busy} className="account-switch" onClick={()=>reset("email")}>{step==="password"?"이메일 인증번호로 로그인":"이메일 다시 입력"}</button>
-      </>}
+      <button type="submit" disabled={busy} className="primary full">{busy?"처리 중…":action}</button>
+      {step==="signup"&&<button id="code-only" disabled={busy} type="submit" className="secondary full">이메일 인증번호만 사용해 가입</button>}
+      {!entering&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset(mode)}>이메일 다시 입력</button>}
+      {recovering&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("password")}>로그인으로 돌아가기</button>}
+      {entering&&!busy&&<div className="account-row">{signup?<>이미 계정이 있으신가요? <a href="#login">로그인</a></>:
+        <>처음이신가요? <a href="#signup">회원가입</a></>}</div>}
     </form></>}</div></div>
   </main>;
 }

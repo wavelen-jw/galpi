@@ -196,3 +196,20 @@ def test_push_uses_local_bare_origin_only(deploy, tmp_path):
     release("deploy", "--script", deploy, "--push")
     assert_released("2.6.0")
     assert git("show-ref", "--heads", "--tags") == git("--git-dir", origin, "show-ref")
+
+
+@pytest.mark.parametrize("runtime", ["matching", "unexpected"])
+def test_pinned_editor_patch(deploy, runtime):
+    editor = "2.1.10-galpi.1"
+    pins = Path("galpi/onedit/live-kits.json")
+    pins.parent.mkdir()
+    pins.write_text(json.dumps({editor: {"sdk": "sdk", "runtime": "matching"}}))
+    git("add", str(pins))
+    git("commit", "-m", "Register editor patch")
+    stamp = json.dumps({"version": editor, "sdk": "sdk", "runtime": runtime})
+    deploy.write_text(DEPLOY.replace('{"version":"2.1.10"}', stamp).replace("2.1.10<", editor + "<"))
+    release("deploy", "--script", deploy, success=runtime == "matching")
+    if runtime == "matching":
+        assert_released(BASE)
+    else:
+        assert not git("tag", "--list")

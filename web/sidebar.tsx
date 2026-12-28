@@ -85,6 +85,7 @@ export type Change =
   | {action:"move"; id:string; to:string; anchor?:string; after?:boolean};
 export type RecentDocument={key:string;name:string;source?:string;chat?:string;chats?:string[];bucket?:string;recent?:boolean;more?:boolean;team?:string;doc?:string;pinned:boolean;touched:number};
 type Props = {
+  draftLabels:ReadonlyMap<string,string>;
   documents?:RecentDocument[];
   olderDocuments:(last:RecentDocument)=>Promise<RecentDocument[]>;
   visit:(d:RecentDocument,pin?:boolean)=>void;
@@ -392,14 +393,16 @@ const SidebarView = memo(function SidebarView(p: Props) {
     return result.concat(standalone.slice(i).map(d=>documentRow(d)));
   }
   function chatRow(c:Chat){
+    const draft=p.draftLabels.get(c.id);
+    const title=draft && c.title==="새 대화" ? draft : c.title;
     const item={id:c.id,project:false};
     const project=c.pinned && projects.find(f=>f.id===c.project);
     return <div key={c.id} className="thread-item" data-anchor={c.id} data-group={group(c)} {...dnd.row(item)}>
       <button className="chat-row" disabled={p.navigationBlocked} aria-current={c.id===p.visible?"page":undefined}
-        aria-label={c.title==="새 대화"?"새 대화 열기 · "+(c.updated?chatTime(c.updated)+" · ":"")+(p.list.indexOf(c)+1)+"번째"+(c.head_status==="running"?" 작성 중":""):undefined}
-        title={project?project.title+" · "+c.title:c.title} onClick={()=>p.load(c)}>
-        {p.documents?<Icon name="chat" size={16}/>:!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{c.title}</span>
-        {c.head_status === "running" && <small>작성 중</small>}
+        aria-label={draft?title+" · 작성 중인 질문 열기":c.title==="새 대화"?"새 대화 열기 · "+(c.updated?chatTime(c.updated)+" · ":"")+(p.list.indexOf(c)+1)+"번째"+(c.head_status==="running"?" 작성 중":""):undefined}
+        title={project?project.title+" · "+title:title} onClick={()=>p.load(c)}>
+        {p.documents?<Icon name="chat" size={16}/>:!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{title}</span>
+        {draft ? <small>질문 작성 중</small> : c.head_status === "running" && <small>작성 중</small>}
       </button>
       {hosted && <button className="icon-btn row-pin" aria-pressed={!!c.pinned}
         aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정 목록으로 이동"}

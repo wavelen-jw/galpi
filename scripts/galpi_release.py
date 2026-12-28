@@ -151,9 +151,16 @@ def verified_editor(directory, sha, version):
     stamp = (app / "dist/onedit.json").read_bytes()
     require(stamp == (app / ".onedit/current/release.json").read_bytes(),
             "온편집 빌드와 선택한 런타임이 다릅니다.")
-    editor = json.loads(stamp)["version"]
+    manifest = json.loads(stamp)
+    editor = manifest["version"]
+    if re.fullmatch(VERSION + r"-galpi\.[1-9]\d*", editor):
+        pin = json.loads(Path("galpi/onedit/live-kits.json").read_text()).get(editor, {})
+        require(all(pin.get(key) and pin[key] == manifest.get(key) for key in ("sdk", "runtime")),
+                "온편집 수정본이 등록된 배포 파일과 다릅니다.")
+    else:
+        require(re.fullmatch(VERSION, editor), "온편집 버전 형식을 확인하세요.")
     guide = (app / "dist/about/index.html").read_text()
-    require(re.fullmatch(VERSION, editor) and f"기술 문서 · 갈피 {version} · 온편집 {editor}<" in guide,
+    require(f"기술 문서 · 갈피 {version} · 온편집 {editor}<" in guide,
             "안내 페이지와 실제 빌드의 버전이 다릅니다.")
     return editor, sha256(stamp).hexdigest()
 

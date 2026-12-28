@@ -222,6 +222,10 @@ def test_originals_preserved_and_transfer_opt_in(browsers,site):
     register(c,link=True)
     assert len(c.get(SIDEBAR).json()['chats'])==2
     assert c.get(LUNA+'/me').json()['previousPrivate']
+    def limits():
+        rows=c.post(LUNA+"/account/library/lookup",json={"ids":list(docs.values())}).json()
+        return {d["id"]:d.get("onlyModel") for d in rows}
+    assert limits()=={sid:model for model,sid in docs.items()}
     owner=shared.principal(uid,'luna',c.web.models.allowed)
     with c.web.db() as db:
         for name,d in docs.items():
@@ -236,6 +240,7 @@ def test_originals_preserved_and_transfer_opt_in(browsers,site):
     assert 'solar old method' not in str(luna.inputs) and 'solar LANGUAGE' not in str(luna.inputs)
     assert 'luna old method' in str(result(luna,'old')) and 'luna LANGUAGE' in str(luna.inputs)
     assert c.post(LUNA+'/account/share-previous').is_success
+    assert limits()=={sid:None for sid in docs.values()}
     assert not c.get(SOLAR+'/me').json()['previousPrivate']
     luna.replies=[action('read','open',source=docs['solar'],start=1,count=1),
                   action('read','blocked',source=blocked,start=1,count=1),'done']

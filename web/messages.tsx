@@ -1,7 +1,7 @@
 import {CollectionCard,proposal,type CollectionCards} from "./CollectionCard";
 import {appendNote,NoteReview} from "./WorkspaceNote";
 import type {TeamClient} from "./Teams";
-import { attachmentNotice } from "./attachmentNotice";
+import { answerNotices, attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { continuationParts, combinedAnswer, answerView, citedNumbers, displayCitations, reportCopy, uncitedFiles } from "./citations";
@@ -119,7 +119,7 @@ const Combined = memo(function Combined({parts,open,show}:{parts:Turn[];open:Tra
     <div className="panel-body">
       {!!targets.length && <p>같은 번호가 다른 자료를 가리키면 새 번호를 붙입니다. 번호를 눌러 원문을 확인하세요.</p>}
       {broken && <p role="status">일부 출처 번호를 원래 답변의 자료와 연결할 수 없습니다.</p>}
-      <Body text={body} labels={targets.map(t=>t.label)}
+      <Body text={answerNotices(body)} labels={targets.map(t=>t.label)}
         source={i=>open(targets[i].turn,targets[i].index,true)}/>
     </div>
   </Modal>;
@@ -197,10 +197,10 @@ function Message(p: Props) {
     const {body:answer,broken} = answerView(original, t.refs);
     const report = planningReport(t.receipts);
     const fenced = fencedMarkdown(answer);
-    const clean=reportCopy(displayCitations(fenced??answer,t.refs),t.refs);
+    const clean=reportCopy(answerNotices(displayCitations(fenced??answer,t.refs)),t.refs);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
     let invalid=false;
-    const display = displayCitations(preview ?? answer, t.refs, ()=>{invalid=true;});
+    const display = answerNotices(displayCitations(preview ?? answer, t.refs, ()=>{invalid=true;}));
     return {original, answer, clean, editorCopy:editorMarkdown(fenced ?? answer,t.refs,report), preview, display, broken:broken||invalid, cited: citedNumbers(display, t.refs)};
   }, [t.answer,t.refs,t.receipts]);
   const response=full ? <Body text={display} source={p.readOnly?undefined:openSource} refs={t.refs}/> : <PlainBody text={display}/>;
@@ -375,7 +375,7 @@ function InitialDraft({text,refs,close,source,save,blocked,restoreDraft}:
   }
   return <Modal title="최초 원고" close={close} variant="initial-draft">
     <div className="panel-body">
-      <Body text={fencedMarkdown(body)??body} source={source} refs={refs}/>
+      <Body text={answerNotices(fencedMarkdown(body)??body)} source={source} refs={refs}/>
       {broken && <small>일부 출처 표시를 연결하지 못했습니다. 해당 내용의 근거를 확인하세요.</small>}
     </div>
     <div className="draft-recovery">

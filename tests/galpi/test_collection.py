@@ -312,3 +312,27 @@ def test_collection_upgrade_matches_new_install():
         finally:
             pg.rollback()
             pg.execute(statement("DROP SCHEMA {} CASCADE", ns))
+
+
+def test_collection_library_roles_and_team_summary(manager, browsers):
+    other = browsers()
+    register(other, SECOND)
+    def upload(name):
+        return manager.post(LUNA+"/files", content=FORM, headers={"x-filename": name}).json()["id"]
+    source, duplicate = upload("first.hwpx"), upload("duplicate.hwpx")
+    result = start(manager, source=source).json()
+    target = result["targets"][0]
+    url = API + "/" + target["team"]
+    info = manager.get(url).json()
+    head = info["docs"][0]["head"]
+    query = {"ids":[source,duplicate,head]}
+    lookup = LUNA+"/account/library/lookup"
+    docs = {d["id"]:d.get("collectionRoles") for d in manager.post(lookup,json=query).json()}
+    assert docs == {source:["template"], duplicate:None, head:["template"]}
+    assert other.post(lookup,json=query).json()==[]
+    assert other.get(url).status_code==404
+    assert info["collectionInfo"]["title"]==result["title"]
+    assert info["collectionInfo"]["agency"]==target["name"]
+    assert info["collectionInfo"]["applied"] is None
+    hit = manager.post(LUNA+"/account/library/page",json={"query":target["name"],"hancom":True}).json()
+    assert next(d for d in hit["docs"] if d["id"]==head)["collectionRoles"]==["template"]

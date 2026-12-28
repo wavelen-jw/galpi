@@ -7,7 +7,10 @@ import { brotliCompressSync, brotliDecompressSync, constants, gzipSync } from "n
 // from the built stamp, never from a symlink a later build might have moved.
 // Exercise a verified development pair without moving the public release selector.
 const devKit = process.env.GALPI_ONEDIT_DEV_KIT;
-if (devKit && !/^\d+\.\d+\.\d+$/.test(devKit)) throw Error("Invalid Onedit development version");
+const liveKits = JSON.parse(readFileSync("galpi/onedit/live-kits.json", "utf8"));
+const validKit = value => /^\d+\.\d+\.\d+$/.test(value) ||
+  (/^\d+\.\d+\.\d+-galpi\.\d+$/.test(value) && Object.hasOwn(liveKits, value));
+if (devKit && !validKit(devKit)) throw Error("Invalid Onedit development version");
 const kit = realpathSync(devKit ? join(".onedit/releases",devKit) : ".onedit/current");
 const sdk = join(kit, "sdk/dist/index.js");
 const stamp = readFileSync(join(kit, "release.json"));
@@ -16,7 +19,6 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 // build still uses the same import alias but emits no live admission stamps.
 if (process.env.GALPI_ONEDIT_PEER_RUNTIME || process.env.GALPI_LINK_SDK)
   throw Error("Use the paired Onedit 2.1 kit for collaboration");
-const liveKits = JSON.parse(readFileSync("galpi/onedit/live-kits.json", "utf8"));
 const version = JSON.parse(stamp).version;
 const galpiVersion = JSON.parse(readFileSync("package.json", "utf8")).version;
 const paired = Object.hasOwn(liveKits, version);
@@ -53,8 +55,8 @@ export default {
       const file = join(dir, "about/index.html");
       const guide = readFileSync(file, "utf8");
       const marker = "<!--galpi-build-->";
-      if (guide.split(marker).length !== 2 || ![galpiVersion, version].every(
-        value => /^\d+\.\d+\.\d+$/.test(value))) throw Error("Invalid Galpi or Onedit guide version");
+      if (guide.split(marker).length !== 2 || !/^\d+\.\d+\.\d+$/.test(galpiVersion) ||
+          !validKit(version)) throw Error("Invalid Galpi or Onedit guide version");
       writeFileSync(file, guide.replace(marker, ` · 갈피 ${galpiVersion} · 온편집 ${version}`));
     },
     config(config) {

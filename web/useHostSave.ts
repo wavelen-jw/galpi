@@ -21,10 +21,10 @@ export function useEditorFocus(frame:RefObject<HTMLIFrameElement|null>, origin:s
   },[frame,origin,ready]);
 }
 
-// A frame requests the ordinary Galpi save or open dialog. It cannot supply a filename,
-// document, target version or proof of success.
+// A frame can request a dialog, never authorize an upload, a target version
+// or a successful save. A dropped File is only a candidate for confirmation.
 export function useHostSave(frame:RefObject<HTMLIFrameElement|null>, origin:string,
-  sessionId:string, save:(()=>void)|undefined, open?:()=>void, copyDialog?:()=>void) {
+  sessionId:string, save:(()=>void)|undefined, open?:(file?:File)=>void, copyDialog?:()=>void) {
   const commands=useRef({save,open,copyDialog});
   useLayoutEffect(()=>{commands.current={save,open,copyDialog};});
   useLayoutEffect(()=>{
@@ -39,18 +39,24 @@ export function useHostSave(frame:RefObject<HTMLIFrameElement|null>, origin:stri
         return;
       }
       const copy=event.data?.type==="galpi-editor-copy-dialog";
-      if(copy){
+      const drop=event.data?.type==="galpi-editor-drop";
+      if(drop){
+        if(!(event.data.file instanceof File)||!/[.]hwpx?$/i.test(event.data.file.name)||document.querySelector("dialog[open]"))return;
+      }else if(copy){
         if(!navigator.userActivation?.isActive||document.activeElement!==el)return;
       }else if(event.data?.sessionId!==sessionId)return;
       const key=copy?"copyDialog":event.data.type==="onedit-save-request-v1"?"save":
-        event.data.type==="onedit-open-request-v1"?"open":undefined;
+        drop||event.data.type==="onedit-open-request-v1"?"open":undefined;
       if(!key||!commands.current[key])return;
       // Host dialogs are outside the child's fullscreen top layer.
       if(document.fullscreenElement===el){
         try{await document.exitFullscreen();}catch{if(document.fullscreenElement===el)return;}
         await new Promise(requestAnimationFrame);
       }
-      if(active&&el===frame.current)commands.current[key]?.();
+      if(active&&el===frame.current){
+        if(drop)commands.current.open?.(event.data.file);
+        else commands.current[key]?.();
+      }
     };
     window.addEventListener("message",receive);
     return ()=>{active=false;window.removeEventListener("message",receive);};

@@ -1,3 +1,4 @@
+import {noticeExcerpt} from "./attachmentNotice";
 import {useState} from "react";
 import {localTime} from "./versionLabel";
 import {Icon} from "./ui";
@@ -42,12 +43,13 @@ export const chatTime=(seconds:number)=>localTime(seconds*1000);
 export function SearchRow({row,open,disabled,space}:{row:Chat;space?:string;open:()=>void;disabled:boolean}) {
   const m=row.match, body=m&&m.kind!=="title";
   const date=body?m.created:row.updated;
-  const snippet=m&&<>{m.before}<mark>{m.hit}</mark>{m.after}</>;
+  const show=(value:string)=>m?.kind==="answer"?noticeExcerpt(value):value;
+  const snippet=m&&<>{show(m.before)}<mark>{show(m.hit)}</mark>{show(m.after)}</>;
   return <button disabled={disabled} className="chat-row search-row" onClick={open}>
     <Icon name="chat" size={17}/>
     <div className="search-content">
       <b>{body||!m?row.title:snippet}</b>
-      {body?<div className="search-excerpt">{snippet}</div>:row.preview&&<div className="search-preview">{row.preview}</div>}
+      {body?<div className="search-excerpt">{snippet}</div>:row.preview&&<div className="search-preview">{noticeExcerpt(row.preview)}</div>}
       {space&&<span className="search-workspace" title={space}>{space}</span>}
       <small>{!m?"":body?m.kind==="question"?"내 질문 · ":"AI 답변 · ":"대화 제목 · "}
         {!!date&&chatTime(date)}</small>

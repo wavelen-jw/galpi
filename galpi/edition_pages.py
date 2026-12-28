@@ -60,15 +60,25 @@ def documents(db, owner, ids, *, heads=False, history=False):
                 restored=bool(row["restored_from"]), saved=bool(row["editor"]))
     source_ids = dump(list(meta))
     if meta and db.execute("SELECT 1 WHERE to_regclass('hwpx_collections') IS NOT NULL").fetchone():
-        for sid, kind in db.execute("""WITH selected AS (SELECT value FROM json_each(?))
-            SELECT template,'template' FROM hwpx_collections WHERE manager=? AND template IN (SELECT value FROM selected)
-            UNION SELECT r.source,'report' FROM collection_reports r JOIN hwpx_collections c ON c.id=r.job
-              WHERE c.manager=? AND r.source IN (SELECT value FROM selected)
-            UNION SELECT r.source,'combined' FROM collection_results r JOIN hwpx_collections c ON c.id=r.job
-              WHERE c.manager=? AND r.source IN (SELECT value FROM selected)
+        # Library ownership is @account-<uid>, collection management is <uid>.
+        # Limit every branch to the selected editions and that same manager.
+        manager = owner.removeprefix("@account-")
+        for sid, kind in db.execute("""WITH selected AS (SELECT value FROM json_each(?)),
+            jobs AS (SELECT id FROM hwpx_collections WHERE manager=?)
+            SELECT s.value,'template' FROM jobs c JOIN settings s ON s.name=('collection.template.' || c.id)
+              WHERE s.value IN (SELECT value FROM selected)
+            UNION SELECT v.source,CASE WHEN e.series=v.source THEN 'template' ELSE 'draft' END
+              FROM team_versions v JOIN hwpx_targets t ON t.doc=v.doc JOIN jobs c ON c.id=t.collection
+              JOIN galpi_editions e ON e.source=v.source
+              WHERE v.source IN (SELECT value FROM selected)
+                AND NOT EXISTS(SELECT 1 FROM hwpx_submissions h WHERE h.target=t.id AND h.source=v.source)
+            UNION SELECT r.source,'report' FROM collection_reports r JOIN jobs c ON c.id=r.job
+              WHERE r.source IN (SELECT value FROM selected)
+            UNION SELECT r.source,'combined' FROM collection_results r JOIN jobs c ON c.id=r.job
+              WHERE r.source IN (SELECT value FROM selected)
             UNION SELECT s.source,'submission' FROM hwpx_submissions s JOIN hwpx_targets t ON s.target=t.id
-              JOIN hwpx_collections c ON c.id=t.collection WHERE c.manager=? AND s.source IN (SELECT value FROM selected)
-            """, (source_ids,owner,owner,owner,owner)):
+              JOIN jobs c ON c.id=t.collection WHERE s.source IN (SELECT value FROM selected)
+            ORDER BY 1,2""", (source_ids,manager)):
             meta[sid].setdefault("collectionRoles", []).append(kind)
     if meta and db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
         for source,team,reviewing in db.execute("""SELECT d.head,d.team,
@@ -90,11 +100,18 @@ def documents(db, owner, ids, *, heads=False, history=False):
                     sharedAuthor=item["display_name"],liveRoom=bool(item["opened"]),
                     unresolved=item["unresolved"],restored=bool(item["restored"]) or meta[item["source"]]["restored"])
     rows = db.execute("""SELECT s.id,s.name,s.version,s.approved,s.status,s.warnings,s.created,s.rowid seq,
+        (SELECT model FROM galpi_originals o WHERE o.owner=s.owner AND o.record=s.id) AS model_limit,
         EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || s.id) AND a.value=s.owner) archived
         FROM json_each(?) j CROSS JOIN sources s ON s.id=j.value
         WHERE s.owner=? ORDER BY s.created DESC,s.rowid DESC""",(source_ids,owner))
-    return [dict(r,**meta[r["id"]],**({"approved":0,"pending":True} if r["approved"] is None else {}))
-            for r in rows]
+    result = []
+    for row in rows:
+        r = dict(row)
+        model = r.pop("model_limit")
+        if model:
+            r["onlyModel"] = model
+        result.append(dict(r,**meta[r["id"]],**({"approved":0,"pending":True} if r["approved"] is None else {})))
+    return result
 
 
 class FilePage(TypedDict):

@@ -1,8 +1,7 @@
-import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 // Share of the space remaining after both panes reach their minimum widths.
 type Layout = "document" | "equal" | "chat";
-export type SplitControl = { choose(layout: Layout): void };
 const preference = "galpi-document-split-v2";
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
@@ -19,7 +18,7 @@ function initialPosition(): Layout | number {
   return "document";
 }
 
-export function DocumentDivider({ref}:{ref:Ref<SplitControl>}) {
+export function DocumentDivider() {
   const divider = useRef<HTMLDivElement>(null);
   const active = useRef<{ pointer: number; offset: number } | null>(null);
   const [initial] = useState(initialPosition);
@@ -55,12 +54,6 @@ export function DocumentDivider({ref}:{ref:Ref<SplitControl>}) {
   function store(value:Layout|number=current.current) {
     try { localStorage.setItem(preference, String(value)); } catch { /* Optional preference. */ }
   }
-  function choose(value: Layout) {
-    setLayout(value);
-    store(value);
-  }
-  useImperativeHandle(ref,()=>({choose}));
-
   function resize(value: number) {
     setLayout("manual");
     const next = clamp(value);
@@ -106,7 +99,7 @@ export function DocumentDivider({ref}:{ref:Ref<SplitControl>}) {
     onPointerUp={event => finish(event.pointerId)}
     onPointerCancel={event => finish(event.pointerId)}
     onLostPointerCapture={event => finish(event.pointerId)}
-    onDoubleClick={() => { choose("document"); }}
+    onDoubleClick={() => { setLayout("document"); store("document"); }}
     onKeyDown={event => {
       const value = current.current;
       switch (event.key) {

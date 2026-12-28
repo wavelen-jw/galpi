@@ -88,3 +88,13 @@ export function composerDrafts(account?:string|null) {
     }
   };
 }
+
+// Local display only. Never rename a server conversation with unsent content.
+export function draftPreview(text:string, context?:DraftContext) {
+  const line=text.trim().split(/\r?\n/,1)[0].trim();
+  const file=context?.files[0];
+  const label=line || (file ? file.name+" · v"+file.version : context?.gaps?.[0]?.name)
+    || (context?.skill && context.skill!=="off" ? "작성 스킬 선택" : "");
+  const chars=Array.from(label);
+  return chars.length>40 ? chars.slice(0,40).join("")+"…" : label;
+}

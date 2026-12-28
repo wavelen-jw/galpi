@@ -2,7 +2,7 @@ import type {NoteTask} from "./WorkspaceNote";
 import {traceId,measureOps,enableOps} from "./operations";
 import { cellText } from "./citationDisplay";
 import {collectionDrafts} from "./collectionDraft";
-import { composerDrafts, fileScopeIssue, type NeedsReview, type DraftContext, type DraftFile, type DraftGap, type DraftSkill } from "./composerDraft";
+import { composerDrafts, draftPreview, fileScopeIssue, type NeedsReview, type DraftContext, type DraftFile, type DraftGap, type DraftSkill } from "./composerDraft";
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
@@ -28,7 +28,7 @@ import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
-import { DocumentDivider, type SplitControl } from "./DocumentDivider";
+import { DocumentDivider } from "./DocumentDivider";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
@@ -181,7 +181,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [signingIn, setSigningIn] = useState(false);
   const [dark, setDark] = useState(initialDark);
   const [mobile, setMobile] = useState(mobileWidth.matches);
-  const splitControl=useRef<SplitControl>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [showDown, setShowDown] = useState(false);
   const [transfers, setTransfers] = useState<UploadItem[]>([]);
@@ -1055,6 +1054,25 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     return {id,name:file?.name??"첨부 자료",version:file?.version??0};
   }),skill:draftSkill,workspace};
   const draftRecord=input || selected.length || gaps.length || draftSkill || review ? JSON.stringify({...draftContext,text:input}) : "";
+  // Only enumerate conversations returned for this account. Reuse the normal
+  // open path to recheck access, the exact editions and the selected skill.
+  const otherDraftLabels=useMemo(()=>{
+    const items=new Map<string,string>();
+    if(hosted && directChat && !signingOut && !otherTabLeaving){
+      for(const row of list){
+        if(row.studio || row.id===bundleChat)continue;
+        const saved=drafts.current.get(row.id)??draftStore.restore(row.id);
+        const label=draftPreview(saved.text,saved.context);
+        if(label)items.set(row.id,label);
+      }
+    }
+    return items;
+  },[list,bundleChat,directChat,draftStore,signingOut,otherTabLeaving]);
+  const currentPreview=directChat && !studio && !busy && bundleChat ? draftPreview(input,draftContext) : "";
+  const pendingLabels=useMemo(()=>currentPreview ? new Map(otherDraftLabels).set(bundleChat,currentPreview) : otherDraftLabels,
+    [otherDraftLabels,bundleChat,currentPreview]);
+  const resumeQuestion=!bundleChat && !draftRecord && !newProject && !workspace && !example && !navigating &&
+    otherDraftLabels.size ? list.find(row=>otherDraftLabels.has(row.id)) : undefined;
   useLayoutEffect(()=>{
     if(!directChat || studio || (busy&&!acceptedChat) || (navigating&&!uploading) || signingOut || otherTabLeaving || example)return;
     setStorageFailed(!draftStore.save(bundleChat,draftRecord));
@@ -2124,6 +2142,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     ? work.editor.draftLocation?.place : undefined;
   const restrictTo=homeProject?.space || editorPlace;
   const showScope=!example && !web && !studio && !!(searchSpace||restrictTo||editorPlace!==undefined||me?.workspaces?.length);
+  const filteredMemories=settings==="memories"?mem.filter((m):m is Memory=>m.kind!=="decision")
+    .filter(m=>(!memoryType||m.kind===memoryType)&&m.body.toLowerCase().includes(memoryQuery.trim().toLowerCase())):[];
   const automaticSearch=!!me?.personalize&&!threadOnly;
   const scopeHelp=!automaticSearch ? "이 대화에서는 파일을 자동 검색하지 않습니다." : searchSpace ? "이 업무공간의 허용된 자료를 검색합니다." :
     "미분류 자료와 설정에 따라 일반 대화에서 참조를 허용한 업무공간을 검색합니다.";
@@ -2158,7 +2178,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
   return <div className={docked?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
-    {sidebar && <Sidebar
+    {sidebar && <Sidebar draftLabels={pendingLabels}
       market={canConsult?()=>{if(mobile)setMobileOpen(false);tools.openMarket();}:undefined}
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
@@ -2199,24 +2219,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           {!!linkedFiles?.length&&<LinkedFiles key={focusChat} files={linkedFiles} blocked={navigationBlocked}
             open={d=>void visitDocument({...d,chat:focusChat})}/>}
           {!example&&tasks.length>0&&<TaskUpdates tasks={tasks} current={activeChat} load={openChat} blocked={navigationBlocked}/>}
-          {work.visible && !mobile && (work.shared||work.editor) &&
-            <select aria-label="화면 배치" className="pane-layout" value="" onChange={e=>{
-              const value=e.currentTarget.value;
-              if(value==="document"||value==="equal"||value==="chat")splitControl.current?.choose(value);
-            }}>
-              <option value="" disabled hidden>배치</option>
-              <option value="document">문서 중심</option>
-              <option value="equal">균등 분할</option>
-              <option value="chat">대화 중심</option>
-            </select>}
-          {work.visible && !mobile && (work.shared||work.editor) && <button className="icon-btn"
-            onClick={()=>work.setSolo(true)} title="문서만 보기" aria-label="문서만 보기"><Icon name="expand"/></button>}
-          {work.enabled&&<button className="icon-btn editor-toggle" disabled={blocked||web}
-            aria-expanded={work.visible} onClick={work.toggle} aria-label={work.visible?"온편집 숨기기":"온편집 열기"}
-            title={work.visible?"온편집 숨기기":"온편집 열기"}>
+          {work.enabled && !work.visible && <button className="icon-btn editor-toggle" disabled={blocked||web}
+            aria-expanded={false} onClick={work.toggle} aria-label="온편집 열기" title="온편집 열기">
             {work.starting ? <span className="progress" role="status">여는 중</span> :
               <Icon name="editor" size={22}/>}
-            {!work.starting && !work.visible && !work.editor?.name && !list.length && empty && directChat && !demo.enabled &&
+            {!work.starting && !work.editor?.name && !list.length && empty && directChat && !demo.enabled &&
               <span className="first-editor-label">온편집 열기</span>}
             {work.editor?.unsaved&&!work.editor.unchanged&&<i/>}
           </button>}
@@ -2307,6 +2314,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           {empty && <div className="welcome">
             <WelcomeBook/>
             <h1>{welcomeMessages[welcomeIndex]}</h1>
+            {resumeQuestion && <button className="secondary resume-recent" disabled={navigationBlocked}
+              onClick={()=>void openChat(resumeQuestion)}>
+              작성 중인 질문 이어쓰기 · {otherDraftLabels.get(resumeQuestion.id)}
+            </button>}
             {work.recent && <button className="secondary resume-recent" disabled={blocked} onClick={()=>{
               const item=work.recent;
               if(item)void work.openWorkspace({id:item.source??item.slot,name:item.name,resume:item},item.chat);
@@ -2573,7 +2584,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         <div>{materialNotice} {hosted&&<a href="/about/#structure" target="_blank" rel="noreferrer">이용 안내</a>}</div>
       </footer>}
     </main>
-    {work.visible && (work.frame||work.shared) && <DocumentDivider ref={splitControl}/>}
+    {work.visible && (work.frame||work.shared) && <DocumentDivider/>}
     <Documents d={work} busy={busy||navigating} share={teams?link=>{openSettings("library",true);setSharedVersion(link);}:undefined}/>
     </div>
       {work.otherTab&&<Modal title="다른 탭에서 편집 중" close={work.dismissOther} variant="organize">
@@ -2693,10 +2704,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               onChange={e => {C(e.target.checked); }}/>정정·맥락 재구성</label>
           </div>}
           <label className="personal-switch">
-            <span><b>{hosted?"기억과 이전 대화 활용":"기억 활용"}</b>
-              <small>{common?"새 대화나 다른 모델에서도 관련 대화와 문서, 최근 결정과 정정을 함께 찾습니다. 대화를 옮겨도 기존 검색 범위는 유지됩니다.":hosted?(info(storage)?.name+"에서 새 대화를 시작해도 저장한 선호와 관련 대화를 참고합니다."):"답변할 때 저장한 기억을 참고합니다."}</small>
+            <span><b>{hosted?"저장된 기억 활용 및 이전 대화 검색":"기억 활용"}</b>
+              {hosted?<><small>저장된 기억 활용 · 답변에 관련 선호와 업무 정보를 반영합니다.</small>
+                <small>이전 대화 검색 · 현재 업무 범위에서 관련 대화를 찾습니다.</small>
+                <small>끄면 두 기능과 파일 자동 검색{common?"이 멈추고 새 기억도 자동 저장되지 않습니다.":"이 멈춥니다."} 저장된 내용은 남고 대화 목록에서 직접 검색할 수 있습니다.</small>
+              </>:<small>답변할 때 저장한 기억을 참고합니다. 과거 대화 검색은 위에서 따로 설정할 수 있습니다.</small>}
             </span>
-            <input type="checkbox" role="switch" aria-label="기억 활용" checked={!!me.personalize} disabled={blocked}
+            <input type="checkbox" role="switch" aria-label={hosted?"저장된 기억 활용 및 이전 대화 검색":"기억 활용"} checked={!!me.personalize} disabled={blocked}
               onChange={e => navigate(async () => {
                 const enabled = e.target.checked;
                 await req("/personalize","PUT",{enabled});
@@ -2705,14 +2719,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               })}/>
           </label>
           {common && <label className="personal-switch">
-            <span><b>자동 기억</b>
-              <small>직접 알려 준 담당 업무와 결정, 반복한 작성 방식을 기억합니다. 매일 새벽 3시(한국 시간)에 새 기록에서 진행 상황과 정정도 정리합니다. ‘이번만’은 제외합니다.</small>
-              <small>{me.personalize && me.autoMemory
-                ? (info(daily?.model||model)?.name||daily?.model)+"로 정리할 때 모델 사용료가 발생할 수 있습니다."
-                : "끄면 새 기억 저장과 매일 정리를 멈춥니다. 저장한 기억은 남습니다."}</small>
+            <span><b>자동 기억 생성</b>
+              <small>{me.personalize?"이 설정만 끄면 새 기억 자동 저장과 매일 정리만 멈춥니다. 기존 기억 활용과 이전 대화 검색은 계속됩니다.":"위 설정을 켜면 자동 기억 생성을 선택할 수 있습니다."}</small>
+              <small>담당 업무와 결정, 반복한 작성 방식을 저장합니다. 매일 오전 3시(한국 시간)에 새 대화를 정리하며 ‘이번만’ 요청은 제외합니다.</small>
+              {me.personalize && me.autoMemory && <small>{info(daily?.model||model)?.name||daily?.model||model}로 정리할 때 모델 사용료가 발생할 수 있습니다.</small>}
               {daily && <small className="memory-status" role="status">{dailyStatus(daily)}</small>}
             </span>
-            <input type="checkbox" role="switch" aria-label="자동 기억" checked={!!me.personalize && !!me.autoMemory}
+            <input type="checkbox" role="switch" aria-label="자동 기억 생성" checked={!!me.personalize && !!me.autoMemory}
               disabled={blocked || !me.personalize} onChange={e=>{
                 const enabled=e.currentTarget.checked;
                 void navigate(async()=>{
@@ -2722,7 +2735,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               }}/>
           </label>}
           {threadOnly&&<p>지금 선택한 모델에는 이 계정의 기억이 전달되지 않습니다.</p>}
-          {!me.personalize&&<p>꺼 두어도 저장된 기억은 남습니다.</p>}
+          {!hosted&&!me.personalize&&<p>꺼 두어도 저장된 기억은 남습니다.</p>}
           {hosted && demo?.accountLogin && <>
             <label className="personal-switch">
               <span><b>모두를 위한 AI 모델 개선</b>
@@ -2767,12 +2780,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             <div className="organize-actions"><button className="secondary" type="button" onClick={()=>{resetMemory();requestAnimationFrame(()=>document.getElementById("memory-"+(editingMemory==="new"?"new":editingMemory.id))?.focus());}}>취소</button>
               <button className="primary" disabled={blocked||!memoryBody.trim()}>저장</button></div>
           </form>:<p>답변 방식은 대화 중에도 “기억해 줘”라고 알려 줄 수 있습니다. 기억을 삭제해도 원래 대화는 남습니다.</p>}
-          <p>자동 저장은 새 기억을 만듭니다. 기존 기억 활용과 이전 대화 검색은 별도입니다. 대화를 이동하거나 삭제한 뒤에도 아래에서 저장된 기억을 확인하고 관리하세요.</p>
-          <input type="search" aria-label="기억 검색" placeholder="기억 검색" value={memoryQuery} onChange={e=>filterMemory(e.target.value)}/>
+          <p>대화를 이동하거나 삭제한 뒤에도 저장된 기억은 여기에서 확인하고 관리할 수 있습니다.</p>
+          <input type="search" id="memory-query" aria-label="기억 검색" placeholder="기억 검색" value={memoryQuery} onChange={e=>filterMemory(e.target.value)}/>
           <select aria-label="기억 분류" value={memoryType} onChange={e=>classifyMemory(e.target.value)}>
             <option value="">모든 기억</option>{Object.entries(memoryKind).map(([key,name])=><option key={key} value={key}>{name}</option>)}
           </select>
-          {mem.filter((m):m is Memory=>m.kind!=="decision").filter(m=>(!memoryType||m.kind===memoryType)&&m.body.toLowerCase().includes(memoryQuery.trim().toLowerCase())).map(m=><div key={m.id} className="data-row">
+          {!filteredMemories.length&&!memoryError&&!blocked&&(memoryQuery.trim()||memoryType)&&<div>
+            <p role="status">검색 조건에 맞는 기억이 없습니다.</p>
+            <div className="organize-actions">
+              {memoryQuery&&<button type="button" className="secondary" onClick={()=>{filterMemory("");document.getElementById("memory-query")?.focus();}}>검색어 지우기</button>}
+              <button type="button" className="secondary" onClick={()=>{filterMemory("");classifyMemory("");document.getElementById("memory-query")?.focus();}}>전체 기억 보기</button>
+            </div>
+          </div>}
+          {filteredMemories.map(m=><div key={m.id} className="data-row">
             <small className="memory-origin">{memoryKind[m.kind]} · {memoryScope(m,me.workspaces)}
               {m.dailyModel?" · 매일 기억 정리 · "+(info(m.dailyModel)?.name||m.dailyModel):!!m.basis?.length && " · 반복 요청으로 자동 저장"}
               {m.updated ? " · "+new Date(m.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}):""}

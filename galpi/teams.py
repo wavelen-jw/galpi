@@ -1058,9 +1058,24 @@ def install(app, routes):
             ]
             for item in docs:
                 item["canEnd"] = bool(item.pop("starter") or current["role"] == "owner")
+            target = link and db.execute(
+                """SELECT t.id,t.name,c.id AS job,c.title,c.manager FROM hwpx_targets t
+                JOIN hwpx_collections c ON c.id=t.collection WHERE t.team=? AND t.doc=?""",
+                (team,link["doc"]),
+            ).fetchone()
+            info = {}
+            if target and target["manager"] == user and docs:
+                from . import collection_close, collection_submit
+                state = collection_submit.status(db, target["id"])
+                def edition(record):
+                    return {key:record[key] for key in ("number","time")} if record else None
+                info["collectionInfo"] = dict(title=target["title"], agency=target["name"],
+                    closed=bool(collection_close.receipt(db,target["job"])),
+                    applied=edition(state["current"]), review=edition(state.get("review")))
             return dict(
                 members=members,
-                collection=bool(link and db.execute("SELECT 1 FROM hwpx_targets WHERE team=?", (team,)).fetchone()),
+                collection=bool(target),
+                **info,
                 aiEnabled=bool(link and docs and sharing.permission(db,team,docs[0]["head"],o)),
                 docs=docs[:50],
                 more=len(docs) > 50,

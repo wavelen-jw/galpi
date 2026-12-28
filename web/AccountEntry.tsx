@@ -14,21 +14,22 @@ type Props = {
 };
 type Issued = {email:string; password:string; persistent:boolean};
 const errors: Record<string,string> = {
-  recovery:"이메일과 복구 코드를 확인해 주세요. 이미 사용한 복구 코드는 다시 쓸 수 없습니다.",
+  recovery:"계정과 복구 코드를 확인해 주세요. 이미 사용한 복구 코드는 다시 쓸 수 없습니다.",
   institution_unavailable:"기관 로그인 상태와 계정 연결을 확인해 주세요.",
-  credentials:"이메일 주소와 비밀번호를 확인해 주세요.",
+  credentials:"계정과 비밀번호를 확인해 주세요.",
   name:"이름을 1~80자로 입력해 주세요. 공백만 사용할 수 없습니다.",
+  identifier:"아이디는 영문 또는 숫자로 시작하는 3~32자로 입력해 주세요. 점, 밑줄, 붙임표도 사용할 수 있습니다.",
   email:"올바른 이메일 주소를 입력해 주세요.",
   code:"가입용 접속 코드를 확인해 주세요.",
   invite_unavailable:"현재 회원가입 코드를 사용할 수 없습니다. 운영자에게 문의해 주세요.",
-  registered:"이미 가입한 이메일입니다. 발급받은 비밀번호로 로그인해 주세요.",
+  registered:"이미 가입한 계정입니다. 발급받은 비밀번호로 로그인해 주세요.",
   original_browser:"기존 작업을 확인할 수 없습니다. 가입할 때 사용한 브라우저에서 다시 시도해 주세요.",
   link_pending:"이 브라우저의 기존 작업을 연결하는 가입 절차가 진행 중입니다. 기존 신청 메일을 확인해 주세요.",
   too_many:"시도 횟수가 많습니다. 잠시 후 다시 시도해 주세요.",
   delivery:"메일을 보내지 못했습니다. 잠시 후 회원가입을 다시 시도해 주세요.",
 };
 
-async function request(mode:"institution"|"login"|"register"|"recover", body:Record<string,string|boolean>) {
+async function request(mode:"institution"|"login"|"register"|"recover"|"recovery-code", body:Record<string,string|boolean>) {
   const response=await fetch("/work/account/"+mode,{
     method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify(body), cache:"no-store", redirect:"error",
@@ -46,6 +47,7 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
   const [recovery,reset]=useState(false);
   const [email,setEmail]=useState("");
   const [issued,setIssued]=useState<Issued|null>(null);
+  const [backup,setBackup]=useState("");
   const [mailed,notice]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,report]=useState(initialError);
@@ -74,7 +76,7 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
     recovery ? "기존에 발급받은 일회용 복구 코드를 입력하세요. 이 브라우저가 새 자동 로그인 기기가 되며 다른 기기에서는 로그아웃됩니다." :
     issued?(issued.persistent?"이 브라우저에서는 자동 로그인됩니다. 다른 기기나 브라우저에서 사용할 비밀번호를 보관해 주세요.":
     "로그인했습니다. 다음에 사용할 새 비밀번호를 보관해 주세요."):
-    signup?(emailMode?"가입하면 이메일로 임시 비밀번호를 보내 드립니다.":"가입하면 이 브라우저에서 자동 로그인됩니다. 다른 기기에서 쓸 비밀번호도 함께 발급됩니다."):
+    signup?(emailMode?"가입하면 이메일로 임시 비밀번호를 보내 드립니다.":"메일 없이 가입할 수 있습니다. 가입 후 이 화면에서 비밀번호를 발급합니다."):
     mailed?"메일로 보낸 임시 비밀번호를 30분 안에 입력해 주세요.":"내 대화와 자료를 다른 기기에서도 이어서 이용하세요.";
 
   function changeMode(next:boolean,restore=false) {
@@ -84,6 +86,7 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
     report("");
     notice(false);
     feedback("");
+    setBackup("");
     setIssued(null);
   }
   async function copyPassword() {
@@ -142,7 +145,7 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
     });
   }
   if (home) return <LandingPage institution={institution}/>;
-  if (emailLogin && !institution) return <EmailLogin initial={initialEmail||""} connected={connected}/>;
+  if (emailLogin && !institution) return <EmailLogin key={signup?"signup":"login"} signup={signup} initial={initialEmail||""} connected={connected}/>;
   const wordmark = <><Brand size={33}/>{SERVICE_NAME}</>;
   const header = busy || issued ? <div className="wordmark">{wordmark}</div> :
     <a href="#home" className="wordmark" aria-label="첫 화면으로">{wordmark}</a>;
@@ -174,6 +177,17 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
             onClick={copyPassword}><Icon name={copyStatus.startsWith("비밀번호를 복사")?"check":"copy"}/></button>
         </div>
         <div className="copy-status" role="status">{copyStatus||"비밀번호는 이 화면에서 한 번만 표시됩니다."}</div>
+        {!emailMode&&(backup?<div>
+          <label htmlFor="account-backup">일회용 복구 코드</label>
+          <div className="issued-box"><input id="account-backup" readOnly autoComplete="off" value={backup} onFocus={e=>e.currentTarget.select()}/></div>
+          <small>비밀번호와 따로 보관하세요. 분실 시 이 코드로 새 비밀번호를 받을 수 있습니다.</small>
+        </div>:<button className="account-switch" type="button" disabled={busy} onClick={()=>void perform(async()=>{
+          const response=await fetch("/work/session",{cache:"no-store",redirect:"error"});
+          const session=await response.json();
+          if(!response.ok||!session.workspace||session.email!==issued.email)throw Error(errors.original_browser);
+          const result=await request("recovery-code",{email:issued.email,workspace:session.workspace});
+          setBackup(result.recovery);
+        })}>비밀번호 분실에 대비해 복구 코드 받기</button>)}
         {error&&<div role="alert">{error}</div>}
         <button className="primary full" type="button" disabled={busy}
           onClick={()=>void perform(connected)}>
@@ -196,13 +210,14 @@ export function AccountEntry({emailLogin,initialEmail,institution,previous,deliv
                 autoFocus={!window.matchMedia("(pointer: coarse)").matches}/>
             </div>
           </>}
-          <label htmlFor="account-email">이메일 주소</label>
-          <div className="entry-field"><Icon name="mail" size={18}/>
-            <input id="account-email" name="email" type="email" autoComplete={signup?"email":"username"}
+          <label htmlFor="account-email">{emailMode?"이메일 주소":"아이디 또는 이메일"}</label>
+          <div className="entry-field"><Icon name={emailMode?"mail":"user"} size={18}/>
+            <input id="account-email" name="email" type={emailMode?"email":"text"} autoComplete={signup&&emailMode?"email":"username"}
               value={email} onChange={e=>setEmail(e.target.value)} required readOnly={busy}
-              placeholder="name@example.com" maxLength={254} autoCapitalize="none" spellCheck={false}
+              placeholder={emailMode?"name@example.com":"예) user123"} maxLength={254} autoCapitalize="none" spellCheck={false}
               autoFocus={!window.matchMedia("(pointer: coarse)").matches && !signup && !mailed}/>
           </div>
+          {signup&&!emailMode&&<small>아이디는 영문·숫자로 시작하는 3~32자로 입력하세요. 대소문자는 구분하지 않습니다.</small>}
           {recovery ? <>
             <label htmlFor="recovery-key">일회용 복구 코드</label>
             <div className="entry-field"><Icon name="lock" size={18}/>

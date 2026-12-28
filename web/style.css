@@ -831,3 +831,27 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .batch-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-block:6px; }
 .batch-tools button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .batch-tools .primary { margin-inline-start:auto; }
+
+/* Email account access */
+.account-entry .auth-title {text-align:center;font-size:28px}
+.account-entry .auth-caption {text-align:center;overflow-wrap:anywhere;font-size:14px}
+.auth-methods {display:flex;background:var(--well);padding:4px;border-radius:14px;margin:26px 0}
+.auth-methods button {flex:1;min-height:42px;border-radius:10px;color:var(--sub);font-size:14px;font-weight:600}
+.auth-methods button[aria-pressed=true] {background:var(--canvas);color:var(--strong);box-shadow:0 1px 4px #19122e21}
+.auth-methods button:hover {color:var(--strong)}
+.account-entry .email-auth {grid-template-columns:minmax(0,1fr);gap:14px}
+.account-entry .email-auth input:not([type=checkbox]) {background:var(--canvas);min-height:48px;padding:11px 14px}
+.account-entry .email-auth input:focus {border-color:var(--brand)}
+.auth-secret {position:relative}
+.account-entry .auth-secret input[name=password] {padding-right:72px}
+.auth-secret button {position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:10px;color:var(--sub);font-size:13px}
+.account-entry .email-auth input[name=otp] {letter-spacing:.38em;text-align:center;font:600 22px var(--mono)}
+.auth-hint,.auth-options {color:var(--sub);font-size:13px;word-break:keep-all}
+.auth-options {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 8px;margin-top:-8px}
+.auth-options .account-switch {margin-left:auto}
+.account-entry .auth-options label {display:flex;align-items:center;gap:6px;font-weight:400;font-size:13px;min-height:36px}
+.auth-options input {accent-color:var(--brand);margin:0}
+.email-auth .full {min-height:48px}
+.email-auth .account-row {margin-top:6px}
+.email-auth .account-row a {font-weight:650;color:var(--strong);text-decoration:none}
+.email-auth .account-row a:hover {text-decoration:underline}

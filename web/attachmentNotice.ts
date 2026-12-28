@@ -58,3 +58,43 @@ export function exclusionNotice(doc:Doc,remaining:Doc[]) {
     (doc.approved ? "업무공간에는 남아 자동 참조될 수 있습니다."
       : "업무공간에 보관되며 현재 자동 참조되지 않습니다.");
 }
+
+// Display only. An extraction warning describes the reader, not a fact about
+// the document. Keep Markdown source, identifiers, URLs and code examples intact.
+const noticeToken=/(?<![\w./\\-])(`|\*\*|__|)([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\1(?![\w/-]|\.\w)([ \t]*경고)?/g;
+
+export function answerNotices(text:string) {
+  if (!text.includes("_")) return text;
+  let fence="";
+  return text.split("\n").map(line=>{
+    const marker=line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      if(marker?.startsWith(fence) && line.trim()===marker)fence="";
+      return line;
+    }
+    if(marker){fence=marker;return line;}
+    // Explain the preview fallback without claiming the body itself was truncated.
+    line=line.replace(/(?:`preview_incomplete_body_used`|\bpreview_incomplete_body_used\b)[ \t]*경고가 있어,?[ \t]*(?:제공된 )?추출 블록 기준[ \t]*(비교|분석|요약)입니다[.]?/g,
+      "미리보기에 없는 내용이 있어 추출된 본문을 기준으로 $1했습니다. 정확한 내용은 원문을 확인해 주세요.");
+    let changed=false;
+    const result=line.replace(noticeToken,(raw, _wrapper, code, warning)=>{
+      if(!Object.hasOwn(scanMessages,code))return raw;
+      changed=true;
+      if(code==="preview_incomplete_body_used" && warning)
+        return "미리보기에 일부 내용이 없어 본문을 직접 읽었다는 안내";
+      return "‘"+scanMessages[code]+"’"+(warning?"라는 안내":"");
+    });
+    return changed ? result.replace(/(?:제공된 )?추출 블록 기준/g,"추출된 본문 기준") : line;
+  }).join("\n");
+}
+
+
+// Search snippets can start or end inside an identifier. Omit the clipped
+// token instead of guessing which warning it meant.
+export function noticeExcerpt(text:string) {
+  const cleaned=text.replace(/^…([a-z_]*_[a-z_]+)\b/, (raw,suffix)=>
+    Object.keys(scanMessages).some(k=>k!==suffix && k.endsWith(suffix))?"…":raw)
+    .replace(/\b([a-z]+_[a-z_]*)…$/, (raw,prefix)=>
+      Object.keys(scanMessages).some(k=>k!==prefix && k.startsWith(prefix))?"…":raw);
+  return answerNotices(cleaned);
+}

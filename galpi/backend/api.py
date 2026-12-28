@@ -910,7 +910,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if workspace is not None:
                 options["workspace"]=workspace
             if request.headers.get("X-Open-Personal") == "1":
-                if workspace != "" or "x-version-base" in request.headers or "x-version-token" in request.headers:
+                if workspace is None or "x-version-base" in request.headers or "x-version-token" in request.headers:
                     raise HTTPException(422,"history_scope")
                 options["personal_open"]=True
             if "x-version-base" in request.headers or "x-version-token" in request.headers:

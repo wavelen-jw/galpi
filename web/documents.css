@@ -4,7 +4,6 @@
 }
 .mobile-back:hover { background:var(--hover); }
 .editor-toggle {position:relative}
-.editor-toggle[aria-expanded=true] {background:var(--tint);color:var(--strong)}
 .editor-toggle i { position:absolute;right:3px;top:3px; width:7px; height:7px; border-radius:50%; background:#e38e41; }
 .actions .to-document { color:var(--strong); }
 .actions .doc-card, .doc-line {
@@ -216,7 +215,6 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
   .onedit-pane { position:fixed; inset:0; z-index:30; border:0; padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom); }
   .mobile-back { display:inline-flex; min-height:38px; padding:6px; }
   .editor-status { padding:2px 6px; min-height:43px; }
-  .editor-status .tuck { display:none; }
   .editor-status > button,.editor-status > .icon-btn,.doc-save-group > .primary { min-height:38px; }
   .editor-status > .icon-btn { width:36px; }
   .editor-status > .primary,.editor-status > .secondary { padding-inline:10px; }
@@ -346,7 +344,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 
 /* Keep the same frame and message port when switching between document and chat. */
 .document-only #chat-sidebar, .document-only #chat-workspace,
-.document-only .document-divider, .document-only .mobile-back, .document-only .tuck {display:none}
+.document-only .document-divider, .document-only .mobile-back {display:none}
 .document-only .onedit-pane {border:0}
 .workspace-drafts {margin:6px 0 12px;color:var(--strong);font-size:14px}
 .draft-preview {max-height:min(34vh,300px);overflow:auto}
@@ -392,8 +390,17 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .editor-status .icon-btn:hover:not(:disabled) { color:var(--strong); background:var(--tint); }
 .editor-status .doc-save-group { margin-inline:4px; }
 .editor-status .doc-save-group > .primary { border-radius:7px; padding-inline:13px; }
-.editor-status .doc-close { position:relative; margin-left:7px; }
-.editor-status .doc-close::before { content:""; position:absolute; left:-6px; height:16px; border-left:1px solid var(--line); }
+.document-controls {
+  display:flex; align-items:center; flex:none; margin-inline-start:auto; padding-inline-start:6px; gap:1px;
+}
+.document-controls::before { content:""; height:16px; border-inline-start:1px solid var(--line); margin-inline-end:5px; }
+.document-controls .icon-btn { width:30px; height:29px; }
+.document-controls .doc-close:hover:not(:disabled) { color:var(--bad); background:var(--bad-bg); }
+@media (max-width:960px) {
+  .document-controls { padding:0; }
+  .document-controls::before, .document-controls .icon-btn:not(.doc-close) { display:none; }
+  .document-controls .doc-close { width:36px; height:38px; }
+}
 .editor-status .quote-selection { border-radius:7px; }
 @media(max-width:600px) {
   .onedit-pane .editor-status { padding-inline:4px; gap:2px; }
@@ -467,7 +474,6 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
   :is(.skill-actions,.skill-create) :is(.primary,.secondary) { flex-grow:1; padding-inline:9px; }
 }
 
-.pane-layout { background:var(--canvas);color:var(--sub);border:1px solid var(--line);border-radius:8px;width:59px;height:30px;padding-inline:5px;font-size:13px; }
 .editor-status .direct-selection { border-radius:7px; }
 .editor-status .direct-selection + .direct-selection { background:transparent;color:var(--body); }
 .editor-status .editor-info:has(.save-summary) { min-width:75px; white-space:normal;word-break:keep-all; }

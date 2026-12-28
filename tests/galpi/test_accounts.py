@@ -648,3 +648,24 @@ def test_model_improvement_account_preference(browsers):
     assert other.get(SESSION).json()["modelImprovement"] is True
     assert b.put(path,content="true").status_code==204
     assert a.get(SESSION).json()["modelImprovement"] is True
+
+
+def test_screen_id_signup_and_recovery(browsers):
+    device, phone = browsers(), browsers()
+    handle = "Trial_26"
+    body = dict(name=NAME, email=handle, code=device.invite)
+    assert device.post(REGISTER, json={**body,"code":"wrong"}).status_code == 403
+    for invalid in ("a b", ".invalid", "a"*33, "id\n", "bad@local"):
+        assert device.post(REGISTER, json={**body,"email":invalid}).status_code == 400
+    password = register(device, handle)
+    uid = device.get(SESSION).json()["workspace"]
+    assert phone.post(REGISTER, json={**body,"email":handle.lower()}).status_code == 409
+    assert login(phone, password, handle.lower()) == uid
+    code = device.post("/work/account/recovery-code", json=dict(email=handle,workspace=uid)).json()["recovery"]
+    fresh = browsers()
+    proof = dict(email=handle,recovery=code)
+    replacement = fresh.post("/work/account/recover",json=proof).json()["password"]
+    assert fresh.post("/work/account/recover",json=proof).status_code == 401
+    assert not phone.get(SESSION).json()["workspace"]
+    assert phone.post(LOGIN,json=dict(email=handle,password=password)).status_code == 401
+    assert login(phone, replacement, handle) == uid

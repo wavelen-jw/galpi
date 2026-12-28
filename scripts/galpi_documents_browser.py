@@ -71,10 +71,22 @@ def personal(page, out):
     page.locator(".document-divider").press("ArrowRight")
     width = chat.bounding_box()["width"]
     original = page.locator('iframe[title="온편집"]').element_handle().content_frame()
-    btn(page, "문서만 보기").click()
+    controls = pane.get_by_role("group", name="편집창 조작")
+    expect(page.get_by_label("화면 배치", exact=True)).to_have_count(0)
+    expect(page.locator(".topbar .editor-toggle")).to_have_count(0)
+    assert controls.locator("button").evaluate_all("list=>list.map(b=>b.ariaLabel)") == [
+        "편집창 접기", "문서만 보기", "문서 닫기"
+    ]
+    btn(controls, "문서만 보기").click()
     expect(chat).to_be_hidden()
-    btn(page, "전체화면 접기").click()
+    btn(page, "분할 보기로 돌아가기").click()
     expect(chat).to_be_visible()
+    btn(controls, "문서만 보기").click()
+    btn(controls, "편집창 접기").click()
+    expect_chat_only(page)
+    btn(page, "온편집 열기").click()
+    expect(chat).to_be_visible()
+    expect(controls).to_be_visible()
     assert not original.is_detached()
     assert abs(chat.bounding_box()["width"] - width) < 1
     find(page, frame, "Galpi First Document")

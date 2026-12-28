@@ -130,7 +130,7 @@ class Existing(Exception):
     """Roll back the duplicate ingest, retaining the first request's identity."""
 
 
-def create(store, user, start, filename, data, spec=None):
+def create(store, user, start, filename, data, spec=None, source=None):
     if not data or not valid_empty_hwpx(data):
         raise HTTPException(422, "collection_template")
     job = uid("C")
@@ -161,6 +161,10 @@ def create(store, user, start, filename, data, spec=None):
                VALUES(?,?,?,?,?,?,?)""",
             (job, user, start.title, deadline, sid, start.requestId, fingerprint),
         )
+        # The immutable template has its own ID. Preserve the precise selected
+        # workspace edition, never infer provenance from names or equal bytes.
+        if source:
+            db.execute("INSERT INTO settings(name,value) VALUES(?,?)", ("collection.template." + job, source))
         db.executemany(
             "INSERT INTO hwpx_targets(id,collection,ordinal,name) VALUES(?,?,?,?)",
             [(uid("A"), job, number, name) for number, name in enumerate(names)],
@@ -443,7 +447,7 @@ def install(app, routes, user_auth):
                 data = await asyncio.to_thread(teams.original, store, row)
             require(len(data) <= MAX_UPLOAD, 413)
             require(name.lower().endswith(".hwpx"), 422)
-            job = await asyncio.to_thread(create, store, user, fields, name, data, spec)
+            job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None)
         return await dashboard(store, panel(), user, job)
 
     @routes.get("/teams/collections/{job}")

@@ -379,3 +379,15 @@ def test_issued_password_requires_proof_and_preserves_workspace(browsers):
     with a.web.db() as db:
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("work.suspended."+uid, "1"))
     assert b.post(BASE+"login", json=login).status_code == 401
+
+
+def test_local_id_cannot_bypass_email_verification(browsers):
+    old = browsers()
+    password = register(old, "local_123")
+    mail = enable(old)
+    fresh = browsers()
+    assert fresh.post(BASE+"register", json=dict(email="local_123",name="가상",code=fresh.invite)).status_code == 403
+    assert fresh.post(BASE+"send-code", json=dict(email="local_123")).status_code == 400
+    assert fresh.post(BASE+"login", json=dict(email="local_123",password=password)).status_code >= 400
+    assert not fresh.get(SESSION).json()["workspace"]
+    assert not mail.sent

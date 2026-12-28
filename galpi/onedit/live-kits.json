@@ -138,5 +138,17 @@
     "coreCache": "shared-sha256-v1",
     "transport": "parallel-redeem-v1",
     "entryMetrics": "timing-v1"
+  },
+  "2.1.14-galpi.1": {
+    "sdk": "6fb41608d391ed277d45af6c0e6c676e0a35824e9119916d051374840ca8f932",
+    "runtime": "17289bc59d7220669290ff18ef9191aaee6a8757a9b6bdf5f8bde6698ff7ac5c",
+    "server": "f0eac559d2e4759e296d5fa8093339150ed4beba88a32c08b9654a17cf3ccd19",
+    "developmentSource": "a8efd080873ec3912c678e08d83acf2d5aff8104",
+    "app": "86721bfb7f087636f697be418232b669c854eeb1ed706f7de881589a69f99393",
+    "inventory": "c5a58b06a4d97632cbd745d41422fa6d12c29144dc3abdaf35b7a56c23d99715",
+    "sdkManifest": "6b0833d99f570dfe4927c0c6b486777564f97da6a460969236d0085f72ccddb9",
+    "coreCache": "shared-sha256-v1",
+    "transport": "parallel-redeem-v1",
+    "entryMetrics": "timing-v1"
   }
 }

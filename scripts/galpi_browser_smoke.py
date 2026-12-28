@@ -539,20 +539,15 @@ def check_saved_selection(page, model):
     info.click()
     expect(info).to_contain_text("v2", use_inner_text=True)
     info.click()
-    layout = page.get_by_label("화면 배치", exact=True)
+    expect(page.get_by_label("화면 배치", exact=True)).to_have_count(0)
+    expect(page.locator(".topbar .editor-toggle")).to_have_count(0)
     original_width = pane.bounding_box()["width"]
     assert 1363*.55 <= original_width <= 1363*.65
-    for mode in ("chat", "equal", "document"):
-        layout.select_option(mode)
-        page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
-        width = pane.bounding_box()["width"]
-        chat_width = page.locator("#chat-workspace").bounding_box()["width"]
-        if mode == "chat":
-            assert width < chat_width
-        elif mode == "equal":
-            assert abs(width - chat_width) < 2
-        else:
-            assert abs(width - original_width) < 2
+    btn(pane, "문서만 보기").click()
+    expect(page.locator("#chat-workspace")).to_be_hidden()
+    btn(pane, "분할 보기로 돌아가기").click()
+    expect(page.locator("#chat-workspace")).to_be_visible()
+    assert abs(pane.bounding_box()["width"] - original_width) < 2
     select("[검토용]", "질문")
     request("선택한 다섯 글자 그대로 답해 줘", "[검토용]")
     expect(page.locator("article .markdown").last).to_have_text("[검토용]")
@@ -1752,6 +1747,15 @@ def run(root, browser):
             if "set-cookie" in response:
                 response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
             body = res.content
+            if os.getenv("CHECK_ACCESS_HINTS") and res.status_code == 200:
+                if u.path.endswith("/me"):
+                    body=dump({**res.json(),"workspaces":[dict(name="가상기획",discoverable=False)],"personalize":True}).encode()
+                if u.path.endswith("/memories") and req.method=="GET":
+                    body=dump([dict(id="M1",kind="preference",body="가상 선호 가나다",active=1,confirmed=1,scope="global")]).encode()
+                if u.path.endswith("/account/library/page"):
+                    body=dump({"docs":[dict(id="D"+str(i),name=name,version=1,archived=True,workspace="가상기획",
+                        status="extracted",warnings="[]",approved=int(i!=1),onlyModel="solar" if i==2 else None)
+                        for i,name in enumerate(["보관예시.txt","차단예시.txt","이전모델.txt"])]}).encode()
             if os.getenv("CHECK_DRAFT_LIBRARY") and res.status_code == 200:
                 # Synthetic metadata only, after authenticating against the isolated site.
                 if u.path.endswith("/workspace-drafts") and req.post_data_json == {}:
@@ -1826,22 +1830,30 @@ def run(root, browser):
         print("PASS public landing, report examples and account navigation",flush=True)
         if os.getenv("CHECK_EMAIL_PASSWORD"):
             p.get_by_label("이메일", exact=True).fill(EMAIL)
-            btn(p, "계속하기").click()
+            btn(p, "인증번호 받기").click()
             otp = p.locator("input[name=otp]")
             expect(otp).to_be_visible()
             otp.fill(mail.sent.pop(EMAIL))
-            btn(p, "계속하기").click()
+            btn(p, "이메일 인증하기").click()
             p.get_by_label("이름", exact=True).fill(name)
             p.get_by_label("가입코드", exact=True).fill(invite_code)
-            btn(p, "가입하기").click()
+            btn(p, "가입하고 비밀번호 받기").click()
             issued = p.locator("#issued-password").input_value()
             assert len(issued) == 23
             btn(p, "보관했어요. 시작하기").click()
             expect(p.locator(".topbar .page-title")).to_have_text("새 대화")
             phone = visit(True)
             phone.emulate_media(color_scheme="dark")
+            phone.reload()
+            expect(phone.locator("html")).to_have_attribute("data-theme","dark")
             phone.get_by_role("link", name="로그인", exact=True).click()
-            btn(phone, "비밀번호로 로그인").click()
+            expect(btn(phone, "비밀번호")).to_have_attribute("aria-pressed","true")
+            expect(phone.get_by_role("checkbox")).to_have_count(1)
+            expect(phone.get_by_label("비밀번호",exact=True)).to_have_attribute("type","password")
+            btn(phone,"비밀번호 보기").click()
+            expect(phone.get_by_label("비밀번호",exact=True)).to_have_attribute("type","text")
+            btn(phone,"비밀번호 숨기기").click()
+            assert phone.evaluate("document.documentElement.scrollWidth<=innerWidth")
             phone.get_by_label("이메일", exact=True).fill(EMAIL)
             phone.get_by_label("비밀번호", exact=True).fill(issued)
             btn(phone, "로그인").click()
@@ -1850,24 +1862,91 @@ def run(root, browser):
             from galpi import web_access
             with site.accounts.db() as db:
                 db.execute("DELETE FROM settings WHERE name=?", (web_access.key("email-otp", EMAIL),))
+            otp_login = visit()
+            otp_login.get_by_role("link", name="로그인", exact=True).click()
+            btn(otp_login,"이메일 인증번호").click()
+            expect(otp_login.locator("input[name=password]")).to_have_count(0)
+            expect(otp_login.get_by_role("checkbox")).to_have_count(0)
+            otp_login.get_by_label("이메일",exact=True).fill(EMAIL)
+            btn(otp_login,"인증번호 받기").click()
+            otp = otp_login.locator("input[name=otp]")
+            expect(otp).to_be_visible()
+            otp.fill(mail.sent.pop(EMAIL))
+            btn(otp_login,"로그인").click()
+            expect(otp_login.get_by_label("메시지",exact=True)).to_be_visible()
+            expect(otp_login.locator("#issued-password")).to_have_count(0)
+            with site.accounts.db() as db:
+                db.execute("DELETE FROM settings WHERE name=?", (web_access.key("email-otp", EMAIL),))
             reset = visit()
             reset.get_by_role("link", name="로그인", exact=True).click()
-            btn(reset, "비밀번호로 로그인").click()
+            expect(reset.get_by_role("heading",name="로그인",exact=True)).to_be_visible()
             reset.get_by_label("이메일", exact=True).fill(EMAIL)
             btn(reset, "비밀번호를 잊으셨나요?").click()
+            expect(reset.get_by_role("heading",name="비밀번호 재발급")).to_be_visible()
+            expect(reset.get_by_role("checkbox")).to_have_count(0)
+            expect(reset.get_by_label("이메일",exact=True)).to_have_value(EMAIL)
             btn(reset, "인증번호 받기").click()
             otp = reset.locator("input[name=otp]")
             expect(otp).to_be_visible()
             otp.fill(mail.sent.pop(EMAIL))
-            btn(reset, "인증하고 비밀번호 받기").click()
+            btn(reset, "새 비밀번호 발급받기").click()
             assert reset.locator("#issued-password").input_value() != issued
             btn(reset, "보관했어요. 시작하기").click()
             expect(reset.locator(".topbar .page-title")).to_have_text("새 대화")
             assert not sends and not issues
-            for page in (reset, phone, p):
+            for page in (reset, otp_login, phone, p):
                 page.context.unroute_all(behavior="wait")
                 page.context.close()
-            print("PASS email proof, generated password, independent mobile login and password reset")
+            print("PASS email proof, generated password, email code login, independent mobile login and password reset")
+            other=visit()
+            other.get_by_role("link",name="회원가입",exact=True).click()
+            email="code-only@example.org"
+            other.get_by_label("이메일",exact=True).fill(email)
+            btn(other,"인증번호 받기").click()
+            expect(other.locator("input[name=otp]")).to_be_visible()
+            other.locator("input[name=otp]").fill(mail.sent.pop(email))
+            btn(other,"이메일 인증하기").click()
+            other.get_by_label("이름",exact=True).fill("인증번호 시험자")
+            other.get_by_label("가입코드",exact=True).fill(invite_code)
+            btn(other,"이메일 인증번호만 사용해 가입").click()
+            expect(other.get_by_label("메시지",exact=True)).to_be_visible()
+            expect(other.locator("#issued-password")).to_have_count(0)
+            assert not sends and not issues
+            other.context.unroute_all(behavior="wait")
+            other.context.close()
+            print("PASS email-only signup")
+            return
+        if os.getenv("CHECK_LOCAL_ID"):
+            p.get_by_label("이름",exact=True).fill(name)
+            p.get_by_label("아이디 또는 이메일",exact=True).fill("Trial_26")
+            p.locator("#signup-code").fill(invite_code)
+            btn(p,"가입하고 비밀번호 받기").click()
+            issued = p.locator("#issued-password").input_value(timeout=6000)
+            btn(p,"비밀번호 분실에 대비해 복구 코드 받기").click()
+            proof = p.locator("#account-backup").input_value(timeout=6000)
+            assert proof.startswith("RK-")
+            btn(p,"보관했어요. 시작하기").click()
+            expect(p.get_by_label("메시지",exact=True)).to_be_enabled()
+            def signin(secret):
+                mobile = visit(True)
+                mobile.get_by_role("link", name="로그인", exact=True).click()
+                mobile.locator("#account-email").fill("trial_26")
+                mobile.locator("#account-password").fill(secret)
+                btn(mobile,"로그인").click()
+                expect(mobile.get_by_label("메시지",exact=True)).to_be_enabled()
+                mobile.context.close()
+            signin(issued)
+            reset = visit()
+            reset.get_by_role("link",name="로그인",exact=True).click()
+            btn(reset,"비밀번호를 잊으셨나요?").click()
+            reset.locator("#account-email").fill("trial_26")
+            reset.locator("#recovery-key").fill(proof)
+            btn(reset,"복구하고 새 비밀번호 받기").click()
+            replacement=reset.locator("#issued-password").input_value(timeout=6000)
+            assert replacement!=issued
+            signin(replacement)
+            assert not sends and not issues and not any("send-code" in path for _,path in visits)
+            print("PASS local ID desktop signup, mobile password login, recovery and repeat login without email")
             return
         p.locator("#account-email").fill(EMAIL)
         p.locator("#signup-code").fill(invite_code)
@@ -1894,6 +1973,49 @@ def run(root, browser):
                            for method, path in visits[offset:])
             print("PASS quick skill search, market handoff, keyboard return, combine and collection without submission")
             return
+        if os.getenv("CHECK_ACCESS_HINTS"):
+            def picker():
+                btn(p,"첨부").click()
+                btn(p,"업무공간에서 선택").click()
+                row=p.locator(".file-entry").filter(has_text="보관예시.txt")
+                expect(row).to_be_visible()
+                return row
+            p.get_by_role("combobox",name="대화 모델").select_option("luna")
+            p.locator("#chat-sidebar .identity").click()
+            btn(p,"개인화").click()
+            query=p.get_by_role("searchbox",name="기억 검색")
+            category=p.get_by_label("기억 분류",exact=True)
+            expect(p.get_by_text("가상 선호 가나다",exact=True)).to_be_visible()
+            expect(p.get_by_role("switch",name="저장된 기억 활용 및 이전 대화 검색")).to_be_checked()
+            expect(p.get_by_text("이 설정만 끄면",exact=False)).to_be_visible()
+            query.fill("없는검색어")
+            expect(p.get_by_text("검색 조건에 맞는 기억이 없습니다.")).to_be_visible()
+            category.select_option("role")
+            expect(p.get_by_text("검색 조건에 맞는 기억이 없습니다.")).to_be_visible()
+            expect(btn(p,"전체 기억 보기")).to_be_visible(timeout=1500)
+            btn(p,"검색어 지우기").click()
+            expect(query).to_have_value("")
+            expect(category).to_have_value("role")
+            btn(p,"전체 기억 보기").click()
+            expect(category).to_have_value("")
+            expect(p.get_by_text("가상 선호 가나다",exact=True)).to_be_visible()
+            p.keyboard.press("Escape")
+            row=picker()
+            expect(row).to_contain_text("AI 사용 허용 · 자동 검색 범위 밖 · 직접 첨부 불가")
+            expect(row.locator(".file-title-open")).to_be_disabled()
+            p.keyboard.press("Escape")
+            p.locator(".scope-options summary").first.click()
+            p.locator(".scope-options select").first.select_option("가상기획")
+            row=picker()
+            expect(row).to_contain_text("AI 사용 허용 · 자동 검색 가능 · 직접 첨부 가능")
+            expect(row.locator(".file-title-open")).to_be_enabled()
+            expect(p.locator(".file-entry").filter(has_text="차단예시.txt")).to_contain_text("AI 사용 차단 · 자동 검색 불가 · 직접 첨부 불가")
+            limited=p.locator(".file-entry").filter(has_text="이전모델.txt")
+            expect(limited).to_contain_text("자동 검색 불가 · 직접 첨부 불가")
+            expect(limited.locator(".file-title-open")).to_be_disabled()
+            assert not issues and not sends
+            print("PASS archive scope, blocked file and memory search recovery")
+            return
         if os.getenv("CHECK_REQUEST_DRAFT"):
             offset=len(visits)
             btn(p,"자료 취합").click()
@@ -1903,17 +2025,32 @@ def run(root, browser):
                 p.get_by_label(field,exact=True).fill(value,timeout=4000)
             p.get_by_label("자동 집계",exact=True).check()
             btn(p,"취합 목록").click()
-            btn(p,"새 한글 서식으로 요청하기").click()
+            p.once("dialog",lambda dialog:dialog.dismiss())
+            btn(p,"새 취합 요청 만들기").click()
+            btn(p,"작성 중인 취합 요청 이어서 작성").click()
             for field,value in (("취합명","가상 자료 검토"),("제출 기한","2032-01-05"),("대상 기관","동부\n서부")):
                 expect(p.get_by_label(field,exact=True)).to_have_value(value)
             expect(p.get_by_label("자동 집계",exact=True)).to_be_checked()
             p.once("dialog",lambda dialog:dialog.dismiss())
             btn(p,"작성 내용 지우기").click()
             expect(p.get_by_label("취합명",exact=True)).to_have_value("가상 자료 검토")
+            btn(p,"취합 목록").click()
+            p.once("dialog",lambda dialog:dialog.accept())
+            btn(p,"새 취합 요청 만들기").click()
+            expect(p.get_by_label("취합명",exact=True)).to_have_count(0)
+            roles={"template":"원본 서식","submission":"기관 제출본","combined":"전체 취합본","report":"종합보고서"}
+            docs=[dict(id=k,name=k+".hwpx",version=3,collectionRoles=[k]) for k in roles]
+            p.route("**/account/library/page",lambda route:route.fulfill(json={"docs":docs}))
+            p.route("**/account/library/lookup",lambda route:route.fulfill(json=docs))
+            btn(p,"업무공간에서 선택").click()
+            for role,label in roles.items():
+                expect(p.locator(".collection-picker .collection-job").filter(has_text=role+".hwpx")).to_contain_text(label)
+            p.locator(".collection-picker .collection-job").filter(has_text="submission.hwpx").click()
+            expect(p.locator(".collection-create")).to_contain_text("기관 제출본 v3을 서식으로 선택했습니다")
             assert not any(m=="POST" and "collection" in path for m,path in visits[offset:])
             print("PASS request draft, cancel discard, no creation")
             return
-        if os.getenv("CHECK_ATTACHMENT_RETURN"):
+        if os.getenv("CHECK_ATTACHMENT_RETURN") or os.getenv("CHECK_EDITOR_RETURN"):
             p.set_viewport_size({"width":1363,"height":936})
             p.get_by_role("combobox",name="대화 모델").select_option("luna")
             luna.replies=["교육 장소는 **누리관**입니다."]
@@ -1967,6 +2104,48 @@ def run(root, browser):
                 for i in range(5):
                     expect(btn(p,f"가상자료장문파일명{i}.txt v1 제외")).to_be_enabled()
                 print("PASS visible search and new draft return", "Enter" if keyboard else "click")
+            if os.getenv("CHECK_EDITOR_RETURN"):
+                btn(p,"작성 스킬").click()
+                p.get_by_role("searchbox",name="스킬 검색").fill("기획보고서")
+                p.locator(".skill-row").first.click()
+                btn(p,"이번 요청에 사용").click()
+                btn(p,"온편집 열기").click()
+                expect(btn(p,"저장")).to_be_enabled(timeout=30000)
+                expect(btn(p,"작성 스킬 해제")).to_be_visible()
+                btn(p,"편집창 접기").click()
+                btn(p,"대화 검색").click()
+                p.locator("#chat-search").fill("교육 장소는 누리관")
+                expect(p.locator(".search-row mark")).to_have_text("교육 장소는 누리관")
+                p.locator(".search-row").click()
+                expect(p.locator("article .markdown")).to_contain_text("누리관")
+                btn(p,"새 대화 시작").click()
+                expect(composer).to_have_value("")
+                expect(labels).to_have_count(0)
+                expect(btn(p,"작성 스킬 해제")).to_have_count(0)
+                row=btn(p,"미전송 자료 검토 · 작성 중인 질문 열기")
+                expect(row).to_be_visible()
+                resume=p.get_by_role("button",name="작성 중인 질문 이어쓰기",exact=False)
+                expect(resume).to_be_visible()
+                p.reload()
+                expect(resume).to_be_visible(timeout=12000)
+                resume.click()
+                expect(composer).to_have_value("미전송 자료 검토")
+                expect(labels).to_have_count(5)
+                expect(btn(p,"작성 스킬 해제")).to_be_visible()
+                for i in range(5):
+                    expect(btn(p,f"가상자료장문파일명{i}.txt v1 제외")).to_be_enabled()
+                btn(p,"새 대화 시작").click()
+                expect(composer).to_have_value("")
+                composer.fill("다른 초안")
+                expect(resume).to_have_count(0)
+                row.click()
+                expect(composer).to_have_value("미전송 자료 검토")
+                btn(p,"새 대화 시작").click()
+                expect(composer).to_have_value("다른 초안")
+                expect(labels).to_have_count(0)
+                p.wait_for_load_state("networkidle")
+                print("PASS editor-bound draft recovery and separate blank draft")
+                return
             for i in range(5):
                 p.locator(".uploads .remove-attachment").first.click()
             btn(p,"첨부").click()
@@ -2103,7 +2282,7 @@ def run(root, browser):
         assert editor.bounding_box()["width"] >= 340
         divider.press("ArrowLeft")
         adjusted = chat.bounding_box()["width"]
-        btn(p,"온편집 숨기기").click()
+        btn(p,"편집창 접기").click()
         expect(divider).to_have_count(0)
         expect(p.locator("#chat-sidebar")).to_be_visible()
         btn(p,"온편집 열기").click()
@@ -2504,7 +2683,7 @@ def run(root, browser):
         expect(p.locator("article .markdown").last).to_contain_text("11월에 개강합니다.")
         assert correction in str(luna.inputs[-1]) and "강사 일정 변경" in str(luna.inputs[-1])
         print("PASS desktop decision, mobile correction, cross-model recall in new chat")
-        switch = phone.get_by_role("switch", name="자동 기억", exact=True)
+        switch = phone.get_by_role("switch", name="자동 기억 생성", exact=True)
         expect(switch).to_be_checked()
         switch.click()
         expect(switch).not_to_be_checked()

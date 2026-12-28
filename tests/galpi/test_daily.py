@@ -264,7 +264,9 @@ def test_changes_during_model_request_discard_result(browsers,site,event,monkeyp
     provider=site.models[1]
     called=[]
     original=provider.stream
+    previous=None
     async def intercept(*args):
+        nonlocal previous
         called.append(event)
         with c.web.db() as db:
             owner=db.execute("SELECT owner FROM turns WHERE id=?",(tids[0],)).fetchone()[0]
@@ -278,6 +280,7 @@ def test_changes_during_model_request_discard_result(browsers,site,event,monkeyp
             elif event=="delete":
                 assert c.delete(paths[1]).is_success
             else:
+                previous = db.execute("SELECT status FROM turns WHERE id=?", (tids[1],)).fetchone()[0]
                 db.execute("UPDATE turns SET status='running' WHERE id=?",(tids[1],))
         async for item in original(*args):
             yield item
@@ -286,6 +289,15 @@ def test_changes_during_model_request_discard_result(browsers,site,event,monkeyp
     assert run(c)==1 and called==[event]
     assert not saved(c)
     assert not last(c) or last(c)["state"] in {"changed","ready"}
+    if event=="turn":
+        assert last(c)["state"]=="changed"
+        monkeypatch.setattr(provider,"stream",original)
+        with c.web.db() as db:
+            db.execute("UPDATE turns SET status=? WHERE id=?", (previous,tids[1]))
+        provider.replies=[dump(dict(items=[proposal()]))]
+        assert run(c,2)==1 and last(c)["state"]=="done"
+        assert last(c)["lastSuccess"] and len(saved(c))==1
+        assert run(c,3)==0
 
 
 def test_no_model_on_noop_and_retry_once_next_day(browsers,site):
