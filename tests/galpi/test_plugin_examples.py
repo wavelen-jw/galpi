@@ -128,3 +128,19 @@ def test_only_explicit_edits_resume_without_replaying_events(sandbox):
     page.wait_for_function("window.restored===2")
     assert frame.locator("#work").input_value() == "임시 메모"
     assert frame.locator("#work").evaluate("()=>window.changes") == 0
+
+
+def test_private_labels_are_excluded_from_automatic_capture(sandbox):
+    page, open_files = sandbox
+    frame = open_files(plugin_package.files(None, "html", """
+      <label>주민등록번호<input id="a"></label>
+      <span id="caption">휴대전화 번호</span><input aria-labelledby="caption" id="b">
+      <input placeholder="담당자 이메일" id="c">
+      <input id="d" name="bank_account_number">
+      <label>연락처<input id="e"></label>
+      <label>처리 건수<input id="total"></label>
+    """.encode()))
+    for key in ["a", "b", "c", "d", "e", "total"]:
+        frame.locator("#" + key).fill("synthetic")
+    page.wait_for_function("draft['text:id:total']")
+    assert page.evaluate("Object.keys(draft)") == ["text:id:total"]

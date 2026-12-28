@@ -4,7 +4,7 @@
   if (parent === window) return;
   const controls = "input,textarea,select";
   const types = /^(text|search|number|date|time|datetime-local|week|month|range|color|checkbox|radio|textarea|select-one|select-multiple)$/;
-  const privateName = /pass(word|code|phrase|wd)|pwd|login|sign.?in|user.?name|token|secret|credential|auth(?!or\b)|api.?key|private.?key|one.?time|otp|\bpin\b|verification|security.?code|cvv|cvc|card.?number|암호|비밀|비번|인증|로그인|아이디|보안.?코드|주민.?번호|카드.?번호/i;
+  const privateName = /pass(word|code|phrase|wd)|pwd|login|sign.?in|user.?name|token|secret|credential|auth(?!or\b)|api.?key|private.?key|one.?time|otp|\bpin\b|verification|security.?code|cvv|cvc|card.?number|암호|비밀|비번|인증|로그인|아이디|보안.?코드|주민(등록)?.?번호|계좌.?번호|전화.?번호|휴대(폰|전화)|핸드폰|이메일|전자.?우편|연락처|e[-_ ]?mail|phone|bank.?account|account.?number|cookie|session.?id|카드.?번호/i;
   const toggle = field => field.type === "checkbox" || field.type === "radio";
 
   function eligible(field) {
@@ -19,8 +19,10 @@
     if (form?.matches('[autocomplete="off" i]') || form?.querySelector('input[type="password" i]')
         || !/^(on)?$/i.test((field.getAttribute("autocomplete") || "").trim())) return false;
     const hints = [field.id, field.name, field.placeholder, field.title, field.getAttribute("aria-label"),
+      ...(field.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
+        .map(id => document.getElementById(id)?.textContent),
       form?.id, form?.name, ...Array.from(field.labels || [], label => label.textContent)];
-    return !privateName.test(hints.join(" "));
+    return !hints.some(hint => hint && (privateName.test(hint) || privateName.test(hint.replace(/\s+/g, ""))));
   }
 
   function key(field, position) {

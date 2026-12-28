@@ -45,9 +45,20 @@ def _safe_state(value, depth=0):
     return True  # The JSON encoder rejects non-finite numbers.
 
 
+# Apply additional contact filters to automatically tracked controls. Keep
+# existing app-defined snapshots readable, including aggregate contact counts.
+_CONTACT = re.compile(
+    r"계좌.?번호|전화.?번호|휴대(폰|전화)|핸드폰|이메일|전자.?우편|연락처|e[-_ ]?mail|phone|bank.?account|account.?number",
+    re.I,
+)
+
+
 def _safe_field(key, value):
     match = _FIELD.fullmatch(key) if len(key) <= 256 else None
-    if not match or re.search(r"%(?![0-9a-fA-F]{2})", key) or _PRIVATE.search(unquote(key, errors="strict")):
+    if not match or re.search(r"%(?![0-9a-fA-F]{2})", key):
+        return False
+    decoded = unquote(key, errors="strict")
+    if any(_PRIVATE.search(k) or _CONTACT.search(k) for k in (decoded, "".join(decoded.split()))):
         return False
     if match[1] in ("checkbox", "radio"):
         return isinstance(value, bool)
