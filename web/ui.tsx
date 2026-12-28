@@ -101,8 +101,10 @@ export function Modal({ docked=false, title, navigation, close, children, varian
       current.close();
       if(!docked)requestAnimationFrame(()=>{
         if(document.activeElement!==document.body)return;
-        const parent=document.querySelector<HTMLDialogElement>("dialog:modal")??document.querySelector<HTMLDialogElement>("dialog.hub-full[open]");
+        const parent=Array.from(document.querySelectorAll<HTMLDialogElement>("dialog:modal")).at(-1)??document.querySelector<HTMLDialogElement>("dialog.hub-full[open]");
         if(caller instanceof HTMLElement&&caller.isConnected&&(!parent||parent.contains(caller)))caller.focus({preventScroll:true});
+        if(document.activeElement===document.body && !parent && caller instanceof HTMLElement && caller.matches(".identity,.search-trigger,.library-trigger"))
+          document.querySelector<HTMLButtonElement>(".list-open")?.focus({preventScroll:true});
         if(document.activeElement===document.body)parent?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({preventScroll:true});
       });
       if(variant.includes("hub-full")||variant.includes("chat-search")){

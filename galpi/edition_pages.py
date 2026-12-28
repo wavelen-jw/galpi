@@ -22,6 +22,7 @@ class Page(BaseModel):
     oldest: bool = False
     shared: bool = False
     archived: bool = False
+    allowed: bool | None = None
 
 
 class Selection(BaseModel):
@@ -58,6 +59,17 @@ def documents(db, owner, ids, *, heads=False, history=False):
                 position=len(group)-pos, final=bool(row["is_final"]),
                 restored=bool(row["restored_from"]), saved=bool(row["editor"]))
     source_ids = dump(list(meta))
+    if meta and db.execute("SELECT 1 WHERE to_regclass('hwpx_collections') IS NOT NULL").fetchone():
+        for sid, kind in db.execute("""WITH selected AS (SELECT value FROM json_each(?))
+            SELECT template,'template' FROM hwpx_collections WHERE manager=? AND template IN (SELECT value FROM selected)
+            UNION SELECT r.source,'report' FROM collection_reports r JOIN hwpx_collections c ON c.id=r.job
+              WHERE c.manager=? AND r.source IN (SELECT value FROM selected)
+            UNION SELECT r.source,'combined' FROM collection_results r JOIN hwpx_collections c ON c.id=r.job
+              WHERE c.manager=? AND r.source IN (SELECT value FROM selected)
+            UNION SELECT s.source,'submission' FROM hwpx_submissions s JOIN hwpx_targets t ON s.target=t.id
+              JOIN hwpx_collections c ON c.id=t.collection WHERE c.manager=? AND s.source IN (SELECT value FROM selected)
+            """, (source_ids,owner,owner,owner,owner)):
+            meta[sid].setdefault("collectionRoles", []).append(kind)
     if meta and db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
         for source,team,reviewing in db.execute("""SELECT d.head,d.team,
                 EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head)
@@ -130,6 +142,9 @@ def page(db, owner, req, *, limit=40) -> FilePage:
     # Walk the folder or account index in display order. Looking up the series
     # for each visited key avoids joining the entire edition table before LIMIT.
     query = """SELECT k.source,k.created,k.seq FROM galpi_file_keys k WHERE k.owner=:owner"""
+    if req.allowed is not None:
+        params["allowed"] = int(req.allowed)
+        query += " AND EXISTS(SELECT 1 FROM sources f WHERE f.id=k.source AND f.owner=k.owner AND f.approved=:allowed)"
     if req.archived:
         query += " AND EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || k.source) AND a.value=k.owner)"
     if req.shared:

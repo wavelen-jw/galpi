@@ -3,6 +3,7 @@ import type { Space } from "./workspace";
 
 export type FileIndex={scan?:{remaining:number;failed:number;pages:number[]};id:string; newest:string; editions:number; origin:string|null; model:string|null; ready:number; total:number};
 export type Doc = {
+  collectionRoles?: ("template"|"report"|"combined"|"submission")[];
   id: string;
   name: string;
   status: string;
@@ -95,5 +96,5 @@ export type Demo = { liveOrigin?:string; enabled: boolean; examples: Example[]; 
   modelCatalog?: ModelInfo[]; toolBundles?: boolean };
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;
   commonModels?:Model[]; previousPrivate?:boolean; autoMemory?:boolean;
-  dailyMemory?:{model:Model;slot:number;state:string;added:number;merged:number;skipped:number;calls:number}|null;
+  dailyMemory?:{lastSuccess?:number|null;model:Model;slot:number;state:string;added:number;merged:number;skipped:number;calls:number}|null;
   workspaces?:Space[]; direct_chat?: boolean; upload_bytes?: number };

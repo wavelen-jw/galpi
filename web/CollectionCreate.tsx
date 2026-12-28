@@ -4,7 +4,7 @@ import {request} from "./Teams";
 import {dayOff,koreanToday,nextBusinessDay} from "./collectionDates";
 import type {Template,collectionDrafts} from "./collectionDraft";
 import type {Doc} from "./chatTypes";
-import {useLibraryPages} from "./libraryPages";
+import {collectionRole,useLibraryPages} from "./libraryPages";
 import {workspaceTitle} from "./workspace";
 import type {Board,Props} from "./Collections";
 import {MailPicker,Recipients,agency,attachmentName,failure,mappings,staleSelection,type Sent} from "./CollectionMail";
@@ -23,10 +23,11 @@ function LibraryPicker({read,spaces,choose,close}:Pick<Props,"read"|"spaces"|"cl
   const files=page.docs.filter(f=>/\.hwpx$/i.test(f.name));
   return <Modal title="업무공간에서 원본 선택" variant="collection collection-picker" close={close}>
     <div className="panel-body">
-      <input type="search" data-initial-focus aria-label="HWPX 검색" placeholder="파일명으로 검색" value={query}
+      <input type="search" data-initial-focus aria-label="HWPX 검색" placeholder="파일명 또는 본문 검색" value={query}
         onChange={e=>search(e.target.value)}/>
       {files.map(f=><button key={f.id} className="collection-job" onClick={()=>choose(f)}>
-        <Icon name="file"/><span><b>{f.name}</b><small>{workspaceTitle(spaces,f.workspace)} · v{f.version}</small></span>
+        <Icon name="file"/><span><b>{f.name}</b><small>{workspaceTitle(spaces,f.workspace)} · v{f.version} · {collectionRole(f)||"일반 문서"}</small>
+          {query.trim()&&page.hits?.[f.id]&&<small>{page.hits[f.id].kind==="name"?"파일명 일치":"본문 일치"}</small>}</span>
       </button>)}
       {page.failed?<button className="secondary" onClick={page.reload}>다시 불러오기</button>:
         page.loading?<p role="status">문서를 찾고 있습니다.</p>:

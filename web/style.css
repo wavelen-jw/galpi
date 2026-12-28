@@ -819,3 +819,12 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .library-hit mark { background:#ffe498; color:#392700; border-radius:3px; }
 .version-list .history-label { display:block; padding:8px 0 3px; font-weight:600; }
 .attachment-caption b { flex-shrink:0; }
+.uploads .upload { flex-wrap:wrap; }
+.uploads .upload .attachment-caption { flex:1 1 min(14rem,65%); }
+.uploads .attachment-caption>div { flex-wrap:wrap; }
+.uploads .attachment-caption>div>span { white-space:normal; overflow-wrap:anywhere; min-width:min(9rem,100%); }
+.uploads .remove-attachment { flex:none; margin-inline-start:auto; }
+.bottom-note a { color:inherit; text-decoration:underline; white-space:nowrap; }
+.batch-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-block:6px; }
+.batch-tools button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.batch-tools .primary { margin-inline-start:auto; }

@@ -3,6 +3,11 @@ import type {Doc} from "./chatTypes";
 import type {UploadItem} from "./uploadQueue";
 import type {VersionActions} from "./Versions";
 
+export function collectionRole(d:Doc) {
+  const roles={template:"취합 원본",report:"종합보고서",combined:"전체취합본",submission:"기관 제출본"};
+  return d.collectionRoles?.map(role=>roles[role]).join(" · ");
+}
+
 // Invalidate other tabs without sharing a filename, account or document ID.
 const changedKey="galpi-library-changed";
 export function notifyLibraryChanged(){
@@ -61,7 +66,7 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
     setLoading(true);
     setFailed(false);
     try{
-      const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:status==="shared",archived:status==="archived",counts:counts&&!before}) as Page;
+      const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:status==="shared",archived:status==="archived",allowed:status==="allowed"?true:status==="blocked"?false:undefined,counts:counts&&!before}) as Page;
       if(id!==request.current)return;
       if(data.counts)setTotals(data.counts);
       setPage(old=>before&&old?{...data,hits:{...old.hits,...data.hits},docs:order==="oldest"?mergeDocs(old.docs,data.docs).reverse():mergeDocs(old.docs,data.docs)}:data);

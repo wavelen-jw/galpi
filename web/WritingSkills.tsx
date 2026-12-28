@@ -234,9 +234,9 @@ function matchText(text:string,query:string) {
   return index<0 ? text : <>{text.slice(0,index)}<mark>{text.slice(index,index+word.length)}</mark>{text.slice(index+word.length)}</>;
 }
 
-export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,weekly,open,download,openTrial,resumeKey,detailKey}:{
+export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,chooseMode,weekly,open,download,openTrial,resumeKey,detailKey}:{
   auth:HostAccess; pick:Pick; files:WritingFiles; back?:()=>void; close:()=>void;
-  mode:"auto"|"manual"|"off"; chooseMode:(disable:boolean)=>void;
+  activeSkill?:string; mode:"auto"|"manual"|"off"; chooseMode:(disable:boolean)=>void;
   detailKey?:string; resumeKey?:string; openTrial:(answer:TrialAnswer,key:string)=>void; weekly:boolean;open:(id:string,name:string)=>void;download:(data:Blob,name:string)=>void;
 }) {
   const {methods,error,personal,personalError,reload}=useCatalog(auth);
@@ -306,9 +306,9 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
     const skill="owned" in m?m:undefined;
     const linked=skill?.connection;
     const source=linked && sources.items.find(s=>s.id===linked.id);
-    return <button className="skill-row" key={m.key} onClick={()=>"owned" in m?select(m):setCurrent(m)} aria-label={m.title}>
+    return <button className="skill-row" key={m.key} onClick={()=>"owned" in m?select(m):setCurrent(m)} aria-label={m.title+(activeSkill===m.key?" 적용 중":"")}>
     <span className="skill-icon"><Icon name={summary[m.key]?.icon??("owned" in m && !m.owned?"people":"book")}/></span>
-    <span className="market-summary"><b>{matchText(m.title,query)}</b>{skill?.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
+    <span className="market-summary"><b>{matchText(m.title,query)}</b>{activeSkill===m.key&&<small>적용 중</small>}{skill?.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
       <small>{matchText(summary[m.key]?.purpose??m.description,query)}</small>
       {skill && <span className="market-meta">
         <span>{labels[sharedBy(skill)]}</span>
@@ -341,7 +341,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
         </div>
         <div className="market-navigation">
           <div className="market-tabs" role="group" aria-label="스킬 탐색">
-            {markets.map(area=><button key={area} aria-pressed={area===market} onClick={()=>changeMarket(area)}>{area}</button>)}
+            {markets.map(area=><button key={area} aria-pressed={area===market} onClick={()=>changeMarket(area)}>{area==="내 도구"?"내가 만들거나 추가한 스킬":area==="스킬 마켓"?"공유 스킬":area}</button>)}
           </div>
           {files.studio && <button ref={createButton} className="primary" disabled={!personal} onClick={()=>{
             returnScroll.current=listBody.current?.scrollTop;
@@ -393,6 +393,6 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
     </div>
     {current && !compile && <div className="doc-foot">
       <small>전송한 뒤에는 자동으로 돌아갑니다.</small>
-      <button className="primary" onClick={()=>pick(choice(current))}>이번 작성에 사용<Icon name="arrow" size={16}/></button></div>}
+      <button className="primary" onClick={()=>pick(choice(current))}>{activeSkill===current.key?"적용 중":activeSkill?"이 스킬로 교체":"이번 작성에 사용"}<Icon name="arrow" size={16}/></button></div>}
   </Modal>;
 }

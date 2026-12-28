@@ -408,3 +408,24 @@ def test_two_reports_keep_competing_source_values(browsers, site):
         assert detail in str(sources[sid]["passages"])
         assert sources[sid]["latest_source"] == sid
         assert not sources[sid].get("confirmed_edition")
+
+
+def test_owned_passage_window_and_search_view(browsers, site):
+    from galpi.backend.store import match_excerpt, visible_answer
+
+    c, stranger = browsers(), browsers()
+    register(c)
+    register(stranger, SECOND)
+    data = ["기관명"] + [f"가상기관 {n}" for n in range(1,301)]
+    sid = add(c, "가상기관.txt", "\n".join(data))
+    path = LUNA+"/files/"+sid+"/passages"
+    assert stranger.get(path, params={"with_total": True}).status_code == 404
+    pages = [c.get(path, params={"with_total": True, "start": n}).json() for n in (1,101,201,301)]
+    assert [p["total"] for p in pages] == [301]*4
+    assert c.get(path).json() == pages[0]["rows"]
+    assert [r["body"] for p in pages for r in p["rows"]] == data
+
+    text = "- 교육 장소는 **누리관**\n| 1인당 **3만 원** 기준 총 [261만 원](https://example.invalid) |\n|---|"
+    for q in ("교육 장소는 누리관", "1인당 3만 원 기준 총 261만 원"):
+        assert match_excerpt(visible_answer(text), q)["hit"] == q
+    assert visible_answer("```\n**코드**\n```") == "**코드**"

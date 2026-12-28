@@ -27,7 +27,7 @@ SITE = "https://galpi.test"
 EDITOR = "https://edit.galpi.test"
 EMAIL = "member@example.org"
 DOC = "# 독서 모임\n\n토요일 오후 두 시에 책방에서 만납니다.\n\n참여 신청은 금요일까지 받습니다."
-WORK_NOTE = "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."
+WORK_NOTE = "질문과 자료가 외부 AI에 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요. 이용 안내"
 
 
 def btn(p, name):
@@ -172,7 +172,7 @@ def check_versions(page,library,visits):
     expect(doc).to_have_count(1)
     assert not [(m,u) for m,u in visits[start:] if m=="GET" and u.endswith(("/files","/memories","/me","/versions"))]
     doc.locator("summary").click()
-    btn(doc,"버전 관리").click()
+    doc.locator('button[aria-label$=" 버전 관리"]').click()
     btn(doc,"확정본 지정").click()
     expect(doc.locator(".version-final")).to_be_visible()
     picker.set_input_files(sample(after,500))
@@ -215,17 +215,17 @@ def check_versions(page,library,visits):
     btn(doc,"비교 닫기").click()
     doc.locator(".version-list summary").click()
     page.once("dialog",lambda dialog:dialog.accept())
-    btn(doc.locator(".version-list"),"버전 관리").click()
+    doc.locator(".version-list").locator('button[aria-label$=" 버전 관리"]').click()
     btn(doc,"이 버전으로 복원").click()
     expect(btn(doc,"버전 3개")).to_be_visible()
     doc.locator("summary").click()
     btn(doc,"파일 정보").click()
     expect(doc.locator(".file-inspector")).to_contain_text("이전 버전 복원")
-    btn(doc,"버전 관리").click()
+    doc.locator('button[aria-label$=" 버전 관리"]').click()
     doc.get_by_label("새 버전 파일",exact=True).set_input_files(sample("도서관 운영계획 최종.txt",600))
     expect(btn(doc,"버전 4개")).to_be_visible()
     doc.locator("summary").click()
-    btn(doc,"버전 관리").click()
+    doc.locator('button[aria-label$=" 버전 관리"]').click()
     page.once("dialog",lambda dialog:dialog.accept())
     btn(doc,"따로 분리").click()
     expect(doc).to_have_count(2)
@@ -566,7 +566,7 @@ def check_original(page, model, directory):
     expect(row.locator(".file-attach span")).to_be_visible()
     entry=page.locator("#library .file-entry").filter(has_text="독서회").first
     entry.locator(".file-options summary").first.click()
-    btn(entry,"버전 관리").click()
+    entry.locator('button[aria-label$=" 버전 관리"]').click()
     btn(entry,"확정본 지정").click()
     expect(entry.locator(".version-final")).to_be_visible()
     row.locator(".file-attach").click()
@@ -1392,13 +1392,21 @@ def check_report_copy(p, luna):
     expect(report).to_be_visible(timeout=15000)
     p.context.grant_permissions(['clipboard-read','clipboard-write'])
     p.evaluate("navigator.clipboard.writeText('QA')")
+    def wait_copy(report_mode):
+        # A Promise returned by wait_for_function can resolve before the
+        # clipboard changes. Check the resolved value on every read instead.
+        for _ in range(100):
+            value=p.evaluate("navigator.clipboard.readText()")
+            if "38명" in value and ("[S1]" not in value)==report_mode:
+                return value
+            p.wait_for_timeout(50)
+        raise AssertionError("clipboard did not switch format")
+
     btn(article,"원문 복사").click()
-    p.wait_for_function("async () => (await navigator.clipboard.readText()).includes('[S1]')",timeout=5000)
-    raw=p.evaluate("navigator.clipboard.readText()")
+    raw=wait_copy(False)
     assert raw.count("[S1]")==5 and "**38명**" in raw
     report.click()
-    p.wait_for_function("async () => !(await navigator.clipboard.readText()).includes('[S1]')",timeout=5000)
-    plain=p.evaluate("navigator.clipboard.readText()")
+    plain=wait_copy(True)
     html=p.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
     assert all(x not in plain for x in ["[S1]","**","---","|"])
     assert "인원\t38명\t본문\t교육 인원으로 기재됨." in plain
@@ -1417,6 +1425,24 @@ def check_report_copy(p, luna):
     expect(p.locator(".editor-status")).to_contain_text("저장 전",timeout=45000)
     expect(p.locator(".doc-selection")).to_contain_text("본문과 검토 메모의 인원과 장소 구분.hwpx")
     print("PASS report clipboard, citation focus and follow-up document name")
+    if os.getenv("CHECK_SPLIT_ATTACHMENTS"):
+        p.set_viewport_size({"width":1363,"height":936})
+        p.locator('input[type=file][multiple]').first.set_input_files([
+            {"name": f"가상자료장문파일명{i}.txt", "mimeType":"text/plain", "buffer":f"local {i}".encode()}
+            for i in range(5)
+        ])
+        labels=p.locator(".uploads .attachment-caption span[title]")
+        expect(labels).to_have_count(5,timeout=15000)
+        expect(p.locator(".editor-status")).to_be_visible()
+        widths=labels.evaluate_all("els=>els.map(el=>el.getBoundingClientRect().width)")
+        expect(p.frame_locator("iframe").locator("#pages svg").first).to_be_visible(timeout=30000)
+        print("split labels",widths,"iframe",p.locator("iframe").bounding_box(),"uploads",p.locator(".uploads").bounding_box())
+        for i in range(5):
+            expect(btn(p,f"가상자료장문파일명{i}.txt v1 제외")).to_be_enabled()
+        assert p.locator(".uploads").evaluate("el=>el.scrollWidth<=el.clientWidth")
+        assert labels.evaluate_all("els=>els.every(el=>el.scrollWidth<=el.clientWidth+1)")
+        assert min(widths)>30
+        print("PASS iframe document visible, no horizontal clipping, named controls")
 
 
 def run(root, browser):
@@ -1584,6 +1610,111 @@ def run(root, browser):
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
         expect(p.locator(".start-examples")).to_have_count(0)
         composer=p.get_by_label("메시지",exact=True)
+        if os.getenv("CHECK_REQUEST_DRAFT"):
+            offset=len(visits)
+            btn(p,"자료 취합").click()
+            btn(p,"새 한글 서식으로 요청하기").click(timeout=6000)
+            p.locator(".collection-create input[type=file]").set_input_files({"name":"가상원본.hwpx","mimeType":"application/octet-stream","buffer":b"fixture only - never sent"})
+            for field,value in (("취합명","가상 자료 검토"),("제출 기한","2032-01-05"),("대상 기관","동부\n서부")):
+                p.get_by_label(field,exact=True).fill(value,timeout=4000)
+            p.get_by_label("자동 집계",exact=True).check()
+            btn(p,"취합 목록").click()
+            btn(p,"새 한글 서식으로 요청하기").click()
+            for field,value in (("취합명","가상 자료 검토"),("제출 기한","2032-01-05"),("대상 기관","동부\n서부")):
+                expect(p.get_by_label(field,exact=True)).to_have_value(value)
+            expect(p.get_by_label("자동 집계",exact=True)).to_be_checked()
+            p.once("dialog",lambda dialog:dialog.dismiss())
+            btn(p,"작성 내용 지우기").click()
+            expect(p.get_by_label("취합명",exact=True)).to_have_value("가상 자료 검토")
+            assert not any(m=="POST" and "collection" in path for m,path in visits[offset:])
+            print("PASS request draft, cancel discard, no creation")
+            return
+        if os.getenv("CHECK_ATTACHMENT_RETURN"):
+            p.set_viewport_size({"width":1363,"height":936})
+            p.get_by_role("combobox",name="대화 모델").select_option("luna")
+            luna.replies=["교육 장소는 **누리관**입니다."]
+            composer.fill("장소 확인")
+            btn(p,"전송").click()
+            expect(p.locator("article .markdown")).to_contain_text("누리관",timeout=15000)
+            composer.fill("이전 초안")
+            for confirm in (False,True):
+                p.once("dialog",lambda dialog:dialog.accept() if confirm else dialog.dismiss())
+                btn(p.locator("article"),"질문 다시 쓰기").click()
+                expect(composer).to_have_value("장소 확인" if confirm else "이전 초안")
+            composer.fill("수정 중")
+            p.once("dialog",lambda dialog:dialog.accept())
+            btn(p,"다시 쓰기 취소").click()
+            expect(composer).to_have_value("이전 초안")
+            composer.fill("")
+            print("PASS rewrite cancel and draft restore")
+            btn(p,"새 대화 시작").click()
+            composer.fill("미전송 자료 검토")
+            expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
+            expect(p.locator(".quick-collection")).to_have_count(0)
+            p.locator('input[type=file][multiple]').first.set_input_files([
+                {"name": f"가상자료장문파일명{i}.txt", "mimeType":"text/plain", "buffer":f"local {i}".encode()}
+                for i in range(5)
+            ])
+            labels=p.locator(".uploads .attachment-caption span[title]")
+            expect(labels).to_have_count(5,timeout=15000)
+            expect(btn(p,"가상자료장문파일명0.txt v1 제외")).to_be_visible()
+            p.wait_for_timeout(500)
+            p.reload()
+            expect(composer).to_have_value("미전송 자료 검토",timeout=12000)
+            expect(labels).to_have_count(5,timeout=12000)
+            widths=labels.evaluate_all("els=>els.map(el=>el.getBoundingClientRect().width)")
+            print("restored five file labels", widths)
+            assert min(widths)>30
+            for keyboard in (True,False):
+                btn(p,"대화 검색").click()
+                p.locator("#chat-search").fill("교육 장소는 누리관")
+                expect(p.locator(".search-row mark")).to_have_text("교육 장소는 누리관")
+                if keyboard:
+                    p.locator("#chat-search").press("Enter")
+                else:
+                    p.locator(".search-row").click()
+                expect(p.locator("article .markdown")).to_contain_text("누리관")
+                expect(p.locator(".chat-search")).to_have_count(0,timeout=2500)
+                expect(labels).to_have_count(0)
+                expect(composer).to_have_value("")
+                btn(p,"새 대화 시작").click()
+                expect(composer).to_have_value("미전송 자료 검토")
+                expect(labels).to_have_count(5)
+                for i in range(5):
+                    expect(btn(p,f"가상자료장문파일명{i}.txt v1 제외")).to_be_enabled()
+                print("PASS visible search and new draft return", "Enter" if keyboard else "click")
+            for i in range(5):
+                p.locator(".uploads .remove-attachment").first.click()
+            btn(p,"첨부").click()
+            btn(p,"업무공간에서 선택").click()
+            lib=p.locator("#library")
+            lib.locator(".hub-filter").click(timeout=4000)
+            lib.get_by_label("파일 정렬").select_option("oldest",timeout=5000)
+            for i in [0,3]:
+                lib.get_by_label("파일명 또는 본문 검색").fill("파일명"+str(i))
+                lib.get_by_label(f"가상자료장문파일명{i}.txt v1 선택",exact=True).check(timeout=4000)
+            btn(lib,"선택한 2개 첨부").click()
+            expect(labels).to_have_count(2)
+            btn(p,"첨부").click()
+            btn(p,"업무공간에서 선택").click()
+            lib.locator(".hub-filter").click(timeout=4000)
+            expect(lib.get_by_label("파일 정렬")).to_have_value("oldest")
+            p.keyboard.press("Escape")
+            expect(btn(p,"첨부")).to_be_focused()
+            print("PASS multiple searches, batch attach, picker preferences and focus")
+            p.locator("#chat-sidebar .identity").click()
+            btn(p,"개인화").click()
+            btn(p,"선호 추가").click()
+            p.locator("#memory-body").fill("가상 선호 저장하지 않기")
+            btn(p.locator(".preference-form"),"취소").click()
+            expect(btn(p,"선호 추가")).to_be_focused()
+            p.keyboard.press("Escape")
+            expect(p.locator("#chat-sidebar .identity")).to_be_focused(timeout=2000)
+            p.keyboard.press("Tab")
+            assert p.evaluate("document.activeElement!==document.body")
+            print("PASS preference cancellation and account focus")
+            assert not issues, issues
+            return
         if os.getenv("CHECK_DRAFT_LIBRARY"):
             check_draft_library(p)
             close_profile(p)
@@ -1594,7 +1725,7 @@ def run(root, browser):
             close_profile(p)
             assert not issues, issues
             return
-        if os.getenv("CHECK_REPORT_COPY"):
+        if os.getenv("CHECK_REPORT_COPY") or os.getenv("CHECK_SPLIT_ATTACHMENTS"):
             check_report_copy(p, luna)
             close_profile(p)
             assert not issues, issues

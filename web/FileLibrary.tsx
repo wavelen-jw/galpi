@@ -13,7 +13,7 @@ import {request,bindShare,MemberPicker,invitationFields,LinkInvite,Teams,SharedH
 import { Icon, Modal, Popover } from "./ui";
 import { WorkspaceOptions, workspaceTitle, type Space } from "./workspace";
 import { VersionTools, VersionHints, Comparison, type Hint, type VersionActions } from "./Versions";
-import {useLibraryPages,type LibraryHit} from "./libraryPages";
+import {collectionRole,useLibraryPages,type LibraryHit} from "./libraryPages";
 import type { UploadItem } from "./uploadQueue";
 
 const statusLabels: Record<string, string> = {
@@ -51,7 +51,8 @@ export function fileStatus(doc: Doc) {
   return {label: statusLabels[doc.status] ?? doc.status, state: doc.status, detail: attachmentNotice(doc) || (warnings.length?"일부 내용은 원본 파일에서 확인하세요.":"")};
 }
 
-export type LibraryFilters={query:string;latest:boolean;space?:WorkspaceSelection};
+type Preferences={order:string;kind:string;status:string;latest:boolean};
+export type LibraryFilters={picker?:Preferences;view?:Preferences;query:string;latest:boolean;space?:WorkspaceSelection};
 type WorkspaceDraft=import("./onedit").DeskItem & {chat:string;workspace:string|null};
 type BinItem={space:string;originalPath?:string[];id:string;name:string;folder?:Space;count:number;expires:number};
 type AlertItem={id:string;team:string;doc:string;name:string;source:string;actor:string;number:number;created:number;kind:string;unread:boolean};
@@ -97,7 +98,8 @@ type Props = {
   remember:(docs:Doc[])=>void;
   modelName: (id: string) => string | undefined;
   upload: (files:File[],workspace:string,progress:(items:UploadItem[])=>void,base?:Doc) => Promise<UploadItem[]>;
-  attach: (id: string) => void;
+  attach: (...ids:string[]) => void;
+  batch?:{items:Doc[];toggle:(d:Doc)=>void};
   open?: (doc: Doc) => void;
   download: (doc: Doc) => void;
   permit: (id: string, enabled: boolean) => void;
@@ -146,9 +148,25 @@ export function FileLibrary(p: Props) {
   const [bin,showBin]=useState(false);
   const [restoredLocation,showLocation]=useState<string>();
   const [binItems,listBin]=useState<BinItem[]>();
-  const [order,sort]=useState("latest");
-  const [kind,filter]=useState("all");
-  const [status,filterStatus]=useState("all");
+  const prefs=p.picking?p.filters.current.picker:p.filters.current.view;
+  const [basket,pick]=useState<Doc[]>([]);
+  const live=useRef(false);
+  useLayoutEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
+  const toggle=(d:Doc)=>pick(old=>old.some(item=>item.id===d.id)?old.filter(item=>item.id!==d.id):[...old,d]);
+  function addBatch(){
+    void perform(async()=>{
+      const docs=await p.read("/account/library/lookup","POST",{ids:basket.map(d=>d.id)}) as Doc[];
+      if(!live.current)return;
+      const valid=basket.every(item=>docs.some(d=>d.id===item.id && d.version===item.version &&
+        (d.approved || (p.directChat&&d.pending)) && !fileScopeIssue(d,p.conversationScope,p.spaces,p.discover)));
+      if(!valid)throw Error("접근 권한이나 판본이 바뀐 파일이 있습니다. 선택을 다시 확인하세요.");
+      p.remember(docs);
+      p.attach(...basket.map(d=>d.id));
+    });
+  }
+  const [order,sort]=useState(prefs?.order??"latest");
+  const [kind,filter]=useState(prefs?.kind??"all");
+  const [status,filterStatus]=useState(prefs?.status??"all");
   const filtered=kind!=="all"||status!=="all";
   function clearFilters(){filter("all");filterStatus("all");}
   useEffect(()=>{
@@ -190,7 +208,7 @@ export function FileLibrary(p: Props) {
   function personal(name:WorkspaceSelection,mode:"scope"|"recent"|"open"="scope"){
     setOrigin(undefined);if(team)p.switchLibrary(false);
     showFolders(false);expandOverview("");showSearch(false);showFilters(false);showAlerts(false);showBin(false);
-    if(mode!=="scope" || !term){clearFilters();sort("latest");setQuery("");}
+    if(mode!=="scope"){clearFilters();sort("latest");setQuery("");}
     setError("");setNotice("");setDraftBox(false);setRecent(mode==="recent");setSelectedSpace(name);setEditing(undefined);
   }
   function inbox(id?:string){
@@ -200,10 +218,14 @@ export function FileLibrary(p: Props) {
   }
   const { paged, spaces } = p;
   const [query, setQuery] = useState(p.picking?"":p.filters.current.query);
-  const [latest, setLatest] = useState(p.picking?false:p.filters.current.latest);
+  const [latest, setLatest] = useState(prefs?.latest??(p.picking?false:p.filters.current.latest));
   const [hintDocs,setHintDocs]=useState<Doc[]>([]);
   const [selectedSpace, setSelectedSpace] = useState<WorkspaceSelection>(p.picking?(p.conversationScope||undefined):p.filters.current.space);
-  useEffect(()=>{if(!p.picking)p.filters.current={query,latest,space:selectedSpace};},[query,latest,selectedSpace,p.filters,p.picking]);
+  useEffect(()=>{
+    const state={latest,kind,status,order};
+    if(p.picking)p.filters.current.picker=state;
+    else p.filters.current={...p.filters.current,query,latest,space:selectedSpace,view:state};
+  },[query,latest,selectedSpace,p.filters,p.picking,kind,status,order]);
   const [editing,setEditing] = useState<"create"|"rename">();
   const [parent,setParent]=useState<Space>();
   const [collapsed,fold]=useState(new Set<string>());
@@ -646,7 +668,7 @@ export function FileLibrary(p: Props) {
       {error&&<p role="alert">{error}</p>}
     </div>:
     bin?<div className="workspace-files hub-bin">
-      <h3>휴지통</h3>
+      <h3>휴지통</h3><p>파일은 표시된 삭제 예정일까지 복구할 수 있습니다. 한 판본을 삭제해도 다른 판본은 남습니다.</p>
       {error&&<p role="alert">{error}</p>}
       {notice&&<p role="status">{notice}</p>}
       {notice&&restoredLocation!==undefined&&<button className="team-link" onClick={()=>personal(restoredLocation,"open")}>복구 위치 열기</button>}
@@ -662,6 +684,10 @@ export function FileLibrary(p: Props) {
     </div>:
     recent&&p.historyFiles&&!p.picking?<div className="workspace-files">
       <h3>최근 파일</h3>
+      {!!term&&!failed&&!loading&&!scoped.length&&<div className="batch-tools">
+        {latest&&<button className="secondary" onClick={()=>setLatest(false)}>이전 버전 포함</button>}
+        {scope!==undefined&&<button className="secondary" onClick={()=>personal(undefined)}>모든 업무공간에서 다시 검색</button>}
+      </div>}
       {pageError}
       {!recentWork.length&&!registered.length&&!loading&&!failed&&<div className="files-empty"><strong>최근 파일이 없습니다</strong>
         <button className="secondary" onClick={()=>personal(undefined)}>모든 파일로 이동</button></div>}
@@ -734,18 +760,23 @@ export function FileLibrary(p: Props) {
           <input type="file" aria-label="업무공간 파일 첨부" ref={filePicker} hidden multiple disabled={!canUpload||scope===null} onChange={e=>{
             const files=Array.from(e.currentTarget.files??[]);e.currentTarget.value="";uploadFiles(files,uploadScope);
           }}/>
-          {!empty&&paged&&!p.picking&&<button className="secondary hub-filter" aria-expanded={filtersOpen}
+          {(!empty||filtered)&&paged&&<button className="secondary hub-filter" aria-expanded={filtersOpen}
             onClick={()=>showFilters(!filtersOpen)}>필터{filtered||order!=="latest"?" 적용 중":""}<Icon name={filtersOpen?"up":"down"} size={14}/></button>}
-          {!empty&&paged&&!p.picking&&filtersOpen&&<div className="hub-sort">
+          {(!empty||filtered)&&paged&&filtersOpen&&<div className="hub-sort">
             <select aria-label="파일 형식" value={kind} onChange={e=>filter(e.target.value)}>
               <option value="all">모든 형식</option><option value="hancom">한글 문서</option></select>
             <select aria-label="파일 상태" value={status} onChange={e=>filterStatus(e.target.value)}>
-              <option value="all">모든 상태</option><option value="shared">공유 중</option><option value="archived">보관</option></select>
+              <option value="all">모든 상태</option><option value="shared">공유 중</option><option value="archived">보관</option><option value="allowed">AI 사용 허용</option><option value="blocked">AI 사용 차단</option></select>
             <select aria-label="파일 정렬" value={order} onChange={e=>sort(e.target.value)}>
               <option value="latest">최신순</option><option value="oldest">오래된순</option></select>
           </div>}
           {scope!==null&&<button className={empty&&home?"secondary":"primary"} disabled={!canUpload} onClick={()=>filePicker.current?.click()}><Icon name="plus" size={17}/>파일 올리기</button>}
         </div>
+        {p.picking&&p.paged&&<div className="batch-tools">
+          <span>여러 판본 선택 · {basket.length}개</span>
+          {basket.map(d=><button key={d.id} disabled={blocked} onClick={()=>toggle(d)} aria-label={d.name+" v"+d.version+" 선택 해제"}>{d.name} v{d.version} ×</button>)}
+          <button className="primary" disabled={blocked||!basket.length||p.web} onClick={addBatch}>선택한 {basket.length}개 첨부</button>
+        </div>}
         {(empty||filtersOpen||p.picking)&&<AttachmentFormats/>}
         {!empty&&(loading||!!total()||!!term||filtered) && <div className="file-filters">
           {!failed&&<span role="status">{loading?(term?"검색 중…":"파일 목록을 불러오는 중…"):term&&showDrafts?
@@ -774,7 +805,6 @@ export function FileLibrary(p: Props) {
       {pageError}
       {!!term && !showDrafts && !searchBoth && !filtered && !failed && !loading && !scoped.length && <div className="files-empty"><Icon name="search" size={32}/>
         <strong>일치하는 저장본이 없습니다. 편집 중인 변경은 저장 후 검색됩니다.</strong>
-        {scope!==undefined&&<button className="secondary" onClick={()=>personal(undefined)}>모든 업무공간에서 다시 검색</button>}
         <button className="secondary" onClick={clearSearch}>현재 공간에서 검색어 지우기</button></div>}
       {!term && hints.length>0 && <VersionHints hints={hints} docs={hintDocs.filter(d=>scope===undefined||d.workspace===scope)}
         dismiss={hint=>setHints(all=>all.filter(h=>h!==hint))} disabled={blocked} change={versions.change}/>}
@@ -831,7 +861,7 @@ export function FileLibrary(p: Props) {
         </div>
       </Modal>}
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} hit={page.hits?.[history[0].id]} versions={versions}
-        library={{...p,blocked,remove:id=>perform(()=>p.remove(id)),archiveFile:paged&&!p.picking?d=>void perform(async()=>{
+        library={{...p,batch:p.picking&&paged?{items:basket,toggle}:undefined,blocked,remove:id=>perform(()=>p.remove(id)),archiveFile:paged&&!p.picking?d=>void perform(async()=>{
           if(!d.archived&&!confirm("보관해도 "+(d.sharedTeam?"기존 공유 대상의 접근 권한":"현재 접근 권한")+"과 AI 검색 "+(d.approved?"허용":"제한")+" 상태가 유지됩니다. 보관할까요?"))return;
           await p.manage("/workspace-hub/archive","PUT",{source:d.id,enabled:!d.archived});
           setNotice(d.archived?"보관 표시를 해제했습니다.":"보관으로 표시했습니다. 공유 및 AI 검색 설정은 유지됩니다.");
@@ -948,13 +978,14 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
   const restricted=!d.approved && !(p.directChat && d.pending);
   const scopeIssue=p.paged?fileScopeIssue(d,p.conversationScope,p.spaces,p.discover):"";
   const disabled=p.blocked || p.web || attached || restricted || !!scopeIssue;
-  const attach=()=>{p.remember([d]);p.attach(d.id);};
+  const attach=()=>{if(p.batch?.items.length){p.batch.toggle(d);return;}p.remember([d]);p.attach(d.id);};
   const label = attached ? "첨부됨" : d.newest && d.newest!==d.id ? "대화에 첨부 (이전 판본 v"+d.version+")" : "대화에 첨부";
   const {label:status, detail} = fileStatus(d);
-  const subtitle = p.paged && !d.approved && !d.pending ? "모델 사용 차단됨" :
+  const subtitle = p.paged && !d.approved && !d.pending ? "AI 사용 차단" :
     d.status !== "extracted" ? status : d.pending || (p.paged && !p.discover) ? "첨부 시 사용" : d.approved ? "AI 검색가능" : status;
   return <div className={"data-row file-entry"+(p.picking?" attachment-choice":"")}>
     <div className="file-line" draggable={canMove} onDragStart={e=>{dragged.current=true;dragStart(e,d);}} onDragEnd={dragEnd}>
+      {p.batch&&<input type="checkbox" aria-label={d.name+" v"+d.version+" 선택"} checked={p.batch.items.some(item=>item.id===d.id)} disabled={disabled} onChange={()=>p.batch?.toggle(d)}/>}
       <FileIcon name={d.name}/>
       <div className="file-caption">
         {p.picking?<button type="button" className="file-title-open" disabled={disabled} onClick={attach}>
@@ -968,21 +999,23 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
         <div className="file-caption-meta">
           {children}
           {!p.picking&&d.sharedTeam&&<button className="team-link" onClick={()=>p.switchLibrary(true,{team:d.sharedTeam!,doc:"",source:""})}>공유 문서함 열기</button>}
-          {!!d.archived&&<span className="hub-state">보관</span>}
+          {!!d.archived&&<span className="hub-state">보관 · AI 권한 유지</span>}
           {!d.final&&d.id===d.newest&&((!d.archived&&(d.saved||/\.hwpx?$/i.test(d.name)))||!!d.reviewing)&&<span className="hub-state">{d.reviewing?"검토 중":"작성 중"}</span>}
           {d.final && <span className="version-final">확정본</span>}
           {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && localTime(d.created*1000)}</small>}
           <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {scopeIssue?"현재 대화에 첨부 불가":subtitle}</small>
           {detail&&<details className="file-warning"><summary>⚠ 원본 확인 필요</summary><small>{detail}</small></details>}
+          {(d.archived||d.sharedTeam)&&<small>개인 첨부 {restricted||scopeIssue?"불가":"가능"} · {restricted?"AI 사용 차단":scopeIssue||(!p.discover?"이 대화의 자동 검색 꺼짐":"자동 검색은 대화 범위에 따름")}</small>}
+          {d.collectionRoles&&<small>{collectionRole(d)}</small>}
           {scopeIssue&&p.picking&&<small>{scopeIssue}</small>}
         </div>
       </div>
       <div className={p.picking?"file-quick picking":"file-quick"}>
         {!p.picking&&quickActions(p,d)}
         {p.picking&&restricted&&p.directChat&&<button disabled={p.blocked} onClick={()=>p.permit(d.id,true)}>사용 차단 해제</button>}
-        <button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={scopeIssue||d.name+" · "+label}
+        {!p.batch?.items.length&&<button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={scopeIssue||d.name+" · "+label}
           disabled={disabled} onClick={attach}><Icon name={attached ? "check" : "clip"} size={17}/>
-          <span>{label}</span></button>
+          <span>{label}</span></button>}
       </div>
     </div>
     {!p.picking&&<details className="file-options" onKeyDown={event=>{
@@ -1000,19 +1033,19 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           .then(value=>setIndex(value as FileIndex)).catch(()=>setIndex(undefined));
       }
     }}>
-      <summary className="icon-btn" title="상세 정보 및 관리" aria-label={d.name+" 상세 정보 및 관리"}>
+      <summary className="icon-btn" title="상세 정보 및 관리" aria-label={d.name+" v"+d.version+" 상세 정보 및 관리"}>
         <Icon name="dots"/></summary>
       {inspecting && <div className="file-inspector">
         <div className="mobile-file-tools">{quickActions(p,d)}</div>
         <div className="file-actions">
-          {d.historyToken && d.workspace!==null && <button aria-expanded={tool==="version"} onClick={()=>toggleTool("version")}>버전 관리</button>}
+          {d.historyToken && d.workspace!==null && <button aria-label={d.name+" v"+d.version+" 버전 관리"} aria-expanded={tool==="version"} onClick={()=>toggleTool("version")}>버전 관리</button>}
           {p.spaces && !d.sharedTeam && (!d.newest || d.newest===d.id) && <button aria-expanded={tool==="move"} onClick={()=>toggleTool("move")}>이동</button>}
           {p.archiveFile&&<button disabled={p.blocked} onClick={()=>p.archiveFile?.(d)}>{d.archived?"보관 해제":"보관"}</button>}
           {p.togglePin&&d.id===d.newest&&<button disabled={p.blocked} onClick={()=>p.togglePin?.(d)}>{p.featured?.includes(d.series??d.id)?"주요 문서 해제":"주요 문서 고정"}</button>}
           {p.share&&<button disabled={p.blocked} onClick={()=>p.share?.(d)}>팀 공간에 복사</button>}
           <button aria-expanded={tool==="info"} onClick={()=>toggleTool("info")}>파일 정보</button>
-          {d.sharedTeam?<small>이동·삭제하려면 공유 관리에서 먼저 공유를 종료하세요.</small>:<button className="danger" disabled={p.blocked} onClick={()=>{
-            if (window.confirm(p.paged?"이 버전을 휴지통으로 옮길까요? 복구 전까지 AI 검색과 원본 열기가 중단됩니다.":"이 버전만 삭제할까요? 이전 대화에서도 원본을 열 수 없게 됩니다.")) p.remove(d.id);
+          {d.sharedTeam?<small>이동·삭제하려면 공유 관리에서 먼저 공유를 종료하세요.</small>:<button aria-label={d.name+" v"+d.version+" 삭제"} className="danger" disabled={p.blocked} onClick={()=>{
+            if (window.confirm(p.paged?"‘"+d.name+"’ v"+d.version+"을 휴지통으로 옮길까요? 복구 전까지 AI 검색과 원본 열기가 중단됩니다.":"이 버전만 삭제할까요? 이전 대화에서도 원본을 열 수 없게 됩니다.")) p.remove(d.id);
           }}>{multiple?"이 버전 삭제":"삭제"}</button>}
         </div>
         {tool==="info"&&<>
@@ -1031,7 +1064,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           {p.directChat ? <button disabled={p.blocked} onClick={()=>p.permit(d.id,(!d.approved && !(p.directChat && d.pending)))}>
             {(!d.approved && !(p.directChat && d.pending)) ? "사용 차단 해제" : "대화에서 사용 차단"}
           </button> : <label><input type="checkbox" checked={!!d.approved} disabled={p.blocked}
-            onChange={e=>p.permit(d.id,e.target.checked)}/>전송 허용</label>}
+            onChange={e=>p.permit(d.id,e.target.checked)}/>AI 사용 허용</label>}
         </div></>}
         {!!index?.scan?.remaining && <small role="status">문자 인식 중 · {index.scan.remaining}쪽 남음</small>}
         {!!index?.scan?.failed && !index.scan.remaining && <div>

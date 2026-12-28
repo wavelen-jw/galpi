@@ -1,6 +1,7 @@
 import hashlib
 import json
 import secrets
+import re
 from .postgres import Primary
 import time
 import unicodedata
@@ -16,6 +17,29 @@ def search_text(value):
 
 def studio_turn(db, turn):
     return bool(turn and db.execute("SELECT 1 FROM settings WHERE name=?", ("studio.turn." + turn,)).fetchone())
+
+
+def visible_answer(value):
+    """Search rendered prose while retaining the original for literal queries."""
+    if not value:
+        return ""
+    if not any(c in value for c in "*_~`[|#>"):
+        return value
+    lines = []
+    fence = ""
+    for line in value.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = "" if fence else line.lstrip()[:3]
+            continue
+        if not fence:
+            if "|" in line and re.fullmatch(r"[ |:\-]+", line):
+                continue
+            line = re.sub(r"^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+", "", line)
+            line = re.sub(r"!?\[([^\]\n]+)\]\([^\)\n]+\)", r"\1", line)
+            line = re.sub(r"(?<!\\)(\*\*|__|~~|`)(.+?)\1", r"\2", line)
+            line = re.sub(r"(?<!\\)\|", " ", line).replace(r"\|", "|")
+        lines.append(" ".join(line.split()))
+    return "\n".join(lines)
 
 
 def match_excerpt(value, needle):
@@ -205,7 +229,9 @@ class Store:
         for tid, parent, question, answer, created in rows:
             parents[tid] = parent
             for role, value in (("answer", answer), ("question", question)):
-                excerpt = match_excerpt(value, needle)
+                excerpt = match_excerpt(visible_answer(value), needle) if role == "answer" else None
+                if not excerpt:
+                    excerpt = match_excerpt(value, needle)
                 if excerpt:
                     matched[tid] = dict(excerpt, kind=role, turnId=tid, created=created)
                     break

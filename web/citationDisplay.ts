@@ -28,7 +28,7 @@ export function sourceLocation(location:string) {
   const part=/^Contents\/section(\d+)\.xml\/(\d+)\/p(?:\/(.*))?$/i.exec(location);
   if(!part)return /\.xml(?:\/|$)/i.test(location)?"문서 본문":location
     .replace(/^line (\d+)$/,"$1행").replace(/^(.+)\/row (\d+)$/,"$1 시트 · $2행")
-    .replace(/^page (\d+)/,"$1쪽").replace(/^file$/,"파일 전체");
+    .replace(/^page (\d+)/,"$1쪽").replace(/^file$/,"파일 원문");
   const where=[(Number(part[1])+1)+"구역",(Number(part[2])+1)+"번째 문단"];
   if(part[3]?.includes("table"))where.push(part[3].includes("caption")?"표 설명":"표");
   return where.join(" · ");

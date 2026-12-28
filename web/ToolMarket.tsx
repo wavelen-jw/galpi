@@ -451,6 +451,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
           {tabs.map(label=><button key={label} aria-pressed={tab===label}
             onClick={()=>{changeTab(label);if(label==="공유받음")onlyMine(false);}}>{label}</button>)}
         </div>
+        {tab==="내 도구"&&<small>내장 도구와 직접 만들거나 추가·고정한 도구를 표시합니다. 작성 스킬에서 ‘내가 만들거나 추가한 스킬’을 선택하면 내장 스킬은 제외됩니다.</small>}
         <div className="tm-bar">
           <div className="tm-types" role="group" aria-label="도구 유형">
             <button aria-pressed={!type} onClick={()=>filter("")}>전체</button>

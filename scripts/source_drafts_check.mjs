@@ -116,3 +116,33 @@ test("library and conversation timestamps cross midnight in Seoul",()=>{
   assert.match(localTime(Date.parse("2026-12-27T15:00Z")),/28일 00:00 \(한국시간\)/);
   assert.match(localTime(Date.parse("2026-12-28T00:59Z")),/28일 09:59 \(한국시간\)/);
 });
+
+import {collectionDrafts} from "../web/collectionDraft.ts";
+test("blank chat survives opening a search hit and collection setup is independent",()=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage");
+  const data=new Map();
+  const storage={setItem:(k,v)=>data.set(k,v),getItem:k=>data.get(k)??null,removeItem:k=>data.delete(k)};
+  Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:storage});
+  try {
+    const manual={id:"D0123456789abcde2",name:"가상.hwpx",version:2};
+    const draft={text:"자료 비교",files:[manual],skill:{key:"planning",sha256:"a".repeat(64)},workspace:""};
+    assert.ok(composerDrafts("one").save("",JSON.stringify(draft)));
+    const hit="C0123456789abcdef";
+    composerDrafts("one").remember(hit,"luna");
+    assert.equal(composerDrafts("one").restore(hit).text,"");
+    assert.equal(composerDrafts("two").restore("").text,"");
+    const setup={manual,choice:"manual",text:"가상기관",openAi:false,editedTitle:"연수 현황",editedDeadline:"2032-01-05",requestId:""};
+    assert.ok(collectionDrafts("one").save(setup));
+    assert.equal(collectionDrafts("two").current,undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(collectionDrafts("one").current)),setup);
+    assert.ok(collectionDrafts("one").save());
+    assert.equal(collectionDrafts("one").current,undefined);
+    const blank=composerDrafts("one").restore("");
+    assert.equal(blank.text,draft.text);
+    assert.deepEqual(blank.context.files,[manual]);
+    assert.deepEqual(blank.context.skill,draft.skill);
+  } finally {
+    if(previous)Object.defineProperty(globalThis,"sessionStorage",previous);
+    else delete globalThis.sessionStorage;
+  }
+});

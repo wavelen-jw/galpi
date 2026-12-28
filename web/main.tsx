@@ -71,7 +71,9 @@ function dailyStatus(d: NonNullable<Me["dailyMemory"]>) {
   const date=new Date(d.slot*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric"});
   const counts=[d.added && "추가 "+d.added+"건",d.merged && "통합 "+d.merged+"건"].filter(Boolean).join(" · ") || "새로 저장한 기억 없음";
   return date+" · "+(d.state==="running"?"정리 중":d.state==="done"?counts:
-    "미완료 · 다음 정리 때 남은 대화를 다시 확인합니다.");
+    "미완료 · "+(d.state==="changed"?"처리 조건이 변경됐습니다.":d.state==="failed"?"정리 중 오류가 발생했습니다.":"작업이 중단됐습니다.")+
+    " 일부 대화가 새 기억에 반영되지 않았을 수 있습니다. 다음 정리 때 남은 대화를 다시 확인합니다."+
+    (d.lastSuccess?" 마지막 완료일 "+new Date(d.lastSuccess*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}):" 마지막 완료 기록 없음"));
 }
 
 const memoryKind: Record<Memory["kind"],string> = {
@@ -294,7 +296,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     settings==="memories" ? [memoryError,memoryIssue] as const : [chatError,editorIssue] as const;
   useEffect(()=>{ E(""); },[E]);
   const [memoryBody,MB]=useState("");
+  const [memoryQuery,filterMemory]=useState("");
+  const [memoryType,classifyMemory]=useState("");
+  const [rewrite,setRewrite]=useState<{id:string;text:string;context:DraftContext}>();
+  useEffect(()=>setRewrite(undefined),[chat?.id]);
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
+  const materialNotice=demo?.enabled?"공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.":
+    hosted?"질문과 자료가 외부 AI에 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요.":"기관의 AI 전송 기준에 맞는 자료만 사용하세요.";
   const [evidence, setEvidence] = useState("");
   const [connectorEvidence,setConnectorEvidence] = useState<ConnectorEvidence>();
   const [origin, setOrigin] = useState<string>();
@@ -305,7 +313,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [markdownView,setMarkdownView]=useState(false);
   type ReviewEvidence=Pick<Ref,"reviewComments"|"reviewUnknown">;
   const [reviewEvidence,setReviewEvidence]=useState<ReviewEvidence>();
+  const [referencePage,setReferencePage]=useState<{turn:string;number:number;start:number;total:number;count:number;range:string}>();
+  const [retrySource,setRetrySource]=useState<{turn:string;number:number;start:number}>();
+  const [readingSource,setReadingSource]=useState(false);
   function EV(body:string, source?:string, location="",pictures?:Ref["slides"],markdown=false,connector?:ConnectorEvidence,review?:ReviewEvidence){
+    setReferencePage(undefined);setRetrySource(undefined);setReadingSource(false);
     setReviewEvidence(review);
     setConnectorEvidence(connector);setMarkdownView(markdown);evidenceId.current++;setSlides(pictures);setScanImage("");setScanLocation(location);setEvidence(body);setOrigin(source);
   }
@@ -998,7 +1010,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       await registered([{...receipt,file}]);
       return receipt.id;
     },
-    source:(turn,id)=>act(()=>see(turn,id)),
+    source:(turn,id)=>void see(turn,id),
     ensureChat:async(standalone,resume,space)=>{
       if(standalone){
         const id=resume ?? (await req("/chats?document=true","POST")).id;
@@ -1327,7 +1339,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       return;
     }
     if(kind==="connector"){
-      if(action==="manage"){window.open("/work/ops/connectors#market","_blank","noopener");return;}
+      if(action==="manage"){window.open("/work/ops/connectors","_blank","noopener");return;}
       if(skillSource&&skillSource.id!==item?.id){E("선택한 스킬의 연결 자료원이 다릅니다. 먼저 스킬을 해제하세요.");return;}
       setSourceDialog({binding:sourceBinding,source:item?.id});
       return;
@@ -1563,6 +1575,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (directChat) {
         if(!retry) {
           if(!chat&&id)bundleLink.bind(id,true);
+          setRewrite(undefined);
           draftStore.save(chat?.id??"","");
           setNeedsReview(undefined);
           select([]);setRestoredFiles([]);setLostSkill(false);
@@ -1701,9 +1714,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       await send(chat.id, chat.head, t.question, t.attachments, t.workspace, t);
       return;
     }
-    if (((input && input !== t.question) || selected.length || selectedSources.length) &&
+    if (((input && input !== t.question) || selected.length || selectedSources.length || draftSkill || failedFiles.length) &&
         !confirm("입력 중인 내용과 첨부를 이전 질문으로 바꿀까요?")) return;
     setNeedsReview(undefined);
+    setRewrite({id:chat.id,text:input,context:draftContext});
+    setFailedFiles([]);
+    setCheckingFiles(false);
     I(t.question);
     select(t.attachments);
     setRestoredFiles([]);
@@ -1815,17 +1831,29 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if (!r.ok) throw Error("원본을 열 수 없습니다");
     saveBlob(await r.blob(), d.name);
   }
-  async function see(turn: string, number: number) {
+  async function see(turn:string,number:number,start=1) {
+    const request=++evidenceId.current;
+    setReadingSource(true);
+    try { await resolveSource(turn,number,start,request); }
+    catch {
+      if(request!==evidenceId.current)return;
+      EV("원문을 열지 못했습니다. 다시 시도한 뒤에도 열리지 않으면 자료 권한과 보존 여부를 확인하세요.");
+      setRetrySource({turn,number,start});
+    } finally { if(request===evidenceId.current)setReadingSource(false); }
+  }
+  async function resolveSource(turn:string,number:number,first:number,request:number) {
     const r: Ref & ConnectorEvidence = await req("/turns/" + turn + "/references/" + number);
+    if(request!==evidenceId.current)return;
     let doc=filesById.get(r.source);
     if(common&&r.source.startsWith("D")){
-      const [latest]=await lookup([r.source]);
+      const [latest]=await lookup([r.source]).catch(()=>[]);
+      if(request!==evidenceId.current)return;
       if(latest){remember([latest]);doc=latest;}
     }
     const version=doc?.version??r.version;
     const label=r.source.startsWith("D") ? [doc&&workspaceTitle(me?.workspaces,doc.workspace),
       version&&"v"+version,(doc?.final||doc?.confirmed===r.source)&&"확정본",doc?.newest===r.source&&"최신본"].filter(Boolean).join(" · ") : "";
-    if ("excerpt" in r && typeof r.excerpt === "string") {
+    if (!(r.source.startsWith("D")&&r.location==="file") && "excerpt" in r && typeof r.excerpt === "string") {
       const range=/^(?:question|answer):(\d+)-(\d+)$/.exec(r.location);
       const where=range ? (Number(range[1])+1)+"~"+range[2]+"자" : sourceLocation(r.location);
       const position=[r.title,r.article,r.slideNumber ? "슬라이드 "+r.slideNumber : where].filter(Boolean).join(" · ");
@@ -1841,11 +1869,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       return;
     }
     if (r.source.startsWith("D")) {
-      let start = 1;
+      let start = first;
       while (true) {
-        const rows = await req(
-          "/files/" + r.source + "/passages?review_details=true&start=" + start,
+        const {rows,total} = await req(
+          "/files/" + r.source + "/passages?review_details=true&with_total=true&start=" + start,
         );
+        if(request!==evidenceId.current)return;
         const matches =
           r.location === "file"
             ? rows
@@ -1856,6 +1885,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               reviewComments:matches.flatMap((b:ReviewEvidence)=>b.reviewComments??[]),
               reviewUnknown:matches.some((b:ReviewEvidence)=>b.reviewUnknown)
             });
+          if(r.location==="file"){
+            const a=sourceLocation(rows[0].loc),b=sourceLocation(rows[rows.length-1].loc);
+            setReferencePage({turn,number,start,total,count:rows.length,range:a===b?a:a+" ~ "+b});
+          }
           return;
         }
         if (rows.length < 100) break;
@@ -1869,6 +1902,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     } else {
       const row = await req("/turns/" + r.source);
+      if(request!==evidenceId.current)return;
       EV(r.location === "question" ? row.question : r.location === "answer" ? row.answer : row.question + "\n\n" + row.answer,r.source);
       return;
     }
@@ -2233,11 +2267,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               documents={work.enabled && !example ? documentActions : undefined}
               personal={directChat && !example && !studio && !threadOnly} memories={()=>openSettings("memories")}
               download={(d,archive)=>act(()=>fileDownload(d, archive))}
-              source={(t,i,combined)=>{
+              source={(t,i)=>{
                 const r = t.refs[i];
                 if (example) EV(r.title + " · " + r.location + "\n\n" + (r.excerpt || ""));
-                else if(combined) void see(t.id,i+1).catch(()=>EV("원문을 열 수 없습니다. 자료 권한과 원본 보존 여부를 확인해 주세요."));
-                else act(()=>see(t.id, i+1));
+                else void see(t.id,i+1);
               }}
               showText={body=>EV(body,undefined,"",undefined,true)}
               save={answer=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}
@@ -2329,6 +2362,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               </div>}
               {lostSkill&&<div role="alert" className="compose-help">초안의 스킬을 확인할 수 없습니다. 스킬을 다시 선택하세요.
                 <button type="button" onClick={()=>setLostSkill(false)}>자동으로 전환</button></div>}
+              {rewrite && rewrite.id===chat?.id && <div className="sheet-notice">질문 다시 쓰기 · 보내면 기존 대화에 새 질문으로 추가됩니다.
+                <button type="button" disabled={blocked} onClick={async()=>{
+                  if(!confirm("다시 쓰던 내용과 첨부를 취소하고 이전 초안으로 돌아갈까요?"))return;
+                  void navigate(async()=>{
+                    setRewrite(undefined);
+                    I(rewrite.text);
+                    setSourcePicks(undefined);
+                    await restoreChoices(rewrite.context);
+                    requestComposerFocus(true);
+                  });
+                }}>다시 쓰기 취소</button></div>}
               {removed && !outgoing.includes(removed.id) && <small role="status" className="sheet-notice">{exclusionNotice(removed,references)}</small>}
               {editing && !!different.length && <small className="edition-contrast">
                 편집 대상 v{editing.version}{work.editor?.unsaved?" 기준":""} · 참고용 첨부 {different.map(f=>"v"+f.version).join(", ")}
@@ -2493,6 +2537,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   aria-label="첨부" aria-expanded={!!adding} disabled={blocked || web}
                   onClick={e=>addMenu(adding?null:e.currentTarget)}><Icon name="plus" size={22}/></button>
                 {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료">
+                  <small>{materialNotice}</small>
                   <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
                   <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
                   {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
@@ -2534,7 +2579,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           {!comparing && (empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !adding && !web && !work.visible && !work.attached &&
             <QuickStart collections={openCollections} key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
               draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
-              upload={()=>filePicker.current?.click()} open={work.enabled?()=>work.choose("open"):undefined}
+              upload={()=>addMenu(attachButton.current)} open={work.enabled?()=>work.choose("open"):undefined}
               join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
           {empty && demo.enabled && !demo.archive && <div className="example-cards">
             {demo.examples.map(item => <button key={item.id} onClick={() => showExample(item)}>
@@ -2544,8 +2589,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>
       </div>}
       {!example && !studio && <footer className="bottom-note">
-        {demo.enabled ? <><Icon name="shield" size={15}/>공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.</>
-          : "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."}
+        <div>{materialNotice} {hosted&&<a href="/about/#structure" target="_blank" rel="noreferrer">이용 안내</a>}</div>
       </footer>}
     </main>
     {work.visible && (work.frame||work.shared) && <DocumentDivider ref={splitControl}/>}
@@ -2576,7 +2620,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         <label className="search-field"><Icon name="search"/>
           <input data-initial-focus id="chat-search" type="search" value={query} onChange={e=>Q(e.target.value.trimStart())}
             aria-label="대화 검색" placeholder="제목이나 대화 내용 검색" autoComplete="off"
-            onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();Q("");setSearchOpen(false);return;}if(e.key==="Enter"&&!e.nativeEvent.isComposing&&results?.length&&!navigationBlocked)openChat(results[0]);}}/>
+            onKeyDown={e=>{
+              if(e.nativeEvent.isComposing || e.nativeEvent.keyCode===229)return;
+              if(e.key!=="Escape" && e.key!=="Enter")return;
+              // Closing the dialog restores focus to its opener. Do not activate it again.
+              e.preventDefault();
+              e.stopPropagation();
+              if(e.key==="Escape"){Q("");setSearchOpen(false);return;}
+              if(!e.repeat && results?.length && !navigationBlocked)void openChat(results[0]);
+            }}/>
         </label>
         {query&&searchScopes.length>1&&<label className="chat-scope-filter">업무공간
           <select value={searchFilter===null?"":"="+searchFilter}
@@ -2592,7 +2644,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </div>
     </Modal>}
     {trashOpen&&<Modal title="휴지통" variant="organize trash-panel" close={()=>setTrashOpen(false)}>
-      <div className="panel-body"><p className="trash-intro">삭제한 대화는 7일 동안 복구할 수 있습니다.</p>
+      <div className="panel-body"><p className="trash-intro">삭제한 대화는 7일 동안 복구할 수 있습니다. 업무공간 파일과 판본은 별도의 파일 휴지통에서 관리합니다.</p>
         {trashError&&<p role="alert">{trashError}</p>}
         {trashBusy&&<p role="status">불러오는 중…</p>}
         {!trashBusy&&!trashRows.length&&!trashError&&<div className="files-empty"><Icon name="trash" size={32}/><strong>휴지통이 비어 있습니다.</strong></div>}
@@ -2644,11 +2696,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.openWorkspace({id:doc.id,name:doc.name,openDirect:true},undefined,doc.workspace??undefined) : undefined}
           resumeDraft={common&&work.enabled?(item)=>void work.openWorkspace({id:item.source??item.slot,name:item.name,resume:item},item.chat):undefined}
           download={doc=>act(()=>fileDownload(doc))}
-          attach={id=>{
+          attach={(...ids)=>{
             showSettings(null);
             requestComposerFocus(true);
             setRemoved(undefined);
-            select(old=>[...new Set([...old,id])]);
+            select(old=>[...new Set([...old,...ids])]);
           }}
           remove={async id=>{
             if(common)await req("/workspace-bin","POST",{source:id});
@@ -2719,7 +2771,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             <small className="policy-note"><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a> · <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a></small>
           </>}
           <div className="memory-heading"><h3>저장한 기억</h3>
-            {!editingMemory&&<button className="secondary" disabled={blocked} onClick={()=>{MB("");setEditingMemory("new");}}>
+            {!editingMemory&&<button className="secondary" disabled={blocked} id="memory-new" onClick={()=>{MB("");setEditingMemory("new");}}>
               <Icon name="plus" size={15}/>선호 추가</button>}
           </div>
           {editingMemory?<form className="preference-form" onSubmit={e=>{
@@ -2741,10 +2793,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             </label>
             <small>{editingMemory==="new"?"이 계정의 모든 업무에 적용할 선호만 적어 주세요.":
               "적용 범위 · "+memoryScope(editingMemory,me.workspaces)}</small>
-            <div className="organize-actions"><button className="secondary" type="button" onClick={resetMemory}>취소</button>
+            <div className="organize-actions"><button className="secondary" type="button" onClick={()=>{resetMemory();requestAnimationFrame(()=>document.getElementById("memory-"+(editingMemory==="new"?"new":editingMemory.id))?.focus());}}>취소</button>
               <button className="primary" disabled={blocked||!memoryBody.trim()}>저장</button></div>
           </form>:<p>답변 방식은 대화 중에도 “기억해 줘”라고 알려 줄 수 있습니다. 기억을 삭제해도 원래 대화는 남습니다.</p>}
-          {mem.filter((m):m is Memory=>m.kind!=="decision").map(m=><div key={m.id} className="data-row">
+          <p>자동 저장은 새 기억을 만듭니다. 기존 기억 활용과 이전 대화 검색은 별도입니다. 대화를 이동하거나 삭제한 뒤에도 아래에서 저장된 기억을 확인하고 관리하세요.</p>
+          <input type="search" aria-label="기억 검색" placeholder="기억 검색" value={memoryQuery} onChange={e=>filterMemory(e.target.value)}/>
+          <select aria-label="기억 분류" value={memoryType} onChange={e=>classifyMemory(e.target.value)}>
+            <option value="">모든 기억</option>{Object.entries(memoryKind).map(([key,name])=><option key={key} value={key}>{name}</option>)}
+          </select>
+          {mem.filter((m):m is Memory=>m.kind!=="decision").filter(m=>(!memoryType||m.kind===memoryType)&&m.body.toLowerCase().includes(memoryQuery.trim().toLowerCase())).map(m=><div key={m.id} className="data-row">
             <small className="memory-origin">{memoryKind[m.kind]} · {memoryScope(m,me.workspaces)}
               {m.dailyModel?" · 매일 기억 정리 · "+(info(m.dailyModel)?.name||m.dailyModel):!!m.basis?.length && " · 반복 요청으로 자동 저장"}
               {m.updated ? " · "+new Date(m.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}):""}
@@ -2755,7 +2812,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 onClick={()=>returnToSource(m.source)}>근거 대화</button>}
               {m.basis?.map((tid,i)=><button key={tid} disabled={blocked}
                 onClick={()=>returnToSource(tid)}>{["progress","background","role"].includes(m.kind)?"이전 근거":"반복 근거"} {i+1}</button>)}
-              <button disabled={blocked||!!editingMemory} onClick={()=>{MB(m.body);setEditingMemory(m);
+              <button disabled={blocked||!!editingMemory} id={"memory-"+m.id} onClick={()=>{MB(m.body);setEditingMemory(m);
                 requestAnimationFrame(()=>document.getElementById("memory-body")?.focus());}}>{m.confirmed?"수정":"검토"}</button>
               {!!m.confirmed && <button disabled={blocked||!!editingMemory} onClick={()=>navigate(async()=>{
                 await req("/memories/"+m.id,"PUT",{body:m.body,kind:m.kind,scope:m.scope,active:!m.active,confirmed:true});
@@ -2776,6 +2833,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     </Modal>}
     {evidence && <Modal title={markdownView?"답변 원문(Markdown)":"출처 원문"} closeLabel={markdownView?"답변 원문 닫기":"원문 닫기"} close={() => EV("")} variant="evidence">
       <div className="panel-body">
+        {retrySource&&<button disabled={readingSource} className="secondary" onClick={()=>void see(retrySource.turn,retrySource.number,retrySource.start)}>S{retrySource.number} 원문 다시 시도</button>}
+        {referencePage&&<section aria-label="원문 표시 범위">
+          <strong role="status">S{referencePage.number} · 추출된 {referencePage.total}구간 중 {referencePage.start}~{referencePage.start+referencePage.count-1} 표시 · {referencePage.range}</strong>
+          <p>현재 화면에 표시하지 않은 구간 {referencePage.total-referencePage.count}개 · 모델이 읽은 범위와 다를 수 있습니다.</p>
+          {[-100,100].map(step=><button key={step} className="secondary" disabled={readingSource||referencePage.start+step<1||referencePage.start+step>referencePage.total}
+            onClick={()=>void see(referencePage.turn,referencePage.number,referencePage.start+step)}>{step<0?"이전":"다음"} 구간</button>)}
+        </section>}
         {origin?.startsWith("T") && !example && me?.workspaces && <button className="secondary" disabled={blocked}
           onClick={()=>returnToSource(origin)}>원래 대화로 이동</button>}
         {origin?.startsWith("D") && filesById.has(origin) && <button className="secondary"

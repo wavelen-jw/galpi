@@ -1507,7 +1507,7 @@ function DocumentChooser({ d }: { d: Control }) {
     }}
     weekly={d.chooser==="weekly"} download={d.saveMarkdown} open={(id,name)=>void d.open({id,name})}
     back={skills?()=>showSkills(false):undefined} close={()=>{showSkills(false);d.choose(false);}}
-    mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;
+    activeSkill={d.writing&&"key" in d.writing.spec?d.writing.spec.key:undefined} mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;
   const content=(
       <div className="panel-body">
         {d.desk.map((item,i)=><button key={item.slot} className="doc-line resume-edit"

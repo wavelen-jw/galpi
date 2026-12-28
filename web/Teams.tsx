@@ -712,7 +712,8 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         <button type="button" className="secondary" onClick={()=>nameBlank(undefined)}>취소</button>
         <button className="primary" disabled={!blankName.trim()}>만들고 열기</button>
       </form>}
-    {team.kind==="file"&&data.docs[0]&&!data.docs[0].approved&&<small>AI 검색이 꺼져 있습니다. 소유자가 업무공간에서 이 저장본의 모델 사용을 허용할 수 있습니다.</small>}
+    {team.kind==="file"&&data.docs[0]&&!data.docs[0].approved&&<small>AI 사용 차단 · 소유자가 업무공간에서 이 저장본의 AI 사용을 허용해야 합니다.</small>}
+    {team.kind==="file"&&data.docs[0]&&<small>공유 문서함에서는 개인 대화에 첨부할 수 없습니다. 자동 검색 {data.docs[0].approved&&data.aiEnabled?"허용 · 대화 검색 범위에 따름":"차단"} · 공동편집 선택 질문은 최신 HWPX에서 편집 권한과 질문 기능이 필요합니다.</small>}
     {team.kind==="file"&&!!data.docs[0]?.approved&&<label className="team-bar share-ai">
       <input type="checkbox" checked={data.aiEnabled} onChange={e=>{
         const enabled=e.target.checked;
@@ -997,7 +998,7 @@ export function SharedHits({origin,restored,drafts,client,term,latest,personal,c
     {result.items.map(hit=><button className="doc-line" data-source={hit.source} key={hit.source} onClick={()=>open({team:hit.team,doc:hit.doc,source:hit.source},offset)}>
       <Icon name="file" size={17}/><span>{hit.name}<small>{hit.space} · v{hit.number}
         {hit.head===hit.source?" · 최신":""}{hit.final===hit.source?" · 확정본":""} · 본문 보기</small>
-        <small>공유 문서는 개인 대화에 첨부할 수 없습니다.{hit.selection&&client.openPanel?" 공동편집에서 글을 선택해 질문할 수 있습니다.":""}</small></span>
+        <small>공유 문서는 개인 대화에 첨부할 수 없습니다.{hit.selection&&client.openPanel?" 공동편집에서 글을 선택해 질문할 수 있습니다.":hit.source!==hit.head?" 선택 질문은 최신 판본에서만 가능합니다.":" 선택 질문에는 HWPX 편집 권한과 공동편집 질문 기능이 필요합니다."}</small></span>
     </button>)}
     {!!offset&&<button onClick={()=>{show(undefined);page(offset-12);}}>이전 공유 문서</button>}
     {result.more&&<button onClick={()=>{show(undefined);page(offset+12);}}>다음 공유 문서</button>}

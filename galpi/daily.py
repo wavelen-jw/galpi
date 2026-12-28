@@ -75,7 +75,10 @@ def slot(stamp):
 def status(db, owner):
     row = db.execute("SELECT model,slot,state,added,merged,skipped,calls FROM galpi_daily WHERE owner=?",
                      (owner,)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    previous = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.daily.last."+str(owner),)).fetchone()
+    return dict(row, lastSuccess=int(previous[0]) if previous else None)
 
 
 def bind(db,owner,key):
@@ -358,8 +361,11 @@ class Daily:
 
     def _finish(self,job,state):
         with self.store.db() as db:
-            db.execute("UPDATE galpi_daily SET state=? WHERE owner=? AND slot=? AND generation=?",
+            result = db.execute("UPDATE galpi_daily SET state=? WHERE owner=? AND slot=? AND generation=?",
                        (state,job.owner,job.slot,job.generation))
+            if state == "done" and result.rowcount == 1:
+                db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",
+                           ("galpi.daily.last."+str(job.owner),str(job.slot)))
 
     async def run_due(self, stamp=None):
         boundary=slot(now() if stamp is None else stamp)

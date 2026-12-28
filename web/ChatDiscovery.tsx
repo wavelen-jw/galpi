@@ -17,8 +17,8 @@ export function QuickStart({account,upload,open,join,collections,disabled,draft,
     if(account)try{if(hidden)localStorage.removeItem(key);else localStorage.setItem(key,"hidden");}catch{/* session only */}
   }
   if(draft){
-    if(hidden||!collections)return null;
-    const hint=hasForm?"첨부한 서식으로 시작":"보낸 메일이나 HWPX로 시작";
+    if(hidden||!collections||!hasForm)return null;
+    const hint="첨부한 서식으로 시작";
     return <button className="quick-collection" disabled={disabled} onClick={collections}
       aria-label="기관 자료 취합" aria-description={hint}>
       <Icon name="report" size={16}/>기관 자료 취합<small>{hint}</small><Icon name="right" size={14}/>
@@ -31,7 +31,7 @@ export function QuickStart({account,upload,open,join,collections,disabled,draft,
       {open&&<button disabled={disabled} onClick={open}><Icon name="editor"/>한글 문서 열기</button>}
       {join&&<button disabled={disabled} onClick={join}><Icon name="people"/>동료와 함께 쓰기</button>}
     </div>}
-    <div className="quick-tools"><a href="/about/#structure" target="_blank" rel="noreferrer">이용 안내</a>
+    <div className="quick-tools">
       <button aria-expanded={!hidden} onClick={toggle}>빠른 시작 {hidden?"보기":"숨기기"}</button>
     </div>
   </nav>;

@@ -454,8 +454,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
       {!p.demo.enabled && <>
         {p.demo.email && <p className="account-email">{p.demo.email}</p>}
         {hosted&&p.demo.emailLogin&&p.demo.verified===false&&<p className="account-email">시험 계정에서는 로그인 기기를 관리할 수 없습니다.</p>}
-        <button onClick={()=>p.settings("memories")}><Icon name="personalize"/>개인화</button>
-        {p.trash&&<button onClick={()=>{popup(null);p.trash?.();}}><Icon name="trash"/>휴지통</button>}
+        <button onClick={()=>{m.anchor.focus({preventScroll:true});p.settings("memories");}}><Icon name="personalize"/>개인화</button>
+        {p.trash&&<button onClick={()=>{m.anchor.focus({preventScroll:true});popup(null);p.trash?.();}}><Icon name="trash"/>휴지통</button>}
         <hr/>
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
@@ -596,6 +596,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
       "새 업무공간":form.type==="deleteProject"?"업무공간 삭제":"이름 변경"} close={()=>edit(null)}>
       <div className="panel-body">
         {form.type==="move"?<>
+          <p>‘{form.row.title}’ · 현재 위치 {projects.find(f=>f.id===form.row.project)?.title??"최근"}</p>
+          <p>이동할 업무공간을 선택하세요. 이동 후 입력창에서 자료 검색 범위를 확인하세요. 기존 첨부파일은 이동하지 않습니다.</p>
           {form.row.pinned&&<p>이동하면 상단 고정이 해제됩니다.</p>}
           {projects.map(f=><button className="move-to" key={f.id} disabled={f.id===form.row.project && !form.row.pinned}
             onClick={()=>change({action:"move",id:form.row.id,to:f.id})}><Icon name="folder"/>{f.title}</button>)}
@@ -615,7 +617,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
           else change({action:form.type,id:form.row.id,title});
         }}>
           <label>{form.type==="rename"?"대화 이름":"업무공간 이름"}
-            <input maxLength={form.type==="rename"?undefined:200} data-initial-focus name="title" autoComplete="off" required pattern=".*\S.*" placeholder={form.type==="rename"?"대화 이름":"업무공간 이름"}
+            <input maxLength={form.type==="rename"?undefined:200} data-initial-focus name="title" onInvalid={e=>e.currentTarget.setCustomValidity("공백 외에 한 글자 이상 입력해 주세요.")} onInput={e=>e.currentTarget.setCustomValidity("")} autoComplete="off" required pattern=".*\S.*" placeholder={form.type==="rename"?"대화 이름":"업무공간 이름"}
               defaultValue={form.type==="addProject"?"":form.row.title} onFocus={e=>e.target.select()}/></label>
           {form.type==="addProject"&&<p>대화와 파일을 함께 정리합니다. 기존 대화의 검색 범위와 공유 권한은 유지됩니다.</p>}
           <div className="organize-actions"><button className="secondary" type="button" onClick={()=>edit(null)}>취소</button>
