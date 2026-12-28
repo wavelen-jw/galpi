@@ -2,6 +2,43 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.5.4
+
+- `62bea22588ce` `Merge PLUGIN market review, institutional authentication and chat recovery with AGENT collection workflows`
+- `cce7c3f3bd39` `Merge AGENT collection phases 11–16 and preserve literal report punctuation in Onedit 2.1.13`
+- `354a9ab43022` `Integrate Onedit 2.1.13 and verify permitted symbol previews against source`
+- `0d874612b49b` `Search workspace draft names, add a draft inbox and preserve sidebar filter positions`
+- `b03b5ef3de9a` `Separate press headlines and subtitles, review duplicates and fall back to document genre`
+- `bc68211262d4` `Copy reports as HTML and tabular text, use turn-specific titles and restore citation focus`
+- `7980639461a4` `Revert "Project simple TeX symbols and change amounts into Onedit report prose"`
+- `aceecc5dbf9a` `Project simple TeX symbols and change amounts into Onedit report prose`
+- `07ffb976d403` `Keep workspace search scope changes predictable and show edition-specific body matches`
+- `45df0f2e9e94` `Keep draft skills through navigation, separate model preferences and restore skill search on cancel`
+- `04ca8b696b26` `Distinguish editor and attachment editions and expose file-specific extraction caveats`
+- `ea2ad4897cc5` `Protect restored attachment editions against stale catalog reads and distinguish search hits by workspace`
+- `a35e32fae7aa` `Guard manual report figures, support optional overview and open independent editor copies`
+- `6364f12b173b` `Validate collection breakdowns, recover numeric findings and scope one-time AI consent`
+- `b5b4dddcec51` `기관별 작성 링크의 암호 설정과 중지를 지원하고 자동 보고서에 검증된 세부 집계표 추가`
+- `d27a0c162a1f` `첨부 문서 인용 기준을 통일하고 인용이 빠진 판본에는 원문 확인 제공`
+- `67f095a528c4` `출처 원문에서 검토 메모를 분리하고 복수 인용을 개별 원문으로 연결`
+- `20e30893feb5` `검토 메모와 본문 숫자를 분리하고 선택 구절 메모 작성 및 한국시간 표시 지원`
+- `bbc57c662405` `실행 취소 직후 저장본 대조를 기다리고 최초 저장 후 선택 질문·수정 검증 추가`
+- `178377d2a02c` `대화 입력창에서 업무공간 검색 범위를 선택하고 화면별 오류 안내 분리`
+- `ae41f30b50c3` `취합 실적 미입력과 0을 구분하고 기관별 목차·구분 페이지 다운로드 제공`
+- `fb20c44e34c7` `기관 제출 전 세부값과 합계를 대조하고 반영본의 집계 근거 연결`
+- `f903b6468a06` `취합 제출값 전체 집계와 근거 대조, 기관 링크 전환 및 구역별 병합 검증`
+- `ee149b6b5b83` `취합 초안 저장 실패를 알리고 파일·판본 조회의 대기시간을 제한`
+- `0357f160a759` `업무공간 파일명 검색 우선순위와 첨부 목록, 원복 문서 닫기 및 기획보고서 지침 개선`
+- `398f495b7b45` `Save complete per-chat drafts atomically and require review of detached selections`
+- `d0626111f725` `Block silent sends after failed or interrupted chat uploads and keep explicit retry paths`
+- `bf1bf336fff3` `Restore and revalidate exact attachment editions and writing skills in chat drafts`
+- `c41c115b8df5` `Resume conversations on tab reload, bound workspace reads and evaluate instruction scope`
+- `55eaf26cb094` `Keep workspace moves responsive and preserve report instructions, citations and Seoul timestamps`
+- `de5f5f2e0271` `Preserve collection drafts and validate Korean deadlines, tool categories and chat times`
+- `8fe9074566b3` `Link Onedit selections to chat and require approval for suggested replacements`
+- `ee39fd247fc4` `Improve document layout, direct selection actions and save status for reopened reports`
+- `c56368e8ac0b` `Fix saved document selection validation and clarify version, formatting and skill display (Q1228)`
+
 ## 2.5.3
 
 - `7f42ce7bb815` `Isolate editor asset assertions from PostgreSQL fixture activity`
