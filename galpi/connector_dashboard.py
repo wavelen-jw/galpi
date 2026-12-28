@@ -171,8 +171,11 @@ function show(item, trial={}) {
     line('검색 변수', item.search_param);
     line('조회 변수', item.read_param);
   }
-  el('revokeLogins').hidden = !item.personal;
-  line('인증', (item.personal ? '사용자별 · ' : item.auth!=='none' ? '기관 공통 · ' : '') + methods[item.auth] + (item.auth==='header' ? ' · '+item.header : ''));
+  el('revokeLogins').hidden = el('memberAuth').hidden = !item.personal;
+  const member=el('memberAccount');
+  member.replaceChildren(new Option('회수할 계정 선택',''));
+  if(item.personal) for(const [id,name] of Object.entries(data.accounts)) member.append(new Option(name,id));
+  line('인증', (item.oauth ? '기관 OAuth · '+(data.oauthProfiles?.[item.oauth]||'설정 확인 필요')+' · ' : item.personal ? '사용자별 · ' : item.auth!=='none' ? '기관 공통 · ' : '') + methods[item.auth] + (item.auth==='header' ? ' · '+item.header : ''));
   line('이용 대상', item.audience === 'all' ? '전체 사용자' :
     [item.orgs.join(', '), names(item.users,data.accounts)].filter(Boolean).join(' · '));
   line('허용 모델', names(item.models, data.models));
@@ -218,10 +221,13 @@ function auth() {
   el('headerBox').hidden = kind !== 'header';
   el('header').required = kind === 'header';
   el('secretBox').hidden = el('personalBox').hidden = kind === 'none';
-  el('secretHint').textContent=el('personal').checked ?
+  const linked=kind==='bearer' && el('personal').checked;
+  el('oauthBox').hidden=!linked || !Object.keys(data.oauthProfiles||{}).length;
+  const profile=linked && el('oauth').value || '';
+  el('secretHint').textContent=profile ? '관리자 인증값은 연결 시험용입니다. 이용자는 기관 로그인과 동의를 거쳐 연결합니다.' : el('personal').checked ?
     '관리자 값은 연결 시험에만 사용합니다. 사용자는 본인의 인증값으로 조회합니다.' :
     '이 인증값으로 모든 허용 사용자가 조회합니다. 공통 권한 자료에만 사용하세요.';
-  const keep = current.has_secret && !!current.personal === el('personal').checked && !current.blocked && kind === current.auth && current.endpoint === effectiveAddress()
+  const keep = (current.oauth||"")===profile && current.has_secret && !!current.personal === el('personal').checked && !current.blocked && kind === current.auth && current.endpoint === effectiveAddress()
     && (current.operations?.read?.endpoint || '') === (el('read-endpoint')?.value.trim() ||
       (el('read-tool') ? effectiveAddress() : ''))
     && (kind !== 'header' || current.header === el('header').value.trim());
@@ -252,6 +258,10 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
   for (const key of fields) el(key).value = source[key] || '';
   el('auth').value = source.auth || 'none';
   el('personal').checked=!!source.personal;
+  const provider=el('oauth');
+  provider.replaceChildren(new Option('본인 인증값 직접 입력',''));
+  for(const [key,label] of Object.entries(data.oauthProfiles||{})) provider.append(new Option('기관 OAuth · '+label,key));
+  provider.value=source.oauth||'';
   el('audience').value = source.audience || 'all';
   el('secret').value = '';
   el('accountFilter').value = '';
@@ -281,6 +291,7 @@ function config() {
   for (const key of fields) c[key] = el(key).value.trim();
   if (c.auth !== 'header') c.header = '';
   if (c.auth !== 'none' && el('personal').checked) c.personal=true;
+  if (c.personal && c.auth==='bearer' && el('oauth').value) c.oauth=el('oauth').value;
   c.users = c.audience === 'all' ? [] : checked('users');
   c.orgs = c.audience === 'all' ? [] : checked('orgs');
   collectOperations(c);
@@ -426,7 +437,12 @@ el('route').onchange = () => {
 };
 el('new').onclick = () => change(() => edit());
 el('cancel').onclick = () => change(() => show(current.id ? current : data.items[0]));
-el('personal').onchange = auth;
+el('personal').onchange = el('oauth').onchange = () => {el('secret').value='';auth();};
+el('revokeMember').onclick = () => {
+  const select=el('memberAccount');
+  if(!select.value) return notice('회수할 계정을 선택하세요.',true);
+  if(confirm(select.selectedOptions[0].text+' 계정의 이 자료원 인증을 해제할까요?')) send('revokeMember',{account:select.value});
+};
 el('revokeLogins').onclick = () => {
   if (confirm('이 자료원의 모든 개인 인증과 기존 조회 권한을 회수할까요? 사용자는 다시 인증해야 합니다.')) send('revokeLogins');
 };
@@ -510,7 +526,7 @@ CSP = ("default-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none
        f"style-src 'sha256-{_hash(_CSS)}'; script-src 'sha256-{_hash(_SCRIPT)}'")
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
-                       auth header personal audience users orgs models enabled has_secret tested error checked_at
+                       auth header personal oauth audience users orgs models enabled has_secret tested error checked_at
                        internal managed blocked offline read_only supports_statistics""".split())
 
 
@@ -540,6 +556,8 @@ def dashboard(uid: str, data: dict) -> str:
     state: dict = dict(items=[config(item) for item in data["items"]],
                        models=data["models"], orgs=data["orgs"], accounts=data["accounts"],
                        presets={kind: config(row) for kind, row in data["presets"].items()})
+    if data.get("oauthProfiles"):
+        state["oauthProfiles"] = data["oauthProfiles"]
     if data.get("marketOnly"):
         state["marketOnly"] = True
     if "allow_public" in data:
@@ -578,6 +596,10 @@ def dashboard(uid: str, data: dict) -> str:
 <button id="market-open" class="secondary">마켓 게시 관리</button>
 <button id="revokeLogins" class="secondary" hidden>개인 인증 일괄 회수</button><button id="modify" class="secondary">수정</button><button id="delete" class="delete">삭제</button>
 </div>
+<div class="block" id="memberAuth" hidden>
+<label>사용자별 인증 관리<select id="memberAccount"></select></label>
+<button id="revokeMember" class="secondary">선택 계정 인증 회수</button>
+<small>다시 연결할 수 없게 하려면 이용 대상 또는 기관 권한도 변경하세요.</small></div>
 <div class="block"><h3>연결 시험</h3>
 <form class="test" id="tester" autocomplete="off"><div id="conditions" class="conditions" hidden></div><label>시험 검색어<input id="query" maxlength="500" autocomplete="off"></label>
 <button type="submit">연결 시험</button></form>
@@ -612,6 +634,7 @@ def dashboard(uid: str, data: dict) -> str:
 <label>인증 방식<select id="auth"><option value="none">인증 없음</option><option value="bearer">Bearer 토큰</option><option value="header">API 키 헤더</option></select></label>
 <label id="headerBox">헤더 이름<input id="header" maxlength="80" placeholder="X-API-Key"></label>
 <label class="span line" id="personalBox" hidden><input type="checkbox" id="personal">사용자별 인증 필요</label>
+<label id="oauthBox" class="span" hidden>사용자별 연결 방식<select id="oauth"></select></label>
 <label class="span" id="secretBox">인증값<input id="secret" type="password" maxlength="4096" autocomplete="new-password">
 <small id="secretHint"></small></label>
 </div>

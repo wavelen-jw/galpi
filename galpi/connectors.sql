@@ -23,3 +23,13 @@ CREATE TABLE IF NOT EXISTS galpi_connector_logins (
     PRIMARY KEY(connector,account)
 );
 CREATE INDEX IF NOT EXISTS connector_login_expiry ON galpi_connector_logins(expires);
+
+-- A crash or restore requires fresh consent. This table also holds single-use
+-- state and callback receipts, never plaintext authorization codes or tokens.
+CREATE UNLOGGED TABLE IF NOT EXISTS galpi_oauth (
+    id text PRIMARY KEY, account text NOT NULL, connector text NOT NULL,
+    expires bigint NOT NULL, checked_until bigint NOT NULL DEFAULT 0,
+    busy_until bigint NOT NULL DEFAULT 0, sealed text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_owner ON galpi_oauth(account,connector);
+CREATE INDEX IF NOT EXISTS oauth_expiry ON galpi_oauth(expires);

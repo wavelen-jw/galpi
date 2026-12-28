@@ -15,6 +15,9 @@ def current(registry, db, uid, item):
         WHERE connector=? AND account=? AND org=? AND revision=? AND expires>?""",
         (item["id"],uid,registry.organizations.get(uid,""),item["revision"],now())).fetchone()
     if row:
+        if item.get("oauth") and not db.execute("""SELECT 1 FROM galpi_oauth WHERE id=? AND account=?
+            AND connector=? AND expires>? AND checked_until>?""",(row[0],uid,item["id"],now(),now())).fetchone():
+            return None
         return dict(item, _secret=row[0], _grant=row[1], _expires=row[2])
     return None
 
@@ -29,7 +32,8 @@ def state(registry, db, uid, item):
     if not item.get("personal"):
         return {}
     bound = current(registry, db, uid, item)
-    return dict(personal=True, credentialExpires=bound["_expires"] if bound else 0,
+    return dict(personal=True, **({"oauth":registry.provider.resources[item["oauth"]]["label"]}
+                if item.get("oauth") else {}), credentialExpires=bound["_expires"] if bound else 0,
                 authLabel="Bearer 토큰" if item["auth"] == "bearer" else item["header"])
 
 
@@ -39,11 +43,24 @@ def revoke(db, key, uid=None):
     else:
         rows = db.execute("""DELETE FROM galpi_connector_logins
                             WHERE connector=? AND account=? RETURNING handle""", (key,uid))
-    return [row[0] for row in rows]
+    keys = [row[0] for row in rows]
+    if db.execute("SELECT to_regclass('galpi_oauth') IS NOT NULL").fetchone()[0]:
+        db.execute("""DELETE FROM galpi_oauth WHERE connector=? AND account=coalesce(?,account)
+            AND (id LIKE 'flow:%' OR id LIKE 'receipt:%' OR id LIKE 'exchange:%')""",(key,uid))
+        for handle in keys:
+            if handle.startswith("oauth:"):
+                from .oauth_sessions import retire
+                retire(db,handle)
+    return keys
 
 
 def discard(registry, keys):
+    if registry.provider and any(key.startswith("oauth:") for key in keys):
+        from .oauth_sessions import drain
+        drain(registry)
     for handle in keys:
+        if handle.startswith("oauth:"):
+            continue
         with suppress(ValueError, OSError):
             registry.personal_vault.remove(handle)
 
@@ -63,6 +80,8 @@ def change(registry, name, uid, model, space, data):
             retired = revoke(db,key,uid)
             expires = 0
             if data["action"] == "credential":
+                if item.get("oauth"):
+                    raise Problem("기관 계정으로 연결하세요.",403)
                 new = registry.personal_vault.create(data.get("secret"))
                 expires = now()+LIFETIME
                 db.execute("""INSERT INTO galpi_connector_logins
@@ -79,6 +98,8 @@ def change(registry, name, uid, model, space, data):
 
 def purge(registry):
     with registry.store.db() as db:
+        if registry.provider:
+            db.execute("""DELETE FROM galpi_oauth WHERE expires<=?""",(now(),))
         retired = [row[0] for row in db.execute("""DELETE FROM galpi_connector_logins c WHERE expires<=?
                     OR NOT EXISTS(SELECT 1 FROM galpi_connectors s WHERE s.id=c.connector
                     AND (s.config::jsonb->>'revision')::bigint=c.revision)

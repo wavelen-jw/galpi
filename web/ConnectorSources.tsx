@@ -9,7 +9,7 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
   default?:string|number|boolean; choices?:(string|number|boolean)[]};
 type Values = Record<string,string>;
 type Group = "series" | "period";
-type Source = Binding & {personal?:boolean; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
+type Source = Binding & {personal?:boolean; oauth?:string; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
   inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
   can_read:boolean; statistics?:StatisticsPreview};
@@ -217,8 +217,7 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
     }
   }, [account,model,workspace,onlyId,source,selection]);
 
-  // Evaluate the draft only when the member opens the review. List is local to
-  // Galpi. Search, read and aggregate never receive the draft question.
+  // A list refresh can revalidate grants, but the portal never gets the question.
   const refresh = useAction((reviewing=inspecting)=>{
     const tokens=selection.length ? selection.map(p=>p.token) : undefined;
     const include=reviewing && selection.some(p=>p.statistics && p.expires>Date.now()/1000 && !invalid.has(p.token))
@@ -229,6 +228,30 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
     void refresh();
     return ()=>active.current?.abort();
   }, [refresh]);
+  useEffect(()=>{
+    if(!source?.oauth) return;
+    const channel=new BroadcastChannel("galpi-source-login");
+    channel.onmessage=()=>{show(undefined);open(undefined);void refresh();};
+    return ()=>channel.close();
+  },[source?.oauth,refresh]);
+
+  async function authorize(item:Source){
+    const popup=window.open("","_blank","popup,width=540,height=720");
+    if(!popup){warn("기관 로그인 창을 열 수 있도록 팝업을 허용해 주세요.");return;}
+    popup.opener=null;
+    try {
+      const response=await fetch("/work/connectors",{method:"POST",cache:"no-store",redirect:"error",
+        headers:{"X-Galpi-Workspace":account,"Content-Type":"application/json"},
+        body:JSON.stringify({action:"authorize",model,workspace,id:item.id,revision:item.revision})});
+      const result=await response.json();
+      if(!response.ok || !result.authorize) throw Error();
+      popup.location.replace(result.authorize);
+      warn("");
+    } catch {
+      popup.close();
+      warn("기관 인증을 시작하지 못했습니다. 연결 상태와 권한을 확인하세요.");
+    }
+  }
   const rows = [...selection,...(results??[]),detail];
   const expires = Math.min(signedIn?source!.credentialExpires!:Infinity,
     ...rows.map(p=>p?.expires??0).filter(seconds=>seconds>at));
@@ -308,12 +331,19 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
         {source && <>
           <p className="connector-description">{source.description}</p>
           {source.personal && (signedIn ? <div className="connector-actions">
-            <span>본인 인증값 사용 · {new Date((source.credentialExpires??0)*1000).toLocaleTimeString("ko-KR")}까지</span>
+            <span>{source.oauth?"기관 계정 연결 · 자동 갱신":"본인 인증값 사용"} · {new Date((source.credentialExpires??0)*1000).toLocaleTimeString("ko-KR")}까지</span>
             <button className="secondary" type="button" disabled={!!busy} onClick={()=>{
               if(window.confirm("이 자료원의 개인 인증을 해제할까요? 이전 조회 결과와 인용 원문 접근도 중단됩니다."))
                 void send({action:"disconnect",id:source.id,revision:source.revision});
             }}>인증 해제</button>
-          </div> : <section key={source.id}>
+          </div> : source.oauth ? <section key={source.id}>
+            <p>{source.oauth} · {source.host}</p>
+            <small>기관에서 동의한 범위만 조회합니다. 인증은 최대 8시간 동안 갱신됩니다.</small>
+            <div className="connector-actions">
+              <button type="button" className="primary" disabled={!!busy} onClick={()=>void authorize(source)}>기관 계정으로 연결</button>
+              <button type="button" className="secondary" disabled={!!busy} onClick={()=>void refresh()}>연결 확인</button>
+            </div>
+          </section> : <section key={source.id}>
             <p><b>{source.host}</b>{source.read_host && source.read_host!==source.host && <> · <b>{source.read_host}</b></>}에 사용할 본인의 {source.authLabel}을 입력하세요. 조회할 때 원천 서비스가 확인합니다.</p>
             <small>계정에 1시간 연결됩니다. 인증 만료·해제 시 이전 조회 자료를 다시 사용할 수 없습니다.</small>
             <form autoComplete="off" onSubmit={event=>{

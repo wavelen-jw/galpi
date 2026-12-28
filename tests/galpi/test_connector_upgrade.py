@@ -21,7 +21,7 @@ def run_upgrade(pg, namespace, tmp_path):
 def test_connector_upgrade_scope_repeat_and_role(pg_session, tmp_path):
     pg = pg_session.pg
     ns = pg_session.namespace
-    pg.execute("DROP TABLE galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
+    pg.execute("DROP TABLE galpi_oauth,galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
     pg.execute("INSERT INTO turns(id,status) VALUES('test','completed')")
     result = run_upgrade(pg, ns, tmp_path)
     assert result.returncode == 0, result.stderr
@@ -39,7 +39,7 @@ def test_connector_upgrade_scope_repeat_and_role(pg_session, tmp_path):
     with pg.transaction(force_rollback=True):
         pg.execute(statement("CREATE ROLE {}", role))
         pg.execute(statement("GRANT USAGE ON SCHEMA {} TO {}", ns, role))
-        pg.execute(statement("GRANT SELECT,INSERT,UPDATE,DELETE ON galpi_connectors,galpi_connector_logins TO {}", role))
+        pg.execute(statement("GRANT SELECT,INSERT,UPDATE,DELETE ON galpi_connectors,galpi_connector_logins,galpi_oauth TO {}", role))
         pg.execute(statement("GRANT SELECT,INSERT,DELETE ON galpi_connector_results TO {}", role))
         pg.execute(statement("GRANT SELECT,INSERT ON galpi_connector_citations TO {}", role))
         pg.execute(statement("SET LOCAL ROLE {}", role))
@@ -49,6 +49,9 @@ def test_connector_upgrade_scope_repeat_and_role(pg_session, tmp_path):
         assert pg.execute("SELECT token FROM galpi_connector_results ORDER BY expires,ctid").fetchall() == [("k",)]
         pg.execute("DELETE FROM galpi_connector_results WHERE connector='kept'")
         pg.execute("DELETE FROM galpi_connector_logins WHERE connector='kept'")
+        pg.execute("INSERT INTO galpi_oauth(id,account,connector,expires,sealed) VALUES('a','b','c',10,'sealed')")
+        pg.execute("UPDATE galpi_oauth SET checked_until=1 WHERE id='a'")
+        pg.execute("DELETE FROM galpi_oauth WHERE id='a'")
         pg.execute("INSERT INTO galpi_connectors VALUES ('removed','{}')")
         pg.execute("DELETE FROM galpi_connectors WHERE id='removed'")
         pg.execute("RESET ROLE")
@@ -63,7 +66,7 @@ def test_connector_upgrade_scope_repeat_and_role(pg_session, tmp_path):
 def test_connector_upgrade_refuses_wrong_store(pg_session, tmp_path):
     pg = pg_session.pg
     assert "galpi_schema_required" in run_upgrade(pg, "public", tmp_path).stderr
-    pg.execute("DROP TABLE galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
+    pg.execute("DROP TABLE galpi_oauth,galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
     pg.execute("UPDATE _galpi_primary SET version=2")
     result = run_upgrade(pg, pg_session.namespace, tmp_path)
     assert result.returncode != 0 and "galpi_primary_required" in result.stderr

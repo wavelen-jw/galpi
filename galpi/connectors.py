@@ -16,7 +16,7 @@ from . import shared, web_access, market_access, tool_market_store, connector_lo
 from .backend.postgres import StorageUnavailable
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
-from . import connector_aggregate as aggregate
+from . import connector_aggregate as aggregate, institution_oidc, oauth_sessions
 from .connector_projection import project
 from . import connector_operations as operations
 from .connector_adapter import fetch, request_bytes
@@ -134,6 +134,13 @@ def _validate(raw, options, network):
             raise Problem(str(exc)) from None
         except (ValueError, TypeError, KeyError, OverflowError, httpx.InvalidURL):
             raise Problem("작업 주소와 입력 이름·자료형·기본값, 응답 경로를 확인하세요.") from None
+    if "oauth" in raw:
+        profile = options.get("oauthProfiles",{}).get(_text(raw["oauth"],64))
+        targets = {c["endpoint"],_read_endpoint(c)}-{""}
+        if (not profile or not c.get("personal") or c["auth"]!="bearer"
+                or not targets.issubset(profile["endpoints"])):
+            raise Problem("기관 OAuth 설정에 허용된 검색·원문 주소와 인증 방식을 확인하세요.")
+        c.update(oauth=raw["oauth"],_oauth=profile["stamp"])
     c["models"] = _selection(raw.get("models"), options["models"])
     if not c["models"]:
         raise Problem("허용 모델을 선택하세요.")
@@ -281,10 +288,15 @@ class Registry:
         self.organizations = (site.usage.settings if site.usage else Settings(site.institution)).orgs
         self.configuration = Configuration()
         self.network = self.configuration.network
+        self.provider = institution_oidc.configured(site,self.network)
+        if self.provider:
+            self.configuration.resources = self.provider.resources
         self.transport = self.network.transport
         with self.store.db() as db:
             db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations",
                               "galpi_connector_logins")
+            if self.provider:
+                db.require_tables("galpi_oauth")
             if self.configuration.entries:
                 self.configuration.prepare(self.options(db))
         from .live import LiveSource
@@ -305,6 +317,8 @@ class Registry:
             try:
                 addresses = await asyncio.to_thread(self._active_addresses)
                 await self.network.check(addresses)
+                if self.provider:
+                    await asyncio.to_thread(oauth_sessions.drain,self)
             except StorageUnavailable:
                 # Retain the last state and retry after the database recovers.
                 pass
@@ -386,10 +400,15 @@ class Registry:
             "SELECT workspace,display_name FROM galpi_accounts WHERE first_login IS NOT NULL ORDER BY display_name,workspace")}
         models = {m.id:m.name for m in self.site.models.profiles if m.id in shared.ACCOUNT_MODELS}
         orgs = sorted({self.organizations[u] for u in accounts if u in self.organizations})
-        return dict(models=models, accounts=accounts, orgs=orgs)
+        options: dict = dict(models=models,accounts=accounts,orgs=orgs)
+        if self.provider:
+            options["oauthProfiles"] = self.provider.resources
+        return options
 
     def dashboard(self, db, result=None) -> dict:
         opts = self.options(db)
+        if self.provider:
+            opts["oauthProfiles"] = {k:v["label"] for k,v in self.provider.resources.items()}
         presets = {kind:dict(config, kind=kind, models=list(opts["models"]), audience="all", auth="none")
                    for kind, config in PRESETS.items() if self.network.allow_public or kind not in ("worldbank", "learn")}
         items = []
@@ -488,7 +507,8 @@ class Registry:
             if scope is not None and item.get("personal"):
                 if "_grant" not in item or item["_expires"] <= now():
                     raise Problem("개인 인증을 다시 확인하세요.", 403)
-                headers = self.personal_vault.headers(item)
+                headers = (oauth_sessions.headers(self,item) if item.get("oauth")
+                           else self.personal_vault.headers(item))
             else:
                 headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
                            else self.vault.headers(item))
@@ -575,14 +595,19 @@ class Registry:
             if action == "list":
                 return self.dashboard(db)
             retired = []
-            if action == "revokeLogins":
+            target = None
+            if action in ("revokeLogins","revokeMember"):
                 item = _current(db, data)
                 if not item.get("personal"):
                     raise Problem("개인 인증 자료원을 선택하세요.")
                 key = item["id"]
-                message = "모든 사용자 인증을 해제했습니다."
+                if action == "revokeMember":
+                    target = data.get("account")
+                    if not isinstance(target,str) or target not in self.options(db)["accounts"]:
+                        raise Problem("회수할 계정을 확인하세요.")
+                message = "선택한 사용자 인증을 해제했습니다." if target else "모든 사용자 인증을 해제했습니다."
                 tool_market_store.log_event(db,uid,"개인 인증 회수","connector",key,
-                                              item["revision"],item["name"])
+                                              item["revision"],item["name"],target or "전체")
             elif action == "save":
                 raw = data.get("config")
                 if not isinstance(raw, dict):
@@ -600,6 +625,7 @@ class Registry:
                         item["_secret"] = self.vault.create(data["secret"])
                     elif (retire_key and self.configuration.permitted(previous)
                           and bool(item.get("personal")) == bool(previous.get("personal"))
+                          and item.get("oauth")==previous.get("oauth")
                           and all(item[k] == previous[k] for k in ("endpoint","kind","auth","header"))
                           and _read_endpoint(item) == _read_endpoint(previous)):
                         item["_secret"] = retire_key
@@ -629,9 +655,10 @@ class Registry:
                     message = "활성화했습니다." if item["enabled"] else "사용을 중지했습니다."
             else:
                 raise Problem("요청을 확인하세요.")
-            db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+            if target is None:
+                db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
             if action != "delete":
-                retired = logins.revoke(db,key)
+                retired = logins.revoke(db,key,target)
             response = self.dashboard(db, dict(id=key, message=message))
         logins.discard(self,retired)
         try:
@@ -713,6 +740,12 @@ class Registry:
         model = _text(data.get("model"), 80)
         space = label(_text(data.get("workspace", ""), 200, required=False))
         action = data.get("action")
+        if self.provider and action in ("list","search","read","aggregate"):
+            with self.store.db() as db:
+                self._scope(db,name,uid,model,space)
+                if action!="list" and not self.allowed(_current(db,data),uid,model):
+                    raise Problem(UNAVAILABLE,403)
+            oauth_sessions.prepare(self,uid,None if action=="list" else data.get("id"),strict=action!="list")
         if action in ("credential","disconnect"):
             return logins.change(self,name,uid,model,space,data)
         with self.store.db() as db:

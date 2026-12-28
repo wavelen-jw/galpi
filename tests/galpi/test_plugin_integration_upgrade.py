@@ -87,7 +87,7 @@ def _check_upgrade(pg, namespace, root, fresh):
     # two scripts. Reconstruct it with populated applications and work.
     pg.execute("""
         DROP FUNCTION protect_market_owner() CASCADE;
-        DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_connector_logins;
+        DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins;
     """)
     for _ in range(2):
         result = migrate(namespace, ("connectors", "market"))
@@ -105,7 +105,7 @@ def test_plugin_upgrade_matches_fresh_install_and_preserves_members(pg_session, 
     pg.execute("""
         DROP FUNCTION protect_market_owner(),on_block_windows_delete(),on_block_windows_revoke(),
             on_skill_vectors_delete(),on_skill_vectors_revoke() CASCADE;
-        DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_connector_logins,
+        DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins,
             galpi_skill_additions,galpi_skill_assets,galpi_skill_passages,galpi_skill_people,
             galpi_writing_skills,galpi_skill_vectors,galpi_block_windows,preview_quota,galpi_model_usage,
             galpi_connectors,galpi_connector_results,galpi_connector_citations,

@@ -191,7 +191,7 @@ psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f sc
 ```sql
 GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connectors TO galpi_web;
-GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_logins TO galpi_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_logins, galpi_work01.galpi_oauth TO galpi_web;
 GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_connector_results TO galpi_web;
 GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations TO galpi_web;
 ```
@@ -201,6 +201,8 @@ GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations TO galpi_web;
 - 기본값은 외부 연결과 외부 상태 확인 차단입니다. 서버 관리자가 `allow_public`을 명시적으로 켜면 공개 HTTPS 요청은 그 요청에서 확인한 공인 IP로만 연결합니다. 내부 주소는 서버 설정에 별도로 등록합니다. 리디렉션은 허용하지 않습니다. 외부 전송을 허용한 서비스만 등록하고 운영망에서도 송신 대상을 제한하세요. 검색 결과는 최대 20건, 본문은 건당 10만 자, 응답은 150만 바이트까지 처리합니다. 검색 결과 선택은 최대 30분간 유효하고 계정당 최근 200건까지 임시 보관합니다. 만료된 항목은 다음 검색이나 정기 정리 때 지웁니다.
 
 ## 기관 공통 인증과 사용자별 인증
+
+기관 포털로 로그인하고 동의한 권한을 자동 갱신하려면 [기관 OAuth 설정](INSTITUTION-OAUTH.md)을 참고하세요. 아래 설명은 직접 입력 방식에 해당합니다.
 
 기존 연결은 기본적으로 기관 공통 방식입니다. 기관에서 허용한 자료를 모든 대상 계정에 같은 권한으로 제공할 때 사용합니다. 조회자마다 접근 범위가 다르면 Bearer 또는 API 키 헤더를 선택하고 **사용자별 인증 필요**를 켜세요. 화면에서 두 방식 사이를 전환하면 인증값을 다시 입력해야 합니다. 설정 파일에서는 같은 항목에 `"personal": true`와 관리자 시험용 `secret_file`을 지정합니다.
 
