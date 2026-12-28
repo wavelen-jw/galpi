@@ -1,5 +1,6 @@
 """Real physical streaming test on private Unix sockets, inside isolated_postgres.sh only."""
 from contextlib import ExitStack
+from importlib import import_module
 from pathlib import Path
 import os
 import subprocess
@@ -10,6 +11,7 @@ from galpi.backend.postgres import StorageUnavailable
 from galpi.backend.store import Store
 from galpi.pg_transfer import postgres
 from scripts.galpi_eval_store import isolated_host, provision
+from scripts.galpi_pg_watchdog import monitor
 
 
 def control(node, *args):
@@ -57,15 +59,53 @@ def main():
             store = Store(home)
             with store.db() as db:
                 db.execute("INSERT INTO settings VALUES('ha.test','confirmed')")
-            control(writer, "-m", "immediate", "stop")
+            # Lose just the arbiter's path to the writer. The application
+            # can still write. Refusing an unconfirmed fence is essential.
+            def probe(i):
+                host = follower if i else root / "unreachable"
+                return import_module("psycopg").connect(host=str(host), autocommit=True, connect_timeout=2)
+
+            def promote():
+                control(follower, "promote")
+
+            with probe(1) as replica:
+                replica.execute("SELECT pg_wal_replay_pause()")
+                try:
+                    monitor(probe, lambda: False, promote, interval=.05, timeout=.5)
+                except TimeoutError:
+                    pass
+                else:
+                    raise AssertionError("paused replica accepted")
+                finally:
+                    replica.execute("SELECT pg_wal_replay_resume()")
+
             try:
-                with store.db():
-                    raise AssertionError("read-only standby accepted")
-            except StorageUnavailable:
-                pass
-            control(follower, "promote")
+                monitor(probe, lambda: False, promote, timeout=5)
+            except RuntimeError as exc:
+                if str(exc) != "fence_unconfirmed":
+                    raise
+            else:
+                raise AssertionError("unfenced promotion")
             with store.db() as db:
-                assert db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0] == "confirmed"
+                db.execute("UPDATE settings SET value='still-live' WHERE name='ha.test'")
+
+            def fence():
+                control(writer, "-m", "immediate", "stop")
+                return not (writer / "data/postmaster.pid").exists()
+
+            def promote_after_gap():
+                with probe(1) as pg:
+                    assert pg.execute("SELECT pg_is_in_recovery()").fetchone()[0]
+                try:
+                    with store.db():
+                        raise AssertionError("read-only standby accepted")
+                except StorageUnavailable:
+                    pass
+                promote()
+
+            monitor(probe, fence, promote_after_gap, timeout=5)
+            with store.db() as db:
+                assert db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0] == "still-live"
                 db.execute("UPDATE settings SET value='promoted' WHERE name='ha.test'")
         pair(stack, follower, rebuilt)
         with patch.dict(os.environ, PGHOST=f"{rebuilt},{follower}"):
@@ -77,7 +117,7 @@ def main():
             control(rebuilt, "promote")
             with store.db() as db:
                 assert db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0] == "returned"
-    print("PASS writer loss, standby exclusion, promotion, rejoin and switchback")
+    print("PASS rejected paused replica and missing fence, automatic promotion, rejoin and switchback")
 
 
 if __name__ == "__main__":

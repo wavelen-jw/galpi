@@ -1,4 +1,5 @@
 from . import runs
+from .postgres import StorageUnavailable
 from .chat_timing import ChatTiming
 from .compaction import context_settings
 from .download import attachment_response
@@ -704,31 +705,48 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 index.submit_file(o,source,current=True)
         events = asyncio.Queue()
         listening = True
+        ended = False
 
         async def emit(kind, data):
+            nonlocal ended
             if timing:
                 timing.event(kind, data, listening)
             if listening:
                 events.put_nowait((kind, data))
+            if kind == "done":
+                ended = True
             if common and kind == "phase" and data in ("policy_content", "policy_format"):
                 await asyncio.to_thread(runs.report_phase, store, o, cid, rid, data)
 
         if timing:
             timing.admit()
-        job = asyncio.create_task(generate(turn_store, o, rid, p, provider, emit))
+        async def run_generation():
+            try:
+                await generate(turn_store, o, rid, p, provider, emit)
+            except StorageUnavailable:
+                # The completion handler also covers cancellation before start.
+                return
+
+        job = asyncio.create_task(run_generation())
         active[rid] = (o, job)
 
         def completed(t):
             active.pop(rid, None)
             if timing and not timing.finished:
                 timing.event("done", {"status": "interrupted"}, listening)
-            # Covers cancellation before the coroutine starts and unexpected process errors.
-            with store.db() as db:
-                changed = db.execute(
-                    "update turns set status='interrupted' where id=? and status='running'",
-                    (rid,),
-                ).rowcount
-            if changed and listening:
+            if ended:
+                return
+            # Even if storage is still down, terminate the event stream. The
+            # surviving server's lease monitor can clean up the abandoned turn.
+            try:
+                with store.db() as db:
+                    db.execute(
+                        "update turns set status='interrupted' where id=? and status='running'",
+                        (rid,),
+                    )
+            except StorageUnavailable:
+                pass
+            if listening:
                 events.put_nowait(("done", {"status": "interrupted", "turn": rid}))
 
         job.add_done_callback(completed)

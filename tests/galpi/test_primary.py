@@ -560,3 +560,58 @@ def test_web_requires_writer_and_never_replays_uncertain_write(tmp_path, monkeyp
     with store.db() as db:
         assert not db.execute("SELECT 1 FROM settings WHERE name='failover.probe'").fetchone()
         db.execute("INSERT INTO settings VALUES('failover.probe','later')")
+
+
+def test_answer_waits_only_before_checkout():
+    import asyncio
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from galpi.backend.postgres import StorageUnavailable
+    from galpi.core.engine import Run
+
+    calls = []
+
+    @contextmanager
+    def db():
+        calls.append("open")
+        if len(calls) == 1:
+            raise StorageUnavailable("postgres_unavailable")
+        yield
+        calls.append("commit")
+        raise StorageUnavailable("postgres_unavailable")
+
+    async def attempt():
+        run = Run.__new__(Run)
+        run.store = SimpleNamespace(db=db)
+        with pytest.raises(StorageUnavailable):
+            async with run.answer_db():
+                calls.append("write")
+        assert calls == ["open", "open", "write", "commit"]
+
+    asyncio.run(attempt())
+
+
+def test_interrupted_stream_ends_even_when_cleanup_cannot_connect(browsers, monkeypatch):
+    from galpi.backend.postgres import StorageUnavailable
+    from galpi.core import engine
+    from tests.galpi.test_accounts import register
+    from tests.galpi.test_website import _thread
+
+    client = browsers()
+    register(client)
+    path = _thread(client)
+
+    def unavailable():
+        raise StorageUnavailable("postgres_unavailable")
+
+    async def lose_db(*args, **kwargs):
+        monkeypatch.setattr(client.web.work.state.store, "db", unavailable)
+        raise StorageUnavailable("postgres_unavailable")
+
+    monkeypatch.setattr(engine, "generate", lose_db)
+    response = client.post(path + "/send", json=dict(text="중단 시험", approve=True, model="luna"))
+    response.raise_for_status()
+    import json
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    assert events[-1]["type"] == "done"
+    assert events[-1]["value"]["status"] == "interrupted"

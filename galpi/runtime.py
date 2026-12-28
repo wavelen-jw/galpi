@@ -654,7 +654,7 @@ class Run(engine.Run):
         finally:
             self.emit = send
 
-    def save(self, kind, items):
+    async def save(self, kind, items):
         if kind == "input" and items:
             self.evidence.reading = Reading(items[-1], self.evidence.current_files)
         if kind == "tool" and items:
@@ -668,7 +668,7 @@ class Run(engine.Run):
             # Same ownership, cancellation and deletion as other provider items.
             # Never replay two competing assistant versions in the next turn.
             kind = "writing_draft"
-        super().save(kind, items)
+        await super().save(kind, items)
 
     async def _format_with_recovery(self, items, cap, size, window, info):
         try:
@@ -752,7 +752,7 @@ class Run(engine.Run):
             # At most one recovery in this stage, including a measured length exit.
             retry = None if "retryError" in info else self.length_retry(result, cap, items, False, caps.window)
             if retry:
-                self.save("incomplete_output", result["output"])
+                await self.save("incomplete_output", result["output"])
                 larger, size = retry
                 self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
                                           next_cap=larger, finish_only=True, partial_chars=len(self.answer)))
@@ -762,7 +762,7 @@ class Run(engine.Run):
             if (result.get("status") != "completed" or not self.answer.strip()
                     or not any(x["type"] == "message" for x in output)
                     or any(x["type"] not in {"message", "reasoning", "lab_reasoning"} for x in output)):
-                self.save("incomplete_output", output)
+                await self.save("incomplete_output", output)
                 info["result"] = "incomplete"
                 if result.get("status") != "completed":
                     reason = (result.get("incomplete_details") or {}).get("reason")
@@ -773,7 +773,7 @@ class Run(engine.Run):
                 else:
                     self.error = "empty_body"
                 return
-            self.save("output", output)
+            await self.save("output", output)
             info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))
             self.status, self.error = "completed", None
             await self.emit("delta", self.answer)
