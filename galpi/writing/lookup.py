@@ -67,10 +67,8 @@ def shortlist(methods, query, previous, similarities=None):
                    if similarities[k] >= semantic.MIN_SCORE]
         named = [k for k in custom if "".join(methods[k]["title"].casefold().split()) in compact]
         custom = list(dict.fromkeys((named or custom[:1]) + matches[:2] + custom))
-    keys = list(PROFILES)
-    if previous and previous not in PROFILES:
-        keys.append(previous)
-    keys += custom[:3]
+    keys = [previous] if previous and previous not in PROFILES else []
+    keys += custom[:3] + list(PROFILES)
     return {k: methods[k] for k in keys if k in methods}
 
 
@@ -295,7 +293,11 @@ class Lookup:
                 return duplicate
         if key not in PROFILES:
             try:
-                self.revising = key == self.previous and (scope == "revision" or (not scope and bool(self.target)))
+                # In a method-only menu, an explicit target or a linked local edit
+                # carries the original personal edition even without a scope field.
+                linked = self.concise and (self.target or (self.origin and self.source != self.origin))
+                self.revising = key == self.previous and (
+                    scope == "revision" or (not scope and bool(self.target)) or bool(linked))
                 pin = _pin(self.methods[key])
                 original = self.source_question if self.revising else ""
                 matches = personal.matches(self.store, self.owner, pin, self.query_vector, self.query, original)

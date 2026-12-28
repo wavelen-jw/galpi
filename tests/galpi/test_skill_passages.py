@@ -61,7 +61,7 @@ def test_deep_pending_semantic_match_in_manual_and_auto(browsers, site, monkeypa
     assert b.get(path).json()["turns"][-1]["receipts"][-1]["writingSkill"]["deliveredSha256"]
     if not copy:
         act(b, "add", **pin(item), added=True).raise_for_status()
-    luna.replies = [action("writing_method", "pick", method=item["key"], scope="document"), "안내"]
+    luna.replies = [action("writing_method", "pick", method=item["key"]), "안내"]
     say(b, _thread(b), "luna", q, writing_mode="auto")
     assert "배상액은 38만원" not in dump(luna.inputs[0])
     delivered = result(luna, "pick")

@@ -75,13 +75,14 @@ def test_account_model_change_and_revision_read_fresh_guidance(browsers, site, g
     say(reader, path, "luna", "여권 창구", writing_mode="auto")
     assert key not in dump([luna.inputs, menus])
     act(reader, "add", **pin(public), added=True).raise_for_status()
-    luna.replies = [action("writing_method", "pick", method=key, scope="document"), "별관 2층에 방문하세요."]
+    luna.replies = [action("writing_method", "pick", method=key), "별관 2층에 방문하세요."]
     tid = say(reader, path, "luna", "여권 창구 안내", writing_mode="auto")
+    assert set(menus[-2]["parameters"]["properties"]) == {"method"}
     assert key in dump(menus[-2]) and "별관 2층" not in dump(luna.inputs[-2])
     assert "별관 2층" in result(luna, "pick")["guidance"]
     with site.web.db() as db:
         site.web.work.state.store.add_items(db, tid, "output", [dict(type="reasoning", encrypted_content="NO_OPAQUE")])
-    solar.replies = [action("writing_method", "edit", method=key, scope="revision"), "별관 2층을 찾아주세요."]
+    solar.replies = [action("writing_method", "edit", method=key), "별관 2층을 찾아주세요."]
     say(reader, path, "solar", "서술어만 바꿔 줘", target=tid, writing_mode="auto")
     assert key in dump(follow[0]) and "별관 2층에 방문하세요." in dump(solar.inputs[0])
     assert "NO_OPAQUE" not in dump(solar.inputs) and "첫 문단에" not in dump(solar.inputs[0])
@@ -111,7 +112,7 @@ def test_revocation_while_model_chooses_prevents_delivery(browsers, site, global
             yield event
 
     model.stream = revoke
-    model.replies = [action("writing_method", "pick", method=item["key"], scope="document")]
+    model.replies = [action("writing_method", "pick", method=item["key"])]
     r = reader.post(path + "/send", json=dict(text="자료실 안내", model="luna", auto_tools=True,
                                              approve=True, writing_mode="auto"))
     done = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")][-1]
@@ -161,18 +162,18 @@ def test_original_passage_survives_edit_and_is_rechecked(browsers, site, explici
     path = _thread(reader)
     luna, solar = site.models
     menus = capture(solar)
-    luna.replies = [action("writing_method", "pick", method=key, scope="document"), "수량 3대\n시간 11시"]
+    luna.replies = [action("writing_method", "pick", method=key), "수량 3대\n시간 11시"]
     first = say(reader, path, "luna", "나래길 장비 대여 공지", writing_mode="auto")
     solar.replies = ["수량 2대\n시간 11시"]
     if repeat:
         # Even a provider that reads the same method as a new document
         # may still return just the requested literal substitution.
-        solar.replies.insert(0, action("writing_method", "repeat", method=key, scope="document"))
+        solar.replies.insert(0, action("writing_method", "repeat", method=key))
     say(reader, path, "solar", "3대만 2대로", writing_mode="auto", **({"target": first} if explicit else {}))
     receipt = reader.get(path).json()["turns"][-1]["receipts"][-1]
     assert receipt["writingSource"] == first and ("writingSkill" in receipt) == repeat
     assert "북쪽 보관함" not in dump(solar.inputs)
-    luna.replies = [action("writing_method", "again", method=key, scope="revision"), "수량 2대\n시간 11시\n북쪽 보관함"]
+    luna.replies = [action("writing_method", "again", method=key), "수량 2대\n시간 11시\n북쪽 보관함"]
     say(reader, path, "luna", "기존 자료에서 빠뜨린 안내도 덧붙여 줘.", writing_mode="auto")
     assert "북쪽 보관함" in result(luna, "again")["guidance"]
     assert reader.get(path).json()["turns"][-1]["receipts"][-1]["writingSource"] == first

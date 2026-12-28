@@ -89,7 +89,7 @@ def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy, 
     index = site.web.work.state.store.history_index
     monkeypatch.setattr(type(index), "cold_encoder", property(lambda self: False))
     monkeypatch.delenv("CHATNEXT_EMBEDDING", raising=False)
-    luna.replies = [action("writing_method", "pick", method=key, scope="document"), "서관"]
+    luna.replies = [action("writing_method", "pick", method=key), "서관"]
     q = "어디로 찾아가야 할까요?"
     say(b, path, "luna", q, writing_mode="auto")
     assert key in dump(menus[0])

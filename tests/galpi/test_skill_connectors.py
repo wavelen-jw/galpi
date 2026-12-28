@@ -53,7 +53,7 @@ def test_personal_source_binding_sharing_and_auto_follow_actual_grant(operator, 
     say(c,_thread(c),"luna","업무 예시",writing_mode="auto")
     assert skill["key"] not in dump(menus[-1])
     assert "SYNTHETIC_GUIDE" not in dump(provider.inputs)
-    provider.replies = [action("writing_method","choose",method=skill["key"],scope="document"),"모의 답변"]
+    provider.replies = [action("writing_method","choose",method=skill["key"]),"모의 답변"]
     path = _thread(c)
     say(c,path,"luna","분류항목",connector=author_token,writing_mode="auto")
     assert skill["key"] in dump(menus[-2])

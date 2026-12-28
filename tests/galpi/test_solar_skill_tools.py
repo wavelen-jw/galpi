@@ -28,12 +28,12 @@ def test_solar_revision_after_model_switch(browsers, site, lookup, global_skill_
     act(reader, "add", **pin(item), added=True).raise_for_status()
     path = _thread(reader)
     luna, solar = site.models
-    luna.replies = [action("writing_method", "first", method=item["key"], scope="document"), "수량 4개\n장소 미정"]
+    luna.replies = [action("writing_method", "first", method=item["key"]), "수량 4개\n장소 미정"]
     tid = say(reader, path, "luna", "산들 분리수거 안내", writing_mode="auto")
     solar.capabilities = Capabilities(524288, 16384)
     calls = trace(solar)
     if lookup:
-        solar.replies = [action("writing_method", "edit", method=item["key"], scope="revision"), "수량 4개\n장소 정문"]
+        solar.replies = [action("writing_method", "edit", method=item["key"]), "수량 4개\n장소 정문"]
         text = "스킬 지식으로 장소만 채워 줘"
     else:
         solar.replies = ["수량 3개\n장소 미정"]
@@ -47,20 +47,24 @@ def test_solar_revision_after_model_switch(browsers, site, lookup, global_skill_
     assert all(cap == 16384 for _, cap, _ in calls)
     if lookup:
         assert "정문" in result(solar, "edit")["guidance"]
-        assert {"read", "search", "search_in"} <= {t.get("name") for t in calls[1][2]}
+        # The compact menu keeps search available and defers raw reads.
+        offered = {t.get("name") for t in calls[1][2]}
+        assert {"search", "request_tools"} <= offered
+        assert not {"read", "related"} & offered
     else:
         assert len(calls) == 1
         receipt = reader.get(path).json()["turns"][-1]["receipts"][-1]
         assert receipt["writingSource"] == tid and "writingSkill" not in receipt
 
     # Originals alone do not contain timestamps and other conversation metadata.
-    solar.replies = ["확인"]
+    solar.replies = [action("request_tools", "history", group="sources"), "확인"]
     say(reader, path, "solar", "내가 첫 질문을 보낸 시각은?", target=tid, writing_mode="auto")
     assert {"read", "search", "search_in", "related"} <= {t.get("name") for t in calls[-1][2]}
 
     # The same skill must still allow direct reads when another source is requested.
     doc = upload(reader, "external.txt", "출입구 개방은 오후 세 시")
-    solar.replies = [action("read", "external", source=doc, start=1, count=1), "오후 세 시"]
+    solar.replies = [action("search", "lookup", query="external.txt"),
+                     action("read", "external", source=doc, start=1, count=1), "오후 세 시"]
     say(reader, path, "solar", "내 파일 external.txt에서 개방 시간을 읽어 줘", target=tid, writing_mode="auto")
     assert {"read", "search", "writing_method"} <= {t.get("name") for t in calls[-2][2]}
     assert "오후 세 시" in dump(result(solar, "external"))
