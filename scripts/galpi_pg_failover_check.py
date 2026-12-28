@@ -71,6 +71,20 @@ def main():
             with probe(1) as replica:
                 replica.execute("SELECT pg_wal_replay_pause()")
                 try:
+                    # Force a real receive/replay gap without changing any
+                    # application row or blocking a synchronous transaction.
+                    with import_module("psycopg").connect(host=str(writer), autocommit=True) as pg:
+                        pg.execute("SET synchronous_commit=local")
+                        pg.execute("SELECT pg_switch_wal()")
+                    for _ in range(100):
+                        gap = replica.execute("""SELECT pg_wal_lsn_diff(
+                            pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())""").fetchone()[0]
+                        if gap and gap > 0:
+                            break
+                        time.sleep(.05)
+                    else:
+                        raise AssertionError("replication gap not reproduced")
+                    print("paused replay gap bytes", int(gap))
                     monitor(probe, lambda: False, promote, interval=.05, timeout=.5)
                 except TimeoutError:
                     pass
