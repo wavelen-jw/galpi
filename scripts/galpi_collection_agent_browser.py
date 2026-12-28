@@ -95,10 +95,68 @@ class SyntheticChatModel(Luna):
             yield event, value
 
 
+def _public_example(browser, host, out):
+    for width, height in [(1366, 768), (390, 844)]:
+        page = browser.new_page(
+            viewport={"width": width, "height": height},
+            is_mobile=width < 500, has_touch=width < 500,
+            reduced_motion="reduce", ignore_https_errors=True,
+        )
+        requests = []
+        page.on("request", lambda request: requests.append(request.method))
+        page.goto(host + "/")
+        link = page.get_by_role("link", name="자료 취합 회신부터 한 쪽 보고서까지")
+        expect(link).to_be_in_viewport()
+        page.screenshot(path=out / f"intro-{width}.png")
+        if width >= 1000:
+            btn(page, "활용 예시 보기").click()
+            expect(page.get_by_role("dialog", name="공공보고서 활용 예시")).to_be_visible()
+            page.keyboard.press("Escape")
+        link.click()
+        example = page.locator("#collection-example")
+        expect(example).to_be_in_viewport()
+        assert page.locator(".intro-page").evaluate("el => el.scrollWidth <= el.clientWidth")
+        for i, (label, count) in enumerate([
+            ("제출 현황", "30곳"), ("중간보고", "1,035명"), ("정정 반영", "2,031명")
+        ]):
+            btn(example, label).click()
+            expect(btn(example, label)).to_have_attribute("aria-pressed", "true")
+            expect(example.get_by_text(count, exact=False)).to_be_visible()
+            preview = btn(example, label + " 화면 크게 보기")
+            image = preview.locator("img")
+            image.evaluate("el => el.decode()")
+            assert image.evaluate("el => el.naturalWidth") >= 1000
+            page.screenshot(path=out / f"example-{width}-{i}.png")
+            preview.click()
+            dialog = page.get_by_role("dialog", name=label + " · 자료 취합 예시")
+            expect(dialog.locator("img")).to_have_attribute("src", image.get_attribute("src"))
+            if i == 1:
+                page.screenshot(path=out / f"expanded-{width}.png")
+            if width < 500:
+                panel = dialog.locator(".panel-body")
+                fits = "el => el.scrollWidth <= el.clientWidth"
+                assert panel.evaluate(fits)
+                btn(dialog, "화면 확대").click()
+                assert not panel.evaluate(fits)
+                btn(dialog, "너비에 맞추기").click()
+                assert panel.evaluate(fits)
+                btn(dialog, "닫기").click()
+            else:
+                page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+        assert set(requests) == {"GET"}
+        page.get_by_role("link", name="로그인하고 시작하기", exact=True).click()
+        expect(page.locator("#account-email")).to_be_visible()
+        expect(example).to_have_count(0)
+        page.context.close()
+        print("PASS public collection screenshots, read-only preview and login", width, flush=True)
+
+
 def verify_collection_agent(browser, host, code, site, out):
     expect.set_options(timeout=30000)
     if os.getenv("GALPI_SYNTHETIC_WORKS_FIXTURES"):
         raise ValueError("Only generated attachments are supported")
+    _public_example(browser, host, out)
     docs = _samples(site.work.state.onedit.assets)
     form = sha256(docs["request"]).hexdigest()
     (out / FORM).write_bytes(docs["request"])
@@ -191,6 +249,9 @@ def verify_collection_agent(browser, host, code, site, out):
         else:
             assert not model.replies
 
+    expect(page.locator("#collection-example")).to_have_count(0)
+    expect(btn(page, "기관 자료 취합")).to_be_visible()
+    shot("home-restored")
     if live or "--agent-followup" in sys.argv:
         # Set up the same state as an already linked manager, using local OAuth only.
         btn(page, "자료 취합").click()

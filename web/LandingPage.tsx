@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { SERVICE_NAME } from "./serviceName";
 import { Brand, Icon, Modal } from "./ui";
+import board from "./collection-example/board.png";
+import interim from "./collection-example/interim.png";
+import updated from "./collection-example/updated.png";
 import "./landing.css";
 
 // A public, self-contained example. No workspace, model or editor session is opened.
@@ -184,6 +187,62 @@ function Example({step,select,close}:{step:number;select:(step:number)=>void;clo
   </Modal>;
 }
 
+// Screens from one synthetic training survey, with no live mailbox or workspace access.
+const collectionSteps = [
+  {
+    title:"제출 현황", image:board,
+    detail:"47곳 중 30곳이 제출했습니다. 미제출 15곳과 작성 중인 2곳을 한눈에 확인하세요.",
+    alt:"자료 취합 현황판에서 30/47 기관 반영과 미반영·보완 17곳을 표시한 화면",
+  },
+  {
+    title:"중간보고", image:interim,
+    detail:"30곳에서 1,035명이 교육을 받았습니다. 한 쪽 보고서에는 대체 인력을 요청한 14곳의 사정도 담겼습니다.",
+    alt:"온편집에서 연 한 쪽 중간보고서. 지원 수요에 응답한 29곳 중 14곳이 대체 인력을 요청했습니다.",
+  },
+  {
+    title:"정정 반영", image:updated,
+    detail:"17곳이 더 제출하고 2곳이 정정해 총 2,031명이 됐습니다. 직전 확정본보다 996명 늘어난 이유도 보고서에 담겼습니다.",
+    alt:"온편집에서 연 47곳의 종합보고서. 추가 제출로 986명, 정정으로 10명 증가했습니다.",
+  },
+];
+
+function CollectionExample() {
+  const [index,select]=useState(0);
+  const [view,setView]=useState<"preview"|"fit"|"zoom">("preview");
+  const {title,image,detail,alt}=collectionSteps[index];
+  return <section className="intro-collection" id="collection-example" aria-labelledby="collection-heading" tabIndex={-1}>
+    <div className="intro-wrap">
+      <div>
+        <strong>자료 취합</strong>
+        <h2 id="collection-heading">갑자기 중간보고를{" "}<br/>요청받았다면?</h2>
+        <p>한글 서식 하나로 메일 회신과 공동편집 제출본을 모으세요. AI 작성을 켜면 새 자료가 들어올 때마다 한 쪽 보고서 초안도 갱신됩니다.</p>
+        <div className="example-steps" role="group" aria-label="자료 취합 예시">
+          {collectionSteps.map((item,i)=><button key={item.title} aria-pressed={i===index}
+            onClick={()=>select(i)}>{item.title}</button>)}
+        </div>
+        <p aria-live="polite">{detail}</p>
+      </div>
+      <figure>
+        <button className="collection-preview" onClick={()=>setView("fit")} aria-label={title+" 화면 크게 보기"}
+          aria-haspopup="dialog">
+          <span className={image===board?"board-view":"report-view"}>
+            <img key={image} src={image} loading="lazy" alt={alt}/>
+          </span>
+          <span className="intro-enlarge"><Icon name="expand" size={16}/>크게 보기</span>
+        </button>
+        <figcaption>가상 기관 47곳의 교육 실적 취합 예시</figcaption>
+      </figure>
+    </div>
+    <a className="collection-start" href="#login">로그인하고 시작하기<Icon name="arrow" size={18}/></a>
+    {view!=="preview" && <Modal title={title+" · 자료 취합 예시"} variant="intro-screen" close={()=>setView("preview")}>
+      <button className="intro-zoom" onClick={()=>setView(view==="fit"?"zoom":"fit")}>
+        <Icon name="expand" size={16}/>{view==="fit"?"화면 확대":"너비에 맞추기"}
+      </button>
+      <div className="panel-body" data-view={view}><img src={image} alt={alt}/></div>
+    </Modal>}
+  </section>;
+}
+
 export function LandingPage({institution}:{institution?:boolean}) {
   const [step,setStep]=useState<number|null>(null);
   const [paused,setPaused]=useState(false);
@@ -219,6 +278,9 @@ export function LandingPage({institution}:{institution?:boolean}) {
         <Flow/>
         <div className="intro-wrap">
           <div className="intro-copy">
+            <a className="intro-highlight" href="#collection-example">
+              <b>자료 취합</b>회신부터 한 쪽 보고서까지<Icon name="right" size={16}/>
+            </a>
             <h1 id="intro-heading">공공보고서 작성부터<br/><span>공동편집까지</span></h1>
             <p>AI가 초안을 쓰고, 원하는 부분만 다듬어 드립니다.{" "}<br/>
               동료와 함께 한글 문서로 완성하세요.</p>
@@ -240,6 +302,7 @@ export function LandingPage({institution}:{institution?:boolean}) {
           <span><strong>{title}<Icon name="right" size={19}/></strong>{text}</span>
         </button>)}
       </section>
+      <CollectionExample/>
     </main>
     <footer className="intro-foot">
       <div className="intro-wrap">
