@@ -404,10 +404,10 @@ def test_document_draft_discovery_and_room_exclusion(draft,browsers):
     assert c.post(path,json={}).json()==[row,recovery]
 
 
-def _formal(draft):
+def _formal(draft, *, unfiled=False):
     from tests.galpi.test_onedit import fake_export
     c,bridge,s=draft
-    folder=c.post(LUNA+"/workspaces",json={"title":"보관"}).json()["name"]
+    folder="" if unfiled else c.post(LUNA+"/workspaces",json={"title":"보관"}).json()["name"]
     s.observed.add("exportDocument")
     m,blob,_=fake_export(c,s.sid,s.current)
     saved=bridge.persist(s.owner,dict(m,fileName="회의안",destination=dict(workspace=folder,shared=False)),blob)
@@ -546,7 +546,7 @@ def test_private_recovery_is_exact_and_preserves_only_valid_settings(
 
 
 @pytest.mark.parametrize("mode", ["ask", "edit"])
-@pytest.mark.parametrize("change", ["stable", "older", "unrelated", "superseded", "revoked", "moved", "deleted"])
+@pytest.mark.parametrize("change", ["first_save", "stable", "older", "unrelated", "superseded", "revoked", "moved", "deleted"])
 def test_member_selection_checks_saved_edition_outside_retrieval(draft, site, mode, change):
     """A saved file is a checkpoint, not an implicit whole-file attachment."""
     from galpi.onedit import transient
@@ -560,20 +560,26 @@ def test_member_selection_checks_saved_edition_outside_retrieval(draft, site, mo
         raw = transport(f"<section><p><run><t>선택구절</t></run></p><p><run><t>{private}</t></run></p></section>")
         return c.post(LUNA+"/files", headers={"x-filename":name}, content=raw).json()["id"]
 
-    earlier = upload("unselected_secret_v1")
-    current = upload("unselected_secret_v2")
-    source = earlier if change == "older" else current
+    if change == "first_save":
+        # Keep the same live editor and draft slot across local -> formal v1.
+        slot = s.active["slot"]
+        source, _ = _formal(draft, unfiled=True)
+        assert s.active["slot"] == slot and s.current["hostVersion"] == source
+    else:
+        earlier = upload("unselected_secret_v1")
+        current = upload("unselected_secret_v2")
+        source = earlier if change == "older" else current
+        s.current = dict(LOCAL, hostVersion=source)
+        s.active = dict(name="copy.hwpx" if source == earlier else name, source=source,
+                        base=None if source == earlier else source, turn=None)
     bridge.distributed = True
     bridge.models = c.web.models
-    s.current = dict(LOCAL, hostVersion=source)
-    s.active = dict(name="copy.hwpx" if source == earlier else name, source=source,
-                    base=None if source == earlier else source, turn=None)
     s.observed.add("readSelection")
     with c.web.db() as db:
         desk.attach(db, s, dict(binding=s.current))
         transient.track(bridge,db,s)
 
-    text = "선택구절"
+    text = "가상 자료" if change == "first_save" else "선택구절"
     snap = dict(snapshotId="snap", targetId="selected", binding=s.current, selectionRevision=2,
                 start=0, end=len(text), expiresAt=ms()+60000,
                 sourceSha256=digest(text.encode()), formatDigest=digest(b"style"))
@@ -610,7 +616,7 @@ def test_member_selection_checks_saved_edition_outside_retrieval(draft, site, mo
     res.raise_for_status()
     done = [json.loads(line[6:]) for line in res.text.splitlines() if line.startswith("data: ")][-1]["value"]
     assert text in str(provider.inputs) and "unselected_secret" not in str(provider.inputs)
-    if change in ("stable", "older", "unrelated"):
+    if change in ("first_save", "stable", "older", "unrelated"):
         assert done["status"] == "completed" and "error" in result(provider, "other")
     else:
         assert len(provider.inputs) == 1

@@ -316,8 +316,8 @@ export function useDocuments(o: Options) {
     } else if (e?.unsaved) {
       if(e.canBackUp) {
         const matched=e.unchanged;
-        if(!matched && !window.confirm("변경 내용을 계정 임시본으로 남기고 닫을까요? 정식 저장은 문서에서 저장을 눌러 주세요.")) return false;
         try {
+          // Undo may still be waiting for the automatic checkpoint to compare the saved edition.
           await e.run(()=>e.flushDraft());
           if(matched && !e.unchanged){
             o.issue("문서 상태가 바뀌었습니다. 변경 내용을 확인한 뒤 다시 닫으세요.");
@@ -325,6 +325,7 @@ export function useDocuments(o: Options) {
           }
         }
         catch (err) { o.issue(explain(err)); return false; }
+        if(!e.unchanged && !window.confirm("변경 내용을 계정 임시본으로 남기고 닫을까요? 정식 저장은 문서에서 저장을 눌러 주세요.")) return false;
       } else if (!window.confirm("마지막으로 보관한 이후의 변경 내용은 사라집니다. 별도 다운로드 없이 닫을까요?")) return false;
     }
     if (e) refreshDesk();
