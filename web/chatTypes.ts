@@ -95,7 +95,7 @@ export type Example = Chat & {
   kind?: "reference" | "chatnext" | "direct" | "gemma" | "inkling" | "solar";
 };
 export type Demo = { liveOrigin?:string; enabled: boolean; examples: Example[]; archive?: boolean; workspace?: string | null;
-  emailLogin?:boolean; verified?:boolean; manageAccounts?:boolean; modelImprovement?:boolean; diagnostics?:boolean; operations?:boolean; accountLogin?: boolean; institutionLogin?:boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
+  emailLogin?:boolean; idSignup?:string; localId?:boolean; verified?:boolean; manageAccounts?:boolean; modelImprovement?:boolean; diagnostics?:boolean; operations?:boolean; accountLogin?: boolean; institutionLogin?:boolean; signupDevice?:boolean; name?: string; email?: string|null; previous?:boolean; delivery?:"email"|"screen"; archiveOpen?:boolean;
   modelCatalog?: ModelInfo[]; toolBundles?: boolean };
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;
   commonModels?:Model[]; previousPrivate?:boolean; autoMemory?:boolean;

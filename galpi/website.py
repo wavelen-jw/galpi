@@ -709,7 +709,7 @@ class Site:
             from .email_login import root
             details["manageAccounts"]=root(uid) and details["verified"]
             from .email_login import trial_remaining
-            if not details["verified"] and not trial_remaining(details.get("email") or ""):
+            if not details["verified"] and not details["localId"] and not trial_remaining(details.get("email") or ""):
                 uid=None
         # Match the libraries just checked for this request, including an empty grant.
         allowed = grants if uid and grants is not None else self.models.available()
@@ -765,7 +765,10 @@ class Site:
             response = JSONResponse(body)
             self.member_cookies(response, *session)
             return response
-        if self.accounts.otp:
+        if (self.accounts.otp and action in ("register", "recover", "recovery-code")
+                and isinstance(data, dict) and data.get("method") == "id"):
+            body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
+        elif self.accounts.otp:
             from . import email_login
             if action=="manage":
                 return JSONResponse(await asyncio.to_thread(email_login.manage,self.accounts,name,data,peer,req.headers.get("x-galpi-workspace")))

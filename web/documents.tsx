@@ -1450,7 +1450,7 @@ function OpenDocument({d}:{d:Control}){
   const active=useRef(true);
   useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
   const privateSpaces=d.spaces?.filter(s=>!s.shared)??[];
-  const [localSpace,pickLocalSpace]=useState(()=>privateSpaces.some(s=>s.name===d.saveSpace)?d.saveSpace:"");
+  const localSpace=privateSpaces.some(s=>s.name===d.saveSpace)?d.saveSpace:"";
   async function local(file:File){
     if(!d.importLocal||uploading)return;
     if(d.editor?.unsaved){setError("현재 문서를 먼저 저장한 후 불러오세요.");return;}
@@ -1478,20 +1478,20 @@ function OpenDocument({d}:{d:Control}){
       {!library ? <>
         {d.shared&&<p>선택한 문서를 개인 편집으로 엽니다. 다른 참여자는 계속 공동편집할 수 있습니다.</p>}
         {d.importLocal&&<>
-          {!!privateSpaces.length&&<label>기기 파일 저장 위치<select disabled={uploading} value={localSpace} onChange={e=>pickLocalSpace(e.target.value)}>
-            <WorkspaceOptions spaces={privateSpaces}/></select></label>}
           <input ref={input} hidden type="file" accept=".hwp,.hwpx" onChange={ev=>{
             const file=ev.target.files?.[0];ev.target.value="";if(file)void local(file);
           }}/>
           {d.dropped&&<button className="doc-line" disabled={uploading} onClick={()=>{if(d.dropped)void local(d.dropped);}}>
             <Icon name="file"/><span><b>{d.dropped.name}</b><small>{workspaceTitle(d.spaces,localSpace)}에 올려 열기</small></span>
           </button>}
-          <button className="doc-line" disabled={uploading} onClick={()=>input.current?.click()}>
-            <Icon name="file"/><span><b>{d.dropped?"다른 파일 선택":"이 기기에서"}</b><small>HWP·HWPX 파일을 선택하거나 여기에 놓으면 {workspaceTitle(d.spaces,localSpace)}에 올려 엽니다.</small></span>
+          <button className="doc-line device-open" disabled={uploading} onClick={()=>input.current?.click()}>
+            <Icon name="editor" size={26}/><span><b>{d.dropped?"다른 파일 선택":"이 기기에서"}</b>
+              <small>HWP·HWPX 파일을 선택하거나 여기에 놓으세요.</small>
+              <small>업로드 위치 · {workspaceTitle(d.spaces,localSpace)}</small></span>
           </button>
         </>}
-        <button className="doc-line" disabled={uploading} onClick={()=>setLibrary(true)}>
-          <Icon name="folder"/><span><b>업무공간에서</b><small>저장한 한글 문서를 찾아 엽니다.</small></span>
+        <button className="doc-line workspace-open" disabled={uploading} onClick={()=>setLibrary(true)}>
+          <Icon name="folder"/><span><b>업무공간에서</b><small>저장한 한글 문서를 찾아 엽니다.</small></span><Icon name="right" size={16}/>
         </button>
         {uploading&&<p role="status">파일을 확인하고 있습니다.</p>}
         {error&&<p role="alert">{error}</p>}

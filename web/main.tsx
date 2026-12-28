@@ -32,7 +32,7 @@ import { DocumentDivider } from "./DocumentDivider";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
-import {QuickStart,SearchRow} from "./ChatDiscovery";
+import {QuickStart,SearchRow,SearchScope} from "./ChatDiscovery";
 import "./searchScope.css";
 
 import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
@@ -1962,7 +1962,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       {error && <button className="secondary" onClick={() => location.reload()}>다시 연결</button>}
     </main>;
   if (hosted && demo.accountLogin && !reader && (gate || !me))
-    return <AccountEntry emailLogin={demo.emailLogin} initialEmail={demo.email} institution={demo.institutionLogin} previous={demo.previous} delivery={demo.delivery} initialError={archiveError}
+    return <AccountEntry idSignup={demo.idSignup} emailLogin={demo.emailLogin} initialEmail={demo.email} institution={demo.institutionLogin} previous={demo.previous} delivery={demo.delivery} initialError={archiveError}
       connected={async()=>{
         if (!(await configure()).workspace) throw Error();
         localStorage.setItem("galpi-lock", String(Date.now()));
@@ -2141,24 +2141,46 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const editorPlace=work.editor && work.editor.chat===chat?.id && work.editor.name
     ? work.editor.draftLocation?.place : undefined;
   const restrictTo=homeProject?.space || editorPlace;
-  const showScope=!example && !web && !studio && !!(searchSpace||restrictTo||editorPlace!==undefined||me?.workspaces?.length);
+  const allowChatOnly=hosted && directChat && !studio;
+  const showScope=!example && !web && !studio && !!(allowChatOnly||canConsult||searchSpace||restrictTo||editorPlace!==undefined||me?.workspaces?.length);
   const filteredMemories=settings==="memories"?mem.filter((m):m is Memory=>m.kind!=="decision")
     .filter(m=>(!memoryType||m.kind===memoryType)&&m.body.toLowerCase().includes(memoryQuery.trim().toLowerCase())):[];
   const automaticSearch=!!me?.personalize&&!threadOnly;
-  const scopeHelp=!automaticSearch ? "이 대화에서는 파일을 자동 검색하지 않습니다." : searchSpace ? "이 업무공간의 허용된 자료를 검색합니다." :
-    "미분류 자료와 설정에 따라 일반 대화에서 참조를 허용한 업무공간을 검색합니다.";
+  const scopeHelp=sourceLimit ? "이번 질문에서는 업무공간을 자동 검색하지 않습니다." :
+    !automaticSearch ? "자동 검색이 꺼져 있습니다. 필요한 파일은 ＋에서 첨부하세요." :
+    searchSpace ? "선택한 업무공간에서 AI 사용이 허용된 자료를 검색합니다." :
+    "미분류와 기본 대화에서 검색을 허용한 업무공간을 살펴봅니다.";
+  const workspaceControl=<>
+    {me?.workspaces && (chat?.head ? <ChatScope key={searchSpace} chat={chat} spaces={me.workspaces}
+      disabled={blocked||!!work.editor} save={saveLink}/> :
+      !!me.workspaces.length && <select aria-label="AI 검색 범위" disabled={blocked} value={workspace}
+        onChange={e=>setWorkspace(e.currentTarget.value)}>
+        <WorkspaceOptions spaces={me.workspaces} defaultLabel="기본"/>
+      </select>)}
+    <small>{scopeHelp}</small>
+    {chat?.head && work.editor && <small>문서를 닫은 후 대화 연결을 변경할 수 있습니다.</small>}
+  </>;
   const scopeControl=me?.workspaces && !web && !studio && <details className="file-options scope-options" key={(chat?.id??"new")+":"+searchSpace}>
     <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 자동 검색 꺼짐"}</summary>
-    <small>{scopeHelp} 자료가 보이지 않으면 업무공간을 선택하거나 ＋에서 파일을 첨부하세요.</small>
-    {!chat?.head ? <label className="current-workspace">AI 검색 범위
-      <select disabled={blocked} value={workspace} onChange={e=>setWorkspace(e.currentTarget.value)}>
-        <WorkspaceOptions spaces={me.workspaces} defaultLabel="기본"/>
-      </select></label> : <ChatScope key={"scope:"+chat.id+":"+chat.turns.at(-1)?.workspace} chat={chat} spaces={me.workspaces}
-        disabled={blocked||!!work.editor} save={saveLink}/>}
-    {chat?.head && work.editor && <small>문서를 닫은 후 대화 연결을 변경할 수 있습니다.</small>}
+    <div className="scope-workspace">{workspaceControl}</div>
   </details>;
+  const scopeActions=<SearchScope key={chat?.id??"new"} disabled={blocked}
+    label={sourceLimit?"이 대화만":webFirst&&canOfferWeb?"웹 우선":searchLabel}
+    automatic={automaticSearch} count={selectedSources.length}
+    sources={canConsult?()=>showSources():undefined}
+    chatOnly={allowChatOnly?!!sourceLimit:undefined}
+    toggleChat={()=>setSourceLimit(sourceLimit?null:"conversation")}
+    webFirst={canOfferWeb?webFirst:undefined} toggleWeb={()=>setWebFirst(!webFirst)}>
+    {workspaceControl}
+    {!chat?.head && (searchSpace||restrictTo) && <button className="search-range" disabled={blocked}
+      aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
+      onClick={()=>setWorkspace(searchSpace ? "" : restrictTo ?? "")}>
+      {searchSpace ? "기본 범위로 돌아가기" : "이 공간으로 제한"}
+    </button>}
+  </SearchScope>;
   const showHistory = history && !threadOnly && !directChat;
-  const enabledOptions = !!(showHistory || web || correction || showScope || sourceLimit || (canOfferWeb && webFirst));
+  const bottomScope=directChat && showScope;
+  const enabledOptions = !!(showHistory || web || correction || (showScope&&!bottomScope) || sourceLimit || (canOfferWeb && webFirst));
   const blockedWeb = work.attached || !!chat?.head || !!selected.length || showHistory || !supportsWeb;
   const notice = !settings && !work.visible && !error && work.editor?.saveError ?
     <div className="error-banner" role="alert"><span>{work.editor.saveError}</span>
@@ -2455,12 +2477,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               {canOfferWeb && webFirst && <button disabled={blocked} aria-label="웹 검색 우선 해제" onClick={()=>setWebFirst(false)}>웹 검색 우선<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
-              {showScope && scopeControl}
-              {showScope && !chat?.head && (searchSpace||restrictTo) && <button className="search-range" disabled={blocked}
-                title={searchLabel} aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
-                onClick={()=>setWorkspace(searchSpace ? "" : restrictTo ?? "")}>
-                <span>{searchSpace ? "제한 해제" : "이 공간으로 제한"}</span>
-              </button>}
+              {showScope && !bottomScope && scopeActions}
             </div>}
             {summaryMissing && <small role="alert">빠진 제출본을 다시 첨부하거나 취합 목록에서 요약을 다시 요청하세요.</small>}
             {recovered===(activeChat??"") && input && <small className="sheet-notice" role="status">보내지 않은 글을 복구했습니다.</small>}
@@ -2520,21 +2537,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 <button ref={attachButton} className="icon-btn attach" title={web ? "공개 웹 검색 사용 중에는 첨부할 수 없습니다" : "첨부 및 자료"}
                   aria-label="첨부" aria-expanded={!!adding} disabled={blocked || web}
                   onClick={e=>addMenu(adding?null:e.currentTarget)}><Icon name="plus" size={22}/></button>
-                {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료">
-                  <small>{materialNotice}</small>
-                  <button onClick={()=>filePicker.current?.click()}><Icon name="clip"/>파일 첨부</button>
-                  <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
-                  {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
-                  {canConsult && <button onClick={()=>{addMenu(null);showSources();}}>
-                    <Icon name="external"/>외부 자료원 검색</button>}
-                  {canConsult && <button onClick={()=>{addMenu(null);plugins.open();}}><Icon name="panel"/>플러그인</button>}
-                  {hosted && directChat && !studio &&
-                    <button type="button" aria-pressed={sourceLimit==="conversation"}
-                      onClick={()=>{setSourceLimit(sourceLimit ? null : "conversation");addMenu(null);}}>
-                      <Icon name="folder"/>이 대화만</button>}
-                  {canOfferWeb && <button type="button" aria-pressed={webFirst}
-                    title="이번 질문에서 모델이 처음부터 공개 웹을 검색할 수 있습니다."
-                    onClick={()=>{setWebFirst(!webFirst);addMenu(null);}}><Icon name="search"/>웹 검색 우선</button>}
+                {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료" variant="attach-menu">
+                  <small className="attach-notice">{materialNotice}</small>
+                  <button aria-label="파일 첨부" onClick={()=>filePicker.current?.click()}>
+                    <Icon name="clip"/><span>파일 첨부<small>내 기기의 문서나 이미지를 질문에 추가</small></span></button>
+                  <button aria-label="업무공간에서 선택" onClick={()=>openSettings("library",false,true)}>
+                    <Icon name="folder"/><span>업무공간에서 선택<small>저장한 파일에서 필요한 판본을 첨부</small></span></button>
+                  {work.enabled && <button aria-label="한글 문서 열기" disabled={work.blocked} onClick={()=>work.choose("open")}>
+                    <Icon name="editor"/><span>한글 문서 열기<small>HWP·HWPX 파일을 온편집에서 바로 편집</small></span></button>}
+                  {canConsult && <hr/>}
+                  {canConsult && <button aria-label="플러그인" onClick={plugins.open}>
+                    <Icon name="panel"/><span>플러그인<small>등록한 업무 도구를 선택해 실행</small></span></button>}
                   <AttachmentFormats/>
                 </Popover>}
               </>}
@@ -2543,7 +2556,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   disabled={blocked} title="이번 요청의 작성법 선택" onClick={work.pickSkill}>
                   <Icon name="book" size={16}/><span>스킬</span><small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>
                 </button>}
-              {hosted && !work.off && <small title="2차 편집 시 사용자 요청과 1차 원고, 편집 지침을 OpenRouter를 통해 PrimeIntellect에 전송합니다.">문서 편집 · Gemma 4</small>}
               {hosted ? <><label className="model work-model" title="다음 답변에 사용할 모델">
                 <span aria-hidden="true">{currentModel}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
@@ -2559,6 +2571,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               </span>}
               {!demo.enabled && !directChat && <label className="consent"><input type="checkbox" disabled={blocked}
                 checked={approve} onChange={e => A(e.target.checked)}/>모델 전송 승인</label>}
+              {bottomScope && scopeActions}
               {demo.enabled && input.length > 6400 && <small className="counter">{input.length.toLocaleString()} / 8,000</small>}
               {busy || backgroundTurn ? <button className="send stop" aria-label="중지" title="중지" disabled={!(rid || backgroundTurn?.id) || navigating}
                 onClick={() => act(() => req("/runs/" + (rid || backgroundTurn?.id) + "/stop", "POST"))}><Icon name="stop" size={18}/></button>
@@ -2568,10 +2581,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 onClick={() => send()}><Icon name="send" size={21}/></button>}
             </div>
           </div>
-          {!comparing && (empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !adding && !web && !work.visible && !work.attached &&
-            <QuickStart collections={openCollections} key={demo.workspace} account={demo.workspace??undefined} disabled={blocked||work.blocked}
+          {!comparing && (empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !web && !work.visible && !work.attached &&
+            <QuickStart collections={openCollections} key={demo.workspace} disabled={blocked||work.blocked}
               draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
-              upload={()=>addMenu(attachButton.current)} open={work.enabled?()=>work.choose("open"):undefined}
+              report={()=>{
+                I("공공기관의 민원 처리 시간을 단축하기 위한 개선 방안을 추진 배경, 현황과 문제점, 개선 방안, 향후 계획 순으로 한 쪽 보고서로 작성해 줘.");
+                requestComposerFocus(true);
+              }} open={work.enabled?()=>work.choose("open"):undefined}
               join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
           {empty && demo.enabled && !demo.archive && <div className="example-cards">
             {demo.examples.map(item => <button key={item.id} onClick={() => showExample(item)}>
@@ -2581,7 +2597,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>
       </div>}
       {!example && !studio && <footer className="bottom-note">
-        <div>{materialNotice} {hosted&&<a href="/about/#structure" target="_blank" rel="noreferrer">이용 안내</a>}</div>
+        <div>{demo.enabled ? materialNotice : "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."}
+          {hosted&&<> <a href="/about/#structure" target="_blank" rel="noreferrer">이용 안내</a></>}</div>
       </footer>}
     </main>
     {work.visible && (work.frame||work.shared) && <DocumentDivider/>}

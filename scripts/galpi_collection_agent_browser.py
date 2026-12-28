@@ -286,8 +286,9 @@ def verify_collection_agent(browser, host, code, site, out):
                 "요청하신 취합 내용을 정리했습니다.",
             ]
         page.get_by_role("combobox", name="대화 모델").select_option("luna")
+        btn(page, "첨부").click()
         with page.expect_file_chooser() as chooser:
-            btn(page, "자료로 보고서 작성").click()
+            btn(page, "파일 첨부").click()
         chooser.value.set_files(out / FORM)
         expect(page.get_by_text("본문 추출 완료").first).to_be_visible()
         page.get_by_label("메시지", exact=True).fill(task)
@@ -304,7 +305,7 @@ def verify_collection_agent(browser, host, code, site, out):
             assert not model.replies
 
     expect(page.locator("#collection-example")).to_have_count(0)
-    expect(btn(page, "기관 자료 취합")).to_be_visible()
+    expect(btn(page, "자료취합")).to_be_visible()
     shot("home-restored")
     if live and "--agent-document" in sys.argv:
         from galpi_collection_mixed_browser import document_check

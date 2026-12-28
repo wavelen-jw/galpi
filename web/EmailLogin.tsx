@@ -4,11 +4,13 @@ import {Brand,Icon,Modal} from "./ui";
 
 const errors:Record<string,string>={
   too_many:"요청이 많습니다. 잠시 후 다시 시도하세요.",
-  credentials:"이메일과 발급 비밀번호를 확인하세요.",
+  credentials:"아이디 또는 이메일과 발급 비밀번호를 확인하세요.",
+  identifier:"아이디는 영문이나 숫자로 시작하는 3~32자로 입력하세요. 점, 밑줄, 붙임표도 사용할 수 있습니다.",
+  recovery:"아이디와 일회용 복구 코드를 확인하세요.",
   otp:"번호가 틀렸거나 만료됐습니다. 필요하면 새 번호를 받으세요.",
   legacy:"기존 비밀번호를 확인하세요. 분실했다면 기존 기기에서 인증하거나 관리자에게 문의하세요.",
   unavailable:"계정 상태를 관리자에게 확인하세요.",
-  code:"가입코드를 확인하세요.",registered:"이미 등록된 이메일입니다.",
+  code:"가입코드를 확인하세요.",registered:"이미 가입한 계정입니다.",
   delivery:"메일을 발송하지 못했습니다. 관리자에게 문의하세요.",
   enrollment:"가입 조건이 변경되었습니다. 다시 인증하세요.",
   email:"이메일 주소 또는 도메인을 확인하세요.",
@@ -22,22 +24,37 @@ async function post(path:string,data:object,workspace=""){
   if(!r.ok)throw Error(errors[v.detail]||"요청을 처리할 수 없습니다. 입력 내용과 로그인 상태를 확인하세요.");
   return v;
 }
-type LoginMode="password"|"email"|"signup"|"recover";
-export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:()=>Promise<void>;initial?:string}){
-  const [email,address]=useState(initial||""),[step,go]=useState(signup?"email":"password"),[challenge,set]=useState("");
+type LoginMode="id"|"backup"|"password"|"email"|"signup"|"recover";
+export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string;signup:boolean;connected:()=>Promise<void>;initial?:string}){
+  const allowId=idSignup==="open"||idSignup==="code";
+  const localDefault=signup&&allowId&&!initial;
+  const [backup,setBackup]=useState("");
+  const [email,address]=useState(initial||""),[step,go]=useState(localDefault?"id":signup?"email":"password"),[challenge,set]=useState("");
   const [code,requireCode]=useState(false),[busy,lock]=useState(false),[error,warn]=useState("");
-  const [mode,modeTo]=useState<LoginMode>(signup?"signup":"password");
+  const [mode,modeTo]=useState<LoginMode>(localDefault?"id":signup?"signup":"password");
   const [visible,reveal]=useState(false);
-  const recovering=mode==="recover";
+  const local=mode==="id"||mode==="backup";
+  const recovering=mode==="recover"||mode==="backup";
   const [issued,showPassword]=useState(""),[notice,notify]=useState("");
   const field=useRef<HTMLInputElement>(null);
-  const entering=step==="email"||step==="password";
+  const entering=local||step==="email"||step==="password";
   function reset(next:LoginMode){
-    set("");go(next==="password"?"password":"email");warn("");modeTo(next);reveal(false);requireCode(false);
+    const wantsId=next==="id"||next==="backup";
+    if(next!=="password" && (wantsId ? email.includes("@") : !email.includes("@")))address("");
+    set("");go(next==="id"||next==="backup"||next==="password"?next:"email");warn("");modeTo(next);reveal(false);requireCode(false);
   }
   async function copy(){
     try{await navigator.clipboard.writeText(issued);notify("비밀번호를 복사했습니다.");}
     catch{field.current?.select();notify("선택한 비밀번호를 직접 복사하세요.");}
+  }
+  async function getBackup(){
+    lock(true);warn("");
+    try{
+      const session=await (await fetch("/work/session",{cache:"no-store",redirect:"error"})).json();
+      if(!session.workspace||session.email!==email)throw Error("로그인한 계정을 확인하세요.");
+      const r=await post("recovery-code",{method:"id",email,workspace:session.workspace});
+      setBackup(r.recovery);
+    }catch(e){warn(String(e).replace(/^Error: /,""));}finally{lock(false);}
   }
   const [wait,tick]=useState(0);
   useEffect(()=>{if(wait){const id=setTimeout(()=>tick(wait-1),1000);return ()=>clearTimeout(id);}},[wait]);
@@ -46,6 +63,12 @@ export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:
     lock(true);warn("");
     try{
       if(issued){await connected();return;}
+      if(local){
+        const account={method:"id",email:email.trim()};
+        const r=recovering?await post("recover",{...account,recovery:form.get("recovery")}):
+          await post("register",{...account,name:form.get("name"),code:form.get("code")});
+        address(r.email);showPassword(r.password);return;
+      }
       if(step==="password"){
         await post("login",{method:"password",email:email.trim(),password:form.get("password"),remember:form.has("remember")});
         await connected();return;
@@ -79,7 +102,7 @@ export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:
   const title=choosing?"로그인":step==="signup"?"회원가입":step==="trial"?"시험 계정 로그인":
     step==="legacy"?"기존 계정 확인":recovering?"비밀번호 재발급":step==="otp"?"이메일 인증":
     step==="login"?"이미 가입한 이메일입니다":"회원가입";
-  const action=step==="password"||step==="trial"?"로그인":step==="signup"?"가입하고 비밀번호 받기":
+  const action=step==="password"||step==="trial"?"로그인":step==="id"||step==="signup"?"가입하고 비밀번호 받기":
     step==="email"?"인증번호 받기":recovering?"새 비밀번호 발급받기":
     step==="otp"&&mode==="signup"?"이메일 인증하기":"로그인";
   return <main className="entry account-entry">
@@ -96,11 +119,19 @@ export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:
           <Icon name="copy" size={17}/></button>
       </div>
       <div className="copy-status" role="status">{notice||"이 화면에서 한 번만 표시됩니다."}</div>
+      {local&&(backup?<label>일회용 복구 코드<input value={backup} readOnly autoComplete="off" onFocus={e=>e.currentTarget.select()}/><small>비밀번호와 따로 보관하세요.</small></label>:
+        <button className="account-switch" type="button" disabled={busy} onClick={()=>void getBackup()}>비밀번호 분실에 대비해 복구 코드 받기</button>)}
       {error&&<div role="alert">{error}</div>}
       <button type="button" className="primary full" disabled={busy} onClick={()=>void run(new FormData())}>보관했어요. 시작하기</button>
     </div>:<>
     <h1 className="auth-title">{title}</h1>
-    {choosing ? <div className="auth-methods" role="group" aria-label="로그인 방법">
+    {signup&&allowId&&entering?<div className="auth-methods" role="group" aria-label="가입 방법">
+      <button type="button" aria-pressed={local} disabled={busy} onClick={()=>reset("id")}>비밀번호 발급</button>
+      <button type="button" aria-pressed={!local} disabled={busy} onClick={()=>reset("signup")}>이메일 인증</button>
+    </div>:recovering&&entering?<div className="auth-methods" role="group" aria-label="복구 방법">
+      <button type="button" aria-pressed={local} disabled={busy} onClick={()=>reset("backup")}>아이디 복구 코드</button>
+      <button type="button" aria-pressed={!local} disabled={busy} onClick={()=>reset("recover")}>이메일 인증</button>
+    </div>:choosing ? <div className="auth-methods" role="group" aria-label="로그인 방법">
       <button type="button" aria-pressed={mode==="password"} disabled={busy} onClick={()=>reset("password")}>비밀번호</button>
       <button type="button" aria-pressed={mode==="email"} disabled={busy} onClick={()=>reset("email")}>이메일 인증번호</button>
     </div> : <p className="auth-caption">{step==="email" ? recovering?
@@ -111,8 +142,9 @@ export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:
       const button=(e.nativeEvent as SubmitEvent).submitter;
       void run(new FormData(e.currentTarget),false,button?.id==="code-only");
     }}>
-      {entering&&<label>이메일<input autoFocus name="email" type="email" autoComplete={signup?"email":"username"}
-        placeholder="name@example.com" readOnly={busy} required value={email} onChange={e=>address(e.target.value)}/></label>}
+      {local&&<span className="auth-hint">{recovering?"가입할 때 보관한 일회용 복구 코드를 입력하세요.":"메일 인증 없이 가입하면 비밀번호가 자동으로 발급됩니다."}</span>}
+      {entering&&<label>{local?"아이디":step==="password"?"아이디 또는 이메일":"이메일"}<input autoFocus name="email" type={step==="email"?"email":"text"} autoComplete={signup&&!local?"email":"username"}
+        placeholder={local?"영문, 숫자 등 3~32자":step==="password"?"아이디 또는 이메일 주소":"name@example.com"} readOnly={busy} required value={email} onChange={e=>address(e.target.value)}/></label>}
       {step==="password"&&(
         <div><label htmlFor="login-password">비밀번호</label>
           <div className="auth-secret"><input id="login-password" type={visible?"text":"password"} name="password" required readOnly={busy}
@@ -122,6 +154,7 @@ export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:
           </div>
         </div>
       )}
+      {step==="password"&&error&&email.includes("@")&&<span className="auth-hint">이메일 인증을 한 적이 없다면 위의 이메일 인증번호로 먼저 본인 확인을 해 주세요.</span>}
       {step==="email" && mode==="email" && <span className="auth-hint">비밀번호 없이 이메일로 받은 인증번호로 로그인합니다.</span>}
       {recovering&&step!=="trial"&&<span className="auth-hint">새 비밀번호를 발급하면 기존 비밀번호는 사용할 수 없고 다른 기기에서는 로그아웃됩니다.</span>}
       {step==="otp"&&<><label>인증번호<input key={challenge} autoFocus name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required readOnly={busy}/></label>
@@ -129,12 +162,13 @@ export function EmailLogin({connected,initial,signup}:{signup:boolean;connected:
           <button type="button" className="account-switch" disabled={busy||!!wait} onClick={()=>void run(new FormData(),true)}>다시 보내기{wait?" ("+wait+"초)":""}</button></div></>}
       {step==="trial"&&<label>시험 계정 비밀번호<input autoFocus type="password" name="password" required autoComplete="current-password"/></label>}
       {step==="legacy"&&<label>기존 자료 보호를 위해 처음 한 번만 발급 비밀번호를 입력하세요.<input type="password" name="password" required autoComplete="current-password"/></label>}
-      {step==="signup"&&<><label>이름<input autoFocus name="name" maxLength={80} required autoComplete="name"/></label>
-        {code&&<label>가입코드<input name="code" type="password" autoComplete="off" required/></label>}
+      {step==="backup"&&<label>일회용 복구 코드<input type="password" name="recovery" autoComplete="off" maxLength={128} required/></label>}
+      {(step==="signup"||step==="id")&&<><label>이름<input autoFocus={!local} name="name" maxLength={80} required autoComplete="name"/></label>
+        {(code||(step==="id"&&idSignup==="code"))&&<label>가입코드<input name="code" type="password" autoComplete="off" required/></label>}
         <small><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a>과 <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a>을 확인하세요. 모델 개선 참여는 개인화에서 끌 수 있습니다.</small></>}
-      {step!=="trial"&&step!=="email"&&<div className="auth-options">
+      {!local&&step!=="trial"&&step!=="email"&&<div className="auth-options">
         <label><input type="checkbox" name="remember"/> 90일간 로그인 유지</label>
-        {step==="password"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("recover")}>비밀번호를 잊으셨나요?</button>}
+        {step==="password"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset(email&&!email.includes("@")?"backup":"recover")}>비밀번호를 잊으셨나요?</button>}
       </div>}
       {error&&<div role="alert">{error}</div>}
       <button type="submit" disabled={busy} className="primary full">{busy?"처리 중…":action}</button>
@@ -151,7 +185,7 @@ type Member={name:string;email:string;id:string;models:string[];last:string;crea
 type Listing={devices?:{label:string;expires:number;id:string;current:boolean}[];members?:Member[];models?:string[];mode:string;domains:string[]};
 const date=(t:string|number)=>localTime(Number(t)*1000);
 const policies:Record<string,string>={code:"가입코드",invite:"초대 전용",domain:"허용 도메인",open:"자유 가입"};
-const memberStatus=(m:Member)=>m.suspended?"이용 정지":m.verified?"인증 완료":"이메일 미인증";
+const memberStatus=(m:Member)=>m.suspended?"이용 정지":m.verified?"인증 완료":m.email.includes("@")?"이메일 미인증":"아이디 가입";
 export function AccountManager({admin,close,workspace,operations}:{operations?:boolean;workspace:string;admin:boolean;close:()=>void}){
   const [list,show]=useState<Listing>(),[busy,lock]=useState(false),[message,notify]=useState("");
   const [settings,setSettings]=useState(false),[query,search]=useState(""),[filter,select]=useState("");
@@ -214,9 +248,9 @@ export function AccountManager({admin,close,workspace,operations}:{operations?:b
           <span>가입 방식<b>{policies[list.mode]}</b></span>
         </div>
         <div className="member-search">
-          <input type="search" aria-label="회원 검색" placeholder="이름 또는 이메일 검색" value={query} onChange={e=>search(e.target.value)}/>
+          <input type="search" aria-label="회원 검색" placeholder="이름, 아이디 또는 이메일 검색" value={query} onChange={e=>search(e.target.value)}/>
           <select aria-label="회원 상태" value={filter} onChange={e=>select(e.target.value)}>
-            <option value="">모든 상태</option><option>인증 완료</option><option>이메일 미인증</option><option>이용 정지</option>
+            <option value="">모든 상태</option><option>인증 완료</option><option>아이디 가입</option><option>이메일 미인증</option><option>이용 정지</option>
           </select>
         </div>
         <div className="member-list">

@@ -480,3 +480,17 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 @container editor (max-width:540px) {
   .editor-status:has(.direct-selection) > .editor-info {flex-basis:100%;order:2;}
 }
+
+.doc-library:has(.device-open) {width:min(460px,94vw)}
+.doc-library .device-open {
+  flex-direction:column;justify-content:center;text-align:center;padding:27px 14px 23px;
+  background:var(--well);border:1px dashed var(--border);border-radius:18px;
+}
+.doc-library .device-open > svg {color:var(--strong);padding:11px;box-sizing:content-box;background:var(--canvas);border:1px solid var(--line);border-radius:15px}
+.doc-library .device-open b {font-size:16px;color:var(--strong)}
+.doc-library .device-open small {margin-top:5px;font-size:13px;color:var(--sub);word-break:keep-all}
+.doc-library .device-open small:last-child {font-size:12px;color:var(--muted)}
+.doc-library .device-open:hover:enabled {background:var(--tint);border-color:var(--brand)}
+.doc-library .workspace-open {margin:12px 0 0;gap:14px;padding:16px}
+.doc-library .workspace-open svg:first-child {color:var(--strong)}
+.doc-library .workspace-open small {color:var(--sub);font-size:13px}

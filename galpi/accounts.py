@@ -32,6 +32,12 @@ def _display_name(value):
     return name
 
 
+def local_identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}", value.strip(" ")):
+        raise AccountError(400, "identifier")
+    return value.strip(" ").lower()
+
+
 def generate_password():
     return "-".join("".join(secrets.choice(_ALPHABET) for _ in range(5)) for _ in range(4))
 
@@ -101,7 +107,9 @@ class Accounts:
                 conn.execute("""INSERT OR REPLACE INTO settings(name,value) VALUES('work.gmail.required','1')""")
                 conn.execute("""UPDATE settings SET name='work.legacy.'||name
                     WHERE name GLOB 'work.account-session.*' AND NOT EXISTS
-                    (SELECT 1 FROM settings v WHERE v.name='work.verified.'||substr(settings.value,1,32))""")
+                    (SELECT 1 FROM settings v WHERE v.name='work.verified.'||substr(settings.value,1,32))
+                    AND NOT EXISTS (SELECT 1 FROM settings l
+                        WHERE l.name='work.local-id.'||substr(settings.value,1,32) AND l.value='1')""")
             elif not institution and conn.execute("SELECT 1 FROM settings WHERE name='work.gmail.required'").fetchone():
                 raise ValueError("email_login_configuration_required")
         # Only the schema is known after successful initialization. Each request
@@ -144,6 +152,9 @@ class Accounts:
         with self.db() as db:
             uid = access.identify(db, name) if name else None
             email = None
+            from .email_login import policy, read
+            signup_mode = policy(db)["mode"] if self.otp else None
+            local_id = False
             verified = False
             improvement = True
             if uid:
@@ -157,6 +168,7 @@ class Accounts:
                                  (name, "work.improvement."+uid, "work.verified."+uid, uid)).fetchone()
                 if row:
                     email = row["email"]
+                    local_id = self.otp and "@" not in email and read(db, "work.local-id." + uid) == "1"
                     verified = self.otp and row["verified"] is not None
                     improvement = row["improvement"] in (None, "1")
                     allowed = self.models.for_workspace(db, uid)
@@ -172,6 +184,7 @@ class Accounts:
                             (f"{uid}:{now + REGISTERED_AGE}", name, row["value"])).rowcount)
             return dict(workspace=uid if email else None, email=email, emailLogin=self.otp, verified=verified,
                         modelImprovement=improvement,
+                        **({"idSignup": signup_mode, "localId": local_id} if self.otp else {}),
                         previous=not email and bool(_previous(db, device)),
                         delivery="email" if self.mailer else "screen",
                         **({"name":row["display_name"], "signupDevice":row["signup_browser"]==access.key("signup",device)}
@@ -199,10 +212,13 @@ class Accounts:
         # Screen delivery uses the same unique account key for local IDs and
         # existing email-shaped IDs. Never relax address validation for mail.
         identifier = data.get("email")
-        if self.mailer is None and isinstance(identifier, str) and "@" not in identifier:
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}", identifier.strip(" ")):
-                raise AccountError(400, "identifier")
-            email = identifier.strip(" ").lower()
+        local = self.otp and data.get("method") == "id"
+        if local:
+            if action not in ("register", "recover", "recovery-code") or "link" in data:
+                raise AccountError(400, "request")
+            data = {k: v for k, v in data.items() if k != "method"}
+        if local or (self.mailer is None and isinstance(identifier, str) and "@" not in identifier):
+            email = local_identifier(identifier)
         else:
             email = address(identifier)
         if action == "register":
@@ -210,7 +226,16 @@ class Accounts:
                 raise AccountError(400, "request")
             display_name = _display_name(data.get("name"))
             code = data.get("code")
-            if not isinstance(code, str) or not 1 <= len(code) <= 128 or re.search(r"[\ud800-\udfff]", code):
+            mode = "code"
+            if local:
+                from .email_login import policy
+                with self.db() as db:
+                    mode = policy(db)["mode"]
+                if mode not in ("open", "code"):
+                    raise AccountError(403, "enrollment")
+                if mode == "open":
+                    code = None
+            if mode == "code" and (not isinstance(code, str) or not 1 <= len(code) <= 128 or re.search(r"[\ud800-\udfff]", code)):
                 raise AccountError(400, "code")
         elif action == "recovery-code":
             if set(data)!={"email","workspace"} or not current:
@@ -251,7 +276,8 @@ class Accounts:
 
     def _register(self, email, display_name, code, device, link, current, buckets, peer):
         try:
-            self.archive.invite(code.strip(), self.db, peer)
+            if code is not None:
+                self.archive.invite(code.strip(), self.db, peer)
         except HTTPException as exc:
             if exc.status_code == 429:
                 raise AccountError(429, "too_many") from None
@@ -262,11 +288,17 @@ class Accounts:
         verifier = _verifier(password)
         uid, now = secrets.token_hex(16), int(time.time())
         claim = None
+        deliver = bool(self.mailer) and not self.otp
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM galpi_accounts WHERE first_login IS NULL AND temporary_until<=?", (now,))
             if db.execute("SELECT 1 FROM galpi_accounts WHERE email=?", (email,)).fetchone():
                 raise AccountError(409, "registered")
+            if self.otp:
+                from .email_login import policy, write
+                if "@" in email or link or policy(db)["mode"] != ("open" if code is None else "code"):
+                    raise AccountError(403, "enrollment")
+                write(db, "work.local-id." + uid, "1")
             if link:
                 previous = _previous(db, device)
                 if not previous:
@@ -277,8 +309,8 @@ class Accounts:
             db.execute("""INSERT INTO galpi_accounts(email,display_name,workspace,verifier,created,signup_browser,
                           claim,temporary_until,delivering) VALUES(?,?,?,?,?,?,?,?,?)""",
                        (email, display_name, uid, verifier, now, access.key("signup", device), claim,
-                        now + MAIL_AGE if self.mailer else None, int(bool(self.mailer))))
-            if not self.mailer:
+                        now + MAIL_AGE if deliver else None, int(deliver)))
+            if self.mailer is None or self.otp:
                 # Creation, opt-in migration and login are one transaction. The
                 # generated password is not submitted back to the login endpoint.
                 session = self._activate(db, email, device, current, verifier, uid)
@@ -323,7 +355,12 @@ class Accounts:
                               AND workspace=? AND delivering=0""", (email, verifier, workspace)).fetchone()
         if not match or (match["temporary_until"] and match["temporary_until"] <= now):
             raise AccountError(401, "credentials")
-        if self.otp:
+        if self.otp and "@" not in email:
+            from .email_login import read
+            if (read(db, "work.local-id." + workspace) != "1" or read(db, "work.suspended." + workspace)
+                    or match["claim"] is not None or match["temporary_until"] is not None):
+                raise AccountError(401, "credentials")
+        elif self.otp:
             from .email_login import read, root, trial_remaining
             remaining = trial_remaining(email)
             if (not remaining or root(workspace) or match["claim"] or match["temporary_until"]

@@ -14,6 +14,7 @@ from .accounts import (
     _matches,
     _HASH_SLOTS,
     generate_password,
+    local_identifier,
     _display_name,
     _TOKEN,
     _verifier,
@@ -163,12 +164,21 @@ def _password_login(accounts, email, data, device, current, peer, agent):
     age = REGISTERED_AGE if data.get("remember") is True else LOGIN_AGE
     with accounts.db() as db:
         db.execute("BEGIN IMMEDIATE")
-        # Never activate an old trial, legacy or temporary credential by switching modes.
-        match = db.execute("""SELECT 1 FROM galpi_accounts WHERE email=? AND workspace=? AND verifier=?
+        # Recheck the same permanent credential after the expensive password check.
+        match = db.execute("""SELECT signup_browser FROM galpi_accounts WHERE email=? AND workspace=? AND verifier=?
             AND delivering=0 AND first_login IS NOT NULL AND temporary_until IS NULL AND claim IS NULL""",
                            (email, uid, verifier)).fetchone()
-        if (not match or not read(db, "work.verified." + uid)
-                or not read(db, "work.password-enabled." + uid) or read(db, "work.suspended." + uid)):
+        if not match or read(db, "work.suspended." + uid):
+            raise AccountError(401, "credentials")
+        if "@" in email:
+            # Before OTP, registration always issued a password. OTP-only accounts
+            # instead store a random verifier and the literal signup marker "otp".
+            flag = db.execute("SELECT value FROM settings WHERE name=?", ("work.password-enabled." + uid,)).fetchone()
+            enabled = flag[0] if flag else None
+            legacy = enabled is None and re.fullmatch(r"work[.]signup[.][a-f0-9]{64}", match[0])
+            if read(db, "work.verified." + uid) != "1" or not (enabled == "1" or legacy):
+                raise AccountError(401, "credentials")
+        elif read(db, "work.local-id." + uid) != "1":
             raise AccountError(401, "credentials")
         _start(accounts, db, current, token, device, uid, int(time.time()), age, agent)
         accounts._success(db, buckets)
@@ -178,7 +188,10 @@ def _password_login(accounts, email, data, device, current, peer, agent):
 def login(accounts, action, data, device, current, peer, agent="", *, audit=None):
     if not isinstance(data, dict):
         raise AccountError(400, "request")
-    email = address(data.get("email"))
+    identifier = data.get("email")
+    if action == "login" and data.get("method") == "password" and isinstance(identifier, str) and "@" not in identifier:
+        return _password_login(accounts, local_identifier(identifier), data, device, current, peer, agent)
+    email = address(identifier)
     if action == "login":
         if data.get("method") == "password":
             return _password_login(accounts, email, data, device, current, peer, agent)

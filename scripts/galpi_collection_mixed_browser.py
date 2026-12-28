@@ -112,8 +112,9 @@ def document_check(page, site, model, out, file, shot):
                    json.dumps(dict(title="실적조사 예시",label="교육 실적",items=rows)).encode(),["test"])["test"]
     file.write_bytes(data)
     page.get_by_role("combobox",name="대화 모델").select_option("luna")
+    btn(page, "첨부").click()
     with page.expect_file_chooser() as picker:
-        btn(page,"자료로 보고서 작성").click()
+        btn(page, "파일 첨부").click()
     picker.value.set_files(file)
     expect(page.get_by_text("본문 추출 완료").first).to_be_visible()
     results=[]

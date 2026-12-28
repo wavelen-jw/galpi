@@ -10,6 +10,8 @@ export function useAction<Args extends unknown[], Result>(fn: (...args: Args) =>
 
 // Shared line icons stay local, including on networks without a font or icon CDN.
 const paths = {
+  plug:"M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0V8Zm7 10v3",
+  globe:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3q-8 9 0 18 8-9 0-18Z",
   memoEdit:"M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M9 15l1-4 9-9 3 3-9 9-4 1Z",
   plus:"M12 4v16M4 12h16",
   dots:"M5 12h.01M12 12h.01M19 12h.01",
@@ -150,8 +152,8 @@ export function Modal({ docked=false, title, navigation, close, children, varian
 
 // A single focusable menu pattern for the sidebar, row actions and composer.
 // Keep it in the parent focus tree, fixed to the trigger even inside scrolling lists.
-export function Popover({ anchor, close, label, children, align = "start" }: {
-  anchor: HTMLElement; close: () => void; label: string; children: ReactNode; align?: "start"|"end";
+export function Popover({ anchor, close, label, children, variant, align = "start" }: {
+  anchor: HTMLElement; close: () => void; label: string; children: ReactNode; variant?:"attach-menu"|"scope-menu"; align?: "start"|"end";
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const onClose = useRef(close);
@@ -160,7 +162,10 @@ export function Popover({ anchor, close, label, children, align = "start" }: {
     const box=ref.current!;
     function place() {
       if (!anchor.isConnected) { onClose.current(); return; }
-      const r=anchor.getBoundingClientRect(), w=box.offsetWidth, h=box.offsetHeight;
+      const r=anchor.getBoundingClientRect();
+      const above=r.top, below=innerHeight-r.bottom;
+      if(variant)box.style.maxHeight=Math.max(130,Math.max(above,below)-16)+"px";
+      const w=box.offsetWidth, h=box.offsetHeight;
       const left=align==="end" ? r.right-w : r.left;
       const top=innerHeight-r.bottom>=h+14 || innerHeight-r.bottom>r.top ? r.bottom+5 : r.top-h-5;
       box.style.left=Math.max(8,Math.min(left,innerWidth-w-8))+"px";
@@ -173,7 +178,7 @@ export function Popover({ anchor, close, label, children, align = "start" }: {
     const resize=new ResizeObserver(place);
     resize.observe(box);
     place();
-    box.querySelector<HTMLElement>("button:enabled, a[href]")?.focus({preventScroll:true});
+    box.querySelector<HTMLElement>("select:enabled, button:enabled, a[href]")?.focus({preventScroll:true});
     document.addEventListener("pointerdown",dismiss,true);
     document.addEventListener("focusin",dismiss,true);
     window.addEventListener("resize",place);
@@ -185,12 +190,12 @@ export function Popover({ anchor, close, label, children, align = "start" }: {
       window.removeEventListener("resize",place);
       window.removeEventListener("scroll",place,true);
     };
-  },[anchor]);
-  return <div className="context-menu" ref={ref} role="group" aria-label={label}
+  },[anchor,variant]);
+  return <div className={variant?"context-menu "+variant:"context-menu"} ref={ref} role="group" aria-label={label}
     onClick={e=>{if((e.target as Element).closest("button,a")) close();}}
     onKeyDown={e=>{
       if(e.key==="Escape"){e.stopPropagation();close();anchor.focus();return;}
-      if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+      if(!(e.target instanceof HTMLSelectElement)&&(e.key==="ArrowDown"||e.key==="ArrowUp")){
         e.preventDefault();
         const items=Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,a[href]"));
         items[(items.indexOf(document.activeElement as HTMLElement)+(e.key==="ArrowDown"?1:-1)+items.length)%items.length]?.focus();

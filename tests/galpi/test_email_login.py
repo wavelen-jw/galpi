@@ -391,3 +391,63 @@ def test_local_id_cannot_bypass_email_verification(browsers):
     assert fresh.post(BASE+"login", json=dict(email="local_123",password=password)).status_code >= 400
     assert not fresh.get(SESSION).json()["workspace"]
     assert not mail.sent
+
+
+def test_previous_screen_password_after_verified_transition(browsers, monkeypatch):
+    member = browsers()
+    password = register(member)
+    uid = member.headers["X-Galpi-Workspace"]
+    mail = enable(member)
+    monkeypatch.setenv("GALPI_OPS_ADMINS", uid)
+    fresh = browsers()
+    login = dict(email=EMAIL, method="password", password=password)
+    assert fresh.post(BASE+"login", json=login).status_code == 401
+    args = verify(fresh, EMAIL, mail)
+    assert fresh.post(BASE+"complete", json=dict(args, password=password)).is_success
+    mail.sent.clear()
+    other = browsers()
+    assert other.post(BASE+"login", json=dict(login, password="wrong")).status_code == 401
+    assert other.post(BASE+"login", json=login).is_success
+    state = other.get(SESSION).json()
+    assert state["workspace"] == uid and state["manageAccounts"] and not mail.sent
+    with member.web.db() as db:
+        from galpi.email_login import write
+        write(db, "work.password-enabled." + uid, "0")
+    assert browsers().post(BASE+"login", json=login).status_code == 401
+
+
+def test_local_signup_on_mixed_site(browsers):
+    a, b = browsers(), browsers()
+    mail = enable(a)
+    account = dict(method="id", email="Local_123")
+    form = dict(account, code=a.invite, name="시험")
+    assert a.post(BASE+"register", json=dict(form,email=EMAIL)).status_code == 400
+    assert a.post(BASE+"register", json=dict(form,code="")).status_code == 400
+    r = a.post(BASE+"register", json=form)
+    assert r.status_code == 201 and "no-store" in r.headers["cache-control"]
+    login = dict(email="local_123", password=r.json()["password"], method="password")
+    state = a.get(SESSION).json()
+    uid = state["workspace"]
+    assert uid and state["localId"] and not state["verified"] and not state["manageAccounts"]
+    assert b.post(BASE+"login", json=login).is_success
+    assert b.get(SESSION).json()["workspace"] == uid
+    assert b.post(BASE+"register", json=dict(form,email="local_123")).status_code == 409
+    assert b.post(BASE+"recovery-code", json=dict(account,workspace=uid)).status_code == 403
+    recovery = a.post(BASE+"recovery-code", json=dict(account,workspace=uid)).json()["recovery"]
+    reset = b.post(BASE+"recover", json=dict(account,recovery=recovery))
+    assert reset.is_success and not a.get(SESSION).json()["workspace"]
+    assert a.post(BASE+"login", json=login).status_code == 401
+    assert a.post(BASE+"login", json=dict(login,password=reset.json()["password"])).is_success
+    enable(a)
+    assert a.get(SESSION).json()["workspace"] == uid and not mail.sent
+
+
+def test_local_signup_honors_policy(browsers):
+    from galpi.email_login import write
+    a = browsers()
+    enable(a)
+    for mode in ("invite","domain","open"):
+        with a.web.db() as db:
+            write(db,"work.enrollment",'{"mode":"'+mode+'","domains":[]}')
+        r = a.post(BASE+"register", json=dict(method="id",email="local",name="시험"))
+        assert r.status_code == (201 if mode == "open" else 403)

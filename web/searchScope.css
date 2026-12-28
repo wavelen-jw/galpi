@@ -3,16 +3,30 @@
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   font-size:12px; font-weight:500; color:var(--sub);
 }
-.active-tools .search-range {
-  max-width:100%; min-width:0; font-size:12px;
+.toolbar.direct:has(.composer-scope) {flex-wrap:wrap}
+.toolbar.direct .composer-scope {margin-left:auto;min-width:0;max-width:40%}
+.composer-scope .scope-trigger {
+  display:flex;align-items:center;gap:6px;max-width:100%;padding:7px 10px;
+  border-radius:18px;color:var(--sub);font-size:13px;white-space:nowrap;
 }
-.active-tools .search-range strong {
-  border-left:1px solid var(--line); padding:0 4px 0 8px;
-  white-space:nowrap; font-weight:600;
+.scope-trigger strong {font-weight:550;color:var(--strong);overflow:hidden;text-overflow:ellipsis}
+.scope-trigger svg {flex:none}
+.scope-trigger:is(:hover,[aria-expanded=true]) {background:var(--well)}
+.composer-scope + .send {margin-left:4px}
+.scope-workspace {padding:8px 11px}
+.scope-workspace b {display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+.scope-workspace select {
+  background:var(--well);color:var(--body);border:1px solid var(--line);border-radius:10px;
+  font:inherit;font-size:14px;margin:8px 0 2px;width:100%;padding:8px;
 }
-.active-tools > span.search-range { color:var(--sub); align-self:center; }
-.active-tools .scope-options { margin:0; padding:0; border:0; min-width:0; max-width:100%; }
-.active-tools .scope-options > summary { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; }
-.active-tools .scope-options[open] { flex:1 0 100%; padding:0 4px 6px; }
-.active-tools .scope-options small { display:block; line-height:1.5; }
-.active-tools .scope-options select { min-width:0; max-width:100%; }
+.scope-workspace small,.scope-caption {
+  display:block;margin-top:5px;font-size:12px;color:var(--sub);line-height:1.5;word-break:keep-all;white-space:normal;
+}
+.scope-caption {padding:3px 11px}
+.scope-workspace .current-workspace {margin:5px 0}
+.context-menu.scope-menu .search-range {font-size:13px;color:var(--strong);min-height:30px;padding:4px 0}
+@container composer (max-width:555px) {
+  .toolbar.direct .composer-scope {order:1;flex-basis:100%;max-width:100%;margin:0}
+  .composer-scope + .send {margin-left:auto}
+  .scope-workspace select {font-size:16px}
+}
