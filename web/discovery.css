@@ -27,3 +27,7 @@
 .chat-row .search-content small {margin:0;color:var(--sub)}
 article.search-landing {box-shadow:inset 3px 0 var(--brand);padding-inline-start:16px;outline:0}
 .search-gap {display:flex;gap:10px;align-items:center;justify-content:center;color:var(--sub);font-size:13px;margin-block:24px;border-block:1px dashed var(--line);padding-block:10px}
+.chat-scope-filter {display:flex;align-items:center;gap:10px;margin:12px 7px 0;font-size:14px}
+.chat-scope-filter select {min-width:0;max-width:70%;padding:5px 10px;color:inherit;background:var(--well);border:1px solid var(--line);border-radius:8px}
+.search-workspace,.search-preview {font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--sub)}
+.search-workspace {color:var(--brand);font-weight:600}

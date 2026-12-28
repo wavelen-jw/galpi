@@ -39,7 +39,7 @@ export function QuickStart({account,upload,open,join,collections,disabled,draft,
 const chatClock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"medium",timeStyle:"short"});
 export const chatTime=(seconds:number)=>chatClock.format(seconds*1000);
 
-export function SearchRow({row,open,disabled}:{row:Chat;open:()=>void;disabled:boolean}) {
+export function SearchRow({row,open,disabled,space}:{row:Chat;space?:string;open:()=>void;disabled:boolean}) {
   const m=row.match, body=m&&m.kind!=="title";
   const date=body?m.created:row.updated;
   const snippet=m&&<>{m.before}<mark>{m.hit}</mark>{m.after}</>;
@@ -47,7 +47,8 @@ export function SearchRow({row,open,disabled}:{row:Chat;open:()=>void;disabled:b
     <Icon name="chat" size={17}/>
     <div className="search-content">
       <b>{body||!m?row.title:snippet}</b>
-      {body&&<div className="search-excerpt">{snippet}</div>}
+      {body?<div className="search-excerpt">{snippet}</div>:row.preview&&<div className="search-preview">{row.preview}</div>}
+      {space&&<span className="search-workspace" title={space}>{space}</span>}
       <small>{!m?"":body?m.kind==="question"?"내 질문 · ":"AI 답변 · ":"대화 제목 · "}
         {!!date&&chatTime(date)}</small>
     </div>

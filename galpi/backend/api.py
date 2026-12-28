@@ -277,8 +277,25 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                       if (excerpt := match_excerpt(r["title"], needle))}
             heads = [r["head"] for r in ordered if r["id"] not in titles and r["head"]]
             matched = store.matching_heads(db, o, heads, needle)
-            return [r | {"match": titles.get(r["id"]) or matched.get(r["head"])}
-                    for r in ordered if r["id"] in titles or r["head"] in matched]
+            results = [r | {"match": titles.get(r["id"]) or matched.get(r["head"])}
+                       for r in ordered if r["id"] in titles or r["head"] in matched]
+            # Use the same head as the result, even if a different branch is updated
+            # while searching. Only fetch a short excerpt for title matches.
+            ids = [r["head"] for r in results if r["head"]]
+            if ids:
+                details = {tid: (scope, " ".join(preview.split())) for tid, scope, preview in db.execute(
+                    """SELECT t.id,t.workspace,substr(coalesce(nullif(t.answer,''),t.question,''),1,120)
+                       FROM turns t WHERE t.owner=? AND t.id IN (SELECT value FROM json_each(?))
+                       AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||t.id)""",
+                    (o, dump(ids)),
+                )}
+                for row in results:
+                    if row["head"] in details:
+                        scope, excerpt = details[row["head"]]
+                        row["scope"] = scope
+                        if row["match"]["kind"] == "title":
+                            row["preview"] = excerpt
+            return results
 
     @app.post("/api/chats")
     def new(o: Annotated[str, authenticated], document: bool = False):

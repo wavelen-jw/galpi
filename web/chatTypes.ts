@@ -80,7 +80,7 @@ export type Turn = {
   archive_files?: { id: string; name: string; provenance: string }[];
 };
 export type SearchHit = { kind:"title"|"question"|"answer"; turnId?:string; created?:number; before:string; hit:string; after:string };
-export type Chat = { studio?:boolean; match?:SearchHit; id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
+export type Chat = { scope?:string; preview?:string; studio?:boolean; match?:SearchHit; id: string; title: string; head: string | null; head_status?:string|null; turns: Turn[]; has_older?:boolean; storage?: Model; updated?: number; pinned?: boolean; project?: string|null };
 export type Example = Chat & {
   subtitle: string;
   documents: { name: string; text: string }[];

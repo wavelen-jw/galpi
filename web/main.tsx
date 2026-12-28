@@ -196,6 +196,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [query, Q] = useState("");
   const [restoredFiles,setRestoredFiles]=useState<DraftFile[]>([]);
   const [checkingFiles,setCheckingFiles]=useState(false);
+  const [lookupRetry,retryLookup]=useState(0);
+  const [searchFilter,filterSearch]=useState<string|null>(null);
   const [lostSkill,setLostSkill]=useState(false);
   const [needsReview,setNeedsReview]=useState<NeedsReview>();
   const [storageFailed,setStorageFailed]=useState(false);
@@ -529,17 +531,23 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     return ids.length ? req("/account/library/lookup","POST",{ids},home) : Promise.resolve([]);
   }
   const activeIds=useRef<string[]>([]);
-  function currentFiles(home=storage){
-    return me?.commonModels?.includes(home)?lookup(activeIds.current,home):req("/files","GET",undefined,home);
+  async function currentFileUpdate(home=storage){
+    const ids=activeIds.current;
+    const scoped=me?.commonModels?.includes(home);
+    const files:Doc[]=scoped?await lookup(ids,home):await req("/files","GET",undefined,home);
+    // The caller may wait on unrelated requests before committing this snapshot.
+    // A newer selection (including a retry) owns the catalog in that case.
+    return (old:Doc[])=>scoped&&ids!==activeIds.current || sameFiles(old,files)?old:files;
   }
   async function fetchLibrary(account=common) {
     const epoch = ++libraryEpoch.current;
     setLibraryState("loading");
     try {
-      const [files, memories] = await Promise.all([account?lookup(activeIds.current):req("/files"), req("/memories")]);
+      const [files, memories] = await Promise.all([account?null:req("/files"), req("/memories")]);
       if (epoch !== libraryEpoch.current) return;
-      // An unchanged catalog must not detach and reload the editor's document links.
-      setDocs(current => sameFiles(current, files) ? current : files);
+      // The account lookup effect owns the hydrated attachment list. Startup
+      // can finish after it and must not replace exact editions with an empty list.
+      if(files)setDocs(current => sameFiles(current, files) ? current : files);
       if (memories) setMem(memories);
       setLibraryState("ready");
     } catch {
@@ -561,7 +569,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const refresh = async (home = storage) => {
     const [user, files, memories] = await Promise.all([
       req("/me", "GET", undefined, home),
-      currentFiles(home),
+      currentFileUpdate(home),
       req("/memories", "GET", undefined, home),
     ]);
     libraryEpoch.current++;
@@ -863,6 +871,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   useEffect(() => {
     setSearchFailed(false);
     if (!me || !query.trim()) {
+      filterSearch(null);
       setFound(null);
       return;
     }
@@ -1192,12 +1201,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         }
         if (row?.head===turn && row.head_status==="running") return;
         const [update,memories,files]=await Promise.all([
-          req(recentChatPath(id)),req("/memories").catch(()=>null),currentFiles().catch(()=>null),
+          req(recentChatPath(id)),req("/memories").catch(()=>null),currentFileUpdate().catch(()=>null),
         ]);
         if (!alive) return;
         setChat(old=>old?.id===id && old.head===turn ? update : old);
         if (memories) setMem(memories);
-        if (files) setDocs(old=>sameFiles(old,files) ? old : files);
+        if (files) setDocs(files);
       } catch { /* Transient connectivity: the next poll or account resume retries. */ }
       finally { if (alive) timer=setTimeout(check,4000); }
     }
@@ -1213,10 +1222,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const epoch=++libraryEpoch.current;
       try {
         const [rows,user,files,memories] = await Promise.all([
-          syncList(), req("/me"), currentFiles(), req("/memories")
+          syncList(), req("/me"), currentFileUpdate(), req("/memories")
         ]);
         if(!valid() || libraryEpoch.current!==epoch) return;
-        refreshPages(n=>n+1);setMe(user); setDocs(old=>sameFiles(old,files) ? old : files); setMem(memories); setLibraryState("ready");
+        refreshPages(n=>n+1);setMe(user); setDocs(files); setMem(memories); setLibraryState("ready");
         const remote=rows.find((r:Chat)=>r.id===chat?.id);
         // Studio transcripts are intentionally absent from ordinary navigation.
         if(!chat || chat.studio) return;
@@ -1255,10 +1264,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     }).catch(()=>{
       if(!current)return;
       if(restoredById.size)setDocs(old=>old.filter(d=>!restoredById.has(d.id)));
-      E("연결된 파일을 확인할 수 없습니다.");
+      if(!restoredById.size)E("연결된 파일을 확인할 수 없습니다.");
     }).finally(()=>{if(current)setCheckingFiles(false);});
     return ()=>{current=false;};
-  },[common,session,gate,activeKey,req,restoredById]);
+  },[common,session,gate,activeKey,req,restoredById,lookupRetry]);
   // Existing skill and compilation pickers require the full set of originals.
   useEffect(()=>{
     if(!choosingFiles||!common||gate)return;
@@ -1718,8 +1727,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         notifyLibraryChanged();
         refreshPages(n=>n+1);
         const epoch=++libraryEpoch.current;
-        void currentFiles().then(files=>{
-          if(epoch===libraryEpoch.current)setDocs(old=>sameFiles(old,files)?old:files);
+        void currentFileUpdate().then(files=>{
+          if(epoch===libraryEpoch.current)setDocs(files);
         }).catch(()=>{if(epoch===libraryEpoch.current)E("이동은 완료됐습니다. 대화에 첨부된 파일 정보는 다시 확인하세요.");});
         return result;
       }catch(err){
@@ -2037,6 +2046,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   // Sidebar membership and the scope sent to the model are independent.
   const assignedProject=chat ? list.find(c=>c.id===chat.id)?.project : newProject;
   const homeProject=!example && assignedProject ? navigation.projects.find(p=>p.id===assignedProject) : undefined;
+  const scopeLabel=(scope:string)=>scope?workspaceTitle(me?.workspaces,scope):"기본 대화";
+  const searchScopes=Array.from(new Set((found??[]).map(row=>row.scope??"")));
+  if(searchFilter!==null&&!searchScopes.includes(searchFilter))searchScopes.push(searchFilter);
+  const results=searchFilter===null?found:found?.filter(row=>(row.scope??"")===searchFilter);
   const searchSpace=chat?.head ? chatScope ?? "" : workspace.trim();
   const searchLabel=searchSpace ? workspaceTitle(me?.workspaces,searchSpace) : "기본";
   const editorPlace=work.editor && work.editor.chat===chat?.id && work.editor.name
@@ -2256,7 +2269,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               if (!demo.enabled && !web && !blocked && me && files.length) navigate(() => uploadBatch(files));
             }}>
             {dropping && <div className="drop-hint"><Icon name="clip"/>여기에 놓아 첨부하세요</div>}
-              {storageFailed&&<small className="sheet-notice" role="alert">이 탭에 초안을 저장하지 못했습니다. 새로고침하기 전에 입력한 글을 복사하세요.</small>}
+              {storageFailed&&<small className="sheet-notice" role="alert">이 탭에 초안을 저장하지 못했습니다. 새로고침 전에 글을 복사하고 첨부한 파일과 판본을 확인하세요.</small>}
               {needsReview&&<div role="alert" className="compose-help">
                 {needsReview==="selection"?"이전 문서 선택은 복원되지 않습니다. 문서와 선택 범위를 다시 확인하세요.":
                   needsReview==="source"?"자료원 연결을 다시 확인하세요.":"초안의 첨부와 스킬을 복구하지 못했습니다. 다시 선택하세요."}
@@ -2330,9 +2343,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {!checkingFiles && directChat && outgoing.filter(unavailable).map(id=>{
               const doc=filesById.get(id),file=restoredById.get(id)??doc;
               return <small className="sheet-notice" role="alert" key={id}>
-                {file?file.name+" v"+file.version:"첨부 파일"} · {doc&&scopeIssue(doc)||"선택한 판본이나 사용 권한을 확인할 수 없습니다. 다시 연결하거나 첨부에서 제외하세요."}
+                {file?file.name+" v"+file.version:"첨부 파일"} · {doc&&scopeIssue(doc)||"선택한 판본이나 권한이 확인되지 않아 전송을 보류했습니다. 다시 첨부하거나 제외하세요."}
               </small>;
             })}
+            {common&&!checkingFiles&&selected.some(id=>restoredById.has(id)&&unavailable(id))&&
+              <button type="button" className="secondary" disabled={blocked} onClick={()=>{
+                setCheckingFiles(true);retryLookup(n=>n+1);
+              }}>첨부 판본·권한 다시 확인</button>}
             {[...new Set(outgoing.map(id => attachmentNotice(filesById.get(id))))].map(note =>
               note && <small key={note} role="status" className="sheet-notice">{note}</small>)}
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
@@ -2499,12 +2516,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         <label className="search-field"><Icon name="search"/>
           <input data-initial-focus id="chat-search" type="search" value={query} onChange={e=>Q(e.target.value.trimStart())}
             aria-label="대화 검색" placeholder="제목이나 대화 내용 검색" autoComplete="off"
-            onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();Q("");setSearchOpen(false);return;}if(e.key==="Enter"&&!e.nativeEvent.isComposing&&found?.length&&!navigationBlocked)openChat(found[0]);}}/>
+            onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();Q("");setSearchOpen(false);return;}if(e.key==="Enter"&&!e.nativeEvent.isComposing&&results?.length&&!navigationBlocked)openChat(results[0]);}}/>
         </label>
+        {query&&searchScopes.length>1&&<label className="chat-scope-filter">업무공간
+          <select value={searchFilter===null?"":"="+searchFilter}
+            onChange={e=>filterSearch(e.target.value?e.target.value.slice(1):null)}>
+            <option value="">전체</option>
+            {searchScopes.map(scope=><option key={scope} value={"="+scope}>{scopeLabel(scope)}</option>)}
+          </select>
+        </label>}
         {query && searchFailed ? <p role="alert">대화를 검색하지 못했습니다. 연결 상태를 확인하세요. <button onClick={()=>retrySearch(n=>n+1)}>다시 검색</button></p>
-          : <p role="status">{query?found?found.length?"검색 결과 "+found.length+"건":"일치하는 대화가 없습니다.":"검색 중…":"최근 대화"}</p>}
-        {(query?found??[]:[...list].sort((a,b)=>(b.updated??0)-(a.updated??0))).map(c=>
-          <SearchRow key={c.id} row={c} disabled={navigationBlocked} open={()=>void openChat(c)}/>)}
+          : <p role="status">{query?results?results.length?"검색 결과 "+results.length+"건":"일치하는 대화가 없습니다.":"검색 중…":"최근 대화"}</p>}
+        {(query?results??[]:[...list].sort((a,b)=>(b.updated??0)-(a.updated??0))).map(c=>
+          <SearchRow key={c.id} row={c} space={query?scopeLabel(c.scope??""):undefined} disabled={navigationBlocked} open={()=>void openChat(c)}/>)}
       </div>
     </Modal>}
     {trashOpen&&<Modal title="휴지통" variant="organize trash-panel" close={()=>setTrashOpen(false)}>
@@ -2528,7 +2552,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
-      refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFiles().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
+      refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFileUpdate().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
     {settings && me && !demo.enabled && <Modal docked={docked} key={settings} title={settings==="library"?"업무공간":"개인화"}
       close={()=>{
         if(settings==="library"&&picking)requestAnimationFrame(()=>attachButton.current?.focus());

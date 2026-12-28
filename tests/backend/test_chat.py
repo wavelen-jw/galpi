@@ -416,7 +416,10 @@ def test_search_excerpt_and_target_stay_in_the_selected_branch(env):
     run(c, cid, "다른 내용")
     head = c.get(path).json()["head"]
     assert "match" not in c.get("/api/chats").json()[0]
-    assert c.get("/api/chats", params={"q": "제목"}).json()[0]["match"]["kind"] == "title"
+    title_hit = c.get("/api/chats", params={"q": "제목"}).json()[0]
+    assert title_hit["match"]["kind"] == "title"
+    assert title_hit["preview"] == "second" and title_hit["scope"] == ""
+    assert "preview" not in c.get("/api/chats").json()[0]
     match = c.get("/api/chats", params={"q": "검색 STRASSE"}).json()[0]["match"]
     assert (match["turnId"], match["kind"], match["hit"]) == (first, "answer", "검색 Straße")
     assert c.get("/api/chats", params={"q": "내용 second"}).json() == []
