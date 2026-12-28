@@ -1,12 +1,9 @@
-.market-navigation,.market-tabs,.market-filters,.market-tools,.market-meta {
+.skill-shortcuts-nav,.market-filters,.market-tools,.market-meta {
   display:flex;align-items:center;flex-wrap:wrap;gap:7px;
 }
-.market-navigation {justify-content:space-between;margin:14px 0 6px;}
-.market-tabs {gap:2px;min-width:0;padding:3px;border-radius:11px;background:var(--well);}
-.market-tabs button {font-size:14px;font-weight:600;color:var(--sub);border-radius:8px;padding:8px 12px;}
-.market-tabs [aria-pressed=true] {background:var(--canvas);color:var(--strong);box-shadow:0 1px 4px #1913411c;}
-.market-navigation .primary {font-size:14px;padding:9px 13px;white-space:nowrap;}
-.writing-panel .market-note {margin:9px 0 2px;color:var(--sub);font-size:13px;line-height:1.55;}
+.skill-shortcuts-nav {justify-content:space-between;margin:14px 0 6px;}
+.skill-shortcuts-nav :is(.secondary,.primary) {font-size:14px;padding:9px 13px;white-space:nowrap;}
+.skill-refine summary {cursor:pointer;color:var(--sub);font-size:13px;padding:8px 0;}
 .market-filters {margin:2px 0 8px;}
 .market-filters select {
   flex:1 1 8.5em;max-width:100%;min-width:0;background:var(--well);color:var(--ink);
@@ -30,10 +27,7 @@
 .market-editor .market-required {display:flex;align-items:center;gap:7px;font-weight:500;font-size:14px;}
 .market-editor .market-required input {flex:none;accent-color:var(--strong);}
 @media(max-width:540px) {
-  .market-navigation {gap:8px;}
-  .market-tabs {flex:1 0 194px;flex-wrap:nowrap;}
-  .market-tabs button {flex:auto;white-space:nowrap;font-size:13px;padding:9px 6px;}
-  .market-navigation .primary {flex:0 0 auto;padding-inline:9px;font-size:13px;}
+  .skill-shortcuts-nav :is(.primary,.secondary) {padding-inline:9px;font-size:13px;}
   .market-filters select {font-size:16px;flex-basis:8em;}
   .market-categories {grid-template-columns:minmax(0,1fr);}
 }
@@ -41,5 +35,5 @@
   .market-tools .secondary {flex-grow:1;}
 }
 @media(max-width:370px) {
-  .market-navigation .primary {width:100%;}
+  .skill-shortcuts-nav button {flex:1 0 auto;}
 }

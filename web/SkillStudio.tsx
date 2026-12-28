@@ -246,7 +246,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
             }}>
               <option value="">기존 스킬 추가 · 지침만 참고</option>
               {catalog.filter(s=>!skills.some(t=>s.key===t.key)).map(s=><option key={s.key} value={s.key}>
-                {s.owned===undefined?"내장 스킬":s.owned?"내 스킬":"공유 스킬"} · {s.title}
+                {s.owned===undefined?"기본 제공":s.owned?"내 스킬":"공유 스킬"} · {s.title}
               </option>)}
             </select>
             {skills.map(s=><div className="studio-line" key={s.key}>

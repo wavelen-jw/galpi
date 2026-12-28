@@ -1404,7 +1404,7 @@ export function SelectionCard({
       {pin?.memo&&<small>함께 전달할 메모 · {pin.memo}</small>}
       {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
-        {d.missingFile ? (d.writing.weekly?"제출본 목록이 달라졌습니다. 주간업무보고 취합에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
+        {d.missingFile ? (d.writing.weekly?"제출본 목록이 달라졌습니다. 파일 합치기에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
       </p> : d.intent==="working" ? <details className="working-scope">
         <summary>{d.range==="1"?"위치 지정":"시작 문단 "+d.range}</summary>
         <label className="form-range">시작 문단
@@ -1497,7 +1497,7 @@ function OpenDocument({d}:{d:Control}){
 }
 function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
-  if (skills || typeof d.chooser==="object" || d.chooser==="newSkill" || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary auth={d.auth} pick={d.compose} files={d.writingFiles}
+  if (skills || typeof d.chooser==="object" || d.chooser==="newSkill" || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary key={typeof d.chooser==="object"?d.chooser.skill:String(d.chooser)} auth={d.auth} pick={d.compose} files={d.writingFiles}
     detailKey={typeof d.chooser==="object"?d.chooser.skill:undefined}
     resumeKey={d.chooser==="newSkill"?"new":d.chooser==="studio"?d.trialOrigin?.key:undefined}
     openTrial={({chat,turn},key)=>{

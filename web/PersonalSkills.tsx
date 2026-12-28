@@ -113,7 +113,12 @@ export function SkillMaterials({attachments,files,update,run,sharing=false,draft
   </div>;
 }
 
-export function PersonalSkill({auth,library,selected,files,back,close,pick,studio}:{
+export function skillUseLabel(key:string,activeSkill?:string) {
+  return activeSkill===key?"적용 중":activeSkill?"이 스킬로 교체":"이번 요청에 사용";
+}
+
+export function PersonalSkill({auth,library,activeSkill,selected,files,back,close,pick,studio}:{
+  activeSkill?:string;
   auth:HostAccess; library:PersonalCatalog; selected:PersonalSummary; studio?:(s:Skill)=>void; files:WritingFiles;
   back:()=>void; close:()=>void; pick:(choice:WritingChoice)=>void;
 }) {
@@ -239,7 +244,7 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
         {!!skill.attachments.length && <><h4>참고 자료</h4>{skill.attachments.map(a=>
           <p key={a.id}>{a.name} · {roles[a.role]}{a.available===false && " · 사용 불가"}{skill.owned&&sharing && (a.share?" · 공유":" · 나만 사용")}</p>)}</>}
         <div className="market-tools">
-          <b>{skill.owned || skill.added ? "내 도구" : "스킬 마켓"}</b>
+          <b>{skill.owned || skill.added ? "내 도구" : "공유받은 스킬"}</b>
           {skill.owned || skill.added ? <>
             <small>{skill.automatic ? "관련 요청에서 자동 선택할 수 있습니다." : "직접 선택할 때만 사용합니다."}</small>
             <button className="secondary" disabled={busy} onClick={()=>manage(skill,"auto")}>
@@ -274,7 +279,7 @@ export function PersonalSkill({auth,library,selected,files,back,close,pick,studi
             notify("나만 사용하는 사본을 만들었습니다.");editing(true);
           })}>내 스킬로 복제</button>
         </>}
-        <button className="primary" disabled={busy || unavailable || !!skill.connection?.required && !source} onClick={()=>pick(skillChoice(skill))}>이번 요청에 사용</button>
+        <button className="primary" disabled={busy || unavailable || !!skill.connection?.required && !source} onClick={()=>pick(skillChoice(skill))}>{skillUseLabel(skill.key,activeSkill)}</button>
       </>)}
     </div>
   </Modal>;

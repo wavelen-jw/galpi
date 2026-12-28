@@ -27,12 +27,13 @@ type Options = {
   start: Market["start"];
   upload: (file:File)=>void;
   openLibrary: ()=>void;
+  openCollections?: ()=>void;
 };
 
 // A plugin can follow a new conversation when opening a document. Connector
 // selections are short-lived grants and must never follow it or enter drafts.
 export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,blocked,store,bundleChat,
-  input,setInput,fail,work,start,upload,openLibrary}:Options) {
+  input,setInput,fail,work,start,upload,openLibrary,openCollections}:Options) {
   const account=demo?.workspace??"";
   const bindingFor=(id?:string)=>JSON.stringify([demo?.workspace,id,workspace,model,canConsult]);
   const binding=bindingFor(chat);
@@ -44,7 +45,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     bundleLink.bind(id,false);
   }
 
-  const [market,setMarket]=useState<{binding:string;entry?:Market["entry"]}>();
+  const [market,setMarket]=useState<{binding:string;entry?:Market["entry"];skillQuery?:string}>();
   const [sourceDialog,setSourceDialog]=useState<{binding:string;review?:string;source?:string}>();
   const [sourcePicks,setSourcePicks]=useState<{binding:string;items:ConnectorPick[]}>();
   const selectedSources=sourcePicks?.binding===binding?sourcePicks.items:[];
@@ -74,9 +75,20 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     pending.current?.abort();
     setMarket({binding,entry});
   }
+  function openSkillMarket(query:string) {
+    if(!canPickSkill||current()!==scope)return;
+    pending.current?.abort();
+    setMarket({binding,skillQuery:query});
+  }
+  // Escape closes only the top dialog. Leave the picker and its search in
+  // place until the user actually starts another action in the market.
+  function leaveMarket() {
+    setMarket(undefined);
+    if(market?.skillQuery!==undefined)work.choose(false);
+  }
   const performTool:Market["onAction"]=async(action,kind,item)=>{
     if(kind==="bundle" || current()!==scope)return;
-    setMarket(undefined);
+    leaveMarket();
     pending.current?.abort();
     if(kind==="plugin"){
       if(action!=="query"&&action!=="apply")void plugins.market(action,item?.id,item?.version,item?.permissions);
@@ -128,9 +140,14 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   </>;
   const dialogs=<>
     {marketOpen&&account&&<ToolMarket account={account} workspace={workspace} model={model} skills={canPickSkill}
+      skillQuery={market.skillQuery}
+      collections={openCollections&&!blocked?()=>{
+        if(current()!==scope)return;
+        leaveMarket();openCollections();
+      }:undefined}
       entry={demo?.toolBundles?market.entry:undefined} close={()=>setMarket(undefined)} onAction={performTool} start={(question,bundle)=>{
         if(current()!==scope)return;
-        setMarket(undefined);start(question,bundle);
+        leaveMarket();start(question,bundle);
       }}/>}
     {plugins.dialog}
     {canConsult&&sourceDialog?.binding===binding&&account&&<ConnectorSources account={account}
@@ -141,6 +158,6 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
       openLibrary={()=>{if(current()===scope){setSourceDialog(undefined);openLibrary();}}}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
   </>;
-  return {plugins,bundleLink,bindDocument,openMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
+  return {plugins,bundleLink,bindDocument,openMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
     shortcuts,sources,dialogs};
 }

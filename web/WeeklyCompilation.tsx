@@ -183,7 +183,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,method,backToCh
       <div className="weekly-actions" ref={actions}>
         <button className="primary" disabled={busy || !method || partial} onClick={()=>{
           if (!method || !files.prepareSummary(order)) return;
-          pick({spec:{key:method.key,sha256:method.sha256},title:"주간업무보고 취합 · 첫 쪽 요약",weekly:true,
+          pick({spec:{key:method.key,sha256:method.sha256},title:"파일 합치기 · 첫 쪽 요약",weekly:true,
             files:order,hint:order.length+"개 제출본에서 전체 요약 한 쪽만 작성합니다. 원문은 그대로 뒤에 붙입니다."});
         }}>첫 쪽 요약 추가</button>
         <button className="secondary" disabled={busy} onClick={()=>download(output,output.name)}>취합본 받기</button>

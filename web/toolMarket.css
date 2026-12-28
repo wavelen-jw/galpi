@@ -16,6 +16,12 @@
 .tm-tabs button {padding:9px 2px 11px;border-bottom:2px solid transparent;color:var(--sub);font-size:15px;font-weight:600}
 .tm-tabs button[aria-pressed=true] {color:var(--ink);border-color:var(--ink)}
 .tm-tabs button:hover {color:var(--strong)}
+.tm-collection {display:flex;align-items:center;gap:12px;padding:12px 15px;margin-bottom:14px;
+  width:100%;background:var(--well);color:var(--strong);border-radius:12px;text-align:left}
+.tm-collection:hover {background:var(--tint)}
+.tm-collection svg {flex:none}
+.tm-collection span {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;flex:1}
+.tm-collection small {color:var(--sub);font-size:13px;line-height:1.5;word-break:keep-all}
 .tm-bar {gap:10px 14px;margin:13px 0}
 .tm-bar label {display:inline-flex;align-items:center;gap:7px;color:var(--sub);min-height:34px}
 .tm-bar select {padding:6px 9px;border:1px solid var(--line);border-radius:10px;font-weight:500;color:var(--ink);background:var(--canvas)}

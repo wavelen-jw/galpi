@@ -960,6 +960,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     chatVisible:!settings && !sharedVersion && !coauthor && !collections && !openingInvite,
     signingOut:signingOut||otherTabLeaving,
     writingFiles:{
+      openSkillMarket:canConsult?query=>tools.openSkillMarket(query):undefined,
       weekly,permit:permitWriting,loadLibrary:loadWritingLibrary,spaces:me?.workspaces,
       files:selectedFiles,
       ...writingSources,
@@ -1022,9 +1023,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const blocked = busy || navigating || signingIn || work.blocked;
   const canPickSkill=!studio && work.enabled && !web && !correction && work.canPick;
   const bundleChat=acceptedChat??chat?.id??"";
+  const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
+  const directory=teams?.openPanel?teams:undefined;
+  const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   const tools=useChatTools({
     demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,canPickSkill,blocked,store:draftStore,bundleChat,
-    input,setInput:I,fail:E,work,
+    input,setInput:I,fail:E,work,openCollections,
     start:(question,bundle)=>void startChat(undefined,undefined,false,{question,bundle}),
     upload:file=>void navigate(()=>uploadBatch([file])),
     openLibrary:()=>openSettings("library",false,true),
@@ -1073,12 +1077,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     select(files.map(f=>f.id));
   }
   useEffect(()=>{if(work.writing || work.off)setLostSkill(false);},[work.writing,work.off]);
-  const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
   const focusChat=example?undefined:chat?.id;
   const [recentFiles,displayRecent]=useState<{client:typeof teams;items:RecentDocument[]}>();
   const [pinRevision,refreshPins]=useState(0);
-  const directory=teams?.openPanel?teams:undefined;
-  const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   const collectionCards=useCollectionCards(directory,
     !studio&&!example&&chat?.turns.some(proposal)?chat.id:undefined,!!collections,
     entry=>{setMobileOpen(false);showSettings(null);showCollections(entry);},
@@ -2400,7 +2401,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 I(prompt);requestComposerFocus(true);
               }}>판본별 변경점 비교</button>}
               {!comparing && work.enabled && work.canPick && work.writingFiles.files.filter(f=>/\.hwpx$/i.test(f.name)).length>=2 &&
-                <button type="button" className="secondary" disabled={blocked} onClick={()=>work.choose("weekly")}>주간업무보고 취합</button>}
+                <button type="button" className="secondary" disabled={blocked} onClick={()=>work.choose("weekly")}>파일 합치기</button>}
               {uploading && <span role="status">자료 등록 중 · {transfers.filter(f=>f.id || f.error).length}/{transfers.length}</span>}
               {transfers.map((item,i)=>item.progress!==undefined &&
                 <div className="upload" key={i}><span>{item.file.name}</span>

@@ -31,6 +31,7 @@ type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin">&{permissions?:string[]};
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
   entry?:{bundle:string;plugin?:string};
+  skillQuery?:string;collections?:()=>void;
   start:(question:string,bundle:string)=>void;
   onAction:(action:Action,kind:Kind,item?:ToolActionItem)=>void};
 type Origin="list"|"manage"|"notifications";
@@ -186,7 +187,7 @@ function Detail({account,item,continued,catalog,open,act,skills,busy,submit,show
   start:(question:string)=>void;showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
 }){
   const {kind}=item;
-  const manage=kind!=="bundle"&&(kind==="connector"?catalog.admin:kind==="plugin"||skills);
+  const manage=kind!=="bundle"&&(kind==="connector"?catalog.admin:kind==="plugin"||(skills&&!item.builtin));
   const usable=item.available&&(kind!=="skill"||skills);
   const canPublish=item.owned&&!item.builtin&&kind!=="connector";
   const exampleVersion=item.reviewVersion||item.marketVersion;
@@ -284,14 +285,14 @@ function Register({admin,skills,act}:{admin:boolean;skills:boolean;act:Props["on
 export function ToolMarket(props:Props){
   return <MarketSession key={JSON.stringify([props.account,props.model,props.workspace])} {...props}/>;
 }
-function MarketSession({account,model,workspace,skills,close,onAction,start,entry}:Props){
+function MarketSession({account,model,workspace,skills,close,onAction,start,entry,skillQuery,collections}:Props){
   const [catalog,load]=useState<Catalog>();
   const [tab,changeTab]=useState<typeof tabs[number]>("둘러보기");
-  const [type,filter]=useState<Kind|"">("");
+  const [type,filter]=useState<Kind|"">(skillQuery===undefined?"":"skill");
   const [owned,onlyMine]=useState(false);
   const [pinned,onlyPinned]=useState(false);
   const [order,sort]=useState<typeof orders[number]>("인기순");
-  const [term,search]=useState("");
+  const [term,search]=useState(()=>skillQuery?.slice(0,256)??"");
   const [field,setField]=useState("");
   const [page,open]=useState<Page>("list");
   const [boardFilter,setBoardFilter]=useState("all");
@@ -412,6 +413,10 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
     (order==="신규순"?b.created-a.created:b.popularity-a.popularity)||
     b.users-a.users||b.created-a.created||a.name.localeCompare(b.name,"ko"));
   const filtered=!!(type||field||owned||pinned||term||order!=="인기순");
+  // The collection workflow is not an installable tool. Offer its existing
+  // entry only to accounts that can open it, outside catalog counts and tabs.
+  const showCollection=!!collections&&tab==="둘러보기"&&!type&&!field&&!owned&&!pinned&&order==="인기순"&&
+    words.every(word=>compact("자료 취합").includes(word));
   function back(){
     if(page==="detail"&&fromBundle.current){
       const target=fromBundle.current;fromBundle.current="";
@@ -451,7 +456,11 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
           {tabs.map(label=><button key={label} aria-pressed={tab===label}
             onClick={()=>{changeTab(label);if(label==="공유받음")onlyMine(false);}}>{label}</button>)}
         </div>
-        {tab==="내 도구"&&<small>내장 도구와 직접 만들거나 추가·고정한 도구를 표시합니다. 작성 스킬에서 ‘내가 만들거나 추가한 스킬’을 선택하면 내장 스킬은 제외됩니다.</small>}
+        {showCollection&&<button type="button" className="tm-collection" aria-label="자료 취합 열기" disabled={busy} onClick={collections}>
+          <Icon name="report" size={19}/><span><b>자료 취합</b><small>기관별 제출을 요청하고 진행 상황과 종합보고서를 확인합니다.</small></span>
+          <Icon name="right" size={16}/>
+        </button>}
+        {tab==="내 도구"&&<small>기본 제공 도구와 직접 만들거나 추가·고정한 도구입니다.</small>}
         <div className="tm-bar">
           <div className="tm-types" role="group" aria-label="도구 유형">
             <button aria-pressed={!type} onClick={()=>filter("")}>전체</button>
@@ -489,7 +498,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
           <span aria-live="polite">{offset+1}–{offset+items.length} / {catalog.total}</span>
           <button className="secondary" disabled={busy||offset+size>=catalog.total!} onClick={()=>void send(undefined,undefined,undefined,offset+size)}>다음 페이지</button>
         </nav>}
-        {!items.length&&!busy&&!stale&&<div className="tm-empty">
+        {!items.length&&!busy&&!stale&&!showCollection&&<div className="tm-empty">
           <Icon name={filtered?"search":"book"} size={29}/>
           <b>{filtered?"조건에 맞는 도구가 없습니다.":tab==="공유받음"?"직접 공유받은 도구가 없습니다.":"표시할 도구가 없습니다."}</b>
           {filtered?<button className="secondary" onClick={reset}>검색과 필터 지우기</button>:
@@ -514,7 +523,11 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
         </div>
       </section>}
       {catalog&&page==="manage"&&<>
-        <Register admin={catalog.admin} skills={skills} act={onAction}/>
+        <Register admin={catalog.admin} skills={skills} act={(action,kind)=>{
+          if(action==="manage"&&kind==="skill"){
+            reset();changeTab("내 도구");filter("skill");go("list");
+          }else onAction(action,kind);
+        }}/>
         <SubmissionBoard items={catalog.items} busy={busy} filter={boardFilter} setFilter={setBoardFilter}
           show={key=>{backTo.current=key;void send(undefined,key);}}/>
       </>}
