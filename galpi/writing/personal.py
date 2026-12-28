@@ -83,7 +83,7 @@ class Save(Payload):
     emails: list[str] = Field(default_factory=list)
     attachments: list[Asset] = Field(default_factory=list, max_length=MAX_MATERIALS)
     tags: list[Annotated[str, Field(min_length=1, max_length=24)]] = Field(default_factory=list, max_length=8)
-    documentStyle: Literal["press", "public-report"] | None = None
+    documentStyle: Literal["press", "public-report", "spoken"] | None = None
     outputType: str = Field(default="", max_length=40)
     connection: Connection | None = None
 
@@ -213,7 +213,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         LEFT JOIN settings disabled ON disabled.name=:manual||p.id||'.'||:owner
         LEFT JOIN settings removed ON removed.name=:removed||p.id||'.'||:owner
         WHERE p.owner<>:owner AND (:auto=0 OR (x.pin IS NOT NULL AND disabled.name IS NULL AND removed.name IS NULL))
-        AND u.first_login IS NOT NULL AND NOT EXISTS (
+        AND (u.first_login IS NOT NULL OR (u.workspace=:publisher AND g.version IS NOT NULL)) AND NOT EXISTS (
             SELECT 1 FROM settings WHERE name=('work.suspended.' || u.workspace) AND value='1')),
         choice AS (
             SELECT *,version IS NOT NULL AND version<>pin AND
@@ -236,7 +236,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         FROM visible v WHERE (v.direct OR v.granted IS NOT NULL) AND (:auto=0 OR v.added=v.pin)
         AND (v.snapshot OR NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=v.id AND f.available=0
             AND ((v.direct AND f.published=1) OR f.id=ANY(v.granted))))
-        ORDER BY v.updated DESC,v.id""", dict(**audience, owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
+        ORDER BY v.updated DESC,v.id""", dict(**audience, publisher=tool_market_store.PUBLISHER, owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
                               discover=int(discovery), market=_MARKET, manual=_MANUAL, removed=preferences.REMOVED,
                               global_share=int(tool_market_store.allow_global_sharing(db))))
     for r in rows:
@@ -263,7 +263,7 @@ def _summary(row, owned) -> dict:
                 owned=owned, added=added, audience=row["audience"], sha256=row["pin"],
                 automatic=bool(row["automatic"] and (owned or added)),
                 removed=bool(row["removed"]), updatedEdition=bool(accepted and not added),
-                **({"documentStyle": meta["documentStyle"]} if meta.get("documentStyle") in ("press","public-report") else {}),
+                **({"documentStyle": meta["documentStyle"]} if meta.get("documentStyle") in ("press","public-report","spoken") else {}),
                 tags=meta.get("tags", []), outputType=meta.get("outputType", ""),
                 **({"connection": meta["connection"]} if meta.get("connection") else {}),
                 attached=bool(row["attached"]),

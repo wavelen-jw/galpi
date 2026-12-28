@@ -725,7 +725,7 @@ class Run(engine.Run):
                     self.document_plan = plan
                     plan.record(proof)
                     proof["delivery"] = "document"
-                    if not plan.single_pass:
+                    if not plan.single_pass and proof.get("style") == "public-report":
                         from .onedit.context import REPORT_STYLE
                         context["style"] = REPORT_STYLE
                 proof["deliveredSha256"] = digest(context["guide"].encode())

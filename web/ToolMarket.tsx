@@ -65,7 +65,7 @@ function Tags({item,continued,detail=false}:{item:MarketItem;continued:boolean;d
     {item.kind==="agent"&&<span>{item.installed?"내 도구에 등록됨":"미등록"}</span>}
     {item.kind==="skill"&&!item.operation&&(item.removed?<span>미등록</span>:
       item.installed&&<span>{item.automatic?"자동 선택":"직접 선택만"}</span>)}
-    {item.builtin?<span>기본 제공</span>:<>
+    {item.builtin?(item.kind!=="skill"&&<span>기본 제공</span>):<>
       {item.owned?<span>내가 등록</span>:item.direct&&<span>직접 공유</span>}
       {!reviewShown&&(item.published?<span>{audience(item)}{item.marketVersion&&item.version!==item.marketVersion?" · "+version(item,item.marketVersion):""}</span>:
         item.owned&&<span>{item.status?statuses[item.status]:"미게시"}</span>)}
@@ -473,7 +473,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
           {tabs.map(label=><button key={label} aria-pressed={tab===label}
             onClick={()=>{changeTab(label);if(label==="공유받음")onlyMine(false);}}>{label}</button>)}
         </div>
-        {tab==="내 도구"&&<small>기본 제공 도구와 직접 만들거나 추가·고정한 도구입니다.</small>}
+        {tab==="내 도구"&&<small>등록하거나 고정한 도구와 직접 만든 도구입니다.</small>}
         <div className="tm-bar">
           <div className="tm-types" role="group" aria-label="도구 유형">
             <button aria-pressed={!type} onClick={()=>filter("")}>전체</button>

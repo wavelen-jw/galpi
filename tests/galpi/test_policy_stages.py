@@ -622,7 +622,7 @@ def test_luna_report_draft_keeps_skill_pin_and_records_actual_delivery(key):
     assert proof["deliveredSha256"] == digest(luna.writing.encode())
 
 
-def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
+def test_retired_admin_fields_migrate_into_distinct_editions():
     from galpi.instruction_settings import registry
     from galpi.writing.profiles import draft_key
     from galpi.writing.stages import plan
@@ -634,12 +634,12 @@ def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
             assert groups["draft"]["weekly"][1] == writing._weekly_guide(item)
             assert "format_" + key not in groups["layout"]
             continue
-        assert ("purpose_" + key in groups["first"]) == (key in writing.PROFILES)
+        assert "purpose_" + key not in groups["first"]
         draft, layout = draft_key(key), "format_" + key
         guide, proof = writing.builtin(item, "manual")
         original = plan(item, guide, system_draft=True)
-        assert original.content == groups["draft"][draft][1]
-        assert original.method == groups["draft" if item.get("singlePass") else "layout"][layout][1]
+        assert draft not in groups["draft"]
+        assert layout not in groups["draft"] and layout not in groups["layout"]
         config = {draft: "원고 " + key, layout: "서식 " + key, "page": "한 쪽", "finish": "완성"}
         updated = plan(item, guide, system_draft=True, config=config)
         updated.record(proof)

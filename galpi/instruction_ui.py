@@ -112,7 +112,7 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
     <style>{STYLE}</style><body><header><nav>
     <svg class="brand" aria-hidden="true" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M1 5q7-2 14 2v22q-7-4-14-2zM31 5q-7-2-14 2v22q7-4 14-2z"/>
     <path stroke="white" d="M5 11q3-.4 6 1m-6 4q3-.4 6 1m10-5q3-1.4 6-1m-6 6q3-1.4 6-1"/></svg>
-    <strong>모두의 행정AI</strong><span>관리자</span><a href="/work/ops">운영 현황 {icon("arrow")}</a></nav></header>
+    <strong>모두의 행정AI</strong><span>관리자</span><a href="{url}?starters=1">신규 가입 스킬</a><a href="/work/ops">운영 현황 {icon("arrow")}</a></nav></header>
     <main><form method="post" action="{url}" autocomplete="off">
     <input type="hidden" name="revision" value="{escape(revision)}">
     <div class="title"><h1>AI 지침 관리</h1><span id="count" aria-live="polite" data-error="{int(status != 200)}"></span>
@@ -120,7 +120,7 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
     {notice}
     <div class="flow" role="radiogroup" aria-label="작성 단계">{tabs[0]}<div class="chain">
     {tabs[1]}{icon("arrow")}{tabs[2]}{icon("arrow")}{tabs[3]}</div>{tabs[4]}</div>
-    <p class="route">{icon("info")}<span>일반 질문은 바로 답변합니다. 스킬을 직접 지정하면 1차 집필부터 시작하며, Gemma 4 31B의 2차 편집 후 사용자가 검토합니다.</span></p>
+    <p class="route">{icon("info")}<span>일반 질문은 바로 답변합니다. 스킬별 지침은 스킬 만들기에서 관리합니다. 2차 편집이 설정된 스킬만 집필 후 Gemma 4 31B를 사용합니다.</span></p>
     <div class="workspace"><aside hidden><button id="toggle" type="button" aria-expanded="false">{icon("list")}<span></span>{icon("arrow")}</button>
     <div class="browser"><label class="search">{icon("search")}<input type="search" placeholder="전체 지침 검색" aria-label="전체 지침 검색"></label>
     <div class="list">{"".join(links)}<p hidden>일치하는 지침이 없습니다.</p></div></div></aside>

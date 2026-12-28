@@ -44,7 +44,8 @@ class Bridge(Policy):
             return data
         if data.get("mode") == "compose":
             exact(data, "mode writing")
-            spec = data["writing"]
+            from ..writing import starters
+            spec = starters.resolve(db, data["writing"])
             from ..backend.request_models import conversation_only, restricted_input
             if isinstance(spec, dict) and "studio" in spec:
                 from ..writing import studio

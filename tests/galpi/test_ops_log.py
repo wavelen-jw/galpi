@@ -342,16 +342,16 @@ def test_instruction_admin_permissions_validation_and_restore(browsers, monkeypa
     other = browsers()
     register(other, SECOND)
     defaults = {k: v for entries in registry().values() for k, (_, v, _) in entries.items()}
-    payload = dict(defaults, step="draft", revision="", report="문단 1\r\n</textarea><script>1</script>", solar="")
+    payload = dict(defaults, step="draft", revision="", intent_compose="문단 1\r\n</textarea><script>1</script>", solar="")
     assert other.get(URL).status_code == other.post(URL, data=payload).status_code == 403
     assert c.post(URL, data=payload, headers={"Origin": "https://other.invalid"}).status_code == 403
-    assert c.post(URL, data=dict(payload, report="  ")).status_code == 400
+    assert c.post(URL, data=dict(payload, intent_compose="  ")).status_code == 400
     assert c.post(URL, data=dict(payload, extra="x")).status_code == 400
     assert c.post(URL, data=dict(payload, luna="x"*1501)).status_code == 400
     assert c.post(URL, data=dict(payload, base="x"*2500001)).status_code == 413
-    response = c.post(URL + "?item=report", data=payload)
+    response = c.post(URL + "?item=intent_compose", data=payload)
     assert response.status_code == 200 and "저장했습니다" in response.text
-    assert response.url.params["item"] == "report"
+    assert response.url.params["item"] == "intent_compose"
     assert 'data-step="draft" data-focus="1"' in response.text
     assert response.text.count("<textarea ") == len(defaults)
     assert response.text.count("<script") == 1
@@ -363,6 +363,6 @@ def test_instruction_admin_permissions_validation_and_restore(browsers, monkeypa
     assert c.post(URL, data=payload).status_code == 409
     store = c.web.work.state.store
     current, rev = load(store)
-    assert current["solar"] == "" and current["report"] == payload["report"].replace("\r\n", "\n")
-    assert c.post(URL, data=dict(payload, revision=rev, reset_solar="1", reset_report="1")).status_code == 200
+    assert current["solar"] == "" and current["intent_compose"] == payload["intent_compose"].replace("\r\n", "\n")
+    assert c.post(URL, data=dict(payload, revision=rev, reset_solar="1", reset_intent_compose="1")).status_code == 200
     assert load(store)[0] == DEFAULTS

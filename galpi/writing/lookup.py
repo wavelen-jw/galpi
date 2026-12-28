@@ -77,6 +77,8 @@ def previous_method(store, row, target, methods):
     if not target:
         return None
     with store.db() as db:
+        from .starters import _value, MIGRATION
+        migrated = _value(db, MIGRATION) if str(row["owner"]).startswith("@account-") else {}
         rows = store.admitted(db, row["owner"], row["parent"], row["epoch"],
                               row["provider"], row["workspace"])
     visible = {r["id"]: r for r in rows if r["access"] in ("raw", "shared")}
@@ -101,6 +103,13 @@ def previous_method(store, row, target, methods):
             return key, prior["answer"], prior["question"], target
         if prior["access"] != "raw":
             continue
+        legacy = key if used.get("kind") == "builtin" else "policy-report"
+        pin = used.get("sha256") if used.get("kind") == "builtin" else receipt.get("reportMethodSha256")
+        if (record := migrated.get(legacy)) and used.get("delivery") not in ("revision", "multiple"):
+            new = record["key"]
+            if (pin in (record["old"], *_PREVIOUS_STYLES.get(legacy, ()))
+                    and methods.get(new, {}).get("sha256") == record["sha256"]):
+                return new, prior["answer"], prior["question"], target
         if (used.get("kind") == "builtin" and used.get("delivery") not in ("revision", "multiple")
                 and _known_guide(methods, key, used.get("sha256"))):
             return key, prior["answer"], "", None
@@ -156,7 +165,8 @@ class Lookup:
         self.store, self.owner = store, owner
         self.query = row["question"] if row else ""
         try:
-            self.methods = {m["key"]: m for m in catalog() if m["key"] in PROFILES}
+            if not str(preference_owner or owner).startswith("@account-") and not getattr(store, "common", False):
+                self.methods = {m["key"]: m for m in catalog() if m["key"] in PROFILES}
         except HTTPException:
             # A missing library must not take ordinary chat or evidence lookup down.
             self.failed = True

@@ -32,9 +32,9 @@ _SEARCH = {
 }
 
 
-def entries():
+def entries(*, operations_only=False):
     """Project reviewed editions without changing their IDs, guides or hashes."""
-    for item in catalog():
+    for item in catalog(operations_only=operations_only):
         key = item["key"]
         if not item.get("styleTitle") and item.get("operation") != "compile-hwpx":
             continue
@@ -46,6 +46,9 @@ def entries():
 
 
 def registered(db, owner, *, include_removed=False):
+    if owner.startswith("@account-"):
+        yield from entries(operations_only=True)
+        return
     items = list(entries())
     modes = preferences.modes(db, owner, [i["key"] for i in items if not i.get("operation")])
     for item in items:

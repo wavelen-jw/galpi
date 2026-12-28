@@ -33,7 +33,7 @@ class Linked(personal.Payload):
 
 class Trial(personal.Payload):
     studio: Literal["test"]
-    documentStyle: Literal["press", "public-report"] | None = None
+    documentStyle: Literal["press", "public-report", "spoken"] | None = None
     prompt: str = Field(min_length=1, max_length=4000)
     attachments: list[Linked] = Field(default_factory=list, max_length=personal.MAX_MATERIALS)
     existing: personal.Pin | None = None
@@ -132,10 +132,12 @@ def _turns(db, owner, selected, view, destination, workspace):
 
 def _materials(db, owner, request, store, destination, workspace):
     records = _turns(db, owner, request.turns, store, destination, workspace)
+    from .starters import resolve
     methods = None
     for n, skill in enumerate(request.skills, 1):
-        if skill.key.startswith("personal-"):
-            item = personal.check(db, owner, skill.model_dump(), "manual")
+        spec = resolve(db, skill.model_dump())
+        if spec["key"].startswith("personal-") or str(owner).startswith("@account-"):
+            item = personal.check(db, owner, spec, "manual")
             prompt = personal._content(db, item)["prompt"]
         else:
             if methods is None:

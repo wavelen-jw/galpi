@@ -20,7 +20,7 @@ import {TemplateShelf} from "./TemplateShelf";
 import "./skillStudio.css";
 
 export type StudioOptions={model:string; models:ModelInfo[];account:string};
-type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:(SkillPin & {owned?:boolean;starterPrompt?:string;starterDescription?:string;style?:string;inputs?:string})[];
+type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:PersonalSummary[];
   original?:Skill;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
 type SkillPin=Pick<PersonalSummary,"key"|"sha256"|"title">;
 const pin=({key,sha256,title}:SkillPin)=>({key,sha256,title});
@@ -41,8 +41,8 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const {models,account}=options;
   const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
   const [trialModel,chooseTrial]=useState(()=>models.find(m=>m.id==="luna")?.id??model);
-  const starters=catalog.filter(s=>s.starterPrompt && (s.style==="press"||s.style==="public-report"));
-  const report=starters.find(s=>s.style==="public-report");
+  const starters=catalog.filter(s=>(s.added||s.owned)&&s.documentStyle&&!s.attached&&!s.connection);
+  const emptyStages=(spoken:boolean)=>sections("## 1차 집필\n\n## 2차 편집\n\n## 출력 서식\n"+(spoken?"":"\n## 한 쪽 분량\n"));
   const [request,describe]=useState("");
   const [turns,select]=useState<SelectedTurn[]>([]);
   const [skills,include]=useState<SkillPin[]>(original?[pin(original)]:[]);
@@ -85,7 +85,8 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const initialPrompt=original?.prompt??"";
   const fields={...market,title:draft.title,description:draft.description,
     prompt:draft.rules.map(ruleText).join("\n").trim()};
-  const invalidReport=market.documentStyle==="public-report"&&!validReport(fields.prompt);
+  const staged=market.documentStyle==="public-report"||market.documentStyle==="spoken";
+  const invalidReport=staged&&!validReport(fields.prompt,market.documentStyle==="spoken");
   const retained=original?.attachments??[];
   const additions=materials.filter(m=>!retained.some(a=>a.original===m.source));
   const linked=[...retained,...additions.filter(m=>m.linked)];
@@ -123,9 +124,9 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         roles:materials.map(d=>d.role)};
       const result=await run(request.trim()||"선택한 자료로 스킬 초안을 작성해 주세요.",materials.map(d=>d.source!),spec);
       const next=parseDraft(result.turn.answer,sources,original);
-      if(market.documentStyle==="public-report"){
+      if(staged){
         const start=draft.rules.findIndex(r=>r.text.startsWith("## 2차 편집\n"));
-        const rest=start>=0?draft.rules.slice(start):sections(report?.starterPrompt??"").slice(1);
+        const rest=start>=0?draft.rules.slice(start):emptyStages(market.documentStyle==="spoken").slice(1);
         next.rules=[{text:"## 1차 집필",refs:[]},...next.rules,...rest];
       }
       edit(next);
@@ -263,7 +264,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
             }}>
               <option value="">기존 스킬 추가 · 지침만 참고</option>
               {catalog.filter(s=>!skills.some(t=>s.key===t.key)).map(s=><option key={s.key} value={s.key}>
-                {s.owned===undefined?"기본 제공":s.owned?"내 스킬":"공유 스킬"} · {s.title}
+                {s.owned?"내 스킬":"공유 스킬"} · {s.title}
               </option>)}
             </select>
             {skills.map(s=><div className="studio-line" key={s.key}>
@@ -285,41 +286,39 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         <p>근거를 확인하고 일회성 조건, 실명, 수치와 철회한 요청은 지워 주세요.</p>
         <fieldset className="skill-form" disabled={locked}>
           {!original && !fields.prompt && !draft.title && !draft.description && <div className="studio-presets">
-            {starters.map(s=><button className="secondary" type="button" key={s.key} onClick={()=>{
-              edit({title:"나의 "+s.title,description:s.starterDescription??"",
-                rules:sections(s.starterPrompt!),sources:{}});
+            {starters.map(s=><button className="secondary" type="button" key={s.key} onClick={()=>void perform("loading",async()=>{
+              const skill=await hostApi<Skill>(auth,"personal-get",{key:s.key});
+              if(skill.sha256!==s.sha256){issue("판본이 변경됐습니다. 스킬 목록을 다시 열어 주세요.");return;}
+              edit({...initial(skill),title:"나의 "+s.title});
               setExpand(false);
-              setMarket({...market,documentStyle:s.style==="public-report"?"public-report":"press"});changed();
-            }}><b>{s.title} 지침으로 시작</b>
-              <small>{s.style==="public-report"?"집필 후 Gemma 4 편집":"선택 모델로 한 번에 집필"}</small>
+              setMarket(metadata(skill));changed();
+            })}><b>{s.title} 지침으로 시작</b>
+              <small>{s.documentStyle==="press"?"선택 모델로 한 번에 집필":"집필 후 Gemma 4 편집"}</small>
             </button>)}
           </div>}
           <label>한/글 서식
             <select aria-label="한/글 서식" value={market.documentStyle??""} onChange={e=>{
               const style=e.target.value;
-              if(market.documentStyle==="public-report"&&validReport(fields.prompt)){
+              const two=style==="spoken"||style==="public-report";
+              let text=fields.prompt;
+              if(staged){
                 if(!confirm("1차 집필 지침만 남기고 편집과 서식 지침을 뺄까요?"))return;
-                edit({...draft,rules:sections(fields.prompt.slice("## 1차 집필\n".length).split("\n## 2차 편집")[0])});
+                text=text.replace(/^## 1차 집필\n?/,"").split("\n## 2차 편집")[0].trim();
               }
-              if(style==="public-report"&&report?.starterPrompt&&!fields.prompt.startsWith("## 1차 집필\n")){
-                const defaults=sections(report.starterPrompt);
-                const rules=fields.prompt?[{text:"## 1차 집필",refs:[]},...draft.rules]:[defaults[0]];
-                edit({...draft,rules:[...rules,...defaults.slice(1)]});
-              }
-              setMarket({...market,documentStyle:style==="press"||style==="public-report"?style:undefined});changed();
+              if(two||staged) edit({...draft,rules:two?[{text:"## 1차 집필\n"+text,refs:[]},...emptyStages(style==="spoken").slice(1)]:sections(text)});
+              setMarket({...market,documentStyle:style==="press"||two?style:undefined});changed();
             }}>
               <option value="">일반 문서</option><option value="press">보도자료</option>
-              {(report||market.documentStyle==="public-report")&&<option value="public-report">보고서</option>}
+              <option value="public-report">보고서</option><option value="spoken">말씀자료</option>
             </select>
           </label>
           {market.documentStyle && <div className="studio-flow">
-            <b>{market.documentStyle==="public-report"?"선택 모델로 집필 → Gemma 4로 편집":"선택 모델로 한 번에 집필"}</b>
-            <small>{starters.find(s=>s.style===market.documentStyle)?.inputs}</small>
+            <b>{staged?"선택 모델로 집필 → Gemma 4로 편집":"선택 모델로 한 번에 집필"}</b>
             {market.documentStyle==="public-report"&&<small>한 쪽 분량 지침은 한 쪽을 요청할 때만 적용합니다. 부분 수정은 지정한 범위만 고칩니다.</small>}
           </div>}
           <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
             change={patch=>{edit({...draft,...patch});changed();}}/>
-          {invalidReport&&<small role="alert">보고서의 1차 집필, 2차 편집, 출력 서식, 한 쪽 분량을 모두 입력하세요.</small>}
+          {invalidReport&&<small role="alert">{market.documentStyle==="spoken"?"말씀자료의 1차 집필, 2차 편집, 출력 서식을 모두 입력하세요.":"보고서의 1차 집필, 2차 편집, 출력 서식, 한 쪽 분량을 모두 입력하세요."}</small>}
           <MarketEditor auth={auth} value={market} model={trialModel} workspace={files.workspace} onChange={value=>{
             if(value.connection?.id!==market.connection?.id)setSelection(undefined);
             setMarket(value);changed();

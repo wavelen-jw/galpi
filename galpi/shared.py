@@ -151,6 +151,8 @@ def ensure(db, uid, models):
     if not any(m in ACCOUNT_MODELS for m in models):
         return
     home = library(uid, PAIR[0])
+    from .writing import starters
+    starters.ensure(db, home)
     if db.execute("SELECT 1 FROM users WHERE id=?", (home,)).fetchone():
         return
     if not db.in_transaction:

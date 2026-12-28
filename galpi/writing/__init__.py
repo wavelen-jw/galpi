@@ -18,7 +18,7 @@ def _weekly_guide(item):
     return REPORT_SHAPE + "\n" + cover.strip()
 
 
-def catalog():
+def catalog(*, operations_only=False):
     """Read only reviewed packages. Never resolve a path supplied by a client."""
     try:
         result = []
@@ -26,6 +26,8 @@ def catalog():
         if manifest.is_symlink():
             raise ValueError
         for key, expected in json.loads(manifest.read_text("utf8")).items():
+            if operations_only and key != "weekly-compilation":
+                continue
             if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", key):
                 raise ValueError
             folder = ROOT / key
@@ -63,7 +65,7 @@ def catalog():
                     item["starterDescription"] = meta["purpose"]
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
-        if not PROFILES.keys() <= {item["key"] for item in result}:
+        if not operations_only and not PROFILES.keys() <= {item["key"] for item in result}:
             raise ValueError
         return result
     except (OSError, KeyError, ValueError, IndexError, TypeError, AttributeError):
@@ -135,7 +137,7 @@ def bind(db, owner, files, spec, *, selected=False):
     if type(spec) is not dict or not all(type(v) is str for v in spec.values()):
         raise bad
     if set(spec) == {"key", "sha256"}:
-        for item in catalog():
+        for item in catalog(operations_only=str(owner).startswith("@account-")):
             if item["key"] == spec["key"] and item["sha256"] == spec["sha256"]:
                 if item.get("operation") == "compile-hwpx":
                     if selected or len(files)<2:

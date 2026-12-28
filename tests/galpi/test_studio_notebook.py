@@ -48,7 +48,7 @@ def test_checkpoint_survives_new_session_and_rejects_stale_edits(browsers, site)
     assert notebook(a, "checkpoint", key="new", revision=first, snapshot=state).status_code == 409
     assert act(a, "save", studioRevision=first, **PUBLIC).status_code == 409
     assert act(a, "save", studioRevision=second, **(PUBLIC | {"prompt": "UNREVIEWED"})).status_code == 409
-    assert not act(a, "list").json()["items"]
+    assert not any(x["owned"] for x in act(a, "list").json()["items"])
     assert notebook(a, "load", key="new").json()["snapshot"] == revised
 
 
@@ -127,8 +127,8 @@ def test_press_starter_trial_and_private_skill(browsers, site):
     c = browsers()
     register(c)
     model = site.models[0]
-    item = next(s for s in c.post(LUNA+"/onedit/writing-skills",json={}).json() if s["key"]=="press-release")
-    prompt = item["starterPrompt"]
+    item = next(i for i in c.post(LUNA+"/onedit/personal-list",json={}).json()["items"] if i.get("documentStyle")=="press")
+    prompt = act(c, "get", key=item["key"]).json()["prompt"]
     spec = dict(documentStyle="press", prompt=prompt)
     state = snapshot()
     state.update(market=dict(documentStyle="press"), draft=dict(
@@ -160,8 +160,8 @@ def test_report_starter_trial_manual_auto_and_revision(browsers, site):
     c=browsers()
     register(c)
     model=site.models[0]
-    item=next(i for i in c.post(LUNA+"/onedit/writing-skills",json={}).json() if i["key"]=="policy-report")
-    prompt=item["starterPrompt"]
+    item = next(i for i in c.post(LUNA+"/onedit/personal-list",json={}).json()["items"] if i.get("documentStyle")=="public-report")
+    prompt = act(c, "get", key=item["key"]).json()["prompt"]
     spec=dict(documentStyle="public-report",prompt=prompt)
     state=snapshot()
     state.update(market=dict(documentStyle="public-report"),draft=dict(

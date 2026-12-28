@@ -27,14 +27,15 @@ type Pick = (choice:WritingChoice)=>void;
 // Public titles, examples and search aliases are shared with the tool market.
 // The browser only supplies presentation icons. Personal skills retain their own metadata.
 const methodIcons:Record<string,SymbolName> = {
-  "policy-report":"report", "press-release":"file", "speaking-notes":"quote", "weekly-compilation":"copy",
+  "public-report":"report", press:"file", spoken:"quote",
 };
 type Entry = Method | PersonalSummary;
 function skillIcon(m:Entry):SymbolName {
-  return "owned" in m ? (m.owned ? "book" : "people") : methodIcons[m.key] ?? "book";
+  if ("owned" in m) return methodIcons[m.documentStyle??""] ?? (m.owned ? "book" : "people");
+  return m.operation==="compile-hwpx" ? "copy" : "book";
 }
 function names(m:Entry):string[] {
-  return "owned" in m ? [m.title] : [m.title,...(m.aliases??[])];
+  return "owned" in m ? [m.title,...(m.tags??[])] : [m.title,...(m.aliases??[])];
 }
 function choice(m:Entry):WritingChoice {
   if ("owned" in m) return skillChoice(m);
@@ -79,10 +80,10 @@ function useCatalog(auth?:HostAccess) {
 }
 
 // Present all authorized skills together. Origin is a filter, not a second market.
-const categories = ["내 스킬","직접 만든 스킬","추가한 공유 스킬","기본 제공","받은 공유 스킬"] as const;
+const categories = ["내 스킬","직접 만든 스킬","추가한 공유 스킬","직접 실행","받은 공유 스킬"] as const;
 function origin(m:Entry):typeof categories[number] {
   if ("owned" in m) return m.owned?"직접 만든 스킬":m.added?"추가한 공유 스킬":"받은 공유 스킬";
-  return "기본 제공";
+  return "직접 실행";
 }
 const groupsByUse=["자동 선택 가능","직접 선택","직접 실행","자료 확인 필요"] as const;
 function group(m:Entry):typeof groupsByUse[number] {
@@ -294,7 +295,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
     <div className="panel-body" role="status">편집한 초안과 시험 결과를 불러오고 있습니다.</div>
   </Modal>;
   if(studio && files.studio && personal)return <SkillStudio auth={auth} files={files} options={files.studio}
-    catalog={[...personal.items.filter(m=>!m.removed),...(methods??[]).filter(m=>m.styleTitle)]} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
+    catalog={personal.items.filter(m=>!m.removed)} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
     back={()=>enter(undefined)} saved={item=>{select(item);enter(undefined);}}/>;
   if(selected && personal)return <PersonalSkill auth={auth} activeSkill={activeSkill} selected={selected} library={personal} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
@@ -330,7 +331,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
         {skill.attached && <span>참고 자료</span>}
         {linked && <span className={!source && !sources.loading?"market-update":""}>
           {source?.name || (sources.loading?"자료원 확인 중":sources.error?"자료원 확인 필요":"자료원 이용 불가")} · {linked.required?"필수":"선택"}</span>}
-      </span> : <span className="market-meta"><span>기본 제공</span></span>}
+      </span> : <span className="market-meta"><span>직접 실행</span></span>}
     </span>
     <Icon name="right" size={16}/>
     </button>;
@@ -366,7 +367,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
             <option>전체</option>{categories.map(label=><option key={label}>{label}</option>)}
           </select>
         </div>
-        {category!=="기본 제공" && !!(tags.length || outputs.length || sharing.length>1 || tag || output || audience) &&
+        {category!=="직접 실행" && !!(tags.length || outputs.length || sharing.length>1 || tag || output || audience) &&
           <details className="skill-refine">
           <summary>태그·결과물·공유 범위{(tag||output||audience)&&" · 필터 적용 중"}</summary>
           <div className="market-filters">

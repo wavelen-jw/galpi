@@ -107,7 +107,7 @@ class Plan:
             return self.writing
         from .definition import STEPS
         return "\n".join(f"## {name}\n{value}" for name,value in zip(
-            STEPS, (self.content, self.finish, self.method, self.compression)))
+            STEPS, (self.content, self.finish, self.method, self.compression)) if value)
 
     def record(self, proof):
         proof.update(singlePass=self.single_pass, deliveredSha256=digest(self.writing.encode()),
@@ -202,10 +202,14 @@ def from_prompt(prompt, style):
     if style == "press":
         content, sep, layout = prompt.partition("\n## 출력 서식")
         return Plan("press-release", content, sep.lstrip("\n")+layout, compression="", single_pass=True) if sep else None
-    if style != "public-report":
+    if style not in ("public-report", "spoken"):
         return None
     fields = re.split(r"^## (1차 집필|2차 편집|출력 서식|한 쪽 분량)[ \t]*$", prompt, flags=re.M)
-    if fields[0].strip() or tuple(fields[1::2]) != STEPS or not all(x.strip() for x in fields[2::2]):
+    expected = STEPS[:3] if style == "spoken" else STEPS
+    if fields[0].strip() or tuple(fields[1::2]) != expected or not all(x.strip() for x in fields[2::2]):
         raise HTTPException(422, "editor_writing_selection")
+    if style == "spoken":
+        content, finish, method = (v.strip() for v in fields[2::2])
+        return Plan("speaking-notes", content, method, finish, "")
     content, finish, method, page = (v.strip() for v in fields[2::2])
     return Plan("policy-report", content, method, finish, page)
