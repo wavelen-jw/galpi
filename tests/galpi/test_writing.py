@@ -28,7 +28,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 13, "event-plan": 5, "press-release": 4}.get(item["key"], 3)
+        assert item["version"] == receipt["version"] == {"policy-report": 14, "event-plan": 5, "press-release": 4}.get(item["key"], 3)
         assert item["shared"] in guide and "꼬리표" in item["shared"]
         assert (REPORT in guide) == (item["key"] == "event-plan")
         assert ("○와 -만" in item["principles"]) == (item["key"] == "event-plan")

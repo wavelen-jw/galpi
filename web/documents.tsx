@@ -283,7 +283,7 @@ export function useDocuments(o: Options) {
   useEffect(() => {
     if (!e) return;
     const warn = (event: BeforeUnloadEvent) => {
-      if (e.unsaved || e.working || e.operation || e.pendingSave) {
+      if ((e.unsaved && !e.unchanged) || e.working || e.operation || e.pendingSave || e.state?.composition) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -315,8 +315,15 @@ export function useDocuments(o: Options) {
         return false;
     } else if (e?.unsaved) {
       if(e.canBackUp) {
-        if(!window.confirm(e.unchanged?"저장본과 내용이 같습니다. 문서를 닫을까요?":"변경 내용을 계정 임시본으로 남기고 닫을까요? 정식 저장은 문서에서 저장을 눌러 주세요.")) return false;
-        try { await e.run(()=>e.flushDraft()); }
+        const matched=e.unchanged;
+        if(!matched && !window.confirm("변경 내용을 계정 임시본으로 남기고 닫을까요? 정식 저장은 문서에서 저장을 눌러 주세요.")) return false;
+        try {
+          await e.run(()=>e.flushDraft());
+          if(matched && !e.unchanged){
+            o.issue("문서 상태가 바뀌었습니다. 변경 내용을 확인한 뒤 다시 닫으세요.");
+            return false;
+          }
+        }
         catch (err) { o.issue(explain(err)); return false; }
       } else if (!window.confirm("마지막으로 보관한 이후의 변경 내용은 사라집니다. 별도 다운로드 없이 닫을까요?")) return false;
     }
