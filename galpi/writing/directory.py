@@ -52,6 +52,7 @@ def registered(db, owner, *, include_removed=False):
         mode = modes.get(item["key"], "auto")
         if mode == "off" and not include_removed:
             continue
-        if not item.get("operation"):
-            item.update(automatic=mode == "auto", removed=mode == "off")
-        yield item
+        if item.get("operation"):
+            yield item
+        else:
+            yield dict(item, automatic=mode == "auto", removed=mode == "off")
