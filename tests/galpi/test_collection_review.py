@@ -76,12 +76,12 @@ def test_structure_titles_headers_and_uncertain_entries():
 
 
 @pytest.fixture
-def project(manager):
+def project(manager, request):
     user = manager.headers["X-Galpi-Workspace"]
     fields = dict(
         requestId="review", title="교육 조사", deadline="2027-01-01", names=json.dumps(["가람시", "누리군"])
     )
-    item = manager.post(JOBS, data=fields, files={"file": ("교육.hwpx", form())}).json()
+    item = manager.post(JOBS, data=fields, files={"file": ("교육.hwpx", getattr(request, "param", None) or form())}).json()
     job = item["id"]
     target = item["targets"][0]["id"]
     store = manager.web.work.state.store

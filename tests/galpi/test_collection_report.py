@@ -1131,6 +1131,18 @@ def test_validated_institution_grid_uses_row_labels_and_reconciles_totals():
         ("동부", survey("12명", "36만원", "0명", "0만원", "12명", "36만원")),
         ("서부", survey("8명", "24만원", "5명", "15만원", "13명", "39만원")),
     ]]
+    paired = facts.institution_grid(rows, "", paired=True)
+    assert paired["grid"][1][1:] == ["12/36", "0/0", "12", "36"]
+    assert paired["grid"][-1][1:] == ["20/60", "5/15", "25", "75"]
+    from galpi.collection_manuscript import InvalidManuscript, manuscript
+    slots = dict(기준="기준", 현황="현황", 기한="기한", M1="25명", 계산=paired["detail"])
+    unverified = OUTLINE.replace("신청 절차의 공통 애로 점검", "1차 비중 93%")
+    with pytest.raises(InvalidManuscript):
+        manuscript(unverified, slots)
+    _, repaired = manuscript(unverified, slots, recover_calculation=True)
+    assert repaired[3]["repair"] and "20명(80%)" in repaired[3]["auto"]
+    assert repaired[-1]["auto"] == "추가 교육 수요 확인 검토"
+    assert "93%" not in str(repaired)
     table = facts.institution_grid(rows, "")
     assert table["grid"] == [["기관", "1차", "2차", "인원(명)", "예산(만원)"],
                              ["동부", "12", "0", "12", "36"], ["서부", "8", "5", "13", "39"],
@@ -1140,3 +1152,51 @@ def test_validated_institution_grid_uses_row_labels_and_reconciles_totals():
     assert "동부 | 12 | 0" in next(report.manuscripts("집계", report.overlay([table], {})))[0]
     rows[1].update(facts.analyze(survey("8명", "24만원", "", "", "8명", "24만원"), template))
     assert facts.institution_grid(rows, "") is None
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+def test_once_consent_only_for_current_receipts(manager, project, job, superseded):
+    _, _, _, deliver = project
+    _, change, refresh = job
+    provider = manager.web.models.allowed["luna"]
+    deliver(form("교육 20명"), 1)
+    first = refresh()
+    assert change("save", once=True, ai=True, aiFullText=True, aiModel=first["aiModel"],
+                  aiBinding=first["aiBinding"], instruction="이번에만 분석").is_success
+    provider.replies.extend(["초안", OUTLINE])
+    if not superseded:
+        once = refresh()
+        assert once["aiUsed"] and not once["aiRequested"] and once["instruction"] == first["instruction"]
+        assert "이번에만 분석" in json.dumps(provider.inputs, ensure_ascii=False)
+    deliver(form("교육 25명"), 2)
+    updated = refresh()
+    assert not updated["aiUsed"] and len(provider.inputs) == (0 if superseded else 2)
+
+
+def _rounds(a=None, b=None):
+    def row(label, value):
+        return (label, "", "") if value is None else (label, f"{value}명", f"{value * 3}만원")
+    return form(rows=[("회차", "인원", "예산"), row("1차", a), row("2차", b),
+                      row("합계", None if a is None else a + b)])
+
+
+@pytest.mark.parametrize("project", [_rounds()], indirect=True)
+def test_report_calculation_and_repair(manager, project, job):
+    path, _, _, deliver = project
+    _, change, refresh = job
+    provider = manager.web.models.allowed["luna"]
+    first, second = manager.get(path).json()["targets"]
+    deliver(_rounds(12, 0), 1, agency=first["id"])
+    deliver(_rounds(8, 5), 2, agency=second["id"])
+    current = refresh()
+    assert change("save", ai=True, once=True, aiFullText=True, aiModel=current["aiModel"],
+                  aiBinding=current["aiBinding"], instruction="회차별 인원과 예산, 신청 인원 비중을 알려줘.").is_success
+    text = OUTLINE.replace("교육 실적은 {M1}", "교육 실적은 {M1}, 예산 {M2}").replace(
+        "신청 절차의 공통 애로 점검", "{평균}\n○ 1차 비중 93%")
+    provider.replies.extend(["## A1\n참여\n## A2\n참여", "개요 {M1}", text])
+    result = refresh()
+    assert result["status"] == "ready", result["recovery"]
+    assert result["repairNotes"] and not result["aiRequested"] and len(provider.inputs) == 3
+    assert "기관당 평균 인원 12.5명" in line(result, "examples")["text"]
+    assert "1차 20명(80%)" in line(result, "analysis2")["text"]
+    assert line(result, "breakdown")["grid"][-1] == ["계", "20/60", "5/15", "25", "75"]

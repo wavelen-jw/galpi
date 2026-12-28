@@ -229,3 +229,36 @@ def test_retry_schedule_survives_postgres_restore_and_restart(
         assert ready["status"] == "ready" and ready["recovery"]["state"] == "recovered"
         assert "20명" in line(ready, "metrics")["text"]
     assert job[0]()["recovery"]["events"] == scheduled["recovery"]["events"][:1]
+
+
+def test_partial_is_local_only_after_number_failure(manager, project, job, advance_report):
+    provider = manager.web.models.allowed["luna"]
+    _, _, _, deliver = project
+    _, _, refresh = job
+    deliver(form("교육 20명"), 1)
+    old = refresh()["current"]
+    enable(job)
+    for i in range(len(recovery.DELAYS) + 1):
+        provider.replies.extend(["초안", OUTLINE.replace("{M1}", "9999명")])
+        result = refresh()
+        if i < len(recovery.DELAYS):
+            advance_report(result)
+    assert result["status"] == "failed" and result["current"] == old
+    assert "20명" in result["partial"]["text"] and "9999" not in str(result["partial"])
+
+
+def test_once_can_withdraw_before_retry(manager, project, job):
+    _, _, _, deliver = project
+    _, change, refresh = job
+    provider = manager.web.models.allowed["luna"]
+    deliver(form("교육 20명"), 1)
+    first = refresh()
+    assert change("save", once=True, ai=True, aiFullText=True, aiModel=first["aiModel"],
+                  aiBinding=first["aiBinding"]).is_success
+    provider.replies.extend(["초안", OUTLINE.replace("{M1}", "9999명")])
+    pending = refresh()
+    assert pending["oncePending"] and pending["recovery"]["state"] == "scheduled"
+    assert change("save", ai=False).is_success
+    result = refresh()
+    assert result["status"] == "ready" and not result["aiUsed"] and not result["oncePending"]
+    assert len(provider.inputs) == 2

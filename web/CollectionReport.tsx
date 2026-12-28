@@ -40,6 +40,9 @@ export function NumericAudit({board,view,busy}:{board:Board;view:(p:Preview)=>vo
 }
 export type Report={
   audit?:Audit[];
+  oncePending?:boolean;
+  repairNotes?:string[];
+  partial?:Pick<Line,"id"|"text"|"grid"|"detail">|null;
   recovery?:Recovery|null;
   status:"waiting"|"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
   instruction:string;current:ReportFile|null;confirmed:ReportFile[];lines:Line[];
@@ -187,6 +190,16 @@ export function CollectionReport(props:Actions & {initialSettings?:boolean;onSet
       status==="waiting"&&<small>{report.ai?"첫 제출이 반영되면 AI가 보고서를 작성합니다.":"첫 제출이 반영되면 자동 집계로 보고서를 만듭니다."}</small>}
     {status==="review"&&<div className="report-warning" role="status">직접 쓴 문장과 새 자료가 달라졌습니다. 보고서 검토에서 변경안을 확인하세요.</div>}
     {status==="failed"&&<div role="alert">{report.error}</div>}
+    {report.status==="failed"&&report.partial&&<details open>
+      <summary>제출본 집계로 만든 부분 초안 · 미확정</summary>
+      <p>새 보고서로 저장되지 않았습니다. 기관별 원문과 단위를 확인하세요.</p>
+      <p>{report.partial.text}</p><ComparisonTable line={report.partial}/>
+    </details>}
+    {report.oncePending&&<p role="status">현재 반영본만 AI로 작성 중입니다. 다음 제출부터는 자동 집계합니다.
+      {report.recovery&&<button disabled={busy} onClick={()=>void act("/report",
+        {version:report.version,action:"save",ai:false}).catch(e=>fail(failure(e)))}>복구 중단 후 자동 집계</button>}
+    </p>}
+    {report.repairNotes?.map((note,i)=><p role="status" key={i}>{note}</p>)}
     {report.recovery&&<RecoveryNotice progress={report.recovery}/>}
     {(!current||needsConsent)&&settings}
     {current&&<details className="report-extras">
@@ -235,7 +248,7 @@ function periodNotice(title:string,cutoff:number){
   return <p className="report-update">취합명에 적힌 {period[0].trim()}은 집계 기준일보다 뒤입니다. 계획과 실적 중 어느 수치인지 확인하세요.</p>;
 }
 
-function ComparisonTable({line}:{line:Line}){
+function ComparisonTable({line}:{line:Pick<Line,"id"|"grid"|"detail">}){
   if(!line.grid)return null;
   const [head,...rows]=line.grid;
   return <div className="report-grid">
@@ -258,6 +271,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
   const [edits,write]=useState<Record<string,string>>({});
   const [instruction,guide]=useState(draft.instruction);
   const [ai,analyze]=useState(draft.ai);
+  const [once,chooseOnce]=useState(false);
   const [error,fail]=useState("");
   const editing=mode==="review";
   // Choosing AI in the creation form is intent, not authorization. Only the
@@ -279,7 +293,8 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
     write(next);
     if(instruction===draft.instruction)guide(report.instruction);
     if(ai===draft.ai||providerChanged)analyze(report.ai);
-    load(report);fail("");mark(true);
+    if(once)analyze(report.ai);
+    chooseOnce(false);load(report);fail("");mark(true);
   }
   function amend(line:Line,text:string){
     const values={...edits};
@@ -294,7 +309,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
     fail("");
     // Editing text or instructions must never grant model access.
     const consent=enableAI!==draft.ai||staleModel?
-      {ai:enableAI,aiModel:draft.aiModel,aiBinding:draft.aiBinding,aiFullText:enableAI}:{};
+      {ai:enableAI,...(enableAI&&once?{once:true}:{}),aiModel:draft.aiModel,aiBinding:draft.aiBinding,aiFullText:enableAI}:{};
     const fields=name==="save"?(editing?{edits}:{instruction,...consent}):line?{line}:{};
     try{
       await act("/report",{version:draft.version,action:name,...fields});
@@ -364,17 +379,22 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
         {draft.aiModel?<div className="report-ai">
           {starting?<strong>한 쪽 보고서 자동 작성</strong>:
             <label><input type="checkbox" data-initial-focus aria-describedby="report-transfer report-privacy report-history-transfer"
-              checked={ai} disabled={busy||providerChanged} onChange={e=>analyze(e.target.checked)}/>AI 분석으로 보고서 전체 작성</label>}
+              checked={ai} disabled={busy||providerChanged} onChange={e=>{analyze(e.target.checked);chooseOnce(false);}}/>AI 분석으로 보고서 전체 작성</label>}
+          {(starting||ai)&&!draft.aiRequested&&board.applied>0&&<label>
+            <input type="checkbox" checked={once} disabled={busy||changed} onChange={e=>chooseOnce(e.target.checked)}/>
+            현재 반영본만 한 번 분석
+          </label>}
+          {once?<p id="report-transfer">동의하면 <strong>{draft.aiModel}</strong> 모델에 현재 반영본의 본문·표 텍스트, 취합명, 기한, 기준 시각, 이번 보고 지침과 집계 수치를 보냅니다. 이전 원고는 보내지 않습니다. 실패 시 같은 반영본으로 자동 복구를 시도합니다. 다음 제출부터는 자동 집계가 유지됩니다.</p>:<>
           <p>기관 자료가 반영될 때마다 AI가 주요 결과와 차이, 후속 조치를 정리합니다.</p>
           <p id="report-transfer">동의하면 <strong>{draft.aiModel}</strong> 모델에 <strong>현재와 이후 반영본의 본문·표 텍스트 전체</strong>와 취합명, 기한, 기준 시각, 보고 지침, 집계 수치를 보냅니다.</p>
-          <p id="report-history-transfer">갱신할 때는 이전 AI 원고와 변경 전 수치·사업명도 보냅니다. 직접 고친 문장은 보내지 않고 유지합니다.</p>
+          <p id="report-history-transfer">갱신할 때는 이전 AI 원고와 변경 전 수치·사업명도 보냅니다. 직접 고친 문장은 보내지 않고 유지합니다.</p></>}
           <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일, 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
         </div>:!staleModel&&<p>현재 사용할 수 있는 AI 모델이 없습니다. 자동 집계는 그대로 이용할 수 있습니다.</p>}
         <label>보고서에서 강조할 내용 (선택)
           <textarea aria-label="보고 지침" value={instruction} rows={2} disabled={busy}
             placeholder="시간 절감 효과를 중심으로 작성해 주세요." onChange={e=>guide(e.target.value)}/>
         </label>
-        <small>{starting?"창을 닫으면 AI로 보내지 않고 자동 집계만 사용합니다. 보고 지침에서 나중에 변경할 수 있습니다.":
+        <small>{once?"이번 보고 지침은 저장된 지침을 바꾸지 않습니다.":starting?"창을 닫으면 AI로 보내지 않고 자동 집계만 사용합니다. 보고 지침에서 나중에 변경할 수 있습니다.":
           "입력한 지침은 이 취합의 보고서를 갱신할 때마다 적용됩니다."}</small>
       </>}
     </div>
@@ -395,9 +415,9 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
             onClick={()=>dirty?void action("save",undefined,false):close()}>자동 집계만 사용</button>
           {draft.aiModel&&<button className="primary" disabled={blocked}
             aria-describedby="report-transfer report-history-transfer report-privacy"
-            onClick={()=>void action("save",undefined,true)}>{busy?"저장 중…":"동의하고 AI 작성"}</button>}
+            onClick={()=>void action("save",undefined,true)}>{busy?"저장 중…":once?"동의하고 한 번 작성":"동의하고 AI 작성"}</button>}
         </>:<button className="primary" disabled={(!dirty&&!staleModel)||blocked||invalid} onClick={()=>void action("save")}>
-          {busy?"저장 중…":editing?"수정 저장":activating?"동의하고 AI 작성":(!editing&&draft.aiRequested&&!ai)?"자동 집계로 전환":"지침 저장"}
+          {busy?"저장 중…":editing?"수정 저장":activating?(once?"동의하고 한 번 작성":"동의하고 AI 작성"):(!editing&&draft.aiRequested&&!ai)?"자동 집계로 전환":"지침 저장"}
         </button>}
       </div>
     </div>

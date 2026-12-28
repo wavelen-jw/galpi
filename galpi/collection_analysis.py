@@ -300,21 +300,26 @@ def collect(store, job, items):
     return out
 
 
-def audit(db, job):
+def audit(db, job, *, preview=None):
     """Read only current, immutable receipts. Never expose cached body or model input."""
     rows = db.execute(
-        """SELECT t.id, t.applied, t.name, json_extract(f.facts,'$.audit') FROM hwpx_targets t
+        """SELECT t.id, t.applied, t.name, json_extract(f.facts,'$.audit'),
+               CASE WHEN ?=1 THEN json_extract(f.facts,'$.amounts') END,
+               CASE WHEN ?=1 THEN json_extract(f.facts,'$.breakdown') END FROM hwpx_targets t
            JOIN hwpx_submissions h ON h.target=t.id AND h.id=t.applied
            JOIN sources s ON s.id=h.source
            LEFT JOIN collection_report_facts f ON f.job=t.collection AND f.target=t.id
              AND f.applied=t.applied AND f.hash=s.hash
-           WHERE t.collection=? ORDER BY t.ordinal""", (job,)
+           WHERE t.collection=? ORDER BY t.ordinal""", (int(preview is not None), int(preview is not None), job)
     )
     result = []
-    for target, applied, name, raw in rows:
+    for target, applied, name, raw, amounts, series in rows:
         detail = json.loads(raw) if raw else {}
         if not detail.pop("blankCheck", False):
             detail = {}
+        if preview is not None and detail and not detail["problems"] and amounts and series:
+            preview.append(dict(name=name, audit=detail, cases=0, amounts=safe_amounts(json.loads(amounts)),
+                                breakdown=json.loads(series)))
         result.append(dict(target=target, applied=applied, name=name, pending=not detail,
                            **(detail or dict(cells=[], problems=[], metrics=[], truncated=False))))
     return result
@@ -398,7 +403,20 @@ def aggregate(records, instruction):
     return metrics, evidence
 
 
-def institution_grid(records, instruction):
+def _aligned_series(records, key, counts):
+    series = []
+    for i, record in enumerate(records):
+        matches = [v["values"] for v in record.get("breakdown", []) if (v["label"], v["unit"]) == key]
+        if len(matches) != 1 or sum(Decimal(x) for _, x in matches[0]) != counts[i]:
+            return []
+        values = {k: Decimal(v) for k, v in matches[0]}
+        if series and values.keys() != series[0].keys():
+            return []
+        series.append(values)
+    return series
+
+
+def institution_grid(records, instruction, *, paired=False):
     """A compact table only for fully comparable, validated submissions."""
     if not 2 <= len(records) <= 8 or any(r.get("audit", {}).get("problems") for r in records):
         return
@@ -411,13 +429,8 @@ def institution_grid(records, instruction):
     if not common:
         return
     label, unit = common[0]
-    series = []
-    for i, record in enumerate(records):
-        matches = [v["values"] for v in record.get("breakdown", []) if (v["label"], v["unit"]) == common[0]]
-        if len(matches) != 1 or sum(Decimal(x) for _, x in matches[0]) != totals[common[0]][i]:
-            break
-        series.append(dict(matches[0]))
-    axes = list(series[0]) if len(series) == len(records) and all(s.keys() == series[0].keys() for s in series) else []
+    series = _aligned_series(records, common[0], totals[common[0]])
+    axes = list(series[0]) if series else []
     keys = common[:min(3, 5-len(axes))]
     columns = [[Decimal(s[a]) for s in series] for a in axes]
     columns.extend([totals[k][i] for i in range(len(records))] for k in keys)
@@ -426,6 +439,18 @@ def institution_grid(records, instruction):
         return
     grid = [headings, *[[name, *map(fmt, values)] for name, values in zip(names, zip(*columns))],
             ["계", *(fmt(sum(col)) for col in columns)]]
+    secondary = []
+    if paired and axes and len(keys) > 1:
+        secondary = _aligned_series(records, keys[1], totals[keys[1]])
+        if secondary and secondary[0].keys() == series[0].keys():
+            # Render paired values only if both axes reconcile independently.
+            secondary.append({a: sum(r[a] for r in secondary) for a in axes})
+            for j, axis in enumerate(axes, 1):
+                grid[0][j] = f"{axis}({unit}/{keys[1][1]})"
+                for row, amounts in zip(grid[1:], secondary):
+                    row[j] += "/" + fmt(amounts[axis])
+        else:
+            secondary = []
     detail = ""
     if axes:
         total = sum(columns[len(axes)])
@@ -436,7 +461,8 @@ def institution_grid(records, instruction):
             if total > 0 and all(min(c) >= 0 for c in columns[:len(axes)]):
                 percent = (100 * value / total).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
                 share = f"({fmt(percent)}%)"
-            parts.append(f"{axis} {fmt(value)}{unit}{share}")
+            amount = f" · {keys[1][0]} {fmt(secondary[-1][axis])}{keys[1][1]}" if secondary else ""
+            parts.append(f"{axis} {fmt(value)}{unit}{share}{amount}")
         detail = label + " · " + ", ".join(parts)
     summary = ", ".join(f"{name} {value}{unit}" for name, value in
                         ((row[0], row[1+len(axes)]) for row in grid[1:-1]))

@@ -28,6 +28,7 @@ class Change(BaseModel):
     edits: dict[str, str] = Field(default_factory=dict)
     line: str = ""
     ai: bool | None = None
+    once: bool = False
     aiFullText: bool = False
     aiModel: str = ""
     aiBinding: str = ""
@@ -161,6 +162,16 @@ def cover_inputs(db, job, source, user):
     return [dict(hash=row["hash"]), *items]
 
 
+def pending_once(db, job, run):
+    if run["state"] != "pending" or run["destination"]:
+        return
+    row = db.execute("SELECT value FROM settings WHERE name=?", ("collection.once." + job,)).fetchone()
+    if row:
+        grant = json.loads(row[0])
+        if grant["version"] == run["version"] and grant["generation"] == run["generation"]:
+            return grant
+
+
 def describe(store, db, job, user):
     run: Any = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
     if not run:
@@ -186,9 +197,22 @@ def describe(store, db, job, user):
         progress = None
         error = "보고서가 현재 반영본과 일치하지 않습니다. 다시 작성해 주세요."
     name, pin, _ = model(store, db, user)
+    preview = [] if status == "failed" and progress and any(
+        e["category"] in ("number", "output", "format", "empty") for e in progress["events"]
+    ) else None
+    audit = analysis.audit(db, job, preview=preview)
+    partial = None
+    if preview and len(preview) == len(audit):
+        values, ranked, totals, _, _ = analysis.measures(preview, run["instruction"])
+        summary = [f"{name} 합계 {value}" for (name, value), key in zip(values, ranked)
+                   if len(totals[key]) == len(preview)]
+        if summary:
+            table = analysis.institution_grid(preview, run["instruction"], paired=True) or {}
+            partial = dict(id="breakdown", text=" · ".join(summary), grid=table.get("grid"),
+                           detail=table.get("detail"))
     return dict(
         status=status,
-        audit=analysis.audit(db, job),
+        audit=audit, partial=partial,
         version=run["version"],
         requested=run["requested"],
         waiting=waiting,
@@ -203,7 +227,9 @@ def describe(store, db, job, user):
         ai=bool(pin and run["destination"] == pin),
         aiModel=name,
         aiRequested=bool(run["destination"]),
+        oncePending=bool(pending_once(db, job, run)),
         aiBinding=binding(job, pin),
+        repairNotes=[r["repair"] for r in lines if r.get("repair")],
         aiUsed=bool(prior and prior["ai_used"]),
         aiFullText=bool(lines and lines[0].get("aiFullText")),
         aiSources=lines[0].get("aiSources") if lines else None,
@@ -217,9 +243,12 @@ def change(store, db, job, user, data):
                       VALUES(?,1,0,0,'waiting')""", (job,))
         run = db.execute("SELECT * FROM collection_report_runs WHERE job=?", (job,)).fetchone()
     require(run)
+    if data.once:
+        require(data.action == "save" and data.ai and not data.edits and not run["destination"]
+                and run["generation"] > 0 and run["state"] != "waiting", 409)
     withdrawing = bool(
         data.action == "save" and data.ai is False and not data.edits
-        and run["destination"] and recovery.events(run["problem"])
+        and recovery.events(run["problem"]) and (run["destination"] or pending_once(db, job, run))
     )
     require(run["version"] == data.version and (run["state"] != "pending" or withdrawing), 409)
     prior = latest(db, job)
@@ -268,6 +297,15 @@ def change(store, db, job, user, data):
             edits[key]["subjects"] = rows[key].get("subjects")
         else:
             del edits[key]
+    # Scope ad-hoc consent to one immutable applied set and report version.
+    # Never set the recurring destination or replace the ongoing instructions.
+    key = "collection.once." + job
+    db.execute("DELETE FROM settings WHERE name=?", (key,))
+    if data.once:
+        grant = dict(version=data.version + 1, generation=run["generation"],
+                     destination=destination, instruction=instruction)
+        db.execute("INSERT INTO settings(name,value) VALUES(?,?)", (key, dump(grant)))
+        destination, instruction = "", run["instruction"]
     require(
         db.execute(
             """UPDATE collection_report_runs SET version=version+1,edits=?,instruction=?,destination=?,
@@ -327,6 +365,8 @@ def manuscripts(title, rows):
                     continue
                 text = row["text"]
                 if not row["edited"] and level:
+                    if row.get("omitShort"):
+                        continue
                     if (
                         row["id"] == "examples" and not row.get("raw")
                         and not any(ref.startswith("M") or ref in ("기한", "기준", "현황") for ref in row.get("refs", []))
@@ -410,6 +450,10 @@ def claim(store, job):
                 (job,),
             ).fetchone()
         )
+        if once := pending_once(db, job, task):
+            task.update(once=True, destination=once["destination"], instruction=once["instruction"])
+        else:
+            db.execute("DELETE FROM settings WHERE name=?", ("collection.once." + job,))
         history = recovery.events(task["problem"])
         task["recovery"] = history[-1] if history else None
         task["total"] = db.execute("SELECT count(*) FROM hwpx_targets WHERE collection=?", (job,)).fetchone()[
@@ -518,6 +562,14 @@ async def layouts(store, task, facts):
                 title = result_title(name, interim)
             elif interim:
                 title = result_title(title, interim)
+            draft = [row for row in draft if row["id"] != "breakdown"]
+            if draft and draft[0].get("aiSources") == len(facts):
+                table = analysis.institution_grid(facts, task["instruction"], paired=True)
+                if table:
+                    if any("계산" in row.get("refs", []) for row in draft):
+                        table["detail"] = ""
+                        table["omitShort"] = True
+                    draft.append(table)
             for markdown, selected in manuscripts(title, overlay(briefing.integrate(task, draft, facts), edits)):
                 yield markdown, selected, guard
     else:
@@ -537,7 +589,7 @@ async def build(bridge, job):
     stage = "source"
     try:
         facts = await asyncio.to_thread(analysis.collect, store, job, items)
-        task["movement"] = briefing.movement(task, facts)
+        task["movement"] = None if task.get("once") else briefing.movement(task, facts)
         stage = "ai" if task["destination"] else "layout"
         error = "overflow"
         async for markdown, selected, guard in layouts(store, task, facts):
@@ -586,6 +638,10 @@ async def build(bridge, job):
             db.execute("BEGIN IMMEDIATE")
             if failure:
                 recovery.record(db, task, *failure)
+            if task.get("once"):
+                db.execute("""DELETE FROM settings WHERE name=? AND EXISTS(
+                    SELECT 1 FROM collection_report_runs WHERE job=? AND version=? AND state<>'pending')""",
+                           ("collection.once." + job, job, task["version"]))
             # Only the holder can release a lease. A newer submission may
             # have superseded this version while the outside work ran.
             db.execute(

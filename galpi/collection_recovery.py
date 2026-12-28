@@ -31,7 +31,8 @@ ACTIONS = {
     "ai": "보고 지침에서 모델과 전송 범위를 확인하세요.",
     "refused": "보고 지침과 전송 자료를 확인하거나 자동 집계를 선택하세요.",
     "connection": "연결 상태를 확인한 뒤 다시 작성하세요.",
-    "output": "보고 지침을 조정하거나 자동 집계를 선택하세요.",
+    "output": "필수 항목을 중심으로 보고 지침을 줄이거나 자동 집계를 선택하세요.",
+    "number": "기관별 집계 원본에서 단위와 합계를 확인하고 비율은 분자와 기준 합계를 지정해 주세요.",
     "overflow": "직접 수정한 문장이나 보고 지침을 조정하세요.",
     "timeout": "잠시 후 다시 작성하세요.",
     "runtime": "온편집 연결을 확인한 뒤 다시 작성하세요.",
@@ -59,6 +60,10 @@ def describe(run, prior):
         last = failures[-1]
         action = ACTIONS.get(last["category"], "다시 작성하거나 보고 지침에서 자동 집계를 선택하세요.")
         error = last["reason"] + " " + action
+        if last["category"] in ("output", "format", "empty"):
+            first = next((e for e in failures if e["category"] == "number"), None)
+            if first:
+                error += " 앞선 수치 검증에서 " + first["reason"] + " " + ACTIONS["number"]
     elif run["state"] == "pending":
         state = "running" if run["lease"] else "scheduled"
         if not run["lease"]:

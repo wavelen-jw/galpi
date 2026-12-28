@@ -223,7 +223,7 @@ def resolve(text, slots, section=None, paragraph=None):
     return re.sub(SLOT.pattern + r"([」』”’]?)(?:(으로|로|은|는|이|가|을|를|과|와)(?![가-힣]))?", render, text)
 
 
-def manuscript(text, slots, previous=None):
+def manuscript(text, slots, previous=None, *, recover_calculation=False):
     """Resolve identifiers only in the finished manuscript, never in provider history."""
     lines = _lines(text)
     title = re.sub(r"^#{1,3}\s*", "", next(lines, ""))
@@ -274,7 +274,20 @@ def manuscript(text, slots, previous=None):
         counts[section] += 1
         paragraph += 1
         number = counts[section]
-        raw = _bind(raw, slots, totals, section, number)
+        repair = ""
+        try:
+            raw = _bind(raw, slots, totals, section, number)
+        except InvalidManuscript as exc:
+            # Never loosen numeric validation or reuse a failed sentence.
+            # A complete locally verified calculation can replace one unlinked
+            # finding. Leave protected revisions and all other guards intact.
+            if (not recover_calculation or exc.code not in ("number", "ambiguous_number")
+                    or section != 2 or link or previous or "계산" not in slots or "계산" in used
+                    or "M1" not in used):
+                raise
+            raw = "{계산}"
+            repair = (exc.reason + " 해당 문단만 제출본의 세부 합계와 비중으로 다시 작성했습니다. "
+                      "기관별 집계표와 제출 원문을 확인하세요.")
         # Remove only an exact duplicate caption, never an edited sentence
         # or a parenthesis carrying scope, evidence or a separate judgement.
         lead = re.fullmatch(r"\(([가-힣A-Za-z ·]+)\)\s+(.+)", raw)
@@ -288,6 +301,8 @@ def manuscript(text, slots, previous=None):
         if number > 1:
             key = "examples" if section == 2 and number == 2 else f"{key}{number - 1}"
         row: dict[str, Any] = dict(id=key, section=caption, auto=value, short=value, refs=refs, raw=raw)
+        if repair:
+            row["repair"] = repair
         if link:
             row.update(link=link[2], added=link[2] == "+", invalidated=bool(link[1]))
         rows.append(row)
