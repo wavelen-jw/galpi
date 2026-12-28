@@ -54,7 +54,7 @@ def catalog():
                 item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
                             methodSha256=expected, version={"public-report": 5, "press": 4}.get(style, 3))
                 if key == "policy-report":
-                    item.update(version=13, operation="draft-format", principles=POLICY_LAYOUT)
+                    item.update(version=14, operation="draft-format", principles=POLICY_LAYOUT)
                 # Pin both stages. A cached choice cannot silently change the second request.
                 guide = _guide(item)
                 item["sha256"] = digest((guide + ("\0"+POLICY_FORMAT if key=="policy-report" else "")).encode())

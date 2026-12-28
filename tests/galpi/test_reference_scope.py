@@ -346,3 +346,44 @@ def test_comparison_requires_the_sent_change_and_correct_edition(length):
     current.question = BOUNDARY + json.dumps(current.records)
     current.records.clear()
     assert not pair()
+
+
+@pytest.mark.parametrize("model", ["luna", "solar"])
+def test_explicit_workspace_filename_precedes_similar_titles(browsers, site, model):
+    c = browsers()
+    register(c)
+    home = LUNA if model == "luna" else SOLAR
+    recorder = site.models[0 if model == "luna" else 1]
+    name = "course_B.txt"
+    target = upload(c, home, "최종 결정\n교육 장소 누리관\n주관 교육과", name)
+    for other in ("course_B.md", "course-B.txt", "course B.txt"):
+        upload(c, home, "미승인별관 교육 장소 담당 부서 원문 검색", quote(other))
+    recorder.replies = ["가상 응답"]
+    say(c, _thread(c, home), model, f"내 업무공간의 미분류 파일 {name} 원문을 검색해서 교육 장소와 담당 부서를 알려줘.")
+    from tests.galpi.test_linked_work import work
+    assert [d["source"] for d in work(recorder) if d.get("passages")] == [target]
+    payload = json.dumps(recorder.inputs, ensure_ascii=False)
+    assert "누리관" in payload and "교육과" in payload
+    assert "미승인별관" not in payload
+
+
+def test_literal_filename_with_spaces_keeps_distinct_explicit_requests():
+    from galpi.recall import _named_files
+
+    files = {"a": {"name": "교육 계획.txt"}, "b": {"name": "계획.txt"}}
+    assert _named_files(files, {}, (), "교육 계획.txt에서 찾아줘")[0] == {"a"}
+    assert _named_files(files, {}, (), "교육 계획.txt와 계획.txt 비교")[0] == {"a", "b"}
+
+
+def test_literal_filename_is_not_a_permission_grant(browsers, site):
+    c = browsers()
+    register(c)
+    model = site.models[0]
+    file_id = upload(c, LUNA, "비공개장소 산들관", "one.txt")
+    for route, enabled in [("/personalize", False), (f"/files/{file_id}/permission", False)]:
+        assert c.put(LUNA + route, json={"enabled": enabled}).is_success
+        if route != "/personalize":
+            assert c.put(LUNA + "/personalize", json={"enabled": True}).is_success
+        model.replies = ["자료를 확인할 수 없음"]
+        say(c, _thread(c, LUNA), "luna", "업무공간 one.txt에서 교육 장소를 알려줘.")
+        assert "산들관" not in str(model.inputs[-1])

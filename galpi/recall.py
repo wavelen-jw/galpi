@@ -11,6 +11,7 @@ from itertools import batched, takewhile
 import json
 import re
 import time
+import unicodedata
 
 from galpi.backend import history, materials
 from galpi.backend.compaction import policy
@@ -457,7 +458,7 @@ def _named_rows(db, owner, key, title, question, anchors):
 def _files(ev, db, words, linked, selected, files, ranks, hits, named, question):
     """Explicit application and latest saved revision are independent signals."""
     applied = {m["applied"] for m in selected if m.get("applied")}
-    candidates = sorted((sid for sid in files if sid in ranks), key=lambda k: -ranks[k])
+    candidates = sorted((sid for sid in files if sid in ranks), key=lambda k: (k not in named, -ranks[k]))
     latest = {}
     for key, f in files.items():
         latest.setdefault(f["series"] or key, key)
@@ -610,6 +611,29 @@ def _chosen(db, owner, choices, ids):
     return chosen, previous
 
 
+def _named_files(files, scores, words, folded):
+    # Only the permission-filtered edition view is eligible. Literal filenames
+    # must survive token limits, single letters and punctuation in the stem.
+    longest = {}
+    matched = defaultdict(set)
+    partial = set()
+    raw = set(re.findall(r"[^\W_]+", folded)) | set(words)
+    for key, file in files.items():
+        title = unicodedata.normalize("NFC", file["name"]).casefold()
+        if "." in title and title in folded:
+            for match in re.finditer(r"(?<![\w.-])" + re.escape(title) + r"(?![a-z0-9_]|\.\w)", folded):
+                # "계획.txt" is not a second request inside "교육 계획.txt".
+                end = match.end()
+                longest[end] = max(longest.get(end, 0), len(title))
+                matched[end, len(title)].add(key)
+        if scores.get(key) and len(words) >= 2:
+            parts = set(re.findall(r"[^\W_]+", title.rsplit(".", 1)[0]))
+            if len(parts) >= 2 and parts <= raw:
+                partial.add(key)
+    exact = {key for pair in longest.items() for key in matched[pair]}
+    return exact, exact or partial
+
+
 def project(ev, db, row, provider, frames):
     started = time.monotonic()
     memories = ev.memory_rows(db)
@@ -648,20 +672,8 @@ def project(ev, db, row, provider, frames):
     ranks = _rank(scores, dense, past, previous)
     # An unambiguous filename is stronger than repeated boilerplate
     # in other questions. Retain versions and conversations tied to that file.
-    named = set()
-    folded = q[:700].casefold()
-    raw = set(re.findall(r"[^\W_]+", folded))
-    raw.update(words)
-    if len(words) >= 2:
-        for key, file in files.items():
-            if not scores.get(key):
-                continue
-            title = file["name"].casefold()
-            parts = set(re.findall(r"[^\W_]+", title.rsplit(".", 1)[0]))
-            if (len(parts) >= 2 and parts <= raw) or (
-                    "." in title and title in folded and re.search(
-                        r"(?<!\w)" + re.escape(title) + r"(?![a-z0-9_]|\.\w)", folded)):
-                named.add(key)
+    folded = unicodedata.normalize("NFC", q[:700]).casefold()
+    exact, named = _named_files(files, scores, words, folded)
     series = {files[k]["series"] for k in named}
     focused = len(series) == 1 and not (past or previous or reuse_draft(q) or ev.current_files)
     if focused:
@@ -670,7 +682,8 @@ def project(ev, db, row, provider, frames):
                  (k in rows and (keep.intersection(rows[k]["files"]) or keep.intersection(rows[k]["used"])))}
     for key in named:
         ranks[key] = max(1., ranks.get(key, 0.))
-    weaker = _focus(words, ranks, rows, files, hits, previous)
+    # A lexical tie breaker must not discard a literal match.
+    weaker = _focus(words, ranks, rows, files, hits, previous | exact)
     recent = past and not ranks and not any(len(w) >= 3 for w in words)
     paths = _linked_paths(rows, ranks, {f.source for f in frames}, recent, files)
     ids = {k for path, _ in paths for k in path if not rows[k].get("skip")}

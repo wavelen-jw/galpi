@@ -19,7 +19,7 @@ function selectionTitle(item:ConnectorPick) {
   const kind=item.original?"원문 · ":item.can_read?"검색 결과 · ":"";
   return kind+item.name+" · "+item.title;
 }
-type Props = {recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
+type Props = {openLibrary?:()=>void;recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
   {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never; question?:never} |
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
@@ -138,7 +138,7 @@ export function ConnectorSources(props:Props) {
   return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace,props.onlyId])} {...props}/>;
 }
 
-function SourceDialog({account, model, workspace, close, pick, recipient, onlyId, selection=[], change, review, question=""}:Props) {
+function SourceDialog({openLibrary,account, model, workspace, close, pick, recipient, onlyId, selection=[], change, review, question=""}:Props) {
   const [inspecting,inspect] = useState(review!==undefined);
   const [preview,setPreview] = useState<{question:string; bodies:Record<string,string>}>();
   const [invalid, setInvalid] = useState(new Set<string>());
@@ -341,9 +341,11 @@ function SourceDialog({account, model, workspace, close, pick, recipient, onlyId
         </>}
       </>}
       {!inspecting && !reading && issue}
+      {openLibrary && !onlyId && !inspecting && <p className="connector-description">업무공간 파일은 별도로 검색합니다. 파일을 직접 지정하려면
+        {" "}<button type="button" className="secondary" onClick={openLibrary}>업무공간에서 선택</button></p>}
       {!sources.length && (busy ? <p role="status">이용할 수 있는 자료원을 확인하고 있습니다.</p> :
         <div className="connector-empty">
-          {!error && !offline && <p role="status">현재 모델에서 이용할 수 있는 자료원이 없습니다. 관리자에게 이용 권한을 확인해 주세요.</p>}
+          {!error && !offline && <p role="status">현재 모델에 연결된 외부 자료원이 없습니다.</p>}
           <button className="secondary" type="button" onClick={()=>void refresh()}>
             <Icon name="refresh" size={16}/>다시 불러오기
           </button>

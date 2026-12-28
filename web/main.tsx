@@ -2354,6 +2354,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 if (canSend && !e.repeat) {e.preventDefault();send();}
               }}
             />
+            {directChat && common && !web && !busy && !outgoing.length && (!me?.personalize || threadOnly) &&
+              /\.(?:hwpx?|pdf|docx?|xlsx?|pptx?|csv|txt|md)(?![a-z0-9_])/i.test(input) &&
+              !(hint && hint.text===input && hint.chat===chat?.id) &&
+              <div className="compose-help" role="status">이 대화에서는 업무공간 파일을 자동 검색하지 않습니다.
+                <button disabled={blocked} onClick={()=>openSettings("library",false,true)}>업무공간에서 선택</button>
+              </div>}
             {hint && hint.text===input && hint.chat===chat?.id && !busy &&
               !(hint.kind==="missing" && outgoing.length) && <div className="compose-help" role="status">
               {hint.kind==="download" ? work.shared ? "공동 문서는 공동작업에서 저장본 다운로드를 누르세요. 편집 중인 변경은 버전 저장 후 받을 수 있습니다." : work.editor?.name ? <>
@@ -2383,7 +2389,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <button onClick={()=>openSettings("library",false,true)}><Icon name="folder"/>업무공간에서 선택</button>
                   {work.enabled && <button disabled={work.blocked} onClick={()=>{addMenu(null);work.choose("open");}}><Icon name="editor"/>한글 문서 열기</button>}
                   {canConsult && <button onClick={()=>{addMenu(null);showSources();}}>
-                    <Icon name="external"/>자료원 검색</button>}
+                    <Icon name="external"/>외부 자료원 검색</button>}
                   {canConsult && <button onClick={()=>{addMenu(null);plugins.open();}}><Icon name="panel"/>플러그인</button>}
                   <AttachmentFormats/>
                 </Popover>}
@@ -2455,6 +2461,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     {plugins.dialog}
     {canConsult && sourceDialog?.binding===sourceBinding && demo?.workspace && <ConnectorSources account={demo.workspace}
       model={model} workspace={sourceSpace} onlyId={skillSource?.id??sourceDialog.source} close={()=>setSourceDialog(undefined)}
+      openLibrary={()=>{setSourceDialog(undefined);openSettings("library",false,true);}}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">

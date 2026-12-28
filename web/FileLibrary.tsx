@@ -195,11 +195,11 @@ export function FileLibrary(p: Props) {
     p.switchLibrary(true,id?{team:id,doc:"",source:""}:undefined);
   }
   const { paged, spaces } = p;
-  const [query, setQuery] = useState(p.filters.current.query);
-  const [latest, setLatest] = useState(p.filters.current.latest);
+  const [query, setQuery] = useState(p.picking?"":p.filters.current.query);
+  const [latest, setLatest] = useState(p.picking?false:p.filters.current.latest);
   const [hintDocs,setHintDocs]=useState<Doc[]>([]);
-  const [selectedSpace, setSelectedSpace] = useState<WorkspaceSelection>(p.filters.current.space);
-  useEffect(()=>{p.filters.current={query,latest,space:selectedSpace};},[query,latest,selectedSpace,p.filters]);
+  const [selectedSpace, setSelectedSpace] = useState<WorkspaceSelection>(p.picking?(p.conversationScope||undefined):p.filters.current.space);
+  useEffect(()=>{if(!p.picking)p.filters.current={query,latest,space:selectedSpace};},[query,latest,selectedSpace,p.filters,p.picking]);
   const [editing,setEditing] = useState<"create"|"rename">();
   const [parent,setParent]=useState<Space>();
   const [collapsed,fold]=useState(new Set<string>());
@@ -695,7 +695,8 @@ export function FileLibrary(p: Props) {
       <div className={"file-toolbar"+(empty&&scope!==null?(home?" hub-empty compact-empty":" hub-empty"):"")}>
         <div className="file-tools">
           {empty&&scope!==null&&<><Icon name="folder" size={home?18:38}/><strong>{home?"관련 파일":p.picking?"대화에 첨부할 파일을 올리세요":"파일을 올려 AI와 대화하세요"}</strong>
-            <span>{home?"아직 관련 파일이 없습니다":scope===undefined||scope===""?"파일을 끌어 놓거나 선택하세요. 미분류에 저장됩니다.": "파일을 끌어 놓거나 선택하세요."}</span></>}
+            <span>{home?"아직 관련 파일이 없습니다":scope===undefined||scope===""?"파일을 끌어 놓거나 선택하세요. 미분류에 저장됩니다.": "파일을 끌어 놓거나 선택하세요."}</span>
+            {p.picking&&scope!==undefined&&<button type="button" className="secondary" onClick={()=>personal(undefined)}>다른 업무공간에서 찾기</button>}</>}
           {!empty && paged && <div className="file-finder"><Icon name="search" size={18}/>
             <input type="search" ref={searchField} onKeyDown={e=>{if(e.key==="Escape"&&query){e.stopPropagation();e.preventDefault();clearSearch();}}} autoFocus={searchAll} aria-label="파일명 또는 본문 검색" placeholder="저장된 파일명 또는 본문 검색"
               maxLength={256} value={query} onChange={e=>setQuery(e.currentTarget.value)}/>
@@ -909,7 +910,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
   const label = attached ? "첨부됨" : "대화에 첨부";
   const {label:status, detail} = fileStatus(d);
   const subtitle = p.paged && !d.approved && !d.pending ? "모델 사용 차단됨" :
-    d.status !== "extracted" ? status : d.pending ? "첨부 시 사용" : d.approved ? "AI 검색가능" : status;
+    d.status !== "extracted" ? status : d.pending || (p.paged && !p.discover) ? "첨부 시 사용" : d.approved ? "AI 검색가능" : status;
   return <div className={"data-row file-entry"+(p.picking?" attachment-choice":"")}>
     <div className="file-line" draggable={canMove} onDragStart={e=>{dragged.current=true;dragStart(e,d);}} onDragEnd={dragEnd}>
       <FileIcon name={d.name}/>
