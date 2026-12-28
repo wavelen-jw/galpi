@@ -216,3 +216,30 @@ def test_account_suspension_clears_delegation_and_invalidates_personal_login(bro
         assert not db.execute("SELECT 1 FROM galpi_market_delegates WHERE account=?", (uid,)).fetchone()
         assert db.execute("SELECT expires FROM galpi_connector_logins WHERE account=?", (uid,)).fetchone()[0] == 0
     assert member.get(ADMIN).status_code == 403
+
+
+def test_operations_and_history_pages_belong_to_root_only(four):
+    from galpi.tool_market_store import log_event
+    a,b,c,root=four
+    delegate(root,b)
+    with root.web.db() as db:
+        for i in range(202):
+            log_event(db,account(root),"점검","policy","site",i,"정책")
+    page=market(root,ops=True)
+    assert len(page["history"])==200 and "storageStats" in page
+    query=dict(offset=200,until=page["historyUntil"])
+    with root.web.db() as db:
+        log_event(db,account(root),"추가","policy","site",203,"정책")
+    earlier=market(root,"history",ops=True,**query)["history"]
+    assert len(earlier)>=2
+    assert not {r["id"] for r in page["history"]}&{r["id"] for r in earlier}
+    assert "storageStats" not in market(b,ops=True)
+    market(b,"history",ops=True,status=403,**query)
+
+
+def test_sensitive_moderation_notes_are_rejected_before_recording(four):
+    a,b,c,root=four
+    for field in ["synthetic@example.invalid","계좌번호 1234-5678-90"]:
+        result=root.post(ADMIN,json=dict(action="market.approval",approval=True,reason=field))
+        assert result.status_code==400 and field not in result.text
+        assert field not in str(market(root,ops=True)["history"])

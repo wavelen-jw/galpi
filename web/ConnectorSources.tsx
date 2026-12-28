@@ -5,7 +5,7 @@ import {Icon, Modal, useAction} from "./ui";
 import "./connectorSources.css";
 
 type Binding = {id:string; revision:number};
-type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"|"boolean"; required:boolean;
+type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"|"boolean"|"object"|"array";structure?:unknown; required:boolean;
   default?:string|number|boolean; choices?:(string|number|boolean)[]};
 type Values = Record<string,string>;
 type Group = "series" | "period";
@@ -67,7 +67,9 @@ function Conditions({fields,initial,busy,read=false,aggregate=false,focus=false,
       const fallback=field.default!=null ? "기본값 "+choiceText(field.default) : "";
       return <label key={field.name} className="connector-label">
         <span>{label} <small>{field.required?"필수":"선택"}</small></span>
-        {choices ? <select {...props}>
+        {field.structure!==undefined?<><small>JSON 구조 · required는 필수 항목</small>
+          <code style={{overflowWrap:"anywhere"}}>{JSON.stringify(field.structure)}</code>
+          <textarea {...props} maxLength={4096} rows={3} placeholder={field.type==="array"?"[ ]":"{ }"}/></>:choices ? <select {...props}>
           <option value="">{fallback || (field.required?"선택하세요":"지정 안 함")}</option>
           {choices.map(value=><option key={String(value)} value={String(value)}>{choiceText(value)}</option>)}
         </select> : <input {...props} type={numeric?"number":field.type==="date"?"date":"text"}
@@ -234,6 +236,30 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
     channel.onmessage=()=>{show(undefined);open(undefined);void refresh();};
     return ()=>channel.close();
   },[source?.oauth,refresh]);
+
+  async function downloadText(row:Passage){
+    if(busy||!source||expired(row))return;
+    const controller=new AbortController();
+    active.current=controller;
+    setBusy({action:"list"});
+    try{
+      const response=await fetch("/work/connectors",{method:"POST",cache:"no-store",credentials:"same-origin",
+        redirect:"error",signal:controller.signal,headers:{"X-Galpi-Workspace":account,"Content-Type":"application/json"},
+        body:JSON.stringify({action:"list",model,workspace,tokens:[row.token]})});
+      const data=await response.json();
+      if(!response.ok||!data.valid?.includes(row.token))throw Error();
+      if(controller.signal.aborted)return;
+      const link=document.createElement("a");
+      const text=[source.name,row.title,row.url,row.version&&"판본 "+row.version,"",row.body].join("\n");
+      link.href=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
+      link.download="galpi-source.txt";
+      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    }catch{
+      if(!controller.signal.aborted){warn("원문 접근 권한을 확인할 수 없습니다. 다시 조회하세요.");open(undefined);}
+    }finally{
+      if(!controller.signal.aborted){setBusy(undefined);active.current=null;}
+    }
+  }
 
   async function authorize(item:Source){
     const popup=window.open("","_blank","popup,width=540,height=720");
@@ -412,6 +438,23 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
       {source && (!source.personal||signedIn) && results && <>
         <div className="connector-count" ref={count} role="status">{results[0]?.statistics ? "전체 집계 완료" :
           results.length ? "검색 결과 "+results.length+"건" : "검색 결과가 없습니다."}</div>
+        {!aggregate&&fields?.filter(f=>f.type==="integer"&&!f.choices&&/^(page|pageNo|pageNumber|offset)$/i.test(f.name)).slice(0,1).map(f=>{
+          const offset=f.name.toLowerCase()==="offset";
+          const stepField=fields.find(v=>/^(pageSize|limit|per_page|size)$/i.test(v.name));
+          const step=offset&&stepField?Number(conditions[stepField.name]??stepField.default):offset?0:1;
+          const current=Number(conditions[f.name]??f.default);
+          if(!Number.isSafeInteger(current)||!Number.isSafeInteger(step)||step<1)return null;
+          function move(delta:number){
+            const input=document.querySelector<HTMLFormElement>("dialog.connector-sources form.connector-conditions");
+            const control=input?.elements.namedItem("condition-"+fields!.indexOf(f));
+            if(control instanceof HTMLInputElement){control.value=String(current+step*delta);input?.requestSubmit();}
+          }
+          return <div className="connector-actions" key={f.name}>
+            <button type="button" className="secondary" disabled={!!busy||current-step<(offset||f.default===0?0:1)} onClick={()=>move(-1)}>이전 페이지</button>
+            <span>{f.label} {current}</span>
+            <button type="button" className="secondary" disabled={!!busy||!results.length} onClick={()=>move(1)}>다음 페이지</button>
+          </div>;
+        })}
         {!!results.length && notice}
         {results.map(row=><article key={row.token}>
           <h3>{row.title}</h3>
@@ -449,6 +492,8 @@ function SourceDialog({openLibrary,account, model, workspace, close, pick, recip
       <div className="connector-actions">
         {returnButton}
         {attachButton(source,detail,true)}
+        {!pick&&<button type="button" className="secondary" disabled={!!busy||expired(detail)}
+          onClick={()=>void downloadText(detail)}>표시한 원문 TXT 저장</button>}
       </div>
       {notice}
       <article>

@@ -1,5 +1,7 @@
 """Reviewed operation bindings used by admin tests, deployments and member queries."""
 from datetime import date, datetime, timezone
+import csv
+from io import StringIO
 import json
 import math
 import re
@@ -10,7 +12,7 @@ import httpx
 from .connector_adapter import (
     MAX_RESULTS, _number, _row, _safe_url, format_columns, numeric_body, request_bytes, tool_output,
 )
-from .connector_discovery import SECRET, write_operation
+from .connector_discovery import SECRET, structure, write_operation
 from .connector_network import operation_url
 
 
@@ -52,6 +54,20 @@ def _scalar(kind, value, limit=500):
     raise ValueError
 
 
+def _structured(schema, value):
+    kind = schema["type"]
+    if kind == "object":
+        props = schema["properties"]
+        if not isinstance(value,dict) or value.keys()-props.keys() or set(schema["required"])-value.keys():
+            raise ValueError
+        return {key:_structured(props[key],child) for key,child in value.items()}
+    if kind == "array":
+        if not isinstance(value,list) or len(value)>100:
+            raise ValueError
+        return [_structured(schema["items"],child) for child in value]
+    return _scalar(kind,value)
+
+
 def _inputs(rows, method, url):
     if not isinstance(rows, list) or len(rows) > 32:
         raise ValueError
@@ -59,18 +75,26 @@ def _inputs(rows, method, url):
     allowed = {"GET":{"path","query"}, "POST":{"path","query","body"}, "MCP":{"argument"}}
     names = set()
     for raw in rows:
-        if not isinstance(raw, dict) or raw.keys() - {"name","label","in","type","required","default","choices"}:
+        if not isinstance(raw, dict) or raw.keys() - {"name","label","in","type","required","default","choices","structure"}:
             raise ValueError
         key, kind = raw["name"], raw["type"]
         if (not NAME.fullmatch(key) or key in names or key in {"__proto__", "constructor", "prototype"}
                 or SECRET.search(key) or raw["in"] not in allowed[method]
-                or kind not in {"string","date","integer","number","boolean"} or type(raw["required"]) is not bool
+                or kind not in {"string","date","integer","number","boolean","array","object"} or type(raw["required"]) is not bool
                 or (raw["in"] == "path" and not raw["required"])
                 or (raw["in"] == "query" and key in url.params)):
             raise ValueError
         names.add(key)
         entry = dict(raw, label=raw.get("label") or key)
         if not _string(entry["label"]):
+            raise ValueError
+        if kind in ("array","object"):
+            if raw["in"] not in ("argument","body") or "default" in raw or "choices" in raw:
+                raise InvalidInput("배열·객체 입력은 JSON 본문 또는 MCP 인수에서 기본값과 선택지를 비워 두세요.")
+            shape = structure({},raw.get("structure"))
+            if shape["type"] != kind or shape != raw["structure"]:
+                raise ValueError
+        elif "structure" in raw:
             raise ValueError
         if "choices" in raw:
             if not isinstance(raw["choices"], list) or len(raw["choices"]) > 64:
@@ -174,7 +198,7 @@ def validate(config, raw, network):
         inputs = out["inputs"] = _inputs(op["inputs"], method, url)
         operation_url(ep, {i["name"]:"sample" for i in inputs if i["in"]=="path"})
         if role == "read":
-            if not any(i["name"] == op.get("id_input") for i in inputs):
+            if not any(i["name"] == op.get("id_input") and "structure" not in i for i in inputs):
                 raise InvalidInput("검색 결과의 식별자를 전달할 원문 입력 항목을 지정하세요.")
             out["id_input"] = op["id_input"]
             config["_read_route"] = network.fingerprint(ep)
@@ -215,9 +239,19 @@ def values(op, raw, *, locator=None):
                 raise InvalidInput("필수 조회 조건을 모두 입력하세요.")
             continue
         try:
-            value = _scalar(arg["type"], value, 2048 if name == key else 500)
+            if "structure" in arg:
+                if not isinstance(value,str) or len(value)>4096:
+                    raise ValueError
+                try:
+                    value = _structured(arg["structure"],json.loads(value))
+                except (ValueError,RecursionError,TypeError):
+                    raise InvalidInput(arg["label"]+"의 JSON 구조와 필수 항목을 확인하세요.") from None
+            else:
+                value = _scalar(arg["type"], value, 2048 if name == key else 500)
             if arg.get("choices") and value not in arg["choices"]:
                 raise ValueError
+        except InvalidInput:
+            raise
         except (ValueError, OverflowError):
             raise InvalidInput("조회 조건의 자료형과 허용값을 확인하세요.") from None
         result[name] = value
@@ -377,7 +411,28 @@ def response(op, args, headers, transport, *, parse_float=None, document_list=Fa
         address = operation_url(op["endpoint"], group("path"), transport)
         url = address.copy_merge_params(group("query"))
         body = group("body") if op["method"]=="POST" else None
-        data = json.loads(request_bytes(url,headers,transport,method=op["method"],body=body),parse_float=parse_float)
+        media = []
+        raw = request_bytes(url,headers,transport,method=op["method"],body=body,media=media,
+                            accept="application/json, text/plain, text/markdown, text/csv")
+        if media[0] in ("text/plain","text/markdown") and not document_list:
+            data = raw.decode("utf-8-sig")
+        elif media[0]=="text/csv" and document_list:
+            reader = csv.reader(StringIO(raw.decode("utf-8-sig")),strict=True)
+            try:
+                keys = next(reader,[])
+                if not keys or len(keys)>100 or len(set(keys))!=len(keys) or not all(keys):
+                    raise ValueError("mapping")
+                data = []
+                for row in reader:
+                    if len(row)!=len(keys):
+                        raise ValueError("mapping")
+                    data.append(dict(zip(keys,row)))
+                    if len(data)>=MAX_RESULTS:
+                        break
+            except csv.Error:
+                raise ValueError("mapping") from None
+        else:
+            data = json.loads(raw,parse_float=parse_float)
     return _scrub(data,headers), address
 
 

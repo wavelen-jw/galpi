@@ -69,6 +69,9 @@ def market_panel():
 <p>마켓 승인은 새 게시 신청부터 적용됩니다. 전체 회원 직접 공유를 끄면 기존 전체 공유도 중단됩니다. 특정인·업무공간 공유와 마켓 게시는 유지됩니다.</p></div>
 </div>
 <div id="market-duty"></div>
+<details id="market-operations" hidden><summary>운영 점검</summary>
+<p id="market-alerts"></p><div id="market-space"></div>
+<small>최근 30일 이용 집계 기준입니다. 용량은 계정별 플러그인 작업과 개인 저장값의 합계입니다.</small></details>
 <div id="market-resume-box" hidden>
 <b>복구 확인 대기</b>
 <p>사용자 실행과 공유를 일시 중지했습니다. 백업 이후의 계정 정지, 위임, 게시 중지, 판본 차단, 자료원과 직접 공유 변경을 대조하세요. 재개 전에 누락된 제한을 다시 설정하세요.</p>
@@ -110,6 +113,10 @@ def market_panel():
 <option value="connector">커넥터</option>{option}<option value="policy" hidden>정책</option></select>
 <select id="market-filter" aria-label="처리 상태"></select>
 </div>
+<div id="market-history-tools" hidden>
+<button class="secondary" id="market-earlier">이전 200건 더 보기</button>
+<button class="secondary" id="market-export">조회 이력 CSV</button>
+<small>불러온 이력 중 현재 검색 결과만 내보냅니다. 사유와 의견은 제외됩니다.</small></div>
 <div id="market-list"></div>
 </aside>
 <div>
@@ -125,7 +132,7 @@ def market_panel():
 <article id="market-history-detail" hidden>
 <h2 id="market-history-title" tabindex="-1"></h2>
 <dl id="market-history-info"></dl>
-<small class="block">최근 처리 내역 200건을 한국 시간으로 표시합니다.</small>
+<small class="block">한국 시간으로 표시합니다. 이전 이력은 목록에서 더 불러오세요.</small>
 </article>
 <article id="market-report" hidden>
 <h2 id="market-report-title" tabindex="-1"></h2>
@@ -250,7 +257,7 @@ MARKET_SCRIPT = r"""
     get('org-box').hidden = get('org').disabled = get('scope').value!=='org';
   }
   const kinds = {skill:'스킬', plugin:'플러그인', connector:'커넥터', bundle:'묶음', policy:'정책'};
-  const permissions = {ai:'AI 호출','chat.read':'대화 읽기','files.read':'첨부 읽기','chat.write':'대화에 전달',
+  const permissions = {'sheet.read':'표 파일 읽기','sheet.write':'표 파일 내보내기',ai:'AI 호출','chat.read':'대화 읽기','files.read':'첨부 읽기','chat.write':'대화에 전달',
     'sources.read':'자료원 조회','document.propose':'온편집 제안',storage:'개인 저장소'};
   function pluginPermissions(values) {
     return values.length ? values.map(p=>Object.hasOwn(permissions,p)?permissions[p]:p).join(' · ') : '없음';
@@ -262,6 +269,7 @@ MARKET_SCRIPT = r"""
   let tab = 'items';
   function filters(next) {
     tab = next;
+    get('history-tools').hidden = tab!=='history'||!catalogue.history;
     get('section').textContent = tabs[tab];
     for (const id of Object.keys(tabs)) get(id+'-tab').setAttribute('aria-pressed',String(tab===id));
     get('search').value = get('kind').value = '';
@@ -275,7 +283,32 @@ MARKET_SCRIPT = r"""
       tab==='reports' ? {open:'미처리',resolved:'처리 완료'} :
       tab==='editions' ? {blocked:'차단 중',allowed:'미차단'} :
       Object.fromEntries((catalogue.history||[]).map(event=>[event.action,event.action]));
+    if(tab==='items'&&catalogue?.storageStats)
+      for(const alert of ['7일 이상 대기','담당자 확인','30일 미사용','연결 점검'])entries[alert]=alert;
     for (const [value,label] of Object.entries(entries)) menu.append(new Option(label,value));
+  }
+  function issues(i){
+    const labels=[];
+    if(i.status==='pending'&&i.waitingSince&&Date.now()/1000-i.waitingSince>=7*86400)labels.push('7일 이상 대기');
+    if(i.needsOwner)labels.push('담당자 확인');
+    if(i.published&&!i.uses&&i.created&&Date.now()/1000-i.created>=30*86400)labels.push('30일 미사용');
+    if(i.kind==='connector'&&i.published&&!i.available)labels.push('연결 점검');
+    return labels;
+  }
+  function operations(data){
+    const stats=data.storageStats;
+    get('operations').hidden=!stats;
+    get('space').replaceChildren();
+    get('alerts').textContent='';
+    if(!stats)return;
+    const checks=data.items.flatMap(issues);
+    get('alerts').textContent=['7일 이상 대기','담당자 확인','30일 미사용','연결 점검']
+      .map(label=>label+' '+checks.filter(x=>x===label).length+'건').join(' · ');
+    for(const [org,info] of Object.entries(stats)){
+      get('space').append(node('p',org+' · 작업 '+info.works+'건 · '+(info.size/1024).toFixed(1)+' KiB'));
+    }
+    if(!Object.keys(stats).length)get('space').textContent='저장한 작업이 없습니다.';
+    get('earlier').disabled=data.history.length<200;
   }
   function matches() {
     const query = get('search').value.toLocaleLowerCase().trim();
@@ -285,7 +318,8 @@ MARKET_SCRIPT = r"""
       if (kind && item.kind!==kind) return false;
       const state = tab==='reports' ? (item.resolved?'resolved':'open') : tab==='editions' ?
         (item.blocked?'blocked':'allowed') : tab==='history' ? item.action : item.status;
-      if (filter==='recommended' ? !item.recommended : filter && filter!==state && !(filter==='public' && item.published))
+      const flagged=tab==='items'&&filter&&issues(item).includes(filter);
+      if (!flagged && (filter==='recommended' ? !item.recommended : filter && filter!==state && !(filter==='public' && item.published)))
         return false;
       const values = [item.name,item.live?.name,item.author,item.description,item.field,...(item.tags||[]),
         item.actor,item.action,item.reason,item.feedback,item.scope,item.version?'v'+item.version:'',item.source,item.id];
@@ -317,7 +351,7 @@ MARKET_SCRIPT = r"""
         summary = [kinds[item.kind],when(item.created)];
       } else {
         tag = badge(item);
-        summary = [kinds[item.kind],item.author,item.live?versionOf(item,item.live)+' 게시 중':'',
+        summary = [kinds[item.kind],item.author,...issues(item),item.live?versionOf(item,item.live)+' 게시 중':'',
           item.recommended?'추천':'',item.blocked?'실행 차단 중':''];
       }
       row.append(node('b',title), tag);
@@ -702,6 +736,10 @@ MARKET_SCRIPT = r"""
       }
       catalogue = updated;
       controls(updated);
+      operations(updated);
+      if(tab==='items'&&updated.storageStats&&!get('filter').querySelector('[value="담당자 확인"]')){
+        for(const label of ['7일 이상 대기','담당자 확인','30일 미사용','연결 점검'])get('filter').append(new Option(label,label));
+      }
       const pick = requested || currentItem;
       requested = undefined;
       get('approval').checked = !!updated.approval;
@@ -806,6 +844,31 @@ MARKET_SCRIPT = r"""
     else view(currentItem);
   };
   for (const id of ['kind','filter']) get(id).onchange = get('search').oninput;
+  get('earlier').onclick = async()=>{
+    const data=catalogue;
+    if(busy||!data?.history)return;
+    get('earlier').disabled=true;
+    try{
+      const {response,updated}=await post({action:'market.history',until:data.historyUntil,offset:data.history.length});
+      if(!response.ok)throw Error();
+      if(data!==catalogue)return;
+      if(tab!=='history'){get('earlier').disabled=false;return;}
+      data.history.push(...updated.history);
+      for(const row of updated.history)if(![...get('filter').options].some(o=>o.value===row.action))
+        get('filter').append(new Option(row.action,row.action));
+      get('earlier').disabled=updated.history.length<200;
+      view();
+    }catch{notice('이력을 불러오지 못했습니다. 권한을 확인하고 새로고침하세요.',true);}
+  };
+  get('export').onclick = ()=>{
+    if(tab!=='history'||!catalogue?.history)return;
+    const quote=v=>'"'+String(v??'').replace(/^\s*([=+@-])/,"'$1").replaceAll('"','""')+'"';
+    const rows=[['처리 시각(KST)','유형','판본','조치','처리자','대상 ID'],
+      ...matches().map(i=>[when(i.created),kinds[i.kind],i.version,i.action,i.actor,i.source])];
+    const file=document.createElement('a');
+    file.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));
+    file.download='market-events.csv';file.click();setTimeout(()=>URL.revokeObjectURL(file.href),30000);
+  };
   get('refresh').onclick = () => change(() => request('list'));
   for (const id of Object.keys(tabs)) get(id+'-tab').onclick = () => change(() => {
     filters(id);

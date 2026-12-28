@@ -347,6 +347,7 @@ def _publish(registry, db, uid, data, item, *, admin=False):
             or not example.strip() or "\x00" in example or not set(assets) <= {x["id"] for x in item.get("assetChoices", [])}):
         raise Problem("공개할 판본, 포함 자료와 게시 범위를 확인하세요.")
     kind, key = item["kind"], item["id"]
+    review.check_public_text(example, *tags)
     approval = not admin and (store.approvals(db)[1 if scope == "all" else 0]
                               or access.mode(access.policy(db), registry.organizations.get(uid, ""), kind) == "market")
     if not admin and data.get("approval", approval) is not approval:
@@ -359,7 +360,7 @@ def _publish(registry, db, uid, data, item, *, admin=False):
     if kind == "skill":
         skill_versions.capture(db,uid,key,item["version"],assets)
     if kind in ("plugin", "bundle", "skill") and approval:
-        request: dict = dict(status=status, version=item["version"], scope=scope, org=org,
+        request: dict = dict(status=status, submitted=now(), version=item["version"], scope=scope, org=org,
                             field=field, tags=tags, example=example.strip())
         if edition:
             request["edition"] = edition
@@ -473,6 +474,7 @@ def user(registry, db, uid, model, data):
         if item["owned"] or not item["published"]:
             raise Problem("현재 게시된 도구만 신고할 수 있습니다.", 403)
         reason, = _strings([data.get("reason")], 1, 500)
+        review.check_public_text(reason)
         db.execute("""INSERT INTO galpi_market_reports(id,kind,source,version,reporter,reason,created)
             VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""", (token_hex(16), item["kind"], item["id"],
             item.get("marketVersion") or item["version"], uid, reason, now()))
@@ -578,6 +580,11 @@ def _dashboard(registry, db, uid):
     for item in _submitted(registry, db, rows):
         row = rows[item["kind"], item["id"]]
         item["selfReview"] = row["owner"] == uid
+        if item["kind"] in access.KINDS:
+            item["needsOwner"] = item["author"] == "사용 불가" or bool(
+                row["org"] and registry.organizations.get(row["owner"]) != row["org"])
+            if item["status"] == "pending":
+                item["waitingSince"] = (row["review"] or {}).get("submitted", item["created"] if not row["review"] else 0)
         if (duty != "reviewer" and item["kind"] in access.KINDS and row["status"] == "public"
                 and (row["review"] or not item.get("blocked"))):
             # For a departed author use only the approved organisational scope.
@@ -605,6 +612,20 @@ def _dashboard(registry, db, uid):
         for item in items:
             if (members := item.pop("_reviewMembers", None)) is not None:
                 item["reviewMembers"] = [visible.get((r["kind"], r["id"])) for r in members]
+    # Counts only. No operator receives personal titles, files or tokens.
+    usage = {}
+    for account, size, count in db.execute("""SELECT account,sum(bytes),sum(n) FROM (
+            SELECT account,sum(octet_length(payload)) AS bytes,count(*) AS n
+              FROM galpi_plugin_work GROUP BY account
+            UNION ALL
+            SELECT account,sum(octet_length(payload)),0 FROM galpi_plugin_data GROUP BY account
+        ) t GROUP BY account"""):
+        org_name = registry.organizations.get(account) or "미지정"
+        row_usage = usage.setdefault(org_name, dict(size=0,works=0))
+        row_usage["size"] += int(size)
+        row_usage["works"] += int(count)
+    controls["storageStats"] = usage
+    controls["historyUntil"] = time_ns() // 1000
     names = {(i["kind"], i["id"], i["version"]):i["name"] for i in items}
     for i in items:
         if (live := i.get("live")) and live.get("name"):
@@ -614,7 +635,7 @@ def _dashboard(registry, db, uid):
                    FROM galpi_market_reports WHERE ?=1 OR kind<>'bundle'
                    ORDER BY resolved NULLS FIRST, created DESC""", (int(store.bundles_enabled()),))]
     return store.enrich(db, dict(items=items, fields=FIELDS, orgs=registry.options(db)["orgs"], reports=reports,
-            allowGlobalSharing=store.allow_global_sharing(db), editions=review.editions(db), history=review.history(db), **controls))
+            allowGlobalSharing=store.allow_global_sharing(db), editions=review.editions(db), history=review.history(db, until=controls["historyUntil"]), **controls))
 
 
 def _moderate(registry, db, uid, data, item):
@@ -666,6 +687,12 @@ def _moderate(registry, db, uid, data, item):
 
 def admin(registry, db, uid, data, name):
     action = data["action"]
+    if action == "market.history":
+        offset, until = data.get("offset"), data.get("until")
+        if (access.role(registry, db, uid) != "root" or type(offset) is not int
+                or not 0 <= offset < 2**31 or type(until) is not int or not 0 < until < 2**53):
+            raise Problem("이력 조회 권한과 범위를 확인하세요.",403)
+        return dict(history=review.history(db, offset=offset, until=until))
     if action == "market.releasePreview":
         registry.site.plugins.release_review(name, uid, data.get("run"))
         return {}

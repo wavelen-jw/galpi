@@ -15,7 +15,7 @@ NAME = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 SECRET = re.compile(r"password|passwd|credential|secret|authorization|token|api[-_.]?key|signature|^auth$|^cookie$", re.I)
 WRITE = {"create", "delete", "remove", "insert", "upload", "update", "modify", "edit", "replace",
          "submit", "publish", "patch", "send", "set", "put", "write", "append", "upsert", "drop", "erase", "save", "add"}
-INPUT_ERROR = "단일 값인 문자열·날짜·정수·숫자·참거짓 입력만 지원합니다."
+INPUT_ERROR = "입력 구조를 확인하세요. 배열·객체는 명시된 구조의 JSON 본문·MCP 인수만 지원합니다."
 ADDRESS_ERROR = "허용된 HTTPS 서버와 경로를 확인하세요."
 WRITE_ERROR = "조회용 작업만 등록할 수 있습니다."
 REF_ERROR = "명세에 포함된 순환하지 않는 로컬 참조만 지원합니다."
@@ -138,6 +138,36 @@ def _value(value, kind):
     return None
 
 
+def structure(root, node, depth=0, budget=None):
+    """Bounded subset for JSON inputs. Do not retain descriptions, examples or credentials."""
+    if budget is None:
+        budget = [64]
+    budget[0] -= 1
+    schema = _resolve(root, node)
+    if (depth > 5 or budget[0] < 0 or schema.get("format") == "password"
+            or schema.get("writeOnly") or any(k in schema for k in ("anyOf","oneOf","allOf"))):
+        raise ValueError(INPUT_ERROR)
+    kind = _type(schema)
+    if kind == "object":
+        props = schema.get("properties")
+        required = schema.get("required", [])
+        if (not isinstance(props,dict) or not props or not isinstance(required,list)
+                or any(not isinstance(k,str) or k not in props for k in required)):
+            raise ValueError(INPUT_ERROR)
+        fields = {}
+        for k, child in props.items():
+            if (not isinstance(k,str) or not NAME.fullmatch(k) or SECRET.search(k)
+                    or k in ("__proto__", "prototype", "constructor") or _resolve(root,child).get("readOnly")):
+                raise ValueError(INPUT_ERROR)
+            fields[k] = structure(root,child,depth+1,budget)
+        return dict(type=kind, properties=fields, required=list(dict.fromkeys(required)))
+    if kind == "array" and isinstance(schema.get("items"),dict):
+        return dict(type=kind, items=structure(root,schema["items"],depth+1,budget))
+    if kind in ("string","integer","number","boolean","date"):
+        return dict(type=kind)
+    raise ValueError(INPUT_ERROR)
+
+
 def _input(inputs, root, name, location, required, schema, label=""):
     schema = _resolve(root, schema)
     if (not isinstance(name, str) or not NAME.fullmatch(name)
@@ -156,6 +186,11 @@ def _input(inputs, root, name, location, required, schema, label=""):
             raise ValueError(INPUT_ERROR)
         schema = {**schema, **nonnull[0]}
     kind = _type(schema)
+    if kind in ("object","array") and location in ("body","argument"):
+        title = _text(schema.get("title"),80) or _text(label,80)
+        inputs.append({"name":name,"label":title or name,"in":location,"type":kind,
+                       "required":bool(required),"structure":structure(root,schema)})
+        return
     if kind not in ("string","integer","number","boolean","date") or "allOf" in schema:
         raise ValueError(INPUT_ERROR)
     title = _text(schema.get("title"), 80) or _text(label, 80) or _text(schema.get("description"), 80)

@@ -109,6 +109,7 @@ function list() {
     button.type = 'button';
     const row = node('div','','line split');
     row.append(node('b',item.name), status(item));
+    if(item.expiringLogins)row.append(node('small','개인 연결 만료 예정 '+item.expiringLogins+'건'));
     button.append(row, node('small',labels[item.kind]+' · '+features(item)+(item.managed?' · 서버 설정':'')));
     if (item.id === current?.id) button.setAttribute('aria-current','true');
     button.onclick = () => change(() => show(item));
@@ -152,6 +153,8 @@ function show(item, trial={}) {
   }
   line('연결 방식', labels[item.kind]);
   line('제공 기능', features(item));
+  if(item.expiringLogins)line('개인 연결 만료 예정','15분 이내 '+item.expiringLogins+'건 · 사용자에게 재인증이 필요할 수 있습니다.');
+  if(item.error)line('확인 순서','연결 상태와 사용자 인증, 입력 조건, 명세·응답 경로 순으로 확인하고 다시 시험하세요.');
   if (!item.blocked) line('연결 대상',item.internal ? '내부망' : '공개망');
   if (item.offline) line('연결 상태','외부 연결이 끊겨 조회를 일시 중단했습니다. 연결되면 자동으로 재개합니다. 화면을 새로고침해 상태를 확인하세요.');
   line('연결 주소', item.endpoint);
@@ -364,8 +367,11 @@ async function send(action, extra={}) {
     }
     // Reuse trial inputs only for response edits on the same connection.
     // No samples, trial values or credentials are persisted by the editor.
-    const inputs = c => JSON.stringify(c.operations,['search','read','method','endpoint','tool','id_input',
-      'inputs','name','type','in','label','required','default','choices']);
+    const inputs = c => JSON.stringify(['search','read'].map(role=>{
+      const op=c.operations?.[role];
+      return op&&[op.method,op.endpoint,op.tool,op.id_input,op.inputs];
+    }),(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+      Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v);
     const keepInputs = action==='save' && lastTest && item?.operations && item.id===lastTest.id &&
       !extra.secret && item.auth===current.auth && (item.header||'')===(current.header||'') &&
       inputs(item)===inputs(current);
@@ -527,7 +533,7 @@ CSP = ("default-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
                        auth header personal oauth audience users orgs models enabled has_secret tested error checked_at
-                       internal managed blocked offline read_only supports_statistics""".split())
+                       internal managed blocked offline read_only expiringLogins supports_statistics""".split())
 
 
 def dashboard(uid: str, data: dict) -> str:
@@ -548,7 +554,7 @@ def dashboard(uid: str, data: dict) -> str:
                 if role == "search" and "statistics" in op:
                     public["statistics"] = {k:v for k,v in op["statistics"].items() if k in STATISTICS_KEYS}
                 public["inputs"] = [{k:v for k,v in i.items()
-                                     if k in ("name","label","in","type","choices","required","default")}
+                                     if k in ("name","label","in","type","choices","required","default","structure")}
                                     for i in op.get("inputs",[])]
                 shown["operations"][role] = public
         return shown
