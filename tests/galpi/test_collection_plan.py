@@ -381,3 +381,29 @@ def test_choice_boundaries_and_retry():
     for boundary in (row("b","a","shared"), row("b","a",files=["hidden"]), row("fork","a")):
         store.rows = [rows[0],boundary,rows[2]]
         assert Choices(store,"c").turns == {"c":"C1"}
+
+
+def test_installed_skills_share_one_function_with_collection_enabled(manager, site, monkeypatch):
+    from tests.galpi.test_personal_skills import act
+
+    item = act(manager, "save", title="여권 창구", prompt="근무 시간부터 알립니다.").json()
+    provider = site.models[0]
+    original = provider.stream
+    menus = []
+
+    async def record(inputs, tools, final, cap):
+        menus.append(tools)
+        async for event in original(inputs, tools, final, cap):
+            yield event
+
+    monkeypatch.setattr(provider, "stream", record)
+    provider.replies = ["안내문입니다."]
+    say(manager, _thread(manager, LUNA), "luna", "여권 창구 안내문", writing_mode="auto")
+    assert len(menus) == 1
+    names = [t.get("name") for t in menus[0]]
+    assert sorted(names) == ["prepare_collection", "request_tools", "writing_method"]
+    schema = menus[0][names.index("writing_method")]["parameters"]["properties"]
+    assert set(schema) == {"method"}
+    assert set(schema["method"]["enum"]) == {
+        "policy-report", "press-release", "speaking-notes", item["key"]}
+    assert manager.get(JOBS).json() == []
