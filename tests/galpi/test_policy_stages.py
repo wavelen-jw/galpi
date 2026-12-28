@@ -126,9 +126,9 @@ def test_unscoped_one_pass_for_a_pinned_revision_and_other_skills(api):
     old=send(api,api.chat,"초안")
     send(api,api.chat,"이 문장만 수정",target=old,onedit=selected())
     assert len(api.model.inputs)==2 and POLICY_CONTENT in str(api.model.inputs[-1])
-    for name in ("press-release","speaking-notes","event-plan"):
+    for name in ("press-release","speaking-notes"):
         send(api,api.chat,"자료를 참고해 작성",onedit=selected(name))
-    assert len(api.model.inputs)==5
+    assert len(api.model.inputs)==4
 
 
 def test_partial_request_never_gets_a_formatter(luna):

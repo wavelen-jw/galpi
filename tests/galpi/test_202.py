@@ -123,7 +123,7 @@ def test_skill_offer_only_after_accepted_result():
     guide=methods.read(dict(method="policy-report",scope="document"))
     methods.observe([dict(type="function_call_output", output=dump(guide))])
     current=methods.remaining(menu)
-    assert "policy-report" not in str(current) and "event-plan" in str(current)
+    assert "policy-report" not in str(current) and "press-release" in str(current)
     assert current[1] is menu[1] and "policy-report" in str(menu)
 
 

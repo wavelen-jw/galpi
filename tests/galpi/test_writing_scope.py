@@ -36,7 +36,7 @@ def test_partial_guidance_and_same_turn_upgrade(key):
     assert obj.read(args)["already_provided"]
     obj.observe([dict(type="function_call_output", output=dump(short))])
     assert obj.delivered[key]["deliveredSha256"] == digest(REVISION.encode())
-    assert obj.read(dict(args, method="event-plan"))["already_provided"]
+    assert obj.read(dict(args, method="press-release" if key != "press-release" else "speaking-notes"))["already_provided"]
     whole = obj.read(dict(args, scope="document"))
     guide, proof = writing.builtin(obj.methods[key], "auto")
     assert whole["guidance"] == obj.plans[key].content and guide.startswith(obj.methods[key]["shared"])

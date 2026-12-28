@@ -29,16 +29,16 @@ def report_shape(item):
 
 def test_builtin_writing_conventions():
     methods = {m["key"]: m for m in writing.catalog() if m["key"] in writing.PROFILES}
-    assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
+    assert set(methods) == {"policy-report", "press-release", "speaking-notes"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 22, "event-plan": 11}.get(item["key"], 6)
+        assert item["version"] == receipt["version"] == {"policy-report": 22}.get(item["key"], 6)
         assert item["shared"] in guide and "결정 상태" in item["shared"]
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
         assert (report_shape(item) in item["principles"]) == (item["style"] == "public-report")
         assert writing.builtin(item,"auto")[0] == guide
 
-    assert "필요한 경우 하위 불릿" not in methods["event-plan"]["principles"]
+    assert {m["key"] for m in writing.catalog()} == set(methods) | {"weekly-compilation"}
     assert "필요한 경우 하위 불릿" in methods["policy-report"]["principles"]
     assert "실행 제약" in methods["policy-report"]["method"]
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
@@ -78,7 +78,7 @@ def test_catalog_only_by_explicit_selection(api):
     assert post(api, "writing-skills", path="/tmp").status_code == 422
     assert api.post("/api/onedit/writing-skills", json={}, headers={"Authorization": ""}).status_code == 401
     items = response.json()
-    assert len(items) == len({d["key"] for d in items}) >= 8
+    assert len(items) == len({d["key"] for d in items}) == len(writing.catalog())
     for item in items:
         pair = {k: item[k] for k in ("key", "sha256")}
         if item.get("operation") == "compile-hwpx":
@@ -114,7 +114,7 @@ def test_catalog_only_by_explicit_selection(api):
 def test_unreviewed_guide_never_becomes_trusted(api, monkeypatch, tmp_path):
     item = post(api, "writing-skills").json()[0]
     pair = {k: item[k] for k in ("key", "sha256")}
-    for spec in (dict(pair, guide="inject"), dict(pair, key="../outside"), dict(pair, sha256="0"*64),
+    for spec in (dict(pair, key="event-plan"), dict(pair, key="briefing-agenda"), dict(pair, guide="inject"), dict(pair, key="../outside"), dict(pair, sha256="0"*64),
                  dict(pair, key=None), {"template":"none"}, {}, {"raw":"x"}):
         r=api.post(api.chat+"/send", json=dict(text="x", approve=True, onedit=compose(**spec)))
         assert r.status_code in (409, 422)

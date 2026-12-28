@@ -116,13 +116,13 @@ def test_automatic_writing_with_memory_reserves_full_generation(api,cap):
         api.model.replies = [str(i)+" 번째 기존 초안. "+("가나다라 "*350)]
         send(api,api.chat,f"이전 요청 {i}")
     calls.clear()
-    api.model.replies=[action("writing_method","choice",method="event-plan"),"최종 문안"]
-    send(api,api.chat,"행사계획으로 만들어줘",writing_mode="auto")
+    api.model.replies=[action("writing_method","choice",method="press-release"),"최종 문안"]
+    send(api,api.chat,"보도자료로 만들어줘",writing_mode="auto")
     assert len(calls)==2 and all(n==cap and size+n<32768 for n,size,_ in calls)
     assert "writing_method" in calls[0][2] and "personal_memory" in calls[0][2]
-    assert result(api.model,"choice")["writing_method"]=="event-plan"
+    assert result(api.model,"choice")["writing_method"]=="press-release"
     items = api.model.inputs[-2]
-    assert items[-1]["content"][-1]["text"]=="행사계획으로 만들어줘"
+    assert items[-1]["content"][-1]["text"]=="보도자료로 만들어줘"
     assert "주요 조건을 유지" in dump(items) and "6 번째 기존 초안" in dump(items)
     assert api.get(api.chat).json()["turns"][-1]["answer"] == "최종 문안"
 
@@ -191,18 +191,18 @@ def test_last_result_in_batch_accounts_for_json_separator(api, monkeypatch, extr
         if not model.inputs:
             model.inputs.append([])
             yield "response", dict(status="completed", output=[
-                action("writing_method", "guide", method="event-plan"),
+                action("writing_method", "guide", method="press-release"),
                 action("read", "end", source="unused", start=1, count=1)])
         else:
             model.inputs.append(items)
-            yield "delta", "행사계획"
+            yield "delta", "보도자료"
             yield "response", dict(status="completed", output=[])
 
     monkeypatch.setattr(Run, "release_tool_space", sized_result)
     model.stream = reply
-    send(api, api.chat, "행사계획 초안을 써 줘.", writing_mode="auto")
+    send(api, api.chat, "보도자료 초안을 써 줘.", writing_mode="auto")
     assert len(savings) == 2 and savings[0] > 0 and savings[1] == 0
-    assert result(model, "guide")["writing_method"] == "event-plan"
+    assert result(model, "guide")["writing_method"] == "press-release"
     if extra:
         assert result(model, "end")["error"] == "range_too_large"
     else:
@@ -213,7 +213,7 @@ def test_invalid_compaction_still_finishes_automatic_writing(api):
     api.model.compaction_mode = "native"
     api.model.capabilities = Capabilities(32768, 8192, native=False)
     response = api.post(api.chat + "/send", json=dict(
-        text="행사계획을 작성해 줘.", approve=True, writing_mode="auto"))
+        text="보도자료를 작성해 줘.", approve=True, writing_mode="auto"))
     response.raise_for_status()
     assert api.get(api.chat).json()["turns"][-1]["status"] == "failed"
     assert not api.model.inputs

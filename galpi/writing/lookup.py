@@ -20,7 +20,6 @@ _REPORT_V19 = "944cf8a44f0698ba5c5e2825f6eca29b8b39ed6e5d49671eb567cf994cc5fac9"
 _PREVIOUS_STYLES = {
     "policy-report": (_REPORT_V19, "1f74213a42786911df033b5367a8e2d817d0dbf5eef95a76727adf8a894fc2c3",
                       "5420844e7d5fe833a95279e5f45dda5ac1ed2e702c8935832180bdc02969ab5a"),
-    "event-plan": ("0d9c1e02b2952a64c1885d67264d26c4f9a371f7ba60e3f045aa9028f6af79cd",),
 }
 
 

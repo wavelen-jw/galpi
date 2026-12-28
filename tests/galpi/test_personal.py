@@ -60,12 +60,12 @@ def test_remember_correct_forget_and_receipts(tmp_path):
 
 
 def test_writing_and_memory_share_the_final_receipt(api):
-    api.model.replies = [action("writing_method","read1",method="event-plan"),
+    api.model.replies = [action("writing_method","read1",method="press-release"),
                          change("일정은 항상 표로 적어줘"), "완료"]
     send(api,api.chat,"일정은 항상 표로 적어줘",writing_mode="auto")
     receipt = api.get(api.chat).json()["turns"][-1]["receipts"][-1]
     assert receipt["memoryActions"] == ["save"] and receipt["writingMode"] == "auto"
-    assert receipt["writingSkill"]["key"] == "event-plan"
+    assert receipt["writingSkill"]["key"] == "press-release"
 
 
 def test_staging_invalid_quote_other_context_disabled_and_duplicate(tmp_path):

@@ -109,7 +109,6 @@ PROFILES = {
     "policy-report": "public-report",
     "press-release": "press",
     "speaking-notes": "spoken",
-    "event-plan": "public-report",
 }
 
 # Short selection labels only. They never enter the document or its style digest.
@@ -150,5 +149,4 @@ PURPOSES = {
     "policy-report": "보고용 문서 작성·전면 재구성",
     "press-release": "언론에 배포할 소식",
     "speaking-notes": "낭독 원고나 발언 요지",
-    "event-plan": "행사 진행 순서와 역할 분담",
 }
