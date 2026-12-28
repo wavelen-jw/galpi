@@ -57,3 +57,11 @@
   .pc-legend small,.pc-controls>.pc-row+p { display:none; }
   .pc-footer>div+div { margin-top:4px; }
 }
+.position-props { display:grid; gap:8px; padding:12px; margin:8px 0; background:var(--tint); border-radius:12px; }
+.position-props label,.template-shelf .skill-form .position-list .position-props label { display:grid; grid-template-columns:92px minmax(0,1fr); font-size:13px; align-items:center; padding:0; border:0; }
+.position-props label span { display:flex; align-items:center; gap:8px; }
+.position-props input[type=checkbox] { width:16px; flex:none; }
+.position-props select,.position-props input:not([type=checkbox]) { width:100%; min-width:0; padding:5px 8px; font:inherit; color:inherit; background:var(--surface,white); border:1px solid var(--border); border-radius:6px; }
+.position-props small { font-size:12px; line-height:1.6; }
+.position-props strong { font-size:13px; color:#a34414; }
+.position-list summary,.pc-controls summary { font-size:13px; cursor:pointer; padding:6px 0; }

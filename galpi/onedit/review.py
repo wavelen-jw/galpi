@@ -151,6 +151,7 @@ def plan(store, db, s, data, plugins=None):
                     validate(store, db, s.owner, layout)
                     check(layout["handle"] == p["template"] and layout["sha256"] == row["hash"])
                     p["slots"] = layout["slots"]
+                    p["properties"] = layout.get("properties", {})
                 raw, out["mapping"] = build(store, db, s, p)
                 meta.update(sha256=digest(raw), byteLength=len(raw))
             title=title[:42]+" - 사본"

@@ -55,7 +55,7 @@ type Recovery=Pick<DeskItem,"version"|"slot"|"source"|"turn"|"touched"|"original
   edition?:number|null;
   location:{place:string|null;scope:string|null};
 };
-type OpenPlan = Plan & { versionBase?:boolean; sourceEdition?:number; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string; mapping?:{filled:string[];pending:string[];mapped?:boolean;resized?:number} };
+type OpenPlan = Plan & { versionBase?:boolean; sourceEdition?:number; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string; mapping?:{filled:string[];pending:string[];retained?:string[];mapped?:boolean;resized?:number} };
 type Grant = { plugin?:string; operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { layoutMap?:import("./layoutProposal").LayoutMap; bindings?:Record<string,import("./layoutProposal").LayoutMap>; id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };

@@ -29,6 +29,13 @@ def hint(text):
     return "문자" if compact else "빈칸"
 
 
+def _pair(text):
+    text = text.strip()
+    if len(text) >= 3 and text[0]+text[-1] in ("()", "[]", "【】", "「」", "〈〉", "《》", "“”"):
+        if text.count(text[0]) == text.count(text[-1]) == 1:
+            return text[0], text[-1]
+
+
 def targets(root, section):
     tables = {t: n for n, t in enumerate(root.iter("{*}tbl"), 1)}
     for index, p in enumerate(root.iter("{*}p")):
@@ -60,7 +67,14 @@ def targets(root, section):
                 continue
             loc = f"구역 {section+1} · 표 {tables[table]} · {int(addr.get('rowAddr'))+1}행 {int(addr.get('colAddr'))+1}열"
         key = f"P{section}_{index}"
-        yield p, dict(id=key, location=loc, sample=text[:100], length=len(text),
+        anchor = next(table.iterancestors("{*}p"), None) if cell is not None else p
+        following = anchor.getnext() if anchor is not None else None
+        shape = []
+        if following is not None and following.find(".//{*}pic") is not None:
+            shape.append("다음 영역 그림")
+        if pair := _pair(text):
+            shape.append("괄호" if pair == ("(", ")") else "기호 " + "".join(pair))
+        yield p, dict(id=key, shape=", ".join(shape), location=loc, sample=text[:100], length=len(text),
                       hint=hint(text), style=runs[0].get("charPrIDRef", "0")[:10])
 
 
@@ -96,7 +110,7 @@ def inspect(store, db, owner, handle):
 
 
 def validate(store, db, owner, mapping):
-    check(isinstance(mapping, dict) and set(mapping) == {"handle","sha256","slots"}, "editor_input",422)
+    check(isinstance(mapping, dict) and set(mapping) - {"properties"} == {"handle","sha256","slots"}, "editor_input",422)
     scan = inspect(store, db, owner, mapping["handle"])
     slots = mapping["slots"]
     check(scan["sha256"] == mapping["sha256"], "editor_changed",409)
@@ -104,6 +118,21 @@ def validate(store, db, owner, mapping):
           and any(v != "비우기" for v in slots.values())
           and all(isinstance(v, str) and re.fullmatch(r"[^{}\x00-\x1f]{1,64}", v) and v.strip()==v
                   for v in slots.values()), "editor_template_slots", 422)
+
+    properties = mapping.get("properties", {})
+    check(isinstance(properties, dict) and properties.keys() <= slots.keys(), "editor_input", 422)
+    for rule in properties.values():
+        check(isinstance(rule, dict), "editor_input", 422)
+        for key, value in rule.items():
+            check(isinstance(value, str) and (
+                value in OPTIONS.get(key, ()) or
+                (key in ("prefix", "suffix", "headings") and len(value) <= (80 if key=="headings" else 32)
+                 and value.isprintable())), "editor_input", 422)
+
+
+OPTIONS = dict(label=("auto","hide","show"), duplicate=("exclude","keep"),
+               missing=("blank","remove","original"), size=("auto","fixed"),
+               next=("auto","link","split"))
 
 
 def named_values(values):
@@ -173,7 +202,64 @@ def _value_with_wrapper(info, text):
     return text
 
 
-def apply(root, section, slots, values, used, pending, remaining):
+def _trim_body(lines, slots, fields, properties):
+    # Match only a contiguous, mapped label/value block at the very end.
+    exclusions = {}
+    for pos, key in slots.items():
+        name = re.sub(r"\s+", "", key)
+        rule = properties.get(pos, {})
+        titles = exclusions.setdefault(name, set())
+        if rule.get("duplicate") == "keep":
+            exclusions[name] = None
+        elif titles is not None:
+            titles.update(h.strip() for h in rule.get("headings", "").split(",") if h.strip())
+    titles = set()
+    retained = []
+    while lines:
+        label, sep, text = lines[-1].replace("：", ":", 1).partition(":")
+        field = re.sub(r"\s+", "", label)
+        if not sep or field not in exclusions or fields.get(field) != text.strip():
+            break
+        if exclusions[field] is None:
+            retained.append(lines.pop())
+        else:
+            titles.update(exclusions[field])
+            lines.pop()
+    if retained:
+        lines.extend(reversed(retained))
+        return
+    if titles and lines and re.sub(r"^#{1,6}\s+", "", lines[-1].strip()) in titles:
+        lines.pop()
+
+
+def _decorate(key, info, rule, text):
+    if not text:
+        if not rule and info["hint"] in ("온라인시점", "지면시점") and key == info["hint"]:
+            return info["sample"].split(")")[0]+") ", ""
+        return "", ""
+    label = rule.get("label")
+    if label in ("show", "hide"):
+        text = re.sub(r"^\s*" + re.escape(key) + r"\s*[:：]\s*(?=\S)", "", text, count=1)
+        if label == "show":
+            text = key + ": " + text
+    prefix = ""
+    suffix = ""
+    if info["hint"] in ("온라인시점","지면시점") and key == info["hint"]:
+        prefix = info["sample"].split(")")[0]+") "
+    elif (key == "부제" or rule) and info["hint"] == "불릿형":
+        prefix = "- "
+    elif rule and info["length"] == len(info["sample"]) and (pair := _pair(info["sample"])):
+        prefix, suffix = pair
+    elif _value_with_wrapper(info, text) != text:
+        prefix, suffix = "(", ")"
+    prefix, suffix = rule.get("prefix", prefix), rule.get("suffix", suffix)
+    if not rule:
+        return prefix, text + suffix
+    return ("" if text.startswith(prefix) else prefix), text + ("" if text.endswith(suffix) else suffix)
+
+
+def apply(root, section, slots, values, used, pending, remaining, properties=None, links=None, retained=None):
+    properties = properties or {}
     groups = {}
     for p, info in targets(root, section):
         key = slots.get(info["id"])
@@ -191,28 +277,35 @@ def apply(root, section, slots, values, used, pending, remaining):
         lines = [s for s in value.splitlines() if s.strip()]
         # Do not repeat a separate labelled footer in the body.
         if key == "본문":
-            mapped = {re.sub(r"\s+", "", v) for v in slots.values()}
-            while lines:
-                label, sep, text = lines[-1].replace("：",":",1).partition(":")
-                field = re.sub(r"\s+", "", label)
-                if not sep or field not in mapped or fields.get(field) != text.strip():
-                    break
-                lines.pop()
+            _trim_body(lines, slots, fields, properties)
         remaining[0] -= len(value)
         check(remaining[0] >= 0 and len(lines) <= 500, "editor_size", 413)
         first = nodes[0][0]
         body_styles = {info["hint"]: runs[0].get("charPrIDRef")
                        for p, info in nodes if (runs := p.findall("{*}run")) and info["hint"] in ("소제목형", "문자")}
         for i,(p,info) in enumerate(nodes):
-            # Repeated destinations are successive paragraphs. A missing value
-            # never falls back to the template's old name, date or phone number.
+            rule = properties.get(info["id"], {})
+            fixed = rule.get("size") == "fixed"
+            if links is not None and rule.get("next") in ("link", "split"):
+                # A cell's page relationship belongs to its enclosing block.
+                anchor = list(p.iterancestors("{*}p"))
+                links[anchor[-1] if anchor else p] = rule["next"]
             runs = p.findall("{*}run")
-            if i >= len(lines) and i and key != "비우기":
-                if _remove_unused(p, first, nodes[max(0, len(lines)-1)][0]):
+            if i >= len(lines) and key != "비우기":
+                missing = rule.get("missing")
+                if missing == "original":
+                    if retained is not None:
+                        retained.add(key)
                     continue
+                if missing == "remove" or (i and not fixed and (lines or missing is None)):
+                    last = nodes[max(0, len(lines)-1)][0]
+                    if _remove_unused(p, first, last):
+                        continue
             for cached in p.findall("{*}linesegarray"):
                 p.remove(cached)
             parts = (lines[i:] if i == len(nodes)-1 else lines[i:i+1]) or [""]
+            if fixed and len(parts) > 1:
+                parts = [" ".join(parts)]
             if key == "본문" and len(body_styles) == 2:
                 heading = re.match(r"^(?:#{2,6}\s+|>>|▶)", parts[0])
                 style = body_styles.get("소제목형" if heading else "문자")
@@ -225,12 +318,10 @@ def apply(root, section, slots, values, used, pending, remaining):
                 texts = [etree.SubElement(runs[0], runs[0].tag[:-3]+"t")]
             for t in texts:
                 t.text = ""
-            if info["hint"] in ("온라인시점","지면시점") and key == info["hint"]:
-                prefix = info["sample"].split(")")[0]+") "
-                texts[0].text = prefix
-                texts[min(1,len(texts)-1)].text += parts[0]
-            else:
-                texts[0].text = ("- " if key == "부제" and info["hint"] == "불릿형" and parts[0] else "") + _value_with_wrapper(info, parts[0])
+            prefix, content = _decorate(key, info, rule, parts[0])
+            texts[0].text = prefix
+            index = 1 if info["hint"] in ("온라인시점","지면시점") and len(texts)>1 else 0
+            texts[index].text += content
             if len(parts) > 1:
                 # Preserve the outer field delimiters once around the whole replacement.
                 tail = p.findall("{*}run/{*}ctrl/{*}fieldEnd")
@@ -238,9 +329,12 @@ def apply(root, section, slots, values, used, pending, remaining):
                 for line in parts[1:]:
                     new = etree.Element(p.tag, dict(p.attrib, id="2147483648", pageBreak="0", columnBreak="0"))
                     run = etree.SubElement(new, runs[0].tag, runs[0].attrib)
-                    etree.SubElement(run, texts[0].tag).text = line
+                    etree.SubElement(run, texts[0].tag).text = ("".join(_decorate(key, info, rule, line))
+                                                               if rule else line)
                     prev.addnext(new)
                     prev = new
+                if links is not None and p in links:
+                    links[prev] = links.pop(p)
                 for end in tail:
                     run.append(end.getparent())
     return {p for nodes in groups.values() for p, _ in nodes}

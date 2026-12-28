@@ -1,0 +1,29 @@
+import {options,type Rule} from "./layoutProposal";
+
+const titles={label:"항목명",duplicate:"본문 중복",missing:"값이 없을 때",size:"영역 크기",next:"다음 영역"};
+export function PositionProperties({rule,change}:{rule:Rule;change:(r:Rule)=>void}){
+  function patch(values:Rule){
+    const next={...rule,...values};
+    for(const k of Object.keys(next) as (keyof Rule)[])if(next[k]===undefined)delete next[k];
+    change(next);
+  }
+  return <div className="position-props">
+    {(Object.keys(options) as (keyof typeof options)[]).map(k=>
+      <label key={k}>{titles[k]}
+        <select aria-label={titles[k]} value={rule[k]??Object.keys(options[k])[0]} onChange={e=>patch({[k]:e.target.value})}>
+          {Object.entries(options[k]).map(([v,t])=><option key={v} value={v}>{t}</option>)}
+        </select>
+      </label>)}
+    {(["prefix","suffix"] as const).map(k=><label key={k}>{k==="prefix"?"접두어":"접미어"}
+      <span><input type="checkbox" aria-label={(k==="prefix"?"접두어":"접미어")+" 직접 지정"} checked={rule[k]!==undefined}
+        onChange={e=>patch({[k]:e.target.checked?"":undefined})}/>
+      <input disabled={rule[k]===undefined} value={rule[k]??""} maxLength={32} placeholder={rule[k]===undefined?"자동":"없음"}
+        aria-label={k==="prefix"?"앞에 넣을 글자":"뒤에 넣을 글자"} onChange={e=>patch({[k]:e.target.value})}/></span>
+    </label>)}
+    {rule.duplicate!=="keep"&&<label>묶음 제목<input maxLength={80} placeholder="쉼표로 구분" value={rule.headings??""}
+      onChange={e=>patch({headings:e.target.value||undefined})}/></label>}
+    <small>묶음 제목은 본문 끝에 별도 배치한 항목들 바로 앞에서만 제외합니다. 표의 다음 영역 설정은 표 전체에 적용됩니다.</small>
+    {rule.missing==="original"&&<strong>원고에 값이 없으면 이전 문서의 정보가 남습니다.</strong>}
+    {rule.size==="fixed"&&<small>넘치는 문단은 마지막 칸에 이어 씁니다. 글자 수와 쪽수는 달라질 수 있습니다.</small>}
+  </div>;
+}

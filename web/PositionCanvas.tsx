@@ -1,3 +1,5 @@
+import {PositionProperties} from "./PositionProperties";
+import type {Rule,Rules} from "./layoutProposal";
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {hostApi, type HostAccess} from "./onedit";
@@ -10,10 +12,11 @@ type Sheet = {page:number; count:number; width:number; height:number; svg:string
 type Values = Record<string,string>;
 type Props = {
   auth:HostAccess; scan:Scan; name:string; slots:Values; suggested?:Values;
+  rules:Rules; proposed?:Rules; changeRule:(id:string,r:Rule)=>void;
   change:(value:Values)=>void; close:()=>void; confirm:()=>void; disabled:boolean;
 };
 
-export function PositionCanvas({auth,scan,name,slots,suggested,change,close,confirm,disabled}:Props) {
+export function PositionCanvas({auth,scan,name,slots,suggested,rules,proposed,changeRule,change,close,confirm,disabled}:Props) {
   const [page,go] = useState(0);
   const [zoom,scale] = useState(100);
   const [sheet,show] = useState<Sheet>();
@@ -37,7 +40,7 @@ export function PositionCanvas({auth,scan,name,slots,suggested,change,close,conf
   const id = item?.id;
   const value = slots[id]??"";
   const original = suggested?.[id]??"";
-  const edited = (k:string)=>suggested && (slots[k]??"").trim()!==(suggested[k]??"");
+  const edited = (k:string)=>suggested && ((slots[k]??"").trim()!==(suggested[k]??"") || JSON.stringify(rules[k]??{})!==JSON.stringify(proposed?.[k]??{}));
   const count = scan.items.filter(x=>slots[x.id]?.trim()).length;
   function update(key:string) {
     select(id);
@@ -105,14 +108,15 @@ export function PositionCanvas({auth,scan,name,slots,suggested,change,close,conf
               <div>{item.sample||"빈칸"}{item.length>item.sample.length?"…":""}</div>
             </div>
             {suggested && <div className="pc-row pc-proposal"><span>AI 제안 <b>{original||"원문 유지"}</b></span>
-              {edited(id)&&<button type="button" onClick={()=>update(original)}>제안으로 복원</button>}</div>}
+              {edited(id)&&<button type="button" onClick={()=>{update(original);changeRule(id,proposed?.[id]??{});}}>제안으로 복원</button>}</div>}
             <label className="pc-label">연결할 항목
               <input aria-label="연결할 항목" value={value} maxLength={64} placeholder="원문 유지" onChange={e=>update(e.target.value)}/>
             </label>
-            <div className="pc-choices">
+            {value.trim()&&value.trim()!=="비우기"&&<PositionProperties rule={rules[id]??{}} change={r=>changeRule(id,r)}/>}
+            <details><summary>항목 목록</summary><div className="pc-choices">
               {["",...keys].map(k=><button key={k} type="button" aria-pressed={k===value.trim()} onClick={()=>update(k)}>{k||"원문 유지"}</button>)}
-            </div>
-            <p>목록에 없는 항목은 직접 입력하세요. 연결한 값이 원고에 없으면 해당 위치를 비웁니다.</p>
+            </div></details>
+            <p>목록에 없는 항목은 직접 입력하세요.</p>
           </>}
           {!item && active && <p>이 쪽에서 확인할 수 있는 위치가 없습니다. 전체 목록도 확인하세요.</p>}
         </div>

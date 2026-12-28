@@ -336,7 +336,8 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             </> :
               r.plan.mapping ? <>
                 <p>답변에서 채운 항목 · {r.plan.mapping.filled.join(" · ")}</p>
-                {r.plan.mapping.pending.length>0 && <p className="doc-warning">{r.plan.mapping.mapped?"원고에 값이 없어 비워 둔 항목":"표시를 그대로 둔 항목"} · {r.plan.mapping.pending.join(" · ")}</p>}
+                {r.plan.mapping.pending.length>0 && <p className="doc-warning">{r.plan.mapping.mapped?"원고에서 찾지 못한 항목":"표시를 그대로 둔 항목"} · {r.plan.mapping.pending.join(" · ")}</p>}
+                {!!r.plan.mapping.retained?.length && <p className="doc-warning">이전 문서의 내용을 유지한 위치가 있습니다. 저장 전에 확인하세요 · {r.plan.mapping.retained.join(" · ")}</p>}
                 {!!r.plan.mapping.resized && <p className="doc-warning">온편집에서 열 수 있도록 사본의 큰 그림 {r.plan.mapping.resized}개를 최대 4,096픽셀로 줄였습니다. 문서상 배치 크기는 유지됩니다.</p>}
                 <p>지정한 위치만 채웠습니다. 빠진 내용과 기존 문구를 확인하세요. 저장하면 별도 문서가 됩니다.</p>
               </> : r.plan.template ? <p>등록한 HWPX의 내용을 그대로 복사합니다. 이전 문구가 남아 있는지 확인하세요.
