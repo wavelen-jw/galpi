@@ -328,7 +328,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
       {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> 기관 반영</div>}
     </div>
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
-    {!loadingMail&&<NumericAudit board={board}/>}
+    {!loadingMail&&<NumericAudit board={board} view={view} busy={busy}/>}
     {held.length>0&&<div className="collection-held" role="status">
       <b>보완 필요 · 이전본 반영 중 {held.length}곳</b>
       <span>{held.map(t=>t.name).join(", ")}</span>

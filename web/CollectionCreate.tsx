@@ -165,6 +165,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             {stale?<small role="alert">{stale}</small>:<small>취합을 시작하면 지금까지 온 회신과 이후 회신을 자동으로 확인합니다.</small>}
           </div>}
           <strong>원본 HWPX</strong>
+          <small>표의 숫자는 그대로 제출해도 집계됩니다. 예시는 행 첫 칸에 ‘예시’ 또는 숫자 앞에 ‘예:’를 표시하세요.</small>
           <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
             const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
           }}/>

@@ -11,10 +11,11 @@ type Recovery={
   state:"scheduled"|"running"|"stopped"|"recovered";nextAt:number|null;completedAt:number|null;
   events:{time:number;code:string;category:string;reason:string}[];
 };
-type Audit={name:string;pending:boolean;cells:string[];truncated:boolean;problems:string[];metrics:string[]};
-export function NumericAudit({board}:{board:Board}){
+type Audit={target:string;applied:string;name:string;pending:boolean;cells:string[];truncated:boolean;problems:string[];metrics:string[]};
+export function NumericAudit({board,view,busy}:{board:Board;view:(p:Preview)=>void;busy:boolean}){
   const rows=board.report?.audit;
   if(!rows?.length)return null;
+  const targets=new Map(board.targets.map(t=>[t.id,t]));
   const pending=rows.filter(r=>r.pending).length;
   const keys=new Set(rows.flatMap(r=>r.metrics));
   const complete=rows.filter(r=>!r.pending&&!r.problems.length&&r.metrics.length===keys.size).length;
@@ -24,12 +25,17 @@ export function NumericAudit({board}:{board:Board}){
       {pending>0&&" · "+pending+"곳 집계 대기 또는 보고서 갱신 필요"}
       {incomplete>0&&" · ⚠ "+incomplete+"곳 확인 필요"} · 근거 보기</summary>
     {incomplete>0&&<p role="alert">항목이 빠졌거나 합계가 다른 곳이 있습니다. 전체 합계로 사용하기 전에 제출본을 확인하세요.</p>}
-    {rows.map((r,i)=><details key={i}>
-      <summary>{r.name} · {r.pending?"갱신 필요":r.metrics.join(", ")||"집계 수치 없음"}</summary>
+    {rows.map(r=>{
+      const target=targets.get(r.target);
+      const source=target?.history.find(h=>h.id===r.applied&&target.applied===r.applied);
+      return <details key={r.applied}>
+      <summary>{r.name} · {r.pending?"갱신 필요":r.problems.length?"합계 확인 필요":r.metrics.join(", ")||"집계 수치 없음"}</summary>
+      {target&&source&&<button type="button" className="secondary" disabled={busy}
+        onClick={()=>view(submitted(target,source))}>집계 원본 열기 · {edition(source)}</button>}
       {r.problems.map((v,j)=><div key={j} role="alert">{v}</div>)}
       {r.cells.map((v,j)=><div key={j}>{v}</div>)}
       {r.truncated&&<small>첫 100개만 표시합니다. 나머지는 제출본을 열어 확인하세요.</small>}
-    </details>)}
+    </details>;})}
   </details>;
 }
 export type Report={

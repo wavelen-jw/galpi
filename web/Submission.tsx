@@ -154,7 +154,7 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
   {warning&&<Modal title="제출 전 확인" variant="submission-review" close={()=>warn(undefined)}>
     <div className="panel-body">
       <strong>{collection.name} · 보완이 필요한 항목 {warning.issues.length}건</strong>
-      <Issues items={warning.issues}/>
+      <details open><summary>해당 위치 확인</summary><Issues items={warning.issues}/></details>
       <p>그대로 제출하면 보완 필요로 접수됩니다. {current?"이전 반영본은 유지됩니다.":"보완하거나 총괄자가 정상 처리하면 반영됩니다."}</p>
       <div className="submission-actions">
         <button type="button" className="secondary" disabled={disabled||busy} onClick={()=>void submit(warning.request)}>그대로 제출</button>

@@ -91,7 +91,7 @@ def cells_of(table):
     for r, row in sorted(by_row.items()):
         if columns:
             kind = row.get(0, "").replace(" ", "")
-            if not r or kind == "소계" or EXAMPLE.match(row.get(0, "")) or kind in {"예시", "작성예시"}:
+            if not r or kind == "소계" or EXAMPLE.match(row.get(0, "")) or kind in {"예시", "작성예시", "예제", "작성례"}:
                 continue
             for c, v in row.items():
                 yield r, c, bool(TOTAL.fullmatch(kind)), headers.get(c, ""), v
@@ -116,18 +116,38 @@ def _fields(sections, locations=None):
             elif para:
                 yield (i, -1, j), ("제출 내용", para)
         for j, table in enumerate(tables):
-            for k, (r, c, total, label, value) in enumerate(cells_of(table)):
-                if locations is not None:
-                    locations[i, j, k] = (r, c, total)
-                if not total or locations is not None:
-                    yield (i, j, k), (label, value)
+            yield from _table_fields(table, i, j, locations)
+
+
+def _table_fields(table, i, j, locations=None):
+    for r, c, total, label, value in cells_of(table):
+        key = (i, j, (r, c))
+        if locations is not None:
+            locations[key] = (r, c, total)
+        if not total or locations is not None:
+            yield key, (label, value)
 
 
 def analyze(raw, template=None):
+    sections = list(roots(raw))
+    locations = {}
+    result = _summarize(_fields(sections, locations), locations, template, [])
+    return dict(result, body=paragraphs(sections), textVersion=TEXT_VERSION)
+
+
+def check_totals(base, reply, where):
+    """Check the same detail rows and units before accepting a submission."""
+    issues, locations = [], {}
+    template = dict(_table_fields(base, 0, 0))
+    _summarize(_table_fields(reply, 0, 0, locations), locations, template, issues, where)
+    return issues
+
+
+def _summarize(pairs, locations, template, issues, table_name=None):
     amounts, entries = [], []
     case_count = 0
 
-    locations, evidence, problems = {}, [], []
+    evidence, problems = [], []
     groups = defaultdict(list)
     missing = {}
 
@@ -138,12 +158,13 @@ def analyze(raw, template=None):
         number = measurement(name, value)
         if j >= 0:
             r, c, total = locations[position]
-            where = f"{i+1}구역 표 {j+1} · {r+1}행 {c+1}열"
+            table = table_name or f"{i+1}구역 표 {j+1}"
+            where = f"{table} · {r+1}행 {c+1}열"
             # A missing or unreadable control total must not silently pass.
             if not number and (total or (
                 template and position in template and measurement(name, template[position][1])
             )):
-                missing[i, j, c] = where
+                missing[i, j, c, name] = where
         if (
             not name
             or PRIVATE.search(name)
@@ -164,27 +185,34 @@ def analyze(raw, template=None):
                 entries.append([redact(name), redact(value)])
             return
         if number:
-            groups[i, j, c, number[0]].append((number, total, where))
+            groups[i, j, c, name, number[0]].append((number, total, where))
         elif not total:
             entries.append([redact(name), redact(value)])
 
-    sections = list(roots(raw))
-    for position, (raw_name, value) in _fields(sections, locations):
+    for position, (raw_name, value) in pairs:
         add(position, raw_name, value)
 
-    for (i, j, c, label), group in groups.items():
+    for (i, j, c, name, label), group in groups.items():
         details = [n for n, total, _ in group if not total]
         checks = [n for n, total, _ in group if total]
         units = {n[2] for n, _, _ in group if n[2]}
-        invalid_cell = missing.get((i, j, c))
-        valid = not invalid_cell and (not checks or (
-            len(units) <= 1 and len(checks) == 1 and details
-            and sum(Decimal(n[1]) for n in details) == Decimal(checks[0][1])
-        ))
+        invalid_cell = missing.get((i, j, c, name))
+        comparable = not invalid_cell and len(units) <= 1 and len(checks) == 1 and bool(details)
+        subtotal = sum((Decimal(n[1]) for n in details), Decimal(0))
+        valid = not invalid_cell and (not checks or (comparable and subtotal == Decimal(checks[0][1])))
         if valid:
             amounts.extend(details)
         else:
-            problems.append((invalid_cell or group[-1][2]) + " · " + label + " 세부값·합계·단위 확인 필요")
+            location = invalid_cell or next((loc for _, total, loc in group if total), group[-1][2])
+            if comparable:
+                unit = next(iter(units), "")
+                reason = (f"합계가 일치하지 않습니다. 입력한 합계 {fmt(Decimal(checks[0][1]))}{unit}, "
+                          f"세부 항목의 합 {fmt(subtotal)}{unit}.")
+            else:
+                reason = "세부값·합계·단위를 확인하세요."
+            location += " · " + label
+            problems.append(location + " · " + reason)
+            issues.append(dict(location=location, reason=reason))
         for (label, number, unit), total, where in group:
             role = "확인 필요" if not valid else "합계 대조" if total else "집계"
             evidence.append(f"{where} · {label} {number}{unit} ({role})")
@@ -194,8 +222,6 @@ def analyze(raw, template=None):
                    metrics=sorted({label + (f"({unit})" if unit else "") for label, _, unit in amounts})),
         entries=entries,
         cases=case_count,
-        body=paragraphs(sections),
-        textVersion=TEXT_VERSION,
     )
 
 
@@ -253,7 +279,7 @@ def collect(store, job, items):
 def audit(db, job):
     """Read only current, immutable receipts. Never expose cached body or model input."""
     rows = db.execute(
-        """SELECT t.name, json_extract(f.facts,'$.audit') FROM hwpx_targets t
+        """SELECT t.id, t.applied, t.name, json_extract(f.facts,'$.audit') FROM hwpx_targets t
            JOIN hwpx_submissions h ON h.target=t.id AND h.id=t.applied
            JOIN sources s ON s.id=h.source
            LEFT JOIN collection_report_facts f ON f.job=t.collection AND f.target=t.id
@@ -261,9 +287,9 @@ def audit(db, job):
            WHERE t.collection=? ORDER BY t.ordinal""", (job,)
     )
     result = []
-    for name, raw in rows:
+    for target, applied, name, raw in rows:
         detail = json.loads(raw) if raw else {}
-        result.append(dict(name=name, pending=not detail,
+        result.append(dict(target=target, applied=applied, name=name, pending=not detail,
                            **(detail or dict(cells=[], problems=[], metrics=[], truncated=False))))
     return result
 

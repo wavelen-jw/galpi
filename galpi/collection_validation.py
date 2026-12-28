@@ -110,6 +110,10 @@ def compare_table(base, reply, where):
     ):
         yield dict(location=where, reason="원본과 표의 행·열 또는 셀 병합 구조가 다릅니다.")
         return
+    # The analyzer also consumes this module's grid and placeholder rules.
+    from .collection_analysis import check_totals
+
+    yield from check_totals(base, reply, where)
     # A horizontal key/value form or a column heading above blank rows. Do not
     # assign a required marker to an arbitrary cell in a multi-column group.
     # A row of headings may govern the rows below. A lone marked key

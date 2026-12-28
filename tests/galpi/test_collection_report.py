@@ -1018,3 +1018,49 @@ def test_report_audit_is_bound_to_active_receipt(job, project):
     deliver(form("33명"), 2)
     assert status()["audit"][0]["pending"]
     assert "33명" in refresh()["audit"][0]["cells"][0]
+
+
+def test_prefilled_revisions_and_submission_warnings_use_same_arithmetic():
+    from galpi.collection_validation import compare
+
+    original = _training(40, 45)
+    template = dict(facts.fields(original))
+    for first, total in [(40, 60), (30, 50), (30, 73), (40, 60)]:
+        reply = _training(first, 20, total)
+        issues = list(compare(original, reply))
+        result = facts.analyze(reply, template)
+        if total != first + 20:
+            assert not result["amounts"]
+            assert [issue["location"] for issue in issues] == ["표 1 · 4행 2열 · 인원", "표 1 · 4행 3열 · 예산"]
+            for issue, entered, calculated in zip(issues, ["73명", "219만원"], ["50명", "150만원"], strict=True):
+                assert entered in issue["reason"] and calculated in issue["reason"]
+                assert any(issue["reason"] in p for p in result["audit"]["problems"])
+        else:
+            assert not issues and not result["audit"]["problems"]
+            assert facts.measures([result], "")[0] == [("인원", f"{total}명"), ("예산", f"{3*total}만원")]
+
+
+def test_explicit_examples_subtotals_and_zero_are_not_double_counted():
+    from galpi.collection_validation import compare
+
+    raw = form(rows=[
+        ("구분", "인원(명)", "금액(만원)"),
+        ("작성 예시", "87", "261"),
+        ("가", "40", "120"),
+        ("소계", "40", "120"),
+        ("나", "0", "0"),
+        ("합 계", "40", "120"),
+    ])
+    assert not list(compare(raw, raw))
+    result = facts.analyze(raw, dict(facts.fields(raw)))
+    assert len(result["amounts"]) == 4
+    assert facts.measures([result], "")[0] == [("인원", "40명"), ("금액", "120만원")]
+
+
+def test_optional_blank_in_key_value_form_does_not_invalidate_a_different_metric():
+    from galpi.collection_validation import compare
+
+    base = form(rows=[("선택 인원", "10명"), ("예산", "90만원")])
+    reply = form(rows=[("선택 인원", ""), ("예산", "90만원")])
+    assert not list(compare(base, reply))
+    assert facts.analyze(reply, dict(facts.fields(base)))["amounts"] == [("예산", "90", "만원")]
