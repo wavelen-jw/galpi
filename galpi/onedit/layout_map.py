@@ -243,3 +243,4 @@ def apply(root, section, slots, values, used, pending, remaining):
                     prev = new
                 for end in tail:
                     run.append(end.getparent())
+    return {p for nodes in groups.values() for p, _ in nodes}

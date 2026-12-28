@@ -161,7 +161,10 @@ def render(raw, answer, *, labels=False, slots=None):
                     root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
                     if slots:
-                        layout_map.apply(root, int(match[1]), slots, values, used, pending, remaining)
+                        from .footer_group import group
+                        mapped = layout_map.apply(root, int(match[1]), slots, values, used, pending, remaining)
+                        if "Contents/header.xml" in src.namelist() and "Contents/section1.xml" not in src.namelist():
+                            group(root, mapped, src.read("Contents/header.xml"))
                     elif labels:
                         _label_slots(root, values)
                     for t in ([] if slots else list(root.iter("{*}t"))):
