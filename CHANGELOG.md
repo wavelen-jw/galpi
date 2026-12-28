@@ -2,6 +2,21 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.6.0
+
+- `09b436b12d0a` `Use one market for discovery and keep skill selection, file merging and collection actions distinct`
+- `8cbf875452cf` `Type collection and office exchange data and separate the editing transport from chat providers`
+- `9779fd5a614c` `Verify one writing function for personal and provided skills and document opt-out design`
+- `ad376a5d9621` `Separate document editing and recovery from dialogue without changing authoring policy`
+- `15bf27954b19` `Isolate chat tool selection and recheck the active document and account before applying`
+- `eb5e9a43902e` `Bind collection reporting consent to the author and isolated QUALITY editing stage`
+- `2dba6608b1eb` `Keep personal edition selection and follow-up context in compact model menus`
+- `9585df8a2af4` `Share skill cards, descriptions, examples and revision pins across chat and market`
+- `41eaf14f9920` `Integrate QUALITY document authoring, pinned instructions and isolated Gemma editing with account tools`
+- `063a9df5a424` `feat(plugins): integrate office apps, reviewed data exchange and connector recovery`
+- `6b10129197a1` `feat(collection): integrate work tracking, reply ingestion and scoped follow-up (17–19)`
+- `fa9f4943c521` `Define Galpi 2.6 scope, responsibilities and compatibility checks`
+
 ## 2.5.6
 
 - `2ee032edf9eb` `Improve search, draft and attachment recovery, source navigation and workspace controls`
