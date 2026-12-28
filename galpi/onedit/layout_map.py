@@ -64,7 +64,7 @@ def targets(root, section):
                       hint=hint(text), style=runs[0].get("charPrIDRef", "0")[:10])
 
 
-def inspect(store, db, owner, handle):
+def read_source(store, db, owner, handle):
     row = db.execute(LIST+" AND t.handle=?", (owner, ident(handle))).fetchone()
     check(row and row["method"]=="document", "editor_template_gone", 409)
     source = record(db, owner, row["id"])
@@ -72,6 +72,11 @@ def inspect(store, db, owner, handle):
     check(path.stat().st_size <= 30*1024**2, "editor_size", 413)
     data = path.read_bytes()
     check(digest(data) == source["hash"], "editor_changed", 409)
+    return data, source["hash"]
+
+
+def inspect(store, db, owner, handle):
+    data, hash_value = read_source(store, db, owner, handle)
     items = []
     try:
         with ZipFile(BytesIO(data)) as z:
@@ -87,7 +92,7 @@ def inspect(store, db, owner, handle):
     except (BadZipFile, ValueError, TypeError, RuntimeError, etree.XMLSyntaxError) as exc:
         raise HTTPException(422, "editor_template") from exc
     check(items, "editor_template_slots", 422)
-    return dict(handle=handle, sha256=source["hash"], items=items)
+    return dict(handle=handle, sha256=hash_value, items=items)
 
 
 def validate(store, db, owner, mapping):

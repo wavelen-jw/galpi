@@ -27,6 +27,11 @@ def test_private_link_saved_only_after_review(browsers,site):
     handle = pin["handle"]
     scan = call(c,"template-scan",handle=handle).json()
     assert call(other,"template-scan",handle=handle).status_code == 409
+    page = dict(handle=handle, sha256=scan["sha256"], page=0)
+    assert call(other, "template-preview", **page).status_code == 409
+    assert call(c, "template-preview", **dict(page, sha256="0"*64)).status_code == 409
+    assert call(c, "template-preview", **dict(page, page=-1)).status_code == 422
+    assert call(c, "template-preview", **page, slots={}).status_code == 422
     assert scan["items"][1]["sample"]=="지난 제목"
     layout = dict(handle=handle,sha256=scan["sha256"],slots={"P0_1":"제목","P0_2":"본문","P0_3":"비우기"})
     state = dict(snapshot(),layoutMap=dict(layout,slots={"P0_999":"본문"}))
@@ -78,3 +83,60 @@ def test_body_fields_and_subtitles_not_carried_over():
     assert "이전" not in xml and "- 소개" in xml and xml.count("공방팀")==1
     assert '<run charPrIDRef="2"><t>둘째 문단' in xml
     assert summary["mapped"] and not summary["pending"]
+
+
+def test_native_preview_member_pages_with_repeated_cell_text(browsers, site, tmp_path, monkeypatch):
+    """Render a fresh synthetic two-page template on the local Onedit build."""
+    from pathlib import Path
+    from shutil import which
+    import subprocess
+    import pytest
+    from galpi.onedit import weekly
+
+    runtime = Path(__file__).resolve().parents[2]/".onedit/current/runtime/assets"
+    if not runtime.is_dir() or not which("node") or not which("prlimit"):
+        pytest.skip("Requires the local Onedit engine and Node worker")
+    assets = {"/"+p.name:p.read_bytes() for p in runtime.glob("*-rhwp*") if p.is_file()}
+    install = weekly._engine
+    monkeypatch.setattr(weekly, "_engine", lambda _, root: install(assets, root))
+    install(assets, tmp_path)
+    subprocess.run([which("node"), "--input-type=module", "-e", """
+        import {readFileSync,writeFileSync} from "node:fs";
+        import {HwpDocument,initSync} from "./engine.mjs";
+        initSync({module:readFileSync("engine.wasm")});
+        const d=HwpDocument.createEmpty();
+        d.createBlankDocument();
+        d.insertText(0,0,0,"표 테스트");
+        d.splitParagraph(0,0,d.getParagraphLength(0,0));
+        d.createTable(0,1,0,1,2);
+        for(const col of [0,1]) d.insertTextInCell(0,1,0,col,0,0,"같은 문구");
+        d.splitParagraph(0,1,d.getParagraphLength(0,1));
+        d.insertText(0,2,0,"다음 쪽");
+        d.markExplicitPageBreak(0,2);
+        writeFileSync("seed.hwpx",d.exportHwpx());
+        d.free();
+    """], cwd=tmp_path, check=True, timeout=20)
+    raw = (tmp_path/"seed.hwpx").read_bytes()
+    c = browsers()
+    register(c)
+    source = c.post(LUNA+"/files",content=raw,headers={"x-filename":"case.hwpx"}).json()["id"]
+    def post(op, **args):
+        result = c.post(LUNA+"/onedit/template-"+op, json=args)
+        result.raise_for_status()
+        return result
+    handle = post("add",source=source,workspace="",method="document").json()["handle"]
+    items = post("scan",handle=handle).json()["items"]
+    cells = [x["id"] for x in items if x["sample"]=="같은 문구"]
+    assert len(cells)==2
+    for page in [0,1]:
+        response = post("preview",handle=handle,sha256=digest(raw),page=page)
+        assert "no-store" in response.headers["cache-control"]
+        data = response.json()
+        assert data["count"]==2 and data["page"]==page and data["svg"]
+        boxes = {line["id"]:line for line in data["lines"]}
+        if page==0:
+            assert boxes[cells[0]]["x"] < boxes[cells[1]]["x"]
+        else:
+            assert not set(cells).intersection(boxes)
+            assert items[-1]["id"] in boxes
+    assert c.get(LUNA+"/files/"+source+"/download").content==raw

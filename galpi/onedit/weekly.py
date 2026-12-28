@@ -169,8 +169,6 @@ def _section_input(root, count):
 
 
 def _run(root, count, with_cover, *, collection=False, sections=False, guide=False, preview=False):
-    limit, node = shutil.which("prlimit"), shutil.which("node")
-    check(limit and node, "editor_weekly_runtime", 503)
     mode = "collection-cover" if collection and with_cover else "collection" if collection else "cover" if with_cover else "originals"
     if sections:
         mode = "collection-sections"
@@ -178,10 +176,16 @@ def _run(root, count, with_cover, *, collection=False, sections=False, guide=Fal
         mode = "guide"
     if preview:
         mode = "collection-cover-preview"
+    return _worker(root, "weekly.mjs", str(count), mode)
+
+
+def _worker(root, script, *args):
+    limit, node = shutil.which("prlimit"), shutil.which("node")
+    check(limit and node, "editor_weekly_runtime", 503)
     command = [limit, "--cpu=40", "--fsize="+str(EDITOR_BYTES), "--core=0", "--nofile=96", "--", node,
                "--permission", "--allow-fs-read="+str(root), "--allow-fs-write="+str(root),
                "--disable-wasm-trap-handler", "--wasm-max-mem-pages=8192", "--max-old-space-size=320",
-               "--no-experimental-fetch", "weekly.mjs", str(count), mode]
+               "--no-experimental-fetch", script, *args]
     try:
         subprocess.run(command, cwd=root, check=True, timeout=50, env={"LANG": "C.UTF-8"},
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

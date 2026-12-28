@@ -543,6 +543,10 @@ def install(app):
                 return result
             limit = forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536
             d=await payload(request,1_048_576 if action == "studio-checkpoint" else limit)
+            if action == "template-preview":
+                from .layout_preview import preview
+                result = await asyncio.to_thread(preview, bridge, owner, d)
+                return JSONResponse(result, headers={"Cache-Control":"private, no-store"})
             if action == "weekly-compile":
                 from .weekly import compile_weekly
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))

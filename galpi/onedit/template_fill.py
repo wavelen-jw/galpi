@@ -102,6 +102,34 @@ def _label_slots(root, values):
         t.text = "{{" + key + "}}"
 
 
+def checked_entries(src):
+    names = src.namelist()
+    check(len(names) == len(set(names)) <= 2048 and "Contents/section0.xml" in names
+          and sum(i.file_size for i in src.infolist()) <= 64 * 1024 * 1024, "editor_template", 422)
+    for info in src.infolist():
+        name = info.filename
+        check(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and not info.flag_bits & 1
+              and not name.startswith("/") and ".." not in name.split("/") and "\\" not in name,
+              "editor_template", 422)
+        yield info
+
+
+def compatible_image(name, data, resized):
+    if name.startswith("BinData/") and data.startswith(b"\x89PNG\r\n\x1a\n"):
+        # Keep the placement and dimensions in the document. Only the new
+        # copy's static PNG may need fewer pixels for guarded editor open.
+        with Image.open(BytesIO(data), formats=["PNG"]) as image:
+            if max(image.size) > 4096:
+                check(image.width * image.height <= 4_000_000 and not image.is_animated,
+                      "editor_size", 413)
+                image.thumbnail((4096,4096), Image.Resampling.LANCZOS)
+                buffer = BytesIO()
+                image.save(buffer, "PNG")
+                data = buffer.getvalue()
+                resized.append(name)
+    return data
+
+
 def render(raw, answer, *, labels=False, slots=None):
     from . import layout_map
     remaining = [250000]
@@ -112,27 +140,11 @@ def render(raw, answer, *, labels=False, slots=None):
     total = 0
     try:
         with ZipFile(BytesIO(raw)) as src, ZipFile(result, "w") as dst:
-            names = src.namelist()
-            check(len(names) == len(set(names)) <= 2048 and "Contents/section0.xml" in names
-                  and sum(i.file_size for i in src.infolist()) <= 64 * 1024 * 1024, "editor_template", 422)
-            for info in src.infolist():
+            for info in checked_entries(src):
                 name = info.filename
-                check(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and not info.flag_bits & 1
-                      and not name.startswith("/") and ".." not in name.split("/") and "\\" not in name,
-                      "editor_template", 422)
                 data = src.read(info)
-                if slots and name.startswith("BinData/") and data.startswith(b"\x89PNG\r\n\x1a\n"):
-                    # Keep the placement and dimensions in the document. Only the new
-                    # copy's static PNG may need fewer pixels for guarded editor open.
-                    with Image.open(BytesIO(data), formats=["PNG"]) as image:
-                        if max(image.size) > 4096:
-                            check(image.width * image.height <= 4_000_000 and not image.is_animated,
-                                  "editor_size", 413)
-                            image.thumbnail((4096,4096), Image.Resampling.LANCZOS)
-                            buffer = BytesIO()
-                            image.save(buffer, "PNG")
-                            data = buffer.getvalue()
-                            resized.append(name)
+                if slots:
+                    data = compatible_image(name, data, resized)
                 if slots and name == "Preview/PrvText.txt":
                     # The preview must never include unselected parts of the answer.
                     data = values.get("제목","").encode() if "제목" in slots.values() else b""
