@@ -615,3 +615,20 @@ def test_interrupted_stream_ends_even_when_cleanup_cannot_connect(browsers, monk
     events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
     assert events[-1]["type"] == "done"
     assert events[-1]["value"]["status"] == "interrupted"
+
+
+def test_only_live_tasks_renew_after_storage_recovery(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    monkeypatch.setattr(runs, "now", lambda: 100)
+    with store.db() as db:
+        for turn in ("done_without_cleanup", "live"):
+            db.execute("INSERT INTO turns(id,status) VALUES (?, 'running')", (turn,))
+            runs.start(db, turn, "a")
+    monkeypatch.setattr(runs, "now", lambda: 110)
+    runs.heartbeat(store, "a", ("live",))
+    monkeypatch.setattr(runs, "now", lambda: 100 + runs.TTL)
+    runs.heartbeat(store, "b", ())
+    with store.db() as db:
+        assert dict(db.execute("SELECT id,status FROM turns")) == {
+            "live": "running", "done_without_cleanup": "interrupted",
+        }

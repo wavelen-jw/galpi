@@ -168,6 +168,7 @@ export async function postTurn(
     if (failure.detail==="incompatible_connector") throw Error("이번 요청에는 자료원을 첨부할 수 없습니다. 첨부를 해제하고 다시 시도하세요.");
     if (failure.detail==="connected_source_unavailable") throw Error("현재 모델에서 이 자료의 외부 연결을 사용할 수 없습니다. 원래 모델과 업무를 확인하세요.");
     if (failure.detail==="previous_private") throw Error("이전 자료의 전송 범위가 다릅니다. 업무공간에서 두 모델의 공동 사용을 허용하거나 원래 모델을 선택하세요.");
+    if (failure.detail==="resume_unavailable") throw Error("이어 쓸 수 없습니다. 이전 답변의 모델과 자료 이용 권한을 확인하세요.");
     if (failure.detail==="retry_unavailable") throw Error("다시 답변받을 질문을 확인할 수 없습니다. 대화를 다시 열어 주세요.");
     if (failure.detail==="target_unavailable") throw Error("참조할 답변을 사용할 수 없습니다. 현재 대화에서 다시 선택하세요.");
     if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 업무공간에서 해당 판본의 연결을 확인하세요.");

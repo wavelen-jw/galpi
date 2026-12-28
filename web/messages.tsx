@@ -49,7 +49,7 @@ const statusText: Record<string, string> = {
   failed: "실행 실패",
   incomplete: "일부만 생성됨",
   cancelled: "작성 중지",
-  interrupted: "실행이 끊김",
+  interrupted: "작성이 중단됐습니다",
   running: "서버에서 답변 작성 중",
   reference_missing: "제공된 기록에 답변 없음",
 };
@@ -78,7 +78,7 @@ type Props = {
   copied: boolean; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
   source: (n: number) => void; showText: (value: string) => void;
-  save: (answer: string) => void; copy: (answer: string) => void; repeat: (regen: boolean) => void;
+  save: (answer: string) => void; copy: (answer: string) => void; latest:boolean; repeat: (regen: boolean|"continue") => void;
 };
 
 type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
@@ -93,7 +93,7 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
   memories: () => void;
   copy: (id: string, answer: string) => void;
   source: (turn: Turn, index: number) => void;
-  repeat: (turn: Turn, regenerate: boolean) => void;
+  repeat: (turn: Turn, regenerate: boolean|"continue") => void;
 };
 
 // Stream chunks and composer keystrokes should update the active message
@@ -105,7 +105,7 @@ export function Transcript(p: TranscriptProps) {
 }
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
-  const item=(t:Turn,index:number)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
+  const item=(t:Turn,index:number)=><Message key={t.id} turn={t} latest={index===p.turns.length-1} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
@@ -268,6 +268,8 @@ function Message(p: Props) {
             <Icon name="download" size={18}/>
           </button>
         </>}
+        {canRepeat && p.latest && t.status==="interrupted" && t.answer && t.receipts?.some(r=>r.operation==="partial_answer") &&
+          <button disabled={p.blocked} title="저장된 부분 다음부터 새 요청으로 작성" onClick={()=>p.repeat("continue")}>이어서 작성</button>}
         {canRepeat && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
           <Icon name="refresh" size={17}/>
         </button>}

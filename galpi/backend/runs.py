@@ -4,7 +4,8 @@ import json
 
 from .store import dump, now
 
-TTL = 120
+# Keep room for a short writer promotion and renew well before expiry.
+TTL = 24
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_leases(
@@ -72,7 +73,7 @@ def seen(db, owner, turn):
             return
 
 
-def heartbeat(store, worker):
+def heartbeat(store, worker, active=None):
     stamp = now()
     with store.db() as db:
         if not db.execute(
@@ -85,10 +86,14 @@ def heartbeat(store, worker):
                   AND NOT EXISTS (SELECT 1 FROM run_leases WHERE turn=turns.id AND expires>?)""",
             (stamp,),
         )
-        db.execute(
-            "UPDATE run_leases SET expires=? WHERE worker=? AND expires<?",
-            (stamp + TTL, worker, stamp + TTL // 2),
-        )
+        # If final cleanup failed during an outage, do not keep renewing a
+        # request after its task has already left the worker.
+        if active is None or active:
+            db.execute(
+                """UPDATE run_leases SET expires=? WHERE worker=? AND expires<?
+                   AND (?=1 OR turn IN (SELECT value FROM json_each(?)))""",
+                (stamp + TTL, worker, stamp + TTL - 4, active is None, dump(active or [])),
+            )
         return [
             r[0]
             for r in db.execute(

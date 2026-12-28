@@ -85,6 +85,7 @@ class DirectSend(Send):
     # Opt in per message. Legacy callers and the unauthenticated preview have no menu.
     writing_mode: Literal["auto", "off"] | None = None
     # Reuse a visible request in the same chat without creating a new chat.
+    resume_of: str | None = Field(default=None, min_length=1, max_length=40)
     retry_of: str | None = Field(default=None, max_length=40)
     connector: ConnectorToken | None = None
     connectors: list[ConnectorToken] = Field(default_factory=list, max_length=MAX_CONNECTOR_PICKS)

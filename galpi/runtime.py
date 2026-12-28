@@ -455,6 +455,9 @@ class Run(engine.Run):
         self.evidence.include_drafts = scope.drafts if scope else reuse_draft(self.row["question"])
         self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
         self.form = context if context and context.get("mode") in ("form", "working") else None
+        if getattr(self.store, "common", False) and not getattr(self.store, "studio", False):
+            from .partial import stream
+            self.emit = stream(self)
         if self.form or (context and context.get("_autoSelection")):
             # Incomplete structured results never become chat text or editable suggestions.
             emit = self.emit
@@ -483,6 +486,8 @@ class Run(engine.Run):
                     or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
+        if partial_answer := getattr(self.store, "partial_answer", None):
+            frames[-1].records.append(partial_answer)
         if self.writing and (method := self.writing.refine(self.evidence)):
             self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
             self.tool_reserve = self.writing.reserve

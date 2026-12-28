@@ -75,7 +75,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             while True:
                 await asyncio.sleep(2)
                 try:
-                    cancelled = await asyncio.to_thread(runs.heartbeat, store, worker)
+                    cancelled = await asyncio.to_thread(runs.heartbeat, store, worker, tuple(active))
                 except (ConnectionError, TimeoutError):
                     continue
                 for rid in cancelled:
@@ -506,6 +506,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         thread_only = provider is not default_provider and not common
         automatic = getattr(p, "auto_tools", False)
         retry_of = getattr(p, "retry_of", None)
+        resume_of = getattr(p, "resume_of", None)
+        if resume_of and (not isinstance(p, DirectSend) or not common or studio or retry_of or p.target or p.web or p.correction
+                          or p.onedit or p.connector or p.connectors or restricted_input(p)):
+            raise HTTPException(409, "resume_unavailable")
         if retry_of and (p.target or p.web or p.correction):
             raise HTTPException(400, "incompatible_retry_options")
         if automatic and (selected is None or p.web or p.history or p.correction):
@@ -608,9 +612,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     raise HTTPException(403, "model_unavailable")
                 masked = work.accounts.blocked(db, o, common[provider.key])
                 limited = work.accounts.blocked_live(db,o,store.live_sources,provider.key,workspace)
-                if limited.intersection(p.files) or p.target in limited:
+                if limited.intersection(p.files) or p.target in limited or resume_of in limited:
                     raise HTTPException(403, "connected_source_unavailable")
-                if masked.intersection(p.files) or p.target in masked:
+                if masked.intersection(p.files) or p.target in masked or resume_of in masked:
                     raise HTTPException(403, "previous_private")
             for sid in p.files:
                 access = one(db, "sources", sid, o)["approved"]
@@ -637,6 +641,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if models is None:
                     raise HTTPException(403, "model_unavailable")
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
+                if resume_of:
+                    from ..partial import resume
+                    turn_store.partial_answer = resume(db, o, parent, p, key, epoch)
                 if studio:
                     turn_store.auto_memory = False
                     turn_store.studio = True
