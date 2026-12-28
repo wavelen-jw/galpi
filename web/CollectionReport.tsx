@@ -48,7 +48,7 @@ export type Report={
   recovery?:Recovery|null;
   status:"waiting"|"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
   instruction:string;current:ReportFile|null;confirmed:ReportFile[];lines:Line[];
-  ai:boolean;aiRequested:boolean;aiModel:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;aiFullText?:boolean;
+  ai:boolean;aiRequested:boolean;aiModel:string;aiEditor?:string;aiBinding:string;aiUsed:boolean;aiSources?:number|null;aiFullText?:boolean;
 };
 type Actions={
   question?:string;
@@ -297,7 +297,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
   // explicit consent button below can enable a new model in this dialog.
   const starting=mode==="start"&&!draft.aiRequested;
   const staleModel=!editing&&draft.aiRequested&&!draft.ai;
-  const providerChanged=draft.aiBinding!==report.aiBinding||draft.aiModel!==report.aiModel;
+  const providerChanged=draft.aiBinding!==report.aiBinding||draft.aiModel!==report.aiModel||draft.aiEditor!==report.aiEditor;
   const changed=draft.version!==report.version||draft.current?.source!==report.current?.source||providerChanged;
   const withdrawing=!editing&&report.aiRequested&&report.recovery&&!ai;
   const blocked=busy||changed||report.status==="pending"&&!withdrawing;
@@ -340,7 +340,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
     fail("");
     // Editing text or instructions must never grant model access.
     const consent=enableAI!==draft.ai||staleModel?
-      {ai:enableAI,...(enableAI&&once?{once:true}:{}),aiModel:draft.aiModel,aiBinding:draft.aiBinding,aiFullText:enableAI}:{};
+      {ai:enableAI,...(enableAI&&once?{once:true}:{}),aiModel:draft.aiModel,aiEditor:draft.aiEditor,aiBinding:draft.aiBinding,aiFullText:enableAI}:{};
     const fields=name==="save"?(editing?{edits}:{instruction,...consent}):line?{line}:{};
     try{
       await act("/report",{version:draft.version,action:name,...fields});
@@ -427,7 +427,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
         {staleModel&&<p role="alert">{draft.aiModel?"모델이나 전송 범위가 변경됐습니다. 아래 내용을 확인하고 AI 작성을 다시 선택하거나 자동 집계로 전환하세요.":"기존 AI 연결을 사용할 수 없습니다. 자동 집계로 전환할 수 있습니다."}</p>}
         {draft.aiModel?<div className="report-ai">
           {starting?<strong>한 쪽 보고서 자동 작성</strong>:
-            <label><input type="checkbox" data-initial-focus aria-describedby="report-transfer report-privacy report-history-transfer"
+            <label><input type="checkbox" data-initial-focus aria-describedby={["report-transfer","report-privacy",!once&&"report-history-transfer",draft.aiEditor&&"report-editor"].filter(Boolean).join(" ")}
               checked={ai} disabled={busy||providerChanged} onChange={e=>{analyze(e.target.checked);chooseOnce(false);}}/>AI 분석으로 보고서 전체 작성</label>}
           {(starting||ai)&&!draft.aiRequested&&board.applied>0&&<label>
             <input type="checkbox" checked={once} disabled={busy||changed} onChange={e=>chooseOnce(e.target.checked)}/>
@@ -437,6 +437,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
           <p>기관 자료가 반영될 때마다 AI가 주요 결과와 차이, 후속 조치를 정리합니다.</p>
           <p id="report-transfer">동의하면 <strong>{draft.aiModel}</strong> 모델에 <strong>현재와 이후 반영본의 본문·표 텍스트 전체</strong>와 취합명, 기한, 기준 시각, 보고 지침, 집계 수치를 보냅니다.</p>
           <p id="report-history-transfer">갱신할 때는 이전 AI 원고와 변경 전 수치·사업명도 보냅니다. 직접 고친 문장은 보내지 않고 유지합니다.</p></>}
+          {draft.aiEditor&&<p id="report-editor">2차 편집에는 <strong>{draft.aiEditor}</strong>를 사용합니다. 보고 지침과 작성된 초안을 보내며 초안에 제출 내용이 포함될 수 있습니다. 제출 원문과 이전 대화는 따로 보내지 않습니다.</p>}
           <p id="report-privacy">전송이 차단되거나 허용을 철회한 파일, 인식한 연락처 등은 제외합니다. 글에 개인정보가 남아 있을 수 있습니다. 이미지 속 글자는 읽지 않습니다.</p>
         </div>:!staleModel&&<p>현재 사용할 수 있는 AI 모델이 없습니다. 자동 집계는 그대로 이용할 수 있습니다.</p>}
         <details open={!starting||!!draft.instruction} className="report-optional">

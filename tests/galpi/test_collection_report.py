@@ -255,7 +255,78 @@ OUTLINE = """## 교육 실적 점검
 def enable(job):
     status, change, _ = job
     first = status()
-    assert change("save", ai=True, aiFullText=True, aiModel=first["aiModel"], aiBinding=first["aiBinding"]).is_success
+    assert change("save", ai=True, aiFullText=True, aiModel=first["aiModel"], aiEditor=first["aiEditor"],
+                  aiBinding=first["aiBinding"]).is_success
+
+
+def test_collection_editor_needs_new_consent_and_only_receives_the_draft(manager, project, job, monkeypatch):
+    from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+    from galpi.writing.profiles import REPORT_DRAFT, POLICY_SHAPE, FINISH, PAGE
+    from tests.galpi import test_gemma
+
+    status, change, refresh = job
+    store = manager.web.work.state.store
+    author = manager.web.models.allowed["luna"]
+    first = status()
+    enable(job)
+    posts = []
+    monkeypatch.setattr(test_gemma, "FINAL", OUTLINE)
+    monkeypatch.setattr(store, "document_editor", test_gemma.editor(posts))
+    current = status()
+    assert current["aiRequested"] and not current["ai"] and current["aiEditor"] == "Gemma 4 31B IT"
+    assert current["aiModel"] == first["aiModel"] and current["aiBinding"] != first["aiBinding"]
+    for request in ({"aiBinding": first["aiBinding"], "aiEditor": current["aiEditor"]},
+                    {"aiBinding": current["aiBinding"]}):
+        assert change("save", ai=True, aiFullText=True, aiModel=current["aiModel"], **request).status_code == 409
+    enable(job)
+    project[-1](form("교육 20명", optional="원문전용수치표지"), 1)
+    author.replies.extend(["교육 실적 {M1}"])
+    published = refresh()
+    assert published["status"] == "ready" and "20명" in line(published, "analysis")["text"]
+    assert len(posts) == len(author.inputs) == 1
+    content = author.inputs[0][0]["content"]
+    assert REPORT_DRAFT in content and POLICY_SHAPE not in content and "원문전용수치표지" in content
+    assert "원문전용수치표지" not in dump_inputs(posts) and "20명" not in dump_inputs(posts)
+    messages = posts[0]["messages"]
+    assert [m["role"] for m in messages] == ["system","user","assistant","user"]
+    assert messages[0]["content"] == COMMON_INSTRUCTIONS and messages[2]["content"] == "교육 실적 {M1}"
+    assert messages[-1]["content"] == "\n".join([FINISH, POLICY_SHAPE, PAGE])
+    assert "tools" not in posts[0] and posts[0]["provider"]["only"] == ["primeintellect/fp8"]
+    assert change("save", edits=dict(overview="담당자 검토")).is_success
+    assert line(refresh(), "overview")["text"] == "담당자 검토"
+    assert len(posts) == len(author.inputs) == 1
+
+
+@pytest.mark.parametrize("interruption", ["missing", "paused", "rebound"])
+def test_collection_revoked_editor_never_falls_back(manager, project, job, monkeypatch, interruption):
+    from tests.galpi import test_gemma
+
+    status, _, refresh = job
+    store = manager.web.work.state.store
+    author = manager.web.models.allowed["luna"]
+    posts = []
+    editor = test_gemma.editor(posts)
+    monkeypatch.setattr(store, "document_editor", editor)
+    enable(job)
+    project[-1](form("교육 20명"), 1)
+    stream = author.stream
+
+    async def interrupt(*args):
+        async for event in stream(*args):
+            yield event
+        if interruption == "missing":
+            store.document_editor = False
+        elif interruption == "paused":
+            monkeypatch.setattr(store.model_health, "pause_reason", lambda key: "paused" if key == editor.key else None)
+        else:
+            editor.key += "-changed"
+
+    monkeypatch.setattr(author, "stream", interrupt)
+    author.replies.extend(["초안", OUTLINE])
+    assert refresh()["status"] == "failed"
+    assert len(author.inputs) == 1 and not posts and author.replies == [OUTLINE]
+    if interruption == "missing":
+        assert not status()["aiModel"]
 
 
 def revoke(manager, path):
@@ -298,7 +369,7 @@ def test_opt_in_model_grant_and_unsupported_claim(manager, project, job):
 
 
 def test_full_report_edit_correction_and_confirmation(manager, project, job):
-    from galpi.writing import builtin, catalog
+    from galpi.writing.profiles import REPORT_DRAFT
 
     provider = manager.web.models.allowed["luna"]
     status, change, refresh = job
@@ -309,8 +380,7 @@ def test_full_report_edit_correction_and_confirmation(manager, project, job):
     provider.replies.extend(["신청 부담을 줄인 주요 기관 분석", OUTLINE])
     first = refresh()
     assert first["status"] == "ready" and first["aiUsed"]
-    guide, _ = builtin(next(m for m in catalog() if m["key"] == "policy-report"), "manual")
-    assert guide in provider.inputs[0][0]["content"]
+    assert REPORT_DRAFT in provider.inputs[0][0]["content"]
     assert "신청 서류 간소화" in provider.inputs[0][0]["content"]
     assert "신청 서류 간소화" not in dump_inputs(provider.inputs[1])
     assert change("save", edits=dict(overview="총괄자 원문", analysis="기존 교육 20명")).is_success

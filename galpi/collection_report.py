@@ -32,18 +32,32 @@ class Change(BaseModel):
     once: bool = False
     aiFullText: bool = False
     aiModel: str = ""
+    aiEditor: str = ""
     aiBinding: str = ""
+
+
+def editor_label(store):
+    return "Gemma 4 31B IT" if getattr(store, "document_editor", None) else ""
 
 
 def model(store, db, user):
     models = getattr(store, "model_health", None)
     if models:
+        editor = getattr(store, "document_editor", None)
+        if editor is not None:
+            from .core.gemma import GemmaEditor
+            if not isinstance(editor, GemmaEditor) or editor.profile != GemmaEditor.profile:
+                # A configured site with an unavailable editor must not silently
+                # send both stages to the author or reuse a single-model grant.
+                return "", "", None
         allowed = models.for_workspace(db, user)
         for spec in models.profiles:
             if spec.id in shared.ACCOUNT_MODELS and spec.id in allowed:
                 provider = allowed[spec.id]
                 if spec.matches(provider.key):
-                    return spec.name, digest(("policy-report-full-v1:" + provider.key).encode()), provider
+                    scope = ("policy-report-full-v1:" + provider.key if editor is None else
+                             dump(["policy-report-full-v2", provider.key, editor.key, editor.profile.route]))
+                    return spec.name, digest(scope.encode()), provider
     return "", "", None
 
 
@@ -243,6 +257,7 @@ def describe(store, db, job, user):
                                     if lines and not any(r["id"] == "overview" for r in lines) else []),
         ai=bool(pin and run["destination"] == pin),
         aiModel=name,
+        aiEditor=editor_label(store) if pin else "",
         aiRequested=bool(run["destination"]),
         oncePending=bool(pending_once(db, job, run)),
         aiBinding=binding(job, pin),
@@ -290,7 +305,7 @@ def change(store, db, job, user, data):
         if data.ai is not None:
             name, pin, _ = model(store, db, user)
             require(
-                not data.ai or (data.aiFullText and pin and name == data.aiModel
+                not data.ai or (data.aiFullText and pin and name == data.aiModel and data.aiEditor == editor_label(store)
                                 and data.aiBinding == binding(job, pin)), 409
             )
             destination = pin if data.ai else ""
