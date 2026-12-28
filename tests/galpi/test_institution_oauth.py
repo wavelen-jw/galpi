@@ -2,6 +2,7 @@
 from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+import asyncio
 import json
 import secrets
 import time
@@ -152,8 +153,10 @@ def test_login_grant_rotation_and_revocation(office):
     uid=c.get(SESSION).json()["workspace"]
     item,=user(c,"list")["items"]
     user(c,"credential",item,secret="manual",status=403)
+    before = set(c.issuer_lab.refresh)
     start(c,item,"other")
     assert c.post(CALLBACK).status_code==403
+    assert set(c.issuer_lab.refresh) == before
     login(c,item)
     token=user(c,"search",item,query="조회")["records"][0]["token"]
     expire(c)
@@ -174,7 +177,7 @@ def test_login_grant_rotation_and_revocation(office):
     user(c,"search",item,query="조회",status=403)
 
 
-def test_outage_logout_and_recovery(office):
+def test_outage_logout_and_recovery(office, monkeypatch):
     c=office
     login(c)
     item,=user(c,"list")["items"]
@@ -195,7 +198,20 @@ def test_outage_logout_and_recovery(office):
     user(c,"disconnect",item)
     user(c,"search",item,query="조회",status=403)
     c.issuer_lab.fault=""
-    oauth_sessions.drain(c.web.connectors)
+    reg = c.web.connectors
+    assert not reg.network.allow_public
+    monkeypatch.setattr(reg, "_active_addresses", lambda: pytest.fail("public monitor in closed mode"))
+
+    async def recover():
+        async with reg.monitor():
+            for _ in range(200):
+                with reg.store.db() as db:
+                    if not db.execute("SELECT 1 FROM galpi_oauth WHERE checked_until=-1").fetchone():
+                        return
+                await asyncio.sleep(.01)
+            pytest.fail("internal revocation was not retried")
+
+    asyncio.run(recover())
     assert c.delete(SESSION).status_code==204
     assert not c.get(SESSION).json()["workspace"]
     assert not c.issuer_lab.refresh
@@ -243,3 +259,72 @@ def test_individual_recall_and_portal_session_end(office):
     assert not c.get(SESSION).json()["workspace"]
     with c.web.db() as db:
         assert not db.execute("SELECT 1 FROM galpi_connector_logins WHERE account=?",(uid,)).fetchone()
+
+
+def test_revocation_workers_share_queue_and_reclaim_after_crash(office, monkeypatch):
+    from threading import Event
+    registry = office.web.connectors
+    now = int(time.time())
+    with registry.store.db() as db:
+        for i in range(3):
+            oauth_sessions._insert(db, registry.provider, f"oauth:{i}", "member", "records",
+                                   now + 600 + i, {"i": i}, -1)
+        db.execute("UPDATE galpi_oauth SET busy_until=? WHERE id='oauth:2'", (now + 60,))
+    calls = []
+    started, release = Event(), Event()
+
+    def revoke(grant):
+        calls.append(grant["i"])
+        if grant["i"] == 0:
+            started.set()
+            assert release.wait(10)
+            raise oauth_sessions.Unavailable
+
+    monkeypatch.setattr(registry.provider, "revoke", revoke)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(oauth_sessions.drain, registry)
+        try:
+            assert started.wait(10)
+            oauth_sessions.drain(registry)
+            assert calls == [0, 1]
+        finally:
+            release.set()
+        first.result()
+    monkeypatch.setattr(oauth_sessions, "now", lambda: now + 61)
+    monkeypatch.setattr(registry.provider, "revoke", lambda grant: calls.append(grant["i"]))
+    oauth_sessions.drain(registry)
+    assert calls == [0, 1, 0, 2]
+
+
+def test_recall_during_slow_rotation_disposes_late_grant(office, monkeypatch):
+    from threading import Event
+    c = office
+    login(c)
+    uid = c.get(SESSION).json()["workspace"]
+    item, = user(c, "list")["items"]
+    login(c, item)
+    expire(c)
+    reg = c.web.connectors
+    original = reg.provider.exchange
+    issued, release = Event(), Event()
+    late = {}
+
+    def exchange(*args):
+        grant = original(*args)
+        late.update(grant)
+        issued.set()
+        assert release.wait(10)
+        return grant
+
+    monkeypatch.setattr(reg.provider, "exchange", exchange)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        refresh = pool.submit(oauth_sessions.prepare, reg, uid)
+        try:
+            assert issued.wait(10)
+            post(c, "revokeLogins", item)
+        finally:
+            release.set()
+        refresh.result()
+    assert late["access"] not in c.issuer_lab.tokens
+    assert late["refresh"] not in c.issuer_lab.refresh
+    user(c, "search", item, query="조회", status=403)

@@ -102,8 +102,28 @@ def _finish(site, req, name):
             raise Denied
         if flow["resource"]:
             _check_target(registry,db,flow)
+    from .connectors import Problem
     grant = provider.exchange(flow)
     uid = provider.links[grant["sub"]]
+    try:
+        return _accept(site, name, flow, claim, grant, uid)
+    except (Denied, Unavailable, Problem):
+        _discard_unclaimed(registry, uid, grant)
+        raise
+
+
+def _discard_unclaimed(registry, uid, grant):
+    # A consent or refresh may complete after access was revoked. Keep the
+    # newly issued tokens only for disposal, never in a live session.
+    pending = "retired:"+secrets.token_hex(32)
+    with registry.store.db() as db:
+        _insert(db,registry.provider,pending,uid,"",now()+RESOURCE_AGE,grant,-1)
+    drain(registry, pending)
+
+
+def _accept(site, name, flow, claim, grant, uid):
+    registry = site.connectors
+    provider = registry.provider
     if flow["resource"] and flow["uid"]!=uid:
         raise Denied
     checked = provider.inspect(grant)
@@ -176,18 +196,33 @@ def retire(db, key):
 
 def drain(registry, key=None):
     """Local denial commits first. A provider outage leaves an encrypted retry."""
-    with registry.store.db() as db:
-        rows = db.execute("""SELECT id,sealed FROM galpi_oauth WHERE checked_until=-1 AND expires>?
-                            AND id=coalesce(?,id) ORDER BY expires LIMIT 8""",(now(),key)).fetchall()
-    for slot, sealed in rows:
+    # Claim one grant per transaction. Other workers can progress while the
+    # provider is slow, and a crashed worker's lease expires automatically.
+    for _ in range(8):
+        stamp = now()
+        lease = stamp + 60
+        with registry.store.db() as db:
+            row = db.execute("""UPDATE galpi_oauth SET busy_until=? WHERE id=(
+                SELECT id FROM galpi_oauth WHERE checked_until=-1 AND expires>?
+                AND busy_until<=? AND id=coalesce(?,id)
+                ORDER BY busy_until,expires,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                RETURNING id,sealed""", (lease,stamp,stamp,key)).fetchone()
+        if not row:
+            return
+        slot, sealed = row
         try:
             registry.provider.revoke(registry.provider.open(slot,sealed))
         except Unavailable:
-            break
+            # Put this grant behind untried ones. Bound timeout cost per pass.
+            with registry.store.db() as db:
+                db.execute("""UPDATE galpi_oauth SET busy_until=? WHERE id=? AND checked_until=-1
+                           AND busy_until=? AND sealed=?""", (now(),slot,lease,sealed))
+            return
         except Denied:
             pass
         with registry.store.db() as db:
-            db.execute("DELETE FROM galpi_oauth WHERE id=? AND checked_until=-1 AND sealed=?", (slot,sealed))
+            db.execute("""DELETE FROM galpi_oauth WHERE id=? AND checked_until=-1
+                       AND busy_until=? AND sealed=?""", (slot,lease,sealed))
 
 
 def logout(registry, name, uid):
@@ -237,9 +272,12 @@ def _ensure(registry, key, uid, resource="", stamp="", force=False):
             sealed = provider.seal(key,grant)
             # Commit a rotated refresh token before the separate introspection call.
             with registry.store.db() as db:
-                if not db.execute("""UPDATE galpi_oauth SET sealed=?,checked_until=0
-                       WHERE id=? AND busy_until=? AND checked_until>=0""",(sealed,key,lease)).rowcount:
-                    raise Denied
+                saved = db.execute("""UPDATE galpi_oauth SET sealed=?,checked_until=0
+                       WHERE id=? AND busy_until=? AND checked_until>=0 AND expires>?""",
+                       (sealed,key,lease,now())).rowcount
+            if not saved:
+                _discard_unclaimed(registry, uid, grant)
+                raise Denied
         checked = provider.inspect(grant)
         with registry.store.db() as db:
             if not db.execute("""UPDATE galpi_oauth SET checked_until=?,busy_until=0 WHERE id=?

@@ -315,8 +315,10 @@ class Registry:
     async def _watch(self):
         while True:
             try:
-                addresses = await asyncio.to_thread(self._active_addresses)
-                await self.network.check(addresses)
+                # Closed networks still need retries against the internal issuer.
+                if self.network.allow_public:
+                    addresses = await asyncio.to_thread(self._active_addresses)
+                    await self.network.check(addresses)
                 if self.provider:
                     await asyncio.to_thread(oauth_sessions.drain,self)
             except StorageUnavailable:
@@ -326,7 +328,7 @@ class Registry:
 
     @asynccontextmanager
     async def monitor(self):
-        if not self.network.allow_public:
+        if not self.network.allow_public and not self.provider:
             yield
             return
         task = asyncio.create_task(self._watch())
