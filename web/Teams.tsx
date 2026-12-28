@@ -1,3 +1,4 @@
+import {memoTime} from "./versionLabel";
 import {checkPending} from "./liveTab";
 import {accessChanged} from "./accessChange";
 import {WorkspaceNote} from "./WorkspaceNote";
@@ -899,7 +900,7 @@ function DocumentMemos({client,path,history,role,initial,revision,refresh,review
               onClick={()=>void send(m.key,m.done?"reopen":"resolve")}>{m.done?"다시 열기":"해결"}</button>}
           </div>
           {m.target?<blockquote>{m.target.text}</blockquote>:<small>원문 위치를 확인할 수 없습니다.</small>}
-          {(m.author||m.created)&&<small>파일에 기록된 정보 · {[m.author,m.created].filter(Boolean).join(" · ")}</small>}
+          {(m.author||m.created)&&<small>파일에 기록된 정보 · {[m.author,memoTime(m.created)].filter(Boolean).join(" · ")}</small>}
           <div>{m.text}</div>
           {m.events.map((e,i)=><div className="memo-event" key={i}><small>{e.author} · {localTime(e.created*1000)}
             {e.action==="resolve"?" · 해결":e.action==="reopen"?" · 다시 열기":""}</small>{e.body}</div>)}

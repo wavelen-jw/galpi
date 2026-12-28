@@ -150,7 +150,7 @@ export function supportsMemos(caps?:Capabilities){
     && ["selectMemo","listMemos","captureSelection","previewEdits"].every(n=>caps.methods.some(m=>m===n));
 }
 
-type Entry={id:string;fieldId:number;section:number;paragraph:number;author:string|null;quote:string|null;text:string;cell:boolean};
+type Entry={id:string;fieldId:number;section:number;paragraph:number;author:string|null;created?:string|null;quote:string|null;text:string;cell:boolean};
 export type MemoPage={binding:Binding;entries:Entry[];more:boolean};
 export type MemoChoice={entry:Entry;binding:Binding;batch?:Entry[]};
 export function memoPayload({fieldId,section,paragraph,cell,quote,text}:Entry){
@@ -721,6 +721,17 @@ export class Editor {
     this.review = undefined;
     this.invalid = message;
     this.changed();
+  }
+  get canCreateMemo(){
+    return supportsMemos(this.caps) && this.caps?.methods.some(m=>String(m)==="editMemo") &&
+      this.session.permissions.includes("edit") && !this.state?.readonly && !this.operation && !this.pendingSave && !this.review;
+  }
+  async createMemo(binding:Binding,selectionRevision:number,text:string) {
+    const current=await this.sync();
+    if (!this.canCreateMemo || !current.hasSelection || current.selectionRevision!==selectionRevision ||
+        !same(current.binding,binding)) throw Error("STALE_DOCUMENT");
+    await this.client.request("editMemo",{action:"create",selectionRevision,text},{binding});
+    await this.sync();
   }
   async sync() {
     const s = await this.client.request("getState", {});

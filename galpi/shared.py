@@ -297,25 +297,43 @@ def _matching_files(db, owner, query):
     # Use indexed terms to narrow the more expensive short-word scans first.
     for term in sorted(terms, key=lambda t: len(t) < 3):
         decomposed = unicodedata.normalize("NFD", term)
+        # Retain the trigram fast path. Only matching blocks with review
+        # boundaries need a second look; do not fetch ordinary document bodies.
+        variants = (term.lower(), decomposed.lower())
+        narrow = "" if matches is None else " AND s.id IN (SELECT value FROM json_each(?))"
+        limit = () if matches is None else (json.dumps(list(matches)),)
+        filename = """SELECT s.id, NULL FROM sources s WHERE s.owner=? AND
+            (instr(lower(s.name),lower(?)) OR instr(lower(s.name),lower(?)))""" + narrow
         if len(term) >= 3:
-            rows = db.execute(
-                """SELECT id FROM sources WHERE owner=? AND
-                   (instr(lower(name),lower(?)) OR instr(lower(name),lower(?)) OR id IN
-                   (SELECT b.source FROM idx JOIN blocks b ON b.id=idx.rowid WHERE idx MATCH ?))""",
-                (owner, term, decomposed, " OR ".join('"'+v.replace('"','""')+'"' for v in dict.fromkeys((term,decomposed)))),
-            )
+            blocks = "idx JOIN blocks b ON b.id=idx.rowid"
+            condition = "idx MATCH ?"
+            params = (" OR ".join('"'+v.replace('"','""')+'"' for v in dict.fromkeys((term,decomposed))),)
         else:
-            # Trigram FTS cannot answer short queries. Probe only this owner's
-            # remaining files, stopping at the first matching block per file.
-            rows = db.execute(
-                """SELECT s.id FROM sources s WHERE s.owner=:owner
-                   AND (:matches IS NULL OR s.id IN (SELECT value FROM json_each(:matches)))
-                   AND (instr(lower(s.name),lower(:term)) OR instr(lower(s.name),lower(:nfd)) OR EXISTS (
-                       SELECT 1 FROM blocks b WHERE b.source=s.id
-                       AND (instr(lower(b.body),lower(:term)) OR instr(lower(b.body),lower(:nfd)))))""",
-                dict(owner=owner, matches=None if matches is None else json.dumps(list(matches)), term=term, nfd=decomposed),
-            )
-        keys = {r[0] for r in rows}
+            blocks = "blocks b"
+            condition = "(instr(lower(b.body),lower(?)) OR instr(lower(b.body),lower(?)))"
+            params = (term, decomposed)
+        rows = db.execute(filename + """
+            UNION SELECT s.id, CASE WHEN instr(b.structure,'"notes"')>0 THEN b.id END
+            FROM """ + blocks + " JOIN sources s ON s.id=b.source WHERE s.owner=? AND " + condition + narrow,
+            (owner, term, decomposed, *limit, owner, *params, *limit))
+        keys, review = set(), {}
+        for sid, block in rows:
+            if block is None:
+                keys.add(sid)
+            else:
+                review[block] = sid
+        pending = [key for key, sid in review.items() if sid not in keys]
+        if pending:
+            from .document_memos import separate
+            for row in db.execute("""SELECT b.source,b.body,b.structure FROM json_each(?) k
+                    JOIN blocks b ON b.id=k.value JOIN sources s ON s.id=b.source WHERE s.owner=?""",
+                    (json.dumps(pending), owner)):
+                if row["source"] not in keys:
+                    item = dict(row)
+                    separate(item)
+                    body = item["body"].lower()
+                    if any(t in body for t in variants):
+                        keys.add(row["source"])
         matches = keys if matches is None else matches & keys
         if not matches:
             break

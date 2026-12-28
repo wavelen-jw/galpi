@@ -93,6 +93,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
 }
 
 export type Difference={
+  memos?:{before:number;after:number;changed:boolean};
   spacing?:{lines:number;before:number;after:number}|null;
   unavailable?:boolean;
   changed:number;
@@ -187,9 +188,11 @@ export function DiffSummary({result}:{result:Difference}){
   return <>
     <p><b>{result.diff.length ?
       "변경 "+result.changed+"줄 · 추가 "+result.added+"줄 · 삭제 "+result.removed+"줄" :
+      result.partial ? "비교 가능한 본문에서 차이를 찾지 못했습니다." :
       result.spacing ? `문단 앞뒤 공백 변경 · ${result.spacing.lines}문단 · ${result.spacing.before}자 → ${result.spacing.after}자` :
       result.spacing===null ? "추출한 본문은 같지만 공백 차이는 확인하지 못했습니다." :
       "비교한 본문에 차이가 없습니다."}</b></p>
+    {result.memos && <p>검토 메모 · {result.memos.before}개 → {result.memos.after}개 · {result.memos.changed?"내용 변경":result.partial?"일부만 확인":"변경 없음"}</p>}
     <small>{result.partial?"읽을 수 있는 본문 일부만 비교했습니다. ":"추출한 본문 기준입니다. "}
       그림과 서식은 원본에서 확인하세요.{result.omitted?" 긴 변경 내역은 일부만 표시합니다.":""}</small>
     {!!changed.length&&<div className="data-actions">

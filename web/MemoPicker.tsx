@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from "react";
 import type {Binding,OneditHostClient} from "onedit-ai-host-sdk";
+import {memoTime} from "./versionLabel";
 import {Icon,Modal} from "./ui";
 import {readMemos,type MemoChoice,type MemoBatch,type MemoPage} from "./onedit";
 
-export function MemoPicker({client,disabled,pick,initial,openedOnce}:{initial?:boolean;openedOnce?:()=>void;client:OneditHostClient;disabled:boolean;pick:(choice:MemoChoice)=>void}){
+export function MemoPicker({client,disabled,pick,initial,openedOnce,create}:{create?:()=>void;initial?:boolean;openedOnce?:()=>void;client:OneditHostClient;disabled:boolean;pick:(choice:MemoChoice)=>void}){
   const [opened,open]=useState(false);
   const [page,set]=useState<MemoPage>();
   const [offset,move]=useState(0);
@@ -31,8 +32,9 @@ export function MemoPicker({client,disabled,pick,initial,openedOnce}:{initial?:b
     <button className="icon-btn memo-edit" aria-label="메모로 수정" title="메모로 수정" disabled={disabled} onClick={()=>void load(0)}><Icon name="memoEdit" size={17}/></button>
     {opened&&<Modal title="메모로 수정" close={close}>
       <p>메모를 선택하고 대화에서 수정 요청을 보내세요. 수정안을 승인하면 해당 원문만 바뀌고 메모는 남습니다.</p>
+      {create&&<button className="secondary" onClick={()=>{close();create();}}>선택한 글에 메모 추가</button>}
       {error?<p role="alert">최신 메모를 확인할 수 없습니다. <button onClick={()=>void load(0)}>다시 읽기</button></p>:
-        !page?<p>메모를 읽고 있습니다.</p>:!page.entries.length?<p>온편집에서 글을 선택한 뒤 메모를 추가하세요.</p>:<>
+        !page?<p>메모를 읽고 있습니다.</p>:!page.entries.length?<p>문장에서 글을 선택한 뒤 입력 → 메모를 누르세요.</p>:<>
         {page.entries.some(e=>e.cell)&&<p>표 안에서는 최상위 표의 일반 셀만 AI로 수정할 수 있습니다.</p>}
         {page.entries.length>1&&<div className="memo-controls">
           <button className="secondary" onClick={()=>choose(ids?undefined:[])}>{ids?"한 개씩 선택":"여러 메모 검토"}</button>
@@ -49,7 +51,7 @@ export function MemoPicker({client,disabled,pick,initial,openedOnce}:{initial?:b
           disabled={disabled||!entry.quote||!entry.text.trim()||!!(ids&&entry.quote.includes("\n"))} onClick={()=>{
             if(ids){choose(ids.includes(entry.id)?ids.filter(id=>id!==entry.id):[...ids,entry.id]);return;}
             close();pick({entry,binding:page.binding});}}>
-          <small>{entry.cell?"표":"본문"}{entry.author?" · "+entry.author:""}</small>
+          <small>{entry.cell?"표":"본문"}{entry.author?" · "+entry.author:""}{entry.created?" · "+memoTime(entry.created):""}</small>
           <span>{entry.quote||"원문 위치를 확인할 수 없습니다."}</span>
           <strong>{entry.text}</strong>
         </button>)}

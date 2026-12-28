@@ -174,3 +174,42 @@ def test_saved_memo_targets_are_exact_and_not_guessed():
                     para(begin+run("동일문구"))+para(end), para(sequence+end)):
         rows = extract(section)
         assert rows and all(r["target"] is None for r in rows)
+
+
+@pytest.mark.parametrize("style", [0, 1])
+def test_numeric_review_is_separate_from_body_comparison_and_search(store, style):
+    from galpi.edition_review import difference, read_pair
+    from galpi.shared import _matching_files
+    from galpi.backend.materials import excerpt
+
+    body = "교육 인원은 38명입니다."
+    note = "검토용 수치 99명은 본문에 반영하지 않음."
+    v1 = put(store, doc(run(body.replace("38", "37"), style)))
+    v2 = put(store, doc(memo(run("장소 수정 요청", style)) + run(body, style)))
+    v3 = put(store, doc(memo(run("장소 수정 요청", style)) + memo(run(note, style)) + run(body, style)))
+    rows = {k: {"status": "extracted"} for k in [v1, v2, v3]}
+    with store.db() as db:
+        first = difference(read_pair(db, rows, v1, v2))
+        second = difference(read_pair(db, rows, v2, v3))
+        assert first["diff"] == [dict(before=body.replace("38", "37"), after=body)]
+        assert second["diff"] == [] and not second["partial"]
+        assert second["memos"] == dict(before=1, after=2, changed=True)
+        assert v3 in _matching_files(db, "self", "38명")
+        for query in ("99", "99명", "검토용"):
+            assert v3 not in _matching_files(db, "self", query)
+        assert "99명" not in excerpt(db, v3, 1, 1)[0]["body"]
+    ev = view(store)
+    for block in [*read(ev, v3), *hits(ev, v3, "38명"), *attached(ev,[v3])[0]["passages"]]:
+        assert "99명" not in "".join(group(block, "body"))
+        assert "99명" in "".join(group(block, "review_comment"))
+
+
+def test_review_does_not_mask_real_paragraph_edge_spacing():
+    from galpi.backend.extraction import hwpx_edge_spaces
+    from galpi.teams import compare_spaces
+
+    original = hwpx_edge_spaces(doc(run("교육 38명")))
+    review = memo(run("검토 99명"))
+    assert hwpx_edge_spaces(doc(review + run("교육 38명"))) == original
+    spaced = hwpx_edge_spaces(doc(review + run(" 교육 38명")))
+    assert compare_spaces(original, spaced) == dict(lines=1, before=0, after=1)

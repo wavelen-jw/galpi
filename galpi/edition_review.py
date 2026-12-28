@@ -1,5 +1,6 @@
 """Filename index and user-requested, local comparisons of parsed originals."""
 from difflib import SequenceMatcher
+import json
 from itertools import batched
 from pathlib import Path
 import re
@@ -165,18 +166,51 @@ def _paragraphs(db, sid):
     # Bound both work and response size. Never claim that unexamined text matches.
     texts = []
     size = 0
-    # The extractor stores the exact plain counterpart when adding GFM.
-    # Don't strip literal asterisks from the user's own text.
-    for rendered, plain in db.execute("SELECT body,vec_plain FROM blocks WHERE source=? ORDER BY n", (sid,)):
+    from .backend.materials import _document_parts
+
+    memos = {}
+    uncertain = False
+    rows = db.execute("SELECT body,vec_plain,structure FROM blocks WHERE source=? ORDER BY n", (sid,))
+    for rendered, plain, structure in rows:
         body = plain[1:] if plain and plain.startswith("=") else rendered
+        if structure and '"notes"' in structure:
+            meta = json.loads(structure)
+            # Stored ranges address rendered text, never vec_plain.
+            parts = _document_parts(rendered, meta["notes"])
+            if parts[0]["kind"] == "undetermined":
+                uncertain = True
+                continue
+            if body != rendered:
+                # Ignore generated bold wrappers only if the exact plain counterpart agrees.
+                mask = [True] * len(rendered)
+                for m in re.finditer(r"\\[\\*]|\*\*", rendered):
+                    mask[m.start()] = False
+                    if m[0] == "**":
+                        mask[m.start()+1] = False
+                if "".join(c for c, keep in zip(rendered, mask) if keep).strip() == body:
+                    at = 0
+                    for part in parts:
+                        end = at + len(part["text"])
+                        part["text"] = "".join(c for c, keep in zip(part["text"],mask[at:end]) if keep)
+                        at = end
+                else:
+                    uncertain = True
+            body = "".join(part["text"] for part in parts if part["kind"] == "body").strip()
+            for part in parts:
+                if part["kind"] == "review_comment":
+                    size += len(part["text"])
+                    if size > 240000:
+                        return texts,True,memos
+                    key = (str(meta.get("member","")),part["memo"])
+                    memos.setdefault(key,[]).append((part.get("paragraph"),part["text"]))
         for line in body.splitlines():
             if not line.strip():
                 continue
             size += len(line)
             if len(texts)>=3000 or size>240000:
-                return texts,True
+                return texts,True,memos
             texts.append(line)
-    return texts,False
+    return texts,uncertain,memos
 
 
 def _read_pair(db, owner, sid, request):
@@ -191,10 +225,10 @@ def _read_pair(db, owner, sid, request):
 def read_pair(db, rows, other, sid):
     if any(rows[k]["status"] not in ("extracted","partial","empty") for k in (other,sid)):
         return None
-    before,cut1 = _paragraphs(db,other)
-    after,cut2 = _paragraphs(db,sid)
+    before,cut1,old_notes = _paragraphs(db,other)
+    after,cut2,new_notes = _paragraphs(db,sid)
     incomplete = cut1 or cut2 or any(rows[k]["status"]=="partial" for k in (other,sid))
-    return before,after,incomplete
+    return before,after,incomplete,old_notes,new_notes
 
 
 def compare(store, owner, sid, request):
@@ -209,7 +243,7 @@ def compare(store, owner, sid, request):
 def difference(pair):
     if pair is None:
         return {"unavailable":True}
-    before,after,incomplete = pair
+    before,after,incomplete,old_notes,new_notes = pair
     diff = []
     omitted = False
     totals = dict(added=0,removed=0,changed=0)
@@ -227,4 +261,8 @@ def difference(pair):
         new = "\n".join(after[c:d])
         omitted |= len(old)>800 or len(new)>800
         diff.append(dict(before=old[:800],after=new[:800]))
-    return dict(diff=diff,partial=incomplete,omitted=omitted,**totals)
+    result = dict(diff=diff,partial=incomplete,omitted=omitted,**totals)
+    if old_notes or new_notes:
+        result["memos"] = dict(before=len(old_notes), after=len(new_notes),
+                               changed=list(old_notes.values()) != list(new_notes.values()))
+    return result

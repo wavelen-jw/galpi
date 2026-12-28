@@ -4,6 +4,7 @@ import {canPrepareEditor} from "./editorResources";
 import {liveInAnotherTab} from "./liveTab";
 import {traceId} from "./operations";
 import {EditorHistory} from "./Versions";
+import type {Binding} from "onedit-ai-host-sdk";
 import {MemoPicker,BatchDialog} from "./MemoPicker";
 import {MemoBatch,supportsMemos,type MemoChoice} from "./onedit";
 import {EditorStatus} from "./EditorStatus";
@@ -920,6 +921,12 @@ export function useDocuments(o: Options) {
       }
     });
   }
+  const [memoTarget,setMemoTarget]=useState<{editor:Editor;binding:Binding;revision:number}>();
+  function beginMemo(){
+    if(e?.canCreateMemo && e.state?.hasSelection)
+      setMemoTarget({editor:e,binding:e.state.binding,revision:e.state.selectionRevision});
+    else o.issue("메모를 남길 글을 다시 선택하세요.");
+  }
   function unpin() {
     dismissSelection();
     if(shared?.pin)void shared.clear();
@@ -1235,7 +1242,7 @@ export function useDocuments(o: Options) {
       requestedMode.current=mode==="working" ? undefined : mode;
       if(e?.pin && !e.pin.selection && mode!=="working") e.pin={...e.pin,mode};
     },
-    unpin,
+    unpin,beginMemo,memoTarget,setMemoTarget,
     intent,
     automatic, automaticPending, attached, stale, invalidRange,
     needsGrant,
@@ -1322,6 +1329,8 @@ export function SelectionCard({
       <div><Icon name="quote" size={15}/>
         <strong>{preview?[...preview.text].length+"자 선택":failed?"선택 확인 실패":"선택 확인 중"}</strong>
         <small>{canEdit?"질문 · 수정 자동 구분":"질문만 가능"}</small>
+        {preview && d.editor?.canCreateMemo && !d.shared && <button type="button" className="secondary" disabled={disabled||d.blocked}
+          onClick={()=>d.beginMemo()}>메모 추가</button>}
         <button type="button" className="icon-btn" aria-label="선택 영역 해제" disabled={disabled} onClick={d.unpin}><Icon name="cross" size={16}/></button>
       </div>
       {preview?<p>{preview.text}</p>:failed&&<p role="alert">문서에서 글을 다시 선택하거나 선택을 해제하세요.</p>}
@@ -1744,9 +1753,22 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               <Icon name="download" size={15}/>{!e.unsaved && e.source?"요약 포함 취합":"요약 저장·취합"}
             </button>
           )}
+          {d.memoTarget?.editor===e && <Modal title="메모 추가" close={()=>d.setMemoTarget(undefined)}>
+            <form onSubmit={event=>{
+              event.preventDefault();
+              const target=d.memoTarget;
+              const text=String(new FormData(event.currentTarget).get("memo")??"").trim();
+              if(!text||!target||target.editor!==e)return;
+              d.setMemoTarget(undefined);
+              void d.work(()=>e.createMemo(target.binding,target.revision,text));
+            }}>
+              <label>검토 메모<textarea autoFocus name="memo" required maxLength={4000} rows={4} style={{width:"100%"}}/></label>
+              <button type="submit" className="primary" disabled={locked}>메모 넣기</button>
+            </form>
+          </Modal>}
           {active&&supportsMemos(e.caps)&&!state?.readonly&&!e.review&&!e.pin&&
             (e.batch?<BatchDialog batch={e.batch} disabled={locked||!!e.operation||!!e.pendingSave} check={i=>void d.work(()=>e.reviewMemo(i))}
-              finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
+              finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker create={e.canCreateMemo&&state?.hasSelection?d.beginMemo:undefined} client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
           {selected && (["edit","ask"] as const).map(mode=>
             <button key={mode} className="use-selection direct-selection" title={e.selection?.hint}
               disabled={locked||e.selection?.disabled||e.selection?.status?.[mode==="edit"?"canEdit":"canAsk"]===false}

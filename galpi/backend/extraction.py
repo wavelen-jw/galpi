@@ -155,6 +155,8 @@ def _hwpx_text(node):
 
 
 class _Blocks:
+    body_only = False
+
     def __init__(self):
         self.items = []
         self.size = 0
@@ -261,6 +263,8 @@ def _office(data, ext, blocks, *, review=None):
 def hwpx_edge_spaces(data):
     """Keep exact paragraph edges only for on-demand version comparison."""
     class Edges(_Blocks):
+        body_only = True
+
         def __init__(self):
             super().__init__()
             self.edges = []
@@ -390,6 +394,8 @@ def _office_content(data, ext, blocks, *, review=None):
                 if ext == 'hwpx' and tag == 'parameters':
                     return
                 if ext == 'hwpx' and tag == 'fieldBegin' and node.get('type') == 'MEMO':
+                    if blocks.body_only:
+                        return
                     memo_number += 1
                     if review is not None:
                         review.field(memo_number, node, locator)

@@ -19,7 +19,7 @@ SCOPES = ('read', 'edit', 'lifecycle', 'save', 'targets-v1', 'release-export-v1'
 FORM_SCOPE = 'form-fill-v1'
 METHODS = {
     'read': 'connect getState getCapabilities getLayoutReport getCatalog listMemos selectMemo captureSelection readSelection releaseSelection getOperation',
-    'edit': 'previewEdits discardProposal applyProposal cancelOperation undo redo',
+    'edit': 'editMemo previewEdits discardProposal applyProposal cancelOperation undo redo',
     'lifecycle': 'prepareDocument commitPreparedDocument openDocument',
     'save': 'exportDocument acknowledgeSaved',
     'targets-v1': 'listTargets pinTarget',
@@ -290,6 +290,10 @@ class Session:
                     return  # Only a regular listTargets window enables pinTarget.
             elif method=='prepareDocument':
                 check(self.draft and self.draft['kind']=='create' and self.draft['binding']==b)
+            elif method=='editMemo':
+                from . import checkpoints
+                check(self.active and not self.receipt and not self.permit)
+                checkpoints.guard(db,self)
             elif method=='previewEdits':
                 check(self.edit and 'targetId' in self.edit and self.edit['binding']==b and self.edit['expiresAt']>ms())
             elif method not in ('getLayoutReport',):

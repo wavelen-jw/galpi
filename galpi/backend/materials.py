@@ -373,8 +373,12 @@ def passage_row(row, *, include_structure=True, model_view=False):
     if raw and ('"marks"' in raw or '"_inline"' in raw or '"notes"' in raw):
         meta = json.loads(raw)
         meta.pop("_inline", None)
-        if not model_view:
-            meta.pop("notes", None)
+        if not model_view and (notes := meta.pop("notes", None)):
+            # Plain previews cannot express review roles. Never flatten a
+            # comment into body text, nor reuse marks at shifted offsets.
+            value["body"] = "".join(p["text"] for p in _document_parts(value["body"], notes)
+                                    if p["kind"] == "body")
+            meta.pop("marks", None)
         marks = meta.pop("marks", None)
         if marks:
             value["marks"] = marks
