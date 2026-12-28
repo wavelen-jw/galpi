@@ -132,8 +132,8 @@ class Bridge(Policy):
             return personal_skills.action(db, owner, name, d)
         if name == "writing-skills":
             exact(d, "")
-            from ..writing.directory import entries
-            return list(entries())
+            from ..writing.directory import registered
+            return list(registered(db, owner))
         if name=='session':
             return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False),
                             warm=d.get("preload") is True and d['chat'] == "")

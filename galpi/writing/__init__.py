@@ -149,6 +149,9 @@ def bind(db, owner, files, spec, *, selected=False):
                     return guide, dict(kind="builtin", key=item["key"], title=item["title"], selection="manual",
                                        style="public-report", styleTitle="한 쪽 전체 요약", version=item["version"],
                                        sha256=item["sha256"], deliveredSha256=digest(guide.encode()), submissions=editions)
+                from . import preferences
+                if preferences.modes(db, owner, [item["key"]]).get(item["key"]) == "off":
+                    raise HTTPException(403, "editor_skill_access")
                 return builtin(item, "manual")
         raise HTTPException(409, "editor_writing_changed")
 

@@ -1029,6 +1029,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const tools=useChatTools({
     demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,canPickSkill,blocked,store:draftStore,bundleChat,
     input,setInput:I,fail:E,work,openCollections,
+    removedSkill:()=>{work.restoreWriting(undefined);setLostSkill(true);},
     start:(question,bundle)=>void startChat(undefined,undefined,false,{question,bundle}),
     upload:file=>void navigate(()=>uploadBatch([file])),
     openLibrary:()=>openSettings("library",false,true),

@@ -23,6 +23,7 @@ function canAdd(tool:MarketItem|undefined,skills:boolean):tool is MarketItem{
     !tool.installed&&!tool.owned&&(tool.kind!=="skill"||skills));
 }
 function status(tool:MarketItem,skills:boolean){
+  if(tool.removed)return "내 스킬 등록 필요";
   if(tool.kind==="skill"&&!skills)return "현재 대화에서 사용 불가";
   if(tool.kind==="connector")return "사용 가능"+(tool.serverAuth?" · 서버 인증":"")+(tool.pinned?" · 고정됨":"");
   const extra=tool.requiresLogin?"인증 필요":"";

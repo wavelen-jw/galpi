@@ -10,7 +10,7 @@ import {audiences, PersonalSkill, skillChoice, skillUseLabel, type Skill,
 import {useMarketSources, type MarketFields} from "./MarketFields";
 import {WeeklyCompilation} from "./WeeklyCompilation";
 
-type Method = {key:string; sha256:string; title:string; description:string; inputs:string;
+type Method = {automatic?:boolean;key:string; sha256:string; title:string; description:string; inputs:string;
   short:string; field:string; aliases:string[]; example:string; styleTitle?:string; version?:number; operation?:string};
 export type WritingChoice = {spec:WritingSpec; connection?:MarketFields["connection"]; title:string; hint:string; files:string[]; weekly?:boolean; fromLibrary?:string; layoutPin?:string};
 export type WeeklySession = {order:string[]; skipped:string[]; review?:import("./WeeklyCompilation").Review; output?:File};
@@ -43,7 +43,7 @@ function choice(m:Entry):WritingChoice {
 export async function marketSkill(auth:HostAccess,id:string,sha256:string,add:boolean,signal?:AbortSignal) {
   if(id.startsWith("personal-")){
     const item=await hostApi<Skill>(auth,"personal-get",{key:id},signal);
-    if(item.sha256!==sha256 || item.available===false)throw Error("editor_writing_changed");
+    if(item.sha256!==sha256 || item.available===false || (item.removed&&!add))throw Error("editor_writing_changed");
     if(add)await hostApi(auth,"personal-add",{key:id,sha256,added:true},signal);
     return choice(item);
   }
@@ -58,6 +58,11 @@ function useCatalog(auth?:HostAccess) {
   const [error,issue] = useState("");
   const [personalError,warn] = useState("");
   const [revision,refresh]=useState(0);
+  useEffect(()=>{
+    const changed=()=>refresh(r=>r+1);
+    window.addEventListener("galpi-skills-changed",changed);
+    return ()=>window.removeEventListener("galpi-skills-changed",changed);
+  },[]);
   useEffect(()=>{
     let alive=true;
     setMethods(undefined);setPersonal(undefined);
@@ -74,14 +79,14 @@ function useCatalog(auth?:HostAccess) {
 }
 
 // Present all authorized skills together. Origin is a filter, not a second market.
-const categories = ["내 스킬","추가한 공유 스킬","기본 제공","받은 공유 스킬"] as const;
+const categories = ["내 스킬","직접 만든 스킬","추가한 공유 스킬","기본 제공","받은 공유 스킬"] as const;
 function origin(m:Entry):typeof categories[number] {
-  if ("owned" in m) return m.owned?"내 스킬":m.added?"추가한 공유 스킬":"받은 공유 스킬";
+  if ("owned" in m) return m.owned?"직접 만든 스킬":m.added?"추가한 공유 스킬":"받은 공유 스킬";
   return "기본 제공";
 }
 const groupsByUse=["자동 선택 가능","직접 선택","직접 실행","자료 확인 필요"] as const;
 function group(m:Entry):typeof groupsByUse[number] {
-  if (!("owned" in m))return m.operation==="compile-hwpx"?"직접 실행":"자동 선택 가능";
+  if (!("owned" in m))return m.operation==="compile-hwpx"?"직접 실행":m.automatic===false?"직접 선택":"자동 선택 가능";
   if (m.available===false)return "자료 확인 필요";
   return m.automatic?"자동 선택 가능":"직접 선택";
 }
@@ -100,7 +105,10 @@ function catalogMatches(methods:Method[]|undefined,personal:PersonalCatalog|unde
   const entries:Entry[]=[...(personal?.items||[]), ...(methods||[]).filter(m=>m.styleTitle || m.operation==="compile-hwpx")];
   const groups=groupsByUse.map(label=>({label,items:[] as Entry[],rank:4}));
   const matches=entries.flatMap(m=>{
-    if (category!=="전체" && category!==origin(m))return [];
+    if ("owned" in m && m.removed)return [];
+    if (category==="내 스킬") {
+      if ("owned" in m ? !m.owned&&!m.added : !!m.operation)return [];
+    } else if (category!=="전체" && category!==origin(m))return [];
     if (command && "owned" in m && m.available===false)return [];
     const rank=Math.min(...names(m).map(title=>{
       if (command && afterTitle(command,title)!==undefined) return -title.length;
@@ -286,11 +294,11 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
     <div className="panel-body" role="status">편집한 초안과 시험 결과를 불러오고 있습니다.</div>
   </Modal>;
   if(studio && files.studio && personal)return <SkillStudio auth={auth} files={files} options={files.studio}
-    catalog={[...personal.items,...(methods??[]).filter(m=>m.styleTitle)]} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
+    catalog={[...personal.items.filter(m=>!m.removed),...(methods??[]).filter(m=>m.styleTitle)]} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
     back={()=>enter(undefined)} saved={item=>{select(item);enter(undefined);}}/>;
   if(selected && personal)return <PersonalSkill auth={auth} activeSkill={activeSkill} selected={selected} library={personal} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
-  const shelf=personal?.items??[];
+  const shelf=personal?.items.filter(m=>!m.removed)??[];
   const options=(values:string[])=>[...new Set(values)].sort((a,b)=>a.localeCompare(b,"ko"));
   const tags=options(shelf.flatMap(m=>m.tags??[]));
   const outputs=options(shelf.map(m=>m.outputType??"").filter(Boolean));
@@ -385,8 +393,9 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
         ])}
         {!waiting && !error && !personalError && !groups.length && <div className="skill-empty">
           <p role="status">{query.trim() || tag || output || audience?"일치하는 스킬이 없습니다.":
-            category==="내 스킬"?"아직 만든 스킬이 없습니다. 스킬 만들기에서 시작하세요.":
-            category==="추가한 공유 스킬"?"업무도구에서 공유 스킬을 내 도구에 추가할 수 있습니다.":
+            category==="내 스킬"?"업무도구에서 스킬을 등록하세요.":
+            category==="직접 만든 스킬"?"아직 만든 스킬이 없습니다. 스킬 만들기에서 시작하세요.":
+            category==="추가한 공유 스킬"?"업무도구에서 공유 스킬을 내 스킬에 등록할 수 있습니다.":
             category==="받은 공유 스킬"?"아직 추가하지 않은 공유 스킬이 없습니다.":"이 분류에 스킬이 없습니다."}</p>
           <button className="secondary" onClick={reset}>전체 보기</button>
         </div>}

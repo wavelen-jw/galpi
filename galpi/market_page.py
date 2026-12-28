@@ -28,7 +28,7 @@ def paginate(payload, view):
     for item in payload["items"]:
         if detail and item["kind"] + "/" + item["id"] == detail:
             payload["detail"] = item
-        if ((mine and not (item["owned"] or item["installed"] or item["pinned"] or item.get("updatedEdition")))
+        if ((mine and (item.get("removed") or not (item["owned"] or item["installed"] or item["pinned"] or item.get("updatedEdition"))))
                 or (shared and not item["direct"]) or (recommended and not item["recommended"])
                 or (view.get("owned") and not item["owned"]) or (view.get("pinned") and not item["pinned"])
                 or (view.get("type") and view["type"] != item["kind"])

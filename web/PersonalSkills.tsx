@@ -1,3 +1,4 @@
+import {SkillControls} from "./SkillControls";
 import {useEffect, useRef, useState} from "react";
 import type {Doc} from "./chatTypes";
 import {workspaceTitle} from "./workspace";
@@ -13,7 +14,7 @@ type Audience = keyof typeof audiences;
 export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
 export type Fields = {title:string; description:string; prompt:string};
 export type PersonalSummary = MarketFields & {
-  viaMarket?:boolean; automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
+  removed?:boolean;viaMarket?:boolean; automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
 export type PersonalCatalog = {
@@ -157,7 +158,8 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
       if(action==="auto")await hostApi(auth,"personal-automatic",{...pin,enabled:!item.automatic});
       else await hostApi(auth,"personal-add",{...pin,added:action==="add"});
       load(await hostApi<Skill>(auth,"personal-get",{key:item.key}));
-      notify(action==="remove"?"내 도구에서 제거했습니다.":action==="add"?"내 도구에 추가했습니다.":"자동 선택 설정을 저장했습니다.");
+      if(action==="remove")window.dispatchEvent(new CustomEvent("galpi-skill-removed",{detail:item.key}));
+      notify(action==="remove"?"내 스킬에서 제거했습니다.":action==="add"?"내 스킬에 등록했습니다.":"자동 선택 설정을 저장했습니다.");
     });
   }
   const recipients=[...new Set(emails.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
@@ -243,20 +245,8 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
         <h4>지침</h4><p className="skill-text">{skill.prompt}</p>
         {!!skill.attachments.length && <><h4>참고 자료</h4>{skill.attachments.map(a=>
           <p key={a.id}>{a.name} · {roles[a.role]}{a.available===false && " · 사용 불가"}{skill.owned&&sharing && (a.share?" · 공유":" · 나만 사용")}</p>)}</>}
-        <div className="market-tools">
-          <b>{skill.owned || skill.added ? "내 도구" : "공유받은 스킬"}</b>
-          {skill.owned || skill.added ? <>
-            <small>{skill.automatic ? "관련 요청에서 자동 선택할 수 있습니다." : "직접 선택할 때만 사용합니다."}</small>
-            <button className="secondary" disabled={busy} onClick={()=>manage(skill,"auto")}>
-              {skill.automatic?"자동 선택에서 제외":"자동 선택에 추가"}</button>
-          </> : <>
-            <small>이 판본을 추가하면 관련 요청에서 자동 선택할 수 있습니다. 원본이 바뀌면 다시 확인해야 합니다.</small>
-            <button className="secondary" disabled={busy} onClick={()=>manage(skill,"add")}>
-              {skill.updatedEdition?"새 판본으로 다시 추가":"내 도구에 추가"}</button>
-          </>}
-          {!skill.owned && (skill.added || skill.updatedEdition) && <button className="secondary"
-            disabled={busy} onClick={()=>manage(skill,"remove")}>내 도구에서 제거</button>}
-        </div>
+        <SkillControls {...skill} installed={!skill.removed&&(skill.owned||skill.added)} busy={busy}
+          register={enabled=>manage(skill,enabled?"add":"remove")} setAuto={()=>manage(skill,"auto")}/>
       </div>)}
     </div>
     <div className="doc-foot skill-actions">
@@ -279,7 +269,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
             notify("나만 사용하는 사본을 만들었습니다.");editing(true);
           })}>내 스킬로 복제</button>
         </>}
-        <button className="primary" disabled={busy || unavailable || !!skill.connection?.required && !source} onClick={()=>pick(skillChoice(skill))}>{skillUseLabel(skill.key,activeSkill)}</button>
+        <button className="primary" disabled={busy || skill.removed || unavailable || !!skill.connection?.required && !source} onClick={()=>pick(skillChoice(skill))}>{skillUseLabel(skill.key,activeSkill)}</button>
       </>)}
     </div>
   </Modal>;

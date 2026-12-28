@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from pydantic import Field, TypeAdapter, ValidationError
 
 from galpi import shared
-from . import DRAFT, catalog, personal
+from . import DRAFT, catalog, personal, preferences
 
 
 class Turn(personal.Payload):
@@ -139,6 +139,8 @@ def _materials(db, owner, request, store, destination, workspace):
         else:
             if methods is None:
                 methods = {item["key"]: item for item in catalog() if item.get("styleTitle")}
+            if preferences.modes(db, owner, [skill.key]).get(skill.key) == "off":
+                raise HTTPException(403, "editor_skill_access")
             item = methods.get(skill.key)
             if not item or item["sha256"] != skill.sha256:
                 raise HTTPException(409, "editor_writing_changed")

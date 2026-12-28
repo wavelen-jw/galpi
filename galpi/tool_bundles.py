@@ -80,6 +80,8 @@ def shortcuts(db, uid, org, items, key):
         if not ref:
             continue
         tool = lookup[ref["kind"], ref["id"]]
+        if tool.get("removed"):
+            continue
         tools.append({k: tool[k] for k in ("id", "kind", "name", "version", "installed",
                                           "requiresLogin", "builtin") if k in tool})
     return dict(name=bundle["name"], version=str(bundle["version"]), tools=tools,

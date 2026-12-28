@@ -530,3 +530,56 @@ def test_market_pages_authorized_search_and_detail(four):
     market(b, view={"offset": -1}, status=400)
     market(b, view={"term": ["0"]}, status=400)
     market(b, view={"term": "x"*257}, status=400)
+
+
+def test_account_skill_modes(four, site):
+    from tests.galpi.test_account_continuity import say
+    from tests.galpi.test_website import _thread
+    from tests.galpi.test_skill_selection import capture
+    from galpi.writing.lookup import Lookup
+    from tests.galpi.test_personal_skills import member
+    from fastapi import HTTPException
+
+    a, b = four[:2]
+    report = find(a, "policy-report")
+    owner = member(a)
+    spec = dict(key=report["id"], sha256=report["version"])
+    old = Lookup()
+    old.offer(a.web, None, None, owner=owner)
+    assert "policy-report" in old.methods
+    menus = capture(site.models[0])
+    market(a, "skillAutomatic", report, enabled=False)
+    assert not find(a, "policy-report")["automatic"]
+    assert find(b, "policy-report")["automatic"]
+    assert old.read({"method": "policy-report"}).get("error")
+    for client in (a, b):
+        say(client, _thread(client), "luna", "기획보고서 작성", writing_mode="auto")
+        assert ("policy-report" in menus[-1]["parameters"]["properties"]["method"]["enum"]) == (client is b)
+    with a.web.db() as db:
+        with pytest.raises(PermissionError):
+            old.guard(db)
+        assert writing.bind(db, owner, [], spec)[1]["key"] == report["id"]
+    for k in ("policy-report", "speaking-notes", "press-release"):
+        market(a, "skillRegistration", find(a, k), enabled=False)
+    assert Lookup().offer(a.web, None, None, owner=owner) is None
+    assert Lookup().offer(a.web, None, None, preference_owner=owner) is None
+    assert not find(a, "policy-report")["installed"]
+    say(a, _thread(a), "luna", "보고서", writing_mode="auto")
+    assert menus[-1] is None
+    market(a, "skillAutomatic", report, enabled=True, status=409)
+    assert all(i["id"] != report["id"] for i in market(a, view={"tab": "내 도구"})["items"])
+    with a.web.db() as db, pytest.raises(HTTPException):
+        writing.bind(db, owner, [], spec)
+    market(a, "skillRegistration", report, enabled=True)
+    assert not find(a, "policy-report")["automatic"]
+    market(a, "skillAutomatic", report, enabled=True)
+    assert find(a, "policy-report")["automatic"]
+    market(a, "skillRegistration", find(a, "weekly-compilation"), enabled=True, status=400)
+    market(a, "skillRegistration", dict(report, version="old"), enabled=True, status=409)
+    own = act(a, "save", **SKILL).json()
+    card = find(a, own["key"])
+    market(a, "skillAutomatic", card, enabled=False)
+    market(a, "skillRegistration", card, enabled=False)
+    assert act(a, "get", key=own["key"]).json()["prompt"] == SKILL["prompt"]
+    market(a, "skillRegistration", card, enabled=True)
+    assert not find(a, own["key"])["automatic"]

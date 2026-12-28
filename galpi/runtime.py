@@ -480,7 +480,7 @@ class Run(engine.Run):
                 if getattr(self.params,"writing_mode",None)=="auto":
                     self.writing = Lookup.for_model(model)
                     self.writing.config = self.config
-                    option = self.writing.offer(None,None,None)
+                    option = self.writing.offer(self.store, None, None, preference_owner=self.owner)
                     if option:
                         limited.append(option)
                 return limited
@@ -505,7 +505,7 @@ class Run(engine.Run):
                 target = self.params.target or (doc or {}).get("_writing_turn")
                 self.writing.config = self.config
                 owner = None if getattr(self.store, 'thread_only', False) else self.owner
-                option = self.writing.offer(self.store, self.row, target, owner=owner)
+                option = self.writing.offer(self.store, self.row, target, owner=owner, preference_owner=self.owner)
                 if option:
                     available.append(option)
             if doc and doc.get("mode") == "working" and not web:
@@ -953,6 +953,10 @@ class Run(engine.Run):
         manual = (context or {}).get("writing", {})
         if manual.get("kind") == "personal":
             check_selection(db, self.owner, manual, "manual")
+        elif manual.get("kind") == "builtin" and not manual.get("submissions"):
+            from .writing import preferences
+            if preferences.modes(db, self.owner, [manual["key"]]).get(manual["key"]) == "off":
+                raise PermissionError("permissions_changed")
         if self.writing:
             self.writing.guard(db)
         if self.form or (context and "_check_selection" in context):

@@ -1,5 +1,5 @@
 """Shared user-facing metadata. Never feed the display copy into model instructions."""
-from . import catalog
+from . import catalog, preferences
 
 _USAGE = {
     "policy-report": (
@@ -43,3 +43,15 @@ def entries():
         title = "파일 합치기" if item.get("operation") == "compile-hwpx" else item["title"]
         yield dict(item, title=title, field=field, short=short, aliases=aliases,
                    description=description, example=example)
+
+
+def registered(db, owner, *, include_removed=False):
+    items = list(entries())
+    modes = preferences.modes(db, owner, [i["key"] for i in items if not i.get("operation")])
+    for item in items:
+        mode = modes.get(item["key"], "auto")
+        if mode == "off" and not include_removed:
+            continue
+        if not item.get("operation"):
+            item.update(automatic=mode == "auto", removed=mode == "off")
+        yield item

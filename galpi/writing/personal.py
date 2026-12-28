@@ -15,7 +15,7 @@ from galpi.backend.runtime import limits
 from galpi.backend.store import digest, dump, now, uid
 from galpi.recall import terms
 from galpi.shared import Member
-from . import market_editions
+from . import market_editions, preferences
 
 GUIDE_LIMIT = 16_384
 # Each file may require a full passage scan or a copy. Keep enough room per
@@ -104,7 +104,7 @@ class Automatic(Pin):
 
 
 _MARKET = "galpi.skill.market."
-_MANUAL = "galpi.skill.manual."
+_MANUAL = preferences.PREFIX
 
 
 def _account(owner):
@@ -154,16 +154,17 @@ def _people(db, owner, data):
 def _visible(db, owner, key="", auto=False, *, discovery=False):
     # This projection deliberately excludes prompts, recipients, asset names and text.
     own = db.execute("""SELECT p.id,title,description,pin,audience,cost,
-        m.value AS market, disabled.name IS NULL AS automatic,
+        m.value AS market, disabled.name IS NULL AS automatic, removed.name IS NOT NULL AS removed,
         EXISTS(SELECT 1 FROM galpi_skill_assets a WHERE a.skill=p.id) AS attached,
         NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=p.id AND f.available=0) AS ready
         FROM galpi_writing_skills p
         LEFT JOIN settings m ON m.name=?||p.id
         LEFT JOIN settings disabled ON disabled.name=?||p.id||'.'||p.owner
+        LEFT JOIN settings removed ON removed.name=?||p.id||'.'||p.owner
         WHERE owner=? AND (?='' OR p.id=?) ORDER BY updated DESC,p.id""",
-        (_MARKET, _MANUAL, owner, key, key))
+        (_MARKET, _MANUAL, preferences.REMOVED, owner, key, key))
     for r in own:
-        if not auto or (r["ready"] and r["automatic"]):
+        if not auto or (r["ready"] and r["automatic"] and not r["removed"]):
             yield _summary(r, True)
     account = _account(owner)
     if not account:
@@ -194,7 +195,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
             UNION SELECT source FROM grants WHERE :discover=1),
         entitled AS (
         SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,p.updated,u.display_name,
-        m.value AS market, disabled.name IS NULL AS automatic, x.pin AS added,
+        m.value AS market, disabled.name IS NULL AS automatic, removed.name IS NOT NULL AS removed, x.pin AS added,
         g.version,g.title AS public_title,g.description AS public_description,g.meta AS public_meta,
         g.cost AS public_cost,g.updated AS public_updated,g.assets,
         ((u.workspace=ANY(:peers::text[]))=(:inclusive=1) AND ((p.audience='all' AND :global_share=1) OR
@@ -209,14 +210,15 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         LEFT JOIN galpi_skill_additions x ON x.skill=p.id AND x.owner=:owner
         LEFT JOIN settings m ON m.name=:market||p.id
         LEFT JOIN settings disabled ON disabled.name=:manual||p.id||'.'||:owner
-        WHERE p.owner<>:owner AND (:auto=0 OR (x.pin IS NOT NULL AND disabled.name IS NULL))
+        LEFT JOIN settings removed ON removed.name=:removed||p.id||'.'||:owner
+        WHERE p.owner<>:owner AND (:auto=0 OR (x.pin IS NOT NULL AND disabled.name IS NULL AND removed.name IS NULL))
         AND u.first_login IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM settings WHERE name=('work.suspended.' || u.workspace) AND value='1')),
         choice AS (
             SELECT *,version IS NOT NULL AND version<>pin AND
                 (NOT direct OR coalesce(version=added,false)) AS snapshot FROM entitled),
         visible AS (
-            SELECT id,display_name,automatic,added,snapshot,
+            SELECT id,display_name,automatic,removed,added,snapshot,
                 CASE WHEN snapshot THEN public_title ELSE title END AS title,
                 CASE WHEN snapshot THEN public_description ELSE description END AS description,
                 CASE WHEN snapshot THEN public_meta ELSE market END AS market,
@@ -234,7 +236,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         AND (v.snapshot OR NOT EXISTS(SELECT 1 FROM galpi_skill_files f WHERE f.skill=v.id AND f.available=0
             AND ((v.direct AND f.published=1) OR f.id=ANY(v.granted))))
         ORDER BY v.updated DESC,v.id""", dict(**audience, owner=owner, key=key, auto=int(auto), account=account, org=owner.organization,
-                              discover=int(discovery), market=_MARKET, manual=_MANUAL,
+                              discover=int(discovery), market=_MARKET, manual=_MANUAL, removed=preferences.REMOVED,
                               global_share=int(tool_market_store.allow_global_sharing(db))))
     for r in rows:
         if discovery:
@@ -259,7 +261,7 @@ def _summary(row, owned) -> dict:
     return dict(key=row["id"], title=row["title"], description=row["description"],
                 owned=owned, added=added, audience=row["audience"], sha256=row["pin"],
                 automatic=bool(row["automatic"] and (owned or added)),
-                updatedEdition=bool(accepted and not added),
+                removed=bool(row["removed"]), updatedEdition=bool(accepted and not added),
                 tags=meta.get("tags", []), outputType=meta.get("outputType", ""),
                 **({"connection": meta["connection"]} if meta.get("connection") else {}),
                 attached=bool(row["attached"]),
@@ -485,26 +487,22 @@ def _action(db, owner, name, d):
         fields = {key: item[key] for key in ("title", "description", "tags", "outputType", "connection") if key in item}
         fields["prompt"] = _content(db, item)["prompt"]
         return _save(db, owner, Save.model_validate(fields), copy_from=item)
-    preference = _MANUAL + request.key + "." + owner
     if isinstance(request, Automatic) and (item["owned"] or item["added"]):
-        if request.enabled:
-            db.execute("DELETE FROM settings WHERE name=?", (preference,))
-        else:
-            db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (preference, "1"))
-    elif isinstance(request, Add) and not item["owned"]:
-        if request.added and item["added"]:
+        if item["removed"]:
+            raise HTTPException(403, "editor_skill_access")
+        preferences.automatic(db, owner, request.key, request.enabled)
+    elif isinstance(request, Add):
+        if not item["owned"] and request.added and item["added"]:
             return {"ok": True}
-        db.execute("DELETE FROM settings WHERE name=?", (preference,))
-        db.execute("DELETE FROM galpi_skill_additions WHERE owner=? AND skill=?", (owner, request.key))
-        if request.added:
-            db.execute("INSERT INTO galpi_skill_additions VALUES(?,?,?)", (owner, request.key, request.sha256))
+        preferences.register(db, owner, request.key, request.added,
+                             shared_pin=None if item["owned"] else request.sha256)
     elif name == "personal-delete" and item["owned"]:
         if item["audience"] == "all":
             _log_global_share(db, owner, item, revoke=True)
         for asset in _assets(db, item):
             _remove_asset(db, asset)
-        db.execute("DELETE FROM settings WHERE name=? OR name LIKE ?",
-                   (_MARKET+request.key, _MANUAL+request.key+".%"))
+        db.execute("DELETE FROM settings WHERE name=? OR name LIKE ? OR name LIKE ?",
+                   (_MARKET+request.key, _MANUAL+request.key+".%", preferences.REMOVED+request.key+".%"))
         db.execute("DELETE FROM galpi_skill_additions WHERE skill=?", (request.key,))
         db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (request.key,))
         tool_market_store.remove_source(db, "skill", request.key)
@@ -528,7 +526,7 @@ def check(db, owner, spec, selection):
             or not isinstance(spec.get("sha256"), str) or selection not in ("auto", "manual")):
         raise HTTPException(422, "editor_writing_selection")
     item = _read(db, owner, spec["key"], spec["sha256"])
-    if selection == "auto" and not item["automatic"]:
+    if item["removed"] or (selection == "auto" and not item["automatic"]):
         raise HTTPException(403, "editor_skill_access")
     if not item["available"]:
         raise HTTPException(403, "editor_file_permission")

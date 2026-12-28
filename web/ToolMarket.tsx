@@ -1,3 +1,4 @@
+import {SkillControls} from "./SkillControls";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {Icon,Modal,useAction} from "./ui";
 import {recentWork} from "./pluginDraft";
@@ -20,7 +21,7 @@ export type MarketItem={
   feedback?:string;draftChanged?:boolean;sharing?:boolean;
   latest?:string;workKey?:string;workUpdated?:number|null;revision:number;
   uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
-  updatedEdition?:boolean;automatic?:boolean;
+  removed?:boolean;updatedEdition?:boolean;automatic?:boolean;
   questions?:string[];requiresLogin?:boolean;serverAuth?:boolean;blocked?:boolean;
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
   assetChoices?:{id:string;name:string;selected:boolean}[];
@@ -42,7 +43,7 @@ const orders=["인기순","관리자 추천","신규순"] as const;
 const kinds:Kind[]=["skill","plugin","connector","bundle"];
 const empty={bundle:"같은 업무에 필요한 도구를 한곳에서 확인합니다.",skill:"질문에 지침과 자료를 적용합니다.",plugin:"대화에서 웹앱을 실행합니다.",connector:"자료를 검색하고 원문과 출처를 확인합니다."};
 const compact=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/\s/g,"");
-const mine=(it:MarketItem)=>it.owned||it.installed||it.builtin;
+const mine=(it:MarketItem)=>it.installed||(!it.removed&&it.owned);
 const newer=(it:MarketItem)=>it.latest && it.latest!==it.version;
 const audience=(it:MarketItem)=>(it.live??it).scope==="org"?"기관 마켓":"전체 마켓";
 const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"갈피 전체";
@@ -60,6 +61,8 @@ function Tags({item,continued,detail=false}:{item:MarketItem;continued:boolean;d
     {item.members&&<span>도구 {item.members.length}개</span>}
     {item.recommended&&<strong>관리자 추천</strong>}
     {item.field&&<span>{item.field}</span>}
+    {item.kind==="skill"&&item.id!=="weekly-compilation"&&(item.removed?<span>미등록</span>:
+      item.installed&&<span>{item.automatic?"자동 선택":"직접 선택만"}</span>)}
     {item.builtin?<span>기본 제공</span>:<>
       {item.owned?<span>내가 등록</span>:item.direct&&<span>직접 공유</span>}
       {!reviewShown&&(item.published?<span>{audience(item)}{item.marketVersion&&item.version!==item.marketVersion?" · "+version(item,item.marketVersion):""}</span>:
@@ -228,18 +231,17 @@ function Detail({account,item,continued,catalog,open,act,skills,busy,submit,show
     {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
       {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
     {kind==="plugin"&&!item.blocked&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
-    {kind==="skill"&&!item.builtin&&(item.updatedEdition?
-      <p className="tm-help">원본이 바뀌어 자동 선택이 중지됐습니다. 스킬 관리에서 지침과 자료를 확인한 뒤 새 판본으로 다시 추가하세요.</p>:
-      !mine(item)?<p>추가하면 관련 질문에서 이 판본을 자동으로 사용할 수 있습니다.</p>:
-      item.automatic!==undefined&&<p>현재 {item.automatic?"관련 요청에서 자동 선택할 수 있습니다.":"직접 선택할 때만 사용합니다."} 스킬 관리에서 변경하세요.</p>)}
+    {kind==="skill"&&item.id!=="weekly-compilation"&&<SkillControls {...item} busy={busy}
+      register={enabled=>submit({action:"market.skillRegistration",enabled})}
+      setAuto={enabled=>submit({action:"market.skillAutomatic",enabled})}/>}
     {!usable&&<p role="alert">{kind==="skill"&&!skills?"현재 대화에서는 스킬을 사용할 수 없습니다.":"현재 사용할 수 없습니다. 자료와 권한을 확인하세요."}</p>}
     <div className="tm-actions" inert={busy}>
       {manage&&<button className="tm-link" onClick={()=>act("manage",kind,item)}>
         {newer(item)?"업데이트 검토":labels[kind]+" 관리"}</button>}
       {kind==="plugin"&&<button className="secondary" disabled={!usable} onClick={()=>act("preview",kind,item)}>미리보기</button>}
-      {kind!=="bundle"&&kind!=="connector"&&!mine(item)&&<button className={kind==="skill"?"secondary":"primary"} disabled={!usable}
+      {kind==="plugin"&&!mine(item)&&<button className="primary" disabled={!usable}
         onClick={()=>act("add",kind,item)}>{item.updatedEdition?"새 판본으로 다시 추가":"내 도구에 추가"}</button>}
-      {kind==="skill"&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>{item.builtin&&item.id==="weekly-compilation"?"파일 합치기":"대화에 적용"}</button>}
+      {kind==="skill"&&!item.removed&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>{item.builtin&&item.id==="weekly-compilation"?"파일 합치기":"대화에 적용"}</button>}
       {kind==="plugin"&&item.installed&&<button className="primary" disabled={!usable} onClick={()=>act("run",kind,item)}>대화에서 실행</button>}
       {kind==="connector"&&<button className="primary" disabled={!usable} onClick={()=>act("query",kind,item)}>자료 조회</button>}
     </div>
@@ -346,6 +348,11 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
         fail(typeof result?.error==="string"&&result.error||"이용 권한과 게시 상태를 다시 확인하세요.");
         return;
       }
+      if(data.action==="market.skillRegistration"||data.action==="market.skillAutomatic"||data.action==="market.addSelected"){
+        const removed=data.action==="market.skillRegistration"&&!data.enabled?data.id:undefined;
+        window.dispatchEvent(new Event("galpi-skills-changed"));
+        if(removed)window.dispatchEvent(new CustomEvent("galpi-skill-removed",{detail:removed}));
+      }
       if(partial)result.criteria=criteria;
       load(result);
       if(data.action==="market.read"&&!detailKey){
@@ -406,7 +413,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
   }
   const words=term.trim().split(/\s+/).map(compact).filter(Boolean);
   const items=stale?[]:size?catalog!.items:catalog?.items.filter(it=>
-    (tab==="공유받음"?it.direct:tab==="내 도구"?mine(it)||it.pinned||it.updatedEdition:true)&&
+    (tab==="공유받음"?it.direct:tab==="내 도구"?!it.removed&&(mine(it)||it.pinned||it.updatedEdition):true)&&
     (!pinned||it.pinned)&&(order!=="관리자 추천"||it.recommended)&&
     (!owned||it.owned)&&(!type||type===it.kind)&&(!field||field===it.field)&&matches(it,words))??[];
   if(!size)items.sort((a,b)=>(tab==="내 도구"&&a.pinned!==b.pinned?(a.pinned?-1:1):0)||

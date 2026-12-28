@@ -26,6 +26,7 @@ type Options = {
   work: Pick<ReturnType<typeof useDocuments>,"auth"|"editor"|"writing"|"choose"|"compose">;
   start: Market["start"];
   upload: (file:File)=>void;
+  removedSkill: ()=>void;
   openLibrary: ()=>void;
   openCollections?: ()=>void;
 };
@@ -33,7 +34,7 @@ type Options = {
 // A plugin can follow a new conversation when opening a document. Connector
 // selections are short-lived grants and must never follow it or enter drafts.
 export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,blocked,store,bundleChat,
-  input,setInput,fail,work,start,upload,openLibrary,openCollections}:Options) {
+  input,setInput,fail,work,start,upload,removedSkill,openLibrary,openCollections}:Options) {
   const account=demo?.workspace??"";
   const bindingFor=(id?:string)=>JSON.stringify([demo?.workspace,id,workspace,model,canConsult]);
   const binding=bindingFor(chat);
@@ -53,6 +54,12 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   const wrongSource=!!skillSource && selectedSources.some(item=>item.id!==skillSource.id);
   const selected=work.writing?.spec;
   const skill=selected && "key" in selected ? selected : undefined;
+  useLayoutEffect(()=>{
+    if(!skill)return;
+    const changed=(e:Event)=>{if(e instanceof CustomEvent&&e.detail===skill.key)removedSkill();};
+    window.addEventListener("galpi-skill-removed",changed);
+    return ()=>window.removeEventListener("galpi-skill-removed",changed);
+  },[skill,removedSkill]);
   useLayoutEffect(()=>{
     setMarket(current=>current?.binding===binding?current:undefined);
     setSourceDialog(current=>current?.binding===binding?current:undefined);

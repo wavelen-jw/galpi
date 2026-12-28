@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
-from . import builtin, catalog, personal, semantic, PROFILES
+from . import builtin, catalog, preferences, personal, semantic, PROFILES
 from . import stages
 from .profiles import (EDIT_BASIS, EDIT_SCOPE, PURPOSES, SELECT, REVISION, SHORTEN,
                        REMAINING, TARGET_PRIORITY, policy_followup)
@@ -135,6 +135,7 @@ class Lookup:
         self.system_draft = False
         self.config = {}
         self.local_edit = False
+        self.preference_owner = None
         self.methods = {}
         self.failed = False
         self.returned = {}
@@ -150,7 +151,7 @@ class Lookup:
         self.report_title = None
         self.report_body = None
 
-    def offer(self, store, row, target, *, owner=None):
+    def offer(self, store, row, target, *, owner=None, preference_owner=None):
         self.target = target
         self.store, self.owner = store, owner
         self.query = row["question"] if row else ""
@@ -160,9 +161,12 @@ class Lookup:
             # A missing library must not take ordinary chat or evidence lookup down.
             self.failed = True
             return None
-        if owner is not None:
+        self.preference_owner = preference_owner or owner
+        if self.preference_owner is not None:
             with store.db() as db:
-                for item in personal.candidates(db, owner):
+                for key in preferences.modes(db, self.preference_owner, self.methods):
+                    self.methods.pop(key)
+                for item in personal.candidates(db, owner) if owner is not None else ():
                     if connection := item.get("connection"):
                         from ..connectors import matches_source
                         if not matches_source(store, connection):
@@ -192,6 +196,8 @@ class Lookup:
         return None
 
     def _menu(self):
+        if not self.methods:
+            return None
         previous, source, original = self.previous, self.source, self.original
         self.reserve = 1024 + max(
             limits(dump(builtin(m, "auto")[0])) if k in PROFILES else m["reserve"]
@@ -249,6 +255,9 @@ class Lookup:
         return description
 
     def guard(self, db):
+        keys = self.methods.keys() & PROFILES.keys()
+        if keys and self.preference_owner and preferences.modes(db, self.preference_owner, keys):
+            raise PermissionError("permissions_changed")
         for key, item in self.methods.items():
             if key not in PROFILES:
                 check_selection(db, self.owner, item, "auto")
@@ -281,6 +290,10 @@ class Lookup:
                 or args["method"] not in self.methods):
             return {"error": "unknown_writing_method"}
         key = args["method"]
+        if key in PROFILES and self.preference_owner:
+            with self.store.db() as db:
+                if preferences.modes(db, self.preference_owner, [key]):
+                    return {"error": "writing_method_unavailable"}
         # All authoring methods share the same revision guidance. A later request
         # for the full method can still succeed after that short guidance.
         for prior in (*self.delivered.values(), *self.returned.values()):

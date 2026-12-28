@@ -6,7 +6,7 @@ from starlette.exceptions import HTTPException
 from .backend.store import dump, now
 from .connectors import Problem, _all
 from .plugins import _Directory
-from .writing import directory, personal, market_editions as skill_versions
+from .writing import directory, personal, preferences, market_editions as skill_versions
 from . import market_inbox, market_access as access
 
 FIELDS = ["보고서·문서작성", "법령·제도", "예산·회계", "인사·복무", "회의·일정", "민원·상담", "데이터 분석", "업무 자동화", "기타"]
@@ -93,10 +93,11 @@ def _skill_material(a):
 
 
 def _skills(db, owner, uid, rows, allowed, detail=None):
-    for skill in directory.entries():
+    for skill in directory.registered(db, owner, include_removed=True):
         combine = skill.get("operation") == "compile-hwpx"
         yield _entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
-                     "갈피", field=skill["field"], builtin=True, installed=True, tags=skill["aliases"],
+                     "갈피", field=skill["field"], builtin=True, installed=not skill.get("removed"),
+                     removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
                      conditions=["직접 실행" if combine else "기본 제공 스킬"],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
     visible = list(personal._visible(db, owner, discovery=True))
@@ -129,7 +130,8 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
         row = rows.get(("skill", key))
         own = s["owned"]
         item = _entry("skill", key, s["sha256"], s["title"], s["description"],
-                      author if own else s["author"], installed=own or s["added"], owned=own,
+                      author if own else s["author"], installed=(own or s["added"]) and not s["removed"],
+                      removed=s["removed"], owned=own,
                       direct=s.get("direct", False), available=s["available"], _offerTime=s.get("_offerTime", 0),
                       updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"],
                       example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.")
@@ -361,6 +363,11 @@ def _stop(registry, db, item):
         plugin_store.revoke_market(db, item["id"], registry.organizations)
 
 
+def _register_skill(db, owner, item, enabled):
+    pin = None if item.get("builtin") or item["owned"] else item["version"]
+    preferences.register(db, owner, item["id"], enabled, shared_pin=pin)
+
+
 def _add_selected(registry, db, uid, model, payload, bundle, selected):
     """One write transaction. Check each consent against the viewer's current offer."""
     if bundle["kind"] != "bundle" or not isinstance(selected, list) or not 1 <= len(selected) <= 100:
@@ -388,7 +395,7 @@ def _add_selected(registry, db, uid, model, payload, bundle, selected):
         for tool in tools:
             key = tool["id"]
             if tool["kind"] == "skill":
-                personal.action(db, owner, "personal-add", dict(key=key, sha256=tool["version"], added=True))
+                _register_skill(db, owner, tool, True)
             elif tool["kind"] == "plugin":
                 plugin_store.add_offered(db, uid, registry.organizations,
                     dict(id=key, version=int(tool["version"]), permissions=tool["permissions"]), directory.allowed)
@@ -430,6 +437,19 @@ def user(registry, db, uid, model, data):
     item = _target(payload, data)
     if action == "market.addSelected":
         _add_selected(registry, db, uid, model, payload, item, data.get("selected"))
+    elif action in ("market.skillAutomatic", "market.skillRegistration"):
+        enabled = data.get("enabled")
+        if item["kind"] != "skill" or item["id"] == "weekly-compilation" or type(enabled) is not bool:
+            raise Problem("스킬 설정을 확인하세요.")
+        owner = shared.principal(uid, model, registry.site.models.allowed)
+        if action == "market.skillAutomatic":
+            if not item["installed"]:
+                raise Problem("내 스킬에 등록한 후 설정하세요.", 409)
+            preferences.automatic(db, owner, item["id"], enabled)
+        else:
+            if enabled and not item["available"]:
+                raise Problem("스킬 자료와 권한을 확인하세요.", 403)
+            _register_skill(db, owner, item, enabled)
     elif action == "market.pin":
         if type(data.get("pinned")) is not bool:
             raise Problem("고정 여부를 확인하세요.")
