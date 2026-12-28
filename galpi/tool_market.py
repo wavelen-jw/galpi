@@ -245,6 +245,24 @@ def _visible_tools(registry, db, uid, model, rows, detail=None):
     return items
 
 
+def _agent_setting(uid, key):
+    return "galpi.agent.removed." + key + "." + uid
+
+
+def _agents(registry, db, uid):
+    # Account preferences control discovery only, never job ownership or dispatch.
+    if not hasattr(registry.site.work.state, "onedit"):
+        return []
+    key = "collection"
+    removed = db.execute("SELECT 1 FROM settings WHERE name=?", (_agent_setting(uid, key),)).fetchone() is not None
+    return [_entry("agent", key, 1, "자료 취합",
+                   "기관별 제출을 요청하고 진행 상황과 종합보고서를 확인합니다.", "갈피",
+                   builtin=True, installed=not removed, removed=removed, revision=int(removed),
+                   field="업무 자동화", tags=["기관별 제출", "한글 서식", "자동 집계", "종합보고서"],
+                   example="교육 신청 서식을 선택하고 기관별 신청 인원과 예산을 취합합니다.",
+                   conditions=["기관에 요청을 보내거나 AI로 보고서를 작성할 때는 별도 확인이 필요합니다."])]
+
+
 def _catalog(registry, db, uid, model, detail=None) -> dict:
     rows = _records(db, uid)
     org = registry.organizations.get(uid, "")
@@ -259,6 +277,7 @@ def _catalog(registry, db, uid, model, detail=None) -> dict:
             items.append(_decorate(_entry("bundle", **bundle), row, org))
         payload.update(bundleAccounts=accounts,
                        bundleOrgs=sorted({group for group in registry.organizations.values() if group}))
+    items.extend(_agents(registry, db, uid))
     config = access.policy(db)
     payload["reviewRequired"] = [k for k in access.KINDS if access.mode(config, org, k) == "market"]
     return market_inbox.attach(db, uid, store.enrich(db, payload, uid))
@@ -437,6 +456,17 @@ def user(registry, db, uid, model, data):
     item = _target(payload, data)
     if action == "market.addSelected":
         _add_selected(registry, db, uid, model, payload, item, data.get("selected"))
+    elif action == "market.agentRegistration":
+        enabled = data.get("enabled")
+        if item["kind"] != "agent" or type(enabled) is not bool:
+            raise Problem("에이전트 등록 설정을 확인하세요.")
+        setting = _agent_setting(uid, item["id"])
+        if enabled:
+            db.execute("DELETE FROM settings WHERE name=?", (setting,))
+        else:
+            db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (setting, "1"))
+            db.execute("DELETE FROM galpi_market_pins WHERE account=? AND kind='agent' AND source=?",
+                       (uid, item["id"]))
     elif action in ("market.skillAutomatic", "market.skillRegistration"):
         enabled = data.get("enabled")
         if item["kind"] != "skill" or item["id"] == "weekly-compilation" or type(enabled) is not bool:
@@ -451,6 +481,8 @@ def user(registry, db, uid, model, data):
                 raise Problem("스킬 자료와 권한을 확인하세요.", 403)
             _register_skill(db, owner, item, enabled)
     elif action == "market.pin":
+        if item["kind"] == "agent" and item["removed"]:
+            raise Problem("내 도구에 등록한 후 고정하세요.", 409)
         if type(data.get("pinned")) is not bool:
             raise Problem("고정 여부를 확인하세요.")
         values = (uid, item["kind"], item["id"])

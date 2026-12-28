@@ -67,7 +67,7 @@ def publish(c, item, **kw):
 
 def test_builtin_market_copy_is_separate_from_instructions_and_pins(four):
     catalog = {s["key"]: s for s in writing.catalog()}
-    cards = {s["id"]: s for s in market(four[0])["items"] if s.get("builtin")}
+    cards = {s["id"]: s for s in market(four[0])["items"] if s["kind"] == "skill" and s.get("builtin")}
     for key, card in cards.items():
         method = catalog[key]
         assert card["version"] == method["sha256"]
@@ -583,3 +583,25 @@ def test_account_skill_modes(four, site):
     assert act(a, "get", key=own["key"]).json()["prompt"] == SKILL["prompt"]
     market(a, "skillRegistration", card, enabled=True)
     assert not find(a, own["key"])["automatic"]
+
+
+def test_agent_membership_is_personal_and_independent_of_skill_modes(four, monkeypatch):
+    a, b, _, _ = four
+    view = dict(type="agent", term="자료취합 에이전트", tab="내 도구")
+    agent, = market(a, view=view)["items"]
+    assert agent["id"] == "collection" and agent["installed"] and agent["builtin"]
+    market(a, "agentRegistration", agent, status=400, enabled="false")
+    market(a, "agentRegistration", find(a, "policy-report"), status=400, enabled=False)
+    market(a, "pin", agent, pinned=True)
+    market(a, "agentRegistration", agent, enabled=False)
+    assert market(a, view=view)["total"] == 0
+    assert market(b, view=view)["items"] == [agent]
+    removed, = market(a, view=dict(view, tab="둘러보기"))["items"]
+    assert removed["removed"] and not removed["pinned"] and not removed["installed"]
+    market(a, "agentRegistration", agent, enabled=True, status=409)
+    market(a, "pin", removed, pinned=True, status=409)
+    market(a, "publish", removed, status=403)
+    monkeypatch.setenv("GALPI_TOOL_BUNDLES", "1")
+    assert find(a, "collection") == removed
+    market(a, "agentRegistration", removed, enabled=True)
+    assert find(a, "collection") == agent

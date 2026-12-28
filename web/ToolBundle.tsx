@@ -3,9 +3,9 @@ import {Icon,type SymbolName} from "./ui";
 import {permissionHelp,pluginPermissions} from "./pluginPermissions";
 import type {Kind,MarketItem} from "./ToolMarket";
 
-export type Reference={kind:Exclude<Kind,"bundle">;id:string};
-export const labels={skill:"스킬",plugin:"플러그인",connector:"커넥터",bundle:"묶음"};
-const icons:Record<Kind,SymbolName>={skill:"book",plugin:"panel",connector:"report",bundle:"folder"};
+export type Reference={kind:Exclude<Kind,"bundle"|"agent">;id:string};
+export const labels={agent:"에이전트",skill:"스킬",plugin:"플러그인",connector:"커넥터",bundle:"묶음"};
+const icons:Record<Kind,SymbolName>={agent:"report",skill:"book",plugin:"panel",connector:"report",bundle:"folder"};
 export const identity=(it:{kind:Kind;id:string})=>it.kind+"/"+it.id;
 export function Badge({kind}:{kind:Kind}){
   return <span className={"tm-icon tm-"+kind}><Icon name={icons[kind]} size={22}/></span>;
@@ -121,7 +121,7 @@ export function BundleEditor({item,items,busy,submit}:{
   const invalid=questions.length>5||questions.some(q=>Array.from(q).length>300);
   const [term,search]=useState("");
   const [only,limit]=useState(false);
-  const tools=items.filter(it=>it.kind!=="bundle"&&it.available);
+  const tools=items.filter(it=>it.kind!=="bundle"&&it.kind!=="agent"&&it.available);
   const lookup=new Map(tools.map(it=>[identity(it),it]));
   const [chosen,select]=useState(()=>item?.members?.flatMap(r=>r&&lookup.has(identity(r))?[identity(r)]:[])??[]);
   const [removed]=useState((item?.members?.length??0)-chosen.length);

@@ -4,7 +4,7 @@ from unicodedata import normalize
 from .connectors import Problem
 
 SIZE = 36
-LABELS = {"skill": "스킬", "plugin": "플러그인", "connector": "커넥터"}
+LABELS = {"agent": "에이전트", "skill": "스킬", "plugin": "플러그인", "connector": "커넥터"}
 
 
 def _compact(text):

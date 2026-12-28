@@ -213,6 +213,11 @@ def test_guest_submission_replay_version_order_and_revocation(panel_host, browse
     assert guest.post(GUEST, json=dict(send, requestId="again")).json() == result
     old = h.a.get(path + "/" + result["source"] + "/download").content
     assert old != FORM
+    # Removing a market entry must not revoke an active guest or alter submissions.
+    from tests.galpi.test_tool_market import find, market
+    snapshot = h.a.get(job).json()
+    market(h.a, "agentRegistration", find(h.a, "collection"), enabled=False)
+    assert h.a.get(job).json() == snapshot
     assert h.a.get(path).json()["versions"][0]["author"] == "게스트"
     h.state.update(head=2, revision=2)
     revise = dict(send, head=2, revision=2, requestId="new", previous=result["current"]["id"])
@@ -232,6 +237,8 @@ def test_guest_submission_replay_version_order_and_revocation(panel_host, browse
     board = h.a.get(job).json()
     assert board["applied"] == 1 and board["total"] == 3
     assert [r["number"] for r in board["targets"][0]["history"]] == [3, 2]
+    market(h.a, "agentRegistration", find(h.a, "collection"), enabled=True)
+    assert h.a.get(job).json() == board
     assert h.a.get(path + "/" + result["source"] + "/download").content == old
     # A peer can advance the room after the export. Keep the draft save
     # visible to already connected members, but don't apply it to the job.
