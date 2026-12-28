@@ -313,3 +313,88 @@ def test_attribute_contract_is_checked_before_saving(attrs,tmp_path):
     with pytest.raises(InvalidInput):
         validate(dict(endpoint=SEARCH,kind="openapi"),dict(CONFIG,
             operations=dict(search=dict(OPS["search"],attributes=attrs))),NetworkPolicy([],True,tmp_path))
+
+
+def test_nested_json_and_csv_document_round_trip(operator, browsers):
+    client = operator
+    member = browsers()
+    register(member, SECOND)
+    schema = dict(type="object",required=["offices"],properties={
+        "offices":dict(type="array",items=dict(type="string")),
+        "period":dict(type="object",required=["year"],properties={"year":dict(type="integer")})})
+    config = deepcopy(CONFIG)
+    config["operations"]["search"].update(
+        inputs=[dict(name="filter",label="조건",required=True,type="object",structure=schema,**{"in":"body"})],
+        fields=dict(id="key",title="name",body="summary"))
+    config["operations"]["read"].update(inputs=[KEY],fields={})
+    calls=[]
+    def remote(request):
+        calls.append(request.method)
+        if request.method=="POST":
+            assert json.loads(request.content)=={"filter":{"offices":["가람","나래"],"period":{"year":2026}}}
+            return httpx.Response(200,text="key,name,summary\n73,사업계획,요약",headers={"Content-Type":"text/csv"})
+        assert request.url.path=="/records/73"
+        return httpx.Response(200,text="본문 자료")
+    client.web.connectors.transport=lambda address:httpx.MockTransport(remote)
+    item=save(client,config,FIRST)
+    args={"filter":'{"offices":["가람","나래"],"period":{"year":2026}}'}
+    assert not post(client,"test",item,values=args)["items"][0]["error"]
+    post(client,"enable",item)
+    src,=user(member,"list")["items"]
+    for bad in ('[]','{"offices":1}','{"offices":[],"secret":"x"}','{"offices":["a"],"period":{"year":false}}'):
+        user(member,"search",src,values={"filter":bad},status=400)
+    hit,=user(member,"search",src,values=args)["records"]
+    assert hit["title"]=="사업계획"
+    assert user(member,"read",src,token=hit["token"],values={})["records"][0]["body"]=="본문 자료"
+    assert calls==["POST","GET","POST","GET"]
+
+
+@pytest.mark.parametrize("kind", ["전자문서", "예산", "인사", "법령", "기록물"])
+def test_office_documents(operator, browsers, kind):
+    """Same admin settings, five internal response contracts, including file-only reads."""
+    from base64 import b64decode
+    from io import BytesIO
+    from zipfile import ZipFile
+    config=deepcopy(CONFIG)
+    search=config["operations"]["search"]
+    search["inputs"].append({"name":"cursor","type":"string","in":"body","required":False})
+    search["fields"]["cursor"]="meta.next"
+    config["operations"]["read"]["fields"]={}
+    member=browsers()
+    register(member,SECOND)
+    binary=kind in ("전자문서","기록물")
+    buf=BytesIO()
+    with ZipFile(buf,"w") as doc:
+        doc.writestr("Contents/content.hpf","<package/>")
+        doc.writestr("Contents/section0.xml","<section/>")
+    content=buf.getvalue() if kind=="기록물" else b"%PDF-1.4\nsynthetic\n%%EOF"
+    def remote(req):
+        assert req.headers["Authorization"]=="Bearer "+FIRST
+        if req.method=="POST":
+            body=json.loads(req.content)
+            page=2 if body.get("cursor")=="next-22" else 1
+            return httpx.Response(200,json={"payload":{"rows":[dict(uid=page,meta=dict(name=kind),description=kind+" 목록",href=BASE+"/view/"+str(page))]},
+                                            "meta":dict(next="next-22" if page==1 else None)})
+        if binary:
+            return httpx.Response(200,content=content,headers={"content-type":"application/hwp+zip" if kind=="기록물" else "application/pdf"})
+        mime={"예산":"text/plain; charset=euc-kr","법령":"text/markdown","인사":"text/plain"}[kind]
+        return httpx.Response(200,content=(kind+" 조회").encode("cp949" if kind=="예산" else "utf8"),headers={"content-type":mime})
+    operator.web.connectors.transport=lambda address:httpx.MockTransport(remote)
+    item=save(operator,config,FIRST)
+    tested=post(operator,"test",item,values=REQUEST)
+    assert not tested["items"][0]["error"] and "base64" not in tested["result"]
+    post(operator,"enable",item)
+    src,=user(member,"list")["items"]
+    first=user(member,"search",src,values=REQUEST)
+    second=user(member,"search",src,values=dict(REQUEST,cursor=first["nextCursor"]))
+    assert "nextCursor" not in second and second["records"][0]["title"]==kind
+    token=second["records"][0]["token"]
+    result=user(member,"read",src,token=token,values={"office":"A"})
+    if binary:
+        assert b64decode(result["file"]["base64"])==content
+        assert "base64" not in str(result["records"])
+    else:
+        assert result["records"][0]["body"]==kind+" 조회"
+    paused,=post(operator,"pause",src)["items"]
+    user(member,"read",paused,token=token,values={"office":"A"},status=403)
+    user(member,"read",src,token=token,values={"office":"A"},status=409)

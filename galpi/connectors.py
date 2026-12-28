@@ -414,6 +414,10 @@ class Registry:
         presets = {kind:dict(config, kind=kind, models=list(opts["models"]), audience="all", auth="none")
                    for kind, config in PRESETS.items() if self.network.allow_public or kind not in ("worldbank", "learn")}
         items = []
+        # Login counts, never per-user identifiers or credential handles.
+        due = {key: count for key,count in db.execute("""SELECT connector,count(*)
+            FROM galpi_connector_logins WHERE expires>? AND expires<=? GROUP BY connector""",
+            (now(),now()+900))}
         for row in _all(db):
             if row.get("_retired"):
                 continue
@@ -423,6 +427,8 @@ class Registry:
                         blocked=not self.configuration.permitted(row))
             if row["enabled"] and not item["blocked"] and self.network.offline(row["endpoint"]):
                 item["offline"] = True
+            if row["id"] in due:
+                item["expiringLogins"] = due[row["id"]]
             items.append(item)
         return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
                     allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
@@ -483,7 +489,8 @@ class Registry:
             supplied = dict(probe["read"])
             for arg in operations.public_inputs(item["operations"]["read"]):
                 if arg["name"] in probe["search"]:
-                    supplied.setdefault(arg["name"],probe["search"][arg["name"]])
+                    prior = probe["search"][arg["name"]]
+                    supplied.setdefault(arg["name"],dump(prior) if "structure" in arg else prior)
             try:
                 args = _arguments(item,"read",supplied,records[0]["locator"])
             except Problem as exc:
@@ -561,7 +568,7 @@ class Registry:
         if isinstance(action, str) and action.startswith("market."):
             from . import tool_market
             with self.store.db() as db:
-                db.execute("BEGIN" if action == "market.list" else "BEGIN IMMEDIATE")
+                db.execute("BEGIN" if action in ("market.list","market.history") else "BEGIN IMMEDIATE")
                 duty = self.market_admin(db, name, uid)
                 if not market_access.allowed_action(duty, action):
                     raise Problem("이 작업은 담당 범위 밖입니다.", 403)
@@ -841,6 +848,10 @@ class Registry:
                 result = self._remember(db, current, records, scope, model, action)
                 if result["records"]:
                     record_use(db, uid, "connector", current["id"])
+                if records and action=="search" and records[0].get("cursor"):
+                    result["nextCursor"]=records[0]["cursor"]
+                if records and action=="read" and records[0].get("file"):
+                    result["file"]=records[0]["file"]
                 return result
         if current.get("personal"):
             logins.discard(self, retired)
@@ -855,6 +866,8 @@ class Registry:
             return info
         ops = item["operations"]
         info["inputs"] = operations.public_inputs(ops["search"])
+        if ops["search"]["fields"].get("cursor"):
+            info["cursorInput"]=operations.cursor_input(ops["search"])
         if "read" in ops:
             info.update(read_inputs=operations.public_inputs(ops["read"]),
                         read_host=self.network.endpoint(ops["read"]["endpoint"]).host)

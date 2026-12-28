@@ -84,7 +84,7 @@ def test_operation_editor_limits_metadata_and_does_not_embed_probes_or_credentia
              "default":"A", "required":True, "secret":"private-fixture"}
     item.update(read_only=True, operations={
         "search":dict(method="GET", name="search", endpoint="https://docs.internal/search",
-                      inputs=[param], fields={"list":"data.rows","title":"name","auth":"private-fixture"},
+                      inputs=[param], fields={"list":"data.rows","title":"name","cursor":"next","auth":"private-fixture"},
                       attributes=[dict(label=attack,path="value.0",secret="private-fixture")],
                       sample="private-fixture", paths=["private-fixture"]),
         "read":dict(method="GET", name="read", endpoint="https://docs.internal/{doc}",
@@ -98,7 +98,7 @@ def test_operation_editor_limits_metadata_and_does_not_embed_probes_or_credentia
     item = json.loads(unescape(re.search(r'data-initial="(.*?)"', page)[1]))["items"][0]
     assert item["read_only"] and set(item["operations"])=={"search","read"}
     search, read = item["operations"]["search"],item["operations"]["read"]
-    assert search["fields"]=={"list":"data.rows","title":"name"}
+    assert search["fields"]=={"list":"data.rows","title":"name","cursor":"next"}
     assert search["attributes"] == [dict(label=attack,path="value.0")]
     assert "sample" not in search and "paths" not in search
     assert search["inputs"]==[{k:v for k,v in param.items() if k!="secret"}]

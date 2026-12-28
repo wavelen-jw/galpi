@@ -73,6 +73,7 @@ def _client(url):
 # never an app-supplied account, version or run id. No API keys enter this frame.
 _SDK = b"""<script>
 Object.defineProperty(window,"galpi",{value:Object.freeze({
+  permissions:Object.freeze(__GALPI_GRANTED__),
   call(method,args={}){
     return new Promise((resolve,reject)=>{
       const channel=new MessageChannel();
@@ -115,11 +116,13 @@ async def _read(req):
     if mime == "application/json":
         raw = bytearray()
         async for chunk in req.stream():
-            if len(raw) + len(chunk) > 128 * 1024:
+            if len(raw) + len(chunk) > 512 * 1024:
                 raise HTTPException(413, "요청이 너무 큽니다.")
             raw.extend(chunk)
         data = json.loads(raw)
-        if not isinstance(data, dict) or data.get("action") in ("preview", "create", "publish"):
+        if len(raw) > 128 * 1024 and (not isinstance(data, dict) or data.get("action") not in ("sheet.write","work")):
+            raise HTTPException(413)
+        if not isinstance(data, dict) or data.get("action") in ("preview", "create", "publish", "sheet.read"):
             raise HTTPException(400)
         return data, b""
     if mime != "multipart/form-data":
@@ -137,7 +140,7 @@ async def _read(req):
     try:
         file = form.get("file")
         data = {k: v for k, v in form.items() if isinstance(v, str)}
-        if data.get("action") not in ("create", "preview", "publish"):
+        if data.get("action") not in ("create", "preview", "publish", "sheet.read"):
             raise HTTPException(400)
         data["permissions"] = json.loads(data.get("permissions", "[]"))
         if "credentials" in data:
@@ -308,6 +311,14 @@ class PluginHost:
 
     def _dispatch(self, name, uid, data, content):
         action = data.get("action")
+        if action in ("sheet.read", "sheet.write"):
+            from . import plugin_sheets
+            with self.site.db() as db:
+                _identity(db, name, uid)
+                self.permission(db, uid, data.get("run"), action, name)
+            if action == "sheet.read":
+                return plugin_sheets.read(content, data.get("format"), data.get("index"))
+            return plugin_sheets.write(data.get("rows"), data.get("format"), data.get("types"))
         if action == "service":
             return self._service(name, uid, data)
         connecting = bool(data.keys() & {"credentials", "serviceUrl", "serviceRevision"})
@@ -343,6 +354,9 @@ class PluginHost:
                 return True
             if action == "authorize":
                 self.permission(db, uid, data.get("run"), data.get("method"), name)
+                if data.get("method")=="sheet.read" and data.get("policy") is True:
+                    from .market_access import sheet_policy
+                    return dict(sheet=sheet_policy(db,self.orgs.get(uid,"")))
                 return True
             if action == "work":
                 if data.get("method") in ("save", "rename", "delete"):
@@ -535,7 +549,8 @@ class PluginHost:
             if run.item:
                 client += _WORK_CLIENT
                 if run.item["permissions"]:
-                    client += _SDK
+                    grants = json.dumps(sorted(store.PERMISSIONS.intersection(run.item["permissions"])))
+                    client += _SDK.replace(b"__GALPI_GRANTED__", grants.encode("ascii"))
             if client:
                 body = _DOCTYPE.sub(lambda m: m[0] + client, body, count=1)
         host = self.site.config.host

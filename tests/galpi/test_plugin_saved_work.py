@@ -245,6 +245,8 @@ def test_credential_fields_invalid_payloads_previews_and_other_plugins_are_rejec
         {"group":"foreign"}, {"run":run}, {"state":{"v":True}}, {"state":{"v":0}},
         {"state":{"v":1,"nested":[{"api_key":"not-for-storage"}]}},
         {"fields":{"password:id:user":"test"}}, {"fields":{"text:id:%70assword":"test"}},
+        {"fields":{"text:id:bankAccountNumber":"test"}}, {"fields":{"text:id:email":"test"}},
+        {"fields":{"text:id:%EC%97%B0%EB%9D%BD%EC%B2%98":"test"}},
         {"fields":{"text:id:item":{}}}, {"fields":{f"text:id:n{i}":"x" for i in range(129)}},
         {"excerpt":"가"*22000},
     ):

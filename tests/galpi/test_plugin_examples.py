@@ -128,3 +128,51 @@ def test_only_explicit_edits_resume_without_replaying_events(sandbox):
     page.wait_for_function("window.restored===2")
     assert frame.locator("#work").input_value() == "임시 메모"
     assert frame.locator("#work").evaluate("()=>window.changes") == 0
+
+
+def test_private_labels_are_excluded_from_automatic_capture(sandbox):
+    page, open_files = sandbox
+    frame = open_files(plugin_package.files(None, "html", """
+      <label>주민등록번호<input id="a"></label>
+      <span id="caption">휴대전화 번호</span><input aria-labelledby="caption" id="b">
+      <input placeholder="담당자 이메일" id="c">
+      <input id="d" name="bank_account_number">
+      <label>연락처<input id="e"></label>
+      <label>처리 건수<input id="total"></label>
+    """.encode()))
+    for key in ["a", "b", "c", "d", "e", "total"]:
+        frame.locator("#" + key).fill("synthetic")
+    page.wait_for_function("draft['text:id:total']")
+    assert page.evaluate("Object.keys(draft)") == ["text:id:total"]
+
+
+def test_portable_browser_patterns_in_real_frame(sandbox):
+    """Synthetic handoff fixtures with no Galpi SDK, HTML and nested ZIP packages."""
+    page,open_files=sandbox
+    examples=[
+        ("합산","<input id=x value=50>",'Number(x.value)+1',"51"),
+        ("기한","<input id=x type=date value=2026-10-01>",'x.value.slice(0,7)',"2026-10"),
+        ("분류","<select id=x><option>인사</option></select>",'x.value',"인사"),
+        ("체크","<input id=x type=checkbox checked>",'x.checked?"검토":"대기"',"검토"),
+        ("집계","<table id=x><tr><td>가</td><td>나</td></tr></table>",'x.rows[0].cells.length',"2"),
+        ("그래프","<canvas id=x></canvas>",'x.getContext("2d")?"도표":"실패"',"도표"),
+        ("공문","<textarea id=x>업무 안내</textarea>",'x.value.replace("업무","교육")',"교육 안내"),
+        ("계획","<ul id=x><li>가</li><li>나</li></ul>",'Array.from(x.children,e=>e.textContent).join("/")',"가/나"),
+        ("도면",'<svg><rect id=x width="5"/></svg>','x.getAttribute("width")',"5"),
+        ("통계",'<input id=x value="2,5,7">','Math.max(...x.value.split(","))',"7"),
+    ]
+    for i,(name,html,expr,expected) in enumerate(examples):
+        script=f'document.querySelector("button").onclick=()=>document.querySelector("output").textContent={expr}'
+        source=f'<!doctype html><title>{name}</title>{html}<button type="button">{name}</button><output></output>'
+        if i%2:
+            buf=BytesIO()
+            with ZipFile(buf,"w") as archive:
+                archive.writestr("app/index.html",source+'<script src="./run.js"></script>')
+                archive.writestr("app/run.js",script)
+            files=plugin_package.files(None,"zip",buf.getvalue())
+        else:
+            files=plugin_package.files(None,"html",(source+"<script>"+script+"</script>").encode())
+        f=open_files(files)
+        f.get_by_role("button",name=name,exact=True).click()
+        assert f.locator("output").inner_text()==expected
+        page.locator("iframe").evaluate("f=>f.src='about:blank'")

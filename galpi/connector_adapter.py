@@ -68,11 +68,14 @@ def _row(title, body, url, *, locator="", version="", updated=0):
                 version=version.strip()[:120], updated=updated if type(updated) is int and 0 <= updated < 253402300800 else 0)
 
 
-def request_bytes(url, headers, transport, *, method="GET", body=None, limit=MAX_RESPONSE, accept="application/json"):
+def request_bytes(url, headers, transport, *, method="GET", body=None, limit=MAX_RESPONSE, accept="application/json", media=None):
     with httpx.Client(headers=headers, transport=transport, timeout=12,
                       follow_redirects=False, trust_env=False) as api:
         with api.stream(method, url, headers={"Accept":accept}, json=body) as response:
             response.raise_for_status()
+            if media is not None:
+                media.append(response.headers.get("content-type","").split(";")[0].strip().lower())
+                media.append(response.charset_encoding or "utf-8")
             raw = bytearray()
             for chunk in response.iter_bytes():
                 if len(raw) + len(chunk) > limit:

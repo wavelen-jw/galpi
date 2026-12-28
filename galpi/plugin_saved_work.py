@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 from starlette.exceptions import HTTPException
 
+from .plugin_privacy import guard
 from .plugin_store import STORAGE_LIMIT, VALUE_LIMIT, _ready, _text
 
 
@@ -45,9 +46,20 @@ def _safe_state(value, depth=0):
     return True  # The JSON encoder rejects non-finite numbers.
 
 
+# Apply additional contact filters to automatically tracked controls. Keep
+# existing app-defined snapshots readable, including aggregate contact counts.
+_CONTACT = re.compile(
+    r"계좌.?번호|전화.?번호|휴대(폰|전화)|핸드폰|이메일|전자.?우편|연락처|e[-_ ]?mail|phone|bank.?account|account.?number",
+    re.I,
+)
+
+
 def _safe_field(key, value):
     match = _FIELD.fullmatch(key) if len(key) <= 256 else None
-    if not match or re.search(r"%(?![0-9a-fA-F]{2})", key) or _PRIVATE.search(unquote(key, errors="strict")):
+    if not match or re.search(r"%(?![0-9a-fA-F]{2})", key):
+        return False
+    decoded = unquote(key, errors="strict")
+    if any(_PRIVATE.search(k) or _CONTACT.search(k) for k in (decoded, "".join(decoded.split()))):
         return False
     if match[1] in ("checkbox", "radio"):
         return isinstance(value, bool)
@@ -75,8 +87,9 @@ def _encode(draft, updated):
         size = len(payload.encode())
     except (ValueError, TypeError, RecursionError):
         raise HTTPException(400, _INVALID) from None
-    if size > VALUE_LIMIT:
-        raise HTTPException(413, "작업 한 건은 64 KiB까지 저장할 수 있습니다.")
+    guard([fields, state, excerpt])
+    if len(excerpt.encode()) > VALUE_LIMIT or size > 256 * 1024:
+        raise HTTPException(413, "결과 문안 64 KiB, 작업 한 건은 256 KiB까지 저장할 수 있습니다.")
     return payload, size
 
 
@@ -106,6 +119,7 @@ def _title(value):
     title = " ".join(_text(value, 80).split())
     if not title:
         raise HTTPException(400, "작업 이름을 입력하세요.")
+    guard(title)
     return title
 
 
@@ -165,7 +179,11 @@ def manage(db, uid, data, target: Target | None):
     if target:
         fields.add("run")
     if method == "list" and data.keys() == fields:
-        return dict(items=[_metadata(r) for r in _records(db, uid, target)])
+        items = [_metadata(r) for r in _records(db, uid, target)]
+        # Include retained and older editions in the total without revealing their titles to a run.
+        usage = {app:used for app,used in db.execute("""SELECT plugin,sum(octet_length(payload)) FROM galpi_plugin_work
+                  WHERE account=? GROUP BY plugin""",(uid,))}
+        return dict(items=items, usage={i["id"]:int(usage[i["id"]]) for i in items}, limit=STORAGE_LIMIT)
     if method == "save":
         if not target:
             raise HTTPException(403, "플러그인을 다시 실행하세요.")

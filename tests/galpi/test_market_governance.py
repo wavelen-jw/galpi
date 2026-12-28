@@ -216,3 +216,66 @@ def test_account_suspension_clears_delegation_and_invalidates_personal_login(bro
         assert not db.execute("SELECT 1 FROM galpi_market_delegates WHERE account=?", (uid,)).fetchone()
         assert db.execute("SELECT expires FROM galpi_connector_logins WHERE account=?", (uid,)).fetchone()[0] == 0
     assert member.get(ADMIN).status_code == 403
+
+
+def test_operations_and_history_pages_belong_to_root_only(four):
+    from galpi.tool_market_store import log_event
+    a,b,c,root=four
+    delegate(root,b)
+    with root.web.db() as db:
+        for i in range(202):
+            log_event(db,account(root),"점검","policy","site",i,"정책")
+    page=market(root,ops=True)
+    assert len(page["history"])==200 and "storageStats" in page
+    query=dict(offset=200,until=page["historyUntil"])
+    with root.web.db() as db:
+        log_event(db,account(root),"추가","policy","site",203,"정책")
+    earlier=market(root,"history",ops=True,**query)["history"]
+    assert len(earlier)>=2
+    assert not {r["id"] for r in page["history"]}&{r["id"] for r in earlier}
+    assert "storageStats" not in market(b,ops=True)
+    market(b,"history",ops=True,status=403,**query)
+
+
+def test_sensitive_moderation_notes_are_rejected_before_recording(four):
+    a,b,c,root=four
+    for field in ["synthetic@example.invalid","계좌번호 1234-5678-90"]:
+        result=root.post(ADMIN,json=dict(action="market.approval",approval=True,reason=field))
+        assert result.status_code==400 and field not in result.text
+        assert field not in str(market(root,ops=True)["history"])
+
+
+def test_sheet_policy_uses_stricter_current_scope(four):
+    a,b,c,root=four
+    app=app_upload(a,"create",permissions=["sheet.read"]).json()
+    run=command(a,app,"run").json()["run"]
+    def mode():
+        return command(a,app,"authorize",run=run,method="sheet.read",policy=True).json()["sheet"]
+    assert mode()=="basic"
+    market(root,"policy",ops=True,org="",skill="open",plugin="open",sheet="warn",reason="공통",policyRevision=0)
+    assert mode()=="warn"
+    market(root,"policy",ops=True,org=ORG,skill="open",plugin="open",sheet="block",reason="기관",policyRevision=1)
+    assert mode()=="block"
+    market(root,"policy",ops=True,org=ORG,skill="open",plugin="open",reason="유지",policyRevision=2)
+    assert mode()=="block"
+
+
+def test_large_market_account_isolated_paging_and_history(four):
+    from time import monotonic
+    from galpi.tool_market_store import log_event
+    a,b,c,root=four
+    with root.web.db() as db:
+        db.executemany("""INSERT INTO galpi_writing_skills
+            (id,owner,title,description,prompt,audience,team,pin,cost,updated)
+            VALUES(?,?,?,'월간','검수 전 원문','private','','test',1,1)""",
+            [(f"personal-scale-{i}","@account-"+account(a),f"대장 점검 {i:04}") for i in range(1000)])
+        for i in range(1000):
+            log_event(db,account(root),"검증","policy","site",i,"정책")
+    start=monotonic()
+    view=dict(term="대장 점검",type="skill",owned=True,field="기타")
+    page=market(a,view=view)
+    assert page["total"]==1000 and len(page["items"])==36 and "검수 전 원문" not in str(page)
+    assert not market(c,view=view)["items"]
+    dashboard=market(root,ops=True)
+    assert len(dashboard["history"])==200 and "검수 전 원문" not in str(dashboard)
+    print("1,000개 도구와 이력에서 본인, 타기관 및 관리자 조회",round(monotonic()-start,3))

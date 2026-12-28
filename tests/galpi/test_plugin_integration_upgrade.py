@@ -74,6 +74,9 @@ def _check_upgrade(pg, namespace, root, fresh):
         INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,example,created)
             VALUES('plugin','p',repeat('a',32),'1',1,'pending','all','','기타','{}','',1);
     """)
+    # Recreate the old 64 KiB ceiling on a populated member database.
+    pg.execute("""ALTER TABLE galpi_plugin_work DROP CONSTRAINT galpi_plugin_work_payload_check,
+                  ADD CONSTRAINT galpi_plugin_work_payload_check CHECK (octet_length(payload)<=65536)""")
     saved = _rows(pg, *existing, "galpi_writing_skills", "galpi_plugins", "galpi_plugin_versions",
                   "galpi_plugin_installs", "galpi_plugin_history", "galpi_plugin_work", "galpi_connectors",
                   "galpi_market", "galpi_model_usage")
@@ -83,8 +86,7 @@ def _check_upgrade(pg, namespace, root, fresh):
     assert _schema(pg) == fresh
     assert _rows(pg, *saved) == saved
 
-    # A site already on the previous market release only needs the last
-    # two scripts. Reconstruct it with populated applications and work.
+    # Reapplying the connector and market migrations must leave the larger work limit alone.
     pg.execute("""
         DROP FUNCTION protect_market_owner() CASCADE;
         DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins;

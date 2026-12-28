@@ -316,3 +316,17 @@ def test_statistical_fields_are_suggested_from_openapi_and_mcp(network):
         properties=dict(annual["properties"],content={"type":"string"}))}}}
     text,=mcp([dict(name="search",outputSchema=documents)],ENDPOINT)
     assert text["fields"]["body"]=="content" and not text.get("attributes")
+
+
+def test_mcp_and_openapi_structures_stay_bounded(network):
+    shape={"type":"array","items":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]}}
+    fields={"type":"object","properties":{"filters":shape}}
+    endpoint={"post":{"requestBody":{"content":{"application/json":{"schema":fields}}}}}
+    spec=json.dumps({"openapi":"3.1.0","paths":{"/query":endpoint}})
+    args=mcp([dict(name="find",inputSchema=fields)], ENDPOINT)[0]["inputs"]
+    assert args[0]["structure"]==shape
+    assert openapi(spec,SERVER,network)[0]["inputs"][0]["structure"]==shape
+    for invalid in ("password","__proto__","access_token"):
+        shape["items"]["properties"][invalid]={"type":"string"}
+        assert mcp([dict(name="find",inputSchema=fields)], ENDPOINT)[0]["unavailable"]
+        del shape["items"]["properties"][invalid]

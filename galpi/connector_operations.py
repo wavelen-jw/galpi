@@ -1,5 +1,11 @@
 """Reviewed operation bindings used by admin tests, deployments and member queries."""
 from datetime import date, datetime, timezone
+import csv
+from base64 import b64encode
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
+from io import StringIO
 import json
 import math
 import re
@@ -10,13 +16,13 @@ import httpx
 from .connector_adapter import (
     MAX_RESULTS, _number, _row, _safe_url, format_columns, numeric_body, request_bytes, tool_output,
 )
-from .connector_discovery import SECRET, write_operation
+from .connector_discovery import SECRET, structure, write_operation
 from .connector_network import operation_url
 
 
 NAME = re.compile(r"[a-zA-Z0-9_.-]{1,80}")
 PRIVATE = re.compile(r"pass(word|wd)|credential|secret|authorization|api[-_]?key|access[-_]?token|^token$|^cookie$", re.I)
-FIELDS = {"list", "id", "title", "body", "url", "version", "updated"}
+FIELDS = {"list", "id", "title", "body", "url", "version", "updated", "cursor"}
 STATISTICS_KEYS = {"subject", "period", "value", "indicator", "unit", "source", "fixed_unit",
                    "total", "pages", "page", "page_size"}
 
@@ -52,6 +58,20 @@ def _scalar(kind, value, limit=500):
     raise ValueError
 
 
+def _structured(schema, value):
+    kind = schema["type"]
+    if kind == "object":
+        props = schema["properties"]
+        if not isinstance(value,dict) or value.keys()-props.keys() or set(schema["required"])-value.keys():
+            raise ValueError
+        return {key:_structured(props[key],child) for key,child in value.items()}
+    if kind == "array":
+        if not isinstance(value,list) or len(value)>100:
+            raise ValueError
+        return [_structured(schema["items"],child) for child in value]
+    return _scalar(kind,value)
+
+
 def _inputs(rows, method, url):
     if not isinstance(rows, list) or len(rows) > 32:
         raise ValueError
@@ -59,18 +79,26 @@ def _inputs(rows, method, url):
     allowed = {"GET":{"path","query"}, "POST":{"path","query","body"}, "MCP":{"argument"}}
     names = set()
     for raw in rows:
-        if not isinstance(raw, dict) or raw.keys() - {"name","label","in","type","required","default","choices"}:
+        if not isinstance(raw, dict) or raw.keys() - {"name","label","in","type","required","default","choices","structure"}:
             raise ValueError
         key, kind = raw["name"], raw["type"]
         if (not NAME.fullmatch(key) or key in names or key in {"__proto__", "constructor", "prototype"}
                 or SECRET.search(key) or raw["in"] not in allowed[method]
-                or kind not in {"string","date","integer","number","boolean"} or type(raw["required"]) is not bool
+                or kind not in {"string","date","integer","number","boolean","array","object"} or type(raw["required"]) is not bool
                 or (raw["in"] == "path" and not raw["required"])
                 or (raw["in"] == "query" and key in url.params)):
             raise ValueError
         names.add(key)
         entry = dict(raw, label=raw.get("label") or key)
         if not _string(entry["label"]):
+            raise ValueError
+        if kind in ("array","object"):
+            if raw["in"] not in ("argument","body") or "default" in raw or "choices" in raw:
+                raise InvalidInput("배열·객체 입력은 JSON 본문 또는 MCP 인수에서 기본값과 선택지를 비워 두세요.")
+            shape = structure({},raw.get("structure"))
+            if shape["type"] != kind or shape != raw["structure"]:
+                raise ValueError
+        elif "structure" in raw:
             raise ValueError
         if "choices" in raw:
             if not isinstance(raw["choices"], list) or len(raw["choices"]) > 64:
@@ -82,6 +110,12 @@ def _inputs(rows, method, url):
                 raise ValueError
         inputs.append(entry)
     return inputs
+
+
+def cursor_input(op):
+    return next((i["name"] for i in op["inputs"] if i["type"]=="string" and not i["required"]
+                 and not i.get("choices") and "default" not in i and i["in"]!="path"
+                 and i["name"].lower().replace("_","") in ("cursor","after")),None)
 
 
 def _path(path):
@@ -174,7 +208,7 @@ def validate(config, raw, network):
         inputs = out["inputs"] = _inputs(op["inputs"], method, url)
         operation_url(ep, {i["name"]:"sample" for i in inputs if i["in"]=="path"})
         if role == "read":
-            if not any(i["name"] == op.get("id_input") for i in inputs):
+            if not any(i["name"] == op.get("id_input") and "structure" not in i for i in inputs):
                 raise InvalidInput("검색 결과의 식별자를 전달할 원문 입력 항목을 지정하세요.")
             out["id_input"] = op["id_input"]
             config["_read_route"] = network.fingerprint(ep)
@@ -185,6 +219,8 @@ def validate(config, raw, network):
         for key, path in fields.items():
             if path == "":
                 continue
+            if key=="cursor" and (role!="search" or not cursor_input(out)):
+                raise InvalidInput("검색 조건에 선택 입력 문자열 cursor 또는 after을 지정하세요.")
             out["fields"][key] = _path(path)
         if attributes := _attributes(op.get("attributes", [])):
             out["attributes"] = attributes
@@ -215,9 +251,19 @@ def values(op, raw, *, locator=None):
                 raise InvalidInput("필수 조회 조건을 모두 입력하세요.")
             continue
         try:
-            value = _scalar(arg["type"], value, 2048 if name == key else 500)
+            if "structure" in arg:
+                if not isinstance(value,str) or len(value)>4096:
+                    raise ValueError
+                try:
+                    value = _structured(arg["structure"],json.loads(value))
+                except (ValueError,RecursionError,TypeError):
+                    raise InvalidInput(arg["label"]+"의 JSON 구조와 필수 항목을 확인하세요.") from None
+            else:
+                value = _scalar(arg["type"], value, 2048 if name == key else 500)
             if arg.get("choices") and value not in arg["choices"]:
                 raise ValueError
+        except InvalidInput:
+            raise
         except (ValueError, OverflowError):
             raise InvalidInput("조회 조건의 자료형과 허용값을 확인하세요.") from None
         result[name] = value
@@ -365,6 +411,22 @@ def _scrub(data, headers):
     return result
 
 
+class Original:
+    # Bytes never enter search results, stored citations, model context or admin preview.
+    def __init__(self, raw, media):
+        if media=="application/pdf" and raw.startswith(b"%PDF-") and b"%%EOF" in raw[-1024:]:
+            self.ext="pdf"
+        elif media in ("application/hwp+zip","application/vnd.hancom.hwpx","application/vnd.hancom.hwpx+zip"):
+            with ZipFile(BytesIO(raw)) as archive:
+                if (len(archive.infolist())>512 or sum(i.file_size for i in archive.infolist())>24000000
+                        or not {"Contents/content.hpf","Contents/section0.xml"}<=set(archive.namelist())):
+                    raise ValueError("remote_format")
+            self.ext="hwpx"
+        else:
+            raise ValueError("remote_format")
+        self.raw=raw
+
+
 def response(op, args, headers, transport, *, parse_float=None, document_list=False):
     """Run one approved operation. Statistics retain decimal literals before mapping."""
     address = httpx.URL(op["endpoint"])
@@ -377,17 +439,61 @@ def response(op, args, headers, transport, *, parse_float=None, document_list=Fa
         address = operation_url(op["endpoint"], group("path"), transport)
         url = address.copy_merge_params(group("query"))
         body = group("body") if op["method"]=="POST" else None
-        data = json.loads(request_bytes(url,headers,transport,method=op["method"],body=body),parse_float=parse_float)
+        media = []
+        raw = request_bytes(url,headers,transport,method=op["method"],body=body,media=media,
+                            accept="application/json, text/plain, text/markdown, text/csv"+(
+                                "" if document_list or parse_float else ", application/pdf, application/hwp+zip"))
+        encoding="cp949" if media[1].lower() in ("euc-kr","ks_c_5601-1987","cp949","windows-949") else "utf-8-sig"
+        if media[0] in ("application/pdf","application/hwp+zip","application/vnd.hancom.hwpx","application/vnd.hancom.hwpx+zip") and not document_list and not parse_float:
+            if any(v.removeprefix("Bearer ").encode() in raw for v in headers.values()):
+                raise ValueError("remote_format")
+            return Original(raw,media[0]),address
+        if media[0] in ("text/plain","text/markdown") and not document_list:
+            data = raw.decode(encoding)
+        elif media[0]=="text/csv" and document_list:
+            reader = csv.reader(StringIO(raw.decode(encoding)),strict=True)
+            try:
+                keys = next(reader,[])
+                if not keys or len(keys)>100 or len(set(keys))!=len(keys) or not all(keys):
+                    raise ValueError("mapping")
+                data = []
+                for row in reader:
+                    if len(row)!=len(keys):
+                        raise ValueError("mapping")
+                    data.append(dict(zip(keys,row)))
+                    if len(data)>=MAX_RESULTS:
+                        break
+            except csv.Error:
+                raise ValueError("mapping") from None
+        else:
+            data = json.loads(raw,parse_float=parse_float)
     return _scrub(data,headers), address
 
 
 def execute(item, action, args, headers, transport, sample, *, selected=None):
     op = item["operations"][action]
     data, address = response(op,args,headers,transport,document_list=action=="search")
+    if isinstance(data,Original):
+        name=(selected or {}).get("title") or "문서"
+        row=_row(name,f"{data.ext.upper()} 원본 · {len(data.raw):,}바이트", (selected or {}).get("url",""),
+                 version=sha256(data.raw).hexdigest()[:16])
+        if sample is None:
+            row["file"]=dict(ext=data.ext,base64=b64encode(data.raw).decode("ascii"))
+        return [row]
     if sample is not None:
         sample["sample" if action=="search" else "read_sample"] = _sample(data,[160])
     locator = str(args[op["id_input"]]) if action=="read" else None
     if selected and selected.get("url") == str(httpx.URL(item["endpoint"]).copy_with(query=None)):
         # A generic search endpoint is less specific than the read request.
         selected = {"title":selected["title"]}
-    return _map(data,op,address,locator,action=="search" and "read" in item["operations"],selected=selected)
+    rows=_map(data,op,address,locator,action=="search" and "read" in item["operations"],selected=selected)
+    if rows and (path:=op["fields"].get("cursor")):
+        try:
+            cursor=_find(data,path)
+        except ValueError:
+            cursor=None  # A final page may omit the cursor.
+        if cursor and cursor!=args.get(cursor_input(op)):
+            if not _string(cursor,500) or "://" in cursor:
+                raise ValueError("mapping")
+            rows[0]["cursor"]=cursor
+    return rows

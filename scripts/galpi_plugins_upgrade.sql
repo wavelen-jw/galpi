@@ -77,4 +77,7 @@ BEGIN
 END $retain$;
 INSERT INTO galpi_plugin_history(account, plugin, version)
     SELECT account, plugin, version FROM galpi_plugin_installs ON CONFLICT DO NOTHING;
+ALTER TABLE galpi_plugin_work
+    DROP CONSTRAINT IF EXISTS galpi_plugin_work_payload_check,
+    ADD CONSTRAINT galpi_plugin_work_payload_check CHECK (octet_length(payload) <= 262144);
 COMMIT;

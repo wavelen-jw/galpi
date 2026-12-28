@@ -62,6 +62,7 @@ EDITOR_HTML = """
   <div class="line split"><h3 id="discoveryTitle">작업 불러오기</h3>
   <button id="discover" type="button" class="secondary">작업 불러오기</button></div>
   <small id="discoveryHint"></small>
+  <p role="status" id="schemaChanges"></p>
   <div id="catalog"></div>
   <div id="mappingBox" hidden>
     <div class="fields operation-fields">
@@ -79,11 +80,11 @@ EDITOR_HTML = """
 
 EDITOR_SCRIPT = r"""
 const roles = {search:'검색', read:'원문 조회'};
-const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'판본', updated:'갱신 시각'};
+const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'판본', updated:'갱신 시각',cursor:'다음 페이지 커서 경로'};
 const statLabels = {subject:'대상', period:'시점', value:'값', indicator:'지표', unit:'단위', source:'출처 기관',
   total:'전체 건수', pages:'전체 페이지 수'};
 const statMetadata = key=>key==='total' || key==='pages';
-const typeLabels = {string:'문자', number:'숫자', integer:'정수', boolean:'참·거짓', date:'날짜'};
+const typeLabels = {string:'문자', number:'숫자', integer:'정수', boolean:'참·거짓', date:'날짜',array:'배열 (JSON)',object:'객체 (JSON)'};
 const placements = {path:'주소 경로', query:'쿼리', body:'JSON 본문', argument:'도구 인수'};
 let catalog = [], lastTest, reviewedSchema;
 function selectField(options, value) {
@@ -137,6 +138,10 @@ function addParameter(role, fields, param, method) {
   const grid = node('div','','fields');
   const location = method==='MCP' ? {argument:placements.argument} :
     method==='GET' ? {query:placements.query,path:placements.path} : {body:placements.body,query:placements.query,path:placements.path};
+  if(param.structure){
+    row.dataset.structure=JSON.stringify(param.structure);
+    row.append(inspect('입력 JSON 구조 · 필수 항목 확인',param.structure,true));
+  }
   const originalChoices = param.choices || [];
   const initialChoices = originalChoices.some(v=>String(v).includes(',')) ?
     JSON.stringify(originalChoices) : originalChoices.join(', ');
@@ -183,6 +188,11 @@ function getParameter(row) {
     name:input.name.value.trim(), label:input.label.value.trim() || input.name.value.trim(),
     in:input.in.value, type, required:input.required.checked
   };
+  if(['object','array'].includes(type)){
+    if(!row.dataset.structure||JSON.parse(row.dataset.structure).type!==type)
+      throw new Error('배열·객체는 명세에서 입력 구조를 다시 불러오세요.');
+    param.structure=JSON.parse(row.dataset.structure);
+  }
   if (input.default.value.trim()) param.default = asValue(type,input.default.value.trim());
   const choices = input.choices.value.trim();
   if (choices) {
@@ -254,6 +264,7 @@ function findValue(value, path) {
 function mapping(role) {
   const fields={};
   for (const key of Object.keys(fieldLabels)) {
+    if(key==='cursor'&&role!=='search')continue;
     const path=el(role+'-'+key).value.trim();
     if (path) fields[key]=path;
   }
@@ -357,6 +368,7 @@ function responseEditor(role, target, op, sample) {
   members.id=role+'-item-options';
   const controls={};
   for (const [key,text] of Object.entries(fieldLabels)) {
+    if(key==='cursor'&&role!=='search')continue;
     const control=controls[key]=textField(op.fields?.[key],240,key==='list' ? '전체 응답' : '자동 인식');
     control.id=role+'-'+key;
     if (key!=='list') control.setAttribute('list',members.id);
@@ -370,7 +382,7 @@ function responseEditor(role, target, op, sample) {
   }
   const choices=node('div','','field-browser'), toolbar=node('div','','fields');
   const destination=selectField({attribute:'본문에 항목 추가', ...Object.fromEntries(
-    Object.entries(fieldLabels).filter(([key])=>key!=='list'))});
+    Object.entries(fieldLabels).filter(([key])=>key!=='list'&&key!=='cursor'))});
   destination.id=role+'-destination';
   const filter=textField('',120,'경로나 값으로 찾기');
   filter.type='search';
@@ -619,6 +631,7 @@ function prepareDiscovery(item) {
   const openapi=item.kind==='openapi', mcp=item.kind==='mcp';
   el('endpointLabel').textContent = openapi ? '명세 주소 또는 파일의 기준 주소' : '연결 주소';
   el('endpoint').required = !openapi;
+  el('schemaChanges').textContent='';
   if (openapi) el('endpoint').value='';
   el('specFileBox').hidden = !openapi;
   el('specFile').value='';
@@ -664,6 +677,25 @@ async function discover() {
   await send('discover',payload);
 }
 function discovered(operations) {
+  const changes=[];
+  for(const [role,old] of Object.entries(current.operations||{})){
+    const next=operations.find(o=>o.method===old.method&&
+      (o.method==='MCP'?o.tool===old.tool:o.endpoint===old.endpoint));
+    if(!next||next.unavailable){changes.push(roles[role]+' 작업 주소·이름·지원 여부');continue;}
+    for(const field of old.inputs){
+      const after=next.inputs.find(v=>v.name===field.name);
+      if(!after||['in','type','required','structure','choices','default'].some(k=>JSON.stringify(field[k])!==JSON.stringify(after[k])))
+        changes.push(roles[role]+' 입력 '+field.name);
+    }
+    for(const f of next.inputs)if(!old.inputs.some(v=>v.name===f.name))changes.push(roles[role]+' 새 입력 '+f.name);
+    if(next.paths?.length)for(const [key,path] of Object.entries(old.fields)){
+      if(path&&path!=='$'&&!next.paths.some(p=>p.path===path||p.path.endsWith('.'+path)))
+        changes.push(roles[role]+' 응답 '+key);
+    }
+  }
+  el('schemaChanges').textContent=changes.length?
+    '저장 설정과 차이 확인 · '+changes.join(', ')+' — 입력·응답을 검토하고 다시 시험하세요.':'';
+
   dirty=true;
   selectOperations(operations);
   auth();
@@ -707,7 +739,7 @@ function trialField(field,role,values) {
     control.add(new Option('선택',''));
     for (const value of options) control.add(new Option(String(value),String(value)));
   } else {
-    control=textField('',500);
+    control=textField('',field.structure?4096:500,field.structure?JSON.stringify(field.structure):'');
     control.type = ['number','integer'].includes(field.type)?'number':field.type==='date'?'date':'text';
     if (field.type==='number') control.step='any';
   }

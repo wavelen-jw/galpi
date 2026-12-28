@@ -109,6 +109,7 @@ function list() {
     button.type = 'button';
     const row = node('div','','line split');
     row.append(node('b',item.name), status(item));
+    if(item.expiringLogins)row.append(node('small','개인 연결 만료 예정 '+item.expiringLogins+'건'));
     button.append(row, node('small',labels[item.kind]+' · '+features(item)+(item.managed?' · 서버 설정':'')));
     if (item.id === current?.id) button.setAttribute('aria-current','true');
     button.onclick = () => change(() => show(item));
@@ -129,6 +130,9 @@ function focusPanel() {
 function names(ids, names) {
   return ids.map(id => names[id] || id).join(', ');
 }
+// Keep just the former routing and schema in this page. Never replay grants or login state.
+let priorMapping;
+const technical=['endpoint','operations','search_tool','read_tool','search_param','read_param','read_only'];
 function show(item, trial={}) {
   if (!item) return edit();
   catalog=[];
@@ -152,6 +156,8 @@ function show(item, trial={}) {
   }
   line('연결 방식', labels[item.kind]);
   line('제공 기능', features(item));
+  if(item.expiringLogins)line('개인 연결 만료 예정','15분 이내 '+item.expiringLogins+'건 · 사용자에게 재인증이 필요할 수 있습니다.');
+  if(item.error)line('확인 순서','연결 상태와 사용자 인증, 입력 조건, 명세·응답 경로 순으로 확인하고 다시 시험하세요.');
   if (!item.blocked) line('연결 대상',item.internal ? '내부망' : '공개망');
   if (item.offline) line('연결 상태','외부 연결이 끊겨 조회를 일시 중단했습니다. 연결되면 자동으로 재개합니다. 화면을 새로고침해 상태를 확인하세요.');
   line('연결 주소', item.endpoint);
@@ -180,6 +186,7 @@ function show(item, trial={}) {
     [item.orgs.join(', '), names(item.users,data.accounts)].filter(Boolean).join(' · '));
   line('허용 모델', names(item.models, data.models));
   el('managed').hidden = !item.managed;
+  el('undoMapping').hidden=!!item.managed||priorMapping?.id!==item.id||priorMapping?.kind!==item.kind;
   el('modify').hidden = el('delete').hidden = Boolean(item.managed);
   el('blocked').hidden = !item.blocked;
   el('pause').hidden = !item.enabled;
@@ -351,6 +358,11 @@ async function send(action, extra={}) {
     const selected = result.id || current.id;
     const item = updated.items.find(item=>item.id===selected) ||
       updated.items.find(item=>!data.items.some(old=>old.id===item.id));
+    if(action==='save' && current.id && item?.id===current.id){
+      const old=data.items.find(i=>i.id===current.id);
+      if(old)priorMapping={id:old.id,kind:old.kind,values:Object.fromEntries(technical.map(k=>[k,old[k]]))};
+    }
+    if(action==='delete' && priorMapping?.id===current.id)priorMapping=undefined;
     delete updated.result;
     data = updated;
     root.inert = false;
@@ -364,8 +376,11 @@ async function send(action, extra={}) {
     }
     // Reuse trial inputs only for response edits on the same connection.
     // No samples, trial values or credentials are persisted by the editor.
-    const inputs = c => JSON.stringify(c.operations,['search','read','method','endpoint','tool','id_input',
-      'inputs','name','type','in','label','required','default','choices']);
+    const inputs = c => JSON.stringify(['search','read'].map(role=>{
+      const op=c.operations?.[role];
+      return op&&[op.method,op.endpoint,op.tool,op.id_input,op.inputs];
+    }),(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+      Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v);
     const keepInputs = action==='save' && lastTest && item?.operations && item.id===lastTest.id &&
       !extra.secret && item.auth===current.auth && (item.header||'')===(current.header||'') &&
       inputs(item)===inputs(current);
@@ -446,6 +461,15 @@ el('revokeMember').onclick = () => {
 el('revokeLogins').onclick = () => {
   if (confirm('이 자료원의 모든 개인 인증과 기존 조회 권한을 회수할까요? 사용자는 다시 인증해야 합니다.')) send('revokeLogins');
 };
+el('undoMapping').onclick=()=>change(()=>{
+  if(priorMapping?.id!==current.id||current.managed)return;
+  lastTest=reviewedSchema=undefined;
+  const saved=current;
+  edit({...saved,...priorMapping.values});
+  current=saved;
+  dirty=true;
+  notice('직전 주소와 작업 설정을 불러왔습니다. 인증·이용 대상은 현재 설정입니다. 확인 후 저장하고 다시 시험하세요.');
+});
 el('modify').onclick = () => change(() => edit(current));
 el('audience').onchange = permissions;
 el('endpoint').oninput = sourceChanged;
@@ -468,7 +492,14 @@ form.onsubmit = event => {
   if (!c.models.length) return notice('허용 모델을 하나 이상 선택하세요.',true);
   if (c.audience !== 'all' && !c.users.length && !c.orgs.length)
     return notice('이용할 사용자 또는 기관을 선택하세요.',true);
-  if (current.enabled && !confirm('수정 내용을 저장하면 연결 시험과 활성화를 다시 할 때까지 사용이 중지됩니다. 저장할까요?')) return;
+  if(current.id){
+    const diff=[['연결 주소',['endpoint']],['작업·입력·반환 항목',technical.slice(1)],
+      ['인증',['personal','oauth','auth','header']],['사용 대상',['audience','users','orgs','models']],
+      ['이름·설명',['name','description']]].filter(([,keys])=>keys.some(k=>JSON.stringify(current[k]||null)!==JSON.stringify(c[k]||null))).map(([label])=>label);
+    if(el('secret').value)diff.push('인증값 교체');
+    const summary=diff.length?'변경 항목 · '+diff.join(', '):'연결 설정 다시 저장';
+    if(current.enabled&&!confirm(summary+' · 저장 후 다시 시험하고 활성화할 때까지 사용이 중지됩니다. 저장할까요?'))return;
+  }
   send('save',{config:c,secret:c.auth==='none' ? '' : el('secret').value});
 };
 el('tester').onsubmit = event => {
@@ -527,7 +558,7 @@ CSP = ("default-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
                        auth header personal oauth audience users orgs models enabled has_secret tested error checked_at
-                       internal managed blocked offline read_only supports_statistics""".split())
+                       internal managed blocked offline read_only expiringLogins supports_statistics""".split())
 
 
 def dashboard(uid: str, data: dict) -> str:
@@ -541,14 +572,14 @@ def dashboard(uid: str, data: dict) -> str:
                     continue
                 public = {k: op[k] for k in ("name", "method", "tool", "endpoint", "id_input") if k in op}
                 public["fields"] = {k:v for k,v in op.get("fields",{}).items()
-                                    if k in ("list","id","title","body","url","version","updated")}
+                                    if k in ("list","id","title","body","url","version","updated","cursor")}
                 if "attributes" in op:
                     public["attributes"] = [{k:a[k] for k in ("label","path") if k in a}
                                             for a in op["attributes"]]
                 if role == "search" and "statistics" in op:
                     public["statistics"] = {k:v for k,v in op["statistics"].items() if k in STATISTICS_KEYS}
                 public["inputs"] = [{k:v for k,v in i.items()
-                                     if k in ("name","label","in","type","choices","required","default")}
+                                     if k in ("name","label","in","type","choices","required","default","structure")}
                                     for i in op.get("inputs",[])]
                 shown["operations"][role] = public
         return shown
@@ -594,7 +625,7 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="line">
 <button id="enable">활성화</button><button id="pause" hidden>중지</button>
 <button id="market-open" class="secondary">마켓 게시 관리</button>
-<button id="revokeLogins" class="secondary" hidden>개인 인증 일괄 회수</button><button id="modify" class="secondary">수정</button><button id="delete" class="delete">삭제</button>
+<button id="revokeLogins" class="secondary" hidden>개인 인증 일괄 회수</button><button id="modify" class="secondary">수정</button><button id="undoMapping" class="secondary" hidden>직전 연결 설정 불러오기</button><button id="delete" class="delete">삭제</button>
 </div>
 <div class="block" id="memberAuth" hidden>
 <label>사용자별 인증 관리<select id="memberAccount"></select></label>

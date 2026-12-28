@@ -4,16 +4,23 @@ from starlette.exceptions import HTTPException
 from . import plugin_compat, plugin_package, tool_market_store as store, market_diff, market_inbox
 from .writing import market_editions as skill_versions
 from .backend.store import now
+from .plugin_privacy import CONTACT
 from .connectors import Problem
 
 PAGE = 12000
 STALE = "판본 또는 처리 상태가 변경되었습니다. 새로고침 후 다시 선택하세요."
 
 
+def check_public_text(*parts):
+    if any(CONTACT.search(part) for part in parts):
+        raise Problem("개인정보·인증정보로 보이는 값을 제외한 뒤 다시 확인하세요.")
+
+
 def note(data, *, required=False):
     value = data.get("reason", "")
     if not isinstance(value, str) or "\0" in value or len(value)>500 or (required and not value.strip()):
         raise Problem("처리 사유를 1~500자로 입력하세요.")
+    check_public_text(value)
     return value.strip()
 
 
@@ -21,6 +28,7 @@ def feedback(data, *, required):
     value = data.get("feedback", "")
     if not isinstance(value, str) or "\0" in value or len(value)>500 or (required and not value.strip()):
         raise Problem("제작자에게 전달할 보완 의견을 1~500자로 입력하세요.")
+    check_public_text(value)
     return value.strip()
 
 
@@ -54,7 +62,7 @@ def log_listing(db, uid, action, item, reason="", *, withdraw=False):
     return log(db, uid, action, target, reason)
 
 
-def history(db):
+def history(db, *, offset=0, until=2**63-1):
     # The full event ID is a short-lived inspection receipt, never a list field.
     return [dict(id=r["id"][:12], actor=r["actor"], action=r["action"], kind=r["kind"],
                  name=r["name"], source=r["source"], version=r["version"], scope=r["scope"],
@@ -67,8 +75,8 @@ def history(db):
                 LEFT JOIN galpi_market_transfers t ON t.event=e.id
                 LEFT JOIN galpi_accounts a1 ON a1.workspace=t.previous_owner
                 LEFT JOIN galpi_accounts a2 ON a2.workspace=t.successor
-                WHERE ?=1 OR e.kind<>'bundle' ORDER BY e.created DESC,e.id LIMIT 200""",
-                (int(store.bundles_enabled()),))]
+                WHERE (?=1 OR e.kind<>'bundle') AND e.created<=? ORDER BY e.created DESC,e.id LIMIT 200 OFFSET ?""",
+                (int(store.bundles_enabled()),until,offset))]
 
 
 def editions(db):
