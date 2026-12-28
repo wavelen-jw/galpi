@@ -76,6 +76,8 @@ python -m galpi.standalone --rotate-access "$CHATNEXT_ARCHIVE_ACCESS_FILE"
 
 **신규 설치 전용**입니다. 회원 웹과 게스트 대화는 한 PostgreSQL 데이터베이스에서 서로 다른 스키마와 저장 경로를 사용합니다. 초기화하면 업무도구와 사용량 통계 테이블도 생성됩니다. 기존 설치는 [갱신 절차](#갈피-252에서-갱신)를 따르세요.
 
+여러 서버를 운영할 때는 [PostgreSQL 장애 전환과 복구](POSTGRES-FAILOVER.md)를 함께 확인하세요.
+
 1. PostgreSQL에 갈피 전용 DB를 만들고 해당 DB에서 관리자가 `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`을 실행합니다. 선택 기능인 벡터 후보 검색에는 pgvector도 필요합니다.
 2. libpq 서비스 파일이나 `PGHOST`, `PGDATABASE`, `PGUSER`로 전용 DB에 접속합니다. 비밀번호가 필요하면 접근을 제한한 패스워드 파일을 사용합니다. 스키마 생성 권한이 있는 계정으로 한 번만 실행하세요.
 

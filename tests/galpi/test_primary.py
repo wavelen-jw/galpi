@@ -541,3 +541,22 @@ def test_unavailable_storage_web_response(browsers, monkeypatch):
         assert response.status_code == 503
         assert response.json() == {"detail":"storage_unavailable"}
     assert client.get(SESSION).is_success
+
+
+def test_web_requires_writer_and_never_replays_uncertain_write(tmp_path, monkeypatch):
+    from galpi.backend.postgres import StorageUnavailable
+    store = Store(tmp_path)
+    with store.db() as db:
+        db.pg.execute("SET default_transaction_read_only=on")
+    with pytest.raises(StorageUnavailable):
+        with store.db() as db:
+            db.execute("INSERT INTO settings VALUES('failover.probe','lost')")
+    with monkeypatch.context() as patch:
+        patch.setenv("PGOPTIONS", "-c default_transaction_read_only=on")
+        patch.setenv("PGTARGETSESSIONATTRS", "any")
+        with pytest.raises(StorageUnavailable):
+            with store.db() as db:
+                pytest.fail("checked out a read-only database")
+    with store.db() as db:
+        assert not db.execute("SELECT 1 FROM settings WHERE name='failover.probe'").fetchone()
+        db.execute("INSERT INTO settings VALUES('failover.probe','later')")

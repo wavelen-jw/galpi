@@ -1,0 +1,84 @@
+"""Real physical streaming test on private Unix sockets, inside isolated_postgres.sh only."""
+from contextlib import ExitStack
+from pathlib import Path
+import os
+import subprocess
+import time
+from unittest.mock import patch
+
+from galpi.backend.postgres import StorageUnavailable
+from galpi.backend.store import Store
+from galpi.pg_transfer import postgres
+from scripts.galpi_eval_store import isolated_host, provision
+
+
+def control(node, *args):
+    subprocess.run(["pg_ctl", "-D", str(node / "data"), "-w", "-t", "30", *args], check=True)
+
+
+def stop(node):
+    if (node / "data/postmaster.pid").is_file():
+        control(node, "-m", "fast", "stop")
+
+
+def clone(stack, source, node, *, standby):
+    node.mkdir(mode=0o700)
+    subprocess.run(["pg_basebackup", "-h", str(source), "-D", str(node / "data"),
+                    "-c", "fast", "-X", "stream", *(["-R"] if standby else [])], check=True)
+    stack.callback(stop, node)
+    options = (f"-k {node} -c listen_addresses='' -c shared_buffers=24MB "
+               "-c synchronous_commit=remote_apply -c wal_keep_size=64MB")
+    control(node, "-l", str(node / "server.log"), "-o", options, "start")
+
+
+def pair(stack, writer, follower):
+    clone(stack, writer, follower, standby=True)
+    with patch.dict(os.environ, PGHOST=str(writer)), postgres(writable=True) as pg:
+        pg.autocommit = True
+        pg.execute("ALTER SYSTEM SET synchronous_standby_names='*'")
+        pg.execute("SELECT pg_reload_conf()")
+        for _ in range(200):
+            if pg.execute("""SELECT 1 FROM pg_stat_replication
+                          WHERE state='streaming' AND sync_state='sync'""").fetchone():
+                return
+            time.sleep(.05)
+    raise RuntimeError("standby_not_synchronous")
+
+
+def main():
+    root = isolated_host()
+    writer, follower, rebuilt = (root / name for name in ("writer", "follower", "rebuilt"))
+    home = provision(root / "objects")
+    with ExitStack() as stack:
+        # Neither stop nor promote the harness server. Work only on fresh copies.
+        clone(stack, root, writer, standby=False)
+        pair(stack, writer, follower)
+        with patch.dict(os.environ, PGHOST=f"{writer},{follower}"):
+            store = Store(home)
+            with store.db() as db:
+                db.execute("INSERT INTO settings VALUES('ha.test','confirmed')")
+            control(writer, "-m", "immediate", "stop")
+            try:
+                with store.db():
+                    raise AssertionError("read-only standby accepted")
+            except StorageUnavailable:
+                pass
+            control(follower, "promote")
+            with store.db() as db:
+                assert db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0] == "confirmed"
+                db.execute("UPDATE settings SET value='promoted' WHERE name='ha.test'")
+        pair(stack, follower, rebuilt)
+        with patch.dict(os.environ, PGHOST=f"{rebuilt},{follower}"):
+            # A restarted web process sees the read-only host first.
+            store = Store(home)
+            with store.db() as db:
+                db.execute("UPDATE settings SET value='returned' WHERE name='ha.test' AND value='promoted'")
+            stop(follower)
+            control(rebuilt, "promote")
+            with store.db() as db:
+                assert db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0] == "returned"
+    print("PASS writer loss, standby exclusion, promotion, rejoin and switchback")
+
+
+if __name__ == "__main__":
+    main()

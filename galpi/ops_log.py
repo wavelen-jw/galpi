@@ -104,7 +104,7 @@ class Operations:
         from .pg_transfer import postgres, ident
         if self.marker is None:
             raise RuntimeError("PostgreSQL required")
-        pg = postgres()
+        pg = postgres(writable=True)
         try:
             name = self.marker["schema"] + "_ops"
             schema = ident(name)

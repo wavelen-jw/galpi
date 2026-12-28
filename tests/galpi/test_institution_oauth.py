@@ -328,3 +328,30 @@ def test_recall_during_slow_rotation_disposes_late_grant(office, monkeypatch):
     assert late["access"] not in c.issuer_lab.tokens
     assert late["refresh"] not in c.issuer_lab.refresh
     user(c, "search", item, query="조회", status=403)
+
+
+def test_pre_promotion_cookie_cannot_revoke_new_consent(office):
+    c = office
+    login(c)
+    item, = user(c, "list")["items"]
+    login(c, item)
+    old = dict(c.cookies)
+    with c.web.db() as db:
+        # Physical failover preserves settings and login handles, but not the
+        # UNLOGGED token table. A different browser reauthenticates first.
+        db.execute("DELETE FROM galpi_oauth")
+    c.cookies.clear()
+    login(c)
+    user(c, "search", item, query="재동의 전", status=403)
+    login(c, item)
+    fresh = dict(c.cookies)
+    c.cookies.clear()
+    c.cookies.update(old)
+    assert not c.get(SESSION).json()["workspace"]
+    user(c, "search", item, query="만료된 브라우저", status=403)
+    c.cookies.clear()
+    c.cookies.update(fresh)
+    user(c, "search", item, query="재동의 후")
+    assert c.delete(SESSION).status_code == 204
+    with c.web.db() as db:
+        assert not db.execute("SELECT 1 FROM galpi_connector_logins").fetchone()

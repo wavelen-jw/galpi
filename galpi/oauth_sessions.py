@@ -229,7 +229,12 @@ def logout(registry, name, uid):
     with registry.store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("DELETE FROM settings WHERE name=?",(name,))
-        retire(db,name)
+        # Session settings survive promotion, but the UNLOGGED portal grants
+        # do not. An old browser must not tear down a later login's consent.
+        if not db.execute("""UPDATE galpi_oauth SET checked_until=-1,busy_until=0
+                WHERE id=? AND account=? AND connector='' AND checked_until>=0""",
+                (name,uid)).rowcount:
+            return
         rows = db.execute("""DELETE FROM galpi_connector_logins WHERE account=? AND handle LIKE 'oauth:%'
                            RETURNING handle""",(uid,)).fetchall()
         for row in rows:
