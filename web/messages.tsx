@@ -106,9 +106,11 @@ export function Transcript(p: TranscriptProps) {
     source={useAction(p.source)} repeat={useAction(p.repeat)}/>;
 }
 
-function Combined({parts,open,close}:{parts:Turn[];open:TranscriptProps["source"];close:()=>void}) {
+// Opening an original refreshes file metadata. Keep the citation button
+// mounted so the nested dialog can return keyboard focus to the same link.
+const Combined = memo(function Combined({parts,open,show}:{parts:Turn[];open:TranscriptProps["source"];show:(value:boolean)=>void}) {
   const {body,targets,broken}=combinedAnswer(parts);
-  return <Modal title="이어 쓴 답변 전체 보기" variant="evidence" close={close}>
+  return <Modal title="이어 쓴 답변 전체 보기" variant="evidence" close={()=>show(false)}>
     <div className="panel-body">
       {!!targets.length && <p>같은 번호가 다른 자료를 가리키면 새 번호를 붙입니다. 번호를 눌러 원문을 확인하세요.</p>}
       {broken && <p role="status">일부 출처 번호를 원래 답변의 자료와 연결할 수 없습니다.</p>}
@@ -116,7 +118,8 @@ function Combined({parts,open,close}:{parts:Turn[];open:TranscriptProps["source"
         source={i=>open(targets[i].turn,targets[i].index,true)}/>
     </div>
   </Modal>;
-}
+}, (a,b)=>a.open===b.open && a.show===b.show && a.parts.length===b.parts.length &&
+  a.parts.every((turn,i)=>turn===b.parts[i]));
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
   const item=(t:Turn,index:number)=><Message key={t.id} turn={t} latest={index===p.turns.length-1} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
@@ -300,7 +303,7 @@ function Message(p: Props) {
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}
         {p.documentActions}
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
-      {combined && p.combined && <Combined parts={p.combined} open={p.openSource} close={()=>setCombined(false)}/>}
+      {combined && p.combined && <Combined parts={p.combined} open={p.openSource} show={setCombined}/>}
     </article>
   );
 }
