@@ -33,6 +33,7 @@ opentelemetry-api==1.46.1
 packaging==26.4
 pillow==13.0.0
 playwright==1.65.3
+PyJWT==2.15.1
 pluggy==1.7.0
 protobuf==7.36.2
 psycopg[binary]==3.3.10

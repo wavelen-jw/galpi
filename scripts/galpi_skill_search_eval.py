@@ -72,6 +72,9 @@ def account(site, stack, invite, name):
 
 
 def prepare(site, author, dense):
+    # This temporary evaluation site exercises sharing across synthetic accounts.
+    with site.db() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES('market.allow_global_sharing','1')")
     store = site.work.state.store
     skills = {}
     for key, (title, description, prompt, docs) in CATALOG.items():

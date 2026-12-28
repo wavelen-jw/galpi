@@ -920,3 +920,55 @@ def test_legacy_section_and_same_title_workspace_stay_separate(browsers,site):
     assert next(p for p in pc.get(SIDEBAR).json()['projects'] if p['space']==child)['parent']==existing['id']
     assert pc.put(LUNA+'/workspaces',json={'workspace':old,'title':'새 이름'}).is_success
     assert next(p for p in pc.get(SIDEBAR).json()['projects'] if p['id']==existing['id'])['title']=='새 이름'
+
+
+def test_interrupted_answer_resumes_once_with_explicit_approval(browsers, site, monkeypatch):
+    from galpi.backend import runs
+    import asyncio
+    import threading
+
+    pc, phone = browsers(), browsers()
+    login(phone, register(pc))
+    path = _thread(pc)
+    model = site.models[0]
+    reached, release = threading.Event(), threading.Event()
+
+    async def stall(*args):
+        yield "delta", "저장된 앞부분"
+        reached.set()
+        await asyncio.to_thread(release.wait, 10)
+        yield "delta", "뒤늦은 결과"
+
+    from concurrent.futures import ThreadPoolExecutor
+    with monkeypatch.context() as patch, ThreadPoolExecutor(1) as pool:
+        patch.setattr(model, "stream", stall)
+        job = pool.submit(pc.post, path + "/send", json=dict(text="준비 절차", approve=True, model="luna"))
+        try:
+            assert reached.wait(5)
+            turn = phone.get(path).json()["turns"][-1]
+            assert turn["answer"] == "저장된 앞부분"
+            tid = turn["id"]
+            data = dict(text="나머지만 이어서 작성", approve=True, parent=tid, resume_of=tid, model="luna")
+            assert phone.post(path+"/send", json=data).status_code == 409
+            with phone.web.db() as db:
+                db.execute("UPDATE run_leases SET expires=0 WHERE turn=?", (tid,))
+            runs.heartbeat(phone.web.work.state.store, "survivor")
+        finally:
+            release.set()
+        job.result().raise_for_status()
+    recovered = phone.get(path).json()["turns"][-1]
+    assert recovered["answer"] == "저장된 앞부분" and recovered["status"] == "interrupted"
+    assert phone.post(path+"/send", json=dict(data,approve=False)).status_code == 403
+    assert phone.post(path+"/send", json=dict(data,model="solar")).status_code == 409
+    with phone.web.db() as db:
+        db.execute("INSERT INTO withheld(owner,turn) SELECT owner,id FROM turns WHERE id=?", (tid,))
+    assert phone.post(path+"/send", json=data).status_code == 409
+    with phone.web.db() as db:
+        db.execute("DELETE FROM withheld WHERE turn=?", (tid,))
+    assert not model.inputs
+    model.replies = ["나머지 결과"]
+    phone.post(path+"/send", json=data).raise_for_status()
+    assert len(model.inputs) == 1
+    assert "저장된 앞부분" in str(model.inputs) and "준비 절차" in str(model.inputs)
+    assert phone.post(path+"/send", json=data).status_code == 409
+    assert len(model.inputs) == 1

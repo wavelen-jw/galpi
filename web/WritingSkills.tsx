@@ -292,8 +292,8 @@ export function SkillLibrary({auth, pick, files, back, close,mode,chooseMode,wee
   const options=(values:string[])=>[...new Set(values)].sort((a,b)=>a.localeCompare(b,"ko"));
   const tags=options(shelf.flatMap(m=>m.tags??[]));
   const outputs=options(shelf.map(m=>m.outputType??"").filter(Boolean));
-  const sharedBy=(m:PersonalSummary)=>m.viaMarket?"market":m.audience;
-  const labels={...audiences,market:"업무도구 마켓"};
+  const sharedBy=(m:PersonalSummary)=>m.viaMarket?"market":m.owned && m.audience==="all" && !personal?.canShareAll?"paused":m.audience;
+  const labels={...audiences,market:"업무도구 마켓",paused:"전체 공유 중지됨"};
   const sharing=options(shelf.map(sharedBy));
   const visible=shelf.filter(m=>(!tag || m.tags?.includes(tag)) && (!output || m.outputType===output) &&
     (!audience || sharedBy(m)===audience));

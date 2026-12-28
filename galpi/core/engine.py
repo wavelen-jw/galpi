@@ -3,11 +3,12 @@
 import asyncio
 from collections.abc import Callable
 import time
-from contextlib import aclosing
+from contextlib import ExitStack, aclosing, asynccontextmanager
 
 from openai import APITimeoutError
 
 from galpi.backend.compaction import policy
+from galpi.backend.postgres import StorageUnavailable
 from galpi.backend.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, limits
 from galpi.backend.store import digest, dump
 from galpi.model_usage import record_calls
@@ -68,8 +69,28 @@ class Run:
         if not r or r[0] != self.row["epoch"]:
             raise PermissionError("permissions_changed")
 
-    def save(self, kind, items):
-        with self.store.db() as db:
+    @asynccontextmanager
+    async def answer_db(self):
+        # Keep a streamed answer in memory during a short promotion. Retry only
+        # checkout, never a command, commit, tool or provider call.
+        with ExitStack() as stack:
+            while True:
+                try:
+                    db = stack.enter_context(self.store.db())
+                    break
+                except StorageUnavailable as exc:
+                    now = time.monotonic()
+                    if self.reconnect_until is None:
+                        self.reconnect_until = now + 15
+                    if str(exc) != "postgres_unavailable" or now >= self.reconnect_until:
+                        raise
+                    await asyncio.sleep(.5)
+            yield db
+
+    reconnect_until: float | None = None
+
+    async def save(self, kind, items):
+        async with self.answer_db() as db:
             db.execute("begin immediate")
             self.guard(db)
             self.store.add_items(db, self.turn, kind, items)
@@ -330,9 +351,9 @@ class Run:
             self.status, self.error = "incomplete", "source_recovery_budget"
             return
         items, measured = prepared
-        self.save("input", [items[-1]])
+        await self.save("input", [items[-1]])
         if self.params.correction:
-            self.save("correction", [{}])
+            await self.save("correction", [{}])
         ids = set()
         retry = 0
         text_recovery = False
@@ -367,7 +388,7 @@ class Run:
                       and (usage.get("total_tokens") or 0) >= seen else None)
             output = response["output"]
             if response["status"] != "completed":
-                self.save("incomplete_output", output)
+                await self.save("incomplete_output", output)
                 if not retry and not response.get("recovery_exhausted") and (
                         step < 4 or getattr(self.provider, "length_recovery_cap", 0)):
                     # A final call may already be a plain view of all tool results.
@@ -411,7 +432,7 @@ class Run:
                 self.status = "incomplete"
                 self.error = (response.get("incomplete_details") or {}).get("reason") or "provider_incomplete"
                 return
-            self.save("output", output)
+            await self.save("output", output)
             items.extend(output)
             calls = [item for item in output if item["type"] == "function_call"]
             if not calls:
@@ -463,7 +484,7 @@ class Run:
                     value["output"] = dump({"error": "range_too_large", "hint": "Read a smaller interval."})
                     receipt["outcome"] = "range_too_large"
                 space -= limits(value) + 1
-                self.save("tool", [value])
+                await self.save("tool", [value])
                 self.receipts.append(receipt)
                 items.append(value)
 
@@ -472,7 +493,7 @@ class Run:
 
     async def finish(self):
         finalizing = time.monotonic()
-        with self.store.db() as db:
+        async with self.answer_db() as db:
             db.execute("begin immediate")
             try:
                 current = db.execute("""SELECT status, cancelled FROM turns LEFT JOIN run_leases

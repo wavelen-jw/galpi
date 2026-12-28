@@ -13,7 +13,7 @@ from galpi.writing import personal, semantic
 from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_application import action, result
-from tests.galpi.test_personal_skills import act, pin, upload
+from tests.galpi.test_personal_skills import global_skill_sharing, act, pin, upload
 from tests.galpi.test_website import site, _thread
 from tests.galpi.test_writing import compose
 
@@ -35,7 +35,7 @@ def _encoder(monkeypatch, site, record):
 
 
 @pytest.mark.parametrize("copy", [False, True])
-def test_deep_pending_semantic_match_in_manual_and_auto(browsers, site, monkeypatch, copy):
+def test_deep_pending_semantic_match_in_manual_and_auto(browsers, site, monkeypatch, copy, global_skill_sharing):
     a, b = browsers(), browsers()
     register(a)
     register(b, SECOND)
@@ -72,7 +72,7 @@ def test_deep_pending_semantic_match_in_manual_and_auto(browsers, site, monkeypa
     assert all(len(texts) <= semantic.PENDING_LIMIT for texts, _ in seen)
 
 
-def test_manual_revocation_between_retrieval_and_release(browsers, site, monkeypatch):
+def test_manual_revocation_between_retrieval_and_release(browsers, site, monkeypatch, global_skill_sharing):
     a, b = browsers(), browsers()
     register(a)
     register(b, SECOND)
@@ -185,7 +185,7 @@ def test_two_keyword_hits_use_both_slots_without_extra_encoding(pg_session, monk
     assert not encoded
 
 
-def test_reuse_after_model_switch_still_checks_publication(browsers, site, monkeypatch):
+def test_reuse_after_model_switch_still_checks_publication(browsers, site, monkeypatch, global_skill_sharing):
     author, reader = browsers(), browsers()
     register(author)
     register(reader, SECOND)

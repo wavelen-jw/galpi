@@ -63,6 +63,14 @@ def service(tmp_path, monkeypatch, request):
     return a, b, host, calls
 
 
+def test_compatibility_check_never_logs_in_or_fetches_internal_data(service):
+    a, b, host, calls = service
+    item = form(a, "create").json()
+    assert command(a,item,"compatibility").json() == {"issues":[], "restoreScope":"unknown"}
+    assert command(b,item,"compatibility").status_code == 403
+    assert not calls
+
+
 def test_login_is_per_launch_and_not_part_of_the_saved_edition(service):
     a, b, host, calls = service
     challenge = form(a, "preview").json()

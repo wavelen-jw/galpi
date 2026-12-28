@@ -1206,6 +1206,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     let alive=true;
     let timer:ReturnType<typeof setTimeout>;
     const id=chat?.id, turn=backgroundTurn?.id;
+    const fastUntil=turn && backgroundTurn?.answer ? Date.now()+12000 : 0;
     async function check() {
       try {
         if (document.visibilityState!=="visible" || !navigator.onLine) return;
@@ -1223,14 +1224,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         ]);
         if (!alive) return;
         setChat(old=>old?.id===id && old.head===turn ? update : old);
+        if (update.head===turn && update.turns.at(-1)?.status==="interrupted")
+          E(update.turns.at(-1)?.answer ? "작성이 중단되어 저장된 부분까지 불러왔습니다." : "첫 출력 전에 작성이 중단됐습니다.");
         if (memories) setMem(memories);
         if (files) setDocs(files);
       } catch { /* Transient connectivity: the next poll or account resume retries. */ }
-      finally { if (alive) timer=setTimeout(check,4000); }
+      finally { if (alive) timer=setTimeout(check,Date.now()<fastUntil ? 1500 : 4000); }
     }
     timer=setTimeout(check,1000);
     return ()=>{alive=false;clearTimeout(timer);};
-  },[directChat,session,hasBackground,busy,navigating,gate,example,studio,chat?.id,backgroundTurn?.id,req,pollChatList]);
+  },[directChat,session,hasBackground,busy,navigating,gate,example,studio,chat?.id,backgroundTurn?.id,backgroundTurn?.answer,req,pollChatList]);
   // Returning to this device can reveal a later turn from another browser.
   // Refresh data only. Never replay a send or reset the open editor/composer,
   // file chips, unsent draft or chosen model.
@@ -1474,6 +1477,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     files = outgoing,
     scope = workspace,
     retry?: Turn,
+    continuing=false,
   ) {
     if(!retry && awaitingPermission)return;
     if (!retry && text===input && plugins.select()) return;
@@ -1546,7 +1550,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         use_attached: directChat && requestFiles.length ? true : undefined,
         ...(hosted ? {auto_tools: true} : {history: history && !requestWeb, web:requestWeb, correction:requestCorrection}),
         workspace: !parent && !requestWeb ? scope.trim() || null : null,
-        retry_of:directChat ? retry?.id : undefined,
+        retry_of:directChat && !continuing ? retry?.id : undefined,
+        resume_of:continuing ? retry?.id : undefined,
       }, {preview:!!demo?.enabled, common:!!common});
       if (firstSend) {
         id=res.headers.get("X-Galpi-Chat") ?? undefined;
@@ -1622,7 +1627,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       stream.streaming=false;
       setStreaming(false);
       const interrupted = e instanceof StreamInterrupted;
-      E(interrupted ? directChat ? "연결이 끊겼습니다. 전송된 작업은 서버에서 계속 처리됩니다. 대화 목록에서 확인하세요."
+      E(interrupted ? directChat ? "연결이 끊겼습니다. 대화를 다시 열어 저장된 내용과 작업 상태를 확인하세요."
         : "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
         : e instanceof TypeError && !navigator.onLine ? "인터넷 연결을 확인하고 대화 기록을 다시 열어 주세요."
         : work.attached ? explain(e) : String(e));
@@ -1639,7 +1644,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               if(!retry) select([]);
               void syncList().catch(()=>setListState("failed"));
             } else if (last?.status === "running") {
-              E(directChat ? "서버에서 답변을 계속 작성하고 있습니다. 완료되면 이 대화에 표시됩니다."
+              E(directChat ? "저장된 답변을 불러왔습니다. 작업 상태를 확인하고 있습니다."
                 : "서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
               if (directChat) {
                 if(!retry) select([]);
@@ -1675,8 +1680,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     }
   }
-  async function repeatQuestion(t: Turn, regen: boolean) {
+  async function repeatQuestion(t: Turn, regen: boolean|"continue") {
     if (!chat || chat.studio) return;
+    if (regen==="continue") {
+      if (!approvedForSend) { E("이어서 작성할 내용을 모델에 전송하도록 먼저 승인하세요."); return; }
+      if (t.model!==model) { E("중단된 답변을 작성하던 모델로 전환해 주세요."); return; }
+      if (!confirm("원래 질문과 저장된 답변, 기존 첨부를 같은 모델에 보내 이어서 작성할까요? 새 요청으로 사용량이 집계됩니다.")) return;
+      await send(chat.id,t.id,"중단된 답변에서 이미 작성한 부분은 반복하지 말고 끊긴 지점부터 나머지만 이어서 작성해 주세요.",t.attachments,t.workspace,t,true);
+      return;
+    }
     const doc = t.receipts?.find(r => r.documentMode)?.documentMode;
     const pinned = doc === "edit" || doc === "ask" || doc === "working";
     if (regen && !pinned && !approvedForSend) {
@@ -2221,9 +2233,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               documents={work.enabled && !example ? documentActions : undefined}
               personal={directChat && !example && !studio && !threadOnly} memories={()=>openSettings("memories")}
               download={(d,archive)=>act(()=>fileDownload(d, archive))}
-              source={(t,i)=>{
+              source={(t,i,combined)=>{
                 const r = t.refs[i];
                 if (example) EV(r.title + " · " + r.location + "\n\n" + (r.excerpt || ""));
+                else if(combined) void see(t.id,i+1).catch(()=>EV("원문을 열 수 없습니다. 자료 권한과 원본 보존 여부를 확인해 주세요."));
                 else act(()=>see(t.id, i+1));
               }}
               showText={body=>EV(body,undefined,"",undefined,true)}

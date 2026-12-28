@@ -4,13 +4,14 @@ import {recentWork} from "./pluginDraft";
 import {PluginData} from "./PluginData";
 import {PluginGuide} from "./PluginGuide";
 import {PluginFrame} from "./PluginFrame";
-import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
+import {blockedNotice,pluginRequest,usePluginLaunch,usePluginWatch,type PluginTicket} from "./PluginService";
 import {permissionHelp, pluginPermissions} from "./pluginPermissions";
 import {expanded, kinds, PermissionDiff, PluginVersions} from "./PluginVersions";
+import {Compatibility,EditionCompatibility} from "./PluginCompatibility";
 import "./pluginLibrary.css";
 
 type Edition = {
-  name:string; description:string; kind:"html"|"zip"|"url"; url?:string; version:number; permissions:string[];
+  name:string; description:string; kind:"html"|"zip"|"url"; url?:string; version:number; permissions:string[];blocked?:boolean;
 };
 export type Version = Edition & {notes:string;created:number};
 export type PluginItem = Edition & {
@@ -18,12 +19,12 @@ export type PluginItem = Edition & {
   latest:number; versions:Version[]; direct:boolean; marketVersion?:number;
 };
 type ServiceChoice = {name:string;url:string;login:boolean};
-type Catalog = {items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
+type Catalog = {directPolicy?:"org"|"market";items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
 export type LibraryEntry={action:"manage"|"register"|"preview"|"added";id?:string;version:number};
 type LibraryProps = {account:string;entry?:LibraryEntry; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
 type Page = "list"|"register"|"detail"|"share"|"publish"|"versions"|"data";
-const updates = (item:PluginItem)=>item.installed&&item.latest>item.version&&item.versions.some(v=>v.version===item.latest);
+const updates = (item:PluginItem)=>item.installed&&item.latest>item.version&&item.versions.some(v=>v.version===item.latest&&!v.blocked);
 const sharing = (item:PluginItem)=>!!item.marketVersion||!!item.users?.length||!!item.orgs?.length;
 const filters = {
   "전체":()=>true,
@@ -66,24 +67,16 @@ function releasePreview(account:string,run:string) {
   if(run)void pluginRequest(account,{action:"release",run}).catch(()=>{ /* Tickets also expire on the server. */ });
 }
 
-function Compatibility({issues}:{issues:NonNullable<PluginTicket["issues"]>}) {
-  return <div className="pl-compat" role="status" aria-label="호환성 점검">
-    <b>{issues.length?"호환성 점검 · 확인할 항목 "+issues.length+"건":"호환성 점검 · 알려진 문제 없음"}</b>
-    {issues.map((issue,i)=><details key={i} open={i===0}>
-      <summary>{issue.reason}</summary>
-      <small><bdi>{issue.file}</bdi>{issue.line>0?" · "+issue.line+"행":""}</small>
-      <p>{issue.fix}</p>
-    </details>)}
-    <small>정적 검사로 확인한 범위입니다. 미리보기에서 실제 동작도 확인하세요.</small>
-  </div>;
-}
-
 function StoredPreview({account,item}:{account:string;item:PluginItem}){
   const connection=usePluginLaunch(account);
   const [preview,setPreview]=useState<PluginTicket>();
   const [error,fail]=useState("");
   const [retry,reload]=useState(0);
   const launch=useAction(connection.launch);
+  usePluginWatch(account,preview?.run,(_,blocked)=>{
+    setPreview(undefined);
+    fail(blocked?blockedNotice:"미리보기가 종료됐습니다. 판본과 이용 권한을 다시 확인하세요.");
+  });
   useEffect(()=>{
     let active=true,run="";
     void launch({action:"preview-release",id:item.id,version:item.version}).then(result=>{
@@ -102,7 +95,7 @@ function StoredPreview({account,item}:{account:string;item:PluginItem}){
     </div>:error?<div className="pl-line"><small role="alert">{error}</small>
       <button className="secondary" onClick={()=>{fail("");reload(v=>v+1);}}>다시 시도</button></div>:
       <small role="status">미리보기를 여는 중입니다…</small>}
-    {!!preview?.issues?.length&&<Compatibility issues={preview.issues}/>}
+    {preview&&<Compatibility issues={preview.issues} restoreScope={preview.restoreScope}/>}
   </section>;
 }
 
@@ -168,7 +161,7 @@ function Register({account,item,services=[],run,created}:{
   }
   return <div className="pl-registration">
     <section className="pl-stack">
-      {item&&<small>현재 사용 중인 v{item.version}의 설정을 불러왔습니다. 새 앱을 미리 보고 v{item.latest+1}로 게시하세요.</small>}
+      {item&&<small>설치된 v{item.version}의 설정을 불러왔습니다. 새 앱을 미리 보고 v{item.latest+1}로 등록하세요.</small>}
       <PluginGuide account={account} remote={remote} permissions={permissions}/>
       <div className="pl-tabs" role="group" aria-label="등록 방식">
         {[false,true].map(isURL=><button type="button" key={String(isURL)} aria-pressed={remote===isURL}
@@ -223,13 +216,13 @@ function Register({account,item,services=[],run,created}:{
         </div>
       </div>
       {item&&<PermissionDiff before={item.permissions} after={permissions} checked={approved} change={approve}/>}
-      {preview?.issues&&<Compatibility key={preview.run} issues={preview.issues}/>}
+      {preview&&<Compatibility key={preview.run} issues={preview.issues} restoreScope={preview.restoreScope}/>}
       <div className="pl-actions">
         <button className="secondary" disabled={!source} onClick={()=>request("preview")}>
           {preview?"미리보기 새로고침":"미리보기"}
         </button>
         <button className="primary" disabled={!preview||!name.trim()||(extra&&!approved)} onClick={()=>request("create")}>
-          {item?"새 버전 게시":"등록하기"}
+          {item?"새 버전 등록":"등록하기"}
         </button>
       </div>
       <small>{item?"직접 공유한 동료는 등록 후 업데이트를 선택할 수 있습니다. 마켓에 공개하려면 업무도구에서 게시 변경을 신청하세요.":"미리보기에서 호환성을 자동으로 점검합니다. 등록하면 나만 사용할 수 있습니다. 공유 대상은 등록 후에 선택하세요."}</small>
@@ -242,9 +235,9 @@ function Register({account,item,services=[],run,created}:{
   </div>;
 }
 
-export function ShareTargets({account,item,catalog,save,bundle=false}:{
-  account:string;item:Pick<PluginItem,"name"|"users"|"orgs">;catalog:Pick<Catalog,"accounts"|"orgs">;
-  save:(users:string[],orgs:string[])=>void;bundle?:boolean;
+export function ShareTargets({account,item,catalog,save,bundle=false,held=false}:{
+  account:string;item:Pick<PluginItem,"name"|"users"|"orgs">;catalog:Pick<Catalog,"accounts"|"orgs"|"directPolicy">;
+  save:(users:string[],orgs:string[])=>void;bundle?:boolean;held?:boolean;
 }) {
   const [users,setUsers]=useState(item.users??[]);
   const [orgs,setOrgs]=useState(item.orgs??[]);
@@ -267,7 +260,11 @@ export function ShareTargets({account,item,catalog,save,bundle=false}:{
   return <div className="pl-stack">
     <h3>{item.name}</h3>
     <p>{bundle?"업무 이름과 설명을 공유합니다. 구성 도구는 각자 접근 권한이 있을 때만 보입니다. 개인 작업은 공유되지 않습니다.":
-      "앱을 받은 동료는 자신의 권한으로 실행합니다. 내 대화나 실행 기록은 공유되지 않습니다."}</p>
+      "직접 공유한 동료는 최신 판본과 이후 업데이트를 본인 권한으로 이용합니다. 앱 패키지 또는 내부 주소를 공유하며 내 대화와 저장값은 전달하지 않습니다. 마켓 게시와 심사는 별도로 관리합니다."}</p>
+    {!bundle && catalog.directPolicy && <p className="pl-info" role="status">{catalog.directPolicy==="market"?
+      "직접 공유가 중지됐습니다. 업무도구에서 마켓 게시를 신청하세요. 기존 대상을 해제할 수 있습니다.":
+      "같은 기관 안에서 직접 공유할 수 있습니다. 다른 기관에 대한 기존 공유는 중지됩니다."}</p>}
+    {held&&<p role="status">최신 판본이 긴급 차단되어 기존 대상만 해제할 수 있습니다.</p>}
     <label className="search-field"><Icon name="search" size={17}/>
       <input type="search" aria-label="대상 검색" maxLength={80} placeholder="동료 이름 또는 조직 검색" value={query}
         onChange={e=>{if(term!==e.target.value.trim()) setResults(undefined);search(e.target.value);}}/>
@@ -276,14 +273,14 @@ export function ShareTargets({account,item,catalog,save,bundle=false}:{
       <b>동료</b>
       {term && results===null?<small role="alert">동료를 찾을 수 없습니다. 다시 검색해 주세요.</small>:
         term && !results?<small role="status">검색 중…</small>:!people.length?<small>{term?"일치하는 동료가 없습니다.":"동료 이름을 입력해 검색하세요."}</small>:null}
-      {people.map(id=><label key={id}><input type="checkbox" checked={users.includes(id)}
+      {people.map(id=><label key={id}><input type="checkbox" checked={users.includes(id)} disabled={held&&!item.users?.includes(id)}
         onChange={()=>setUsers(toggle(users,id))}/>{labels[id]||"선택한 동료"}</label>)}
       {!!organizations.length && <b>조직 전체</b>}
-      {organizations.map(org=><label key={org}><input type="checkbox" checked={orgs.includes(org)}
+      {organizations.map(org=><label key={org}><input type="checkbox" checked={orgs.includes(org)} disabled={held&&!item.orgs?.includes(org)}
         onChange={()=>setOrgs(toggle(orgs,org))}/>{org}</label>)}
     </div>
     <div className="pl-line">
-      <b>{users.length||orgs.length?"동료 "+users.length+"명 · 조직 "+orgs.length+"곳":bundle?"직접 공유 대상 없음":"나만 사용"}</b>
+      <b>{users.length||orgs.length?"동료 "+users.length+"명 · 조직 "+orgs.length+"곳":"직접 공유 대상 없음"}</b>
       {(!!users.length||!!orgs.length)&&<button className="pl-link" onClick={()=>{setUsers([]);setOrgs([]);}}>모두 해제</button>}
     </div>
     {(!!users.length||!!orgs.length)&&<div className="pl-selections">
@@ -292,7 +289,7 @@ export function ShareTargets({account,item,catalog,save,bundle=false}:{
     </div>}
     {(item.users?.some(id=>!users.includes(id))||item.orgs?.some(org=>!orgs.includes(org)))&&
       <div className="pl-info" role="status"><p>{bundle?"선택에서 뺀 동료는 직접 공유로 묶음을 열 수 없습니다. 마켓 게시와 각자 추가한 도구는 유지됩니다.":
-        "공유 권한을 잃은 동료는 더 이상 앱을 실행할 수 없습니다. 각자 저장한 값은 본인의 ‘내 저장 데이터’에 남습니다."}</p></div>}
+        "해제해도 마켓 등 다른 경로에서 허용한 판본은 계속 사용할 수 있습니다. 각자 저장한 값은 본인의 ‘내 저장 데이터’에 남습니다."}</p></div>}
     <div className="pl-actions"><button className="primary" onClick={()=>save(users,orgs)}>공유 저장</button></div>
   </div>;
 }
@@ -359,7 +356,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
       } else {
         show("detail");say({
           share:"공유 설정을 저장했습니다.",add:"내 플러그인에 추가했습니다.",
-          switch:"선택한 버전으로 변경했습니다.",restore:"이전 버전을 복원해 새 버전으로 게시했습니다.",
+          switch:"선택한 버전으로 변경했습니다.",restore:"이전 버전을 복원해 새 버전으로 등록했습니다.",
         }[action]);
       }
     });
@@ -427,6 +424,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
                 {it.description&&<span className="pl-description">{it.description}</span>}
                 <span className="pl-tags">
                   <span>{it.owned?(sharing(it)?"공유 중":"나만 사용"):(it.installed?"추가됨":"추가 전")}</span>
+                  {it.blocked&&<strong>긴급 차단</strong>}
                   {!!stamp(it)&&<strong>{it.workUpdated?"계정에 저장":"이 탭에 임시저장"}</strong>}
                   {updates(it)&&<strong>v{it.latest} 업데이트</strong>}
                 </span>
@@ -437,10 +435,10 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
           if(!catalog)return;
           setCatalog({...catalog,items:[created,...catalog.items.filter(it=>it.id!==created.id)]});
           setMine(true);setFilter("전체");search("");show("detail",created.id);changed();
-          say(page==="publish"?"새 버전을 게시했습니다.":"등록했습니다. 현재 나만 사용할 수 있습니다.");
+          say(page==="publish"?"새 버전을 등록했습니다. 마켓 게시 상태는 유지됩니다.":"등록했습니다. 현재 나만 사용할 수 있습니다.");
         }}/>}
-        {page==="versions"&&item&&<PluginVersions item={item}
-          keep={()=>{show("detail");say("v"+item.version+"을 계속 사용합니다.");}} change={mutate}/>}
+        {page==="versions"&&item&&<PluginVersions account={account} item={item}
+          keep={()=>{show("detail");if(!item.blocked)say("v"+item.version+"을 계속 사용합니다.");}} change={mutate}/>}
         {page==="detail" && item && <>
           <div className="pl-heading">
             <PluginBadge kind={item.kind}/>
@@ -448,7 +446,9 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
           </div>
           {item.description&&<p className="pl-full-description">{item.description}</p>}
           {item.marketVersion&&<small>업무도구 마켓 게시 중 · v{item.marketVersion}</small>}
-          {preview&&<StoredPreview account={account} item={item}/>}
+          {item.blocked?<div role="status" className="pl-danger"><p>{blockedNotice}</p>
+            <button className="secondary" onClick={()=>show("data")}>내 저장 데이터</button></div>:
+            preview?<StoredPreview account={account} item={item}/>:<EditionCompatibility account={account} id={item.id} version={item.version}/>}
           {item.url&&<small>{item.url}<br/>내부 서비스가 로그인을 요구하면 각자 본인 계정으로 연결합니다.</small>}
           {current?.notes&&<p className="pl-full-description"><b>v{current.version} 변경 내용</b>{"\n"}{current.notes}</p>}
           {item.installed&&(item.owned||item.versions.length>1)&&<div className="pl-line pl-version-tools">
@@ -459,8 +459,8 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
               <Icon name="plus" size={16}/>새 버전 등록</button>}
           </div>}
           <PermissionSummary permissions={item.permissions} installed={item.installed}/>
-          {!!stamp(item)&&<p className="pl-info">{item.workUpdated?"계정에":"이 탭에"} 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""}{item.workUpdated?" 이어서 작업에서":""} 복원하세요.</p>}
-          {item.installed&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
+          {!item.blocked&&!!stamp(item)&&<p className="pl-info">{item.workUpdated?"계정에":"이 탭에"} 저장한 작업이 있습니다. 대화에서 실행하고{item.kind==="url"?" 같은 서비스 계정으로 연결한 뒤":""}{item.workUpdated?" 이어서 작업에서":""} 복원하세요.</p>}
+          {item.installed&&!item.blocked&&<p>대화창에서 <b>@{item.name}</b> 입력으로도 실행할 수 있습니다.</p>}
           {item.owned&&<div className="pl-line"><span>
             {(item.users?.length||item.orgs?.length)?"동료 "+(item.users?.length??0)+"명 · 조직 "+(item.orgs?.length??0)+"곳에 직접 공유 중":item.marketVersion?"직접 공유 없음":"나만 사용"}
           </span><button className="secondary" onClick={()=>show("share")}><Icon name="people" size={16}/>공유 설정</button></div>}
@@ -469,14 +469,15 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
             <div className="pl-actions"><button className="secondary" onClick={()=>confirm(false)}>취소</button>
               <button className="primary" onClick={()=>mutate(item.owned?"delete":"remove")}>{item.owned?"삭제하기":"제거하기"}</button></div>
           </div>:<div className="pl-actions">
-            {!preview&&<button className="secondary" onClick={()=>{setPreview(true);body.current?.scrollTo(0,0);}}>미리보기</button>}
+            {!item.blocked&&!preview&&<button className="secondary" onClick={()=>{setPreview(true);body.current?.scrollTo(0,0);}}>미리보기</button>}
             {item.installed?<><button className="pl-text-danger" onClick={()=>confirm(true)}>
               <Icon name="trash" size={16}/>{item.owned?"삭제":"내 플러그인에서 제거"}</button>
-              <button className="primary" onClick={()=>launch(item)}><Icon name="chat" size={17}/>대화에서 실행</button></>:
-              <button className="primary" onClick={()=>mutate("add",{permissions:item.permissions})}><Icon name="plus" size={16}/>내 플러그인에 추가</button>}
+              {!item.blocked&&<button className="primary" onClick={()=>launch(item)}><Icon name="chat" size={17}/>대화에서 실행</button>}</>:
+              !item.blocked&&<button className="primary" onClick={()=>mutate("add",{permissions:item.permissions})}><Icon name="plus" size={16}/>내 플러그인에 추가</button>}
           </div>}
         </>}
         {page==="share"&&item&&catalog&&<ShareTargets account={account} item={item} catalog={catalog}
+          held={item.versions.some(v=>v.version===item.latest&&v.blocked)}
           save={(users,orgs)=>mutate("share",{users,orgs})}/>}
       </fieldset>
       {busy&&<p role="status" className="pl-feedback">처리 중…</p>}

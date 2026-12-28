@@ -1,4 +1,5 @@
 from . import runs
+from .postgres import StorageUnavailable
 from .chat_timing import ChatTiming
 from .compaction import context_settings
 from .download import attachment_response
@@ -56,7 +57,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     @asynccontextmanager
     async def lifespan(app):
         nonlocal worker
-        worker = uid("web")
+        worker = uid("stream-" if direct_chat else "web")
         days = int(getattr(app.state, "retention_days", os.getenv("CHATNEXT_RETENTION_DAYS", "90")))
         if days < 1:
             raise ValueError("positive_retention_required")
@@ -71,11 +72,14 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     continue
 
         async def monitor():
+            watch = runs.PeerWatch() if direct_chat else None
             while True:
                 await asyncio.sleep(2)
                 try:
-                    cancelled = await asyncio.to_thread(runs.heartbeat, store, worker)
+                    cancelled = await asyncio.to_thread(runs.heartbeat, store, worker, tuple(active), watch)
                 except (ConnectionError, TimeoutError):
+                    if watch is not None:
+                        watch.stalled(())
                     continue
                 for rid in cancelled:
                     if rid in active:
@@ -524,6 +528,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         thread_only = provider is not default_provider and not common
         automatic = getattr(p, "auto_tools", False)
         retry_of = getattr(p, "retry_of", None)
+        resume_of = getattr(p, "resume_of", None)
+        if resume_of and (not isinstance(p, DirectSend) or not common or studio or retry_of or p.target or p.web or p.correction
+                          or p.onedit or p.connector or p.connectors or restricted_input(p)):
+            raise HTTPException(409, "resume_unavailable")
         if retry_of and (p.target or p.web or p.correction):
             raise HTTPException(400, "incompatible_retry_options")
         if automatic and (selected is None or p.web or p.history or p.correction):
@@ -621,15 +629,18 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 eligible = (db.execute("select personalize from users where id=?", (o,)).fetchone()[0]
                             if automatic else p.history)
                 allowed = work.spaces(db, o, workspace, eligible and not thread_only)
+            resume_blocked = None
             if common:
                 if work is None or not hasattr(store, "live_sources"):
                     raise HTTPException(403, "model_unavailable")
                 masked = work.accounts.blocked(db, o, common[provider.key])
                 limited = work.accounts.blocked_live(db,o,store.live_sources,provider.key,workspace)
-                if limited.intersection(p.files) or p.target in limited:
+                if limited.intersection(p.files) or p.target in limited or resume_of in limited:
                     raise HTTPException(403, "connected_source_unavailable")
-                if masked.intersection(p.files) or p.target in masked:
+                if masked.intersection(p.files) or p.target in masked or resume_of in masked:
                     raise HTTPException(403, "previous_private")
+                if resume_of:
+                    resume_blocked = masked | limited
             for sid in p.files:
                 access = one(db, "sources", sid, o)["approved"]
                 if work:
@@ -657,10 +668,15 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
                 # Only the member chat with an installed collection service can offer the local form.
                 turn_store.collection_enabled = bool(
-                    common and automatic and not (studio or plugin or p.target or writing_spec)
+                    common and automatic and not (resume_of or studio or plugin or p.target or writing_spec)
                     and (not p.onedit or p.onedit.get("mode") == "file")
                     and getattr(getattr(app.state, "team_link", None), "panel", None)
                 )
+                if resume_of:
+                    from ..partial import resume
+                    if resume_blocked is None:
+                        raise HTTPException(409, "resume_unavailable")
+                    turn_store.partial_answer = resume(db, o, parent, p, key, epoch, resume_blocked)
                 if studio:
                     turn_store.auto_memory = False
                     turn_store.studio = True
@@ -729,31 +745,48 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 index.submit_file(o,source,current=True)
         events = asyncio.Queue()
         listening = True
+        ended = False
 
         async def emit(kind, data):
+            nonlocal ended
             if timing:
                 timing.event(kind, data, listening)
             if listening:
                 events.put_nowait((kind, data))
+            if kind == "done":
+                ended = True
             if common and kind == "phase" and data in ("policy_content", "policy_format"):
                 await asyncio.to_thread(runs.report_phase, store, o, cid, rid, data)
 
         if timing:
             timing.admit()
-        job = asyncio.create_task(generate(turn_store, o, rid, p, provider, emit))
+        async def run_generation():
+            try:
+                await generate(turn_store, o, rid, p, provider, emit)
+            except StorageUnavailable:
+                # The completion handler also covers cancellation before start.
+                return
+
+        job = asyncio.create_task(run_generation())
         active[rid] = (o, job)
 
         def completed(t):
             active.pop(rid, None)
             if timing and not timing.finished:
                 timing.event("done", {"status": "interrupted"}, listening)
-            # Covers cancellation before the coroutine starts and unexpected process errors.
-            with store.db() as db:
-                changed = db.execute(
-                    "update turns set status='interrupted' where id=? and status='running'",
-                    (rid,),
-                ).rowcount
-            if changed and listening:
+            if ended:
+                return
+            # Even if storage is still down, terminate the event stream. The
+            # surviving server's lease monitor can clean up the abandoned turn.
+            try:
+                with store.db() as db:
+                    db.execute(
+                        "update turns set status='interrupted' where id=? and status='running'",
+                        (rid,),
+                    )
+            except StorageUnavailable:
+                pass
+            if listening:
                 events.put_nowait(("done", {"status": "interrupted", "turn": rid}))
 
         job.add_done_callback(completed)

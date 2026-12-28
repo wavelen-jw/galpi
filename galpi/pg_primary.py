@@ -51,6 +51,7 @@ def _provision(root, pg, namespace, objects=None):
         pg.execute(CONNECTORS_FILE.read_text(encoding="utf-8"))
         pg.execute(PLUGINS_FILE.read_text(encoding="utf-8"))
         pg.execute(MARKET_FILE.read_text(encoding="utf-8"))
+        pg.execute(MARKET_FILE.with_name("market_skill_editions.sql").read_text(encoding="utf-8"))
         pg.execute("INSERT INTO _galpi_primary(token,version) VALUES(%s,%s)", (token, VERSION))
         pg.execute("INSERT INTO index_clock(tick) VALUES (1) ON CONFLICT DO NOTHING")
         pg.execute(

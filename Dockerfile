@@ -26,4 +26,4 @@ RUN ln -s "releases/$ONEDIT_VERSION" .onedit/current \
 USER 10001:10001
 RUN python -c "import galpi.standalone, galpi.website; from galpi.plugin_examples import example; example('html'); example('zip')"
 EXPOSE 8000
-CMD ["python","-m","uvicorn","galpi.standalone:create_site","--factory","--host","0.0.0.0","--port","8000","--no-access-log"]
+CMD ["python","-m","uvicorn","galpi.standalone:create_site","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","30","--no-access-log"]

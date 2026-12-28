@@ -1,7 +1,7 @@
 import {useState, useEffect, useRef, type KeyboardEvent,type Dispatch,type SetStateAction} from "react";
 import {Icon, useAction} from "./ui";
 import {PluginLibrary, type PluginItem, type LibraryEntry} from "./PluginLibrary";
-import {pluginRequest,usePluginLaunch,type PluginTicket} from "./PluginService";
+import {blockedNotice,pluginRequest,usePluginLaunch,usePluginWatch,type PluginTicket} from "./PluginService";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
 import {flushPluginWork} from "./pluginAccount";
 import "./plugins.css";
@@ -45,34 +45,12 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     setRunning(prev=>prev?.binding===binding?prev:undefined); open(false); start(false); hide("");
   },[binding,account]);
 
-  const expired=useAction((run:string)=>{
+  const expired=useAction((run:string,blocked=false)=>{
     if(active?.run!==run)return;
     setRunning(prev=>prev?.run===run?undefined:prev);
-    if(!library)fail(expiredNotice);
+    if(!library)fail(blocked?blockedNotice:expiredNotice);
   });
-  useEffect(()=>{
-    if(!active)return;
-    let cancelled=false,checking=false;
-    async function check(){
-      if(cancelled||checking||!active||document.hidden)return;
-      checking=true;
-      try {
-        const valid=await pluginRequest<boolean>(account,{action:"check",run:active.run});
-        if(valid!==true&&!cancelled)expired(active.run);
-      } catch { /* A transient network failure is retried. All capabilities are checked server-side. */ }
-      finally { checking=false; }
-    }
-    void check();
-    const timer=window.setInterval(check,20000);
-    document.addEventListener("visibilitychange",check);
-    window.addEventListener("focus",check);
-    return ()=>{
-      cancelled=true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange",check);
-      window.removeEventListener("focus",check);
-    };
-  },[account,active,epoch,library,expired]);
+  usePluginWatch(account,active?.run,expired,epoch);
 
   const matching=!!account && !literal && /^@[^\n]{0,100}$/.test(text) && dismissed!==text;
   const term=text.slice(1).trim().toLocaleLowerCase();
@@ -80,7 +58,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     let current=true;
     setItems(undefined);
     if(matching) pluginRequest<{items:PluginItem[]}>(account,{action:"list"}).then(data=>{
-      if(current) setItems(data.items.filter(p=>p.installed));
+      if(current) setItems(data.items.filter(p=>p.installed&&!p.blocked));
     }).catch(()=>{if(current) setItems([]);});
     return ()=>{current=false;};
   },[account,matching,epoch]);
@@ -98,7 +76,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     if(!account||pending)return;
     const current=++generation.current;
     open(false); start(true);
-    fail(prev=>prev===expiredNotice?"":prev);
+    fail(prev=>prev===expiredNotice||prev===blockedNotice?"":prev);
     try {
       const result=await connection.launch({action:"run",id:item.id,version:item.version});
       if(!result)return;

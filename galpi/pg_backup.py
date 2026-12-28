@@ -39,6 +39,8 @@ def _links(pg, links, quiesced):
 TRANSIENT = (
     "editor_transient",
     "galpi_connector_results",
+    "galpi_connector_logins",
+    "galpi_oauth",
     "team_live_approvals",
     "team_panels",
     "team_entries",
@@ -173,6 +175,15 @@ def restore(src, dest, expected):
                 else:
                     continue
                 pg.execute("UPDATE galpi_connectors SET config=%s WHERE id=%s", (json.dumps(item), key))
+        if pg.execute("SELECT to_regclass('galpi_oauth')").fetchone()[0]:
+            pg.execute("DELETE FROM galpi_oauth")
+        # A snapshot may predate a suspension, emergency block or access
+        # withdrawal. Require a site operator to reconcile before reopening.
+        if pg.execute("SELECT to_regclass('galpi_market')").fetchone()[0]:
+            pg.execute("""INSERT INTO settings VALUES('market.recovery','1')
+                          ON CONFLICT(name) DO UPDATE SET value='1'""")
+            if pg.execute("SELECT to_regclass('galpi_connector_logins')").fetchone()[0]:
+                pg.execute("DELETE FROM galpi_connector_logins")
         # A private IP can identify an entirely different service on another network.
         from .plugin_admin import SETTING as web_apps
         row = pg.execute("SELECT value FROM settings WHERE name=%s", (web_apps,)).fetchone()

@@ -70,6 +70,28 @@ def proposal(client, path):
     return last["receipts"][-1].get("collectionPlan")
 
 
+def test_continuation_does_not_offer_another_collection(manager, site, monkeypatch):
+    path = _thread(manager, LUNA)
+    model = site.models[0]
+    stream = model.stream
+    offers = []
+
+    async def record(inputs, tools, final, cap):
+        offers.append(any(t.get("name") == "prepare_collection" for t in tools))
+        async for event in stream(inputs, tools, final, cap):
+            yield event
+
+    monkeypatch.setattr(model, "stream", record)
+    model.replies = ["작성 절차 첫째", "둘째"]
+    tid = say(manager, path, "luna", "자료 취합 절차를 설명해 줘")
+    with manager.web.db() as db:
+        db.execute("UPDATE turns SET status='interrupted',receipts=? WHERE id=?",
+                   ('[{"operation":"partial_answer"}]', tid))
+    say(manager, path, "luna", "이어서 작성", resume_of=tid)
+    assert offers == [True, False]
+    assert manager.get(JOBS).json() == []
+
+
 def test_member_proposal_does_not_create_or_disclose(manager, site, browsers):
     p = site.models[0]
     path = _thread(manager, LUNA)

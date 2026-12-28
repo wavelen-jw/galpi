@@ -1,10 +1,12 @@
 """Fence abandoned generations without interrupting another web process."""
 
 import json
+import time
 
 from .store import dump, now
 
-TTL = 120
+# Keep room for a short writer promotion and renew well before expiry.
+TTL = 24
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_leases(
@@ -72,23 +74,55 @@ def seen(db, owner, turn):
             return
 
 
-def heartbeat(store, worker):
+class PeerWatch:
+    """Detect a stalled peer only across consecutive successful writer probes."""
+
+    def __init__(self):
+        self.previous = {}
+        self.checked = None
+
+    def stalled(self, leases):
+        current = time.monotonic()
+        if self.checked is None or current - self.checked > 3.5:
+            self.previous.clear()
+        self.checked = current
+        self.previous = {lease: self.previous.get(lease, current) for lease in leases}
+        return [turn for (turn, _, _), start in self.previous.items() if current-start >= 6]
+
+
+def heartbeat(store, worker, active=None, watch=None):
     stamp = now()
     with store.db() as db:
         if not db.execute(
             "SELECT 1 FROM turns WHERE status='running' LIMIT 1"
         ).fetchone():
+            if watch is not None:
+                watch.stalled(())
             return []
         db.execute("BEGIN IMMEDIATE")
+        if watch is not None:
+            # Only new workers renew on each tick. Older versions, requests
+            # without a checkpoint and a newly restarted monitor retain TTL.
+            rows = db.execute("""SELECT l.turn,l.worker,l.expires FROM run_leases l
+                JOIN turns t ON t.id=l.turn WHERE l.worker<>? AND l.worker LIKE 'stream-%'
+                AND t.status='running' AND t.answer<>''""", (worker,))
+            stale = watch.stalled(tuple(r) for r in rows)
+            if stale:
+                db.execute("""UPDATE turns SET status='interrupted' WHERE status='running'
+                    AND id IN (SELECT value FROM json_each(?))""", (dump(stale),))
         db.execute(
             """UPDATE turns SET status='interrupted' WHERE status='running'
                   AND NOT EXISTS (SELECT 1 FROM run_leases WHERE turn=turns.id AND expires>?)""",
             (stamp,),
         )
-        db.execute(
-            "UPDATE run_leases SET expires=? WHERE worker=? AND expires<?",
-            (stamp + TTL, worker, stamp + TTL // 2),
-        )
+        # If final cleanup failed during an outage, do not keep renewing a
+        # request after its task has already left the worker.
+        if active is None or active:
+            db.execute(
+                """UPDATE run_leases SET expires=? WHERE worker=? AND expires<?
+                   AND (?=1 OR turn IN (SELECT value FROM json_each(?)))""",
+                (stamp + TTL, worker, stamp + TTL, active is None, dump(active or [])),
+            )
         return [
             r[0]
             for r in db.execute(

@@ -1,5 +1,6 @@
 """Galpi ASGI factory. No listening socket, mounted drive or external service on import."""
 
+import json
 from functools import partial, wraps
 
 from fastapi import HTTPException
@@ -29,9 +30,13 @@ def _references(app, provider, skills):
             return ref
         provider = app.state.provider_for_owner(o)
         with store.db() as db:
-            row = db.execute("""select t.workspace,t.epoch,t.provider,u.personalize
+            row = db.execute("""select t.workspace,t.epoch,t.provider,u.personalize,t.status,t.receipts
                                 from turns t join users u on t.owner=u.id and t.epoch=u.epoch
-                                where t.owner=? and t.id=? and t.status='completed'""", (o, tid)).fetchone()
+                                where t.owner=? and t.id=? and t.status in ('completed','interrupted')""", (o, tid)).fetchone()
+            if row and row["status"] == "interrupted" and not any(
+                r.get("operation") == "partial_answer" for r in json.loads(row["receipts"])
+            ):
+                raise HTTPException(404, "reference_unavailable")
             if row:
                 from .shared import Member
                 original_key=row["provider"].partition("/history=")[0]
