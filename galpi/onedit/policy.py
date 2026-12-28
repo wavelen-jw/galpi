@@ -227,7 +227,7 @@ class Session:
                         if self.draft.get('template'):
                             from . import templates
                             templates.validate(db,self,self.draft)
-                        check(record(db,self.owner,self.draft['source'])['hash']==permit['file']['sha256'])
+                        check(record(db,self.owner,self.draft['source'])['hash']==self.draft.get("originalHash", permit['file']['sha256']))
                     if permit['remaining']==1:
                         self.incoming=self.draft
                 permit['remaining']-=1

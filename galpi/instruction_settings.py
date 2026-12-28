@@ -47,9 +47,9 @@ def save(store, revision, values, defaults) -> str | Literal[False] | None:
 
 
 STEPS = {
-    "system": ("전체 공통", "모델별 추가 지침은 일반 답변과 1차 집필에 적용됩니다. 2차 편집은 공통 지침만 사용합니다. 간소화된 호출은 인용 근거가 있을 때만 출처 지침을 보냅니다."),
+    "system": ("전체 공통", "모델별 추가 지침은 일반 답변과 1차 집필에 적용됩니다. 보도자료 단일 집필은 공통 지침을 사용합니다. 2차 편집은 공통 지침만 사용합니다. 간소화된 호출은 인용 근거가 있을 때만 출처 지침을 보냅니다."),
     "first": ("의도분석", "자동 모드에서 일반 답변을 하거나 작성 스킬을 선택합니다. 도구가 필요하면 허용된 범위에서 요청 후 이어서 답합니다."),
-    "draft": ("1차 집필", "서로 다른 스킬을 함께 쓰면 집필과 서식을 한 번에 적용합니다. 주간업무보고 취합은 첫 쪽 요약만 한 번 작성합니다."),
+    "draft": ("1차 집필", "보도자료는 선택한 모델이 서식까지 한 번에 작성합니다. 서로 다른 스킬을 함께 쓰면 집필과 서식을 한 번에 적용합니다. 주간업무보고 취합은 첫 쪽 요약만 한 번 작성합니다."),
     "layout": ("2차 서식 적용", "Gemma 4 31B가 사용자 요청 원문과 1차 원고에 편집 공통 지침과 선택한 서식을 적용합니다. 이전 대화와 원자료는 다시 보내지 않습니다. 스킬마다 따로 수정할 수 있습니다."),
     "edit": ("부분 수정·후속", "부분 수정은 2차 서식 적용을 건너뜁니다. 이전 보고서 관련 지침은 해당 원문을 참조할 때만 사용합니다."),
 }
@@ -91,7 +91,7 @@ def registry():
             add("first", "purpose_" + key, "자동 선택 설명 · " + title, p.PURPOSES[key], 500)
         label = title + (" · 자동 / 직접" if key in p.PROFILES else " · 직접")
         add("draft", p.draft_key(key), label, p.REPORT_DRAFT if key == "policy-report" else p.author_guide(item), 6000)
-        add("layout", "format_" + key, title, item.get("principles", p.REPORT_SHAPE), 6000)
+        add("draft" if item.get("singlePass") else "layout", "format_" + key, title + " · 집필 시 적용 서식" if item.get("singlePass") else title, item.get("principles", p.REPORT_SHAPE), 6000)
     add("draft", "draft_public-report", "스킬 없이 공공보고서 서식 지정", p.author_guide(dict(title="공공보고서")))
     add("layout", "format_public-report", "스킬 없이 공공보고서 서식 지정", p.REPORT_SHAPE, 6000)
     add("draft", "pair", "서식·제출본으로 작성 스킬 만들기", PAIR, 3000)

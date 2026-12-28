@@ -15,10 +15,12 @@ import {StudioHistory} from "./StudioHistory";
 import {studioRun, getStudioData} from "./studioRun";
 import {Icon, Modal} from "./ui";
 import type {WritingFiles} from "./WritingSkills";
+import type {LayoutMap} from "./layoutProposal";
+import {TemplateShelf} from "./TemplateShelf";
 import "./skillStudio.css";
 
 export type StudioOptions={model:string; models:ModelInfo[];account:string};
-type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:(SkillPin & {owned?:boolean})[];
+type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:(SkillPin & {owned?:boolean;starterPrompt?:string})[];
   original?:Skill;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
 type SkillPin=Pick<PersonalSummary,"key"|"sha256"|"title">;
 const pin=({key,sha256,title}:SkillPin)=>({key,sha256,title});
@@ -27,23 +29,27 @@ type AnswerLink={chat:string;id:string};
 type SavedResult=Omit<NonNullable<Trial["result"]>,"answer"|"control"> & {answer?:AnswerLink;control?:AnswerLink};
 const link=(a?:TrialAnswer)=>a && {chat:a.chat,id:a.turn.id};
 type Material=Attachment & {linked?:boolean};
-type Snapshot={base?:string;model:string;trialModel:string;request:string;materials:Material[];skills:SkillPin[];market?:MarketFields;
+type Snapshot={layoutMap?:LayoutMap;base?:string;model:string;trialModel:string;request:string;materials:Material[];skills:SkillPin[];market?:MarketFields;
   turns:TurnPin[];draft:Draft;trial:Omit<Trial,"result"|"previous">;result?:SavedResult;previous?:SavedResult};
 type Book={revision:string;snapshot?:Snapshot;saved?:Snapshot};
 const reference=(r:Trial["result"]):SavedResult|undefined=>r && {...r,answer:link(r.answer),control:link(r.control)};
 const body=(d:Draft)=>d.rules.map(ruleText).join("\n").trim();
-const metadata=(s?:Skill):MarketFields=>({tags:s?.tags,outputType:s?.outputType,connection:s?.connection});
+const metadata=(s?:Skill):MarketFields=>({documentStyle:s?.documentStyle,tags:s?.tags,outputType:s?.outputType,connection:s?.connection});
 type Task="create"|"trial"|"saving"|"loading";
 
 export function SkillStudio({auth,files,options,catalog,original,back,saved,openTrial}:Props) {
   const {models,account}=options;
   const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
-  const [trialModel,chooseTrial]=useState(model);
+  const [trialModel,chooseTrial]=useState(()=>models.find(m=>m.id==="luna")?.id??model);
+  const starter=catalog.find(s=>s.key==="press-release")?.starterPrompt;
   const [request,describe]=useState("");
   const [turns,select]=useState<SelectedTurn[]>([]);
   const [skills,include]=useState<SkillPin[]>(original?[pin(original)]:[]);
   const [materials,attach]=useState<Material[]>([]);
   const [draft,edit]=useState(()=>initial(original));
+  const savedLayout=useRef<LayoutMap|undefined>(undefined);
+  const [layoutMap,mapLayout]=useState<LayoutMap>();
+  const [editing,reviewFile]=useState<string>();
   const [market,setMarket]=useState(()=>metadata(original));
   // A lookup is a temporary grant. Keep it out of draft checkpoints and published skills.
   const [selection,setSelection]=useState<{scope:string; pick:ConnectorPick}>();
@@ -125,7 +131,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   function checkpoint(){
     const {result,previous,...input}=trial;
     const snapshot:Snapshot={base:original?.sha256,model,trialModel,request,materials,skills,turns:turns.map(turnPin),
-      draft,market,trial:input,result:reference(result),previous:reference(previous)};
+      draft,market,layoutMap,trial:input,result:reference(result),previous:reference(previous)};
     const seq=edits.current;
     const write=queue.current.then(async()=>{
       if(published.current || recorded.current>=seq)return;
@@ -157,6 +163,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     revision.current=book.revision;
     const legacy=!book.snapshot && storage.read(slot);
     const pending=book.snapshot ?? (legacy?JSON.parse(legacy) as Snapshot:undefined);
+    savedLayout.current=book.saved?.layoutMap;
     const savedDraft=book.saved?.draft;
     let base=initial(original);
     if(original && savedDraft){
@@ -193,6 +200,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
       if(answer || control)return {...r,answer,control};
     }
     const [result,previous]=await Promise.all([readResult(s.result),readResult(s.previous)]);
+    mapLayout(s.layoutMap);
     if(pending?.market)setMarket(pending.market);
     test({...s.trial,result,previous});
     if(models.some(m=>m.id===s.model))choose(s.model);
@@ -217,6 +225,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   function reset(){
     if(!confirm("이 임시저장본을 비울까요? 이전 실행 기록과 저장한 스킬은 유지됩니다."))return;
     describe("");select([]);include(original?[pin(original)]:[]);attach([]);edit(baseline??initial(original));
+    mapLayout(savedLayout.current);reviewFile(undefined);
     setMarket(metadata(original));setSelection(undefined);test(blankTrial);setExpand(true);changed();
   }
   const cancel=()=>active.current?.abort();
@@ -267,8 +276,23 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         <h3 ref={review} tabIndex={-1}>지침 검토와 편집</h3>
         <p>근거를 확인하고 일회성 조건, 실명, 수치와 철회한 요청은 지워 주세요.</p>
         <fieldset className="skill-form" disabled={locked}>
+          {!original && starter && !fields.prompt && !draft.title && !draft.description &&
+            <button className="secondary" type="button" onClick={()=>{
+              edit({title:"나의 보도자료",description:"정책 변화와 성과를 언론에 알리는 보도자료 작성",
+                rules:starter.split(/\n(?=## )/).map(text=>({text,refs:[]})),sources:{}});
+              setExpand(false);
+              setMarket({...market,documentStyle:"press"});changed();
+            }}>보도자료 지침으로 시작</button>}
           <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
             change={patch=>{edit({...draft,...patch});changed();}}/>
+          <label>한/글 서식
+            <select aria-label="한/글 서식" value={market.documentStyle??""} onChange={e=>{
+              setMarket({...market,documentStyle:e.target.value==="press"?"press":undefined});changed();
+            }}>
+              <option value="">일반 문서</option><option value="press">보도자료</option>
+            </select>
+          </label>
+          {market.documentStyle==="press" && <small>선택한 모델이 한 번에 집필합니다. 온편집에서 발표 정보와 담당자 표를 확인하고 수정할 수 있습니다.</small>}
           <MarketEditor auth={auth} value={market} model={trialModel} workspace={files.workspace} onChange={value=>{
             if(value.connection?.id!==market.connection?.id)setSelection(undefined);
             setMarket(value);changed();
@@ -287,6 +311,12 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         </fieldset>
       </div>
       <div className="studio-test" ref={trialPanel} tabIndex={-1}>
+        <TemplateShelf key={JSON.stringify([account,files.workspace])} auth={auth} files={files} locked={locked}
+          model={trialModel} mapping={layoutMap} editing={editing} review={reviewFile}
+          choose={map=>{mapLayout(map);changed();}}
+          open={trial.result?.answer?template=>void perform("loading",async()=>{
+            await checkpoint();openTrial({...trial.result!.answer!,template});
+          }):undefined}/>
         <SkillTrial model={trialModel} models={models} setModel={v=>{setSelection(undefined);chooseTrial(v);changed();}} turns={turns}
           account={account} auth={auth} workspace={files.workspace} connection={normalizedMarket(market).connection}
           selectedSource={selected} selectSource={pick=>setSelection(pick?{scope,pick}:undefined)}
@@ -309,7 +339,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
           {(request || turns.length>0 || materials.length>0 || fields.prompt || trial.question || market.connection
             || market.tags?.length || market.outputType) && <button className="secondary" disabled={locked} onClick={reset}>{original?"편집 초기화":"새 초안"}</button>}
           <button className="secondary" disabled={locked} onClick={()=>void perform("loading",checkpoint)}>임시저장</button>
-          <button className="primary" disabled={locked || blocked || !validFields(fields)} onClick={()=>void perform("saving",save)}>
+          <button className="primary" disabled={locked || !!editing || blocked || !validFields(fields)} onClick={()=>void perform("saving",save)}>
             {original?.sharingPaused?"나만 사용으로 저장":original?"변경 사항 저장":"내 스킬로 저장"}</button>
         </div>
       </div>

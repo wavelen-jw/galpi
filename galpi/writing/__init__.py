@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from galpi.backend.store import digest
-from .profiles import PROFILES, POLICY_SHAPE, REPORT_SHAPE, SHARED, SOURCE_RULES, STYLES, author_guide
+from .profiles import PRESS_CONTENT, PROFILES, POLICY_SHAPE, REPORT_SHAPE, SHARED, SOURCE_RULES, STYLES, author_guide
 from .profiles import REPORT as REPORT
 
 
@@ -56,6 +56,9 @@ def catalog():
                             methodSha256=expected, version=11 if style == "public-report" else 6)
                 if key == "policy-report":
                     item.update(version=22, shared=SOURCE_RULES, principles=POLICY_SHAPE)
+                if key == "press-release":
+                    item.update(version=7, shared=PRESS_CONTENT, singlePass=True)
+                    item["starterPrompt"] = _guide(item)
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
         if not PROFILES.keys() <= {item["key"] for item in result}:

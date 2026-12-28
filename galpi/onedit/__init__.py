@@ -116,6 +116,9 @@ class Bridge(Policy):
             raise HTTPException(422,'editor_input') from None
 
     def action(self,db,owner,name,d,plugins=None):
+        if name == "template-scan":
+            from .layout_map import inspect
+            return inspect(self.store, db, owner, d.get("handle"))
         if name in ("templates","template-add","template-remove"):
             return templates.action(self.store,db,owner,name,d)
         if name == "personal-save" and isinstance(d.get("connection"), dict):
@@ -127,7 +130,7 @@ class Bridge(Policy):
             registry.validate_reference(db, owner, d["connection"].get("id"))
         if name.startswith("studio-") or name == "personal-delete" or (name == "personal-save" and "studioRevision" in d):
             from ..writing import notebook
-            return notebook.action(db, owner, name, d)
+            return notebook.action(db, owner, name, d, store=self.store)
         if name.startswith("personal-"):
             return personal_skills.action(db, owner, name, d)
         if name == "writing-skills":
@@ -177,6 +180,9 @@ class Bridge(Policy):
             return checkpoints.attach(db,s,d)
         if name=='checkpoint-place':
             return checkpoints.change_scope(db,s,d)
+        if name == 'template-open':
+            from .template_fill import download
+            return download(self.store, db, s, d)
         if name=='checkpoint-open':
             return checkpoints.download(db,s,d)
         if name=='close':
@@ -537,6 +543,10 @@ def install(app):
                 return result
             limit = forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536
             d=await payload(request,1_048_576 if action == "studio-checkpoint" else limit)
+            if action == "template-preview":
+                from .layout_preview import preview
+                result = await asyncio.to_thread(preview, bridge, owner, d)
+                return JSONResponse(result, headers={"Cache-Control":"private, no-store"})
             if action == "weekly-compile":
                 from .weekly import compile_weekly
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))

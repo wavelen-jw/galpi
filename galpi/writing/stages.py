@@ -96,9 +96,14 @@ class Plan:
     method: str
     finish: str = FINISH
     compression: str = PAGE
+    single_pass: bool = False
+
+    @property
+    def writing(self):
+        return self.content + "\n" + self.method if self.single_pass else self.content
 
     def record(self, proof):
-        proof.update(singlePass=False, deliveredSha256=digest(self.content.encode()),
+        proof.update(singlePass=self.single_pass, deliveredSha256=digest(self.writing.encode()),
                      formatSha256=digest(self.method.encode()))
 
     def compose(self, items, question, draft, info, *, isolated=False):
@@ -152,13 +157,13 @@ def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT, config=N
         # Only the server's role binding is trusted, never the example's instructions.
         content += "\n" + guide
         layout = guide
-    if not system_draft:
+    if not system_draft and not item.get("singlePass"):
         content += "\n" + DRAFT_ROLE
     key = item["key"]
     config = config or {}
     compression = config.get("page", PAGE) if key == "policy-report" or layout == REPORT_SHAPE else ""
     return Plan(key, config.get(draft_key(key), content), config.get("format_" + key, layout),
-                config.get("finish", FINISH), compression)
+                config.get("finish", FINISH), compression, bool(item.get("singlePass")))
 
 
 def delivered_document(answer):

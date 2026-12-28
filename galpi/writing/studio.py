@@ -33,6 +33,7 @@ class Linked(personal.Payload):
 
 class Trial(personal.Payload):
     studio: Literal["test"]
+    documentStyle: Literal["press"] | None = None
     prompt: str = Field(min_length=1, max_length=4000)
     attachments: list[Linked] = Field(default_factory=list, max_length=personal.MAX_MATERIALS)
     existing: personal.Pin | None = None
@@ -161,6 +162,8 @@ def bind(db, owner, spec, params, store, destination, workspace):
     if isinstance(request, Control):
         return context
     if isinstance(request, Trial):
+        if request.documentStyle == "press":
+            receipt.update(style="press", singlePass=True)
         if request.connection:
             from ..connectors import skill_use
             receipt["connectionUse"] = skill_use(store, request.connection.model_dump())

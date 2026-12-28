@@ -37,7 +37,7 @@
 
 ### 편집 중인 문서에서 검토하기
 
-온편집 2.1.14 연동 기준으로 개인 문서와 편집 권한이 있는 공동 문서에서 사용할 수 있습니다.
+온편집 2.1.18 연동 기준으로 개인 문서와 편집 권한이 있는 공동 문서에서 사용할 수 있습니다.
 
 1. 문장이나 셀 안의 글을 선택하고 온편집의 **메모**에서 의견을 추가합니다. 기존 메모는 **수정·삭제**에서 관리합니다. 단순한 중첩 표는 3단까지 메모 편집을 지원합니다.
 2. **메모로 수정**에서 원문과 메모를 확인합니다. 선택한 메모가 대화 입력창 위에 표시됩니다. 요청을 보내면 해당 메모 내용이 대화에 남습니다. 메모 작성자 정보나 다른 메모 목록을 수정 요청에 덧붙이지 않습니다.
@@ -79,7 +79,7 @@
 
 ## 선택형 온편집 연결
 
-갈피의 실시간 공동편집에는 온편집 **2.1.14** 키트를 권장합니다. 2.1.0부터 같은 버전의 세 구성품을 함께 사용하면 직접 종료 방식을 지원합니다. 공동 서버가 없는 환경에서는 개인 편집과 파일 공유를 계속 사용할 수 있습니다.
+갈피의 실시간 공동편집에는 온편집 **2.1.18** 키트를 권장합니다. 2.1.0부터 같은 버전의 세 구성품을 함께 사용하면 직접 종료 방식을 지원합니다. 공동 서버가 없는 환경에서는 개인 편집과 파일 공유를 계속 사용할 수 있습니다.
 
 ### 기존 서비스 전환 순서
 
@@ -101,34 +101,25 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 
 #### 긴 그림이 포함된 HWPX와 파일 놓기
 
-온편집 2.1.14 기반 갈피 수정본은 `2.1.14-galpi.1`입니다. 기존 2.1.14와 다른 키트입니다. 개인 편집의 파일 선택·드롭·업무공간 열기는 모두 같은 검증 경로를 사용합니다. 파일을 놓으면 이름과 저장 위치를 확인한 뒤 올리며, 편집 중인 문서가 저장되지 않았으면 교체하지 않습니다.
+온편집 2.1.18에 기존 갈피 수정본의 긴 그림 처리가 포함되어 별도 패치를 적용할 필요가 없습니다. HWPX 본문 PNG·JPEG의 한 변은 12,288픽셀까지 지원합니다. 임베드의 그림당 500만 픽셀, 전체 800만 픽셀 및 메모리 제한은 유지됩니다. 개인 편집기에서 파일을 놓으면 사용자가 확인한 뒤에만 업로드합니다.
 
-독립판과 임베드의 문서 열기 함수가 다릅니다. [엔진 수정분](../scripts/onedit-2114-image-edge.patch)은 Core `086a4d6c1999d0793a828fcb235a92c44b6c8e5e` 기준입니다. HWPX 본문의 PNG·JPEG 한 변 상한을 독립판과 같은 12,288픽셀로 맞췄습니다. 임베드의 그림당 500만 픽셀과 문서당 800만 픽셀, 압축 해제·메모리·미리보기 검사는 유지합니다. 그림을 변환하거나 검사를 생략하지 않습니다.
+다음 키트로 교체할 때는 격리된 PostgreSQL 시험 환경에서 `GALPI_QA_OUT="$BUILD"`와 기존 공동작성 시험 문서 `GALPI_LINK_FIXTURE`를 지정하고 `scripts/galpi_teams_browser.py "$KIT" --editor-drop`으로 확인합니다. 같은 엔진의 두 열기 경로와 한도 초과 차단, Chrome 드롭·취소·다운로드·재열기·미저장 보호를 검사합니다.
 
-```sh
-KIT=/path/to/open2114-galpi-1/kit
-python3 scripts/stage_onedit.py --dev-2114-galpi-1 "$KIT" || exit 1
-BUILD=$(mktemp -d) || exit 1
-GALPI_ONEDIT_DEV_KIT=2.1.14-galpi.1 node_modules/.bin/vite build --base /work/ --outDir "$BUILD/dist"
-```
-
-새 빌드에는 같은 버전의 `.onedit/releases/2.1.14-galpi.1/`과 해당 키트의 공동편집 서버를 함께 사용하세요. 다음 키트로 교체할 때는 격리된 PostgreSQL 시험 환경에서 `GALPI_QA_OUT="$BUILD"`와 기존 공동작성 시험 문서 `GALPI_LINK_FIXTURE`를 지정하고 `scripts/galpi_teams_browser.py "$KIT" --editor-drop`으로 확인합니다. 같은 엔진의 두 열기 경로와 한도 초과 차단, Chrome 드롭·취소·다운로드·재열기·미저장 보호를 검사합니다.
-
-#### 기존 2.1.14 키트
+#### 온편집 2.1.18 키트
 
 다운로드 중 입력에 대한 상태 확인 수정은 2.1.1 임베드 런타임부터 포함됩니다. SDK만 바꾸면 적용되지 않습니다.
 
-공동편집의 수동 종료에는 `explicit-close-v1`을 지원하는 온편집 서버가 필요합니다. 온편집 2.1.14의 SDK·임베드 런타임·공동편집 서버를 한 세트로 사용합니다. 아래 명령은 기존 기본판을 유지하고 별도 폴더에 빌드합니다.
+공동편집의 수동 종료에는 `explicit-close-v1`을 지원하는 온편집 서버가 필요합니다. 온편집 2.1.18의 SDK·임베드 런타임·공동편집 서버를 한 세트로 사용합니다. 아래 명령은 기존 기본판을 유지하고 별도 폴더에 빌드합니다.
 
 ```sh
-KIT=/path/to/open2114/kit
+KIT=/path/to/open2118/kit
 (cd "$KIT" && sha256sum -c SHA256SUMS) || exit 1
-python3 scripts/stage_onedit.py --dev-2114 "$KIT" || exit 1
+python3 scripts/stage_onedit.py --dev-2118 "$KIT" || exit 1
 BUILD=$(mktemp -d) || exit 1
-GALPI_ONEDIT_DEV_KIT=2.1.14 node_modules/.bin/vite build --base /work/ --outDir "$BUILD/dist"
+GALPI_ONEDIT_DEV_KIT=2.1.18 node_modules/.bin/vite build --base /work/ --outDir "$BUILD/dist"
 ```
 
-배포할 때는 `$BUILD/dist`를 새 배포본의 `dist/`에 두고 `.onedit/releases/2.1.14/`를 함께 배치하세요. 새 배포본의 `.onedit/current`는 해당 버전을 가리켜야 합니다.
+배포할 때는 `$BUILD/dist`를 새 배포본의 `dist/`에 두고 `.onedit/releases/2.1.18/`를 함께 배치하세요. 새 배포본의 `.onedit/current`는 해당 버전을 가리켜야 합니다.
 
 사용자가 창을 닫거나 로그아웃해도 방과 문서는 남습니다. 개별 접속 자격은 유효 시간이 있으며 회원·게스트 권한을 확인해 갱신합니다. 같은 버전으로 재시작할 때는 기존 갈피 데이터와 온편집 작업 저장소를 함께 유지하고 같은 주소와 포트에서 `node start-workspace.mjs --resume work-XXXXXX`를 사용하세요.
 

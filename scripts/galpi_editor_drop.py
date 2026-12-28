@@ -34,6 +34,7 @@ def check_limits(kit):
         fixture("old", (4096, 575))
         fixture("wide", (4550, 575))
         fixture("tall", (575, 4550), fmt="JPEG")
+        fixture("max", (12288, 48))
         fixture("edge", (12289, 48))
         fixture("pixels", (5020, 1000))
         fixture("total", (4500, 1000), count=2)
@@ -44,7 +45,7 @@ def check_limits(kit):
             initSync({module:readFileSync('rhwp_bg.wasm')});
             const bytes = key => readFileSync(process.argv[1]+'/'+key);
             const host = key => H.openExternalDocument(bytes(key),'hwpx');
-            for(const key of ['old','wide','tall']){
+            for(const key of ['old','wide','tall','max']){
                 const a=host(key), b=H.openWorkspaceOwnerHwpx(bytes(key));
                 assert.equal(a.pageCount(),b.pageCount());
                 a.free(); b.free();
@@ -56,7 +57,7 @@ def check_limits(kit):
     print("PASS paired HWPX opens and strict image limits", flush=True)
 
 
-def check_drop(page, source):
+def check_drop(page, source, out):
     def button(label):
         return page.get_by_role("button", name=label, exact=True)
 
@@ -85,11 +86,15 @@ def check_drop(page, source):
     expect(dialog).to_have_count(0)
     assert not uploads
     drop(page.locator("iframe:visible"), 40, 8)
+    page.screenshot(path=out / "drop-confirm.png")
     assert not uploads
     dialog.get_by_role("button").filter(has_text="올려 열기").click()
     expect(page.locator(".doc-selection")).to_contain_text(source.name, timeout=45000)
     expect(sheet).to_be_visible()
     assert len(uploads) == 1
+    page.screenshot(path=out / "drop-open.png")
+    count = frame.locator("#pages .page").count()
+    print("PASS confirmed pages", count, flush=True)
     print("PASS dropped file, cancel, ribbon drop and confirmed upload", flush=True)
 
     with TemporaryDirectory() as tmp:
@@ -106,9 +111,20 @@ def check_drop(page, source):
         expect(page.locator("iframe:visible")).to_have_count(0)
         button("첨부").click()
         button("한글 문서 열기").click()
+        dialog.locator('input[type=file]').set_input_files(source)
+        expect(page.locator(".doc-selection")).to_contain_text(source.name, timeout=45000)
+        expect(frame.locator("#pages .page")).to_have_count(count)
+        expect(sheet).to_be_visible()
+        page.screenshot(path=out / "picker-original.png")
+        print("PASS file picker original, pages", count, flush=True)
+        button("문서 닫기").click()
+        expect(page.locator("iframe:visible")).to_have_count(0)
+        button("첨부").click()
+        button("한글 문서 열기").click()
         dialog.locator('input[type=file]').set_input_files(target)
         expect(page.locator(".doc-selection")).to_contain_text(target.name, timeout=45000)
         expect(sheet).to_be_visible()
+        expect(frame.locator("#pages .page")).to_have_count(count)
         print("PASS file picker reopened download, pages", frame.locator("#pages .page").count(), flush=True)
         sheet.click(position={"x": 120, "y": 121})
         page.keyboard.type("123")
@@ -116,7 +132,7 @@ def check_drop(page, source):
         drop(sheet, 100, 110)
         dialog.get_by_role("button").filter(has_text="올려 열기").click()
         expect(dialog).to_contain_text("먼저 저장")
-        assert len(uploads) == 2
+        assert len(uploads) == 3
         page.keyboard.press("Escape")
         expect(page.locator(".doc-selection")).to_contain_text(target.name)
         print("PASS unsaved edits protected", flush=True)

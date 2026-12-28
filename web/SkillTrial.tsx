@@ -16,9 +16,9 @@ import {Icon} from "./ui";
 import {workspaceTitle} from "./workspace";
 import "./skillTrial.css";
 
-export type TrialAnswer = {chat:string; turn:Turn};
+export type TrialAnswer = {chat:string; turn:Turn; template?:import("./onedit").TemplateFile};
 type TrialInput = {question:string; attachments:{id:string;name:string}[]; compare:boolean};
-type Result = TrialInput & {model:string; prompt:string; links?:string; control?:TrialAnswer; answer?:TrialAnswer;
+type Result = TrialInput & Pick<MarketFields,"documentStyle"> & {model:string; prompt:string; links?:string; control?:TrialAnswer; answer?:TrialAnswer;
   connection?:MarketFields["connection"]};
 export type Trial = TrialInput & {result?:Result;previous?:Result;replay?:{chat:string;id:string}};
 export const blankTrial:Trial = {question:"", attachments:[], compare:false};
@@ -27,9 +27,9 @@ type Props = {
   model:string; models:ModelInfo[]; setModel:(model:string)=>void;
   auth:HostAccess; account:string; workspace:string; connection?:MarketFields["connection"];
   selectedSource?:ConnectorPick; selectSource:(pick?:ConnectorPick)=>void;
-  fields:Fields; turns:SelectedTurn[]; files:MaterialFiles; trial:Trial; update:(value:Trial)=>void;
+  fields:Fields & Pick<MarketFields,"documentStyle">; turns:SelectedTurn[]; files:MaterialFiles; trial:Trial; update:(value:Trial)=>void;
   linked:Attachment[]; original?:Skill; materialsBlocked:boolean;
-  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;connection?:MarketFields["connection"];
+  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;documentStyle?:"press";connection?:MarketFields["connection"];
     existing?:{key:string;sha256:string};attachments?:{source:string;role:Attachment["role"]}[]}, connector?:string)=>Promise<TrialAnswer>;
   open:(answer:TrialAnswer)=>void; locked:boolean; cancel:()=>void; busy:boolean;
 };
@@ -96,7 +96,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
   const blocked=selected.some(d=>!d?.approved);
   const disabled=locked || busy || files.pending || !!phase;
   const prompt=fields.prompt.trim();
-  const changed=result && (result.model!==model || result.prompt!==prompt || result.question!==question.trim()
+  const changed=result && (result.documentStyle!==fields.documentStyle || result.model!==model || result.prompt!==prompt || result.question!==question.trim()
     || result.connection?.id!==connection?.id || result.connection?.purpose!==connection?.purpose
     || result.connection?.required!==connection?.required || priorRef?.version!==source?.version
     || source && (!priorRef?.source.startsWith("C."+source.id+"."+source.revision+".") || priorRef.title!==source.name+" · "+source.title)
@@ -121,7 +121,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
 
   async function execute() {
     // Freeze one input. Only explicitly linked materials travel with the skill, never replay answers or source chats.
-    const snapshot={question:question.trim(),attachments,compare,model,prompt,links,connection};
+    const snapshot={question:question.trim(),attachments,compare,model,prompt,links,connection,documentStyle:fields.documentStyle};
     const last=result?.answer?result:previous;
     const binding={
       existing:original && {key:original.key,sha256:original.sha256},
@@ -139,7 +139,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         change({previous:last,result:{...snapshot,control}});
       }
       setPhase((compare?"2/2 · ":"")+"초안으로 답변 작성 중");
-      const answer=await run(snapshot.question,[...ids],{studio:"test",prompt,connection,...binding},source?.token);
+      const answer=await run(snapshot.question,[...ids],{studio:"test",prompt,documentStyle:fields.documentStyle,connection,...binding},source?.token);
       if(!stopped.current){
         revealAnswer.current=true;
         change({previous:last,result:{...snapshot,control,answer}});

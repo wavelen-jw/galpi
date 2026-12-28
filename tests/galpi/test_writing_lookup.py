@@ -264,3 +264,61 @@ def test_composer_offers_method_before_drafting_only_when_available(api, monkeyp
     assert "writing_method" not in menu[-1]
     assert api.model.inputs[-1][-1]["content"][-2]["text"] == INTENT["compose"]
     assert last(api)["receipts"][-1]["writingUnavailable"]
+
+
+def test_generic_template_from_bound_answer(api):
+    from io import BytesIO
+    from zipfile import ZipFile
+    one, data = original(api, "{{제목}}</t></run></p><p><run><t>{{본문}}</t></run></p><p><run><t>{{누락}}")
+    pin = post(api, "template-add", source=one, workspace="", method="document").json()
+    text = "## 점검 일정\n\n본문 <변경> & 안내 [S1]\n\n다음 문단"
+    api.model.replies = [text]
+    tid = send(api, api.chat, "일정 안내")
+    sid, _ = start(api)
+    args = dict(kind="open", binding=LOCAL, sessionId=sid)
+    request = dict(source=one, template=pin["handle"], workspace="", fill=True, turn=tid,
+                   hash=writing.digest(text.encode()))
+    assert post(api, "plan", **args, **dict(request, hash="0"*64)).status_code == 409
+    view = post(api, "plan", **args, **request)
+    view.raise_for_status()
+    view = view.json()
+    assert view["mapping"] == dict(filled=["제목", "본문"], pending=["누락"])
+    op = view["operationId"]
+    fetch = dict(sessionId=sid, operationId=op)
+    raw = post(api, "template-open", **fetch)
+    raw.raise_for_status()
+    assert writing.digest(raw.content) == view["file"]["sha256"]
+    with ZipFile(BytesIO(raw.content)) as doc:
+        xml = doc.read("Contents/section0.xml").decode()
+        assert "점검 일정" in xml and "&lt;변경&gt; &amp; 안내" in xml and "[S1]" not in xml
+        assert "{{누락}}" in xml and "다음 문단" in xml
+        assert doc.read("Contents/header.xml") == ZipFile(BytesIO(data)).read("Contents/header.xml")
+    exp = view["expiresAt"]
+    token = fingerprint(["onedit-host",2,"1.0","checked-open-v1",sid,op,LOCAL,view["file"],exp])
+    post(api, "review", **args, operationId=op, preview=dict(previewDigest=token,expiresAt=exp)).raise_for_status()
+    post(api, "template-remove", handle=pin["handle"]).raise_for_status()
+    assert post(api, "template-open", **fetch).status_code == 409
+    assert api.get("/api/files/"+one+"/download").content == data
+
+
+def test_opt_in_blank_table_only_matches_unique_simple_rows():
+    from io import BytesIO
+    from zipfile import ZipFile
+    from galpi.onedit.template_fill import render
+
+    def cell(i, value, protect=0):
+        return (f'<tc protect="{protect}"><subList><p><run charPrIDRef="8"><t>{value}</t></run></p></subList>'
+                f'<cellAddr colAddr="{i}"/><cellSpan colSpan="1" rowSpan="1"/></tc>')
+
+    def row(key, value="", protect=0):
+        return "<tr>"+cell(0,key)+cell(1,value,protect)+"</tr>"
+
+    table = row("접수일")+row("부서","유지")+row("비고")+row("비고")+row("기한","",1)
+    raw = package("<p><run><t>{{제목}}</t></run></p><tbl>"+table+"</tbl>")
+    answer = "## 안내\n접수일: 다음 월요일\n부서: 변경\n비고: 중복\n기한: 비공개"
+    assert render(raw, answer)[1]["filled"] == ["제목"]
+    new, mapping = render(raw, answer, labels=True)
+    assert mapping["filled"] == ["제목", "접수일"]
+    xml = ZipFile(BytesIO(new)).read("Contents/section0.xml").decode()
+    assert '<run charPrIDRef="8"><t>다음 월요일</t>' in xml and "유지" in xml
+    assert not any(t in xml for t in ("변경", "중복", "비공개"))

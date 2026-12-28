@@ -55,10 +55,10 @@ type Recovery=Pick<DeskItem,"version"|"slot"|"source"|"turn"|"touched"|"original
   edition?:number|null;
   location:{place:string|null;scope:string|null};
 };
-type OpenPlan = Plan & { versionBase?:boolean; sourceEdition?:number; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string };
+type OpenPlan = Plan & { versionBase?:boolean; sourceEdition?:number; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string; mapping?:{filled:string[];pending:string[];mapped?:boolean;resized?:number} };
 type Grant = { plugin?:string; operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
-export type TemplateFile = { id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
+export type TemplateFile = { layoutMap?:import("./layoutProposal").LayoutMap; bindings?:Record<string,import("./layoutProposal").LayoutMap>; id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
@@ -982,14 +982,16 @@ export class Editor {
       }
     } else {
       const template=choice.template, from=template && choice.from;
+      const fill=!!from && (template?.method==="document" || template?.method==="document-grid");
       const resume=choice.resume;
       const plan = await this.call<OpenPlan>("plan", { binding, kind: "open",
         ...(resume?.version ? {resume:{slot:resume.slot, version:resume.version}} : {source:choice.id}),
         ...(choice.readonly ? {readonly:true} : {}),
         ...(template ? {template:template.handle, workspace:template.workspace} : {}),
+        ...(fill ? {fill:true,layoutMap:template.layoutMap} : {}),
         ...(from ? {turn:from.id, hash:await hash(new TextEncoder().encode(from.answer).buffer)} : {}),
       });
-      if (plan.template!==template?.handle) throw Error("editor_template_gone");
+      if (plan.template!==template?.handle || !!plan.mapping!==fill) throw Error("editor_template_gone");
       if (savedCopy && (!plan.versionBase || plan.destination.hostVersion!==savedCopy.hostVersion ||
           plan.file.sha256!==savedCopy.sha256 || plan.name!==savedCopy.name))
         throw Error("STALE_DOCUMENT");
@@ -1009,8 +1011,8 @@ export class Editor {
         throw Error("검증된 파일 열기가 지원되지 않습니다. 기존 문서는 유지됩니다.");
       const url = this.auth.apiRoot + "/files/" + encodeURIComponent(choice.id) + "/download";
       const bytes = await (
-        await checkResponse(plan.recovered ?
-          await fetch(this.auth.apiRoot+"/onedit/checkpoint-open",{method:"POST",redirect:"error",cache:"no-store",
+        await checkResponse(plan.recovered || fill ?
+          await fetch(this.auth.apiRoot+(fill?"/onedit/template-open":"/onedit/checkpoint-open"),{method:"POST",redirect:"error",cache:"no-store",
             headers:{...this.auth.headers,"Content-Type":"application/json"},
             body:JSON.stringify({sessionId:this.session.sessionId,operationId:plan.operationId})}) :
           await fetch(url, { headers: this.auth.headers, cache: "no-store", redirect: "error" }))

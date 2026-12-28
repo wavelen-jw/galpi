@@ -136,11 +136,23 @@ def plan(store, db, s, data, plugins=None):
             from ..workspace import label
             check(ext=="hwpx" and type(data.get("workspace")) is str, "editor_template",422)
             p.update(template=ident(data["template"]),scope=label(data["workspace"]),turn=None)
-            templates.validate(db,s,p)
+            method = templates.validate(db,s,p)
             if "turn" in data:
                 p["turn"]=ident(data["turn"])
                 p["hash"]=sha(data["hash"])
                 check(digest(answer(store,db,s,p["turn"]).encode())==p["hash"],"editor_changed",409)
+            if data.get("fill") is True:
+                from .template_fill import build
+                check(method in ("document", "document-grid") and p["turn"], "editor_template", 422)
+                p["originalHash"] = row["hash"]
+                if "layoutMap" in data:
+                    from .layout_map import validate
+                    layout = data["layoutMap"]
+                    validate(store, db, s.owner, layout)
+                    check(layout["handle"] == p["template"] and layout["sha256"] == row["hash"])
+                    p["slots"] = layout["slots"]
+                raw, out["mapping"] = build(store, db, s, p)
+                meta.update(sha256=digest(raw), byteLength=len(raw))
             title=title[:42]+" - 사본"
             out["template"]=p["template"]
         elif not readonly and ext=='hwpx' and latest==row['id']:
@@ -356,7 +368,7 @@ def review(store, db, s, data):
                 from . import checkpoints
                 checkpoints.restore_check(db,s,d)
             else:
-                check(record(db,s.owner,d['source'])['hash']==file['sha256'])
+                check(record(db,s.owner,d['source'])['hash']==d.get("originalHash", file['sha256']))
             check(expiry==d['expiresAt'])
             check(digest_value==fingerprint(['onedit-host',2,'1.0','checked-open-v1',
                   s.sid,op,s.current,file,expiry]),'editor_preview_mismatch',409)

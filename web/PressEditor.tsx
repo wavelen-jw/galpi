@@ -17,7 +17,7 @@ export function PressEditor({draft,close,busy,error,preview,templates,mergeRejec
   const conflict=value.layout==="joint" ? value.online||value.print||value.edition : value.joint;
   const canMerge=value.layout==="split" || value.layout==="edition" &&
     value.contacts.length>1 && value.contacts.every(r=>r[0]===value.contacts[0]?.[0]);
-  function field(k:"title"|"subheads"|"body"|"agency"|"print"|"edition"|"online"|"joint"|"appendix",label:string,rows=0) {
+  function field(k:"title"|"subheads"|"body"|"agency"|"distributed"|"print"|"edition"|"online"|"joint"|"appendix",label:string,rows=0) {
     const props={"aria-label":label,value:value[k],onChange:(e:{target:{value:string}})=>{confirmKeep(false);update({[k]:e.target.value});}};
     return <label>{label}{rows ? <textarea rows={rows} {...props}/> : <input {...props}/>}</label>;
   }
@@ -43,7 +43,7 @@ export function PressEditor({draft,close,busy,error,preview,templates,mergeRejec
             onChange={e=>update({layout:e.target.value as Press["layout"],reference:undefined})}>
             {Object.entries(layouts).map(([id,label])=><option key={id} value={id}>{label}</option>)}
           </select></label>
-          {field("agency","발표 기관")}
+          {field("agency","발표 기관")}{field("distributed","배포일")}
           {(value.layout==="joint" || conflict) && field("joint","공통 보도시점")}
           {(value.layout!=="joint" || conflict) &&
             <>{field("online","온라인 보도시점")}{field("print","지면 보도일")}{field("edition","판종")}</>}

@@ -51,3 +51,13 @@
 .studio-history>div button { display:grid; width:100%; text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); }
 .studio-history>div button:hover { background:var(--well); }
 .studio-history p { white-space:pre-wrap; }
+.template-shelf p { margin:8px 0; color:var(--sub); font-size:13px; line-height:1.6; word-break:keep-all; }
+.template-shelf .skill-form label.template-grid { display:flex; align-items:center; gap:8px; }
+.template-shelf input[type=file]::file-selector-button {
+  background:var(--well); border:1px solid var(--line); color:var(--strong);
+  border-radius:8px; padding:5px 10px; margin-right:10px; cursor:pointer;
+}
+.position-review { background:var(--canvas); border:1px solid var(--line); padding:15px; border-radius:14px; }
+.position-list { max-height:42dvh; overflow:auto; overscroll-behavior:contain; }
+.template-shelf .skill-form .position-list label { display:grid; grid-template-columns:minmax(0,1fr) minmax(110px,33%); gap:10px; align-items:center; border-top:1px solid var(--line); padding:10px 4px; font-size:13px; font-weight:400; line-height:1.5; }
+.position-review [role=status] { color:var(--ink); font-weight:600; }

@@ -11,9 +11,9 @@ import {withoutCitations} from "./publicReport";
 
 // A method lookup is a writing aid, not consent to insert a newsroom masthead.
 export function pressLayoutRequested(question:string, selection?:"manual"|"auto") {
-  if (selection==="manual") return true;
   const q=question.replace(/\s+/gu,"");
   if (/(?:보도자료|언론용)(?:서식|양식|형식)?(?:은|는|을|를)?(?:없이|제외|빼|말고|아니|넣지|쓰지|사용하지)/u.test(q)) return false;
+  if (selection==="manual") return true;
   // Prefer the destination when converting between two named genres.
   const genres=q.match(/보도자료|보도문|언론(?:사)?(?:배포|제공|홍보|용)|기자(?:단)?(?:배포|제공|용)|pressrelease|안내문|공지문|게시문|게시판|가정통신문/giu);
   return /^(?:보도|언론|기자|press)/iu.test(genres?.at(-1) ?? "");
@@ -24,7 +24,7 @@ export const layouts = {split:"온라인·지면 분리",joint:"온라인·지�
 export const contactLabels=["담당 부서","구분","직위","성명","연락처"];
 type Layout = keyof typeof layouts;
 export type Press = {
-  layout:Layout; agency:string; joint:string; online:string; print:string; edition:string;
+  layout:Layout; agency:string; distributed:string; joint:string; online:string; print:string; edition:string;
   title:string; subheads:string; body:string; contacts:string[][]; appendix:string;
   notes:string[]; check:string[];
   inferredTitle?:boolean;
@@ -58,16 +58,33 @@ function splitContacts(d:Press) {
     if (rows.length<2 || rows.some(row=>row.length!==5) ||
         rows[0].some((s,i)=>s.replace(/\s/g,"")!==contactLabels[i].replace(/\s/g,""))) continue;
     d.contacts=rows.slice(1);
-    d.appendix=d.body.slice(n.position.end.offset).trim();
+    d.appendix=[d.body.slice(n.position.end.offset).trim(),d.appendix].filter(Boolean).join("\n\n");
     d.body=d.body.slice(0,n.position.start.offset).trim();
-    break;
+    return;
+  }
+  // Only an unambiguous final group of labelled lines belongs in the footer.
+  const lines=d.body.split("\n");
+  const fields=new Map<string,string>();
+  let i=lines.length;
+  while(i>0){
+    const line=simple(lines[i-1]);
+    if(!line){i--;continue;}
+    const match=line.match(/^(담당\s*부서|담당자|연락처)\s*[:：]\s*(.+)$/);
+    if(!match)break;
+    const key=match[1].replace(/\s/g,"");
+    if(fields.has(key))return;
+    fields.set(key,match[2]);i--;
+  }
+  if(i>0 && (fields.has("담당부서") || fields.has("담당자"))){
+    d.contacts=[[fields.get("담당부서")??"",fields.has("담당자")?"담당자":"","",fields.get("담당자")??"",fields.get("연락처")??""]];
+    d.body=lines.slice(0,i).join("\n").trimEnd();
   }
 }
 
 // Parse surface format only, after the user chooses the HWPX presentation.
 // The title, subtitle and all metadata remain editable before a fresh preview.
 export function pressDraft(turn:{answer:string; refs?:import("./chatTypes").Ref[]}):Press {
-  const d:Press={layout:"split",agency:"",joint:"",online:"",print:"",edition:"",
+  const d:Press={layout:"split",agency:"",distributed:"",joint:"",online:"",print:"",edition:"",
     title:"",subheads:"",body:"",contacts:[["","책임자","","",""],["","담당자","","",""]],
     appendix:"",notes:[],check:[]};
   const source=(fencedMarkdown(turn.answer)||turn.answer).replace(/\r\n?/g,"\n");
@@ -83,7 +100,7 @@ export function pressDraft(turn:{answer:string; refs?:import("./chatTypes").Ref[
   const following=lines.slice(first+1).find(s=>s.trim());
   const bold=/^\*\*.+\*\*$/.test(line);
   const separate=bold || !lines[first+1]?.trim() || /^[-*+]\s+\S/.test(following??"");
-  const metadata=/^보도\s*시점|^(?:.*\s)?보도자료$/.test(simple(line));
+  const metadata=/^(?:배포|발표\s*기관|기관명)|^보도\s*시점|^(?:.*\s)?보도자료$/.test(simple(line));
   if(following && (at<0 || first<at && bold) && separate && !metadata &&
       !/^(?: {4}|\t)/.test(line) && openingTitle(line,true)){
     at=first;
@@ -97,6 +114,12 @@ export function pressDraft(turn:{answer:string; refs?:import("./chatTypes").Ref[
   const unused:string[]=[];
   d.title=openingTitle(lines[at],true);
   for (const line of intro) {
+    const field=line.match(/^(발표\s*기관|기관명|배포\s*(?:일시|일|시점))\s*[:：]\s*(.+)$/);
+    if(field){
+      const key=field[1].startsWith("배포")?"distributed":"agency";
+      if(d[key])unused.push(line);else d[key]=field[2].trim();
+      continue;
+    }
     const m=line.match(/^보도\s*시점\s*(?:\(\s*(온라인|지\s*면|온라인\s*[·,⋅/]\s*지면)\s*\))?\s*[:：]?\s*(.+)$/);
     if(!m || m[2].startsWith("(") && !m[1]) {unused.push(line);continue;}
     const k=m[1]==="온라인" ? "online" : m[1]?.replace(/\s/g,"")==="지면" ? "print" : "joint";
@@ -106,7 +129,7 @@ export function pressDraft(turn:{answer:string; refs?:import("./chatTypes").Ref[
   }
   const print=d.print.match(/^(.+?)\s*(조간|석간)\s*$/);
   if(print){d.print=print[1].trim();d.edition=print[2];}
-  if(unused.length===1 && !/[:：|#<>]/.test(unused[0]) && !/^보도\s*시점/.test(unused[0])) {
+  if(!d.agency && unused.length===1 && !/[:：|#<>]/.test(unused[0]) && !/^보도\s*시점/.test(unused[0])) {
     d.agency=unused.pop()!.replace(/(?:^|\s+)보도자료$/,"").trim();
   }
   let i=at+1;
@@ -132,6 +155,11 @@ export function pressDraft(turn:{answer:string; refs?:import("./chatTypes").Ref[
   if(unused.length)d.check.push(...unused);
   if(unused.length || /(?:^---+$|미확인|추가하겠습니다|제외했습니다|반영해 드리겠습니다|정보가 없어|작성자 메모)/m.test(d.body))
     d.check.push("제목 앞의 정보와 작성 메모가 본문에 남았는지 확인하세요.");
+  const appendix=d.body.search(/^(?:#{1,6}\s+)?(?:\*\*)?붙임(?:\*\*)?(?:\s*[:：]|\s*\d+\b|\s*$)/m);
+  if(appendix>0){
+    d.appendix=d.body.slice(appendix);
+    d.body=d.body.slice(0,appendix).trimEnd();
+  }
   splitContacts(d);
   return d;
 }
@@ -200,7 +228,7 @@ export function pressSpec(d:Press):HostDocumentSpec {
     merged({rowCount:2,colCount:2,cells:[cell(0,0,"보도시점",2),cell(0,1,online),cell(1,1,print)]});
   const sub=d.subheads.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>"- "+s).join("  ");
   const blocks:Row[]=[
-    table([[d.agency,"보도자료",""]]),time,table([[d.title],[sub]]),
+    table([[d.agency,"보도자료",""]]),time,...(d.distributed?[table([["배포일",d.distributed]])]:[]),table([[d.title],[sub]]),
     ...prose(d.body), ...(d.contacts.length?[contactTable(d)]:[]),...prose(d.appendix),
   ];
   // This is the SDK's base template, not public-report-v1 typography.

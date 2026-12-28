@@ -8,7 +8,7 @@ import {MarketEditor, normalizedMarket, useMarketSources, validMarket, type Mark
 import type {WritingChoice, WritingFiles} from "./WritingSkills";
 
 export const audiences = {private:"나만 사용", people:"특정인", workspace:"업무공간", all:"전체 공유"};
-export const roles = {example:"모범 사례", knowledge:"지식 자료", template:"출력 서식"};
+export const roles = {example:"모범 사례", knowledge:"지식 자료", template:"서식 참고 · 항목과 순서"};
 export const MAX_MATERIALS = 16;
 type Audience = keyof typeof audiences;
 export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};

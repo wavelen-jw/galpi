@@ -58,6 +58,8 @@ def _category(step, key):
 
 
 def _help(key, label, group, intro):
+    if key in ("draft_press-release", "format_press-release"):
+        return "기본 보도자료는 선택한 모델이 집필 지침과 출력 서식을 한 번에 적용합니다. 개인 스킬의 지침은 스킬 만들기에서 따로 편집합니다."
     if key == "weekly":
         return "제출본을 취합할 때 첫 쪽의 요약에만 적용합니다. 각 부서가 작성한 원문은 그대로 둡니다."
     if group == "작성 스킬":

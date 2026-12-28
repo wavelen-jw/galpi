@@ -42,6 +42,7 @@ pin = json.loads((KIT / "PIN.json").read_bytes())
 assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
 if "--open" in sys.argv:
     plain_hwp = (Path(".onedit/releases") / KIT_VERSION / "sdk/fixtures/plain.hwp").read_bytes()
+DROP_FILE = Path(os.environ["GALPI_EDITOR_DROP_FILE"]).resolve() if "--editor-drop" in sys.argv and os.getenv("GALPI_EDITOR_DROP_FILE") else None
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
 FIXTURE = Path(
     os.environ.get(
@@ -346,7 +347,7 @@ def run(kit, host, code, site, browser):
         from scripts.galpi_editor_drop import check_drop, check_limits
 
         check_limits(kit)
-        check_drop(user("a"), FIXTURE)
+        check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
         return
 
     if AGENT:

@@ -59,6 +59,8 @@ REPORT = SHARED + "\n" + REPORT_SHAPE
 
 
 def author_guide(item):
+    if item.get("key") == "press-release":
+        return item["shared"] + "\n\n" + item["method"]
     return "\n".join(part for part in (item.get("shared", SHARED), item["title"], item.get("inputs"), item.get("method")) if part)
 
 
@@ -88,10 +90,16 @@ def policy_followup(*, method_only):
     )
 
 
-PRESS = (
-    "보도시점이 있으면 온라인·지면 구분을 살려 제목 앞에 둔다. ## 제목 아래에 - 부제를 두고 빈 줄 뒤에 "
-    "첫 문단과 본문, 기관장 말씀을 쉬운 ‘~한다’체로 쓴다. 공개용 담당 정보는 끝에 둔다."
-)
+PRESS_CONTENT = ("발표 목적과 독자에 맞춰 핵심 소식과 전달할 의미를 분명히 한다. "
+                 "원자료와 최신 정정에 따라 주체·수치·단위·조건·예외와 결정 상태를 지킨다.")
+
+PRESS = """## 출력 서식
+
+- 발표 기관과 보도시점, 배포일이 제공되면 제목 앞에 구분하여 표시한다. 온라인·지면의 보도시점이 다르면 각각 표시한다.
+- ## 제목 아래에 필요한 부제를 각각 - 부제로 작성하고 빈 줄 뒤에 본문을 둔다.
+- 본문은 서술형 문단을 기본으로 하며, 필요한 경우 소제목·불릿·표·주석을 활용한다.
+- 공개용 담당부서·담당자·연락처는 본문 끝에 배치하고 붙임자료는 그 뒤에 둔다.
+- 제공되거나 확인되지 않은 발표 정보와 담당 정보를 임의로 생성하지 않는다. 최종 보도자료만 출력한다."""
 
 SPOKEN = (
     "청중에게 직접 말하듯 절제된 높임말을 쓴다. 낭독문은 호흡과 화제에 따라 문단을 나누고 "
@@ -147,6 +155,6 @@ def draft_key(key):
 
 PURPOSES = {
     "policy-report": "보고용 문서 작성·전면 재구성",
-    "press-release": "언론에 배포할 소식",
+    "press-release": "언론 배포를 위한 정책 발표·성과·행사 소식 등의 보도자료",
     "speaking-notes": "낭독 원고나 발언 요지",
 }

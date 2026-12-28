@@ -1,0 +1,217 @@
+from io import BytesIO
+from zipfile import ZipFile
+
+from galpi.onedit.template_fill import render
+from tests.galpi.test_accounts import SECOND, browsers, register
+from tests.galpi.test_website import LUNA, site
+from tests.galpi.test_studio_notebook import PUBLIC, act, checkpoint, notebook, snapshot
+from tests.galpi.test_projection import package
+from tests.galpi.test_onedit import api, isolated, post, start, LOCAL
+from tests.core.test_app import send
+from galpi.backend.store import digest
+
+
+def form():
+    return package('<p><run><t>고정 문구</t></run></p><p><run><t>지난 제목</t></run></p>'
+                   '<p><run><t>지난 내용</t></run></p><p><run><t>지난 전화번호</t></run></p>')
+
+
+def test_private_link_saved_only_after_review(browsers,site):
+    c, other = browsers(), browsers()
+    register(c)
+    register(other, SECOND)
+    def call(client, op, **kw):
+        return client.post(LUNA+"/onedit/"+op, json=kw)
+    source = c.post(LUNA+"/files",content=form(),headers={"x-filename":"case.hwpx"}).json()["id"]
+    pin = call(c,"template-add",source=source,method="document",workspace="").json()
+    handle = pin["handle"]
+    scan = call(c,"template-scan",handle=handle).json()
+    assert call(other,"template-scan",handle=handle).status_code == 409
+    page = dict(handle=handle, sha256=scan["sha256"], page=0)
+    assert call(other, "template-preview", **page).status_code == 409
+    assert call(c, "template-preview", **dict(page, sha256="0"*64)).status_code == 409
+    assert call(c, "template-preview", **dict(page, page=-1)).status_code == 422
+    assert call(c, "template-preview", **page, slots={}).status_code == 422
+    assert scan["items"][1]["sample"]=="지난 제목"
+    layout = dict(handle=handle,sha256=scan["sha256"],slots={"P0_1":"제목","P0_2":"본문","P0_3":"비우기"})
+    state = dict(snapshot(),layoutMap=dict(layout,slots={"P0_999":"본문"}))
+    rev=checkpoint(c,state)
+    assert act(c,"save",studioRevision=rev,**PUBLIC).status_code == 422
+    state.update(layoutMap=layout)
+    rev=checkpoint(c,state,revision=rev)
+    saved=act(c,"save",studioRevision=rev,**PUBLIC,audience="people",emails=[SECOND])
+    saved.raise_for_status()
+    key=saved.json()["key"]
+    assert notebook(c,"load",key=key).json()["saved"]["layoutMap"] == layout
+    assert call(c,"templates",workspace="").json()[0]["bindings"][key]==layout
+    assert call(other,"templates",workspace="").json()==[]
+    assert handle not in act(other,"get",key=key).text
+    call(c,"template-remove",handle=handle).raise_for_status()
+    assert call(c,"templates",workspace="").json()==[]
+
+
+def test_map_reuse_does_not_touch_source(api):
+    raw=form()
+    source=api.post("/api/files",content=raw,headers={"x-filename":"test.hwpx"}).json()["id"]
+    handle=post(api,"template-add",source=source,workspace="",method="document").json()["handle"]
+    layout=dict(handle=handle,sha256=digest(raw),slots={"P0_1":"제목","P0_2":"본문","P0_3":"연락처"})
+    for label in ("가", "나"):
+        text=f"## {label} 제목\n\n{label} 본문\n\n세부 안내"
+        api.model.replies=[text]
+        tid=send(api,api.chat,"문안 작성")
+        sid,_=start(api)
+        args=dict(sessionId=sid,kind="open",binding=LOCAL,workspace="",source=source,template=handle,
+                  turn=tid,hash=digest(text.encode()),fill=True)
+        assert post(api,"plan",**args,layoutMap=dict(layout,sha256="0"*64)).status_code==409
+        plan=post(api,"plan",**args,layoutMap=layout).json()
+        assert plan["mapping"]["pending"] == ["연락처"]
+        result=post(api,"template-open",sessionId=sid,operationId=plan["operationId"])
+        xml=ZipFile(BytesIO(result.content)).read("Contents/section0.xml").decode()
+        assert all(t in xml for t in ("고정 문구",label+" 제목",label+" 본문","세부 안내"))
+        assert "지난" not in xml
+    assert api.get("/api/files/"+source+"/download").content==raw
+
+
+def test_body_fields_and_subtitles_not_carried_over():
+    raw=package('<p><run><t>예전 제목</t></run></p><p><run><t>- 부제</t></run></p>'
+                '<p><run charPrIDRef="2"><t>기사</t></run></p>'
+                '<p><run charPrIDRef="3"><t>&gt;&gt; 이전 강조</t></run></p>'
+                '<p><run><t>이전 부서</t></run></p>')
+    slots={f"P0_{i}":v for i,v in enumerate(("제목","부제","본문","본문","담당부서"))}
+    new, summary = render(raw, "## 행사\n- 소개\n\n첫 문단\n\n둘째 문단\n\n담당부서: 공방팀", slots=slots)
+    xml=ZipFile(BytesIO(new)).read("Contents/section0.xml").decode()
+    assert "이전" not in xml and "- 소개" in xml and xml.count("공방팀")==1
+    assert '<run charPrIDRef="2"><t>둘째 문단' in xml
+    assert summary["mapped"] and not summary["pending"]
+
+
+def test_native_preview_member_pages_with_repeated_cell_text(browsers, site, tmp_path, monkeypatch):
+    """Render a fresh synthetic two-page template on the local Onedit build."""
+    from pathlib import Path
+    from shutil import which
+    import subprocess
+    import pytest
+    from galpi.onedit import weekly
+
+    runtime = Path(__file__).resolve().parents[2]/".onedit/current/runtime/assets"
+    if not runtime.is_dir() or not which("node") or not which("prlimit"):
+        pytest.skip("Requires the local Onedit engine and Node worker")
+    assets = {"/"+p.name:p.read_bytes() for p in runtime.glob("*-rhwp*") if p.is_file()}
+    install = weekly._engine
+    monkeypatch.setattr(weekly, "_engine", lambda _, root: install(assets, root))
+    install(assets, tmp_path)
+    subprocess.run([which("node"), "--input-type=module", "-e", """
+        import {readFileSync,writeFileSync} from "node:fs";
+        import {HwpDocument,initSync} from "./engine.mjs";
+        initSync({module:readFileSync("engine.wasm")});
+        const d=HwpDocument.createEmpty();
+        d.createBlankDocument();
+        d.insertText(0,0,0,"표 테스트");
+        d.splitParagraph(0,0,d.getParagraphLength(0,0));
+        d.createTable(0,1,0,1,2);
+        for(const col of [0,1]) d.insertTextInCell(0,1,0,col,0,0,"같은 문구");
+        d.splitParagraph(0,1,d.getParagraphLength(0,1));
+        d.insertText(0,2,0,"다음 쪽");
+        d.markExplicitPageBreak(0,2);
+        writeFileSync("seed.hwpx",d.exportHwpx());
+        d.free();
+    """], cwd=tmp_path, check=True, timeout=20)
+    raw = (tmp_path/"seed.hwpx").read_bytes()
+    c = browsers()
+    register(c)
+    source = c.post(LUNA+"/files",content=raw,headers={"x-filename":"case.hwpx"}).json()["id"]
+    def post(op, **args):
+        result = c.post(LUNA+"/onedit/template-"+op, json=args)
+        result.raise_for_status()
+        return result
+    handle = post("add",source=source,workspace="",method="document").json()["handle"]
+    items = post("scan",handle=handle).json()["items"]
+    cells = [x["id"] for x in items if x["sample"]=="같은 문구"]
+    assert len(cells)==2
+    for page in [0,1]:
+        response = post("preview",handle=handle,sha256=digest(raw),page=page)
+        assert "no-store" in response.headers["cache-control"]
+        data = response.json()
+        assert data["count"]==2 and data["page"]==page and data["svg"]
+        boxes = {line["id"]:line for line in data["lines"]}
+        if page==0:
+            assert boxes[cells[0]]["x"] < boxes[cells[1]]["x"]
+        else:
+            assert not set(cells).intersection(boxes)
+            assert items[-1]["id"] in boxes
+    assert c.get(LUNA+"/files/"+source+"/download").content==raw
+
+
+def test_repeated_cell_releases_only_removed_line_height():
+    from lxml import etree
+    raw = package('<p><run><tbl colCnt="1"><sz heightRelTo="ABSOLUTE" height="5000" protect="0"/>'
+                  '<tr><tc><cellAddr rowAddr="0" colAddr="0"/><cellSpan rowSpan="1"/><cellSz height="5000"/>'
+                  '<subList><p><run><t>첫째</t></run></p><p><run><t>둘째</t></run>'
+                  '<linesegarray><lineseg vertsize="1000" spacing="300"/></linesegarray></p></subList>'
+                  '</tc></tr></tbl></run><linesegarray/></p>')
+    for body, height in (("새 안내","3700"), ("새 안내\n추가","5000"), ("첫 줄\n두 줄\n세 줄","5000")):
+        data, _ = render(raw, "## 공지\n\n"+body, slots={"P0_1":"본문","P0_2":"본문"})
+        root = etree.fromstring(ZipFile(BytesIO(data)).read("Contents/section0.xml"))
+        assert root.find(".//sz").get("height")==root.find(".//cellSz").get("height")==height
+        assert [x.text for x in root.findall(".//t")]==body.splitlines()
+
+
+def test_shrinking_field_keeps_paired_marker_and_explicit_breaks():
+    from lxml import etree
+    for attrs, ref, count in [("", "1", 1), ('columnBreak="1"', "1", 2),
+                              ('pageBreak="1"', "1", 2), ("", "2", 2)]:
+        raw = package('<p><run><ctrl><fieldBegin type="CLICK_HERE" editable="1" id="1"/></ctrl>'
+                      '<t>첫째</t></run></p><p '+attrs+'><run><t>둘째</t><ctrl>'
+                      '<fieldEnd beginIDRef="'+ref+'"/></ctrl></run></p>')
+        data, _ = render(raw,"## 공지\n\n안내",slots={"P0_0":"본문","P0_1":"본문"})
+        root = etree.fromstring(ZipFile(BytesIO(data)).read("Contents/section0.xml"))
+        assert len(root.findall("p"))==count
+        assert len(root.findall(".//fieldEnd"))==len(root.findall(".//fieldBegin"))==1
+        assert "".join(root.itertext())=="안내"
+
+
+def test_contact_wrapper_follows_original_slot():
+    for old, new, expected in [("(000-000-0000)", "000-123-1234", "(000-123-1234)"),
+                               ("000-000-0000", "000-123-1234", "000-123-1234"),
+                               ("(000-000-0000)", "(000-123-1234)", "(000-123-1234)")]:
+        raw = package("<p><run><t>"+old+"</t></run></p>")
+        data, _ = render(raw,"문의: "+new,slots={"P0_0":"문의"})
+        assert "<t>"+expected+"</t>" in ZipFile(BytesIO(data)).read("Contents/section0.xml").decode()
+
+
+def test_footer_group_only_for_adjacent_short_mapped_tables():
+    from lxml import etree
+    from galpi.onedit.footer_group import link_footer
+    header = (b'<header><paraProperties itemCnt="1"><paraPr id="0"><breakSetting keepWithNext="0"/>'
+              b'</paraPr></paraProperties></header>')
+    def block(content):
+        return ('<p paraPrIDRef="0"><run><tbl><pos treatAsChar="1"/><sz width="45000" height="3000" '
+                'widthRelTo="ABSOLUTE" heightRelTo="ABSOLUTE"/><outMargin/><tr><tc>'
+                '<subList><p><run>'+content+'</run></p></subList></tc></tr></tbl></run></p>')
+    for case in ("normal","unmapped","explicit","floating","large","text","missing-style","already-linked","style-break"):
+        root = etree.fromstring('<sec xmlns="urn:fixture"><pagePr height="80000"><margin/></pagePr>'
+                                +block('<t>선택한 값</t>')+block('<pic/>')+'</sec>')
+        info, art = root.findall("{*}p")
+        if case=="explicit":
+            art.set("pageBreak","1")
+        if case=="floating":
+            art.find(".//{*}pos").set("treatAsChar","0")
+        if case=="large":
+            info.find(".//{*}sz").set("height","40000")
+        if case=="text":
+            etree.SubElement(art.find(".//{*}pic").getparent(),"{urn:fixture}t").text="본문"
+        old = etree.tostring(root)
+        source = {"missing-style": b"<header/>",
+                  "already-linked": header.replace(b'keepWithNext="0"',b'keepWithNext="1"'),
+                  "style-break": header.replace(b'keepWithNext="0"',b'pageBreakBefore="1"')}.get(case, header)
+        updated = link_footer(root, set() if case=="unmapped" else {info.find(".//{*}p")}, source)
+        if case!="normal":
+            assert updated is None and etree.tostring(root)==old
+            continue
+        assert root.findall("{*}p")==[info,art]
+        assert len(root.findall(".//{*}tbl"))==2
+        assert info.get("paraPrIDRef")=="1" and art.get("paraPrIDRef")=="0"
+        props = etree.fromstring(updated).find("paraProperties")
+        assert props.get("itemCnt")=="2"
+        assert [x.get("keepWithNext") for x in props.iter("breakSetting")]==["0","1"]
+        assert link_footer(root, {info.find(".//{*}p")}, updated) is None
