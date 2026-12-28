@@ -1,3 +1,4 @@
+import {downloadBlob,downloadFile} from "./turnStream";
 import {checkPending} from "./liveTab";
 import {accessChanged} from "./accessChange";
 import {WorkspaceNote} from "./WorkspaceNote";
@@ -43,6 +44,13 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
   const file=body instanceof File ? body : null;
   const form=body instanceof FormData?body:null;
   const headers:Record<string,string>=form?{}:file ? {"X-Filename":encodeURIComponent(file.name)} : {"Content-Type":"application/json"};
+  if(method==="GET" && path.endsWith("/download")) {
+    return downloadFile(client.apiRoot+"/teams"+path,{...client.headers,...headers},async r=>{
+      if(r.status===401)client.onExpired?.();
+      if(!r.ok)throw Error("공유 권한이나 자료가 변경되었습니다. 업무공간을 다시 열어 주세요.");
+      return downloadBlob(r);
+    });
+  }
   const r=await fetch(client.apiRoot+"/teams"+path,{method,headers:{...client.headers,...headers},
     body:form??file??JSON.stringify(body)});
   if(!r.ok){

@@ -305,12 +305,15 @@ class Store:
         """Only isolated preview data has a business-content TTL."""
         if days < 1:
             raise ValueError("positive_retention_required")
+        from .first_send import WINDOW
         self.purge_trash()
         cutoff = now() - days * 86400
         with self.db() as db:
             db.execute("""DELETE FROM items WHERE rowid IN (
                 SELECT i.rowid FROM items i JOIN turns t ON i.turn=t.id
                 WHERE i.kind='incomplete_output' AND t.status<>'running' AND t.created<? LIMIT 256)""",(cutoff,))
+            db.execute("DELETE FROM settings WHERE name>=? AND name<?",
+                       ("first.send.", "first.send." + str(now()-WINDOW) + "."))
             for kind in ("account-session", "browser", "session"):
                 db.execute("""DELETE FROM settings WHERE name IN (
                     SELECT name FROM settings WHERE name GLOB ? AND substr(value,33,1)=':'

@@ -1,3 +1,4 @@
+import {downloadFile} from "./turnStream";
 import {useEffect,useState} from "react";
 import type {Control} from "./documents";
 import type {Editor} from "./onedit";
@@ -62,7 +63,10 @@ function Preview({doc,title,download}:{doc:ComparisonDoc;title:string;download?(
 async function readSaved(auth:Control["auth"],latest:Latest,signal:AbortSignal,max:number){
   if(!/\.hwpx$/i.test(latest.name))return;
   const url=auth.apiRoot+"/files/"+encodeURIComponent(latest.id)+"/download";
-  const response=await fetch(url,{headers:auth.headers,redirect:"error",cache:"no-store",signal});
+  return downloadFile(url,auth.headers,response=>readBounded(response,max),signal);
+}
+
+async function readBounded(response:Response,max:number){
   const length=Number(response.headers.get("content-length"));
   if(!response.ok||!response.body||length>max){
     await response.body?.cancel();

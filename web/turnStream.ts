@@ -169,19 +169,73 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
   }
 }
 
+// Restart an immutable GET from byte zero, or re-present exactly one
+// idempotent opening request. Never wrap an ordinary POST or a model stream.
+async function transfer<T>(url:string, request:RequestInit, read:(r:Response)=>Promise<T>) {
+  // A large file may already have streamed for minutes before the first failure.
+  let deadline:number|undefined;
+  let delay=250;
+  function exhausted() {
+    deadline ??= performance.now()+15000;
+    return performance.now()+delay>=deadline;
+  }
+  for(;;) {
+    request.signal?.throwIfAborted();
+    try {
+      const response=await fetch(url,request);
+      if(![502,503,504].includes(response.status) || exhausted())
+        return await read(response);
+      void response.body?.cancel().catch(()=>{});
+    } catch(error) {
+      if(!(error instanceof TypeError) || exhausted()) throw error;
+    }
+    await new Promise(resolve=>setTimeout(resolve,delay));
+    delay=Math.min(delay*2,1500);
+  }
+}
+
+export function downloadFile<T>(url:string, headers:Record<string,string>, read:(r:Response)=>Promise<T>, signal?:AbortSignal) {
+  return transfer(url,{method:"GET",headers:{...headers},cache:"no-store",redirect:"error",signal}, read);
+}
+
+export async function downloadBlob(r:Response) {
+  if(r.status!==200) throw Error("원본을 열 수 없습니다");
+  const data=await r.blob();
+  const size=r.headers.get("Content-Length");
+  if(size!==null && !r.headers.has("Content-Encoding") && Number(size)!==data.size)
+    throw new TypeError("incomplete_download");
+  return data;
+}
+
 export async function postTurn(
   url: string, auth: Record<string,string>,
   payload: {text:string; files:string[]; onedit?:unknown; [key:string]:unknown},
-  options: {preview:boolean; common:boolean},
+  options: {preview:boolean; common:boolean; opening?:boolean},
 ) {
-  const res = await fetch(url, {
+  const request:RequestInit = {
     method: "POST",
     headers: {...auth, "Content-Type":"application/json"},
     body: JSON.stringify(payload),
-  });
+  };
+  let res:Response;
+  if(options.opening && options.common && !options.preview && url.endsWith("/chats/new/send")) {
+    const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+    const headers=new Headers(request.headers);
+    headers.set("X-Galpi-Request",Math.floor(Date.now()/1000)+"-"+nonce);
+    // An older server must not treat a retry as a second unkeyed send.
+    const once=url.slice(0,-5)+"/once/send";
+    try {
+      res=await transfer(once,{...request,headers,redirect:"error"},async response=>response);
+      if([502,503,504].includes(res.status)) throw Error("unknown_acceptance");
+    } catch {
+      throw Error("접수 여부를 확인하지 못했습니다. 다시 보내기 전에 최근 대화를 확인하세요.");
+    }
+  } else res=await fetch(url,request);
   if (options.preview && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
+    if (failure.detail==="expired_request_id") throw Error("기기의 날짜와 시간을 확인하세요. 요청을 접수하지 못했습니다.");
+    if (failure.detail==="request_mismatch") throw Error("다른 요청과 접수 번호가 겹쳤습니다. 최근 대화를 확인하세요.");
     if (failure.detail==="conflicting_source_scope") throw Error(notices.conflicting_source_scope);
     if (failure.detail==="skill_source_required") throw Error("이 스킬에서 지정한 자료원을 검색해 결과를 첨부하세요.");
     if (failure.detail==="connector_selection_expired") throw Error("만료되었거나 권한이 바뀐 자료가 있습니다. 첨부한 자료 목록을 열어 해당 자료를 제거하거나 다시 검색하세요.");

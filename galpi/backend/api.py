@@ -1,4 +1,5 @@
 from . import runs
+from .first_send import Opening
 from .postgres import StorageUnavailable
 from .chat_timing import ChatTiming
 from .compaction import context_settings
@@ -494,7 +495,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             )
         return {"id": id, "target": target} if target else {"id": id}
 
-    async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False):
+    async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False, request_id=None):
         timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
         default_provider = provider = app.state.provider_for_owner(o)
         selected = getattr(p, "model", None)
@@ -521,6 +522,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(403, "external_transfer_not_approved")
         if not p.text.strip():
             raise HTTPException(422, "empty_message")
+        opening = None
+        if request_id is not None:
+            if cid != "new" or not common or preview or studio or plugin:
+                raise HTTPException(409, "invalid_request_scope")
+            opening = Opening.identify(request_id, o, provider.key, p)
         if isinstance(p, DirectSend) and restricted_input(p):
             p.current_only = True
             if p.onedit and p.onedit.get("mode") == "working":
@@ -570,6 +576,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if create:
                 if p.parent or p.target or retry_of:
                     raise HTTPException(409, "refresh_chat")
+                if opening:
+                    accepted = opening.existing(db, o, one)
+                    if accepted is not None:
+                        return accepted
                 cid = uid("C")
                 db.execute("insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now()))
             c = one(db, "chats", cid, o)
@@ -699,6 +709,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             values(?,?,?,?,'running',?,?,?,?,?)""",
                 (rid, o, p.parent, p.text, dump(p.files), epoch, key, now(), workspace),
             )
+            if opening:
+                opening.save(db, cid, rid)
             runs.start(db, rid, worker)
             if studio:
                 db.execute("INSERT INTO settings VALUES(?,?)", ("studio.turn." + rid, cid))
@@ -788,19 +800,27 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             stream(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
-                     **({"X-Galpi-Chat": cid} if create else {})},
+                     **({"X-Galpi-Chat": cid, "X-Galpi-Turn": rid} if create else {})},
         )
 
     # Register exactly one request schema. The preview cannot opt into direct uploads.
     async def standard_send(cid: str, p: Send, o: Annotated[str, authenticated]):
         return await send(cid, p, o)
 
-    async def direct_send(cid: str, p: DirectSend, o: Annotated[str, authenticated]):
-        return await send(cid, p, o)
+    async def direct_send(cid: str, p: DirectSend, o: Annotated[str, authenticated],
+                          request_id: Annotated[str | None, Header(alias="X-Galpi-Request")] = None):
+        return await send(cid, p, o, request_id=request_id)
 
     app.post("/api/chats/{cid}/send", name="send")(direct_send if direct_chat else standard_send)
 
     if direct_chat:
+        # A distinct route prevents old servers from silently ignoring the
+        # request key during a mixed-version rollout.
+        @app.post("/api/chats/new/once/send")
+        async def first_send(p: DirectSend, o: Annotated[str, authenticated],
+                             request_id: Annotated[str, Header(alias="X-Galpi-Request")]):
+            return await send("new", p, o, request_id=request_id)
+
         @app.post("/api/plugins/run")
         async def plugin_run(request: Request, p: DirectSend, o: Annotated[str, authenticated]):
             plugins = getattr(app.state, "plugins", None)

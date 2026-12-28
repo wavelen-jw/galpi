@@ -33,9 +33,15 @@ PARTS = [" ".join(f"항목{i:03d}" for i in range(n, n+24)) for n in (1,25,49)]
 PARTS = [PARTS[0]+" [S", "2] "+PARTS[1]+" [S4] ", PARTS[2]+" [S6]"]
 
 
-def serve(port, index, calls, ready):
+def serve(port, index, calls, ready, delivery=None):
     class Model(Recorder):
         async def stream(self, inputs, *args):
+            if delivery is not None:
+                from tests.galpi.ha_delivery import CALLS
+                delivery[CALLS] += 1
+                async for item in super().stream(inputs, *args):
+                    yield item
+                return
             calls[index] += 1
             text = "".join(PARTS[:index])[-120:] + PARTS[index]
             yield "delta", text[:-8]
@@ -48,10 +54,15 @@ def serve(port, index, calls, ready):
 
     app = server(Model())
 
+    target = app
+    if delivery is not None:
+        from tests.galpi.ha_delivery import disrupt
+        target = disrupt(app, delivery)
+
     async def web(scope, receive, send):
         if scope["type"] == "lifespan":
             return await app.work(scope, receive, send)
-        await app(scope, receive, send)
+        await target(scope, receive, send)
 
     class Server(uvicorn.Server):
         async def startup(self, sockets=None):
@@ -175,10 +186,11 @@ def main():
         register(c)
         ctx = multiprocessing.get_context("spawn")
         calls = ctx.Array("i", 3)
+        delivery = ctx.Array("i", 7) if "--delivery" in sys.argv else None
 
         def launch(index):
             ready = ctx.Event()
-            proc = ctx.Process(target=serve, args=(port, index, calls, ready))
+            proc = ctx.Process(target=serve, args=(port, index, calls, ready, delivery))
             proc.start()
             stack.callback(kill, proc)
             assert ready.wait(20), "web startup"
@@ -197,6 +209,19 @@ def main():
         page.set_default_timeout(12000)
         page.on("dialog", lambda d: d.accept())
         page.on("pageerror", lambda e: print("JS error", e.name, flush=True))
+        if delivery is not None:
+            from tests.galpi.ha_delivery import run
+
+            def replace(phase):
+                nonlocal proc
+                kill(proc)
+                if phase == 2:
+                    control(writer, "-m", "immediate", "stop")
+                    control(replica, "promote")
+                proc = launch(phase)
+
+            run(context, page, host, c, delivery, replace)
+            return
         seconds = int(sys.argv[1]) if len(sys.argv)>1 else 0
         other = TestClient(app, base_url=host, headers={"Origin":host})
         stack.callback(other.close)

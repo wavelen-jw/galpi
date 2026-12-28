@@ -6,7 +6,7 @@ import { composerDrafts, fileScopeIssue, type NeedsReview, type DraftContext, ty
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
-import { postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
+import { downloadFile, downloadBlob, postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -1505,9 +1505,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         workspace: !parent && !requestWeb ? scope.trim() || null : null,
         retry_of:directChat && !continuing ? retry?.id : undefined,
         resume_of:continuing ? retry?.id : undefined,
-      }, {preview:!!demo?.enabled, common:!!common});
+      }, {preview:!!demo?.enabled, common:!!common,
+        opening:!!firstSend && !edit.context && !selectedSources.length && !requestWeb});
       if (firstSend) {
         id=res.headers.get("X-Galpi-Chat") ?? undefined;
+        started=res.headers.get("X-Galpi-Turn") ?? undefined;
         if(!id) {
           fetchList();
           throw Error("새 대화가 생성됐는지 목록에서 확인해 주세요.");
@@ -1765,10 +1767,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
   async function fileDownload(d: Pick<Doc,"id" | "name">, archive = false) {
     const id = encodeURIComponent(d.id);
-    const r = archive
-      ? await fetch("/api/demo/archive/files/" + id, {cache:"no-store"})
-      : await fetch(apiRoot + "/files/" + id + "/download", {headers: auth});
-    if (archive && r.status === 401) {
+    if(!archive) {
+      const blob=await downloadFile(apiRoot + "/files/" + id + "/download",auth,downloadBlob);
+      saveBlob(blob,d.name);
+      return;
+    }
+    const r=await fetch("/api/demo/archive/files/" + id, {cache:"no-store"});
+    if (r.status === 401) {
       returnToEntry();
       setArchiveError("보관함 열람 시간이 지났습니다. 다시 접속해 주세요.");
       return;

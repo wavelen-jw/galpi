@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recoverTranscript, TemporaryReadFailure, readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
+import { downloadBlob, downloadFile, postTurn, recoverTranscript, TemporaryReadFailure, readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
 import { explain } from "../web/editorErrors.ts";
 import { OpenRefusal } from "../.onedit/current/sdk/dist/ai-host-v1/open.js";
 
@@ -83,4 +83,47 @@ test("accepted transcript retries only transient reads", async () => {
     throw Error("forbidden");
   }),/forbidden/);
   assert.equal(attempts,4);
+});
+
+test("only an opening retries with the same receipt and exact body",async t=>{
+  const attempts=[];
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    attempts.push([url,init.headers.get("X-Galpi-Request"),init.body]);
+    if(attempts.length===1) return new Response(null,{status:503});
+    if(attempts.length===2) throw new TypeError("disconnected");
+    return new Response("ok");
+  });
+  const send=()=>postTurn("/chats/new/send",{},{text:"첫 질문",files:[]},
+    {common:true,preview:false,opening:true});
+  await send();
+  assert.equal(attempts[0][0],"/chats/new/once/send");
+  assert.match(attempts[0][1],/^\d{10}-[0-9a-f]{32}$/);
+  assert.deepEqual(attempts,[attempts[0],attempts[0],attempts[0]]);
+  await send();
+  assert.notEqual(attempts[0][1],attempts[3][1]);
+});
+
+test("ordinary sends never retry, keyed sends never fall back to a legacy URL",async t=>{
+  const urls=[];
+  t.mock.method(globalThis,"fetch",async url=>{
+    urls.push(url);
+    if(url.includes("/once/"))return new Response(null,{status:404});
+    throw new TypeError("disconnected");
+  });
+  for(const [id,opening] of [["C1",false],["new",false],["new",true]])
+    await assert.rejects(postTurn("/chats/"+id+"/send",{},{text:"질문",files:[]},
+      {common:true,preview:false,opening}));
+  assert.deepEqual(urls,["/chats/C1/send","/chats/new/send","/chats/new/once/send"]);
+});
+
+test("discard truncated bytes and stop on revoked access or cancellation",async t=>{
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async ()=>{
+    calls++;
+    if(calls===1)return new Response("ab",{headers:{"Content-Length":"4"}});
+    return new Response(null,{status:[403,401,404][calls-2]});
+  });
+  for(let i=0;i<3;i++) await assert.rejects(downloadFile("/download",{},downloadBlob),/원본/);
+  await assert.rejects(downloadFile("/download",{},downloadBlob,AbortSignal.abort()),{name:"AbortError"});
+  assert.equal(calls,4);
 });
