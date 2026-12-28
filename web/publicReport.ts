@@ -332,9 +332,8 @@ export function reportTitle(markdown:string) {
 // tildes, existing escapes, inline code and URLs intact.
 export function reportSource(markdown:string) {
   // In public-report-v1 the initial H2 is an unnumbered title. Subsequent
-  // H2s are native numbered sections; H3 would be a peer of a square task.
-  // Native section numbering turns even "1." into "I.". A literal sequence
-  // uses strong text to keep the author's numbers on the document copy.
+  // H2s get automatic Roman numerals. Keep authored numbers on H3 headings
+  // so the editor can lay them out as headings without renumbering them.
   const chapters = [...markdown.matchAll(/^###[ \t]+(.+)$/gm)];
   const numbered = chapters.length>0 && chapters.every(c=>/^(?:\*\*)?\d{1,3}[.)][ \t]+\S/.test(c[1]));
   const bare = chapters.length > 1 && chapters.every((c,i) => c[1].startsWith(String(i+1)+" "));
@@ -344,7 +343,7 @@ export function reportSource(markdown:string) {
   const sections = markdown.replace(plainCalendarBullet, "$1[$2]")
     .replace(/^([○ㅇ][ \t]+(?:\*\*)?)(\d[\p{L}\d.,%‰~–—:/+-]*)(?=\*\*|\s|$)/gmu, "$1[$2]")
     .replace(/^###[ \t]+(.+)$/gm, (_,name:string) =>
-    numbered || bare ? bold(name) : "## " + name);
+    numbered || bare ? "### " + name : "## " + name);
   const literal = sections.replace(/`[^`\n]*`|https?:\/\/[^\s|]+|(?<![\\~])~(?!~)/g,
     text => text==="~" ? "\\~" : text);
   return strongBoundaries(literal);

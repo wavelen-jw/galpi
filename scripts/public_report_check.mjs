@@ -42,10 +42,17 @@ for (const subhead of ["#### 열람실 개방","#### **열람실 개방**","### 
 }
 const numbered = "## 안내\n\n### 1. 접근\n\n### 2. 예약";
 // Native H2 numbering replaces the requested digits with Roman numerals.
-assert.equal(reportSource(numbered), "## 안내\n\n**1. 접근**\n\n**2. 예약**");
-assert.equal(reportSource(numbered.replaceAll(". "," ")), "## 안내\n\n**1 접근**\n\n**2 예약**");
-assert.equal(reportSource(numbered.replaceAll(". ",") ")), "## 안내\n\n**1) 접근**\n\n**2) 예약**");
-assert.equal(reportSource("## 안내\n\n### 2. 점검\n\nㅇ 일정"),"## 안내\n\n**2. 점검**\n\nㅇ 일정");
+for (const input of [
+  numbered,
+  numbered.replaceAll(". "," "),
+  numbered.replaceAll(". ",") "),
+  "## 안내\n\n### 2. 점검\n\n○ 일정",
+  "## 안내\n\n### 1. 점검\n\n□ **시설**\n\n○ 현장 확인\n\n### 2. 조치\n\n| 대상 | 시기 |\n| --- | --- |\n| 시설 | 내일 |",
+]) {
+  assert.equal(reportSource(render(input).markdown),input);
+  assert.equal(reportSource(input),input);
+}
+assert.equal(reportSource("## 안내\n\n### 2. 점검\n\nㅇ 일정"),"## 안내\n\n### 2. 점검\n\nㅇ 일정");
 assert.equal(render(numbered.replaceAll("### ","## ")).markdown,numbered);
 assert.equal(reportSource("## 안내\n\n### 2028 계획\n\n### 2029 결과"),"## 안내\n\n## 2028 계획\n\n## 2029 결과");
 assert.equal(reportSource("## 시설\n\n### 3 권역\n\n| 구분 | ### 라벨 |"),"## 시설\n\n## 3 권역\n\n| 구분 | ### 라벨 |");
