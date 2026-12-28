@@ -1266,6 +1266,41 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
         close_profile(p)
 
 
+def check_press_fields(p, luna):
+    import zipfile,xml.etree.ElementTree as ET
+    title="새봄시 공무원 87명, 3월 실습교육 받는다"
+    sub="누리관서 1·2차 진행…1인당 교육 단가 3만원"
+    body="새봄시는 3월 공무원 실습교육을 1차 41명, 2차 46명 등 총 87명을 대상으로 누리관에서 진행한다. 총예산은 261만원이다."
+    answer=f"**{title}**\n\n- {sub}\n\n{body}"
+    p.get_by_role("combobox",name="대화 모델").select_option("luna")
+    luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),answer]
+    p.get_by_label("메시지",exact=True).fill("공무원 실습교육 보도자료 작성")
+    btn(p,"전송").click()
+    card=p.locator(".doc-card").last
+    expect(card).to_contain_text("새봄시 공무원 87명",timeout=15000)
+    card.click()
+    panel=p.get_by_role("dialog",name="보도자료 서식")
+    expect(panel).to_be_visible(timeout=55000)
+    field=lambda label:panel.get_by_label(label,exact=True)
+    expect(field("제목")).to_have_value(title)
+    expect(field("부제")).to_have_value(sub)
+    expect(field("본문")).to_have_value(body)
+
+    field("본문").fill(answer)
+    expect(btn(panel,"한글 문서 열기")).to_be_disabled()
+    btn(panel,"본문에서 중복 제거").click()
+    expect(field("본문")).to_have_value(body)
+    btn(panel,"한글 문서 열기").click()
+    expect(btn(p,"한글 파일 받기")).to_be_enabled(timeout=50000)
+    expect(p.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
+    with p.expect_download(timeout=30000) as dl:
+        btn(p,"한글 파일 받기").click()
+    with zipfile.ZipFile(dl.value.path()) as z:
+        text="".join(ET.fromstring(z.read("Contents/section0.xml")).itertext())
+    assert text.count(title)==1 and text.count(sub)==1 and body in text
+    print("PASS press headline, subheading, duplicate cleanup and HWPX export")
+
+
 def check_report_copy(p, luna):
     msg=p.get_by_label("메시지",exact=True)
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
@@ -1476,6 +1511,11 @@ def run(root, browser):
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
         expect(p.locator(".start-examples")).to_have_count(0)
         composer=p.get_by_label("메시지",exact=True)
+        if os.getenv("CHECK_PRESS_FIELDS"):
+            check_press_fields(p, luna)
+            close_profile(p)
+            assert not issues, issues
+            return
         if os.getenv("CHECK_REPORT_COPY"):
             check_report_copy(p, luna)
             close_profile(p)

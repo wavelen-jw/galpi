@@ -1,6 +1,6 @@
 import {useState} from "react";
 import {Modal,Icon} from "./ui";
-import {contactLabels,layouts,type Press} from "./pressRelease";
+import {contactLabels,layouts,pressOverlap,type Press} from "./pressRelease";
 import type {TemplateFile} from "./onedit";
 
 export function PressEditor({draft,close,busy,error,preview,templates,mergeRejected}:{
@@ -8,6 +8,8 @@ export function PressEditor({draft,close,busy,error,preview,templates,mergeRejec
   draft:Press;close:()=>void;busy:boolean;error:string;preview:(d:Press)=>void;
 }) {
   const [value,set]=useState(draft);
+  const overlap=pressOverlap(value);
+  const [keep,confirmKeep]=useState(false);
   const update=(patch:Partial<Press>)=>set(old=>({...old,...patch}));
   const available=templates.filter(t=>t.method==="press-release" && t.layout);
   const pinned=available.find(t=>t.handle===value.reference);
@@ -16,7 +18,7 @@ export function PressEditor({draft,close,busy,error,preview,templates,mergeRejec
   const canMerge=value.layout==="split" || value.layout==="edition" &&
     value.contacts.length>1 && value.contacts.every(r=>r[0]===value.contacts[0]?.[0]);
   function field(k:"title"|"subheads"|"body"|"agency"|"print"|"edition"|"online"|"joint"|"appendix",label:string,rows=0) {
-    const props={"aria-label":label,value:value[k],onChange:(e:{target:{value:string}})=>update({[k]:e.target.value})};
+    const props={"aria-label":label,value:value[k],onChange:(e:{target:{value:string}})=>{confirmKeep(false);update({[k]:e.target.value});}};
     return <label>{label}{rows ? <textarea rows={rows} {...props}/> : <input {...props}/>}</label>;
   }
   return <Modal title="보도자료 서식" variant="press-panel" close={close}>
@@ -50,6 +52,12 @@ export function PressEditor({draft,close,busy,error,preview,templates,mergeRejec
           {value.layout==="joint"?"공통 보도시점을 확인하고 온라인·지면·판종 칸을 비워 주세요.":"온라인·지면 시점을 확인하고 공통 칸을 비워 주세요."}</p>}
         {canMerge && <label className="table-style"><input type="checkbox" checked={!!value.simpleTables}
           onChange={e=>update({simpleTables:e.target.checked})}/>세로 병합 없이 일반 표로 작성</label>}
+        {!value.title.trim() && <p role="status">제목을 입력하세요. 본문 첫 줄과 같으면 중복을 정리할 수 있습니다.</p>}
+        {overlap!==undefined && !keep && <div role="alert">
+          <p>본문 앞에 제목 또는 부제가 반복됩니다.</p>
+          <button type="button" className="secondary" disabled={!overlap.trim()} onClick={()=>update({body:overlap})}>본문에서 중복 제거</button>
+          <button type="button" className="secondary" onClick={()=>confirmKeep(true)}>그대로 유지</button>
+        </div>}
         {field("title","제목")}{field("subheads","부제",2)}{field("body","본문",9)}
         {(value.notes.length>0 || value.check.length>0) && <details className="writing-detail">
           <summary>분리한 표시·메모 {value.notes.length}개 · 원문 확인 {value.check.length}개</summary>
@@ -76,7 +84,7 @@ export function PressEditor({draft,close,busy,error,preview,templates,mergeRejec
     <div className="doc-foot">
       {error && <span role="alert">{error}</span>}
       <button disabled={busy} className="secondary" onClick={close}>취소</button>
-      <button disabled={busy || !!stale || !!conflict || !value.title.trim() || !value.body.trim()} className="primary"
+      <button disabled={busy || (overlap!==undefined && !keep) || !!stale || !!conflict || !value.title.trim() || !value.body.trim()} className="primary"
         onClick={()=>preview(canMerge && !value.simpleTables && mergeRejected ? {...value,simpleTables:true} : value)}>
         {busy?"조판 중…":canMerge && !value.simpleTables && mergeRejected?"일반 표로 열기":"한글 문서 열기"}
       </button>

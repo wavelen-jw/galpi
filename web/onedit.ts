@@ -821,7 +821,7 @@ export class Editor {
       if (press && report) throw Error("INVALID_SPEC");
       if (press) {
         this.review={kind:"pressDraft",press,turn:choice.id,answer:choice.answer,binding};
-        if (!pressDraft && !choice.openDirect) return;
+        if (!pressDraft && (!choice.openDirect || press.inferredTitle || !press.title.trim() || !press.body.trim() || pressModule.pressOverlap(press)!==undefined)) return;
       }
       const pressTools = press ? pressModule : undefined;
       const spec = press && pressTools?.pressSpec(press);

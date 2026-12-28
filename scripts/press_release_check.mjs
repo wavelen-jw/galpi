@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const {outputFiles} = await build({entryPoints:['web/pressRelease.ts'], bundle:true,
   platform:'node',format:'esm',write:false});
-const {pressDraft,pressSpec,verifyPress} = await import('data:text/javascript;base64,'+
+const {pressDraft,pressSpec,verifyPress,pressOverlap} = await import('data:text/javascript;base64,'+
     Buffer.from(outputFiles[0].contents).toString('base64'));
 const input = [
   '가상도서관 보도자료', '', '보도시점(온라인) 4월 2일 11시', '보도시점(지면) 4월 3일 조간', '',
@@ -62,4 +62,24 @@ for(const body of ['- 상위\n  - 하위','<b>html</b>','![그림](photo)','~~�
 const mixed=pressDraft({answer:'보도시점(온라인) 2시\n보도시점(온라인) 4시\n## 제목\n\n본문'});
 assert(mixed.check.length && mixed.agency==='' && mixed.body.includes('4시'));
 assert.throws(()=>pressSpec(pressDraft({answer:'제목이 없는 문장'})),/press_missing/);
+const headline="새봄시 공무원 87명, 3월 실습교육 받는다";
+const subtitle="누리관서 1·2차 진행…1인당 교육 단가 3만원";
+const lead="새봄시는 1차 41명, 2차 46명을 대상으로 교육한다.";
+for(const line of [headline,"**"+headline+"**","## "+headline]){
+  const answer=[line,"","- "+subtitle,"",lead].join("\r\n");
+  const paper=pressDraft({answer});
+  assert.equal(paper.title,headline);
+  assert.equal(paper.subheads,subtitle);
+  assert.equal(paper.body,lead);
+  assert.equal(Boolean(paper.inferredTitle),!line.startsWith("#"));
+  assert.equal(pressOverlap(paper),undefined);
+  assert.equal(pressOverlap({...paper,body:answer}),lead);
+  assert.equal(pressOverlap({...paper,body:lead+"\n"+headline}),undefined);
+  assert.equal(pressOverlap({...paper,body:headline+" 추가\n"+lead}),undefined);
+  const output=JSON.stringify(pressSpec(paper));
+  for(const part of [headline,subtitle,lead])assert.equal(output.split(part).length,2);
+}
+assert.equal(pressDraft({answer:"**알림**\n\n- 하나\n- 둘"}).body,"- 하나\n- 둘");
+assert.equal(pressDraft({answer:"본문입니다.\n\n둘째 문장입니다."}).title,"");
+assert.equal(pressDraft({answer:"**제목**\n- 하나\n\n- 둘\n\n본문"}).subheads,"하나\n둘");
 console.log('PASS press · 3 layouts, plain alternatives, attachment boundaries, citations, no silent content loss');

@@ -35,7 +35,6 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
 }) {
   const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs.length).body),[turn.answer,turn.refs.length]);
   const issue = useMemo(()=>conversionIssue(body),[body]);
-  const title=useMemo(()=>documentTitle(body,d.topic,turn.question),[body,d.topic,turn.question]);
   // Saves are newest first. Anchor this answer to its first saved edition,
   // even if the user later saved a separate copy from the same turn.
   const linked = d.links.reduce<typeof d.links[number]|undefined>((first,l)=>l.turn===turn.id?l:first,undefined);
@@ -50,6 +49,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   const writing = turn.receipts?.find(r=>r.writingSkill && r.writingSkill.delivery!=="revision")?.writingSkill;
   const methods = turn.receipts?.flatMap(r=>r.writingSkills || (r.writingSkill?.version ? [r.writingSkill] : [])) || [];
   const press = writing?.key==="press-release" && pressLayoutRequested(turn.question,writing.selection);
+  const title=useMemo(()=>documentTitle(body,d.topic,turn.question,writing?.title),[body,d.topic,turn.question,writing?.title]);
   const templates = d.current.filter(f=>methods.some(m=>m.delivery!=="revision" && m.key===f.method));
   function draft() {
     const paper=pressDraft(turn);
@@ -197,7 +197,8 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   };
   if (r.kind==="reportDraft") return <ReportEditor key={r.report.id} report={r.report} focus={r.focus} d={d} e={e} close={cancel}/>;
   if (r.kind==="pressDraft") return <PressEditor key={r.turn} draft={r.press} templates={d.shelf.current} close={cancel} busy={e.working} error={e.invalid} mergeRejected={r.mergeRejected}
-    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,press,openDirect:true}))}/>;
+    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,press,openDirect:true,
+      fileTitle:documentTitle("# "+press.title,"",d.turn(r.turn)?.question)}))}/>;
   const report = r.kind==="create" ? r.report : undefined;
   const press = r.kind==="create" ? r.press : undefined;
   const source = r.kind==="create" ? d.turn(r.turn) : undefined;

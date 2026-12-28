@@ -29,6 +29,7 @@ test("a proposed filename uses a safe title or topic, never table cells or a lit
   assert.equal(title(table,"복지","파일명: 취약계층 지원계획\n첨부 참고"),"취약계층 지원계획");
   assert.equal(title("초안입니다.\n\n## **간부 보고자료**\n\n본문","이전 질문"),"간부 보고자료");
   assert.equal(title(table,"다음과 같이 숫자를 확인해줘"),"새 문서");
+  assert.equal(title("여러분, 반갑습니다.\n\n함께해 주셔서 감사합니다.","첫 질문","첨부 세 건 중 유효한 계획을 근거로 말씀자료를 450자 이내로 작성해. 교육 일정은 제외해.","말씀자료"),"말씀자료");
   assert.equal(title(table,"시범마을"),"시범마을");
   assert.equal(title(table,"첫 질문","본문과 검토 메모의 인원과 장소를 표로 구분해 줘"),"본문과 검토 메모의 인원과 장소 구분");
   assert.equal(title(table,"첫 질문","첨부한 파일만 보고 예산 내역을 표로 정리해 줘"),"예산 내역");

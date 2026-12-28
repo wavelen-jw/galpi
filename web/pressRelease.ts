@@ -6,6 +6,7 @@ import {unified} from "unified";
 import parse from "remark-parse";
 import gfm from "remark-gfm";
 import {fencedMarkdown} from "./referenceMarkdown";
+import {openingTitle} from "./documentName";
 import {withoutCitations} from "./publicReport";
 
 // A method lookup is a writing aid, not consent to insert a newsroom masthead.
@@ -26,6 +27,7 @@ export type Press = {
   layout:Layout; agency:string; joint:string; online:string; print:string; edition:string;
   title:string; subheads:string; body:string; contacts:string[][]; appendix:string;
   notes:string[]; check:string[];
+  inferredTitle?:boolean;
   // An explicit alternative for editors unable to preserve a merged table.
   simpleTables?:boolean;
   reference?:string;
@@ -75,14 +77,25 @@ export function pressDraft(turn:{answer:string; refs?:unknown[]}):Press {
     const cleaned=withoutCitations(s.trimEnd(),turn.refs?.length||0,d.notes,d.check);
     return cleaned ? s.slice(0,s.length-s.trimStart().length)+cleaned : "";
   });
-  const at=lines.findIndex(s=>/^#{1,2}\s+\S/.test(s));
+  let at=lines.findIndex(s=>/^#{1,2}\s+\S/.test(s));
+  const first=lines.findIndex(s=>s.trim());
+  const line=lines[first]??"";
+  const following=lines.slice(first+1).find(s=>s.trim());
+  const bold=/^\*\*.+\*\*$/.test(line);
+  const separate=bold || !lines[first+1]?.trim() || /^[-*+]\s+\S/.test(following??"");
+  const metadata=/^보도\s*시점|^(?:.*\s)?보도자료$/.test(simple(line));
+  if(following && (at<0 || first<at && bold) && separate && !metadata &&
+      !/^(?: {4}|\t)/.test(line) && openingTitle(line,true)){
+    at=first;
+    d.inferredTitle=true;
+  }
   if(at<0) {
     d.body=lines.join("\n").trim();
-    return d; // Do not guess that the first line is a headline.
+    return d;
   }
   const intro=lines.slice(0,at).map(simple).filter(Boolean);
   const unused:string[]=[];
-  d.title=simple(lines[at].replace(/^#+\s+/,""));
+  d.title=openingTitle(lines[at],true);
   for (const line of intro) {
     const m=line.match(/^보도\s*시점\s*(?:\(\s*(온라인|지\s*면|온라인\s*[·,⋅/]\s*지면)\s*\))?\s*[:：]?\s*(.+)$/);
     if(!m || m[2].startsWith("(") && !m[1]) {unused.push(line);continue;}
@@ -99,9 +112,16 @@ export function pressDraft(turn:{answer:string; refs?:unknown[]}):Press {
   let i=at+1;
   while(i<lines.length && !lines[i])i++;
   const subtitles=[];
-  while(i<lines.length && /^[-*+]\s+\S/.test(lines[i]) && !/^\s+\S/.test(lines[i+1]||""))
-    subtitles.push(simple(lines[i++].slice(1)));
-  d.subheads=subtitles.join("\n");
+  let j=i;
+  while(j<lines.length && /^[-*+]\s+\S/.test(lines[j]) && !/^\s+\S/.test(lines[j+1]||"")){
+    subtitles.push(simple(lines[j++].slice(1)));
+    while(j<lines.length && !lines[j])j++;
+  }
+  // Never consume the entire body when it consists only of a list.
+  if(j<lines.length && !/^\s*[-*+]\s+/.test(lines[j])){
+    d.subheads=subtitles.join("\n");
+    i=j;
+  }
   // Separate clearly identified editorial notes only. Preserve (and show)
   // all contested passages, including limitations, annexes and ordinary notices.
   const rest=lines.slice(i);
@@ -114,6 +134,22 @@ export function pressDraft(turn:{answer:string; refs?:unknown[]}):Press {
     d.check.push("제목 앞의 정보와 작성 메모가 본문에 남았는지 확인하세요.");
   splitContacts(d);
   return d;
+}
+
+// Offer a prefix-only cleanup. Never remove matching prose later on.
+export function pressOverlap(d:Press) {
+  const lines=d.body.split(/\r?\n/);
+  const key=(s:string)=>simple(s).normalize("NFC").replace(/\s+/g," ");
+  let i=0;
+  const skip=()=>{while(i<lines.length && !lines[i].trim())i++;};
+  skip();
+  const start=i;
+  if(d.title.trim() && key((lines[i]??"").replace(/^#{1,6}\s+/,""))===key(d.title)){i++;skip();}
+  for(const sub of d.subheads.split("\n").filter(s=>s.trim())){
+    if(key((lines[i]??"").replace(/^[-*+]\s+/,""))!==key(sub))break;
+    i++;skip();
+  }
+  return i>start ? lines.slice(i).join("\n") : undefined;
 }
 
 type Row=HostDocumentSpec["blocks"][number];

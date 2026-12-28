@@ -12,7 +12,16 @@ function safe(text:string) {
   return /[\p{L}\p{N}]/u.test(title) && !reserved.test(title) ? title : "";
 }
 
-export function documentTitle(body:string,topic="",question="") {
+// Preserve punctuation in document fields. Filename sanitization comes later.
+export function openingTitle(line:string,following:boolean) {
+  const header=line.trim();
+  if(!header || structure.test(header) || /^[-=_]{3,}$/.test(header))return "";
+  const marked=/^#{1,6}\s+|^\*\*.+\*\*$/.test(header);
+  if(!marked && (!following || header.length>100 || /[.!?。:：]$/.test(header)))return "";
+  return header.replace(/^#{1,6}\s+/,"").replace(/\*\*([^*\n]+)\*\*/g,"$1").trim();
+}
+
+export function documentTitle(body:string,topic="",question="",genre="") {
   const request=question.slice(0,1024);
   const named=request.match(/(?:파일\s*(?:이름|명)|문서명)\s*(?:은|는|을|를|[:：])?\s*(?:["'“‘「]([^"'”’」\r\n]{1,160})["'”’」]|([^\r\n]{1,160}?\.hwpx?))/i)
     ?? request.match(/(?:^|\n)\s*(?:파일\s*(?:이름|명)|문서명)\s*[:：]\s*([^\n\r]{1,160})(?:$|\n)/);
@@ -26,12 +35,9 @@ export function documentTitle(body:string,topic="",question="") {
     if(title)return title;
   }
   const [line="",next]=body.trim().split(/\r?\n/,2);
-  const header=line.slice(0,384).trim();
-  const marked=/^#{1,6}\s+|^\*\*.+\*\*$/.test(header);
-  if(marked || (next!==undefined && header.length<=100 && !/[.!?。:：]$/.test(header))){
-    const title=safe(header.replace(/^#{1,6}\s+/,"").replace(/\*\*/g,""));
-    if(title)return title;
-  }
+  const title=safe(openingTitle(line,next!==undefined));
+  if(title)return title;
+  const fallback=safe(genre)||"새 문서";
   // A follow-up can concern a different document from the first turn.
   if(request.trim()){
     const subject=request.trim().split(/[\r\n]/,1)[0]
@@ -40,8 +46,8 @@ export function documentTitle(body:string,topic="",question="") {
         (_,verb:string)=>["구분","비교","분석","검토","요약"].includes(verb)?" "+verb:"")
       .trim();
     if(subject && subject.length<=40 && !/(?:해줘|해주세요|작성해|알려줘|다음과 같이|^(?:위 내용|이것|다시|한글 문서|아래|다음)$)/.test(subject))
-      return safe(subject)||"새 문서";
-    return "새 문서";
+      return safe(subject)||fallback;
+    return fallback;
   }
   // A conversation title can be an automatically truncated request. Keep just the topic.
   const original=topic.slice(0,256).split(/[\n\r]/,1)[0].trim();
