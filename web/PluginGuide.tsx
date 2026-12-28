@@ -63,6 +63,8 @@ type Sample={filename:string;base64:string};
 
 // Only built-in text and recognized permission names enter the clipboard.
 const calls:Record<string,string>={
+  "sheet.read":"await window.galpi.call('sheet.read',{columns:['사업','금액']}) → {rows:string[][]}. 1~40개 열 이름을 제시하면 사용자가 시트·행·열을 확인합니다. 오류 시 입력을 보존하세요.",
+  "sheet.write":"await window.galpi.call('sheet.write',{rows}) → true. 머리글 포함 문자열 배열을 보내고 XLSX·CSV는 사용자가 선택합니다. 2,001행·40열, 요청 512 KiB 이내입니다.",
   ai:"await window.galpi.call('ai', {text}) → {answer,model}. 현재 모델에 전달할 요청만 미리 보여 주세요. 최대 32,000자입니다.",
   "chat.read":"await window.galpi.call('chat.read', {}) → {messages:[{role,text}]}. 사용자가 선택한 질문과 답변만 받습니다.",
   "files.read":"await window.galpi.call('files.read', {}) → {files:[{name,version,text}]}. 선택한 첨부에서 추출한 텍스트는 합계 100,000자까지 받습니다.",
@@ -88,7 +90,7 @@ const workSpec=`작업 결과 이어가기
   }, {versions: [1]});
 - v는 작업 형식 번호입니다. 앱을 업데이트해도 같은 형식이면 유지하고 versions에는 실제로 복원 가능한 형식 번호만 적으세요. 이전 작업을 읽을 때 먼저 형식과 값을 검증하세요. 미완성 입력란에는 판본 간 의미와 종류가 같은 고유 id 또는 name을 유지하세요.
 - 사용자가 추가·삭제·정렬·상태 변경을 마칠 때마다 화면과 입력란 초기화까지 마치고 window.galpiWork?.save({v:1, rows})를 호출하세요. rows, validRows, render는 앱에 맞게 구현하세요. 첫 실행이나 복원 중에는 저장하지 마세요.
-- 임시저장은 일반 입력값과 작업 상태를 합쳐 메타데이터 포함 64 KiB 이내의 JSON 객체로 구성하세요. v는 1 이상의 정수이며 일반 입력란은 최대 128개입니다. 로그인 정보·비밀번호·토큰·개인정보·파일·원문 문서·대화·HTML·전송 대기 요청은 담지 마세요. 앱 상태에서 직접 관리하는 동적 입력과 민감한 입력은 data-galpi-private 속성으로 자동 입력 저장에서 제외하세요.
+- 임시저장은 일반 입력값과 작업 상태를 합쳐 메타데이터 포함 256 KiB 이내의 JSON 객체로 구성하세요. v는 1 이상의 정수이며 일반 입력란은 최대 128개입니다. 로그인 정보·비밀번호·토큰·개인정보·파일·원문 문서·대화·HTML·전송 대기 요청은 담지 마세요. 앱 상태에서 직접 관리하는 동적 입력과 민감한 입력은 data-galpi-private 속성으로 자동 입력 저장에서 제외하세요.
 - 복원 중에는 조회·전송·제출·AI 호출·문서 생성·이벤트 재실행을 하지 마세요. 모델·대화 전환 후 앱을 다시 열어 목록과 순서, 계산 결과를 확인하고 복원한 내용에 이어서 작업할 수 있어야 합니다.
 - 사용자가 갈피 카드의 저장에서 여러 작업에 이름을 붙여 보관하고 이어서 작업에서 하나씩 엽니다. 작업이 바뀌면 새 앱 화면에서 목록과 미완성 입력이 독립적으로 복원되어야 합니다. 이를 위해 개인 저장소 권한을 요청하지 마세요. 앱 자체의 별도 저장·불러오기가 필요한 경우에만 개인 저장소 권한을 사용하세요.`;
 
@@ -184,7 +186,7 @@ function GuideContent({account,remote,permissions}:Props){
       <button type="button" className="pl-link" disabled={busy} onClick={()=>void download()}>
         <Icon name="download" size={16}/>예제 내려받기
       </button>
-      {kind.startsWith("office-")?<small>추가 권한 없이 실행됩니다. HTML을 등록한 뒤 카드의 저장으로 목록과 작성 중인 항목을 보관하세요. 개인정보는 입력하지 마세요.</small>:kind!=="bridge"&&kind!=="url"&&<small>일반 입력은 자동으로 복원합니다. 목록과 계산 결과도 필요하면 개발 지시문의 galpiWork.save와 onRestore를 적용하고, 두 작업을 번갈아 열어 확인하세요.</small>}
+      {kind.startsWith("office-")?<small>기본 기능은 권한 없이 실행됩니다. 파일 입출력·대화 전달·온편집은 해당 권한을 선택하세요. HTML을 등록한 뒤 카드의 저장으로 목록과 작성 중인 항목을 보관하세요. 개인정보는 입력하지 마세요.</small>:kind!=="bridge"&&kind!=="url"&&<small>일반 입력은 자동으로 복원합니다. 목록과 계산 결과도 필요하면 개발 지시문의 galpiWork.save와 onRestore를 적용하고, 두 작업을 번갈아 열어 확인하세요.</small>}
     </div>
     <p>지시문에는 선택한 권한과 작업 결과 복원 규격이 포함됩니다. 외부 AI에 붙여넣고 업무 내용만 바꿔 요청하세요.</p>
     <small>{selected.length?"선택한 권한 · "+selected.map(key=>pluginPermissions[key]).join(", "):

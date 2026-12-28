@@ -3,9 +3,9 @@ export type Fields=Record<string,string|boolean>;
 export type WorkState=Record<string,unknown>;
 export type Draft={link?:{key:string;revision:string;title:string};fields:Fields;updated:number;group?:string;state?:WorkState;excerpt?:string};
 const prefix="galpi:plugin-work:v1:";
-const limit=65536,slots=16;
+const limit=262144,slots=16;
 export const storageError="이 탭에 임시저장할 수 없습니다. 브라우저 저장 공간을 확인하세요.";
-export const tooLarge="입력값과 작업 결과가 64 KiB 또는 입력란 128개를 넘어 최근 변경을 저장하지 못했습니다.";
+export const tooLarge="입력값과 작업 결과가 256 KiB 또는 입력란 128개를 넘어 최근 변경을 저장하지 못했습니다.";
 export const invalidWork="앱이 보낸 작업 형식이나 민감한 항목을 확인하세요. 최근 결과를 저장하지 못했습니다.";
 const fieldKey=/^(?:text|search|number|date|time|datetime-local|week|month|range|color|checkbox|radio|textarea|select-one|select-multiple):(?:id:[a-zA-Z0-9_!~*'().%-]+|name:[a-zA-Z0-9_!~*'().%-]+:\d+|position:\d+)$/;
 
@@ -73,7 +73,8 @@ export function readDraft(key:string):Draft|null|undefined{
   }catch{/* Keep the app usable when storage is disabled. */}
 }
 export function writeDraft(key:string,draft:Draft):string{
-  if(!validFields(draft.fields)|| (draft.excerpt?.length??0)>limit)return tooLarge;
+  if(!validFields(draft.fields)||new TextEncoder().encode(draft.excerpt??"").length>65536)return tooLarge;
+  if(privateData([draft.fields,draft.state,draft.excerpt]))return privacyWarning;
   try{
     const raw=JSON.stringify(draft);
     if(!fits(draft,raw))return tooLarge;
@@ -103,4 +104,16 @@ export function removeDrafts(){
   try{
     for(const key of Object.keys(sessionStorage))if(key.startsWith(prefix))sessionStorage.removeItem(key);
   }catch{/* Storage disabled. */}
+}
+
+export const privacyWarning="개인정보·인증정보로 보이는 값이 있습니다. 해당 값을 지우거나 익명화하세요.";
+const contact=/(?:^|\D)(?:01[016789][- ]?\d{3,4}[- ]?\d{4}|\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[- ]?[1-8]\d{6})(?!\d)|[\w.+-]{1,64}@[\w.-]{1,120}\.[a-z]{2,}|(?:계좌(?:번호)?|카드번호|account[_ -]?number)["' :：=]{0,12}\d[\d -]{7,24}|(?:api[_-]?key|access[_-]?token|password|비밀번호|secret)["']?\s*[:=]\s*["']?[^\s"']{4,}|bearer\s+[a-z0-9_.-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY/i;
+export function privateData(value:unknown,depth=0):boolean{
+  if(depth>24)return true;
+  if(typeof value==="string")return contact.test(value);
+  if(Array.isArray(value))return value.some(v=>privateData(v,depth+1));
+  if(value&&typeof value==="object")return Object.entries(value).some(([k,v])=>
+    (v!==null&&v!==""&&/^(계좌번호|주민등록번호|카드번호|휴대전화|연락처|이메일|email|phone|bankaccount(number)?|accountnumber|password|token|apikey|secret)$/i.test(k.replace(/[-_ ]/g,"")))||
+    contact.test(k)||privateData(v,depth+1));
+  return false;
 }

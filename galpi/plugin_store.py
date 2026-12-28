@@ -17,7 +17,7 @@ _UNAVAILABLE = "이 플러그인을 사용할 수 없습니다. 공유 상태를
 _CHANGED = "등록 정보가 변경됐습니다. 플러그인 목록에서 다시 확인하세요."
 
 
-PERMISSIONS = frozenset(("ai", "chat.read", "files.read", "chat.write", "sources.read", "document.propose", "storage"))
+PERMISSIONS = frozenset(("sheet.read", "sheet.write", "ai", "chat.read", "files.read", "chat.write", "sources.read", "document.propose", "storage"))
 VALUE_LIMIT = 64 * 1024
 STORAGE_LIMIT = 512 * 1024
 
@@ -516,6 +516,8 @@ def data(db, uid, orgs, plugin, version, method, args):
         size = len(payload.encode())
     except (TypeError, ValueError, RecursionError):
         raise HTTPException(400, "올바른 JSON 값을 입력하세요.") from None
+    from .plugin_privacy import guard
+    guard([key, args["value"]])
     if size > VALUE_LIMIT:
         raise HTTPException(413, "항목 하나에는 64 KiB까지 저장할 수 있습니다.")
     used = db.execute("""SELECT coalesce(sum(octet_length(name)+octet_length(payload)),0)

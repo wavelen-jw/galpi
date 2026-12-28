@@ -51,3 +51,15 @@ iframe.plugin-loading {visibility:hidden;}
   .plugin-work>button:not(.primary,.icon-btn) {margin-left:0}
   .plugin-work>.icon-btn {margin-left:auto}
 }
+
+.plugin-approval .panel-body {grid-template-columns:minmax(0,1fr)}
+.plugin-approval .sheet-fields {gap:8px}
+.plugin-approval .sheet-fields label,.plugin-approval .sheet-file {
+  display:grid;grid-template-columns:minmax(6em,1fr) minmax(0,2fr);align-items:center;
+  gap:8px;overflow-wrap:anywhere;font-size:14px;
+}
+.plugin-approval :is(.sheet-fields,.sheet-file) :is(input,select) {
+  border:1px solid var(--border);border-radius:9px;min-width:0;width:100%;
+  color:inherit;background:var(--well);padding:8px;
+}
+.plugin-approval [role=alert] {color:var(--danger,#b44121)}

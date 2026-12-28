@@ -65,7 +65,7 @@ function check(row,partial=false) {
 }
 function validate(rows,day){
   if(!dateOK(day))return "기준일을 확인하세요.";
-  if(!Array.isArray(rows)||rows.length>500||size(rows)>48000)return "목록 한도 초과 (500행 또는 48,000바이트). 작업을 나누세요.";
+  if(!Array.isArray(rows)||rows.length>2000||size(rows)>220000)return "목록 한도 초과 (2,000행 또는 220,000바이트). 작업을 나누세요.";
   const keys=new Set();
   for(const [i,row] of rows.entries()){
     const error=check(row)||app.validate?.(row,day);
@@ -75,13 +75,14 @@ function validate(rows,day){
     keys.add(key);
   }
 }
+let table=[];
 let rows=[], day=today, editing=-1, shown=[], totals="";
 function snapshot(){
   const draft=get();
   const error=check(draft,true);
   if(error){notice(error+" 최근 입력은 저장되지 않습니다.");return;}
   const state={v:1,app:app.id,rows,day,editing,draft};
-  if(size(state)>63000){notice("작성 중인 내용이 너무 깁니다. 최근 입력은 저장되지 않습니다.");return;}
+  if(size(state)>260000){notice("작성 중인 내용이 너무 깁니다. 최근 입력은 저장되지 않습니다.");return;}
   window.galpiWork?.save(state);
 }
 function reset(){
@@ -110,6 +111,7 @@ function busy(){
     return true;
   }
 }
+let visible=50;
 function render(){
   $("output").hidden=true;
   $("export").textContent="조회 결과 정리";
@@ -126,10 +128,14 @@ function render(){
   list.replaceChildren();
   const term=$("query").value.trim().toLowerCase();
   shown=[];
+  table=[[...names,"판정","검토 결과"]];
   items.map((item,i)=>({...item,i})).sort((a,b)=>a.rank-b.rank).forEach(item=>{
     const {i,title,status,info,issue,bar,highlight}=item;
     const row=rows[i];
     if($("only").checked&&!issue || ![...row,status,info].join(" ").toLowerCase().includes(term))return;
+    table.push([...row,status,info]);
+    shown.push(row.map((value,j)=>value?names[j]+" "+value:"").filter(Boolean).join(" / ")+"\n"+status+" · "+info);
+    if(shown.length>visible)return;
     const card=document.createElement("article");
     if(issue)card.className="issue";
     const top=document.createElement("div");
@@ -141,17 +147,17 @@ function render(){
       meter.setAttribute("aria-label",info);
       card.append(meter);
     }
-    const lines=[];
+
     row.forEach((value,j)=>{
       if(!value)return;
-      lines.push(names[j]+" "+value);
+
       const parts=highlight?.[j-2];
       const line=node("p",names[j]+" · ");
       if(parts)line.append(parts[0],node("mark",parts[1]),parts[2]);
       else line.append(value);
       card.append(line);
     });
-    shown.push(lines.join(" / ")+"\n"+status+" · "+info);
+
     const controls=document.createElement("div");
     controls.append(action("수정",()=>{
       if(busy())return;
@@ -166,13 +172,22 @@ function render(){
     card.append(controls);
     list.append(card);
   });
-  $("count").textContent="조회 "+shown.length+" / 전체 "+rows.length+"건 · 상단 집계는 전체 기준 · 목록 "+size(rows).toLocaleString("ko-KR")+" / 48,000바이트";
+  if(shown.length>visible)list.append(action("다음 50건 더 보기",()=>{visible+=50;render();}));
+  $("count").textContent="조회 "+shown.length+" / 전체 "+rows.length+"건 · 상단 집계는 전체 기준 · 목록 "+size(rows).toLocaleString("ko-KR")+" / 220,000바이트";
 }
 function commit(batch){
   const next=rows.slice();
   if(editing>=0)next[editing]=batch[0];else next.push(...batch);
   const error=validate(next,day);
-  if(error)return notice(error);
+  if(error){
+    const index=Number(/^(\d+)행/.exec(error)?.[1])-rows.length-1;
+    if(editing<0&&index>=0&&$("bulk").value){
+      const field=$("bulk"), lines=field.value.split("\n");
+      const begin=lines.slice(0,index).reduce((n,s)=>n+s.length+1,0);
+      field.focus();field.setSelectionRange(begin,begin+(lines[index]?.length||0));
+    }
+    return notice(error);
+  }
   rows=next;
   reset();
   $("query").value="";
@@ -190,7 +205,7 @@ $("reset").onclick=()=>{reset();notice("");snapshot();};
 $("import").onclick=()=>{
   if(busy())return;
   const raw=$("bulk").value;
-  if(raw.length>48000)return notice("한 번에 48,000자 이하로 나누세요.");
+  if(raw.length>220000)return notice("한 번에 220,000자 이하로 나누세요.");
   const batch=raw.replace(/\n+$/,"").split("\n").map(line=>line.split("\t").map(v=>v.trim()));
   if(commit(batch)){$("bulk").value="";$("importer").open=false;}
 };
@@ -199,7 +214,7 @@ $("today").onchange=()=>{
   if(error){$("today").value=day;return notice(error);}
   day=$("today").value;notice("");render();snapshot();
 };
-$("query").oninput=$("only").onchange=render;
+$("query").oninput=$("only").onchange=()=>{visible=50;render();};
 $("export").onclick=()=>{
   if(!$("output").hidden){render();return;}
   $("output").hidden=false;
@@ -220,3 +235,41 @@ window.galpiWork?.onRestore(state=>{
   return true;
 },{versions:[1]});
 render();
+
+if(window.galpi?.call){
+  const granted=window.galpi.permissions;
+  for(const [id,method] of Object.entries({sheet:"sheet.read",download:"sheet.write",compose:"chat.write",document:"document.propose"}))
+    $(id).hidden=Array.isArray(granted)&&!granted.includes(method);
+  $("send").hidden=false;
+  function connect(id,task){
+    $(id).onclick=async()=>{
+      $(id).disabled=true;
+      notice("");
+      try{await task();}
+      catch(e){notice(e.message+" 등록한 권한과 입력을 확인하세요.");}
+      finally{$(id).disabled=false;}
+    };
+  }
+  connect("sheet",async()=>{
+    if(busy())return;
+    if($("bulk").value)return notice("기존 붙여넣기 자료를 먼저 처리하세요.");
+    const {rows:batch}=await window.galpi.call("sheet.read",{columns:names});
+    if(batch.some(row=>row.some(cell=>/[\t\r\n]/.test(cell))))return notice("셀 내부 줄바꿈과 탭을 제거하세요.");
+    $("bulk").value=batch.map(row=>row.join("\t")).join("\n");
+    $("importer").open=true;
+    notice("선택한 행을 검토하고 일괄 추가하세요. 추가 전에는 저장되지 않습니다.");
+  });
+  connect("download",()=>window.galpi.call("sheet.write",{rows:table}));
+  connect("compose",()=>window.galpi.call("chat.write",{text:$("report").value}));
+  connect("document",()=>{
+    const escape=value=>value.replace(/[\r\n]+/g," ").replace(/[\\`*_{}[\]()<>#!|~]/g,"\\$&");
+    const heading=$("report").value.split("\n\n").slice(0,shown.length===rows.length?2:1);
+    const lines=["## "+escape(heading[0]),"",...(heading[1]?[escape(heading[1]),""]:[]),
+      "| 항목 | 판정 | 검토 결과 |","| --- | --- | --- |"];
+    for(const row of table.slice(1)){
+      const cells=names.map((name,i)=>row[i]?name+" "+row[i]:"").filter(Boolean);
+      lines.push("| "+[cells.join(" / "),row.at(-2),row.at(-1)].map(escape).join(" | ")+" |");
+    }
+    return window.galpi.call("document.propose",{action:"create",title:app.title,markdown:lines.join("\n")});
+  });
+}

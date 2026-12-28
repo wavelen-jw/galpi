@@ -1,4 +1,5 @@
 export const pluginPermissions:Record<string,string> = {
+  "sheet.read":"표 파일 읽기", "sheet.write":"표 파일 내보내기",
   "ai":"AI 호출",
   "chat.read":"대화 읽기",
   "files.read":"첨부 읽기",
@@ -9,6 +10,7 @@ export const pluginPermissions:Record<string,string> = {
 };
 
 export const permissionHelp:Record<string,string> = {
+  "sheet.read":"선택한 XLSX·CSV의 지정한 행과 열만 읽습니다.", "sheet.write":"검토한 표를 XLSX·CSV로 내려받습니다.",
   "ai":"앱이 제시한 요청을 AI에 보내고 답변을 받습니다.",
   "chat.read":"사용자가 선택한 대화 내용을 읽습니다.",
   "files.read":"사용자가 선택한 첨부파일의 내용을 읽습니다.",

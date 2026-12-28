@@ -124,6 +124,7 @@ REVIEW_TEXT = (".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".csv", 
 _CHECKS = (
     ("인증정보", re.compile(r"""(?i)(?:api[_-]?key|access[_-]?token|password|비밀번호|secret)["']?\s*[:=]\s*["'][^"'\s]{4,}|bearer\s+[a-z0-9_.-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY""")),
     ("개인 식별번호", re.compile(r"(?<!\d)\d{6}[- ]?[1-8]\d{6}(?!\d)")),
+    ("계좌·카드번호", re.compile(r"(?:계좌(?:번호)?|카드번호)[ :：=]{0,12}\d[\d -]{7,24}")),
     ("연락처", re.compile(r"(?<!\d)01[016789][- ]?\d{3,4}[- ]?\d{4}(?!\d)|[\w.+-]{1,64}@[\w.-]{1,120}\.[A-Za-z]{2,}")),
 )
 
@@ -140,9 +141,12 @@ def _sharing_hints(files):
     for path, body in sorted(files.items(), key=lambda it:it[0]!=_INDEX):
         if not path.lower().endswith(REVIEW_TEXT):
             continue
+        if len(body) > budget:
+            hints.append(dict(code="partial",file="앱 파일",line=1,reason="민감정보 검사 범위 초과",
+                              fix="공유 전 전체 파일을 직접 확인하세요."))
         if budget <= 0:
             break
-        raw = body[:min(131072, budget)]
+        raw = body[:budget]
         budget -= len(raw)
         for label, line in signals(raw.decode("utf-8", errors="replace")):
             hints.append(dict(code="sensitive", file=path if not _REDACT.search(path) else "앱 파일",

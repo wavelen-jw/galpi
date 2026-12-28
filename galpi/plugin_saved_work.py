@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 from starlette.exceptions import HTTPException
 
+from .plugin_privacy import guard
 from .plugin_store import STORAGE_LIMIT, VALUE_LIMIT, _ready, _text
 
 
@@ -86,8 +87,9 @@ def _encode(draft, updated):
         size = len(payload.encode())
     except (ValueError, TypeError, RecursionError):
         raise HTTPException(400, _INVALID) from None
-    if size > VALUE_LIMIT:
-        raise HTTPException(413, "작업 한 건은 64 KiB까지 저장할 수 있습니다.")
+    guard([fields, state, excerpt])
+    if len(excerpt.encode()) > VALUE_LIMIT or size > 256 * 1024:
+        raise HTTPException(413, "결과 문안 64 KiB, 작업 한 건은 256 KiB까지 저장할 수 있습니다.")
     return payload, size
 
 
@@ -117,6 +119,7 @@ def _title(value):
     title = " ".join(_text(value, 80).split())
     if not title:
         raise HTTPException(400, "작업 이름을 입력하세요.")
+    guard(title)
     return title
 
 

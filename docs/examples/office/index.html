@@ -13,6 +13,7 @@
   <p>개인정보·비밀·민감자료 입력 금지 · 부서명과 익명 코드 사용</p>
   <section id="inputs"></section>
   <button id="apply">추가</button> <button id="reset" class="sub">작성 취소</button>
+  <button id="sheet" class="sub" hidden>표 파일 가져오기</button>
   <details id="importer"><summary>엑셀 여러 행 붙여넣기</summary>
     <p id="order"></p>
     <textarea id="bulk" rows="4" aria-label="탭 구분 자료"></textarea>
@@ -24,7 +25,9 @@
 <nav><input type="search" placeholder="목록 검색" aria-label="목록 검색" id="query">
 <label><input type="checkbox" id="only"> 점검 대상만</label><button id="export" class="sub">조회 결과 정리</button></nav>
 <section id="output" hidden><p>내용을 검토하고 필요한 부분만 복사하세요.</p>
-<textarea id="report" rows="7" readonly aria-label="조회 결과"></textarea></section>
+<textarea id="report" rows="7" readonly aria-label="조회 결과"></textarea>
+<nav id="send" hidden><button id="download">표 내려받기</button>
+<button id="compose">대화에 전달</button><button id="document">온편집 초안</button></nav></section>
 <p id="count"></p><main></main>
 <footer>갈피 실행 카드에서 저장하면 목록과 작성 중인 항목을 이어서 작업할 수 있습니다.</footer>
 <script>

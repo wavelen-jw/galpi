@@ -106,9 +106,9 @@ def test_private_and_oversize_input_keep_previous_snapshot(sandbox):
     })""")
     f = open_files(plugin_package.files(None, "html", b64decode(example("office-fund")["base64"])))
     f.locator("#importer summary").click()
-    f.locator("#bulk").fill("\n".join(f"사업{i}\t비목\t2000\t1000\t0" for i in range(500)))
+    f.locator("#bulk").fill("\n".join(f"사업{i}\t비목\t2000\t1000\t0" for i in range(2000)), timeout=30000)
     f.locator("#import").click()
-    page.wait_for_function("window.saved?.state.rows.length===500")
+    page.wait_for_function("window.saved?.state.rows.length===2000")
     f.locator("#importer summary").click()
     f.locator("#bulk").fill("추가\t비목\t2000\t1000\t0")
     f.locator("#import").click()
@@ -116,4 +116,8 @@ def test_private_and_oversize_input_keep_previous_snapshot(sandbox):
     f.locator("#col0").fill("synthetic@example.invalid")
     assert "개인정보" in f.locator("#notice").inner_text()
     assert page.evaluate("saved.state.draft[0]") == ""
-    assert f.locator("article").count() == 500
+    assert f.locator("article").count() == 50
+    f.get_by_text("다음 50건 더 보기").click()
+    assert f.locator("article").count() == 100
+    f.locator("#query").fill("사업1999")
+    assert f.locator("article").count() == 1

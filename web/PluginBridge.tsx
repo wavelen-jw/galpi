@@ -1,4 +1,6 @@
 import {useLayoutEffect, useRef, useState} from "react";
+import {PluginSheet,validSheet} from "./PluginSheet";
+import {privateData,privacyWarning} from "./pluginDraft";
 import type {Chat,Doc} from "./chatTypes";
 import {ConnectorSources,type ConnectorPick} from "./ConnectorSources";
 import type {HostAccess} from "./onedit";
@@ -109,8 +111,10 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,previ
         const value=await pluginRequest(account,{action:"storage",run,method,args});
         finish(entry,true,value);return;
       }
-      const fields=method==="document.propose"?["action","title","markdown"]:method==="ai"||method==="chat.write"?["text"]:[];
+      const fields=method==="sheet.read"?["columns"]:method==="sheet.write"?["rows"]:method==="document.propose"?["action","title","markdown"]:method==="ai"||method==="chat.write"?["text"]:[];
       if(Object.keys(args).some(k=>!fields.includes(k)))throw Error("지원하지 않는 입력 항목입니다.");
+      if(method.startsWith("sheet.")&&!validSheet(method==="sheet.read",args))throw Error("열 이름과 표 형식을 확인하세요.");
+      if(["ai","chat.write","document.propose"].includes(method)&&privateData(args))throw Error(privacyWarning);
       if(method==="ai"||method==="chat.write")argument(args.text,method==="ai"?promptLimit:maxText);
       if(method==="document.propose"){
         if(!["create","edit"].includes(args.action))throw Error("문서 작업을 확인하세요.");
@@ -176,6 +180,9 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,previ
         collapse();
         await context.propose(edit?"edit":"create",String(entry.args.title),text,run);
       } else throw Error("알 수 없는 기능입니다.");
+      if(choosing||method==="sources.read"){
+        if(privateData(value))throw Error(privacyWarning);
+      }
       await live();
       finish(entry,true,value);
     } catch(e){finish(entry,false,e instanceof Error?e.message:"요청을 처리할 수 없습니다.");}
@@ -196,6 +203,11 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,previ
       variant="plugin-approval" close={()=>{if(!openingDocument)reject(call);}}>
       <div className="panel-body">
         <strong>{item.name} · v{item.version}</strong>
+        {method.startsWith("sheet.")?<PluginSheet account={account} run={run} args={call.args} read={method==="sheet.read"}
+          signal={call.cancel.signal} blocked={context.blocked} live={async()=>{
+            await authorize(method);
+            if(current.current!==call||call.cancel.signal.aborted)throw Error("실행 권한을 다시 확인하세요.");
+          }} done={value=>finish(call,true,value)} cancel={()=>reject(call)}/>:<>
         <p>{method==="ai"?modelName+"에 아래 요청만 전송하고 답변을 앱에 전달합니다. 모델 사용량에 포함됩니다.":
           method==="chat.read"?"현재 대화에서 앱에 전달할 메시지만 고르세요.":
           method==="files.read"?"입력창에 첨부한 파일 중 앱에 보낼 자료를 선택하세요. 추출한 텍스트만 전달합니다.":
@@ -214,7 +226,7 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,previ
           {!openingDocument && <button className="secondary" onClick={()=>reject(call)}>{working?"중지":"거절"}</button>}
           <button className="primary" disabled={context.blocked||working||(choosing&&!selected.length)}
             onClick={()=>void approve(call)}>{working?"처리 중…":consent[method]}</button>
-        </div>
+        </div></>}
       </div>
     </Modal>}
   </>;

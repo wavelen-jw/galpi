@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_work (
     title text NOT NULL DEFAULT '기존 작업' CHECK (length(title) BETWEEN 1 AND 80),
     updated bigint NOT NULL,
     revision text NOT NULL DEFAULT gen_random_uuid()::text,
-    payload text NOT NULL CHECK (octet_length(payload) <= 65536),
+    payload text NOT NULL CHECK (octet_length(payload) <= 262144),
     PRIMARY KEY(account,id),
     CONSTRAINT galpi_plugin_work_title_key UNIQUE(account,plugin,work_key,version,scope,title)
 );
