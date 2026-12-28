@@ -529,6 +529,7 @@ def verify_collection_report(browser, host, code, site, out):
             path = download(btn(reader, "HWPX 다운로드"), label)
             btn(reader, "전체취합본 닫기").click()
         else:
+            aggregate.get_by_label("다운로드 형식").select_option("original")
             path = download(btn(aggregate, "전체취합본 다운로드"), label)
         checked = _readback(assets, path, {i: f"교육 {n}명" for i, n in applied.items()}, structure)
         with site.db() as db:

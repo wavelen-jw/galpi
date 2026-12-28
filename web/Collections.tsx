@@ -275,6 +275,10 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   async function save(item:Preview){
     download(await request(client,path+"/files/"+item.source+"/download"),item.filename);
   }
+  async function identified(source:string,mode:string){
+    const blob=await request(client,path+"/compilation/"+source+"/"+mode+"/download");
+    download(blob,board.title+(mode==="index"?"_기관목차":"_기관구분")+"_전체취합본.hwpx");
+  }
   async function bundle(source:string){
     const blob=await request(client,path+"/report/"+source+"/download");
     download(blob,board.title+"_보고서 포함 전체취합본.hwpx");
@@ -339,7 +343,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     {(!loadingMail||settings)&&<div className="collection-results">
       <CollectionReport initialSettings={settings} onSettingsClose={settingsClosed} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
-      <Aggregate board={board} busy={busy} act={mailAction} view={view} save={save}/>
+      <Aggregate board={board} identified={identified} busy={busy} act={mailAction} view={view} save={save}/>
     </div>}
     {!current&&alerts}
     {loadingMail?<div role="status" className="collection-loading">

@@ -335,6 +335,32 @@ def install(app, routes, user_auth):
             collection_report.change(store,db,job,user,change)
         return await dashboard(store,panel(),user,job)
 
+    @routes.get("/teams/collections/{job}/compilation/{source}/{mode}/download")
+    def identified(user: Annotated[str,user_auth], job: str, source: str, mode: str):
+        require(mode in ("index", "divider"), 422)
+
+        def snapshot():
+            with store.db() as db:
+                db.execute("BEGIN")
+                managed(db, user, job)
+                row = db.execute(
+                    """SELECT a.manifest FROM collection_results a JOIN collection_runs r
+                       ON r.job=a.job AND r.generation=a.generation AND r.state='ready'
+                       WHERE a.job=? AND a.source=?""", (job, source)
+                ).fetchone()
+                require(row, 409)
+                items = collection_compile.manifest(db, job)
+                require(items and items == json.loads(row["manifest"]), 409)
+                return items
+
+        items = snapshot()
+        result = collection_compile.compile_ordered(app.state.onedit, items, mode=mode)
+        require(result.get("error") != "busy", 429)
+        require(not result.get("error"), 422)
+        require(items == snapshot(), 409)
+        return Response(result["hwpx"], media_type="application/octet-stream",
+                        headers={"Cache-Control": "private, no-store"})
+
     @routes.get("/teams/collections/{job}/report/{source}/download")
     def with_cover(user: Annotated[str,user_auth],job:str,source:str):
         def snapshot():

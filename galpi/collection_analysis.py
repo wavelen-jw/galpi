@@ -10,7 +10,7 @@ from typing import Any
 from .backend.store import dump
 from .backend.extraction import _tag
 from .collection_text import MASK, TEXT_VERSION, paragraphs, private_label, redact, roots
-from .collection_validation import text, grid, entry, EXAMPLE
+from .collection_validation import text, grid, entry, EXAMPLE, OPTIONAL, REQUIRED
 from .collection_context import from_form
 from .collection_messages import clean
 from .teams import original
@@ -94,11 +94,16 @@ def cells_of(table):
             if not r or kind == "소계" or EXAMPLE.match(row.get(0, "")) or kind in {"예시", "작성예시", "예제", "작성례"}:
                 continue
             for c, v in row.items():
-                yield r, c, bool(TOTAL.fullmatch(kind)), headers.get(c, ""), v
+                header = headers.get(c, "")
+                # Spare empty rows, free text, optional columns and sample rows
+                # are not an implicit obligation to supply a number.
+                numeric = UNIT.search(header) or re.search("인원|인력|인원수|건수|금액|수량|예산", header)
+                expected = bool(c and kind and numeric and not OPTIONAL.search(header + " " + row[0]))
+                yield r, c, bool(TOTAL.fullmatch(kind)), header, v, expected
         else:
             for c, v in row.items():
                 if c % 2 and c - 1 in row:
-                    yield r, c, False, row[c - 1], v
+                    yield r, c, False, row[c - 1], v, False
 
 
 def fields(raw):
@@ -120,10 +125,10 @@ def _fields(sections, locations=None):
 
 
 def _table_fields(table, i, j, locations=None):
-    for r, c, total, label, value in cells_of(table):
+    for r, c, total, label, value, expected in cells_of(table):
         key = (i, j, (r, c))
         if locations is not None:
-            locations[key] = (r, c, total)
+            locations[key] = (r, c, total, expected)
         if not total or locations is not None:
             yield key, (label, value)
 
@@ -149,29 +154,34 @@ def _summarize(pairs, locations, template, issues, table_name=None):
 
     evidence, problems = [], []
     groups = defaultdict(list)
-    missing = {}
+    missing, blanks = {}, set()
 
     def add(position, raw_name, value):
         nonlocal case_count
         name = field(raw_name)
         i, j, _ = position
+        if not name or PRIVATE.search(name) or private_label(name):
+            return
         number = measurement(name, value)
         if j >= 0:
-            r, c, total = locations[position]
+            r, c, total, expected = locations[position]
             table = table_name or f"{i+1}구역 표 {j+1}"
             where = f"{table} · {r+1}행 {c+1}열"
-            # A missing or unreadable control total must not silently pass.
-            if not number and (total or (
+            if re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I):
+                evidence.append(f"{where} · {name} 해당 없음 (집계 제외)")
+                return
+            if entry(value) and not EXAMPLE.match(value) and expected:
+                reason = "수치가 비어 있습니다. 실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요."
+                location = where + " · " + name
+                if not REQUIRED.search(raw_name):
+                    issues.append(dict(location=location, reason=reason))
+                problems.append(location + " · " + reason)
+                blanks.add((i, j, c, name))
+            if not number and not OPTIONAL.search(raw_name) and (total or (
                 template and position in template and measurement(name, template[position][1])
             )):
                 missing[i, j, c, name] = where
-        if (
-            not name
-            or PRIVATE.search(name)
-            or private_label(name)
-            or entry(value)
-            or re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I)
-        ):
+        if entry(value) or re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I):
             return
         unchanged = template and template.get(position) == (raw_name, value)
         if unchanged and (not number or j < 0 or re.search(r"참고|예시|작성례|기준값", name)):
@@ -196,6 +206,8 @@ def _summarize(pairs, locations, template, issues, table_name=None):
         details = [n for n, total, _ in group if not total]
         checks = [n for n, total, _ in group if total]
         units = {n[2] for n, _, _ in group if n[2]}
+        if (i, j, c, name) in blanks:
+            continue
         invalid_cell = missing.get((i, j, c, name))
         comparable = not invalid_cell and len(units) <= 1 and len(checks) == 1 and bool(details)
         subtotal = sum((Decimal(n[1]) for n in details), Decimal(0))
@@ -218,7 +230,7 @@ def _summarize(pairs, locations, template, issues, table_name=None):
             evidence.append(f"{where} · {label} {number}{unit} ({role})")
     return dict(
         amounts=amounts,
-        audit=dict(cells=evidence[:100], truncated=len(evidence) > 100, problems=problems[:20],
+        audit=dict(blankCheck=True, cells=evidence[:100], truncated=len(evidence) > 100, problems=problems[:20],
                    metrics=sorted({label + (f"({unit})" if unit else "") for label, _, unit in amounts})),
         entries=entries,
         cases=case_count,
@@ -251,7 +263,7 @@ def collect(store, job, items):
     for item in items:
         row = cached.get(item["applied"])
         facts: dict[str, Any] = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
-        needs_text = "audit" not in facts or facts.get("textVersion") != TEXT_VERSION or "body" not in facts
+        needs_text = not facts.get("audit", {}).get("blankCheck") or facts.get("textVersion") != TEXT_VERSION or "body" not in facts
         needs_context = needs_text or "formContext" not in facts
         if needs_context:
             if template is None:
@@ -289,6 +301,8 @@ def audit(db, job):
     result = []
     for target, applied, name, raw in rows:
         detail = json.loads(raw) if raw else {}
+        if not detail.pop("blankCheck", False):
+            detail = {}
         result.append(dict(target=target, applied=applied, name=name, pending=not detail,
                            **(detail or dict(cells=[], problems=[], metrics=[], truncated=False))))
     return result

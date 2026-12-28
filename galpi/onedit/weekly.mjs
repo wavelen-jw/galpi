@@ -176,8 +176,61 @@ function compile() {
   return {files,pages:originals.length,sha256:hash(output)};
 }
 
+// Build guide pages from a disposable copy to inherit the same paper and style
+// dictionary. Originals are never changed. Reopen before assigning page numbers.
+function guide(){
+  const {names,mode,remaining}=JSON.parse(readFileSync("guide.json","utf8"));
+  const counts=names.map((_,i)=>{
+    const doc=open(readFileSync(i+".hwpx"));
+    const n=doc.pageCount();
+    doc.free();
+    if(!n)throw Error();
+    return n;
+  });
+  const seed=readFileSync("0.hwpx");
+  let used=0;
+  function create(lines,index){
+    const d=open(seed);
+    const last=d.getParagraphCount(0)-1;
+    d.deleteBodyBlock(0,0,0,last,d.getParagraphLength(0,last));
+    if(d.getParagraphCount(0)!==1 || d.getParagraphLength(0,0)!==0)throw Error();
+    lines.forEach((line,i)=>{
+      if(i)d.splitParagraph(0,i-1,d.getParagraphLength(0,i-1));
+      d.insertText(0,i,0,line);
+    });
+    const bytes=d.exportHwpx();
+    d.free();
+    used=mode==="divider"?used+bytes.length:bytes.length;
+    if(used>remaining)throw Error();
+    const check=open(bytes);
+    const pages=check.pageCount();
+    check.free();
+    writeFileSync("guide"+index+".hwpx",bytes);
+    return pages;
+  }
+  if(mode==="divider"){
+    for(const [i,name] of names.entries()){
+      if(create([name],i)!==1)throw Error();
+    }
+    return {counts,pages:1};
+  }
+  let pages=1;
+  for(let attempt=0;attempt<4;attempt++){
+    let start=pages+1;
+    const lines=names.map((name,i)=>{
+      const line=start+"쪽부터    "+name;
+      start+=counts[i];
+      return line;
+    });
+    const actual=create(["제출기관별 목차",...lines],0);
+    if(actual===pages)return {counts,pages};
+    pages=actual;
+  }
+  throw Error();
+}
+
 // No filenames, model input, native error details or document text in logs.
 let result;
-try { result=compile(); }
+try { result=process.argv[3]==="guide"?guide():compile(); }
 catch { result={files,error:reason,failed:current,difference}; }
 writeFileSync("result.json",JSON.stringify(result));

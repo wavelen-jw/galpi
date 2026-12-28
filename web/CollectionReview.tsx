@@ -76,11 +76,12 @@ export type Compilation={
   pages:number|null;error:string;failed:string;requested:number;
 };
 
-export function Aggregate({board,act,busy,view,save}:Actions&{
-  board:Board;save:(item:Preview)=>Promise<void>;
+export function Aggregate({board,act,busy,view,save,identified}:Actions&{
+  board:Board;save:(item:Preview)=>Promise<void>;identified:(source:string,mode:string)=>Promise<void>;
 }){
   const [error,fail]=useState("");
   const [downloading,wait]=useState(false);
+  const [mode,select]=useState("index");
   const item=board.compilation;
   if(!item)return null;
   const ready=item.status==="ready";
@@ -96,13 +97,21 @@ export function Aggregate({board,act,busy,view,save}:Actions&{
   }
   async function download(item:Preview){
     fail("");wait(true);
-    try{await save(item);}catch(e){fail(failure(e));}
+    try{
+      if(ready&&mode!=="original")await identified(item.source,mode);
+      else await save(item);
+    }catch(e){fail(ready&&mode!=="original"?"기관 구분을 포함한 파일을 확인하지 못했습니다. 최신 상태를 확인하거나 원본 그대로 받으세요.":failure(e));}
     finally{wait(false);}
   }
   const names=<ol>{item.names.map((name,i)=><li key={i}>{name}</li>)}</ol>;
   return <section className="collection-aggregate" aria-label="전체취합본" data-status={item.status}>
     {ready&&file?<details className="collection-book">
       <summary>전체취합본 <span>{scope}</span></summary>
+      <label>다운로드 형식 <select value={mode} disabled={downloading} onChange={e=>select(e.target.value)}>
+        <option value="index">기관별 목차 포함</option>
+        <option value="divider">기관별 구분 페이지 포함</option>
+        <option value="original">원본 그대로</option>
+      </select></label>
       <FileActions file={file} title={title} busy={downloading} view={view} save={download}/>
       <details><summary>반영 기관과 순서</summary>{names}</details>
     </details>:<div className="collection-tools">

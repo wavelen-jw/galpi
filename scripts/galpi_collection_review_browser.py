@@ -244,6 +244,7 @@ def verify_collection_review(browser, host, code, site, out):
             path = save(btn(reader, "HWPX 다운로드"), label)
             btn(reader, "전체취합본 닫기").click()
         else:
+            aggregate.get_by_label("다운로드 형식").select_option("original")
             path = save(btn(aggregate, "전체취합본 다운로드"), label)
         outputs[path.name] = _readback(assets, path, applied, structure)
         with site.db() as db:
@@ -369,6 +370,7 @@ def verify_collection_review(browser, host, code, site, out):
     assert recorded(A) == (old[0], 2)
     ready()
     _expand_book(aggregate)
+    aggregate.get_by_label("다운로드 형식").select_option("original")
     kept = save(btn(aggregate, "전체취합본 다운로드"), "05-kept-30")
     assert kept.read_bytes() == first.read_bytes()
     btn(filters, "미반영·보완 18곳").click()

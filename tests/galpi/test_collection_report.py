@@ -1064,3 +1064,59 @@ def test_optional_blank_in_key_value_form_does_not_invalidate_a_different_metric
     reply = form(rows=[("선택 인원", ""), ("예산", "90만원")])
     assert not list(compare(base, reply))
     assert facts.analyze(reply, dict(facts.fields(base)))["amounts"] == [("예산", "90", "만원")]
+
+
+@pytest.mark.parametrize("second,cost,expected", [
+    ("0명", "0만원", 0), ("해당 없음", "해당 없음", 0),
+    ("", "", 2), ("", "0만원", 1), ("5명", "15만원", 0),
+])
+def test_numeric_rows_distinguish_zero_blank_and_not_applicable(second, cost, expected):
+    from galpi.collection_validation import compare
+
+    def survey(a="", b="", c="", d="", e="", f=""):
+        return form(rows=[
+            ("회차", "인원", "예산", "선택 인원", "비고"),
+            ("1차", a, b, "", ""),
+            ("2차", c, d, "", ""),
+            ("합계", e, f, "", ""),
+        ])
+
+    base = survey()
+    reply = survey("8명", "24만원", second, cost, "13명" if second=="5명" else "8명",
+                   "39만원" if cost=="15만원" else "24만원")
+    warnings = list(compare(base, reply))
+    assert len(warnings) == expected and all("3행" in w["location"] for w in warnings)
+    result = facts.analyze(reply, dict(facts.fields(base)))
+    assert len(result["audit"]["problems"]) == expected
+    if not second:
+        assert not any(label == "인원" for label, _, _ in result["amounts"])
+    elif second == "해당 없음":
+        assert len(result["amounts"]) == 2 and any("해당 없음" in r for r in result["audit"]["cells"])
+    else:
+        assert len(result["amounts"]) == 4
+        east = facts.analyze(survey("12명", "36만원", "0명", "0만원", "12명", "36만원"))
+        metrics, _ = facts.aggregate([dict(east, name="동부"), dict(result, name="서부")], "")
+        assert metrics == (["인원 합계 25명, 기관당 평균 12.5명", "예산 합계 75만원"]
+                           if second=="5명" else ["인원 합계 20명, 기관당 평균 10명", "예산 합계 60만원"])
+
+
+def test_identified_download_is_bound_to_current_manager_and_receipts(manager, project, monkeypatch, browsers):
+    path, key, _, deliver = project
+    deliver(form("교육 20명"), 1)
+    monkeypatch.setattr(compilation, "compile_ordered", lambda *_: sample("취합본"))
+    compilation.build(manager.web.work.state.onedit, key)
+    source = manager.get(path).json()["compilation"]["source"]
+    url = f"{path}/compilation/{source}/index/download"
+    other = browsers()
+    register(other, SECOND)
+    assert other.get(url).status_code == 404
+    assert manager.get(url.replace("/index/", "/unknown/")).status_code == 422
+
+    def interleaved(_, items, mode):
+        assert mode == "index" and items[0]["name"] == "가람시"
+        deliver(form("교육 25명"), 2)
+        return sample("이전 취합본")
+
+    monkeypatch.setattr(compilation, "compile_ordered", interleaved)
+    assert manager.get(url).status_code == 409
+    assert manager.get(url).status_code == 409

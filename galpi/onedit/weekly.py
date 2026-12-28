@@ -168,12 +168,14 @@ def _section_input(root, count):
         return False
 
 
-def _run(root, count, with_cover, *, collection=False, sections=False):
+def _run(root, count, with_cover, *, collection=False, sections=False, guide=False):
     limit, node = shutil.which("prlimit"), shutil.which("node")
     check(limit and node, "editor_weekly_runtime", 503)
     mode = "collection-cover" if collection and with_cover else "collection" if collection else "cover" if with_cover else "originals"
     if sections:
         mode = "collection-sections"
+    if guide:
+        mode = "guide"
     command = [limit, "--cpu=40", "--fsize="+str(EDITOR_BYTES), "--core=0", "--nofile=96", "--", node,
                "--permission", "--allow-fs-read="+str(root), "--allow-fs-write="+str(root),
                "--disable-wasm-trap-handler", "--wasm-max-mem-pages=8192", "--max-old-space-size=320",
@@ -207,13 +209,46 @@ def compile_weekly(bridge, owner, data, session=""):
         _SLOTS.release()
 
 
-def combine_sources(bridge, fingerprints, *, cover=False, collection=False):
+def _with_guide(root, guide, parts, size, expanded):
+    mode, names = guide
+    check(mode in ("index", "divider") and len(names) == len(parts), "editor_weekly_file", 422)
+    (root/"guide.json").write_text(json.dumps(dict(mode=mode, names=names, remaining=MAX_UPLOAD-size)))
+    plan = _run(root, len(parts), False, guide=True)
+    check(not plan.get("error"), "editor_weekly_integrity", 422)
+    counts = plan["counts"]
+    index = mode == "index"
+    ordered, pages = [], []
+    for i, content in enumerate(parts):
+        if not index or i == 0:
+            lines = [names[i]]
+            if index:
+                start = plan["pages"] + 1
+                lines = ["제출기관별 목차"]
+                for name, count in zip(names, counts, strict=True):
+                    lines.append(f"{start}쪽부터    {name}")
+                    start += count
+            expected = [item for line in lines for item in ("p", (line, ()))]
+            path = root / f"guide{i}.hwpx"
+            used, actual = _content(path.read_bytes())
+            expanded += used
+            check(expanded <= MAX_ARCHIVE, "editor_weekly_size", 413)
+            check(actual == expected, "editor_weekly_integrity", 422)
+            ordered.append((path, expected))
+            pages.append(plan["pages"])
+        ordered.append((root / f"{i}.hwpx", content))
+        pages.append(counts[i])
+    for i in reversed(range(len(ordered))):
+        ordered[i][0].replace(root / f"{i}.hwpx")
+    return [part for _, part in ordered], pages
+
+
+def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guide=None):
     """Caller owns the worker slot, authorization and immutable ordered snapshot."""
     with TemporaryDirectory(prefix="galpi-compile-") as temp:
         root = Path(temp)
         _engine(bridge.assets, root)
         size = expanded = 0
-        expected = []
+        parts = []
         for i, fp in enumerate(fingerprints):
             path = bridge.store.file_dir/fp
             size += path.stat().st_size
@@ -232,19 +267,25 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False):
                 return {"failed": i, "error": str(exc), "files": []}
             except (ValueError, ParseError, KeyError, BadZipFile):
                 return {"failed": i, "error": "structure", "files": []}
-            expected.extend(content)
+            parts.append(content)
             (root/f"{i}.hwpx").write_bytes(raw)
-        report = (_run(root,len(fingerprints),cover,collection=True) if collection
-                  else _run(root,len(fingerprints),cover))
+        pages = None
+        if guide:
+            parts, pages = _with_guide(root, guide, parts, size, expanded)
+        expected = [item for part in parts for item in part]
+        count = len(parts)
+        report = (_run(root,count,cover,collection=True) if collection
+                  else _run(root,count,cover))
         sections = 1
         if (collection and not cover and report.get("error") in ("pagination", "render", "spacing")
-                and _section_input(root, len(fingerprints))):
-            retry = _run(root, len(fingerprints), False, collection=True, sections=True)
+                and _section_input(root, count)):
+            retry = _run(root, count, False, collection=True, sections=True)
             if not retry.get("error"):
-                report, sections = retry, len(fingerprints)
+                report, sections = retry, count
         if not report.get("error"):
             out = (root/"result.hwpx").read_bytes()
-            check(len(report["files"]) == len(fingerprints) and digest(out) == report["sha256"]
+            check(len(report["files"]) == count and digest(out) == report["sha256"]
+                  and (pages is None or pages == [row["pages"] for row in report["files"]])
                   and (not cover or report["files"][0]["pages"] == 1)
                   and _content(out, sections)[1] == expected, "editor_weekly_integrity", 409)
             report["hwpx"] = out if collection else b64encode(out).decode("ascii")

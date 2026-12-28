@@ -210,6 +210,16 @@ def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(t
     denied=weekly._run(tmp_path,3,True)
     assert denied["failed"]==0 and denied["error"]=="cover" and "sha256" not in denied
 
+    from types import SimpleNamespace
+    for raw in inputs:
+        (tmp_path/digest(raw)).write_bytes(raw)
+    bridge = SimpleNamespace(assets=assets, store=SimpleNamespace(file_dir=tmp_path))
+    for mode, starts in [("index", [1, 2, 4]), ("divider", [1, 2, 4, 5])]:
+        guided = weekly.combine_sources(bridge, [digest(inputs[i]) for i in (3, 1)],
+                                        collection=True, guide=(mode, ["동부", "서부"]))
+        assert [r["start"] for r in guided["files"]] == starts
+        assert guided["pages"] == starts[-1]
+
     # Simulate a lost paragraph property on reopen even though the page image
     # still matches. Only the temporary engine's readout changes, never a file.
     with (tmp_path/"engine.mjs").open("a") as engine:
