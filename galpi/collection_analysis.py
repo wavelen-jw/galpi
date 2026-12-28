@@ -467,7 +467,7 @@ def institution_grid(records, instruction, *, paired=False):
             value = sum(col)
             share = ""
             if total > 0 and all(min(c) >= 0 for c in columns[:len(axes)]):
-                percent = (100 * value / total).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                percent = (Decimal(100) * value / total).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
                 share = f"({fmt(percent)}%)"
             amount = f" · {keys[1][0]} {fmt(secondary[-1][axis])}{keys[1][1]}" if secondary else ""
             parts.append(f"{axis} {fmt(value)}{unit}{share}{amount}")

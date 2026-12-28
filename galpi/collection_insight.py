@@ -233,7 +233,7 @@ def packet(store, db, task, facts):
         label, unit = ranked[0]
         counts = totals[ranked[0]]
         if len(counts) == n and label in labels:
-            mean = (sum(counts.values()) / n).quantize(Decimal("0.1"), rounding=analysis.ROUND_HALF_UP)
+            mean = (sum(counts.values(), Decimal(0)) / n).quantize(Decimal("0.1"), rounding=analysis.ROUND_HALF_UP)
             if mean or not any(counts.values()):
                 slots["평균"] = f"기관당 평균 {label} {analysis.fmt(mean)}{unit}"
             grid = analysis.institution_grid(facts, task["instruction"], paired=True)

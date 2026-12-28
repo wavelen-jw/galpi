@@ -2,7 +2,7 @@
 import asyncio
 import json
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -36,7 +36,13 @@ def identifier(*parts):
     return digest(dump(parts).encode())
 
 
-def preview(store, user, job, host, mode):
+class DispatchPlan(TypedDict):
+    subject: str
+    deadline: str
+    rows: list[dict]
+
+
+def preview(store, user, job, host, mode) -> DispatchPlan:
     with store.db() as db:
         db.execute("BEGIN")
         item = collection.managed(db, user, job)
@@ -82,7 +88,7 @@ def preview(store, user, job, host, mode):
                                key=key, destination=destination,
                                link=host+"/#join="+row["doc"]+"."+token if token else ""))
     label = "제출 재안내" if mode == "remind" else "자료 제출 요청"
-    return dict(subject=f"[{label}] {' '.join(item['title'].split())}", deadline=item["deadline"], rows=result)
+    return DispatchPlan(subject=f"[{label}] {' '.join(item['title'].split())}", deadline=item["deadline"], rows=result)
 
 
 def claim(db, user, job, row, mode, session):

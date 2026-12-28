@@ -70,7 +70,7 @@ class Library(Sources):
                          (self.owner, source)).fetchone()
         if not row:
             raise PermissionError("unavailable_document")
-        meta = dict(source=row["id"], title=row["name"], edition=row["version"],
+        meta: dict = dict(source=row["id"], title=row["name"], edition=row["version"],
                     registered=timestamp(row["created"]), attached_now=source in self.current_files)
         if getattr(self.store, "workspace_links", False):
             from .workspace import linked

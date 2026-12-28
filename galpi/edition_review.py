@@ -261,7 +261,7 @@ def difference(pair):
         new = "\n".join(after[c:d])
         omitted |= len(old)>800 or len(new)>800
         diff.append(dict(before=old[:800],after=new[:800]))
-    result = dict(diff=diff,partial=incomplete,omitted=omitted,**totals)
+    result: dict = dict(diff=diff,partial=incomplete,omitted=omitted,**totals)
     if old_notes or new_notes:
         result["memos"] = dict(before=len(old_notes), after=len(new_notes),
                                changed=list(old_notes.values()) != list(new_notes.values()))

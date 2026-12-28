@@ -202,7 +202,7 @@ def describe(store, db, job, user):
     name, pin, _ = model(store, db, user)
     published = status in ("ready", "review") and not waiting
     preview = [] if published or status == "failed" and progress and any(
-        e["category"] in ("number", "output", "format", "empty") for e in progress["events"]
+        e["category"] in ("number", "output", "format", "empty") for e in (progress["events"] or [])
     ) else None
     audit = analysis.audit(db, job, preview=preview)
     partial = evidence = None

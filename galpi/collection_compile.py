@@ -149,8 +149,10 @@ def build(bridge, job):
         return
     task, items = work
     failure = position = None
+    detail = None
     try:
         report = compile_ordered(bridge, items)
+        detail = report.get("difference")
         if not report.get("error"):
             publish(store, task, items, report)
             return
@@ -174,8 +176,7 @@ def build(bridge, job):
                 )
                 reason = REASONS.get(str(failure), "병합 결과를 원본과 대조하지 못했습니다. 다시 시도하세요.")
                 if failure == "render":
-                    detail = report.get("difference") or {}
-                    if detail.get("page") and detail.get("mergedPage"):
+                    if isinstance(detail, dict) and detail.get("page") and detail.get("mergedPage"):
                         reason += f" 원본 {detail['page']}쪽 · 병합본 {detail['mergedPage']}쪽."
                     reason += " 해당 제출본의 표와 쪽 나눔을 확인하세요. 개별 제출본은 열 수 있습니다."
                 db.execute(

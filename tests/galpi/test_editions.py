@@ -197,6 +197,10 @@ def test_compare_text_only_in_one_history(browsers):
     outsider=add(c,"미확정.txt","표시하지 말 것")
     docs=files(c)
     path=LUNA+"/files/"+b+"/versions/compare"
+    latest=LUNA+"/files/"+b+"/versions/latest-text"
+    assert other.get(latest).status_code==404
+    current=c.get(latest).json()
+    assert current["id"]==b and "입장료 500원" in current["lines"]
     payload=dict(previous=first,token=docs[b]["historyToken"])
     assert other.post(path,json=payload).status_code==404
     assert c.post(path,json=dict(payload,previous=outsider)).status_code==404

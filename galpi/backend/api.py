@@ -297,7 +297,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     if row["head"] in details:
                         scope, excerpt = details[row["head"]]
                         row["scope"] = scope
-                        if row["match"]["kind"] == "title":
+                        if row["match"] and row["match"]["kind"] == "title":
                             row["preview"] = excerpt
             return results
 

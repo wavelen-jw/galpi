@@ -421,7 +421,7 @@ def install(app):
             if not rows:
                 raise HTTPException(404, "file_unavailable")
             latest = rows[0]
-            lines, cut = edition_review._paragraphs(db, latest["id"])
+            lines, cut, _ = edition_review._paragraphs(db, latest["id"])
             return dict(id=latest["id"], name=latest["name"], version=latest["version"],
                         lines=lines, partial=cut or latest["status"]!="extracted")
 
