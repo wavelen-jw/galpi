@@ -133,3 +133,29 @@ test("report clipboard keeps GFM tables, emphasis, prose and literal references"
   assert.doesNotMatch(html,/\[S1/);
   assert.doesNotMatch(reportClipboard("<img src=x onerror=alert(1)>").html,/<img/);
 });
+
+test("Onedit symbol preview validation is gated and preserves the signed inputs", async()=>{
+  const code=await build({entryPoints:["web/previewSymbols.ts"],platform:"node",format:"esm",bundle:true,write:false});
+  const {symbolComparison,comparisonSpec,expectedSymbols}=await import("data:text/javascript;base64,"+Buffer.from(code.outputFiles[0].contents).toString("base64"));
+  const notes=["inline-latex-symbols-v1"], preview={warnings:["LATEX_SYMBOLS"]};
+  assert.equal(symbolComparison([],preview),false);
+  assert.equal(symbolComparison(notes,{warnings:[]}),false);
+  const raw="3 $\\times$ 4, $\\downarrow$ 120명", rendered="3 × 4, ↓ 120명";
+  const spec={blocks:[p(raw),{kind:"table",rows:[["단위","$\\rightarrow$"]]}]};
+  const original=JSON.stringify(spec);
+  const shown=[p(rendered),{kind:"table",rows:[["단위","→"]]}];
+  assert.throws(()=>verifyBasic(comparisonSpec(spec,false),shown),/editor_preview_changed/);
+  const expected=comparisonSpec(spec,symbolComparison(notes,preview));
+  verifyBasic(expected,shown);
+  assert.equal(JSON.stringify(spec),original);
+  for(const replacement of ["121명","120원","120 감소"," 120명"])
+    assert.throws(()=>verifyBasic(expected,[p(rendered.replace("120명",replacement)),shown[1]]),/editor_preview_changed/);
+  assert.throws(()=>verifyBasic(expected,[shown[0],{kind:"table",rows:[["→","단위"]]}]),/editor_preview_changed/);
+  const commands="rightarrow leftarrow leftrightarrow uparrow downarrow Rightarrow Leftarrow Leftrightarrow times div cdot pm mp le leq ge geq ne neq approx infty".split(" ");
+  assert.equal(expectedSymbols(commands.map(c=>"$\\"+c+"$").join("")),"→←↔↑↓⇒⇐⇔×÷⋅±∓≤≤≥≥≠≠≈∞");
+  for(const sample of ["\x60$\\times$\x60","$$\\times$$","\\$\\times$","$\\fake$","$\\times","$a \\times b$","$\\text{$\\times$}$","https://example.test/$\\times$","[표](folder/$\\times$)"])
+    assert.equal(expectedSymbols(sample),sample);
+  const quote="> "+raw+" 및 \x60$\\times$\x60";
+  verify(project(quote),[p(rendered+" 및 $\\times$")],quote);
+  assert.throws(()=>verify(project(quote),[p(rendered+" 및 ×")],quote),/editor_quote_structure/);
+});

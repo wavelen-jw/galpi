@@ -1,3 +1,4 @@
+import {expectedSymbols} from "./previewSymbols";
 import gfm from "remark-gfm";
 import parse from "remark-parse";
 import { unified } from "unified";
@@ -24,14 +25,16 @@ export function conversionIssue(text:string) {
 
 // Preserve an explicit Markdown line break when checking the prepared text.
 // Raw HTML and embedded objects cannot be projected as ordinary prose.
-function proseText(node:ReturnType<typeof reader.parse>["children"][number]):string {
+function proseText(node:ReturnType<typeof reader.parse>["children"][number],source?:string):string {
+  if(source && node.type==="text" && node.position &&
+      source.slice(node.position.start.offset,node.position.end.offset)===node.value)return expectedSymbols(node.value);
   if (node.type==="text" || node.type==="inlineCode") return node.value;
   if (node.type==="break") return "\n";
-  if ("children" in node) return node.children.map(proseText).join("");
+  if ("children" in node) return node.children.map(child=>proseText(child,source)).join("");
   throw Error("INVALID_SPEC");
 }
 
-function proseQuotes(source:string) {
+function proseQuotes(source:string,compare=false) {
   const paragraphs:string[] = [];
   if (!/^ {0,3}>/m.test(source)) return { markdown:source, paragraphs };
   const lines=source.split("\n"), root=reader.parse(source);
@@ -49,7 +52,7 @@ function proseQuotes(source:string) {
     if (lines[start-1]?.trim()) lines[start]="\n"+lines[start];
     if (lines[end+1]?.trim()) lines[end]+="\n";
     expected.push(...node.children);
-    for (const paragraph of node.children) paragraphs.push(proseText(paragraph));
+    for (const paragraph of node.children) paragraphs.push(proseText(paragraph,compare?source:undefined));
   }
   const markdown=lines.join("\n");
   // A list, setext heading, table or inline mark may acquire a different
@@ -74,14 +77,17 @@ export function documentFallback(source:string) {
   return {markdown, markers, paragraphs:prose.paragraphs};
 }
 
-export function verifyFallback(copy:NonNullable<ReturnType<typeof documentFallback>>, blocks:Prepared["blocks"]) {
+export function verifyFallback(copy:NonNullable<ReturnType<typeof documentFallback>>, blocks:Prepared["blocks"],symbolSource?:string) {
   const text=blocks.flatMap(b=>b.kind==="paragraph" ? [b.text] : []);
   const visible=text.filter(t=>/^(?:\*{3,}|-{3,}|_{3,})$/.test(t));
   if (copy.markers.length && (visible.length!==copy.markers.length || copy.markers.some((s,i)=>s!==visible[i])))
     throw Error("INVALID_SPEC");
   const flat=(s:string)=>s.trim().replace(/\s+/g," ");
   let cursor=0;
-  for (const p of copy.paragraphs) {
+  // Re-read the original quote nodes so code and escaped delimiters stay literal.
+  const paragraphs=symbolSource?proseQuotes(symbolSource.replace(/\r\n?/g,"\n"),true).paragraphs:copy.paragraphs;
+  if(paragraphs.length!==copy.paragraphs.length)throw Error("editor_quote_structure");
+  for (const p of paragraphs) {
     const check=flat(p);
     while (cursor<text.length && flat(text[cursor])!==check) cursor++;
     if (!check || cursor===text.length) throw Error("editor_quote_structure");

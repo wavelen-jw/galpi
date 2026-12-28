@@ -35,6 +35,7 @@ declare const __ONEDIT_FIT__: boolean;
 import * as sdkModule from "onedit-ai-host-sdk";
 import { literalMarkdown } from "./literalMarkdown";
 import * as documentMarkdown from "./documentMarkdown";
+import {comparisonSpec,symbolComparison} from "./previewSymbols";
 import * as pressModule from "./pressRelease";
 type Session = {
   checkpoints?: boolean;
@@ -875,6 +876,7 @@ export class Editor {
             ...(supersedesPreparedId ? {supersedesPreparedId} : {})} : {markdown}) },
         { binding },
       );
+      const compareSymbols=(draft:Prepared)=>symbolComparison(this.caps?.notes,draft);
       let literalRules = 0, quoteParagraphs = 0;
       let basic:"table"|"rows"|undefined;
       const prepared = await prepare(markdown).catch(async (err:unknown) => {
@@ -894,7 +896,7 @@ export class Editor {
             return null;
           });
           if(draft) {
-            verifyFallback(copy,draft.blocks);
+            verifyFallback(copy,draft.blocks,compareSymbols(draft)?markdown:undefined);
             literalRules=copy.markers.length;
             quoteParagraphs=copy.paragraphs.length;
             return draft;
@@ -912,7 +914,7 @@ export class Editor {
           requireSame(binding,(await this.sync()).binding);
           return asSpec(candidate);
         });
-        verifyBasic(candidate,draft.blocks);
+        verifyBasic(comparisonSpec(candidate,compareSymbols(draft)),draft.blocks);
         basic=candidate===simple?"table":"rows";
         return draft;
       }).catch((err:unknown) => {
@@ -927,8 +929,8 @@ export class Editor {
       requireSame(binding, (await this.sync()).binding);
       if (report && this.review?.kind==="reportDraft")
         this.review.previous={candidateId:prepared.candidateId,expiresAt:prepared.expiresAt};
-      if (plain) documentMarkdown.verifyBasic(plain,prepared.blocks);
-      if (spec && pressTools) pressTools.verifyPress(spec,prepared.blocks);
+      if (plain) documentMarkdown.verifyBasic(comparisonSpec(plain,compareSymbols(prepared)),prepared.blocks);
+      if (spec && pressTools) pressTools.verifyPress(comparisonSpec(spec,compareSymbols(prepared)),prepared.blocks);
       else if (!prepared.blocks.length || prepared.blocks.some((b) => b.kind === "table" && !("rows" in b)))
         throw Error("INVALID_SPEC");
       const grant=await this.createGrant(plan,binding,prepared);
