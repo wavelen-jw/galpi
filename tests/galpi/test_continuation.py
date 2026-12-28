@@ -77,3 +77,28 @@ def test_fast_detection_requires_continuous_observation(tmp_path, monkeypatch):
             statuses = dict(db.execute("SELECT id,status FROM turns"))
             assert statuses["live"] == statuses["legacy"] == "running"
             assert statuses["lost"] == ("interrupted" if clock[0] == 116 else "running")
+
+
+@pytest.mark.parametrize("fast", [False, True])
+def test_stop_survives_worker_loss(tmp_path, monkeypatch, fast):
+    store = Store(tmp_path)
+    clock = [100]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(runs, "now", lambda: clock[0])
+    watch = runs.PeerWatch()
+    with store.db() as db:
+        for turn in ("stopped", "lost"):
+            db.execute("""INSERT INTO turns(id,status,answer,owner,provider,epoch,attachments,receipts)
+                VALUES(?,'running','saved','me','local',1,'[]',?)""",
+                (turn, dump([dict(operation="partial_answer")])))
+            runs.start(db, turn, "stream-a")
+        db.execute("UPDATE run_leases SET cancelled=1 WHERE turn='stopped'")
+    for clock[0] in ((100, 102, 104, 106) if fast else (124,)):
+        runs.heartbeat(store, "stream-b", (), watch)
+    with store.db() as db:
+        assert dict(db.execute("SELECT id,status FROM turns")) == {
+            "lost": "interrupted", "stopped": "cancelled"}
+        head = db.execute("SELECT * FROM turns WHERE id='stopped'").fetchone()
+        with pytest.raises(HTTPException):
+            partial.resume(db, "me", head, SimpleNamespace(resume_of="stopped", files=[]),
+                           "local", 1, set())

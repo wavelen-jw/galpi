@@ -632,3 +632,28 @@ def test_only_live_tasks_renew_after_storage_recovery(tmp_path, monkeypatch):
         assert dict(db.execute("SELECT id,status FROM turns")) == {
             "live": "running", "done_without_cleanup": "interrupted",
         }
+
+
+def test_stream_cleanup_reports_acknowledged_stop(browsers, monkeypatch):
+    import json
+    from galpi.backend.postgres import StorageUnavailable
+    from galpi.core import engine
+    from tests.galpi.test_accounts import register
+    from tests.galpi.test_website import _thread
+
+    client = browsers()
+    register(client)
+    path = _thread(client)
+
+    async def fail_after_stop(store, owner, turn, *args, **kwargs):
+        with client.web.db() as db:
+            db.execute("UPDATE run_leases SET cancelled=1 WHERE turn=?", (turn,))
+        raise StorageUnavailable("postgres_unavailable")
+
+    monkeypatch.setattr(engine, "generate", fail_after_stop)
+    response = client.post(path + "/send", json=dict(text="중단 시험", approve=True, model="luna"))
+    response.raise_for_status()
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    assert events[-1]["type"] == "done"
+    assert events[-1]["value"]["status"] == "cancelled"
+    assert client.get(path).json()["turns"][-1]["status"] == "cancelled"

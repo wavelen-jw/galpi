@@ -747,22 +747,22 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
         def completed(t):
             active.pop(rid, None)
-            if timing and not timing.finished:
-                timing.event("done", {"status": "interrupted"}, listening)
             if ended:
                 return
             # Even if storage is still down, terminate the event stream. The
             # surviving server's lease monitor can clean up the abandoned turn.
+            status = "interrupted"
             try:
                 with store.db() as db:
-                    db.execute(
-                        "update turns set status='interrupted' where id=? and status='running'",
-                        (rid,),
-                    )
+                    row = db.execute(runs.ABANDON + " AND id=? RETURNING status", (rid,)).fetchone()
+                if row:
+                    status = row[0]
             except StorageUnavailable:
                 pass
+            if timing and not timing.finished:
+                timing.event("done", {"status": status}, listening)
             if listening:
-                events.put_nowait(("done", {"status": "interrupted", "turn": rid}))
+                events.put_nowait(("done", {"status": status, "turn": rid}))
 
         job.add_done_callback(completed)
 

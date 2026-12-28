@@ -112,6 +112,9 @@ def test_online_snapshot_keeps_saved_data_without_reactivating_rooms(
             store = Store(src)
             pg_search.install(store)
             with store.db() as db:
+                db.execute("INSERT INTO turns(id,status) VALUES('stopped','running')")
+                db.execute("INSERT INTO run_leases(turn,worker,expires,cancelled) VALUES('stopped','web',1,1)")
+            with store.db() as db:
                 db.execute(
                     "INSERT INTO settings VALUES('work.account-session.old','test')"
                 )
@@ -138,6 +141,7 @@ def test_online_snapshot_keeps_saved_data_without_reactivating_rooms(
             restored = Store(dest / "work")
             check(restored)
             with restored.db() as db:
+                assert db.execute("SELECT status FROM turns WHERE id='stopped'").fetchone()[0] == "cancelled"
                 assert not db.execute("SELECT * FROM team_rooms").fetchone()
                 assert not db.execute("SELECT * FROM team_room_access").fetchone()
                 assert not db.execute("SELECT value FROM settings WHERE name='galpi.guest.test'").fetchone()

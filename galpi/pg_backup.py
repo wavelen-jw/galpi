@@ -10,6 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .backend.postgres import select_schema
+from .backend.runs import ABANDON
 from .pg_primary import MARKER, check_work_store
 from .pg_transfer import postgres
 from .storage import checksum, copy_objects, destination, manifest, tree
@@ -213,11 +214,11 @@ def restore(src, dest, expected):
             "OR name LIKE 'work.session.%' OR name LIKE 'work.browser.%' "
             "OR name LIKE 'work.legacy.%' OR name LIKE 'work.email-otp.%' OR name LIKE 'work.device-info.%'"
         )
+        pg.execute(ABANDON)
         pg.execute("DELETE FROM run_leases")
         if json.loads((src / "scope.json").read_bytes())["scope"] == "saved":
             # Without the room snapshot a link must never create a different session.
             pg.execute("DELETE FROM settings WHERE name LIKE 'galpi.guest.%'")
-        pg.execute("UPDATE turns SET status='interrupted' WHERE status='running'")
         pg.commit()
 
 

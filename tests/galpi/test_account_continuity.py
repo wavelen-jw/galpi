@@ -972,3 +972,19 @@ def test_interrupted_answer_resumes_once_with_explicit_approval(browsers, site, 
     assert "저장된 앞부분" in str(model.inputs) and "준비 절차" in str(model.inputs)
     assert phone.post(path+"/send", json=data).status_code == 409
     assert len(model.inputs) == 1
+
+
+def test_missing_attachment_recovers_without_reupload(browsers, site):
+    pc = browsers()
+    register(pc)
+    sid = upload(pc, LUNA, "synthetic")
+    url = LUNA + "/files/" + sid + "/download"
+    folder = site.web.work.state.store.file_dir
+    offline = folder.with_name("offline")
+    folder.rename(offline)
+    try:
+        for headers in ({}, {"Range": "bytes=0-2"}):
+            assert pc.get(url, headers=headers).status_code == 503
+    finally:
+        offline.rename(folder)
+    assert pc.get(url).content == b"synthetic"

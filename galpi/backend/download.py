@@ -8,27 +8,22 @@ from starlette.responses import FileResponse, Response
 
 
 def attachment_response(request: Request, path: Path, name: str) -> Response:
-    response = FileResponse(path, filename=name, media_type="application/octet-stream")
-    if (request.method != "GET" or "range" in request.headers or "if-range" in request.headers
-            or "http.response.pathsend" in request.scope.get("extensions", {})):
-        return response
-
-    # A small immutable original fits in one streaming chunk. Read it on this
-    # worker instead of queueing separate stat/open/read/close jobs under load.
+    # Check the object before starting any response, including range requests.
+    # A valid DB row may outlive a temporary loss of the shared mount.
     try:
         info = path.stat()
-    except FileNotFoundError:
-        return response
-    if not stat.S_ISREG(info.st_mode):
-        return response
-    if info.st_size <= response.chunk_size:
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("not_regular")
+        response = FileResponse(path, filename=name, media_type="application/octet-stream",
+                                stat_result=info)
+        if (request.method != "GET" or "range" in request.headers or "if-range" in request.headers
+                or "http.response.pathsend" in request.scope.get("extensions", {})
+                or info.st_size > response.chunk_size):
+            return response
         with path.open("rb") as stream:
             content = stream.read(info.st_size + 1)
         if len(content) != info.st_size:
-            return response
-        response.set_stat_headers(info)
-        return Response(content, headers=response.headers)
-
-    response.stat_result = info
-    response.set_stat_headers(info)
-    return response
+            raise OSError("size_changed")
+    except OSError:
+        return Response(status_code=503, headers={"Cache-Control": "no-store"})
+    return Response(content, headers=response.headers)
