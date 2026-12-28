@@ -57,10 +57,14 @@ type MethodReceipt = {
   selection?:"manual"|"auto"; style?:string; styleTitle?:string; version?:number;
   delivery?:"revision"; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
 };
+export type CollectionPlan = {
+  rosterSource?:"previous"|"document";
+  requestId:string;title?:string;deadline?:string;names:string[];excluded?:string[];count?:number;mail:boolean;report:boolean;files:string[];
+};
 export type Turn = {
   parent?: string | null;
   id: string;
-  receipts?: {retryOf?:string;documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
+  receipts?: {collectionPlan?:CollectionPlan;retryOf?:string;documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
     seconds?:number; generationSeconds?:number; contextSeconds?:number; toolSeconds?:number; postSeconds?:number; currentOnly?:boolean; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
     sourceComparison?:{original:number;correction:number};

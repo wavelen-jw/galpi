@@ -16,7 +16,7 @@ from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import SOLAR, features
-from . import search_web
+from . import collection_plan, search_web
 from . import personal as memory
 from .continuity import fit
 from .skills import active, registered
@@ -137,11 +137,19 @@ class Access(tools.Access):
         self.live_reads = set()
         self.private_input = False
         self.local_lookup = False
+        self.collection_enabled = False
+        self.pending_plan = None
+        self.plan = None
 
     def accept_result(self, item):
         # Called after both tool and aggregate wire limits. Never claim that
         # rejected output, a preview, or a result from another turn was seen.
         result = json.loads(item["output"])
+        if self.pending_plan is not None:
+            plan, expected = self.pending_plan
+            if result == expected:
+                self.plan = plan
+            self.pending_plan = None
         if self.live_connection and isinstance(result, list):
             prefix = f"G.{self.live_connection}."
             self.live_reads.update(r["source"] for r in result
@@ -233,6 +241,24 @@ class Access(tools.Access):
             return result
         if self.public_only:
             raise PermissionError
+        if name == "prepare_collection":
+            if not self.collection_enabled or self.plan or time.monotonic() >= self.until:
+                raise PermissionError
+            store = self.evidence.store
+            retry = self.params.retry_of
+            prior = collection_plan.previous(store, retry or self.row["parent"])
+            plan = collection_plan.prepare(args, self.row, None if retry else prior, prior if retry else None)
+            with store.db() as db:
+                self.guard(db)
+                started = prior and plan["requestId"] == prior["requestId"] and db.execute(
+                    "SELECT 1 FROM hwpx_collections WHERE manager=? AND request_id=?",
+                    (self.evidence.owner.removeprefix("@account-"), prior["requestId"]),
+                ).fetchone()
+            if started:
+                plan = prior
+            result = collection_plan.handoff(plan, bool(started))
+            self.pending_plan = plan, result
+            return result
         if name == "personal_memory":
             if time.monotonic() >= self.until:
                 raise TimeoutError
@@ -429,6 +455,8 @@ class Run(engine.Run):
                         tool["description"] += (
                             _UNREAD + " Distinguish cited file facts, user decisions and "
                             "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
+            if not web and getattr(self.store, "collection_enabled", False) and not getattr(self.store, "connector_records", None):
+                available.append(collection_plan.offer(collection_plan.previous(self.store, self.params.retry_of or self.row["parent"])))
             if (not web and any("statistics" in r for r in getattr(self.store, "connector_records", ()))
                     and not _WEB_REQUEST.search(self.params.text)):
                 return available
@@ -443,6 +471,7 @@ class Run(engine.Run):
 
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
         self.access.writing = self.writing
+        self.access.collection_enabled = any(t.get("name") == "prepare_collection" for t in self.tools)
         self.access.gateway = search_web.TOOL in self.tools
         if self.writing and self.writing.methods:
             # Leave room for one actual method plus the call/result envelopes.
@@ -466,12 +495,14 @@ class Run(engine.Run):
             self.emit = progress
 
     def drop_optional_tools(self):
-        if not self.writing or not self.writing.methods:
+        if not self.access.collection_enabled and not (self.writing and self.writing.methods):
             return False
-        self.writing.failed = True
-        self.writing.methods.clear()
+        self.access.collection_enabled = False
+        if self.writing:
+            self.writing.failed = True
+            self.writing.methods.clear()
         self.tool_reserve = 0
-        self.tools = [t for t in self.tools if t.get("name") != "writing_method"]
+        self.tools = [t for t in self.tools if t.get("name") not in ("writing_method", "prepare_collection")]
         return True
 
     def view(self):
@@ -519,6 +550,8 @@ class Run(engine.Run):
         if self.access.public_only:
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
+        if self.access.plan:
+            menu = [t for t in menu if t.get("name") != "prepare_collection"]
         from .reference_scope import recall_requested, self_contained
         if self.local_collections_only and self_contained(self.store, self.params, items):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
@@ -885,6 +918,8 @@ class Run(engine.Run):
         if getattr(self.store, "common",False) and self.store.auto_memory:
             from .daily import enqueue
             enqueue(db, self)
+        if self.receipts and self.access.plan and not self.access.public_only:
+            self.receipts[-1]["collectionPlan"] = self.access.plan
         # Only a successfully committed private trial may display its excerpts.
         # Cancelled runs (including permission changes) never retain review text.
         context = getattr(self.params, "onedit", None)

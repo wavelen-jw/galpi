@@ -27,6 +27,11 @@ test("collection drafts are isolated and retain only a file reference after refr
   });
   const fields={choice:"manual",text:"나무과",editedDeadline:"2027-01-04",openAi:true,requestId:"trial"};
   const file=collectionDrafts("a");
+  const contacts=new Map([["나무과",new Set(["private@example.org"])]]);
+  file.save({...fields,contacts,editedRecipients:[{name:"나무과",email:"private@example.org"}]});
+  assert.equal(file.current.contacts,contacts);
+  assert.equal(collectionDrafts("a").current.contacts,undefined);
+  assert.equal([...storage.values()][0].includes("private"),false);
   file.save({...fields,manual:{id:"abc",name:"시험.hwpx",version:3,extra:"private"}});
   assert.deepEqual(collectionDrafts("a").current.manual,{id:"abc",name:"시험.hwpx",version:3});
   assert.equal(collectionDrafts("b").current,undefined);

@@ -4,7 +4,7 @@ import {Icon} from "./ui";
 
 export type Provider="imap"|"works";
 type Step="waiting"|"returned"|"exchange"|"rejected"|"failed"|"expired"|"";
-type Status={imap:boolean;works:{available:boolean;connected:boolean;reauth:boolean;generation:string;revokeFailed?:boolean;step?:Step}};
+type Status={imap:boolean;works:{canSend?:boolean;canReadContacts?:boolean;available:boolean;connected:boolean;reauth:boolean;generation:string;revokeFailed?:boolean;step?:Step}};
 const problems={
   rejected:"네이버웍스에서 연결이 승인되지 않았습니다. 권한을 확인하고 다시 연결해 주세요.",
   failed:"네이버웍스 응답을 받았지만 연결을 마치지 못했습니다. 다시 연결해 주세요.",
@@ -75,7 +75,7 @@ export function useMailbox(client:TeamClient){
     };
   },[client,pending,busy,retry,generation]);
 
-  async function connect(){
+  async function connect(send=false,contacts=false){
     fail("");show("");
     const popup=window.open("about:blank","_blank",pending?"":"popup,width=520,height=720");
     if(!popup){fail("이 사이트의 팝업을 허용한 뒤 다시 연결해 주세요.");return;}
@@ -83,7 +83,7 @@ export function useMailbox(client:TeamClient){
     popup.opener=null;
     lock(true);
     try{
-      const {url}=await request(client,path+"/works/connect","POST");
+      const {url}=await request(client,path+"/works/connect"+(contacts?"?contacts=true":send?"?send=true":""),"POST");
       if(popup.closed||new URL(url).protocol!=="https:")throw Error();
       popup.location.replace(url);
       wait({generation,expires:Date.now()+600000});
@@ -115,7 +115,7 @@ export function WorksButton({mailbox,busy}:Controls){
   return <>
     {mailbox.pending&&<small role="status">
       {step==="returned"?"네이버웍스 응답을 받았습니다. 갈피 로그인을 확인하고 있습니다.":
-        step==="exchange"?"네이버웍스 메일 읽기 권한을 확인하고 있습니다.":
+        step==="exchange"?"네이버웍스 메일 권한을 확인하고 있습니다.":
           "인증 결과를 기다리고 있습니다. 다시 시작하면 새 탭이 열리고 이전 요청은 취소됩니다."}
     </small>}
     <button type="button" className="secondary" disabled={busy||mailbox.starting} onClick={()=>void mailbox.connect()}>

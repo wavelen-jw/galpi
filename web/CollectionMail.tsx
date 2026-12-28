@@ -165,9 +165,9 @@ export function MailBox({client,mailbox,board,busy,act,preview,initialCheck}:Mai
   const disconnected=works&&(!works.connected||works.reauth);
   const problem=error||(works&&mailbox.error)||(disconnected?
     (works.available?"요청 메일을 보낸 네이버웍스 계정을 다시 연결하세요.":"네이버웍스 연결을 사용할 수 없습니다."):mail?.error);
-  return <section className="collection-mail" aria-label="메일 회신">
+  return <section className={mail?"collection-mail":"collection-mail optional-mail"} aria-label="메일 회신">
     {!mail?<div className="collection-tools">
-      <span>이미 보낸 요청 메일의 회신도 함께 취합할 수 있습니다.</span>
+      <span>이미 요청을 보냈다면 회신도 모을 수 있습니다.</span>
       <MailStart mailbox={mailbox} busy={busy} label="요청 메일 연결" pick={pick}/>
     </div>:<>
       <div className="collection-tools">

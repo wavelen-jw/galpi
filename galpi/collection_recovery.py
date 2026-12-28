@@ -80,7 +80,9 @@ def failure(stage, exc=None):
     if isinstance(exc, InvalidManuscript):
         return dict(time=now(), category=exc.category, code=exc.code, reason=exc.reason), True
     if isinstance(exc, OutputLimit):
-        stage = "output"
+        # The worker starts afresh with current permissions and documents.
+        # No partial answer is stored, continued or fed back to the model.
+        return dict(time=now(), category="output", code="output", reason=REASONS["output"]), exc.partial
     elif isinstance(exc, EmptyResponse):
         stage = "empty"
     elif isinstance(exc, RefusedResponse):

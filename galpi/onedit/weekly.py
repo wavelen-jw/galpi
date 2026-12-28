@@ -168,7 +168,7 @@ def _section_input(root, count):
         return False
 
 
-def _run(root, count, with_cover, *, collection=False, sections=False, guide=False):
+def _run(root, count, with_cover, *, collection=False, sections=False, guide=False, preview=False):
     limit, node = shutil.which("prlimit"), shutil.which("node")
     check(limit and node, "editor_weekly_runtime", 503)
     mode = "collection-cover" if collection and with_cover else "collection" if collection else "cover" if with_cover else "originals"
@@ -176,6 +176,8 @@ def _run(root, count, with_cover, *, collection=False, sections=False, guide=Fal
         mode = "collection-sections"
     if guide:
         mode = "guide"
+    if preview:
+        mode = "collection-cover-preview"
     command = [limit, "--cpu=40", "--fsize="+str(EDITOR_BYTES), "--core=0", "--nofile=96", "--", node,
                "--permission", "--allow-fs-read="+str(root), "--allow-fs-write="+str(root),
                "--disable-wasm-trap-handler", "--wasm-max-mem-pages=8192", "--max-old-space-size=320",
@@ -205,6 +207,31 @@ def compile_weekly(bridge, owner, data, session=""):
         raise HTTPException(409, "editor_weekly_integrity") from None
     except OSError:
         raise HTTPException(409, "editor_weekly_changed") from None
+    finally:
+        _SLOTS.release()
+
+
+def cover_overflows(bridge, raw, first):
+    """Only measured overflow warrants shortening an otherwise valid brief."""
+    if not re.fullmatch(r"[0-9a-f]{64}", first) or not _SLOTS.acquire(blocking=False):
+        return False
+    try:
+        with TemporaryDirectory(prefix="galpi-cover-") as temp:
+            root = Path(temp)
+            path = bridge.store.file_dir / first
+            if len(raw) + path.stat().st_size > MAX_UPLOAD:
+                return False
+            original = path.read_bytes()
+            if digest(original) != first or _content(raw)[0] + _content(original)[0] > MAX_ARCHIVE:
+                return False
+            _engine(bridge.assets, root)
+            (root/"0.hwpx").write_bytes(raw)
+            (root/"1.hwpx").write_bytes(original)
+            return _run(root, 2, True, collection=True, preview=True).get("coverPages", 0) > 1
+    except (OSError, ValueError, ParseError, BadZipFile, KeyError, HTTPException, UnsupportedPart):
+        # The independent compilation reports unsupported documents. They
+        # don't invalidate the original one-page report.
+        return False
     finally:
         _SLOTS.release()
 

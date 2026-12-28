@@ -41,6 +41,7 @@ import { exclusionNotice, sameDocument } from "./attachmentNotice";
 import { FileLibrary, fileStatus, AttachmentFormats, sameFiles } from "./FileLibrary";
 import {Coauthor,GuestPage,invitationPanel,type JoinedDocument} from "./Coauthor";
 import {useLiveStandby} from "./LiveEditorFrame";
+import {proposal,useCollectionCards,type CollectionEntry} from "./CollectionCard";
 import type {Props as CollectionProps} from "./Collections";
 import type {RecentDocument} from "./sidebar";
 import {request as teamRequest,teamLocation,useInvitationCount} from "./Teams";
@@ -276,7 +277,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState(false);
   const collectionDraft=useMemo(()=>({file:collectionDrafts(demo?.workspace),mail:collectionDrafts()}),[demo?.workspace]);
-  const [collections,showCollections]=useState(false);
+  const [collections,showCollections]=useState<boolean|CollectionEntry>(false);
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
@@ -1072,6 +1073,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [pinRevision,refreshPins]=useState(0);
   const directory=teams?.openPanel?teams:undefined;
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
+  const collectionCards=useCollectionCards(directory,
+    !studio&&!example&&chat?.turns.some(proposal)?chat.id:undefined,!!collections,
+    entry=>{setMobileOpen(false);showSettings(null);showCollections(entry);});
   useLiveStandby(demo?.liveOrigin,demo?.workspace,!!directory && !work.shared && !work.editor &&
     !signingOut && !otherTabLeaving && !busy && !settings && !coauthor && !collections && !openingInvite,
     !!work.standby?.connected);
@@ -1264,7 +1268,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   // hot. Other workspace pages must not replace an attachment in the composer.
   const activeKey=JSON.stringify([...new Set([
     ...selected,origin,work.editor?.source,work.writing?.fromLibrary,
-    ...(chat?.turns.flatMap(t=>[...t.attachments,...t.refs.map(r=>r.source)])??[]),
+    ...(chat?.turns.flatMap(t=>[...t.attachments,...(proposal(t)?.files??[]),...t.refs.map(r=>r.source)])??[]),
     ...(settings==="memories"?mem.flatMap(m=>m.kind==="decision"&&m.applied?[m.applied]:[]):[])
   ].filter((id):id is string=>!!id&&id.startsWith("D")))]);
   const choosingFiles=!!work.chooser || (work.visible&&!work.editor&&!work.shared);
@@ -2207,7 +2211,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <Icon name="file" size={16}/>{doc.name} · 원문 보기
                 </button>)}
             </div>}
-            {savedTurns && <Transcript spotlight={distantHit} gap={distantHit&&<div className="search-gap">
+            {savedTurns && <Transcript collectionCards={collectionCards} spotlight={distantHit} gap={distantHit&&<div className="search-gap">
                 <button className="secondary" disabled={loadingOlder||blocked} onClick={()=>void loadOlder()}>이전 대화 더 보기</button>
                 <button onClick={()=>{setJump(undefined);goToEnd();}}>최신으로 이동</button>
               </div>} noteReview={noteReview} noteClient={!example&&!studio?teams:undefined} turns={savedTurns} files={filesById}
@@ -2591,7 +2595,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         showCollections(false);
         await work.openWorkspace({id,name:file.name,openDirect:true},undefined,"");
       }:undefined}
-      composer={{text:input,files:attachedForms}}
+      composer={collections===true?{text:input,files:attachedForms}:collections}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}

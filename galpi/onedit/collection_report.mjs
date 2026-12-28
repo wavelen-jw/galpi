@@ -17,8 +17,11 @@ export async function prepare({editor, credentials, markdown}) {
   const destination = {documentId:crypto.randomUUID(), workingCopyId:crypto.randomUUID(), hostVersion:"initial"};
   // Only the service's square section captions are formatted. Escape GFM
   // punctuation in each title and sentence so user edits stay literal.
+  // Backslash escapes for brackets and parentheses form TeX delimiters
+  // before GFM unescaping in Onedit 2.1.13. Encode literal delimiters once.
+  const escape = ch => "()[]$".includes(ch) ? "&#"+ch.charCodeAt(0)+";" : "\\"+ch;
   const source = markdown.replace(/^(##|###|○) (.*)$/gm, (_,prefix,text) =>
-    (prefix==="###" ? "##" : prefix)+" "+text.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g,"\\$&"));
+    (prefix==="###" ? "##" : prefix)+" "+text.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g,escape));
   let draft;
   try {
     draft = await client.request("prepareDocument", {

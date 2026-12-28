@@ -149,7 +149,7 @@ def check_totals(base, reply, where):
 
 
 def _summarize(pairs, locations, template, issues, table_name=None):
-    amounts, entries = [], []
+    amounts, entries, explicit_none = [], [], []
     case_count = 0
 
     evidence, problems = [], []
@@ -169,6 +169,10 @@ def _summarize(pairs, locations, template, issues, table_name=None):
                 axes[i, j, point[0]] = axis
         if not name or PRIVATE.search(name) or private_label(name):
             return
+        if re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I):
+            # An explicit negative is an answer, but never a case or a
+            # quantity. Keep it out of the examples in the local summary.
+            explicit_none.append([redact(name), value])
         number = measurement(name, value)
         if j >= 0:
             r, c, total, expected = locations[position]
@@ -244,6 +248,7 @@ def _summarize(pairs, locations, template, issues, table_name=None):
         audit=dict(blankCheck=True, cells=evidence[:100], truncated=len(evidence) > 100, problems=problems[:20],
                    metrics=sorted({label + (f"({unit})" if unit else "") for label, _, unit in amounts})),
         entries=entries,
+        explicitNone=explicit_none,
         cases=case_count,
     )
 
@@ -276,12 +281,15 @@ def collect(store, job, items):
         facts: dict[str, Any] = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
         needs_text = ("breakdown" not in facts or not facts.get("audit", {}).get("blankCheck")
                       or facts.get("textVersion") != TEXT_VERSION or "body" not in facts)
-        needs_context = needs_text or "formContext" not in facts
+        needs_context = needs_text or "formContext" not in facts or "explicitNone" not in facts
         if needs_context:
             if template is None:
                 template = dict(fields(original(store, source)))
             if needs_text:
                 facts = analyze(original(store, item), template)
+            elif "explicitNone" not in facts:
+                # Backfill cached editions locally without losing AI readings.
+                facts["explicitNone"] = analyze(original(store, item), template)["explicitNone"]
             facts["formContext"] = from_form(template, facts["body"], field)
         amounts = facts["amounts"]
         if not needs_text:

@@ -1,4 +1,4 @@
-"""Local HTTPS fixture for NAVER WORKS member OAuth and read-only Mail.
+"""Local HTTPS fixture for NAVER WORKS member OAuth, Mail reads and captured outbound requests.
 
 Only synthetic messages enter this process. No upstream requests, forwarding,
 request logs or real credentials. A second account may reuse every message ID.
@@ -43,6 +43,26 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         lab = self.server.lab
+        if self.path == _MAIL.rstrip("/"):
+            token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            if token not in lab.access or token in lab.expired:
+                return self.respond(401)
+            if "mail" not in lab.scopes.get(token, "").split():
+                return self.respond(403)
+            if self.headers.get_content_type() != "application/json":
+                return self.respond(415)
+            msg = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if set(msg) != {"to","subject","body","contentType","isSaveSentMail"} or msg["contentType"] != "text":
+                return self.respond(400)
+            if msg["to"] in lab.throttle:
+                lab.throttle.remove(msg["to"])
+                return self.respond(429, **{"Retry-After":"1"})
+            if msg["to"] in lab.reject:
+                return self.respond(400)
+            lab.sent.append(msg)
+            if msg["to"] in lab.drop:
+                return self.respond(500)
+            return self.respond(202)
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             return self.respond(415)
         form = dict(parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
@@ -69,7 +89,8 @@ class _Handler(BaseHTTPRequestHandler):
         lab.calls[grant] += 1
         access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         lab.access[access] = account
-        answer = dict(access_token=access, token_type="Bearer", expires_in="3600", scope="mail.read")
+        lab.scopes[access] = lab.scopes[form["code"] if grant == "authorization_code" else old]
+        answer = dict(access_token=access, token_type="Bearer", expires_in="3600", scope=lab.scopes[access])
         if grant == "refresh_token" and not lab.rotate:
             lab.refresh[form["refresh_token"]] = access
         else:
@@ -82,13 +103,14 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         args = dict(parse_qsl(url.query))
         if url.path == _AUTH + "authorize":
-            if (args.get("client_id") != lab.client or args.get("scope") != "mail.read"
+            if (args.get("client_id") != lab.client or args.get("scope") not in ("mail.read", "mail", "mail.read contact.read", "mail contact.read")
                     or args.get("redirect_uri") != lab.redirect or args.get("response_type") != "code"
                     or not args.get("state") or "client_secret" in args):
                 return self.respond(400)
             code = secrets.token_urlsafe(28)
             lab.calls["authorize"] += 1
             lab.codes[code] = lab.account
+            lab.scopes[code] = args["scope"]
             return self.respond(302, Location=lab.redirect + "?" + urlencode(dict(code=code, state=args["state"])))
         if url.path == "/download":
             if self.headers.get("Authorization"):
@@ -105,6 +127,22 @@ class _Handler(BaseHTTPRequestHandler):
         if scheme != "Bearer" or not account or token in lab.expired:
             lab.calls["unauthorized"] += 1
             return self.respond(401, {"code": "UNAUTHORIZED", "description": "Token expired"})
+        if url.path in ("/v1.0/users/me/contacts", "/v1.0/users/me/contact-tags"):
+            if "contact.read" not in lab.scopes[token].split():
+                return self.respond(403)
+            key = "contacts" if url.path.endswith("contacts") else "contactTags"
+            data = lab.contacts[account] if key == "contacts" else lab.tags[account]
+            if "contactTagId" in args:
+                data = [r for r in data if args["contactTagId"] in r["contactTagIds"]]
+            index = int(args.get("cursor", "0"))
+            lab.calls[key] += 1
+            if index and lab.directory_fault == "fail":
+                return self.respond(500)
+            end = index + lab.page_size
+            cursor = str(end) if end < len(data) else None
+            if index and lab.directory_fault == "loop":
+                cursor = str(index)
+            return self.respond(200, {key:data[index:end], "responseMetaData":{"nextCursor":cursor}})
         if not url.path.startswith(_MAIL):
             return self.respond(404)
         path = url.path.removeprefix(_MAIL)
@@ -218,6 +256,10 @@ class WorksLab:
         self.expired, self.limited, self.broken = set(), set(), set()
         self.mail = defaultdict(dict)
         self.files, self.cursors = {}, {}
+        self.contacts, self.tags = defaultdict(list), defaultdict(list)
+        self.directory_fault = ""
+        self.throttle = set()
+        self.sent, self.scopes, self.reject, self.drop = [], {}, set(), set()
         self.calls = Counter()
         self.downloads, self.pages, self.threads = [], [], []
         self.before_page = None

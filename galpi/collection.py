@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
-from . import collection_compile, collection_review, collection_report
+from . import collection_roster, collection_compile, collection_review, collection_report
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
 from .backend.materials import ingest
 from .backend.store import digest, dump, now, uid
@@ -31,6 +31,7 @@ def today():
 class Start(BaseModel):
     requestId: str = Field(pattern=r"^[a-zA-Z0-9._-]{1,96}$")
     title: str = Field(min_length=1, max_length=200)
+    contacts: dict[str, list[str]] = Field(default_factory=dict)
     names: list[str]
     deadline: date
 
@@ -75,14 +76,15 @@ def active_token(row):
     return None
 
 
-TARGETS = """SELECT t.*,s.value AS guest,m.grant_id,d.head,g.series,
+TARGET_QUERY = """SELECT t.*,s.value AS guest,m.grant_id,d.head,g.series,
              r.room,r.owner_key,b.hash AS base_hash,head_source.hash AS draft_hash
     FROM hwpx_targets t LEFT JOIN team_docs d ON d.id=t.doc AND d.team=t.team
     LEFT JOIN sources head_source ON head_source.id=d.head LEFT JOIN team_members m ON m.team=d.team AND m.role='owner' AND m.joined=1 AND m.account=?
     LEFT JOIN settings s ON s.name=('galpi.guest.' || t.doc)
     LEFT JOIN galpi_shares g ON g.doc=t.doc
     LEFT JOIN team_rooms r ON r.doc=t.doc LEFT JOIN sources b ON b.id=r.base
-    WHERE t.collection=? ORDER BY t.ordinal"""
+    WHERE t.collection=?"""
+TARGETS = TARGET_QUERY + " ORDER BY t.ordinal"
 
 
 def provision(store, user, job, target):
@@ -136,6 +138,10 @@ def create(store, user, start, filename, data, spec=None):
     if spec:
         spec["shape"] = collection_messages.shape(data)
     fields = [start.title, deadline, names, digest(data)]
+    if start.contacts:
+        for key, addresses in start.contacts.items():
+            require(key in names and all(collection_roster.EMAIL.fullmatch(a) and "\0" not in a for a in addresses), 422)
+        fields.append(start.contacts)
     fingerprint = digest(dump(fields + ([spec] if spec else [])).encode())
 
     def reserve(db, sid, status):
@@ -158,6 +164,8 @@ def create(store, user, start, filename, data, spec=None):
             "INSERT INTO hwpx_targets(id,collection,ordinal,name) VALUES(?,?,?,?)",
             [(uid("A"), job, number, name) for number, name in enumerate(names)],
         )
+        if start.contacts:
+            db.execute("INSERT INTO collection_contacts(job,contacts) VALUES(?,?)", (job, dump(start.contacts)))
         if spec:
             collection_receipts.connect(db,job,spec)
 
@@ -207,10 +215,24 @@ async def changed(panel, row, submitted, watch=False):
     return edited or (point["head"] or 0) > (baseline or 0), stamp
 
 
+def contacts(db, job):
+    row = db.execute("SELECT contacts FROM collection_contacts WHERE job=?", (job,)).fetchone()
+    return json.loads(row["contacts"]) if row else {}
+
+
+def template(db, user, job):
+    item = managed(db, user, job)
+    row = db.execute("SELECT name,hash FROM sources WHERE owner=? AND id=?",
+                     ("@collection-" + job, item["template"])).fetchone()
+    require(row)
+    return row
+
+
 async def dashboard(store, panel, user, job):
     with store.db() as db:
         db.execute("BEGIN")
         item = managed(db, user, job)
+        addresses = contacts(db, job)
         rows = db.execute(TARGETS, (user, job)).fetchall()
         history = {r["id"]: [] for r in rows}
         for record in db.execute(
@@ -235,6 +257,7 @@ async def dashboard(store, panel, user, job):
         targets.append(dict(
             review=review["id"] if review else None,
             request=collection_review.request_text(item["title"],row["name"],review["issues"]) if review else "",
+            emails=addresses.get(row["name"], []),
             id=row["id"], name=row["name"], doc=row["doc"], team=row["team"], token=active_token(row),
             protected=bool(row["guest"] and json.loads(row["guest"]).get("verifier")),
             history=versions[row["id"]],stamp=stamp,applied=applied,draft=row["head"],opened=bool(row["room"]),dirty=bool(edited),
@@ -258,6 +281,9 @@ async def dashboard(store, panel, user, job):
 
 def install(app, routes, user_auth):
     from .collection_submit import submit
+    from . import collection_dispatch, collection_directory
+    collection_directory.install(app, routes, user_auth)
+    collection_dispatch.install(app, routes, user_auth)
 
     store = app.state.store
     collection_mail.install(app,routes,user_auth)
@@ -271,14 +297,46 @@ def install(app, routes, user_auth):
             db.execute("BEGIN")
             return collection_report.summaries(db, user)
 
+    @routes.get("/teams/collections/{job}/roster")
+    def previous(job: str, user: Annotated[str, user_auth]):
+        with store.db() as db:
+            source = template(db, user, job)
+            targets = {r["id"]:r["name"] for r in db.execute(
+                "SELECT id,name FROM hwpx_targets WHERE collection=? ORDER BY ordinal", (job,))}
+            names = list(targets.values())
+            emails = collection_dispatch.addresses(db, job, targets)
+            return dict(file=source["name"], names=names, contacts=emails)
+
+    @routes.post("/teams/collections/roster")
+    async def extract(user: Annotated[str, user_auth], request: Request):
+        length = request.headers.get("content-length", "")
+        require(length.isdecimal() and len(length)<12 and int(length)<=MAX_UPLOAD+2**20, 413)
+        async with request.form(max_files=1, max_fields=1) as form:
+            file = form.get("file")
+            if isinstance(file, UploadFile):
+                require((file.filename or "").lower().endswith(".hwpx"), 422)
+                data = await file.read(MAX_UPLOAD+1)
+            elif form.get("source"):
+                with store.db() as db:
+                    row = db.execute("SELECT name,hash FROM sources WHERE owner=? AND id=?",
+                                     ("@account-" + user, str(form["source"]))).fetchone()
+                    require(row)
+                    require(row["name"].lower().endswith(".hwpx"), 422)
+                data = await asyncio.to_thread(teams.original, store, row)
+            else:
+                data = str(form.get("text", ""))
+            require(len(data)<=MAX_UPLOAD, 413)
+            return await asyncio.to_thread(collection_roster.suggest, data)
+
     @routes.post("/teams/collections")
     async def start(user: Annotated[str, user_auth], request: Request):
         require(getattr(panel(), "panel", None), 503)
         length = request.headers.get("content-length", "")
         require(length.isdecimal() and len(length) < 12 and int(length) <= MAX_UPLOAD + 2**20, 413)
-        async with request.form(max_files=1, max_fields=7) as form:
+        async with request.form(max_files=1, max_fields=8) as form:
             try:
                 fields = Start.model_validate({
+                    "contacts": json.loads(str(form.get("contacts", "{}"))),
                     "requestId": form.get("requestId"), "title": str(form.get("title", "")).strip(),
                     "deadline": form.get("deadline"), "names": json.loads(str(form.get("names"))),
                 })
@@ -300,7 +358,13 @@ def install(app, routes, user_auth):
                 except ValueError:
                     raise HTTPException(422) from None
                 spec,sent_name,sent_data = await asyncio.to_thread(collection_mail.select,store,user,link,attachment)
-            if attachment:
+            if form.get("previous"):
+                require(not attachment and not file and not source, 422)
+                with store.db() as db:
+                    row = template(db, user, str(form["previous"]))
+                name = row["name"]
+                data = await asyncio.to_thread(teams.original, store, row)
+            elif attachment:
                 if file or source or not spec or sent_name is None or sent_data is None:
                     raise HTTPException(422)
                 name,data = sent_name,sent_data

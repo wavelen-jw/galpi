@@ -21,6 +21,7 @@ _REASONS = {
     "missing_section": ("format", "필수 항목의 본문이 빠졌습니다."),
     "paragraph": ("format", "본문 문단을 구분하지 못했습니다."),
     "number": ("number", "수치와 단위를 집계 근거에 연결하지 못했습니다."),
+    "change_amount": ("number", "정정 후 전체 값을 증감량으로 표시했습니다. 변동 사유와 현재 값을 구분하세요."),
     "ambiguous_number": ("number", "같은 값의 집계 항목이 여럿이라 수치의 근거를 구분하지 못했습니다."),
     "unit": ("number", "수치의 단위가 제출 자료와 다릅니다."),
     "missing_total": ("number", "주요 집계값이 원고에서 빠졌습니다."),
@@ -54,7 +55,7 @@ class InvalidManuscript(Unavailable):
 # standard section and line identities used for prior edits and HWPX layout.
 _HEADINGS = {
     "조사개요": 0, "보고개요": 0, "개요": 0,
-    "제출현황": 1, "취합현황": 1, "접수현황": 1,
+    "제출현황": 1, "취합현황": 1, "접수현황": 1, "제출": 1,
     "주요결과": 2, "주요성과": 2, "조사결과": 2,
     "향후조치": 3, "후속조치": 3, "향후계획": 3, "남은조치": 3,
 }
@@ -68,6 +69,10 @@ _PARTICLE = (
     r"(?=(?:은|는|이|가|을|를|과|와|으로|로|에|의|에서|까지|이다|이며|으로서|만|입니다|이고|으로는|으로도|임|인)?(?![가-힣]))"
 )
 _LITERAL = re.compile(r"(?:(?<![\w.,+~%/−–-])|(?<=총))" + _NUMBER.pattern + _PARTICLE + r"(?![%/~])")
+_DELTA = re.compile(
+    rf"\{{([MA][0-9_]+)\}}\s*(?:{analysis.UNITS})?\s*(?:만큼\s*)?"
+    r"(?:추가|증가|감소|증액|감액|늘어|줄어)"
+)
 
 
 def _lines(text):
@@ -177,6 +182,16 @@ def _ownership(raw, section, paragraph):
 def resolve(text, slots, section=None, paragraph=None):
     """Korean particles depend on the local value, which may be hidden from the model."""
 
+    # A formatter can leave a verbatim gloss immediately beside its quote
+    # token. Keep the verified token, never rewrite a paraphrase or an edit.
+    for key in set(SLOT.findall(text)):
+        if not key.startswith("Q") or not (quote := slots[key].rstrip(".").strip()):
+            continue
+        literal = r"\s+".join(map(re.escape, quote.split()))
+        token = re.escape("{" + key + "}")
+        text = re.sub(rf"(?<!\S){literal}\s+(?={token})", "", text)
+        text = re.sub(rf"({token})\s+{literal}(?=\s|[.,;]|$)", r"\1", text)
+
     def render(match):
         value = slots[match[1]]
         particle = match[3] or ""
@@ -223,13 +238,16 @@ def resolve(text, slots, section=None, paragraph=None):
     return re.sub(SLOT.pattern + r"([」』”’]?)(?:(으로|로|은|는|이|가|을|를|과|와)(?![가-힣]))?", render, text)
 
 
-def manuscript(text, slots, previous=None, *, recover_calculation=False):
+def manuscript(text, slots, previous=None, *, recover_calculation=False, current_totals=()):
     """Resolve identifiers only in the finished manuscript, never in provider history."""
     lines = _lines(text)
     title = re.sub(r"^#{1,3}\s*", "", next(lines, ""))
-    if title.startswith("{기간}") and slots.get("기간"):
-        title = slots["기간"] + " " + title.removeprefix("{기간}").lstrip()
-    title_words = title.removeprefix(slots.get("기간", "")).strip()
+    # The formatter can put the survey period after the subject. Exempt
+    # exactly one verified period, never a second date or a free number.
+    period = slots.get("기간", "")
+    if period:
+        title = title.replace("{기간}", period, 1)
+    title_words = title.replace(period, "", 1).strip() if period else title
     if not title_words or re.search(r"[#{}@<>\d]|://", title_words):
         raise InvalidManuscript("title")
     totals = _totals(slots)
@@ -274,6 +292,9 @@ def manuscript(text, slots, previous=None, *, recover_calculation=False):
         counts[section] += 1
         paragraph += 1
         number = counts[section]
+        supplement = section == 2 and raw.startswith("(부연) ")
+        if supplement:
+            raw = raw.removeprefix("(부연) ").strip()
         repair = ""
         try:
             raw = _bind(raw, slots, totals, section, number)
@@ -288,10 +309,17 @@ def manuscript(text, slots, previous=None, *, recover_calculation=False):
             raw = "{계산}"
             repair = (exc.reason + " 해당 문단만 제출본의 세부 합계와 비중으로 다시 작성했습니다. "
                       "기관별 집계표와 제출 원문을 확인하세요.")
+        # A value can carry a valid source reference and still be the
+        # wrong operand. Transition phrases such as '…으로 증가' are valid.
+        if current_totals and any(m[1] in current_totals for m in _DELTA.finditer(raw)):
+            raise InvalidManuscript("change_amount", section, number)
         # Remove only an exact duplicate caption, never an edited sentence
         # or a parenthesis carrying scope, evidence or a separate judgement.
         lead = re.fullmatch(r"\(([가-힣A-Za-z ·]+)\)\s+(.+)", raw)
-        if lead and (lead[1] == caption or lead[2].startswith(lead[1] + " ")):
+        if lead and (
+            lead[1] == caption or lead[2].startswith(lead[1] + " ")
+            or any(slots.get(k) == lead[1] for k in SLOT.findall(lead[2]) if k.startswith("C"))
+        ):
             raw = lead[2]
         _ownership(raw, section, number)
         refs = SLOT.findall(raw)
@@ -303,6 +331,8 @@ def manuscript(text, slots, previous=None, *, recover_calculation=False):
         row: dict[str, Any] = dict(id=key, section=caption, auto=value, short=value, refs=refs, raw=raw)
         if repair:
             row["repair"] = repair
+        if supplement and not any(ref.startswith("M") or ref in ("기한", "기준", "현황") for ref in refs):
+            row["supplement"] = True
         if link:
             row.update(link=link[2], added=link[2] == "+", invalidated=bool(link[1]))
         rows.append(row)

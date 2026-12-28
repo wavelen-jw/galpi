@@ -1,3 +1,4 @@
+import {CollectionCard,proposal,type CollectionCards} from "./CollectionCard";
 import {appendNote,NoteReview} from "./WorkspaceNote";
 import type {TeamClient} from "./Teams";
 import { attachmentNotice } from "./attachmentNotice";
@@ -72,6 +73,7 @@ type Props = {
   studio?: boolean;
   noteClient?:TeamClient;
   noteReview?:{turn:string;revision:string};
+  collection?:{card?:React.ReactNode;historical:boolean};
   documentActions?: React.ReactNode;
   memories?: () => void;
   turn: Turn; index: number; files: ReadonlyMap<string,Doc>; readOnly: boolean; archiveFiles: boolean; author: string;
@@ -86,6 +88,7 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
   spotlight?: Turn;
   gap?: React.ReactNode;
   label: string;
+  collectionCards?:CollectionCards;
   documents?: ReturnType<typeof useDocumentActions>;
   copied: string | null;
   web: boolean;
@@ -105,11 +108,26 @@ export function Transcript(p: TranscriptProps) {
 }
 
 const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
+  const latest=new Map<string,Turn>();
+  if(p.collectionCards)for(const turn of p.turns){
+    const plan=proposal(turn);
+    if(plan)latest.set(plan.requestId,turn);
+  }
+  function card(t:Turn){
+    const plan=proposal(t);
+    if(!p.collectionCards||!plan)return;
+    if(latest.get(plan.requestId)!==t)return {historical:true};
+    return {
+      historical:!!p.collectionCards.jobs?.has(plan.requestId),
+      card:<CollectionCard cards={p.collectionCards} plan={plan} turn={t} files={p.files} disabled={p.blocked}/>
+    };
+  }
   const item=(t:Turn,index:number)=><Message key={t.id} turn={t} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
     copied={p.copied===t.id} blocked={p.blocked}
+    collection={card(t)}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
     download={p.download} source={i=>p.source(t,i)} showText={p.showText}
@@ -161,6 +179,7 @@ function Message(p: Props) {
     const display = displayCitations(preview ?? answer, t.refs, ()=>{invalid=true;});
     return {answer, clean, preview, display, broken:broken||invalid, cited: citedNumbers(display, t.refs.length)};
   }, [t.answer,t.refs,t.receipts]);
+  const response=full ? <Body text={display} source={p.readOnly?undefined:openSource} count={t.refs.length}/> : <PlainBody text={display}/>;
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
@@ -206,7 +225,11 @@ function Message(p: Props) {
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
       <div className="author"><Brand size={22}/>{p.author}</div>
-      {full ? <Body text={display} source={p.readOnly?undefined:openSource} count={t.refs.length}/> : <PlainBody text={display}/>}
+      {!p.collection?.historical&&response}
+      {p.collection?.card}
+      {p.collection?.historical&&<details className="collection-original">
+        <summary>요청 당시 AI 답변</summary>{response}
+      </details>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">

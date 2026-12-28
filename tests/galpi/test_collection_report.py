@@ -19,6 +19,7 @@ def job(manager, project, monkeypatch):
     path, key, target, deliver = project
     bridge = manager.web.work.state.onedit
     monkeypatch.setattr(report, "render", lambda _, text: sample(text))
+    monkeypatch.setattr(report.weekly, "cover_overflows", lambda *_: False)
 
     def status():
         return manager.get(path).json()["report"]
@@ -56,6 +57,7 @@ def line(state, key):
 
 @pytest.mark.parametrize("title,interim,expected", [
     ("추진 현황", True, "추진 현황 중간결과"),
+    ("분기별 실적 취합", False, "분기별 실적 종합결과"),
     ("실적 취합 결과", True, "실적 취합 중간결과"),
     ("성과 중간 결과", True, "성과 중간결과"),
     ("성과 중간결과", False, "성과 종합결과"),
@@ -511,7 +513,7 @@ def test_aggregate_label_cannot_smuggle_hidden_field(manager, project, job):
 
 
 @pytest.mark.parametrize("partial", [False, True])
-def test_only_empty_length_failure_gets_existing_provider_budget(manager, project, job, partial):
+def test_only_empty_length_failure_gets_existing_provider_budget(manager, project, job, partial, advance_report):
     provider = manager.web.models.allowed["luna"]
     original = provider.stream
     budgets = []
@@ -521,7 +523,7 @@ def test_only_empty_length_failure_gets_existing_provider_budget(manager, projec
         if len(budgets) == 1:
             output = [dict(type="reasoning")]
             if partial:
-                output.append(dict(type="message", content=[dict(type="output_text", text="partial")]))
+                output.append(dict(type="message", role="assistant", content=[dict(type="output_text", text="중단된 문장")]))
             yield (
                 "response",
                 dict(
@@ -543,7 +545,13 @@ def test_only_empty_length_failure_gets_existing_provider_budget(manager, projec
     project[-1](form("교육 20명"), 1)
     latest = refresh()
     if partial:
-        assert latest["status"] == "failed" and len(budgets) == 1
+        assert latest["status"] == "pending" and not latest["current"] and len(budgets) == 1
+        assert latest["recovery"]["events"][0]["category"] == "output"
+        advance_report(latest)
+        resumed = refresh()
+        assert resumed["status"] == "ready" and resumed["recovery"]["state"] == "recovered"
+        assert len(budgets) == 3 and len(set(budgets)) == 1
+        assert "중단된 문장" not in dump_inputs(provider.inputs)
     else:
         assert latest["status"] == "ready" and len(budgets) == 3
         assert budgets[0] == budgets[2] < budgets[1] == provider.empty_recovery_output_cap
@@ -767,7 +775,8 @@ def test_result_leads_and_local_purpose_survives_a_changed_decision(manager, pro
     assert result["status"] == "ready" and len(provider.inputs) == 4
     assert "25명" in result["lines"][0]["text"]
     assert next(r for r in result["lines"] if r["id"] == "overview")["text"] == purpose
-    assert [r["id"] for r in result["lines"] if r["section"] == "향후 조치"] == ["followup"]
+    assert not any(r["section"] == "향후 조치" for r in result["lines"])
+    assert line(result, "followup")["section"] == "제출 현황"
     assert purpose not in dump_inputs(provider.inputs)
     assert "합계가 그대로여도" in provider.inputs[-1][-1]["content"]
     assert "초안에 있는 사실과 판단" in provider.inputs[-1][0]["content"]
@@ -827,6 +836,31 @@ def test_ai_reformat_only_after_onedit_overflow(manager, project, job, monkeypat
     failed = refresh()
     assert len(provider.inputs) == 3 and failed["status"] == "failed"
     assert failed["current"] == first["current"]
+
+
+def test_cover_overflow_rechecks_shorter_manuscript_without_losing_the_standalone(manager, project, job, monkeypatch):
+    provider = manager.web.models.allowed["luna"]
+    _, _, _, deliver = project
+    _, change, refresh = job
+    enable(job)
+    deliver(form("교육 20명"), 1)
+    checks = []
+
+    def cover(_, raw, first):
+        checks.append((raw, first))
+        return len(checks) == 1
+
+    monkeypatch.setattr(report.weekly, "cover_overflows", cover)
+    provider.replies.extend(["초안", OUTLINE.replace("추가 교육", "긴 원고의 추가 교육"), OUTLINE])
+    result = refresh()
+    assert result["status"] == "ready" and len(checks) == 2
+    assert checks[0][1] == checks[1][1] and checks[0][0] != checks[1][0]
+    assert not any("긴 원고" in line["text"] for line in result["lines"])
+    monkeypatch.setattr(report.weekly, "cover_overflows", lambda *_: True)
+    assert change("save", edits={"overview": "직접 쓴 문장"}).is_success
+    edited = refresh()
+    assert edited["status"] == "ready" and line(edited, "overview")["text"] == "직접 쓴 문장"
+    assert len(provider.inputs) == 3
 
 
 def test_revision_uses_leader_and_ties_from_program(manager, project, job):
@@ -1235,3 +1269,88 @@ def test_evidence_is_bound_to_published_inputs(manager, project, job):
     deliver(_rounds(8, 6), 3, agency=second["id"])
     assert not status()["evidence"]
     assert refresh()["evidence"]["sums"] == ["26", "78"]
+
+
+def test_distinct_response_counts_keep_the_question_denominator_and_source():
+    from galpi.collection_revision import responses
+
+    def row(*answers):
+        return dict(entries=[("지원 수요", a) for a in answers], body=["지원 수요", *answers])
+
+    records = [row(a) for a in ("인력", "강사", "인력", "자체", "강사")] + [row(), row(" ")]
+    slots = {}
+    majority, groups = responses(records, slots)
+    assert not majority
+    [(total, answer)] = groups.items()
+    assert answer["field"] == "지원 수요" and slots[total] == "5곳"
+    assert {value: slots[k] for k, value in answer["answers"].items()} == {"인력": "2곳", "강사": "2곳"}
+    # A second project from one agency would turn a project count into
+    # a misleading count of agencies. Keep just the readings in this case.
+    assert responses([*records, row("강사", "인력")], {}) == ({}, {})
+    # Neither a hidden value nor an unauthorised field can be reintroduced.
+    for r in records:
+        r["entries"].extend([("개인사항", "보호"), ("지원 수요", "가려진 답변")])
+    safe = {}
+    assert responses(records, safe) == (majority, groups)
+    assert safe == slots
+
+
+def test_majority_and_minorities_share_one_count_per_answer():
+    from galpi.collection_revision import responses
+
+    records = [dict(entries=[("상태", value)], body=["상태", value])
+               for value in ("시범", "시범", "정식", "정식", "정식")]
+    slots = {}
+    majority, groups = responses(records, slots)
+    [(total, answer)] = groups.items()
+    [(ref, top)] = majority.items()
+    assert slots[total] == "5곳"
+    assert answer["answers"][ref] == top["value"] == "정식"
+    assert slots[ref] == "3곳" and sorted(slots.values()) == ["2곳", "3곳", "5곳"]
+
+
+def test_explicit_negative_is_an_answer_but_a_blank_is_not():
+    from galpi.collection_revision import responses
+
+    records = [facts.analyze(form(rows=[("지원 수요 (선택)", v)]))
+               for v in ("강사", "강사", "인력", "인력", "해당 없음", "")]
+    slots = {}
+    _, groups = responses(records, slots)
+    [(total, answer)] = groups.items()
+    assert slots[total] == "5곳" and set(answer["answers"].values()) == {"강사", "인력"}
+
+
+def test_rank_change_with_unchanged_group_size_keeps_old_meaning_only_when_authorised():
+    from galpi import collection_revision as revision
+
+    task = dict(destination="synthetic", instruction="")
+    data = dict(
+        agencies={"A1": {"values": {}}}, metrics={}, leaders={}, ranges={}, changed=["A1"],
+        slots={"G1": "5곳", "G2": "3곳", "G3": "2곳"},
+        responses={"G1": dict(field="단계", answers={"G2": "시범", "G3": "완료"})},
+    )
+    snapshot = revision.snapshot(task, [dict(agency="A1", source="old")], data, None)
+    row = dict(id="analysis", title="추진 현황", section="주요 결과", raw="시범 {G2}", refs=["G2"],
+               snapshot=snapshot)
+    record = dict(ai_used=True, lines=json.dumps([row]))
+    data["responses"]["G1"]["answers"] = {"G2": "완료", "G3": "시범"}
+    assert revision.group_labels(data)["G2"] == ("단계", "완료")
+    assert revision.previous(record, task, data, {"old"})["oldGroups"] == {"G2": ["단계", "시범", "3곳"]}
+    assert revision.previous(record, task, data, {"new"}) is None
+
+
+def test_current_changes_use_authorised_signed_edition_and_no_private_old_text():
+    from galpi.collection_revision import changed_answers
+
+    groups = {"G1": dict(field="단계", answers={"G2": "시범", "G3": "완료"}),
+              "G4": dict(field="조건", answers={"G5": "추가 확인", "G6": "현장 확인"})}
+    baseline = [dict(target="first", applied=1, source="old", answers={"단계": "시범", "조건": "과거 비고"})]
+    one = dict(target="first", source="new", applied=2, agency="A1", body=["단계 완료 조건 검토 종료"],
+               entries=[("단계", "완료"), ("조건", "검토 종료")])
+    records = [one, dict(one, target="extra", agency="A2")]
+    assert changed_answers(groups, baseline, records, {"new", "old"}) == {
+        "A1": {"단계": {"current": "완료", "before": "시범"}, "조건": {"current": "검토 종료"}}
+    }
+    assert not changed_answers(groups, baseline, records, {"new"})
+    assert not changed_answers(groups, baseline, records, {"old"})
+    assert not changed_answers(groups, baseline, [dict(one, applied=1)], {"old", "new"})

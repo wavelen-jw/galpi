@@ -75,6 +75,7 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
       if(!path||(method==="PUT"&&/^\/W[a-f0-9]+$/.test(path)))throw Error("공유 공간 이름을 확인해 주세요.");
       const reasons:Record<string,string>={
         collection_deadline:"제출 기한이 지났습니다. 한국시간 기준 오늘부터 선택하세요.",
+        collection_roster:"공문이나 명단을 읽을 수 없습니다. HWPX 형식 또는 붙여넣은 표를 확인하세요.",
         collection_template:"원본 HWPX를 읽을 수 없습니다. 한글에서 HWPX로 다시 저장한 뒤 선택하세요.",
         OPEN_UNSUPPORTED_CONTENT:"온편집이 지원하지 않는 요소가 있어 공동편집을 시작하지 못했습니다. 업무공간의 원본은 그대로입니다.",
         OPEN_INVALID_IMAGE:"파일의 그림이나 미리보기를 읽을 수 없습니다.",
