@@ -237,7 +237,7 @@ def tracking(counts):
     return text
 
 
-LOCAL = {"tracking", "comparison", "correction", "followup"}
+LOCAL = {"validation", "tracking", "comparison", "correction", "followup"}
 
 
 def _correction(counts, facts):
@@ -271,6 +271,9 @@ def integrate(task, rows, facts=()):
     rows = [dict(r) for r in rows if r["id"] not in LOCAL]
     counts = task["workload"]
     rows[0]["workload"] = counts
+    if any(f.get("audit", {}).get("problems") for f in facts):
+        warning = "일부 수치 집계 제외 · 세부값과 합계 확인 필요"
+        rows.append(dict(id="validation", section="제출 현황", auto=warning, short=warning))
     actions = []
     if counts["missing"]:
         late = task.get("writingDay", "") > task.get("deadline", "")

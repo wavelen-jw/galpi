@@ -199,6 +199,13 @@ def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(t
             "□": (0,15), "○": (0,10), "-": (0,5), "※": (0,3)}
     assert digest(output)==result["sha256"] and weekly._content(output)[1]==before
     assert [(tmp_path/f"{i}.hwpx").read_bytes() for i in range(4)]==inputs
+    # Collection fallback keeps the individual section flows and still checks
+    # every reopened page, paragraph and cell. The input bytes stay immutable.
+    assert weekly._section_input(tmp_path, 4)
+    separate = weekly._run(tmp_path, 4, False, collection=True, sections=True)
+    assert separate["pages"] == 5
+    assert weekly._content((tmp_path/"result.hwpx").read_bytes(), 4)[1] == before
+    assert [(tmp_path/f"{i}.hwpx").read_bytes() for i in range(4)] == inputs
     (tmp_path/"0.hwpx").write_bytes(inputs[-1])
     denied=weekly._run(tmp_path,3,True)
     assert denied["failed"]==0 and denied["error"]=="cover" and "sha256" not in denied

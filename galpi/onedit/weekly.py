@@ -9,7 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 from xml.etree.ElementTree import ParseError
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import HTTPException
 
@@ -85,7 +85,7 @@ class UnsupportedPart(ValueError):
     """A concrete element the compiler cannot preserve."""
 
 
-def _content(raw):
+def _content(raw, sections=1):
     """Independent read-only signature of paragraphs (including cells), text and spans.
 
     No HWPX parts are patched. Run boundaries and local style IDs can be remapped
@@ -95,15 +95,16 @@ def _content(raw):
         size = sum(f.file_size for f in archive.infolist())
         check(size <= MAX_ARCHIVE, "editor_weekly_size", 413)
         names = archive.namelist()
-        if ([s for s in names if re.fullmatch(r"Contents/section\d+\.xml", s)] != ["Contents/section0.xml"]
+        if ({s for s in names if re.fullmatch(r"Contents/section\d+\.xml", s)}
+                != {f"Contents/section{i}.xml" for i in range(sections)}
                 or len(set(names)) != len(names) or any(s.casefold().startswith("scripts/")
                                                        and not s.endswith("/") for s in names)):
             raise ValueError
         if any(s.casefold().startswith("bindata/") and not s.endswith("/") for s in names):
             raise UnsupportedPart("media")
-        section = _xml(archive, "Contents/section0.xml")
+        sections_xml = (_xml(archive, f"Contents/section{i}.xml") for i in range(sections))
         parts = []
-        for item in section.iter():
+        for item in (node for part in sections_xml for node in part.iter()):
             tag = _tag(item)
             if tag in {"p", "tbl", "tr", "tc", "lineBreak", "tab", "nbSpace", "fwSpace", "hyphen"}:
                 parts.append(tag)
@@ -131,10 +132,48 @@ def _engine(assets, root):
     (root/"weekly.mjs").write_bytes(Path(__file__).with_suffix(".mjs").read_bytes())
 
 
-def _run(root, count, with_cover, *, collection=False):
+def _section_input(root, count):
+    """Give the native exporter separate sections when one flow repaginates.
+
+    Only an identical resource dictionary can share IDs. Copy section bytes
+    verbatim into a temporary input. Never publish this intermediate package.
+    """
+    if count < 2:
+        return False
+    try:
+        with ZipFile(root/"0.hwpx") as first, ZipFile(root/"sections.hwpx", "w") as package:
+            header = first.read("Contents/header.xml")
+            manifest = first.read("Contents/content.hpf")
+            if (header.count(b'secCnt="1"') != 1 or manifest.count(b"</opf:manifest>") != 1
+                    or manifest.count(b"</opf:spine>") != 1 or b'id="section0"' not in manifest):
+                return False
+            for name in first.namelist():
+                if name not in ("Contents/header.xml", "Contents/content.hpf"):
+                    package.writestr(name, first.read(name), first.getinfo(name).compress_type)
+            items, refs = [], []
+            for i in range(1, count):
+                with ZipFile(root/f"{i}.hwpx") as source:
+                    if source.read("Contents/header.xml") != header:
+                        return False
+                    path = f"Contents/section{i}.xml"
+                    package.writestr(path, source.read("Contents/section0.xml"), ZIP_DEFLATED)
+                    items.append(f'<opf:item id="section{i}" href="{path}" media-type="application/xml"/>')
+                    refs.append(f'<opf:itemref idref="section{i}" linear="yes"/>')
+            package.writestr("Contents/header.xml", header.replace(b'secCnt="1"', f'secCnt="{count}"'.encode()), ZIP_DEFLATED)
+            manifest = manifest.replace(b"</opf:manifest>", "".join(items).encode()+b"</opf:manifest>")
+            manifest = manifest.replace(b"</opf:spine>", "".join(refs).encode()+b"</opf:spine>")
+            package.writestr("Contents/content.hpf", manifest, ZIP_DEFLATED)
+        return True
+    except (KeyError, BadZipFile, NotImplementedError):
+        return False
+
+
+def _run(root, count, with_cover, *, collection=False, sections=False):
     limit, node = shutil.which("prlimit"), shutil.which("node")
     check(limit and node, "editor_weekly_runtime", 503)
     mode = "collection-cover" if collection and with_cover else "collection" if collection else "cover" if with_cover else "originals"
+    if sections:
+        mode = "collection-sections"
     command = [limit, "--cpu=40", "--fsize="+str(EDITOR_BYTES), "--core=0", "--nofile=96", "--", node,
                "--permission", "--allow-fs-read="+str(root), "--allow-fs-write="+str(root),
                "--disable-wasm-trap-handler", "--wasm-max-mem-pages=8192", "--max-old-space-size=320",
@@ -197,10 +236,16 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False):
             (root/f"{i}.hwpx").write_bytes(raw)
         report = (_run(root,len(fingerprints),cover,collection=True) if collection
                   else _run(root,len(fingerprints),cover))
+        sections = 1
+        if (collection and not cover and report.get("error") in ("pagination", "render", "spacing")
+                and _section_input(root, len(fingerprints))):
+            retry = _run(root, len(fingerprints), False, collection=True, sections=True)
+            if not retry.get("error"):
+                report, sections = retry, len(fingerprints)
         if not report.get("error"):
             out = (root/"result.hwpx").read_bytes()
             check(len(report["files"]) == len(fingerprints) and digest(out) == report["sha256"]
                   and (not cover or report["files"][0]["pages"] == 1)
-                  and _content(out)[1] == expected, "editor_weekly_integrity", 409)
+                  and _content(out, sections)[1] == expected, "editor_weekly_integrity", 409)
             report["hwpx"] = out if collection else b64encode(out).decode("ascii")
     return report

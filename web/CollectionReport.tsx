@@ -11,7 +11,29 @@ type Recovery={
   state:"scheduled"|"running"|"stopped"|"recovered";nextAt:number|null;completedAt:number|null;
   events:{time:number;code:string;category:string;reason:string}[];
 };
+type Audit={name:string;pending:boolean;cells:string[];truncated:boolean;problems:string[];metrics:string[]};
+export function NumericAudit({board}:{board:Board}){
+  const rows=board.report?.audit;
+  if(!rows?.length)return null;
+  const pending=rows.filter(r=>r.pending).length;
+  const keys=new Set(rows.flatMap(r=>r.metrics));
+  const complete=rows.filter(r=>!r.pending&&!r.problems.length&&r.metrics.length===keys.size).length;
+  const incomplete=rows.length-pending-complete;
+  return <details className="collection-audit">
+    <summary>수치 집계 · {keys.size?complete+"/"+rows.length+"곳 집계":"공통 수치 미확인"}
+      {pending>0&&" · "+pending+"곳 집계 대기 또는 보고서 갱신 필요"}
+      {incomplete>0&&" · ⚠ "+incomplete+"곳 확인 필요"} · 근거 보기</summary>
+    {incomplete>0&&<p role="alert">항목이 빠졌거나 합계가 다른 곳이 있습니다. 전체 합계로 사용하기 전에 제출본을 확인하세요.</p>}
+    {rows.map((r,i)=><details key={i}>
+      <summary>{r.name} · {r.pending?"갱신 필요":r.metrics.join(", ")||"집계 수치 없음"}</summary>
+      {r.problems.map((v,j)=><div key={j} role="alert">{v}</div>)}
+      {r.cells.map((v,j)=><div key={j}>{v}</div>)}
+      {r.truncated&&<small>첫 100개만 표시합니다. 나머지는 제출본을 열어 확인하세요.</small>}
+    </details>)}
+  </details>;
+}
 export type Report={
+  audit?:Audit[];
   recovery?:Recovery|null;
   status:"waiting"|"pending"|"ready"|"failed"|"review";version:number;requested:number;waiting:number;error:string;
   instruction:string;current:ReportFile|null;confirmed:ReportFile[];lines:Line[];

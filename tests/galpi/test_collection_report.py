@@ -977,3 +977,44 @@ def test_revision_of_tied_values_keeps_the_unchanged_institution():
     edit = dict(base="가람시 20명, 누리군 20명", subjects=names, claim="x")
     assert conflict(dict(edit, text="가람시 20명 유지"), row)
     assert not conflict(dict(edit, text="누리군 20명 유지"), row)
+
+
+def _training(first, second, total=None):
+    total = first + second if total is None else total
+    return form(rows=[
+        ("회차", "인원", "예산(만원)"),
+        ("1차", f"{first}명", str(3 * first)),
+        ("2차", f"{second}명", str(3 * second)),
+        ("합계", f"{total}명", str(3 * total)),
+    ])
+
+
+@pytest.mark.parametrize("a,b,people", [
+    ((40, 45), (41, 45), 171),
+    ((20, 30), (41, 45), 136),
+    ((20, 30), (12, 18), 80),
+])
+def test_prefilled_submissions_count_once_per_detail(a, b, people):
+    template = dict(facts.fields(_training(40, 45)))
+    records = [facts.analyze(_training(*row), template) for row in (a, b)]
+    assert facts.measures(records, "")[0] == [("인원", f"{people}명"), ("예산", f"{3 * people}만원")]
+    assert all(not r["audit"]["problems"] and len(r["audit"]["cells"]) == 6 for r in records)
+    assert "3행 2열" in records[0]["audit"]["cells"][1]
+
+
+def test_conflicting_total_does_not_silently_enter_metrics():
+    invalid = facts.analyze(_training(41, 45, 85))
+    assert invalid["audit"]["problems"] and not invalid["amounts"]
+    assert "일부 집계" in facts.measures([invalid, facts.analyze(_training(40, 45))], "")[0][0][1]
+
+
+def test_report_audit_is_bound_to_active_receipt(job, project):
+    status, _, refresh = job
+    deliver = project[-1]
+    deliver(form("55명"), 1)
+    assert status()["audit"][0]["pending"]
+    current = refresh()["audit"][0]
+    assert current["name"] == "가람시" and "55명" in current["cells"][0]
+    deliver(form("33명"), 2)
+    assert status()["audit"][0]["pending"]
+    assert "33명" in refresh()["audit"][0]["cells"][0]

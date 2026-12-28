@@ -2708,12 +2708,28 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     </Modal>}
   </div>;
 }
-const guest=hosted && location.hash.startsWith("#join=") ? location.hash.slice(6) : undefined;
 const root=createRoot(document.getElementById("root")!);
-root.render(guest!==undefined?<GuestPage code={guest} open={joined=>{
-  history.replaceState(null,"",location.pathname+location.search);
-  root.render(<App joined={joined}/>);
-}}/>:<App/>);
+let invitation:string|undefined;
+let navigation=0;
+function enterRoute(){
+  const code=hosted && location.hash.startsWith("#join=") ? location.hash.slice(6) : undefined;
+  if(navigation && code===invitation)return;
+  if(navigation && invitation===undefined){
+    // Preserve the regular app's unsaved-document unload guard.
+    location.reload();
+    return;
+  }
+  invitation=code;
+  const visit=++navigation;
+  root.render(code===undefined?<App/>:<GuestPage key={visit} code={code} open={joined=>{
+    if(visit!==navigation || location.hash!=="#join="+code)return;
+    invitation=undefined;
+    history.replaceState(null,"",location.pathname+location.search);
+    root.render(<App joined={joined}/>);
+  }}/>);
+}
+enterRoute();
+if(hosted)window.addEventListener("hashchange",enterRoute);
 
 function LinkedFiles({files,blocked,open}:{files:RecentDocument[];blocked:boolean;open:(d:RecentDocument)=>void}){
   const [anchor,setAnchor]=useState<HTMLElement|null>(null);

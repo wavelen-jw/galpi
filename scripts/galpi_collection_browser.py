@@ -84,7 +84,7 @@ def verify_collection(browser, host, code, site, out, fixture):
 
     def join(p, url, guest=""):
         p.bring_to_front()
-        p.goto("about:blank")
+        # Exercise same-tab fragment navigation, including already mounted editors.
         p.goto(url, wait_until="domcontentloaded")
         expect(btn(p, "참여하기")).to_be_visible()
         if guest:
@@ -445,12 +445,25 @@ def verify_collection(browser, host, code, site, out, fixture):
     back = page()
     _rendered(join(back, urls[0], "나래"), "교육 25명 · 확인")
     expect(back.locator(".submission-status")).to_contain_text("제출 완료 v3")
+    _rendered(join(back, urls[1], "나래"), "실습 8명")
+    expect(back.locator(".submission-status")).not_to_contain_text("제출 완료 v3")
+    _rendered(join(back, urls[0], "나래"), "교육 25명 · 확인")
+    expect(back.locator(".submission-status")).to_contain_text("제출 완료 v3")
+    _rendered(join(member, urls[1]), "실습 8명")
+    expect(member.locator(".submission-status")).not_to_contain_text("제출 완료 v3")
+    _rendered(join(member, urls[0]), "교육 25명 · 확인")
+    expect(member.locator(".submission-status")).to_contain_text("제출 완료 v3")
+    passed("Guest and member same-tab A → B → A reset document and submission receipt")
     for participant in (back, member, other, untouched):
         participant.context.close()
     manager.bring_to_front()
     reopen(first)
     expect(tally).to_have_text("1/3")
     assert links(small) == urls
+    audit = board.locator(".collection-audit")
+    audit.locator("summary").first.click()
+    expect(audit.locator("details").first).to_contain_text(small[0])
+    audit.locator("summary").first.click()
     passed("Guest rejoined the same link in a fresh context, board and issued links persisted")
 
     btn(dialog, "닫기").click()

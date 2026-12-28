@@ -101,6 +101,7 @@ def summaries(db, user):
                   r.generation AS expected_generation,r.requested AS expected_time,
                   m.job IS NOT NULL AND m.success IS NULL AS mail_pending,
                   json_extract(p.lines,'$[0].headline') AS headline,
+                  json_extract(p.lines,'$[0].checkedTotals') AS checked_totals,
                   p.version,p.generation,p.requested,p.pages,p.manifest
            FROM hwpx_collections c LEFT JOIN collection_report_runs r ON r.job=c.id
            LEFT JOIN collection_mail m ON m.job=c.id
@@ -116,7 +117,7 @@ def summaries(db, user):
         summary = dict(id=row["id"], title=row["title"], deadline=row["deadline"],
                        total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
                        reportStatus=status, reportCount=len(items), mailPending=bool(row["mail_pending"]))
-        if status == "ready" and row["headline"]:
+        if status == "ready" and row["headline"] and row["checked_totals"] == "v2":
             summary["headline"] = row["headline"]
         result.append(summary)
     return result
@@ -187,6 +188,7 @@ def describe(store, db, job, user):
     name, pin, _ = model(store, db, user)
     return dict(
         status=status,
+        audit=analysis.audit(db, job),
         version=run["version"],
         requested=run["requested"],
         waiting=waiting,
@@ -563,7 +565,9 @@ async def build(bridge, job):
                 # Show one comparable total on the manager's list. Bind it to the exact
                 # publication, without parsing an AI draft or changing the HWPX.
                 metrics, ranked, totals, _, _ = analysis.measures(facts, task["instruction"])
-                if ranked and len(totals[ranked[0]]) == len(facts):
+                if (ranked and len(totals[ranked[0]]) == len(facts)
+                        and not any(f["audit"]["problems"] for f in facts)):
+                    selected[0]["checkedTotals"] = "v2"
                     label, value = metrics[0]
                     selected[0]["headline"] = f"{label} 합계 {value}"
                 await asyncio.to_thread(publish, store, task, items, selected, result, guard is not None, guard)

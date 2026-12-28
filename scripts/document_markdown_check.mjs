@@ -27,6 +27,8 @@ test("a proposed filename uses a safe title or topic, never table cells or a lit
   assert.equal(title("# 청년 정책\n\n본문","복지"),"청년 정책");
   assert.equal(title("# 청년 정책\n\n본문","복지","파일 이름은 ‘청년 지원계획.hwpx’으로 해줘"),"청년 지원계획");
   assert.equal(title(table,"복지","파일명: 취약계층 지원계획\n첨부 참고"),"취약계층 지원계획");
+  assert.equal(title("초안입니다.\n\n## **간부 보고자료**\n\n본문","이전 질문"),"간부 보고자료");
+  assert.equal(title(table,"다음과 같이 숫자를 확인해줘"),"새 문서");
   assert.equal(title(table,"시범마을"),"시범마을");
   assert.equal(title("## **주민회의 자료** [S1]","주제"),"주민회의 자료");
   assert.equal(title("# 홍길동 01012341234","주민센터 운영"),"주민센터 운영");

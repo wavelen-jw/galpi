@@ -10,7 +10,7 @@ from typing import Any
 from .backend.store import dump
 from .backend.extraction import _tag
 from .collection_text import MASK, TEXT_VERSION, paragraphs, private_label, redact, roots
-from .collection_validation import text, grid, entry
+from .collection_validation import text, grid, entry, EXAMPLE
 from .collection_context import from_form
 from .collection_messages import clean
 from .teams import original
@@ -71,7 +71,7 @@ def measurement(label, value):
         return label, number, unit
 
 
-def pairs(table):
+def cells_of(table):
     cells = {key: text for key, (_, text, nested) in grid(table).items() if not nested}
     by_row = defaultdict(dict)
     for (r, c), v in cells.items():
@@ -85,25 +85,27 @@ def pairs(table):
         and (
             any(CASE.fullmatch(field(v)) or UNIT.search(v) for v in headers.values())
             or all(not v or entry(v) for v in by_row.get(1, {}).values())
-            or any(re.search(r"인원|사례명|절감|건수|금액|수량", v) for v in list(headers.values())[1:])
+            or any(re.search(r"인원|사례명|절감|건수|금액|수량|예산", v) for v in list(headers.values())[1:])
         )
     )
     for r, row in sorted(by_row.items()):
         if columns:
-            if r and not TOTAL.fullmatch(row.get(0, "").replace(" ", "")):
-                for c, v in row.items():
-                    yield headers.get(c, ""), v
+            kind = row.get(0, "").replace(" ", "")
+            if not r or kind == "소계" or EXAMPLE.match(row.get(0, "")) or kind in {"예시", "작성예시"}:
+                continue
+            for c, v in row.items():
+                yield r, c, bool(TOTAL.fullmatch(kind)), headers.get(c, ""), v
         else:
             for c, v in row.items():
                 if c % 2 and c - 1 in row:
-                    yield row[c - 1], v
+                    yield r, c, False, row[c - 1], v
 
 
 def fields(raw):
     yield from _fields(roots(raw))
 
 
-def _fields(sections):
+def _fields(sections, locations=None):
     for i, root in enumerate(sections):
         tables = list(root.iterfind(".//{*}tbl"))
         paragraphs = (text(p) for p in root if _tag(p) == "p")
@@ -114,17 +116,34 @@ def _fields(sections):
             elif para:
                 yield (i, -1, j), ("제출 내용", para)
         for j, table in enumerate(tables):
-            for k, pair in enumerate(pairs(table)):
-                yield (i, j, k), pair
+            for k, (r, c, total, label, value) in enumerate(cells_of(table)):
+                if locations is not None:
+                    locations[i, j, k] = (r, c, total)
+                if not total or locations is not None:
+                    yield (i, j, k), (label, value)
 
 
 def analyze(raw, template=None):
     amounts, entries = [], []
     case_count = 0
 
-    def add(name, value):
+    locations, evidence, problems = {}, [], []
+    groups = defaultdict(list)
+    missing = {}
+
+    def add(position, raw_name, value):
         nonlocal case_count
-        name = field(name)
+        name = field(raw_name)
+        i, j, _ = position
+        number = measurement(name, value)
+        if j >= 0:
+            r, c, total = locations[position]
+            where = f"{i+1}구역 표 {j+1} · {r+1}행 {c+1}열"
+            # A missing or unreadable control total must not silently pass.
+            if not number and (total or (
+                template and position in template and measurement(name, template[position][1])
+            )):
+                missing[i, j, c] = where
         if (
             not name
             or PRIVATE.search(name)
@@ -133,22 +152,46 @@ def analyze(raw, template=None):
             or re.fullmatch(r"(?:해당|대상)\s*없음|없음|N/?A", value, re.I)
         ):
             return
-        if CASE.fullmatch(name):
+        unchanged = template and template.get(position) == (raw_name, value)
+        if unchanged and (not number or j < 0 or re.search(r"참고|예시|작성례|기준값", name)):
+            return
+        if CASE.fullmatch(name) and not locations.get(position, (0, 0, False))[2]:
             case_count += 1
-        number = measurement(name, value)
+        if j < 0:
+            if number:
+                amounts.append(number)
+            else:
+                entries.append([redact(name), redact(value)])
+            return
         if number:
-            amounts.append(number)
-        else:
+            groups[i, j, c, number[0]].append((number, total, where))
+        elif not total:
             entries.append([redact(name), redact(value)])
 
     sections = list(roots(raw))
-    for position, pair in _fields(sections):
-        # Preprinted quantities and instructions are not fresh responses.
-        if template and template.get(position) == pair:
-            continue
-        add(*pair)
+    for position, (raw_name, value) in _fields(sections, locations):
+        add(position, raw_name, value)
+
+    for (i, j, c, label), group in groups.items():
+        details = [n for n, total, _ in group if not total]
+        checks = [n for n, total, _ in group if total]
+        units = {n[2] for n, _, _ in group if n[2]}
+        invalid_cell = missing.get((i, j, c))
+        valid = not invalid_cell and (not checks or (
+            len(units) <= 1 and len(checks) == 1 and details
+            and sum(Decimal(n[1]) for n in details) == Decimal(checks[0][1])
+        ))
+        if valid:
+            amounts.extend(details)
+        else:
+            problems.append((invalid_cell or group[-1][2]) + " · " + label + " 세부값·합계·단위 확인 필요")
+        for (label, number, unit), total, where in group:
+            role = "확인 필요" if not valid else "합계 대조" if total else "집계"
+            evidence.append(f"{where} · {label} {number}{unit} ({role})")
     return dict(
         amounts=amounts,
+        audit=dict(cells=evidence[:100], truncated=len(evidence) > 100, problems=problems[:20],
+                   metrics=sorted({label + (f"({unit})" if unit else "") for label, _, unit in amounts})),
         entries=entries,
         cases=case_count,
         body=paragraphs(sections),
@@ -182,7 +225,7 @@ def collect(store, job, items):
     for item in items:
         row = cached.get(item["applied"])
         facts: dict[str, Any] = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
-        needs_text = facts.get("textVersion") != TEXT_VERSION or "body" not in facts
+        needs_text = "audit" not in facts or facts.get("textVersion") != TEXT_VERSION or "body" not in facts
         needs_context = needs_text or "formContext" not in facts
         if needs_context:
             if template is None:
@@ -205,6 +248,24 @@ def collect(store, job, items):
                 inserts,
             )
     return out
+
+
+def audit(db, job):
+    """Read only current, immutable receipts. Never expose cached body or model input."""
+    rows = db.execute(
+        """SELECT t.name, json_extract(f.facts,'$.audit') FROM hwpx_targets t
+           JOIN hwpx_submissions h ON h.target=t.id AND h.id=t.applied
+           JOIN sources s ON s.id=h.source
+           LEFT JOIN collection_report_facts f ON f.job=t.collection AND f.target=t.id
+             AND f.applied=t.applied AND f.hash=s.hash
+           WHERE t.collection=? ORDER BY t.ordinal""", (job,)
+    )
+    result = []
+    for name, raw in rows:
+        detail = json.loads(raw) if raw else {}
+        result.append(dict(name=name, pending=not detail,
+                           **(detail or dict(cells=[], problems=[], metrics=[], truncated=False))))
+    return result
 
 
 def fmt(value):
@@ -240,7 +301,9 @@ def measures(records, instruction):
     for label, unit in ranked:
         counts = totals[label, unit]
         total = fmt(sum(counts.values()))
-        coverage = f"({len(counts)}곳)" if len(counts) < len(records) else ""
+        coverage = ""
+        if len(counts) < len(records):
+            coverage = f"({len(counts)}/{len(records)}곳 · 일부 집계)"
         metrics.append((label, f"{total}{unit}{coverage}"))
     if cases and not any(re.search("사례 *수", k[0]) for k in ranked):
         metrics.append((None, f"{cases}건"))

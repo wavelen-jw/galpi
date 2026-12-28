@@ -37,7 +37,8 @@ class SubmissionError extends Error{
   }
 }
 
-async function post(session:SubmissionSession,fields?:object){
+async function post(session:SubmissionSession,fields?:object,valid=()=>true){
+  if(!valid())throw new SubmissionError(409);
   const {url,access,sessionId,collection:{room,credential}}=session;
   const r=await fetch(url,{
     method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
@@ -60,6 +61,15 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState("");
   const sending=useRef(false);
+  const route=useRef(location.hash);
+  const activeSession=useRef<SubmissionSession|null>(session);
+  useEffect(()=>{
+    activeSession.current=session;
+    return ()=>{activeSession.current=null;};
+  },[session]);
+  function valid(){
+    return activeSession.current===session && location.hash===route.current;
+  }
 
   // Other authors can submit while this frame remains open. Ignore any read
   // started before our write, even if its response arrives afterwards.
@@ -82,7 +92,7 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
   },[session,busy]);
 
   async function submit(confirmed?:Attempt){
-    if(disabled||sending.current)return;
+    if(disabled||sending.current||!valid())return;
     sending.current=true;setBusy(true);session.lock?.(true);fail("");warn(undefined);
     try{
       const state=await client.request("getState",{}).catch(()=>null);
@@ -103,10 +113,11 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
         {requestId:crypto.randomUUID(),previous,reviewId,generation,edition,head,revision};
       // A dropped response may already have committed. Retry only the exact
       // request, never a newer editor state or a refreshed previous receipt.
-      const result=await post(session,request).catch(e=>{
+      const result=await post(session,request,valid).catch(e=>{
         if(e instanceof SubmissionError)throw e;
-        return post(session,request);
+        return post(session,request,valid);
       });
+      if(!valid())return;
       if(!result.source||result.point!==head||result.revision!==revision)throw new SubmissionError(502);
       if(result.warning){
         if(!result.issues?.length)throw new SubmissionError(502);

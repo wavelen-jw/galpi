@@ -273,3 +273,6 @@
   .collection-controls .collection-search {margin:0;padding:0}
   .collection-controls :is(.collection-links,.collection-heading) {grid-column:1/-1}
 }
+.collection-audit {margin:10px 0;padding:10px 14px;border-radius:10px;background:var(--tint);overflow-wrap:anywhere}
+.collection-audit summary {cursor:pointer;color:var(--strong)}
+.collection-audit details {margin:8px 0 0 12px;line-height:1.6}

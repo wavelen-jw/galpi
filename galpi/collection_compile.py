@@ -170,6 +170,11 @@ def build(bridge, job):
                     else ""
                 )
                 reason = REASONS.get(str(failure), "병합 결과를 원본과 대조하지 못했습니다. 다시 시도하세요.")
+                if failure == "render":
+                    detail = report.get("difference") or {}
+                    if detail.get("page") and detail.get("mergedPage"):
+                        reason += f" 원본 {detail['page']}쪽 · 병합본 {detail['mergedPage']}쪽."
+                    reason += " 해당 제출본의 표와 쪽 나눔을 확인하세요. 개별 제출본은 열 수 있습니다."
                 db.execute(
                     """UPDATE collection_runs SET state='failed',failed=?,problem=?
                            WHERE job=? AND generation=? AND lease=?""",

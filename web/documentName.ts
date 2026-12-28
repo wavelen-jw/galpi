@@ -19,6 +19,12 @@ export function documentTitle(body:string,topic="",question="") {
   const explicit=named && safe(named[1]||named[2]);
   if(explicit)return explicit;
 
+  // A short introduction or a divider can precede the actual manuscript.
+  const heading=body.slice(0,4096).match(/^#{1,2}[^\S\r\n]+([^\r\n]{1,180})$/m);
+  if(heading){
+    const title=safe(heading[1].replace(/\*\*/g,""));
+    if(title)return title;
+  }
   const [line="",next]=body.trim().split(/\r?\n/,2);
   const header=line.slice(0,384).trim();
   const marked=/^#{1,6}\s+|^\*\*.+\*\*$/.test(header);
@@ -33,5 +39,6 @@ export function documentTitle(body:string,topic="",question="") {
     .replace(/\s*(?:작성|정리|요약|생성|만들어|보여)(?:해)?\s*(?:줘|주세요|주십시오)[.!]?$/u,"");
   const subject=shorter===original ? original : shorter.trim().replace(/[을를]$/,"");
   if(/^(?:새 대화|새 채팅|대화|한글 문서|질문|아래|다음|위 내용)$/.test(subject))return "새 문서";
+  if(subject.length>40 || /(?:해줘|해주세요|작성해|알려줘|다음과 같이)/.test(subject))return "새 문서";
   return safe(subject) || "새 문서";
 }

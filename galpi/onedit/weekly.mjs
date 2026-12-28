@@ -12,7 +12,8 @@ const layout = d => JSON.parse(d.getPageDef(0));
 // last bits of the serialized y coordinate. Compare vertical positions at SVG
 // float precision. Keep text, paths and every other attribute byte-exact.
 // Weekly reports retain the original exact SVG comparison.
-const collection = process.argv[3] === "collection" || process.argv[3] === "collection-cover";
+const separate = process.argv[3] === "collection-sections";
+const collection = separate || process.argv[3] === "collection" || process.argv[3] === "collection-cover";
 function signature(svg) {
   if (!collection) return hash(svg);
   return hash(svg.replace(/<[^>]+>/g, tag => tag.replace(/(\sy[12]?=")(-?[0-9.]+)"/g,
@@ -32,8 +33,8 @@ const standardBefore = new Map([["□",15],["○",10],["-",5],["※",3]]);
 
 // A matching page image alone cannot prove that a paragraph property survived
 // (e.g. space above the first paragraph on a page). Ignore remapped style IDs.
-function paragraph(d, i, signature) {
-  const p = JSON.parse(d.getParaPropertiesAt(0,i));
+function paragraph(d, i, signature, section=0) {
+  const p = JSON.parse(d.getParaPropertiesAt(section,i));
   signature.update(JSON.stringify([p.spacingUnitScale,p.spacingBeforeUnits,p.spacingAfterUnits,
     p.lineSpacingType,p.lineSpacingUnits,p.lineSpacing]));
   return p;
@@ -118,6 +119,7 @@ function compile() {
     if (cover && current===0) row.cover=true;
     inspect(doc,row);
     for (let p=0;p<row.pages;p++) originals.push({source:current, localPage:p+1, ...page(doc,p)});
+    if (separate) { doc.free(); continue; }
     if (!dest) { dest=doc; continue; }
     reason="paper";
     if (JSON.stringify(layout(doc))!==JSON.stringify(layout(dest))) throw Error();
@@ -137,17 +139,23 @@ function compile() {
   }
   current=null;
   reason="export";
+  if (separate) dest=open(readFileSync("sections.hwpx"));
   const output=dest.exportHwpx();
   dest.free();
   const reopened=open(output);
   reason="pagination";
-  if (reopened.pageCount()!==originals.length || reopened.getSectionCount()!==1 ||
-      reopened.getParagraphCount(0)!==files.reduce((n,x)=>n+x.paragraphs,0)) throw Error();
-  reason="spacing";
+  if (reopened.pageCount()!==originals.length || reopened.getSectionCount()!==(separate?count:1)) throw Error();
+  if (!separate && reopened.getParagraphCount(0)!==files.reduce((n,x)=>n+x.paragraphs,0)) throw Error();
   let offset=0;
   for (current=0;current<files.length;current++) {
     const signature=createHash("sha256");
-    for (let i=0;i<files[current].paragraphs;i++) paragraph(reopened,offset++,signature);
+    if (separate) {
+      reason="pagination";
+      offset=0;
+      if (reopened.getParagraphCount(current)!==files[current].paragraphs) throw Error();
+    }
+    reason="spacing";
+    for (let i=0;i<files[current].paragraphs;i++) paragraph(reopened,offset++,signature,separate?current:0);
     if (signature.digest("hex")!==spacing[current]) throw Error();
   }
   reason="render";
