@@ -20,7 +20,7 @@ type Summary={id:string;title:string;deadline:string;total:number;applied:number
 export type Submission={id:string;source:string;number:number;time:number;mailTime:number|null;channels:string[];senders:string[];
   state:"applied"|"previous"|"candidate"|"ignored"|"review";difference:Difference|null;issues?:Issue[];overridden?:boolean};
 const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",submitted:"반영 완료"};
-export type Target={applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
+export type Target={protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
 export type Props={client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[]};close:()=>void;refresh:()=>void;spaces?:Space[];
@@ -207,14 +207,18 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
         kind.name+" 링크를 복사했습니다. 해당 기관에 직접 전달하세요.");
     }catch{copyByHand({text,label:names?"기관명":"작성 링크"});}
   }
-  async function change(t:Target,action:"retry"|"reissue"){
+  async function change(t:Target,action:"retry"|"reissue"|"stop"|"protect",password?:string){
     if(busy)return;
-    if(action==="reissue"&&!confirm(t.name+"의 링크를 재발급할까요? 기존 링크와 게스트 연결은 종료됩니다. 작성본과 제출 이력은 유지됩니다."))return;
+    if(action==="stop"&&!confirm(t.name+"의 작성 링크 사용을 중지할까요? 기존 링크와 게스트 연결은 종료되며 작성본과 제출 이력은 유지됩니다."))return;
+    if(action==="protect"&&!confirm(t.name+"의 암호가 필요한 새 링크를 만들까요? 기존 링크와 게스트 연결은 종료됩니다."))return;
+    if(action==="reissue"&&!url(t)&&!confirm(t.name+"의 작성 링크를 다시 열까요? 링크를 아는 사람은 암호 없이 작성·제출할 수 있습니다."))return;
+    if(action==="reissue"&&url(t)&&!confirm(t.name+"의 링크를 재발급할까요? 기존 링크와 게스트 연결은 종료됩니다. 작성본과 제출 이력은 유지됩니다."))return;
     lock(true);clear();
     try{
-      const result:Board=await request(client,path+"/"+t.id+"/"+action,"POST",action==="reissue"?{previous:t.token}:undefined);
+      const result:Board=await request(client,path+"/"+t.id+"/"+(action==="retry"?"retry":"reissue"),"POST",action==="retry"?undefined:{previous:t.token,stop:action==="stop",password});
       update(result);warn(false);refresh();
-      if(result.targets.find(row=>row.id===t.id)?.token)say(t.name+"의 새 링크를 복사해 전달하세요.");
+      if(action==="stop")say(t.name+"의 링크 사용을 중지했습니다.");
+      else if(result.targets.find(row=>row.id===t.id)?.token)say(t.name+"의 새 링크를 복사해 전달하세요.");
       else fail("작성본을 만들지 못했습니다. 잠시 후 이 기관만 다시 시도하세요.");
     }catch(e){fail(message(e));}
     finally{lock(false);}
@@ -318,7 +322,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
   const viewed=preview?.report&&preview.source===board.report?.current?.source;
   const historical=preview?.report&&board.report?.confirmed.some(file=>file.source===preview.source);
   const latest=preview?.report&&board.report?.current&&isCurrentReport(board)?board.report.current:undefined;
-  const missing=board.targets.filter(t=>!url(t)).length;
+  const missing=board.targets.filter(t=>!t.doc).length;
   const alerts=<>
     {error&&<div role="alert">{error}</div>}
     {notice&&<div className="collection-notice" role="status">{notice}</div>}
@@ -375,11 +379,11 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
       <details className="collection-links" open={!board.mail}
         onToggle={e=>{if(board.mail&&e.currentTarget.open)controls.current?.scrollIntoView({block:"start"});}}>
         <summary>기관명 · 작성 링크 복사</summary>
-        <p className="collection-guide">{board.mail?"메일 회신은 다시 받을 필요가 없습니다. ":""}링크를 가진 사람은 누구나 작성·제출할 수 있습니다. 각 기관에 해당 링크만 직접 보내세요.</p>
+        <p className="collection-guide">{board.mail?"메일 회신은 다시 받을 필요가 없습니다. ":""}기관 상세에서 암호 설정·링크 재발급·사용 중지가 가능합니다. 각 기관에 해당 링크만 직접 보내세요.</p>
         <div className="collection-copy">
           <button className="secondary" disabled={busy||!rows.length} onClick={()=>void copy("names")}>기관명 복사</button>
           <button className={board.mail||board.applied?"secondary":"primary"} disabled={busy||!linked.length} onClick={()=>void copy("links")}><Icon name="copy" size={15}/>
-            {all&&!missing?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
+            {all&&linked.length===board.targets.length?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
         </div>
       </details>
       <div className="collection-heading" aria-hidden="true"><span>기관명</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
@@ -391,6 +395,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
       const candidates=board.candidates?.filter(c=>c.target===t.id).length;
       return <div className="collection-row" key={t.id}>
       <strong>{t.name}{latest&&<small>{channels(latest)}</small>}
+        {t.doc&&!t.token&&<small>링크 중지됨</small>}{t.protected&&<small>암호 필요</small>}
         {!!candidates&&<small>확인할 후보 {candidates}건</small>}</strong>
       <span className="collection-state" data-status={t.status}>
         {statusLabel(t.status)}{t.status==="review"?(used&&" · 이전본 반영 중"):(t.revising&&" · 수정 중")}
@@ -410,6 +415,19 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
           {link(current)}
           {url(current)&&<button className="collection-more" disabled={busy} onClick={()=>void change(current,"reissue")}>링크 재발급</button>}
         </div>
+        {current.doc&&<details key={current.token??current.id}>
+          <summary>링크 관리 · {current.token?current.protected?"암호 필요":"링크를 아는 누구나 작성·제출 가능":"사용 중지됨"}</summary>
+          <form onSubmit={e=>{
+            e.preventDefault();
+            const input=e.currentTarget.elements.namedItem("linkPassword") as HTMLInputElement;
+            void change(current,"protect",input.value);
+            input.value="";
+          }}>
+            <label>새 암호 <input type="password" name="linkPassword" autoComplete="new-password" minLength={6} maxLength={64} required placeholder="6~64자"/></label>
+            <button className="secondary" disabled={busy}>암호 설정 후 새 링크 발급</button>
+          </form>
+          {current.token&&<button className="collection-more" disabled={busy} onClick={()=>void change(current,"stop")}>링크 사용 중지</button>}
+        </details>}
         {alerts}
         <h3>제출 이력 <small>한국시간</small></h3>
         {!current.history.length&&<p>아직 제출하지 않았습니다.</p>}

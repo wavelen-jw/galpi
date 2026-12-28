@@ -154,12 +154,19 @@ def _summarize(pairs, locations, template, issues, table_name=None):
 
     evidence, problems = [], []
     groups = defaultdict(list)
+    axes, breakdown = {}, []
     missing, blanks = {}, set()
 
     def add(position, raw_name, value):
         nonlocal case_count
         name = field(raw_name)
-        i, j, _ = position
+        i, j, point = position
+        if j >= 0 and point[1] == 0 and template and template.get(position) == (raw_name, value):
+            # Only a short, preprinted row dimension can become a column.
+            axis = clean(value)
+            if (not PRIVATE.search(name) and not private_label(name) and 0 < len(axis) <= 10
+                    and re.fullmatch(r"[가-힣A-Za-z0-9 ]+", axis) and redact(axis) == axis):
+                axes[i, j, point[0]] = axis
         if not name or PRIVATE.search(name) or private_label(name):
             return
         number = measurement(name, value)
@@ -195,7 +202,7 @@ def _summarize(pairs, locations, template, issues, table_name=None):
                 entries.append([redact(name), redact(value)])
             return
         if number:
-            groups[i, j, c, name, number[0]].append((number, total, where))
+            groups[i, j, c, name, number[0]].append((number, total, where, r))
         elif not total:
             entries.append([redact(name), redact(value)])
 
@@ -203,9 +210,9 @@ def _summarize(pairs, locations, template, issues, table_name=None):
         add(position, raw_name, value)
 
     for (i, j, c, name, label), group in groups.items():
-        details = [n for n, total, _ in group if not total]
-        checks = [n for n, total, _ in group if total]
-        units = {n[2] for n, _, _ in group if n[2]}
+        details = [n for n, total, _, _ in group if not total]
+        checks = [n for n, total, _, _ in group if total]
+        units = {n[2] for n, _, _, _ in group if n[2]}
         if (i, j, c, name) in blanks:
             continue
         invalid_cell = missing.get((i, j, c, name))
@@ -214,8 +221,12 @@ def _summarize(pairs, locations, template, issues, table_name=None):
         valid = not invalid_cell and (not checks or (comparable and subtotal == Decimal(checks[0][1])))
         if valid:
             amounts.extend(details)
+            if 2 <= len(details) <= 4:
+                series = [(axes.get((i, j, r)), n[1]) for n, total, _, r in group if not total]
+                if all(k for k, _ in series) and len(dict(series)) == len(series):
+                    breakdown.append(dict(label=label, unit=next(iter(units), ""), values=series))
         else:
-            location = invalid_cell or next((loc for _, total, loc in group if total), group[-1][2])
+            location = invalid_cell or next((loc for _, total, loc, _ in group if total), group[-1][2])
             if comparable:
                 unit = next(iter(units), "")
                 reason = (f"합계가 일치하지 않습니다. 입력한 합계 {fmt(Decimal(checks[0][1]))}{unit}, "
@@ -225,11 +236,11 @@ def _summarize(pairs, locations, template, issues, table_name=None):
             location += " · " + label
             problems.append(location + " · " + reason)
             issues.append(dict(location=location, reason=reason))
-        for (label, number, unit), total, where in group:
+        for (label, number, unit), total, where, _ in group:
             role = "확인 필요" if not valid else "합계 대조" if total else "집계"
             evidence.append(f"{where} · {label} {number}{unit} ({role})")
     return dict(
-        amounts=amounts,
+        amounts=amounts, breakdown=breakdown,
         audit=dict(blankCheck=True, cells=evidence[:100], truncated=len(evidence) > 100, problems=problems[:20],
                    metrics=sorted({label + (f"({unit})" if unit else "") for label, _, unit in amounts})),
         entries=entries,
@@ -263,7 +274,8 @@ def collect(store, job, items):
     for item in items:
         row = cached.get(item["applied"])
         facts: dict[str, Any] = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
-        needs_text = not facts.get("audit", {}).get("blankCheck") or facts.get("textVersion") != TEXT_VERSION or "body" not in facts
+        needs_text = ("breakdown" not in facts or not facts.get("audit", {}).get("blankCheck")
+                      or facts.get("textVersion") != TEXT_VERSION or "body" not in facts)
         needs_context = needs_text or "formContext" not in facts
         if needs_context:
             if template is None:
@@ -386,6 +398,52 @@ def aggregate(records, instruction):
     return metrics, evidence
 
 
+def institution_grid(records, instruction):
+    """A compact table only for fully comparable, validated submissions."""
+    if not 2 <= len(records) <= 8 or any(r.get("audit", {}).get("problems") for r in records):
+        return
+    _, ranked, totals, _, _ = measures(records, instruction)
+    names = [clean(r["name"]) for r in records]
+    if len(set(names)) != len(names) or any(not re.fullmatch(r"[가-힣A-Za-z0-9 ()·-]{1,16}", n) for n in names):
+        return
+    common = [k for k in ranked if len(totals[k]) == len(records) and
+              re.fullmatch(r"[가-힣A-Za-z0-9 ]{1,10}", k[0])]
+    if not common:
+        return
+    label, unit = common[0]
+    series = []
+    for i, record in enumerate(records):
+        matches = [v["values"] for v in record.get("breakdown", []) if (v["label"], v["unit"]) == common[0]]
+        if len(matches) != 1 or sum(Decimal(x) for _, x in matches[0]) != totals[common[0]][i]:
+            break
+        series.append(dict(matches[0]))
+    axes = list(series[0]) if len(series) == len(records) and all(s.keys() == series[0].keys() for s in series) else []
+    keys = common[:min(3, 5-len(axes))]
+    columns = [[Decimal(s[a]) for s in series] for a in axes]
+    columns.extend([totals[k][i] for i in range(len(records))] for k in keys)
+    headings = ["기관", *axes, *(f"{key}({u})" for key, u in keys)]
+    if len(set(headings)) != len(headings):
+        return
+    grid = [headings, *[[name, *map(fmt, values)] for name, values in zip(names, zip(*columns))],
+            ["계", *(fmt(sum(col)) for col in columns)]]
+    detail = ""
+    if axes:
+        total = sum(columns[len(axes)])
+        parts = []
+        for axis, col in zip(axes, columns):
+            value = sum(col)
+            share = ""
+            if total > 0 and all(min(c) >= 0 for c in columns[:len(axes)]):
+                percent = (100 * value / total).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                share = f"({fmt(percent)}%)"
+            parts.append(f"{axis} {fmt(value)}{unit}{share}")
+        detail = label + " · " + ", ".join(parts)
+    summary = ", ".join(f"{name} {value}{unit}" for name, value in
+                        ((row[0], row[1+len(axes)]) for row in grid[1:-1]))
+    return dict(id="breakdown", section="기관별 집계", grid=grid, detail=detail,
+                auto=detail or summary, short=detail or summary)
+
+
 def draft(task, records):
     n, total = len(records), task["total"]
     stamp = datetime.fromtimestamp(task["requested"], KST).strftime("%Y. %m. %d. %H:%M")
@@ -400,7 +458,9 @@ def draft(task, records):
     add("status", "제출 현황", f"전체 {total}곳 중 {n}곳 반영({100 * n / total:.1f}%) · {stamp} 기준")
     if metrics:
         add("metrics", "주요 결과", " · ".join(metrics[:3]), metrics[0])
-    if examples:
+    if table := institution_grid(records, task["instruction"]):
+        rows.append(table)
+    elif examples:
         add("examples", "주요 결과", " · ".join(examples[:2]), examples[0])
     if not metrics and not examples:
         add("metrics", "주요 결과", f"기관별 회신 {n}건을 반영했으며 공통 집계 항목은 확인이 필요합니다.")

@@ -39,6 +39,11 @@ class Replace(BaseModel):
     previous: str | None = Field(max_length=64)
 
 
+class LinkChange(Replace):
+    stop: bool = False
+    password: str | None = Field(default=None, min_length=6, max_length=64)
+
+
 class Accept(Replace):
     id: str
 
@@ -231,6 +236,7 @@ async def dashboard(store, panel, user, job):
             review=review["id"] if review else None,
             request=collection_review.request_text(item["title"],row["name"],review["issues"]) if review else "",
             id=row["id"], name=row["name"], doc=row["doc"], team=row["team"], token=active_token(row),
+            protected=bool(row["guest"] and json.loads(row["guest"]).get("verifier")),
             history=versions[row["id"]],stamp=stamp,applied=applied,draft=row["head"],opened=bool(row["room"]),dirty=bool(edited),
             status="review" if review else "submitted" if applied else "editing" if edited else "waiting",
             revising=bool(applied and edited),
@@ -392,7 +398,11 @@ def install(app, routes, user_auth):
         return await dashboard(store, panel(), user, job)
 
     @routes.post("/teams/collections/{job}/{target}/reissue")
-    async def reissue(job: str, target: str, change: Replace, user: Annotated[str, user_auth]):
+    async def reissue(job: str, target: str, change: LinkChange, user: Annotated[str, user_auth]):
+        require(not (change.stop and change.password), 422)
+        with store.db() as db:
+            managed(db, user, job)
+        verifier = guest_edit.password_hash(change.password)
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             managed(db, user, job)
@@ -400,8 +410,14 @@ def install(app, routes, user_auth):
             if not row or not row["doc"]:
                 raise HTTPException(404)
             require(active_token(row) == change.previous, 409)
-            verifier = json.loads(row["guest"])["verifier"] if row["guest"] else None
-            guest_edit.issue(db, row["team"], row["doc"], user, verifier)
+            if change.stop:
+                require(bool(change.previous), 409)
+                db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest." + row["doc"],))
+                db.execute("UPDATE hwpx_targets SET link_seed=NULL WHERE id=? AND collection=?", (target, job))
+            else:
+                if not verifier and row["guest"]:
+                    verifier = json.loads(row["guest"])["verifier"]
+                guest_edit.issue(db, row["team"], row["doc"], user, verifier)
         return await dashboard(store, panel(), user, job)
 
     @routes.post("/teams/{team}/docs/{doc}/submission")

@@ -1120,3 +1120,23 @@ def test_identified_download_is_bound_to_current_manager_and_receipts(manager, p
     monkeypatch.setattr(compilation, "compile_ordered", interleaved)
     assert manager.get(url).status_code == 409
     assert manager.get(url).status_code == 409
+
+
+def test_validated_institution_grid_uses_row_labels_and_reconciles_totals():
+    def survey(a="", b="", c="", d="", e="", f=""):
+        return form(rows=[("회차", "인원", "예산"), ("1차", a, b), ("2차", c, d), ("합계", e, f)])
+
+    template = dict(facts.fields(survey()))
+    rows = [dict(name=name, **facts.analyze(raw, template)) for name, raw in [
+        ("동부", survey("12명", "36만원", "0명", "0만원", "12명", "36만원")),
+        ("서부", survey("8명", "24만원", "5명", "15만원", "13명", "39만원")),
+    ]]
+    table = facts.institution_grid(rows, "")
+    assert table["grid"] == [["기관", "1차", "2차", "인원(명)", "예산(만원)"],
+                             ["동부", "12", "0", "12", "36"], ["서부", "8", "5", "13", "39"],
+                             ["계", "20", "5", "25", "75"]]
+    assert "1차 20명(80%)" in table["detail"]
+    assert "2차 5명(20%)" in table["detail"]
+    assert "동부 | 12 | 0" in next(report.manuscripts("집계", report.overlay([table], {})))[0]
+    rows[1].update(facts.analyze(survey("8명", "24만원", "", "", "8명", "24만원"), template))
+    assert facts.institution_grid(rows, "") is None

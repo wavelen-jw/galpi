@@ -239,7 +239,7 @@ function ComparisonTable({line}:{line:Line}){
   if(!line.grid)return null;
   const [head,...rows]=line.grid;
   return <div className="report-grid">
-    <table aria-label="직전 확정본 대비 증감">
+    <table aria-label={line.id==="breakdown"?"기관별 집계":"직전 확정본 대비 증감"}>
       <thead><tr>{head.map(cell=><th scope="col" key={cell}>{cell}</th>)}</tr></thead>
       <tbody>{rows.map(([group,...values])=><tr key={group}>
         <th scope="row">{group}</th>{values.map((value,i)=><td key={head[i+1]}>{value}</td>)}
@@ -323,7 +323,7 @@ function ReportDialog(props:Actions & {start?:boolean;report:Report;mode:Dialog;
           {reloaded&&line.id in edits&&<div className="report-update">새 판본의 문장 · {line.text}</div>}
           {line.grid?<><ComparisonTable line={line}/>
             <details><summary>표 대신 직접 쓴 문장 사용</summary>
-              <textarea aria-label="비교 문장" rows={2} disabled={busy}
+              <textarea aria-label={line.id==="breakdown"?"기관별 집계 문장":"비교 문장"} rows={2} disabled={busy}
                 value={edits[line.id]??line.text} onChange={e=>amend(line,e.target.value)}/>
             </details></>:<textarea aria-label={line.section+" 문장 "+(i+1)} rows={2} disabled={busy}
               placeholder={line.id==="overview"?"조사 목적이나 배경을 덧붙일 수 있습니다 (선택)":undefined}

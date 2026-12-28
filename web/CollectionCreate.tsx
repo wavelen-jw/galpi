@@ -219,7 +219,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
       </div>
       <div className="collection-start">
         <div>
-          <small>원본은 보존합니다. 작성 링크는 해당 기관에만 직접 보내세요.</small>
+          <small>원본은 보존합니다. 기관별 링크를 아는 사람은 누구나 작성·제출할 수 있습니다. 전달 전 기관 상세에서 암호를 설정하거나 링크를 중지할 수 있습니다.</small>
           {error?<div role="alert">{error}</div>:missing.length>0&&<small>시작에 필요한 항목 · {missing.join(", ")}</small>}
         </div>
         <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":"취합 시작"}</button>

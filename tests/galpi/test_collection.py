@@ -111,6 +111,15 @@ def test_retry_only_missing_target_and_explicit_reissue(manager, browsers, monke
     assert guest.post("/work/guest", json=invitation(fresh[1])).json()["collection"]
     assert guest.post("/work/guest", json=dict(doc=one["doc"], token=two["token"])).status_code == 410
     assert start(manager).json()["targets"] == fresh
+    previous = fresh[1]["token"]
+    protected = manager.post(change, json=dict(previous=previous, password=uuid4().hex)).json()["targets"][1]
+    assert protected["protected"] and protected["doc"] == two["doc"]
+    assert guest.post("/work/guest", json=invitation(fresh[1])).status_code == 410
+    assert guest.post("/work/guest", json=invitation(protected)).json()["password"]
+    assert manager.post(change, json=dict(previous=previous, stop=True)).status_code == 409
+    stopped = manager.post(change, json=dict(previous=protected["token"], stop=True)).json()["targets"][1]
+    assert stopped["token"] is None and stopped["doc"] == two["doc"]
+    assert guest.post("/work/guest", json=invitation(protected)).status_code == 410
 
     # Generic link management can revoke access without destroying the
     # collection's version chain. An explicit reissue reuses the same doc.
