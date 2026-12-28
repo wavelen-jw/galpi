@@ -278,7 +278,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [pending, P] = useState(""),
     [progress, G] = useState(""),
     [rid, R] = useState(""),
-    [error, E] = useState("");
+    [chatError, editorIssue] = useState(""),
+    [libraryError, libraryIssue] = useState(""),
+    [memoryError, memoryIssue] = useState("");
+  // Async callbacks keep the setter for their originating surface.
+  const [error,E]=settings==="library" ? [libraryError,libraryIssue] as const :
+    settings==="memories" ? [memoryError,memoryIssue] as const : [chatError,editorIssue] as const;
+  useEffect(()=>{ E(""); },[E]);
   const [memoryBody,MB]=useState("");
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
   const [evidence, setEvidence] = useState("");
@@ -958,7 +964,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     },
     suggestShorter:()=>I(prev=>[prev.trimEnd(),"직전 보고서를 한 쪽 분량으로 줄여 줘. 표와 수치, 미확정 조건, 핵심 결론을 유지하고 중복된 설명부터 정리해 줘."].filter(Boolean).join("\n")),
     suggestMemo:batch=>I(prev=>prev.trim()?prev:batch?"선택한 메모를 함께 검토하고 항목별 수정안을 제시해 줘.":"검토 메모를 반영해 선택한 글만 수정해 줘."),
-    auth:editorAuth, docs, issue:E, refresh,
+    auth:editorAuth, docs, issue:editorIssue, refresh,
     read:req, remember,
     importLocal:async (file,space)=>{
       const send=transfer(apiRoot+"/files?workspace="+encodeURIComponent(space),{...uploadHeaders,"X-Open-Personal":"1"},me?.upload_bytes);
@@ -2030,13 +2036,24 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const editorPlace=work.editor && work.editor.chat===chat?.id && work.editor.name
     ? work.editor.draftLocation?.place : undefined;
   const restrictTo=homeProject?.space || editorPlace;
-  const showScope=!example && !web && !!(searchSpace||restrictTo||(!chat?.head&&editorPlace!==undefined));
-  const scopeHelp=searchSpace ? "이 업무공간의 허용된 자료를 검색합니다." :
+  const showScope=!example && !web && !studio && !!(searchSpace||restrictTo||editorPlace!==undefined||me?.workspaces?.length);
+  const automaticSearch=!!me?.personalize&&!threadOnly;
+  const scopeHelp=!automaticSearch ? "이 대화에서는 파일을 자동 검색하지 않습니다." : searchSpace ? "이 업무공간의 허용된 자료를 검색합니다." :
     "미분류 자료와 설정에 따라 일반 대화에서 참조를 허용한 업무공간을 검색합니다.";
+  const scopeControl=me?.workspaces && !web && !studio && <details className="file-options scope-options" key={(chat?.id??"new")+":"+searchSpace}>
+    <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 자동 검색 꺼짐"}</summary>
+    <small>{scopeHelp} 자료가 보이지 않으면 업무공간을 선택하거나 ＋에서 파일을 첨부하세요.</small>
+    {!chat?.head ? <label className="current-workspace">AI 검색 범위
+      <select disabled={blocked} value={workspace} onChange={e=>setWorkspace(e.currentTarget.value)}>
+        <WorkspaceOptions spaces={me.workspaces} defaultLabel="기본"/>
+      </select></label> : <ChatScope key={"scope:"+chat.id+":"+chat.turns.at(-1)?.workspace} chat={chat} spaces={me.workspaces}
+        disabled={blocked||!!work.editor} save={saveLink}/>}
+    {chat?.head && work.editor && <small>문서를 닫은 후 대화 연결을 변경할 수 있습니다.</small>}
+  </details>;
   const showHistory = history && !threadOnly && !directChat;
   const enabledOptions = !!(showHistory || web || correction || showScope);
   const blockedWeb = work.attached || !!chat?.head || !!selected.length || showHistory || !supportsWeb;
-  const notice = !work.visible && !error && work.editor?.saveError ?
+  const notice = !settings && !work.visible && !error && work.editor?.saveError ?
     <div className="error-banner" role="alert"><span>{work.editor.saveError}</span>
       <button className="secondary" onClick={work.toggle}>문서로 이동</button>
     </div> : error && <div className="error-banner" role="alert">
@@ -2187,11 +2204,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </button>}
       </div>}
       {example ? <div className="example-footer column">
-        {notice}
+        {!settings && notice}
         {reader ? <a className="to-summary" href="/model-assessment/">모델 종합평가로 돌아가기</a>:
           <button className="primary" onClick={()=>startChat()}><Icon name="compose" size={17}/>새 대화 시작</button>}
       </div> : studio ? <div className="example-footer column">
-        {notice}
+        {!settings && notice}
         <div className="studio-buttons">
           <button className="secondary" disabled={navigationBlocked} onClick={()=>startChat()}><Icon name="compose" size={17}/>새 대화</button>
           <button className="primary" disabled={blocked} aria-haspopup="dialog" onClick={()=>void startChat(undefined,undefined,true)}><Icon name="book" size={17}/>스킬 만들기</button>
@@ -2327,14 +2344,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
-              {showScope && (chat?.head || (!searchSpace&&!restrictTo) ?
-                <span className="search-range" title={scopeHelp}>AI 검색 범위 · {searchLabel}</span> :
-                <button className="search-range" disabled={blocked} title={scopeHelp}
-                  aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
-                  onClick={()=>setWorkspace(searchSpace ? "" : restrictTo ?? "")}>
-                  <span>AI 검색 범위 · {searchLabel}</span>
-                  <strong>{searchSpace ? "제한 해제" : "이 공간으로 제한"}</strong>
-                </button>)}
+              {showScope && scopeControl}
+              {showScope && !chat?.head && (searchSpace||restrictTo) && <button className="search-range" disabled={blocked}
+                title={searchLabel} aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
+                onClick={()=>setWorkspace(searchSpace ? "" : restrictTo ?? "")}>
+                <span>{searchSpace ? "제한 해제" : "이 공간으로 제한"}</span>
+              </button>}
             </div>}
             {summaryMissing && <small role="alert">빠진 제출본을 다시 첨부하거나 취합 목록에서 요약을 다시 요청하세요.</small>}
             {recovered===(activeChat??"") && input && <small className="sheet-notice" role="status">보내지 않은 글을 복구했습니다.</small>}
@@ -2528,7 +2543,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           origin={returnToSource} goChat={id=>{showSettings(null);void openChat({id,title:"",head:null,turns:[]});}}
           historyFiles={documents} visitFile={d=>void visitDocument(d)} picking={picking} teams={teams} team={inTeam&&teamView} switchLibrary={switchLibrary} invitations={invitations} link={sharedVersion} onSpace={setHubSpace} docked={docked} filters={filters} key={demo?.workspace+":"+storage+":"+hubKey} docs={docs} selected={selected}
           blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
-          conversationScope={sourceSpace} discover={!!me.personalize&&!threadOnly} model={model}
+          conversationScope={sourceSpace} discover={automaticSearch} model={model}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}
           modelName={id=>info(id)?.name} permit={permit}
           upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.openWorkspace({id:doc.id,name:doc.name,openDirect:true},undefined,doc.workspace??undefined) : undefined}
@@ -2548,14 +2563,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             notifyLibraryChanged();
             await refresh();
           }}>
-          {me.workspaces && !web && !studio && <details className="file-options scope-options"><summary>AI 검색 범위 · {searchLabel}</summary>
-            <small>{scopeHelp}</small>
-            {!chat?.head ? <label className="current-workspace">AI 검색 범위
-              <select disabled={blocked} value={workspace} onChange={e=>setWorkspace(e.currentTarget.value)}>
-                <WorkspaceOptions spaces={me.workspaces} defaultLabel="기본"/>
-              </select></label> : <ChatScope key={"scope:"+chat.id+":"+chat.turns.at(-1)?.workspace} chat={chat} spaces={me.workspaces}
-                disabled={blocked||!!work.editor} save={saveLink}/>}
-          </details>}
+          {scopeControl}
         </FileLibrary> : <section id="memories">
           {!hosted && <div className="chat-preferences">
             <label><input type="checkbox" checked={history && !web} disabled={blocked || web}

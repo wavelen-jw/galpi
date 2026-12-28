@@ -11,3 +11,8 @@
   white-space:nowrap; font-weight:600;
 }
 .active-tools > span.search-range { color:var(--sub); align-self:center; }
+.active-tools .scope-options { margin:0; padding:0; border:0; min-width:0; max-width:100%; }
+.active-tools .scope-options > summary { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; }
+.active-tools .scope-options[open] { flex:1 0 100%; padding:0 4px 6px; }
+.active-tools .scope-options small { display:block; line-height:1.5; }
+.active-tools .scope-options select { min-width:0; max-width:100%; }
