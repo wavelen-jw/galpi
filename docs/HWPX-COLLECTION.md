@@ -15,13 +15,22 @@
 
 대화에서는 “지난번 교육 조사와 같은 서식과 명단으로 금요일까지 받아 줘” 또는 “첨부한 공문의 수신처에서 자료를 받아 줘”라고 요청합니다. **취합 내용 확인**에서 해당 업무나 문서를 직접 선택합니다. 시작 전에 같은 대화에서 기관을 추가하거나 제외할 수 있습니다. 명단 가져오기 자체는 갈피 서버에서 처리하며 외부 모델을 호출하지 않습니다. 일반 대화에 직접 첨부한 자료에는 기존 대화 전송 설정이 적용됩니다.
 
+## 네이버웍스로 기관별 요청 메일 보내기
+
+1. 기관명과 이메일 열이 있는 표를 붙여 넣고 주소 저장을 선택한 뒤 취합을 시작하세요. 기존 요청 메일과 연결한 경우 해당 수신자의 기관별 주소도 사용합니다. 취합 시작이나 계정 연결만으로는 발송되지 않습니다.
+2. 현황판에서 **요청 메일 발송**을 누릅니다. 수신처와 전용 링크를 확인하고 안내문을 수정하세요. 기관별 주소가 없거나 같은 주소를 여러 기관이 쓰는 경우, 유효한 작성 링크가 없는 경우, 제출 이력이 있는 경우에는 제외 사유가 표시됩니다.
+3. 처음 보낼 때 **네이버웍스 발송 권한 연결**을 선택하고 기존 구성원 계정으로 인증합니다. **47통 발송**처럼 실제 대상 수가 표시된 버튼을 눌러야 발송됩니다. 한 주소마다 별도 메일로 보내며, 여러 주소를 등록한 한 기관에는 같은 링크를 사용합니다. 발송이 끝날 때까지 창을 열어 두세요.
+4. **미제출 재안내**는 현황판의 미제출 기관만 대상으로 합니다. 작성 중·보완 필요·제출 이력이 있는 곳은 제외합니다. 미리보기 이후 제출한 경우에도 발송 직전에 다시 확인합니다. 이미 재안내한 기관에 새로 보낼 때는 마지막 접수 시각을 확인하세요.
+
+‘접수’는 네이버웍스가 발송 요청을 수락한 상태입니다. 실제 배달은 보낸메일함과 반송 안내에서 확인하세요. 거절·요청 한도 등으로 미발송된 건만 다시 확인할 수 있습니다. 전송 도중 응답이 끊기는 등 접수 여부가 불분명한 경우에는 자동 재발송하지 않습니다. 보낸메일함을 확인한 후 필요한 경우 해당 기관의 링크를 개별 전달하세요. 이 기능은 작성 링크를 발송하며 새 메일 수신함 연결을 만들지 않습니다.
+
 ## 대화로 취합 맡기기
 
 일반 회원 대화에서 HWPX를 첨부하고 **전송**해도 됩니다. 예를 들어 “이 서식으로 금요일까지 47곳 자료를 모아 줘. 지금까지 온 메일도 확인하고 한 장 보고를 준비해 줘.”라고 요청하세요. 대화 모델에는 기존 대화의 첨부 전송 설정이 적용됩니다. 모델을 쓰지 않으려면 위의 **기관 자료 취합**에서 시작하세요.
 
 1. 답변 아래 **취합 내용 확인**을 누릅니다. 메일 회신도 요청했다면 연결된 메일함에서 보낸 요청 메일을 고릅니다. 이때 수신자로 명단을 채웁니다. 숫자만 알려 준 경우 기관명을 추측해 넣지 않습니다. 명단을 직접 붙여 넣어도 됩니다.
 2. 서식 출처, 기한과 명단을 확인합니다. 기한은 요청일의 한국 시간 기준입니다. 대화와 메일의 기한이 다르면 두 날짜를 보고 바꿀 수 있습니다. 시작 전에 직전 준비 내용을 “대상은 가람시와 누리군으로 바꾸고 메일 없이 다음 주 수요일까지 받아 줘”처럼 같은 대화에서 수정할 수 있습니다.
-3. **취합 시작**을 눌러야 기관별 문서와 링크가 생기고 선택한 메일의 회신을 확인합니다. 링크는 직접 전달합니다. 한 쪽 작성을 요청했다면 AI 작성이 미리 선택되며, 제출 자료를 AI에 보내려면 별도로 전송 범위를 확인하고 동의해야 합니다. **자동 집계만 사용**을 선택할 수도 있습니다.
+3. **취합 시작**을 눌러야 기관별 문서와 링크가 생기고 선택한 메일의 회신을 확인합니다. 링크는 직접 전달하거나 현황판에서 네이버웍스로 보낼 수 있습니다. 한 쪽 작성을 요청했다면 AI 작성이 미리 선택되며, 제출 자료를 AI에 보내려면 별도로 전송 범위를 확인하고 동의해야 합니다. **자동 집계만 사용**을 선택할 수도 있습니다.
 4. 시작한 뒤에는 대화 카드에 반영 수와 **취합 현황 열기**가 표시됩니다. 시작 전 안내는 **요청 당시 AI 답변**을 펼쳐 확인합니다. 최신본이 준비되면 **한 쪽 보고서 열기**를 누릅니다. 진행 수치는 내 계정의 현황판에서 읽으며 대화 모델에 회신이나 작성 링크를 전달하지 않습니다. 이미 시작한 업무는 준비 내용을 다시 요청해도 변경되지 않습니다.
 
 ## 시연하기
@@ -110,7 +119,7 @@
 
 격리된 로컬 시험은 [전용 계정 시험 안내](WORKS-TRIAL.md)를 따릅니다. 기본 Redirect URL은 `https://galpi.localhost:18443/work/collections/works/callback`입니다. 제공사의 이 주소 등록 허용 여부는 별도로 확인해야 합니다. 아래는 별도 호스트를 직접 구성할 때의 절차입니다.
 
-1. 별도 시험용 구성원 계정과 일반용 Developer Console 앱을 준비합니다. [구성원 인증](https://developers.worksmobile.com/kr/docs/auth-oauth)의 Authorization Code Flow를 사용하고 [Mail API](https://developers.worksmobile.com/kr/docs/mail)의 `mail.read`만 신청합니다. 관리자나 서비스 계정의 토큰은 필요하지 않습니다.
+1. 별도 시험용 구성원 계정과 일반용 Developer Console 앱을 준비합니다. [구성원 인증](https://developers.worksmobile.com/kr/docs/auth-oauth)의 Authorization Code Flow를 사용하고 [Mail API](https://developers.worksmobile.com/kr/docs/mail)의 조회에는 `mail.read`를 신청합니다. [기관별 요청 메일 발송](https://developers.worksmobile.com/kr/docs/mail-create)을 사용할 앱에는 `mail` 권한도 등록하세요. 관리자나 서비스 계정의 토큰은 필요하지 않습니다.
 2. 앱 Redirect URL에는 갈피 회원 웹의 `GALPI_ONEDIT_HOST_ORIGIN` 뒤에 `/work/collections/works/callback`을 붙여 정확히 등록합니다. 운영 주소는 이 버전이 배포되고 HTTPS 경로가 확인되기 전에는 시험에 사용하지 않습니다. 별도 시험 호스트를 쓰면 그 호스트로 바꾸고 끝에 슬래시를 붙이지 않습니다. 해당 경로의 프록시 접근 로그와 추적 도구에서 쿼리 문자열과 쿠키, 요청·응답 본문을 기록하지 않도록 설정합니다.
 3. 새 버전의 `requirements.lock`과 아래 DB 변경을 적용합니다. `GALPI_COLLECTION_WORKS_FILE`을 웹 루트와 저장소 밖에 있는 서버 전용 UTF-8 JSON 파일 경로로 지정합니다. 웹 실행 계정만 읽을 수 있게 0400 또는 0600으로 설정합니다. 아래 표시값은 실제 비밀관리 도구에서 채웁니다. `key`는 서버에서 별도로 생성한 32바이트 난수의 URL-safe Base64 값입니다. `cryptography.fernet.Fernet.generate_key()`의 결과를 로그나 콘솔에 출력하지 않고 저장합니다. DB와 별도로 보호하며 재시작 때 같은 키를 사용합니다.
 
@@ -130,7 +139,7 @@
 - [인증·전송](../galpi/works_auth.py)은 로그인 세션과 업무공간에 묶은 10분짜리 일회용 state를 사용합니다. 콜백에서 이를 소모하고 같은 출처에서 로그인 세션을 다시 확인한 뒤 서버에서만 코드를 교환합니다. 토큰은 DB에 암호화해 저장합니다. 갱신 요청이 겹치면 먼저 갱신한 결과를 재사용합니다. [요청 한도](https://developers.worksmobile.com/kr/docs/rate-limits)에 걸리면 응답 헤더에 따른 대기 시각을 기록합니다.
 - [메일 조회](../galpi/collection_works.py)는 [기본 폴더](https://developers.worksmobile.com/kr/docs/mail-folder-list)와 [목록의 다음 페이지](https://developers.worksmobile.com/kr/docs/mail-folder-mail-list)를 확인합니다. [검색](https://developers.worksmobile.com/kr/docs/mail-search)은 검색어가 있는 보낸메일 선택에만 사용합니다. [회신 묶음](https://developers.worksmobile.com/kr/docs/mail-get)과 별도로 받은메일함의 첨부 메일 목록을 처음부터 순회합니다. 이미 읽은 메일도 포함하고 매번 새 목록에서 시작해 조회 도중의 도착과 순서 변경을 다음 확인에서 보완합니다. 목록 호출량은 메일함 크기에 비례합니다.
 - [수집기](../galpi/works_sync.py)는 업무별 mailId를 기록하고 미확인 건만 상세 조회합니다. 첨부 ID별로 이미 확보한 자료를 건너뜁니다. [일반 첨부](https://developers.worksmobile.com/kr/docs/mail-attachment-get)는 Base64 응답을 해제하고 기한부 첨부는 유효 기간 확인 후 별도 HTTPS 주소에 OAuth 토큰 없이 요청합니다. 만료·누락·저장 실패는 미확인으로 남깁니다. 회신의 기관, 기간, 제목, 서식 대조와 판본 선택에는 IMAP과 같은 취합 로직을 씁니다.
-- `mail.read`만 요청하므로 별도 프로필 정보는 조회하지 않습니다. 로그인마다 연결을 구분하고 매번 원 요청의 보낸메일함 소속, 메일 ID, 발신 주소, 발송 시각, 제목, 본문 해시, 수신자와 첨부 식별 정보를 대조합니다. 보낸메일함의 원 요청을 삭제하거나 다른 계정으로 연결하여 일치하지 않으면 가져오기를 중단합니다. 동일 발신 주소와 완전히 같은 원 요청을 공유하는 별칭·공유 메일함은 독립 구성원 ID로 구분되지 않으므로 실제 환경에서 별도 확인이 필요합니다.
+- 기본 연결은 `mail.read`로 유지합니다. 발송 권한을 요청할 때만 `mail`로 다시 인증하며 별도 프로필 정보는 조회하지 않습니다. 로그인마다 연결을 구분하고 매번 원 요청의 보낸메일함 소속, 메일 ID, 발신 주소, 발송 시각, 제목, 본문 해시, 수신자와 첨부 식별 정보를 대조합니다. 보낸메일함의 원 요청을 삭제하거나 다른 계정으로 연결하여 일치하지 않으면 가져오기를 중단합니다. 동일 발신 주소와 완전히 같은 원 요청을 공유하는 별칭·공유 메일함은 독립 구성원 ID로 구분되지 않으므로 실제 환경에서 별도 확인이 필요합니다.
 - `environment`(기본 `commercial`), `authorize_url`, `token_url`, `revoke_url`(기본 토큰 주소와 같은 경로의 `revoke`), `mail_url`(기본 `https://www.worksapis.com/v1.0/users/me/mail`), `bigfile_url`, 내부 CA 파일 `ca`를 배포 설정으로 지정할 수 있습니다. 앱 ID와 주소, 환경이 바뀌면 이전 연결을 자동으로 재사용하지 않습니다. 정부용 온AI·행정망 규격은 미확인입니다. 공공기관용 주소를 정부용으로 지정하지 않습니다. 공개 규격과 다르면 인증은 `works_auth.py`, 요청과 응답 매핑은 `collection_works.py`에서 조정합니다.
 
 ### IMAP 연결과 판단 기준
@@ -166,7 +175,7 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 13차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql)만 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
+신규 초기화에는 14차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL을 순서대로 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
@@ -181,7 +190,9 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 # 3차 적용 후
 PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_report_upgrade.sql || exit 1
 # 보고서 적용 이후 13차 연락처 저장용 테이블 추가
-PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_contacts_upgrade.sql
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_contacts_upgrade.sql || exit 1
+# 13차 이후 기관별 발송 상태 기록
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_dispatch_upgrade.sql
 ```
 
 웹 실행 계정이 별도라면 [회원 데이터베이스 준비](INSTALL.md#회원-데이터베이스-준비)에 따라 새 테이블과 시퀀스에도 기존과 같은 권한을 부여합니다. 온편집 서버의 별도 변경은 필요하지 않습니다.
@@ -323,3 +334,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m scripts.
 ### 13차 명단 검증
 
 격리된 시험 환경에서 `--open --collection-agent --agent-roster`로 실행합니다. 합성 엑셀 표를 클립보드에 넣어 붙여넣고, 이전 취합의 원본과 명단을 재사용하고, 온편집으로 만든 공문에서 수신처를 가져옵니다. 세 업무의 순서와 작성 문서 141개를 확인합니다. 대화 도구 응답은 모의 응답을 사용합니다.
+
+
+### 14차 발송 검증
+
+격리 PostgreSQL과 시험용 온편집을 준비하고 `--open --collection-agent --agent-dispatch`를 사용합니다. 로컬 HTTPS 모의 OAuth·메일 서버와 합성 주소만 허용합니다. 기관별 발송 본문과 링크를 메모리에서 대조하고 검증물에는 건수만 기록합니다. 제출 30곳은 합성 제출본을 등록하고, 작성 중 2곳은 브라우저에서 링크로 접속해 온편집으로 편집합니다. 단일 창 발송 검사에는 대신 `--open --dispatch-compact`를 사용합니다. 이 경우 작성 중 2곳의 상태를 격리 DB에 설정하며 결과에 실제 편집 창 수를 기록합니다.

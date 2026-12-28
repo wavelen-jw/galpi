@@ -1,0 +1,188 @@
+"""Manager-confirmed WORKS mail. Never persist guest links or replay uncertain POSTs."""
+import asyncio
+import json
+import re
+from typing import Annotated, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+from . import collection, works_auth as auth
+from .backend.store import digest, dump, now
+from .collection_works import WorksError
+from .teams import require
+
+ADDRESS = re.compile(r"[\w.+%-]+@[\w.-]+", re.UNICODE)
+
+
+class Batch(BaseModel):
+    generation: str
+    mode: Literal["request", "remind"]
+    keys: list[str]
+    note: str = ""
+
+
+def addresses(db, job, names):
+    book = collection.contacts(db, job)
+    mail = db.execute("SELECT spec FROM collection_mail WHERE job=?", (job,)).fetchone()
+    if mail:
+        for email, target in json.loads(mail["spec"]).get("addresses", {}).items():
+            if target in names:
+                book.setdefault(names[target], []).append(email)
+    return {name: list(dict.fromkeys(a.strip().casefold() for a in emails)) for name, emails in book.items()}
+
+
+def identifier(*parts):
+    return digest(dump(parts).encode())
+
+
+def preview(store, user, job, host, mode):
+    with store.db() as db:
+        db.execute("BEGIN")
+        item = collection.managed(db, user, job)
+        rows = db.execute(collection.TARGETS, (user, job)).fetchall()
+        book = addresses(db, job, {r["id"]: r["name"] for r in rows})
+        submitted = {r[0] for r in db.execute(
+            """SELECT DISTINCT t.id FROM hwpx_targets t JOIN hwpx_submissions h ON t.id=h.target
+               WHERE t.collection=?""", (job,))}
+        log = {r["destination"]: r for r in db.execute(
+            "SELECT * FROM collection_dispatch WHERE job=? AND kind=?", (job, mode))}
+    owners = {}
+    for name, emails in book.items():
+        for email in emails:
+            owners.setdefault(email, set()).add(name)
+    result = []
+    for row in rows:
+        name, target = row["name"], row["id"]
+        token = collection.active_token(row)
+        for email in book.get(name) or [""]:
+            destination = identifier(job, target, email, token)
+            last = log.get(destination)
+            status = last["state"] if last else ""
+            reason = ""
+            if target in submitted or row["applied"]:
+                reason = "제출 이력 있음"
+            elif mode == "remind" and (row["dirty"] or row["head"] != row["series"]):
+                reason = "작성 중"
+            elif not token:
+                reason = "링크 확인 필요"
+            elif not email:
+                reason = "주소 없음"
+            elif not ADDRESS.fullmatch(email):
+                reason = "주소 확인 필요"
+            elif len(owners[email]) > 1:
+                reason = "여러 기관에 같은 주소"
+            elif status in ("pending", "unknown"):
+                reason = "접수 여부 확인 필요"
+            elif status == "accepted" and mode == "request":
+                reason = "이미 접수"
+            key = identifier(destination, mode, last["attempt"] if last else "")
+            result.append(dict(target=target, name=name, email=email, reason=reason,
+                               status=status, time=last["stamp"] if last else None,
+                               key=key, destination=destination,
+                               link=host+"/#join="+row["doc"]+"."+token if token else ""))
+    label = "제출 재안내" if mode == "remind" else "자료 제출 요청"
+    return dict(subject=f"[{label}] {' '.join(item['title'].split())}", deadline=item["deadline"], rows=result)
+
+
+def claim(db, user, job, row, mode, session):
+    db.execute("BEGIN IMMEDIATE")
+    collection.managed(db, user, job)
+    session.check(db)
+    current = db.execute(collection.TARGET_QUERY + " AND t.id=?",
+                         (user, job, row["target"])).fetchone()
+    if not current or current["applied"] or db.execute(
+        "SELECT 1 FROM hwpx_submissions WHERE target=? LIMIT 1", (row["target"],)
+    ).fetchone():
+        return False
+    token = collection.active_token(current)
+    if not token or identifier(job, row["target"], row["email"], token) != row["destination"]:
+        return False
+    if mode == "remind" and (current["dirty"] or current["head"] != current["series"]):
+        return False
+    last = db.execute("SELECT * FROM collection_dispatch WHERE destination=? AND kind=?",
+                      (row["destination"], mode)).fetchone()
+    if row["key"] != identifier(row["destination"], mode, last["attempt"] if last else ""):
+        return False
+    if last:
+        db.execute("DELETE FROM collection_dispatch WHERE attempt=?", (last["attempt"],))
+    db.execute("""INSERT INTO collection_dispatch(job,destination,kind,attempt,state,stamp)
+                  VALUES(?,?,?,?,'pending',?)""", (job,row["destination"],mode,row["key"],now()))
+    return True
+
+
+def deliver(session, user, job, row, mode, message):
+    try:
+        token = session.access()
+        with session.store.db() as db:
+            if not claim(db, user, job, row, mode, session):
+                return "skipped"
+    except WorksError:
+        return "paused"
+    state = "unknown"
+    try:
+        for attempt in range(2):
+            try:
+                auth.request(session.config, session.config.mail_url, token=token, mail=message)
+                state = "accepted"
+                break
+            except auth.Rejected:
+                if attempt:
+                    state = "paused"
+                    break
+                try:
+                    token = session.access(rejected=token)
+                except WorksError:
+                    state = "paused"
+                    break
+    except auth.Limited as exc:
+        session.pause(exc.seconds)
+        state = "paused"
+    except auth.Interrupted:
+        # Timeout or 5xx may follow acceptance. Never retry a non-idempotent send.
+        state = "unknown"
+    except WorksError:
+        state = "failed"
+    with session.store.db() as db:
+        db.execute("UPDATE collection_dispatch SET state=?,stamp=? WHERE attempt=?", (state,now(),row["key"]))
+    return state
+
+
+def install(app, routes, user_auth):
+    store = app.state.store
+
+    @routes.get("/teams/collections/{job}/dispatch")
+    def plan(job: str, mode: Literal["request", "remind"], user: Annotated[str, user_auth]):
+        return preview(store, user, job, app.state.onedit.config.host, mode)
+
+    @routes.post("/teams/collections/{job}/dispatch")
+    async def send(job: str, change: Batch, user: Annotated[str, user_auth]):
+        host = app.state.onedit.config.host
+        plan = await asyncio.to_thread(preview, store, user, job, host, change.mode)
+        require(change.keys and "#join=" not in change.note and "\0" not in change.note, 422)
+        try:
+            session = auth.Session(store, user)
+            require(session.generation == change.generation and session.config == auth.settings(host), 409)
+            with store.db() as db:
+                grant = session.check(db)
+            require(session.config.unseal(user, grant["sealed"]).get("scope") == "mail", 403)
+        except WorksError:
+            raise HTTPException(403) from None
+        results = dict.fromkeys(change.keys, "skipped")
+        for row in plan["rows"]:
+            key = row["key"]
+            if key not in results or row["reason"]:
+                continue
+            if change.mode == "remind":
+                with store.db() as db:
+                    current = db.execute(collection.TARGET_QUERY + " AND t.id=?",
+                                         (user,job,row["target"])).fetchone()
+                if not current or (await collection.changed(getattr(app.state, "team_link", None), current, None))[0] is not False:
+                    continue
+            body = (row["name"]+" 담당자님께\n\n"+change.note.strip()+"\n\n제출 기한 "+plan["deadline"]+
+                    "\n기관 전용 작성 링크\n"+row["link"]+"\n\n작성 후 ‘제출하기’를 눌러 주세요. 링크는 해당 기관 안에서만 공유해 주세요.")
+            message = dict(to=row["email"],subject=plan["subject"],body=body,contentType="text",isSaveSentMail=True)
+            results[key] = await asyncio.to_thread(deliver, session, user, job, row, change.mode, message)
+            if results[key] == "paused":
+                break
+        return results

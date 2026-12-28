@@ -3,6 +3,7 @@ import {Icon,Modal} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
 import {Back,Create} from "./CollectionCreate";
+import {Dispatch} from "./CollectionDispatch";
 import type {CollectionEntry} from "./CollectionCard";
 import type {Doc} from "./chatTypes";
 import type {Space} from "./workspace";
@@ -367,6 +368,7 @@ function Dashboard({client,home,initial,entry,refresh,close,download,read,mailbo
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
     {!loadingMail&&<MailBox initialCheck={checkOnStart} mailbox={mailbox} client={client} board={board} busy={busy} act={mailAction} preview={view}/>}
+    {!loadingMail&&<Dispatch client={client} board={board} mailbox={mailbox} busy={busy||stale}/>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
     {(!loadingMail||settings)&&<div className="collection-results">
       <CollectionReport dialog={reportMode} show={showReport} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>

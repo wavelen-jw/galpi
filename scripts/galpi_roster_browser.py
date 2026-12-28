@@ -8,7 +8,7 @@ from galpi_works_browser import AGENCIES
 from tests.galpi.test_application import action
 
 
-def verify(page, site, out, form, model):
+def verify(page, site, out, form, model, dispatch=None):
     checks = []
     names = [name for name, _ in AGENCIES]
     letter = _native(site.work.state.onedit.assets, """
@@ -75,6 +75,9 @@ doc.free();
     lines=page.evaluate("navigator.clipboard.readText()").splitlines()
     assert len(lines)==47 and all(line.startswith(name+"\t"+address+"\t") for line,(name,address) in zip(lines,AGENCIES))
     shot("03-sheet-board")
+    if dispatch is not None:
+        from galpi_dispatch_browser import verify as send
+        return send(page, site, out, lines, dispatch)
     btn(dialog,"닫기").click()
 
     btn(page,"자료 취합").click()

@@ -29,7 +29,7 @@ from galpi.website import Site, private
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
-AGENT = "--collection-agent" in sys.argv
+AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
 WORKS = REPORT or REVIEW or AGENT or "--collection-works" in sys.argv
 if WORKS:
     from galpi_test_works import WorksLab

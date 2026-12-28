@@ -67,14 +67,15 @@ def active_token(row):
     return None
 
 
-TARGETS = """SELECT t.*,s.value AS guest,m.grant_id,d.head,g.series,
+TARGET_QUERY = """SELECT t.*,s.value AS guest,m.grant_id,d.head,g.series,
              r.room,r.owner_key,b.hash AS base_hash,head_source.hash AS draft_hash
     FROM hwpx_targets t LEFT JOIN team_docs d ON d.id=t.doc AND d.team=t.team
     LEFT JOIN sources head_source ON head_source.id=d.head LEFT JOIN team_members m ON m.team=d.team AND m.role='owner' AND m.joined=1 AND m.account=?
     LEFT JOIN settings s ON s.name=('galpi.guest.' || t.doc)
     LEFT JOIN galpi_shares g ON g.doc=t.doc
     LEFT JOIN team_rooms r ON r.doc=t.doc LEFT JOIN sources b ON b.id=r.base
-    WHERE t.collection=? ORDER BY t.ordinal"""
+    WHERE t.collection=?"""
+TARGETS = TARGET_QUERY + " ORDER BY t.ordinal"
 
 
 def provision(store, user, job, target):
@@ -267,6 +268,8 @@ async def dashboard(store, panel, user, job):
 
 def install(app, routes, user_auth):
     from .collection_submit import submit
+    from . import collection_dispatch
+    collection_dispatch.install(app, routes, user_auth)
 
     store = app.state.store
     collection_mail.install(app,routes,user_auth)
@@ -284,14 +287,10 @@ def install(app, routes, user_auth):
     def previous(job: str, user: Annotated[str, user_auth]):
         with store.db() as db:
             source = template(db, user, job)
-            names = [r["name"] for r in db.execute(
-                "SELECT name FROM hwpx_targets WHERE collection=? ORDER BY ordinal", (job,))]
-            emails = contacts(db, job)
-            mail = db.execute("SELECT spec FROM collection_mail WHERE job=?", (job,)).fetchone()
-            if mail:
-                for email, name in json.loads(mail["spec"]).get("addresses", {}).items():
-                    if name in names and email not in emails.setdefault(name, []):
-                        emails[name].append(email)
+            targets = {r["id"]:r["name"] for r in db.execute(
+                "SELECT id,name FROM hwpx_targets WHERE collection=? ORDER BY ordinal", (job,))}
+            names = list(targets.values())
+            emails = collection_dispatch.addresses(db, job, targets)
             return dict(file=source["name"], names=names, contacts=emails)
 
     @routes.post("/teams/collections/roster")

@@ -21,6 +21,10 @@ from .backend.store import digest, now, uid
 from .storage import checksum
 
 TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS collection_dispatch(
+ job TEXT NOT NULL, destination TEXT NOT NULL, kind TEXT NOT NULL, attempt TEXT UNIQUE NOT NULL,
+ state TEXT NOT NULL, stamp INTEGER NOT NULL,
+ PRIMARY KEY(destination,kind));
 CREATE TABLE IF NOT EXISTS collection_contacts(job TEXT PRIMARY KEY, contacts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_mail(
  job TEXT PRIMARY KEY, spec TEXT NOT NULL, validity TEXT NOT NULL DEFAULT '', cursor_uid INTEGER NOT NULL DEFAULT 0,

@@ -137,13 +137,15 @@ def settings(host=None):
         raise Interrupted(LOGIN) from None
 
 
-def request(config, url, *, params=None, form=None, token=None, binary=False) -> dict | bytes:
+def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None) -> dict | bytes:
     """Never forward Authorization, form secrets or file capabilities through a redirect or proxy."""
     parsed = urlsplit(url)
     path = parsed.path + ("?" + urlencode(params) if params else "")
     headers = {}
     if token:
         headers["Authorization"] = "Bearer " + token
+    if mail is not None:
+        headers["Content-Type"] = "application/json"
     if form:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     try:
@@ -155,9 +157,9 @@ def request(config, url, *, params=None, form=None, token=None, binary=False) ->
         )
         try:
             conn.request(
-                "POST" if form else "GET",
+                "POST" if form or mail is not None else "GET",
                 path,
-                urlencode(form) if form else None,
+                json.dumps(mail).encode() if mail is not None else urlencode(form) if form else None,
                 headers,
             )
             response = conn.getresponse()
@@ -167,6 +169,12 @@ def request(config, url, *, params=None, form=None, token=None, binary=False) ->
                 raise Limited(max(1, int(delay)) if delay.isdecimal() else 60)
             if (status == 401 and token) or (form and status in (400, 401, 403)):
                 raise Rejected(LOGIN)
+            if mail is not None:
+                if status == 202:
+                    return {}
+                if 400 <= status < 500 and status != 408:
+                    raise WorksError("발송 거절")
+                raise Interrupted(UNAVAILABLE)
             if status == 204 and not form and not binary:
                 return {"mails": []}
             if status != 200:
@@ -191,7 +199,7 @@ def request(config, url, *, params=None, form=None, token=None, binary=False) ->
         raise Interrupted(UNAVAILABLE) from None
 
 
-def exchange(config, **grant):
+def exchange(config, expected="mail.read", **grant):
     answer = request(
         config,
         config.token_url,
@@ -206,13 +214,13 @@ def exchange(config, **grant):
         access = answer["access_token"]
         refresh = answer.get("refresh_token") or grant.get("refresh_token")
         if (
-            answer.get("scope", "mail.read") != "mail.read"
+            answer.get("scope", expected) != expected
             or str(answer.get("token_type", "bearer")).lower() != "bearer"
             or not all(isinstance(s, str) and s and s.isprintable() for s in (access, refresh))
             or int(lifetime) <= 0
         ):
             raise ValueError
-        return dict(access=access, refresh=refresh, expires=now() + int(lifetime))
+        return dict(access=access, refresh=refresh, scope=expected, expires=now() + int(lifetime))
     except (KeyError, TypeError, ValueError, OverflowError):
         raise Rejected(LOGIN) from None
 
@@ -273,16 +281,16 @@ def status(store, workspace, host, login=""):
     with store.db() as db:
         row = grant_row(db, (workspace, config.namespace))
         step = login_step(db, workspace, config.namespace, login)
-    connected = False
+    connected = can_send = False
     if row and row["sealed"]:
         try:
-            config.unseal(workspace, row["sealed"])
+            can_send = config.unseal(workspace, row["sealed"]).get("scope") == "mail"
             connected = True
         except Interrupted:
             pass
     return dict(
         available=True,
-        connected=connected,
+        connected=connected, canSend=can_send,
         generation=row["generation"] if row else "",
         reauth=bool(row and not connected),
         step=step,
@@ -306,9 +314,9 @@ def disconnect(store, workspace, host):
     return not row or revoke(config, workspace, row["sealed"])
 
 
-def begin(store, workspace, login, host):
+def begin(store, workspace, login, host, send=False):
     config = settings(host)
-    state = secrets.token_urlsafe(32)
+    state = ("send_" if send else "read_") + secrets.token_urlsafe(32)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
@@ -333,7 +341,7 @@ def begin(store, workspace, login, host):
             dict(
                 client_id=config.client_id,
                 redirect_uri=config.redirect_uri,
-                scope="mail.read",
+                scope="mail" if send else "mail.read",
                 response_type="code",
                 state=state,
             )
@@ -366,7 +374,7 @@ def land(store, host, query):
             "UPDATE collection_works_state SET ticket=?,pending=?,expires=? WHERE ticket=?",
             (
                 digest(receipt.encode()),
-                config.seal(row[0], query["code"]),
+                config.seal(row[0], [query["code"], query["state"].startswith("send_")]),
                 now() + 90,
                 ticket,
             ),
@@ -398,11 +406,13 @@ def finish(store, host, login, receipt):
             (claim, ticket),
         )
     try:
+        pending = config.unseal(workspace, row["pending"])
+        code, send = pending if isinstance(pending, list) else (pending, False)
         token = exchange(
             config,
             grant_type="authorization_code",
             redirect_uri=config.redirect_uri,
-            code=config.unseal(workspace, row["pending"]),
+            code=code, expected="mail" if send else "mail.read",
         )
     except WorksError:
         with store.db() as db:
@@ -534,7 +544,7 @@ class Session:
             time.sleep(0.1)
         sealed = row["sealed"]
         try:
-            value = exchange(self.config, grant_type="refresh_token", refresh_token=value["refresh"])
+            value = exchange(self.config, expected=value.get("scope", "mail.read"), grant_type="refresh_token", refresh_token=value["refresh"])
             sealed = self.config.seal(self.key[0], value)
         except Rejected:
             sealed = None
