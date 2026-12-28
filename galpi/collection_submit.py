@@ -288,7 +288,7 @@ async def submit(panel, request, *, user="", team="", doc=""):
             if not isinstance(data, Send):
                 result = status(db, row["id"])
                 if collection_close.receipt(db, row["collection"]):
-                    result["closed"] = True
+                    return {**result, "closed": True}
                 return result
             team, doc = row["team"], row["doc"]
             pending = Submission(data, row["id"], user, login, row["collection"])

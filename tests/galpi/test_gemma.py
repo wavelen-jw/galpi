@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
 from galpi.core.gemma import GemmaEditor, configured
-from galpi.models import LUNA, SOLAR, Model
+from galpi.core.inkling import Inkling
+from galpi.models import LUNA, SOLAR, Destinations, Model
 from galpi.website import Site, private_models
 from tests.core.test_app import Recorder, send
 from tests.galpi.test_accounts import EMAIL, register
@@ -38,6 +39,17 @@ def editor(posts):
                      usage=dict(prompt_tokens=600, completion_tokens=100, total_tokens=700))
         return httpx2.Response(200,content=("data: "+json.dumps(event)+"\n\ndata: [DONE]\n\n").encode())
     return GemmaEditor("fixture", transport=httpx2.MockTransport(handle))
+
+
+def test_editor_cannot_be_registered_as_an_author():
+    author = Inkling("fixture")
+    assert callable(author.stream) and callable(author.summarize)
+    second = editor([])
+    assert callable(second.format_stream)
+    assert second.stream is None and second.summarize is None
+    spec = Model("gemma", "Gemma", "OpenRouter", second.key)
+    with pytest.raises(ValueError, match="invalid_work_destination"):
+        Destinations([(spec, second)])
 
 
 def test_editor_configuration(monkeypatch, tmp_path):

@@ -2,7 +2,7 @@
 import asyncio
 import json
 import re
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -41,8 +41,24 @@ def reference(job):
     return "취합-" + identifier("round",job)[:16]
 
 
+class DispatchRecord(TypedDict):
+    provider: str
+    environment: str
+    identity: str
+    generation: str
+    message: str
+    title: str
+    time: int
+    shape: str
+    dispatch: str
+    addresses: dict[str, str]
+    names: dict[str, str]
+    proofs: NotRequired[dict[str, str]]
+
+
 def track(db, job, session, row, template_shape):
     """Register only provider-accepted addresses in the same transaction as their receipt."""
+    spec: DispatchRecord
     existing = db.execute("SELECT spec FROM collection_mail WHERE job=?", (job,)).fetchone()
     if existing:
         spec = json.loads(existing[0])
@@ -50,7 +66,7 @@ def track(db, job, session, row, template_shape):
             return  # Preserve an explicitly chosen sent request and its identity proof.
     else:
         task = db.execute("SELECT title FROM hwpx_collections WHERE id=?", (job,)).fetchone()
-        spec = dict(provider="works", environment=session.config.namespace,
+        spec = DispatchRecord(provider="works", environment=session.config.namespace,
                     identity=identifier(session.key, job), generation=session.generation,
                     message="", title=task["title"], time=row["started"], shape=template_shape,
                     dispatch=reference(job), addresses={}, names={r[0]:r[1] for r in db.execute(

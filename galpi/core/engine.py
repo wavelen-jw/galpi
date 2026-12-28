@@ -178,7 +178,8 @@ class Run:
         route = {}
         if formatting:
             from .gemma import GemmaEditor
-            if isinstance(self.provider, GemmaEditor):
+            editor = self.provider
+            if isinstance(editor, GemmaEditor):
                 route["editorModel"] = "gemma"
         try:
             formatter = getattr(self.provider, "format_stream", None) if formatting else None

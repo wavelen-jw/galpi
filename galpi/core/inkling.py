@@ -58,7 +58,8 @@ class _RouteCheck:
     checked_at: float | None = None
 
 
-class Inkling:
+class OpenRouterTransport:
+    """Shared request and formatting wire. Only authors implement chat and summaries."""
     profile = Profile()
     effort = "high"
     compaction_mode = "portable"
@@ -276,6 +277,8 @@ class Inkling:
         messages = chat_messages(inputs, self.instructions, self.key, clean_solar=False, media=self.native_media)
         return self.request(messages, [], True, cap, formatting=True)
 
+
+class Inkling(OpenRouterTransport):
     async def stream(self,inputs,tools,final,cap):
         messages = chat_messages(inputs,self.instructions,self.key,clean_solar=False,media=self.native_media)
         async with aclosing(self.request(messages,tools,final,cap)) as stream:

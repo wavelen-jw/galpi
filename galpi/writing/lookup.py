@@ -287,7 +287,7 @@ class Lookup:
             if prior["key"] == key and prior.get("delivery") != "revision":
                 return {"writing_method": key, "already_provided": True, "not_a_source": True}
             if scope == "revision" and key in PROFILES and prior["key"] in PROFILES:
-                duplicate = {"already_provided": True, "not_a_source": True}
+                duplicate: dict[str, bool | str] = {"already_provided": True, "not_a_source": True}
                 if not self.concise:
                     duplicate["scope"] = scope
                 return duplicate

@@ -120,7 +120,7 @@ def write(rows, kind, types=None):
                         except ValueError:
                             raise HTTPException(400,"날짜를 확인하세요.") from None
                         if parsed.year>=1900:
-                            sheet.write_datetime(i,j,parsed,dates)
+                            sheet.write_datetime(i,j,datetime.combine(parsed, time.min),dates)
                         else:
                             sheet.write_string(i,j,cell)
                     else:

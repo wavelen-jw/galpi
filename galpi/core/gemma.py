@@ -4,11 +4,11 @@ from pathlib import Path
 
 from galpi.backend.compaction import Capabilities
 from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
-from .inkling import Inkling, Profile
+from .inkling import OpenRouterTransport, Profile
 from .solar import OUTPUT, ProviderProblem
 
 
-class GemmaEditor(Inkling):
+class GemmaEditor(OpenRouterTransport):
     profile = Profile(model="google/gemma-4-31b-it", version="google/gemma-4-31b-it-20260402",
                       route="primeintellect/fp8", window=262144, prices=(0.12, 0.34))
     capabilities = Capabilities(profile.window, OUTPUT, summary=False)

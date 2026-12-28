@@ -478,7 +478,7 @@ def execute(item, action, args, headers, transport, sample, *, selected=None):
         row=_row(name,f"{data.ext.upper()} 원본 · {len(data.raw):,}바이트", (selected or {}).get("url",""),
                  version=sha256(data.raw).hexdigest()[:16])
         if sample is None:
-            row["file"]=dict(ext=data.ext,base64=b64encode(data.raw).decode("ascii"))
+            return [dict(row, file=dict(ext=data.ext, base64=b64encode(data.raw).decode("ascii")))]
         return [row]
     if sample is not None:
         sample["sample" if action=="search" else "read_sample"] = _sample(data,[160])

@@ -1,6 +1,7 @@
 """Site-wide instructions. Only the existing operations administrator may publish changes."""
 import asyncio
 import json
+from typing import Literal
 from urllib.parse import parse_qsl
 
 from starlette.exceptions import HTTPException
@@ -28,7 +29,7 @@ def load(store):
     return DEFAULTS | record["overrides"], record["revision"]
 
 
-def save(store, revision, values, defaults):
+def save(store, revision, values, defaults) -> str | Literal[False] | None:
     overrides = {k: v for k, v in values.items() if v != defaults[k]}
     version = uid()
     updated = dump(dict(revision=version, overrides=overrides))

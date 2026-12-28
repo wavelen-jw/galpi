@@ -545,16 +545,18 @@ async def compose(store, task, facts) -> AsyncIterator[tuple[str, list[dict[str,
         else:
             items = plan.compose([], formatting, draft, {"onePage": True}, isolated=True)
             items[0]["content"] = formatting
-            items[-1]["content"] += constraints + shorter
-        if editor is None and cited and reading.room(provider, items) >= limits(context):
-            items[-1]["content"] += context
-            ranges = {k: v for k, v in data["ranges"].items() if k in cited}
-            if ranges:
-                bounds = "\n별도 판단이나 지침에 꼭 필요한 경우만 선택한다. 직접 수치를 쓰거나 새로 순위를 소개하지 않는다.\n초안에서 인용한 항목의 비교 근거\n" + dump(dict(
-                    ranges=ranges, leaders={k: data["leaders"][k] for k in ranges},
-                ))
-                if reading.room(provider, items) >= limits(bounds):
-                    items[-1]["content"] += bounds
+            # Only the first message of Plan.compose can carry structured parts.
+            final = dict(role="user", content=f'{items[-1]["content"]}{constraints}{shorter}')
+            items[-1] = final
+            if cited and reading.room(provider, items) >= limits(context):
+                final["content"] += context
+                ranges = {k: v for k, v in data["ranges"].items() if k in cited}
+                if ranges:
+                    bounds = "\n별도 판단이나 지침에 꼭 필요한 경우만 선택한다. 직접 수치를 쓰거나 새로 순위를 소개하지 않는다.\n초안에서 인용한 항목의 비교 근거\n" + dump(dict(
+                        ranges=ranges, leaders={k: data["leaders"][k] for k in ranges},
+                    ))
+                    if reading.room(provider, items) >= limits(bounds):
+                        final["content"] += bounds
         result = await complete(finisher, items, recheck, formatting=editor is not None)
         title, rows = describe(result, {**slots, **quotes}, data, snapshot, facts, prior, signature, proof)
         yield title, rows, expected
