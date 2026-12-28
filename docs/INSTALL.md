@@ -2,7 +2,7 @@
 
 [사용법으로 돌아가기](../README.md) · [신규 설치](#신규-설치) · [2.5.2에서 갱신](#갈피-252에서-갱신) · [서빙](#서빙) · [기관 로그인](#폐쇄망-기관-로그인-연동) · [공동편집](../galpi/SHARING.md#선택형-온편집-연결) · [업무자료 보존·백업·이관](STORAGE.md) · [검증](#검증) · [오프라인 설치](#오프라인-설치-묶음)
 
-빌드부터 실행까지 아래 명령은 저장소 최상위 폴더에서 실행합니다. 개인 편집에는 갈피 앱과 온편집 런타임이 필요합니다. 실시간 공동편집을 사용하려면 아래 2.1.13 키트로 개인 편집과 공동편집을 함께 설치하세요.
+빌드부터 실행까지 아래 명령은 저장소 최상위 폴더에서 실행합니다. 개인 편집에는 갈피 앱과 온편집 런타임이 필요합니다. 실시간 공동편집을 사용하려면 아래 2.1.14 키트로 개인 편집과 공동편집을 함께 설치하세요.
 
 기존 운영 웹은 [운영 배포와 버전 관리](systemd/production.md#운영-배포와-버전-관리)에 따라 새 프로세스를 시작하기 전에 [DB를 갱신](#갈피-252에서-갱신)하세요. 설치된 갈피와 온편집의 버전은 **서비스 소개 → 기술 문서**에서 각각 확인합니다.
 
@@ -39,7 +39,7 @@ python -m pip install -r requirements.lock
 npm ci --ignore-scripts
 ```
 
-**공동편집을 포함할 때**는 [온편집 2.1.13 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 SDK·임베드 런타임·공동 서버를 한 세트로 갖추고 웹을 빌드합니다. Node.js 22.23.1을 사용합니다. 개인 편집도 같은 키트를 사용하므로 아래 개인 전용 빌드는 건너뜁니다.
+**공동편집을 포함할 때**는 [온편집 2.1.14 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 SDK·임베드 런타임·공동 서버를 한 세트로 갖추고 웹을 빌드합니다. Node.js 22.23.1을 사용합니다. 개인 편집도 같은 키트를 사용하므로 아래 개인 전용 빌드는 건너뜁니다.
 
 **개인 편집 전용 공개판**은 다음 명령으로 빌드합니다.
 
@@ -431,7 +431,7 @@ python -m pip check
 python scripts/stage_onedit.py --offline --version 2.0.2
 ```
 
-위 설치 묶음은 개인 편집용입니다. 공동편집용은 2.1.13 빌드를 `dist/`에 준비한 뒤 `GALPI_LINK_ARCHIVE="$KIT/onedit-link-workspace.tar.gz" bash scripts/offline.sh`로 묶습니다. 이 경우 위 2.0.2 준비 명령은 건너뛰고 동봉된 휠로 `python -m pip install --no-index --find-links wheels -r requirements-link.txt`도 실행합니다. `.onedit/`에 포함된 서버 압축 파일은 별도 경로에 풀어 사용하세요.
+위 설치 묶음은 개인 편집용입니다. 공동편집용은 2.1.14 빌드를 `dist/`에 준비한 뒤 `GALPI_LINK_ARCHIVE="$KIT/onedit-link-workspace.tar.gz" bash scripts/offline.sh`로 묶습니다. 이 경우 위 2.0.2 준비 명령은 건너뛰고 동봉된 휠로 `python -m pip install --no-index --find-links wheels -r requirements-link.txt`도 실행합니다. `.onedit/`에 포함된 서버 압축 파일은 별도 경로에 풀어 사용하세요.
 
 빌드된 웹과 온편집 세트가 포함됩니다. 신규 설치라면 위 저장소 초기화와 서빙 단계로 이어가세요. OS 패키지, Node 런타임, 모델 가중치와 공급자 연결은 별도 준비가 필요합니다. 이 묶음만으로 외부 API 모델이 오프라인에서 실행되지는 않습니다.
 
@@ -450,7 +450,7 @@ python scripts/stage_onedit.py --offline --version 2.0.2
 docker build --pull --no-cache --build-arg ONEDIT_VERSION=2.0.2 -t galpi:web .
 ```
 
-공동편집 키트 2.1.13로 빌드한 경우 인자도 `--build-arg ONEDIT_VERSION=2.1.13`로 맞춥니다. 빌드 중 온편집 지문 파일이 일치하는지 확인합니다. 배포 전에 이미지 검사 결과와 이미지 ID를 보관하세요. 새 보안 업데이트를 받으려면 기반 이미지와 패키지 설치 단계를 캐시 없이 다시 빌드합니다.
+공동편집 키트 2.1.14로 빌드한 경우 인자도 `--build-arg ONEDIT_VERSION=2.1.14`로 맞춥니다. 빌드 중 온편집 지문 파일이 일치하는지 확인합니다. 배포 전에 이미지 검사 결과와 이미지 ID를 보관하세요. 새 보안 업데이트를 받으려면 기반 이미지와 패키지 설치 단계를 캐시 없이 다시 빌드합니다.
 
 웹 프로세스는 UID/GID 10001로 실행합니다. 해당 계정이 쓸 수 있는 영속 볼륨을 `/data`에 연결하고 신규 설치에 한해 같은 볼륨에서 `python -m galpi.standalone`으로 초기화하세요. 발급 정보는 비공개로 관리합니다. 기존 설치에서는 원래 데이터와 PostgreSQL 연결 설정을 유지합니다. 기본 경로는 `GALPI_HOME=/data/galpi`입니다. 본문의 origin, DB 및 모델 인증 설정은 실행 시 주입하세요. 포트 8000 앞에 HTTPS 프록시를 두고 실제 프록시 주소만 신뢰하도록 Uvicorn의 `FORWARDED_ALLOW_IPS`를 설정하세요. HTTPS 응답은 하위 도메인을 포함해 1년간 HSTS를 적용합니다.
 
