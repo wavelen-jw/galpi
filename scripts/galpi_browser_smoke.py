@@ -1861,14 +1861,14 @@ def run(root, browser):
             local_uid = workspace(p)
             assert local_uid and local_uid != previous_uid
             p.context.close()
-            for identifier, secret, uid in [("local_123",generated,local_uid),(legacy_email,previous_password,previous_uid)]:
+            for identifier, secret, expected_uid in [("local_123",generated,local_uid),(legacy_email,previous_password,previous_uid)]:
                 logged = visit(True)
                 logged.get_by_role("link",name="로그인",exact=True).click()
                 logged.get_by_label("아이디 또는 이메일",exact=True).fill(identifier)
                 logged.get_by_label("비밀번호",exact=True).fill(secret)
                 btn(logged,"로그인").click()
                 expect(logged.get_by_label("메시지",exact=True)).to_be_visible()
-                assert workspace(logged) == uid and not mail.sent and not sends
+                assert workspace(logged) == expected_uid and not mail.sent and not sends
                 logged.context.close()
             recovery = visit()
             recovery.get_by_role("link",name="로그인",exact=True).click()
